@@ -177,9 +177,9 @@ def test_event_voice_filter_and_memory_overflow_diagnostics() -> None:
     instruments = [_instrument("i", "sine")]
     many = _sequence(instruments, [_note(f"n{index}", "i", tick=index * 100, duration=100) for index in range(65)], duration=10000)
     compiled = audio.compile_sequence(many)
-    with pytest.raises(audio.AudioError) as exc:
-        audio.compile_to_nwas(compiled)
-    assert any(item["code"] == "audio_event_overflow" for item in exc.value.diagnostics)
+    extended = audio_song.decode_song(audio.compile_to_nwas(compiled))
+    assert extended["version"] == 3
+    assert len(extended["notes"]) == 65
 
     voiced = _sequence(
         [_instrument("i", "sine"), _instrument("j", "saw")],
@@ -295,6 +295,16 @@ def test_nwas_v2_travels_through_the_shared_package_and_export_path(
 def test_cpp_package_reader_accepts_nwas_v2_when_compiler_available(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _package_round_trip(tmp_path, monkeypatch, extended=False)
+
+
+def test_cpp_package_reader_accepts_nwas_v3_when_compiler_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _package_round_trip(tmp_path, monkeypatch, extended=True)
+
+
+def _package_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, extended: bool) -> None:
     compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
     if compiler is None:
         pytest.skip("cross-language NWAS v2 package parity requires a C++ compiler")
@@ -303,7 +313,11 @@ def test_cpp_package_reader_accepts_nwas_v2_when_compiler_available(
     from test_nw05_export import _make_dxc
 
     monkeypatch.setenv("NODEWERK_NW03_TEST_DIGEST", "1")
-    payload = audio.compile_to_nwas(json.loads(SONG_PATH.read_text(encoding="utf-8")))
+    song = json.loads(SONG_PATH.read_text(encoding="utf-8"))
+    if extended:
+        song["tracks"][0]["bus"] = "pitched-foley"
+    payload = audio.compile_to_nwas(song)
+    assert audio_song.decode_song(payload)["version"] == (3 if extended else 2)
     result = export.export_graph(
         REPO_ROOT / "fixtures" / "nw13" / "hotel_corridor.nwgraph",
         tmp_path / "export",
@@ -314,7 +328,11 @@ def test_cpp_package_reader_accepts_nwas_v2_when_compiler_available(
     )
     package_bytes = result.artifacts[nwp.COMMON_PROFILE_ID].package_bytes
     package_path = tmp_path / "video.nwp"
-    package_path.write_bytes(package_bytes)
+    import nw10_compact
+    compact = nw10_compact.encode_compact(package_bytes).bytes
+    restored = nw10_compact.decode_compact(compact)
+    assert restored == package_bytes and nwp.decode_package(restored).audio_song == payload
+    package_path.write_bytes(restored)
     harness = tmp_path / "harness.cpp"
     harness.write_text(
         '#include "nwp_format.h"\n'
@@ -400,3 +418,46 @@ def test_sparse_10000_note_preflight_and_half_open_polyphony():
     with pytest.raises(audio.AudioError) as exc:
         audio.compile_sequence(document)
     assert exc.value.diagnostics[0]["voices"] == 2
+
+
+def test_extended_nwas_clips_curves_and_native_playback(tmp_path):
+    import wave
+    instruments = [_instrument(f"inst{i}", "triangle", pan=(-1 if i==79 else 1)) for i in range(80)]
+    # A repeated audible left-channel impulse. Nine other buses have real
+    # overlapping, hard-right notes but zero gain automation. No silent drops.
+    d = _sequence(instruments, [], duration=160000)
+    d["tracks"][0].update(bus="solo", clips=[{"pattern":"call","start_tick":0,"repeat":10000}])
+    d["patterns"] = [{"id":"call","length_ticks":16,
+        "notes":[_note("hit","inst79",duration=8)]}]
+    for i in range(9):
+        d["tracks"].append({"id":f"t{i}","bus":f"muted{i}",
+                            "notes":[_note("n",f"inst{i}",duration=12000)]})
+        d["automation"].append({"bus":f"muted{i}", "keys":[{"tick":0,"value":0},{"tick":16,"value":0}]})
+    d["automation"].append({"bus":"solo","keys":[{"tick":i*10,"value":1} for i in range(100)]})
+    schema=json.loads(SCHEMA_PATH.read_text())
+    validate_instance(d,schema,schema)
+    raw = audio.compile_to_nwas(d)
+    decoded = audio_song.decode_song(raw)
+    assert (decoded["version"],len(decoded["notes"]),len(decoded["instruments"]),len(decoded["automation"])) == (3,10009,80,10)
+    assert len(decoded["automation"][-1]["keys"]) == 100
+    assert decoded["notes"][-1]["tick"] == 9999*16
+    payload, wav = tmp_path/"score.nwas",tmp_path/"render.wav"
+    payload.write_bytes(raw)
+    exe=_compile_native(tmp_path, "fixtures/audio/offline.cpp","offline_scalable")
+    subprocess.run([str(exe),str(payload),str(wav),str(tmp_path/"plan.csv")],check=True,timeout=20)
+    with wave.open(str(wav),"rb") as w:
+        assert w.getnchannels() == 2
+        samples=struct.unpack("<320000h",w.readframes(w.getnframes()))
+    assert not any(samples[1::2])
+    left=samples[::2]
+    assert all(any(left[16*i:16*i+8]) and not any(left[16*i+8:16*i+16]) for i in range(10000))
+    bad=bytearray(raw)
+    struct.pack_into("<I",bad,16,0xffffffff)
+    with pytest.raises(ValueError):
+        audio_song.decode_song(bytes(bad))
+    payload.write_bytes(bad)
+    assert subprocess.run([str(exe),str(payload),str(wav),str(tmp_path/"bad.csv")],timeout=5).returncode != 0
+    d["tracks"][0]["clips"][0]["repeat"]=1000000000
+    d["duration_ticks"]=16000000000
+    with pytest.raises(audio.AudioError,match="memory overflow"):
+        audio.compile_to_nwas(d)

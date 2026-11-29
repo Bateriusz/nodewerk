@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import film_resources
+import film_scene_table as scene_table
 import nw13_geometry as geometry
 import nw13_history as history
 import nw13_particles as particles
@@ -23,7 +25,7 @@ WORK_PROFILES = {
     # independent player allocation budget. A larger raster needs a new proof.
     "inspection-v1": (512, 288, 6_500_000_000),
     # A separate bounded allocation/work envelope, never a throughput claim.
-    "production-v1": (1920, 1080, 225_000_000_000),
+    "production-v1": (65535*THREAD_GROUP[0],65535*THREAD_GROUP[1],None),
 }
 
 
@@ -220,19 +222,29 @@ def admit_film(document, root, **dispatch_options):
     steps = rendering["max_steps"]
     ray_length = float(rendering["max_distance"])
     epsilon = float(rendering["epsilon"])
-    if not (type(steps) is int and 1 <= steps <= 128
-            and 0 < ray_length <= 128 and 1e-5 <= epsilon <= 0.05):
-        raise ValueError("film ray steps, length or epsilon exceed the common limits")
-    if (type(rendering["samples"]) is not int or rendering["samples"] != 1
-            or type(rendering["shadows"]) is not bool or type(rendering["reflection_bounces"]) is not int
-            or rendering["reflection_bounces"] not in (0, 1)):
-        raise ValueError("film common pass supports one sample and zero or one reflection bounce")
-    if not (1 <= len(scene.objects) <= 32 and len(scene.lights) <= 8):
+    production = dispatch.profile=="production-v1"
+    if production:
+        if (type(steps) is not int or not 1<=steps<=0xfffffffe or not math.isfinite(ray_length)
+                or not 0<ray_length<=1e12 or not max(1e-5,ray_length*2**-24)<=epsilon<=0.05):
+            raise ValueError("film finite ray steps/distance/epsilon do not ensure float32 forward progress")
+        if (type(rendering["samples"]) is not int or not 1<=rendering["samples"]<=0xfffffffe or
+            type(rendering["reflection_bounces"]) is not int or not 0<=rendering["reflection_bounces"]<=0xfffffffe or
+            type(rendering["shadows"]) is not bool):
+            raise ValueError("film samples and reflection_bounces must be finite uint loop counts")
+    else:
+        if not (type(steps) is int and 1 <= steps <= 128
+                and 0 < ray_length <= 128 and 1e-5 <= epsilon <= 0.05):
+            raise ValueError("film ray steps, length or epsilon exceed the common limits")
+        if (type(rendering["samples"]) is not int or rendering["samples"] != 1
+                or type(rendering["shadows"]) is not bool or type(rendering["reflection_bounces"]) is not int
+                or rendering["reflection_bounces"] not in (0, 1)):
+            raise ValueError("film common pass supports one sample and zero or one reflection bounce")
+    if not scene.objects or (dispatch.profile != "production-v1" and (len(scene.objects) > 32 or len(scene.lights) > 8)):
         raise ValueError("film common pass supports 1..32 objects and at most 8 lights")
     if any(geometry.field_lipschitz(recipes[obj.geometry], bounds[obj.geometry].expanded(4 * epsilon)) > MAX_FIELD_GRADIENT
            for obj in scene.objects.values()):
         raise ValueError("film solid gradient bound exceeds the supported trace budget")
-    if sum(len(t.keys) for obj in scene.objects.values() for t in obj.tracks.values()) > 128:
+    if dispatch.profile != "production-v1" and sum(len(t.keys) for obj in scene.objects.values() for t in obj.tracks.values()) > 128:
         raise ValueError("film common pass animation supports at most 128 object keys")
     emitter = None
     if "emitter" in settings.get("particles", {}):
@@ -245,13 +257,15 @@ def admit_film(document, root, **dispatch_options):
             raise ValueError("film emitter exceeds its animation key or scene bounds")
     effects = settings.get("effects", {})
     radius = effects.get("bloom", {}).get("radius", 0)
-    if type(radius) is not int or not 0 <= radius <= 2:
+    if type(radius) is not int or radius<0 or (not production and radius>2):
         raise ValueError("film common pass requires a bloom radius in 0..2")
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
-    if workload["work_units"] > workload["work_limit"]:
+    if production:
+        workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
+    elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
     return (prepared, recipes, bounds, scene, settings, emitter), dispatch, workload
@@ -379,7 +393,7 @@ def compile_film_song(song, document):
     nw13_audio.compile_sequence(song)
     seen = set()
     tracks = []
-    for track in song["tracks"]:
+    for track in nw13_audio.expanded_tracks(song):
         notes = []
         for note in track["notes"]:
             note_id = note.get("id")
@@ -398,7 +412,7 @@ def compile_film_song(song, document):
         tracks.append({**track, "notes": notes})
     if bindings.keys() - seen:
         raise ValueError(f"film audio bindings reference missing notes: {sorted(bindings.keys() - seen)}")
-    return nw13_audio.compile_to_nwas({**song, "tracks": tracks})
+    return nw13_audio.compile_to_nwas({**song, "patterns": [], "tracks": tracks})
 
 
 def _camera(scene):
@@ -469,6 +483,23 @@ def _objects(scene, bounds, recipes, names, epsilon, *, shared=False):
     lines.append("default:m.base=0;m.emission=0;m.response=0;return m;}}")
     return "\n".join(lines)
 
+
+def _field_ids(scene):
+    return {name:i for i,name in enumerate(sorted({obj.geometry for obj in scene.objects.values()}))}
+
+def packed_scene(scene, recipes, bounds, epsilon):
+    return scene_table.pack(scene,recipes,bounds,_field_ids(scene),_bounds_tree(scene,bounds,epsilon),epsilon)
+
+def _packed_functions(scene,names):
+    fields=_field_ids(scene)
+    return "\n".join((
+        f"#define OBJECT_COUNT {len(scene.objects)}u",
+        TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
+        "[noinline] float objectFieldScalar(uint field,float x,float y,float z){float3 p=float3(x,y,z);switch(field){",
+        *(f"case {i}u:return {names[name]}(p);" for name,i in fields.items()),
+        "default:return 1e20;}}",
+        "float objectField(uint index,float3 p){return objectFieldScalar(sceneData.Load(sceneObject(index)+4),p.x,p.y,p.z);}",
+    ))
 
 def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
@@ -698,6 +729,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "GROUP_X": dispatch.thread_group[0], "GROUP_Y": dispatch.thread_group[1],
             "BLOOM_RADIUS": int(bloom.get("radius", 0)),
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
+            **({"RAY_SAMPLES":rendering["samples"]} if production else {}),
             "SHADOWS": int(rendering["shadows"]), "REFLECTIONS": rendering["reflection_bounces"],
             "MISS_RADIANCE": _literal(rendering["miss_radiance"]), "EXPOSURE": _literal(tone.get("exposure", 1)),
             "GAMMA": _literal(tone.get("gamma", 2.2)), "TONEMAP_ENABLED": int("tonemap" in effects),
@@ -706,8 +738,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         }.items()
     )).replace("/* FILM_DATA */", "\n".join((
         solid_functions, timeline, _camera(scene),
-        *([_broad_phase(scene, bounds, rendering["epsilon"])] if production else []),
-        _objects(scene, bounds, recipes, names, rendering["epsilon"], shared=shared),
+        _packed_functions(scene,names) if production else _objects(scene,bounds,recipes,names,rendering["epsilon"],shared=shared),
         _lights(scene, settings, onsets),
         (_particle_code if production else _qualification_particle_code)(emitter, scene),
     ))).replace("FILM_ENTRY", entry_point)
@@ -725,7 +756,8 @@ class FrameOracle:
         self.feedback = history.read_feedback(document)
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
-        self.renderer = nw13_render.Renderer(self.scene, prepared.document, width=self.width, height=self.height, **{
+        self.renderer = nw13_render.Renderer(self.scene, prepared.document, width=self.width, height=self.height,
+                                             production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
                                             "shadows", "reflection_bounces", "miss_radiance")
         })
@@ -901,7 +933,7 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
     rendering = settings["rendering"]
-    if rendering["max_distance"] > 64.0:
+    if dispatch.profile != "production-v1" and rendering["max_distance"] > 64.0:
         raise ValueError("inline ray lowering admits rays of at most 64 units")
     shaders, diagnostics = compiler.lower_to_fused_hlsl(
         document, target="cs_6_5", thread_group=dispatch.thread_group,
@@ -922,7 +954,7 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
     hex_rows = [",".join(f"0x{value:02x}" for value in dxil[start:start+24])
                 for start in range(0, len(dxil), 24)]
     header.write_text(
-        "#pragma once\n#include <d3d12.h>\n"
+        f"#pragma once\n#define NW_FILM_SCENE_TABLE {int(dispatch.profile=='production-v1')}\n#include <d3d12.h>\n"
         "inline constexpr D3D12_RAYTRACING_AABB kFilmRayBounds[]={\n" + ",\n".join(tuples) + "\n};\n"
         "inline constexpr unsigned char kFilmRayDxil[]={\n" + ",\n".join(hex_rows) + "\n};\n",
         encoding="utf-8", newline="\n",

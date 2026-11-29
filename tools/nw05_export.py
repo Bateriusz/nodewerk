@@ -320,7 +320,7 @@ def emitted_requirements(package: nwp.NwpPackage) -> dict[str, Any]:
     }
     if package.audio_song is not None:
         payload["audio_capability"] = {
-            "format": "NWAS", "version": 1, "clock": "wasapi_endpoint",
+            "format": "NWAS", "version": int.from_bytes(package.audio_song[4:8], "little"), "clock": "wasapi_endpoint",
             "song_sha256": hashlib.sha256(package.audio_song).hexdigest(),
         }
     return payload
@@ -893,12 +893,17 @@ def _attach_audio_manifest(manifest: dict[str, Any], song: bytes,
     manifest["audio"] = {
         "format": "NWAS", "version": int(decoded["version"]),
         "duration_ticks": duration,
-        "sample_rate": 48000, "channels": 2 if decoded["version"] == 2 else 1,
+        "sample_rate": 48000, "channels": 1 if decoded["version"] == 1 else 2,
         "bits_per_sample": 16,
         "clock": "wasapi_endpoint", "initialization_failure": "fail",
         "song_sha256": hashlib.sha256(song).hexdigest(),
         "song_bytes": len(song), "package_section": "AUDI",
     }
+    if decoded["version"] == 3:
+        # The generated specialized player binds this exact immutable payload;
+        # its pool can use the actual admitted peak rather than the default host
+        # budget. An unrelated score cannot borrow it: the digest is checked.
+        manifest["audio"]["active_voice_budget"] = audio_song.peak_voices(decoded)
     if presentation_cues is not None:
         manifest["audio"]["presentation_cues"] = dict(presentation_cues)
     retained = manifest["retained"]
@@ -913,11 +918,17 @@ def _audio_playback_source(audio: Mapping[str, Any], *, benchmark=False) -> str:
     expected = audio["song_sha256"]
     if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
         raise ExportError("invalid audio manifest digest")
+    resources = ""
+    if audio.get("version") == 3:
+        active = audio.get("active_voice_budget")
+        if type(active) is not int or not 1 <= active <= int(audio["song_bytes"]) // 28:
+            raise ExportError("invalid specialized active voice budget")
+        resources = f", nw::audio::AudioResources{{{int(audio['song_bytes'])}u, {active}u}}"
     return f"""    const auto& song_bytes = player.package().audio_song;
     nw::audio::Song song{{}};
     if (!song_bytes || song_bytes->size() != {int(audio["song_bytes"])}u ||
         nw::package::Sha256Hex(*song_bytes) != "{expected}" ||
-        !nw::audio::DecodeSong(song_bytes->data(), song_bytes->size(), song)) return 70;
+        !nw::audio::DecodeSong(song_bytes->data(), song_bytes->size(), song{resources})) return 70;
 #if NW_AUDIO_MEASURE_SYNTHESIS_ONLY
     // Nonshipping attribution probe: retain the real decoder/synthesis path
     // with the identical input, without linking the Windows output layer.
@@ -2584,6 +2595,14 @@ def _build_graph_derived_package(
             )
             next_parameter_id += 1
 
+    table_parameter=next((p for p in compiled_package.parameters if p.type=="film_scene_v1"),None)
+    if table_parameter is not None:
+        from film_scene_table import RESOURCE_ID
+        if any(r.resource_id==RESOURCE_ID for r in resources) or texture_by_render:
+            raise ExportError("film scene input cannot alias another graph input")
+        resources.append(next(r for r in compiled_package.resources if r.resource_id==RESOURCE_ID))
+        uploaded_resources.append(RESOURCE_ID)
+        parameters.append(nwp.replace(table_parameter,parameter_id=next_parameter_id))
     root_signatures = list(compiled_package.root_signatures)
     if not root_signatures:
         raise ExportError(
@@ -2749,6 +2768,8 @@ def _build_graph_derived_package(
             if render_node_id is not None
             else None
         )
+        if table_parameter is not None:
+            texture_id=RESOURCE_ID
         if texture_id is not None:
             frame.append(
                 nwp.Instruction(

@@ -277,10 +277,10 @@ def _parse_track(channel: str, doc: Mapping[str, Any], duration: int) -> TypedTr
             [_diagnostic("scene_unknown_track_channel", f"unsupported track channel '{channel}'", channel=channel)],
         )
     keys_doc = doc.get("keys")
-    if not isinstance(keys_doc, list) or not 2 <= len(keys_doc) <= 4096:
+    if not isinstance(keys_doc, list) or not 2 <= len(keys_doc):
         raise SceneError(
-            f"track '{channel}' needs 2..4096 keys",
-            [_diagnostic("scene_invalid_track", f"track '{channel}' needs 2..4096 keys", channel=channel)],
+            f"track '{channel}' needs at least two keys",
+            [_diagnostic("scene_invalid_track", f"track '{channel}' needs at least two keys", channel=channel)],
         )
     keys: list[TrackKey] = []
     previous_tick = -1
@@ -576,33 +576,20 @@ def compile_scene(
 
 
 def _check_hierarchy_cycles(objects: Mapping[str, SceneObject]) -> None:
-    visiting: set[str] = set()
-    depths: dict[str, int] = {}
-
-    def visit(identifier: str, trail: list[str]) -> int:
-        if len(trail) > 64:
-            raise SceneError("scene hierarchy depth exceeds 64", [
-                _diagnostic("scene_hierarchy_depth_exceeded", "scene hierarchy depth exceeds 64", object_id=identifier),
-            ])
-        if identifier in depths:
-            return depths[identifier]
-        if identifier in visiting:
-            raise SceneError(
-                "scene hierarchy contains a cycle: " + " -> ".join(trail + [identifier]),
-                [_diagnostic("scene_hierarchy_cycle", "scene hierarchy contains a cycle", object_id=identifier, trail=trail + [identifier])],
-            )
-        visiting.add(identifier)
-        parent = objects[identifier].parent
-        depth = 0 if parent is None else visit(parent, trail + [identifier]) + 1
-        visiting.remove(identifier)
-        depths[identifier] = depth
-        return depth
-
-    for identifier in objects:
-        if visit(identifier, []) > 64:
-            raise SceneError("scene hierarchy depth exceeds 64", [
-                _diagnostic("scene_hierarchy_depth_exceeded", "scene hierarchy depth exceeds 64", object_id=identifier),
-            ])
+    # One directed parent per node. Visit each edge once; graph cardinality,
+    # not Python stack depth, bounds this walk.
+    done=set()
+    for ident in objects:
+        path={}
+        parent=ident
+        while parent is not None and parent not in done:
+            if parent in path:
+                cycle=list(path)[path[parent]:]+[parent]
+                raise SceneError("scene hierarchy contains a cycle: "+" -> ".join(cycle),
+                    [_diagnostic("scene_hierarchy_cycle","scene hierarchy contains a cycle",object_id=parent,trail=cycle)])
+            path[parent]=len(path)
+            parent=objects[parent].parent
+        done.update(path)
 
 
 def _component_bounds(obj: SceneObject, component: str) -> tuple[Vec3, Vec3]:

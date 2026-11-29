@@ -124,15 +124,18 @@ class Renderer:
         reflection_bounces: int = 1,
         miss_radiance: Sequence[float] = (0.035, 0.045, 0.065),
         backend: str = "common",
+        production_resources: bool = False,
     ) -> None:
-        if not 1 <= width <= 2048 or not 1 <= height <= 2048:
+        if not production_resources and (max(width,height)>2048 or max_steps>512 or samples>8 or reflection_bounces>1):
+            raise RenderError("historical verification profile exceeded")
+        if min(width,height)<1 or width*height*16>64*1024**2:
             raise RenderError("render dimensions are outside the bounded range")
-        if not 1 <= max_steps <= 512:
+        if not 1 <= max_steps < 0xffffffff:
             raise RenderError("ray march steps are outside the bounded range")
-        if not 1 <= samples <= 8:
-            raise RenderError("ray samples must be in 1..8")
-        if not 0 <= reflection_bounces <= 1:
-            raise RenderError("reflection bounces must be 0 or 1")
+        if not 1 <= samples < 0xffffffff:
+            raise RenderError("invalid ray sample loop length")
+        if not 0 <= reflection_bounces < 0xffffffff:
+            raise RenderError("invalid reflection loop length")
         if backend != "common":
             raise RenderError("optional film rendering requires the native GPU artifact")
         self.scene = scene
@@ -382,29 +385,29 @@ class Renderer:
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
         for row, y in enumerate(range(y0, y1)):
-            ny = (1.0 - 2.0 * (y + 0.5) / height) * tangent
             for column, x in enumerate(range(x0, x1)):
-                nx = (2.0 * (x + 0.5) / width - 1.0) * tangent * camera.aspect
-                direction = _normalize((
-                    forward[0] + right[0] * nx + up[0] * ny,
-                    forward[1] + right[1] * nx + up[1] * ny,
-                    forward[2] + right[2] * nx + up[2] * ny,
-                ))
-                view_projection = _dot(direction, forward)
-                near_distance = camera.near / view_projection
-                far_distance = min(camera.far / view_projection, self.max_distance)
-                start = tuple(camera.position[i] + direction[i] * near_distance for i in range(3))
-                hit = self.trace(start, direction, max_distance=far_distance - near_distance)
-                local_pixel = row * region_width + column
-                pixel = local_pixel * 4
-                if hit is None:
-                    color = self._miss(direction)
-                else:
-                    color = self.shade(hit, direction)
-                    depth[local_pixel] = (hit.distance + near_distance) * view_projection
-                image[pixel] = color[0]
-                image[pixel + 1] = color[1]
-                image[pixel + 2] = color[2]
+                local_pixel=row*region_width+column
+                pixel=local_pixel*4
+                for sample in range(self.samples):
+                    sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
+                    ny=(1.0-2.0*(y+sy)/height)*tangent
+                    nx = (2.0 * (x + sx) / width - 1.0) * tangent * camera.aspect
+                    direction = _normalize((
+                        forward[0] + right[0] * nx + up[0] * ny,
+                        forward[1] + right[1] * nx + up[1] * ny,
+                        forward[2] + right[2] * nx + up[2] * ny,
+                    ))
+                    view_projection = _dot(direction, forward)
+                    near_distance = camera.near / view_projection
+                    far_distance = min(camera.far / view_projection, self.max_distance)
+                    start = tuple(camera.position[i] + direction[i] * near_distance for i in range(3))
+                    hit = self.trace(start, direction, max_distance=far_distance - near_distance)
+                    if hit is None:
+                        color = self._miss(direction)
+                    else:
+                        color = self.shade(hit, direction)
+                        depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
+                    for c in range(3): image[pixel+c]+=color[c]/self.samples
                 image[pixel + 3] = 1.0
         return image, depth
 

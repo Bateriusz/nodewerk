@@ -2,7 +2,7 @@
 """NW-13 versioned instrument/sequence payload and deterministic offline audio.
 
 The public authoring payload is ``nw13.instrument-sequence`` version 2.  It
-compiles to the versioned NWAS v2 container consumed by the shared
+compiles to the compatible NWAS v2 or extended v3 container consumed by the shared
 PackagePlayer/procedural-audio implementation, carrying waveform, seed,
 envelope, filter, pan, bus and automation.  The preserved NWAS v1 decoder
 remains byte-canonical for older payloads.  The sample clock is the
@@ -10,7 +10,7 @@ authoritative 48 kHz timeline.
 
 This module never changes NWAS v1: ``tools.audio_song.compile_song`` remains
 the normative v1 writer and ``decode_song`` preserves v1 while dispatching the
-v2 container.
+v2 and v3 containers.
 """
 
 from __future__ import annotations
@@ -178,10 +178,10 @@ def _compile_instrument(document: Mapping[str, Any]) -> Instrument:
     if not isinstance(envelope_doc, Mapping):
         raise AudioError(f"instrument {identifier}.envelope must be an object")
     envelope = Envelope(
-        attack_ticks=_integer(envelope_doc.get("attack_ticks", 240), "attack_ticks", minimum=0, maximum=3600 * TICK_RATE_HZ),
-        decay_ticks=_integer(envelope_doc.get("decay_ticks", 960), "decay_ticks", minimum=0, maximum=3600 * TICK_RATE_HZ),
+        attack_ticks=_integer(envelope_doc.get("attack_ticks", 240), "attack_ticks", minimum=0, maximum=0xFFFFFFFF),
+        decay_ticks=_integer(envelope_doc.get("decay_ticks", 960), "decay_ticks", minimum=0, maximum=0xFFFFFFFF),
         sustain=_number(envelope_doc.get("sustain", 0.7), "sustain", minimum=0.0, maximum=1.0),
-        release_ticks=_integer(envelope_doc.get("release_ticks", 2400), "release_ticks", minimum=0, maximum=3600 * TICK_RATE_HZ),
+        release_ticks=_integer(envelope_doc.get("release_ticks", 2400), "release_ticks", minimum=0, maximum=0xFFFFFFFF),
     )
     return Instrument(
         id=identifier,
@@ -195,6 +195,77 @@ def _compile_instrument(document: Mapping[str, Any]) -> Instrument:
     )
 
 
+def expanded_tracks(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Resolve finite, non-recursive authored clips into canonical note rows once.
+
+    Validate every repeat's time extent and the aggregate resource requirement
+    before materializing even the first repeated event. A pattern cannot reference
+    another pattern, and a pattern must contain a positive-duration note.
+    """
+    duration = _integer(document.get("duration_ticks"), "duration_ticks", minimum=1,
+                        maximum=audio_song.MAX_EXACT_TICK)
+    pattern_docs = document.get("patterns", [])
+    tracks = document.get("tracks", [])
+    budget = document.get("budget", {})
+    if not isinstance(pattern_docs, list) or not isinstance(tracks, list) or not isinstance(budget, Mapping):
+        raise AudioError("patterns/tracks must be arrays and budget must be an object")
+    memory = budget.get("max_memory_bytes", 16 * 1024 * 1024)
+    if type(memory) is not int or memory <= 0:
+        raise AudioError("max_memory_bytes must be a positive integer")
+    patterns = {}
+    for definition in pattern_docs:
+        if not isinstance(definition, Mapping) or set(definition) != {"id","length_ticks","notes"}:
+            raise AudioError("pattern requires id, length_ticks and notes")
+        name = definition["id"]
+        if not isinstance(name, str) or not name or name in patterns:
+            raise AudioError("invalid or duplicate pattern id")
+        length = _integer(definition["length_ticks"], "pattern.length_ticks", minimum=1,
+                          maximum=audio_song.MAX_EXACT_TICK)
+        rows = definition["notes"]
+        if not isinstance(rows, list) or not rows:
+            raise AudioError("pattern requires a nonempty note list")
+        for note in rows:
+            if not isinstance(note, Mapping):
+                raise AudioError("pattern note must be an object")
+            t = _integer(note.get("tick"), "pattern.note.tick", minimum=0, maximum=length-1)
+            _integer(note.get("duration"), "pattern.note.duration", minimum=1, maximum=min(0xffffffff,length-t))
+        patterns[name] = length, rows
+    plans = []
+    total = 0
+    for track in tracks:
+        if not isinstance(track, Mapping) or not isinstance(track.get("notes",[]),list) or not isinstance(track.get("clips",[]),list):
+            raise AudioError("track notes/clips must be arrays")
+        total += len(track.get("notes", []))
+        clips = []
+        for clip in track.get("clips", []):
+            if not isinstance(clip,Mapping) or set(clip) - {"pattern","start_tick","repeat"}:
+                raise AudioError("invalid clip")
+            name = clip.get("pattern")
+            if not isinstance(name,str) or name not in patterns:
+                raise AudioError("clip references an unknown pattern")
+            length, rows = patterns[name]
+            start = _integer(clip.get("start_tick"), "clip.start_tick", minimum=0, maximum=duration-1)
+            repeat = _integer(clip.get("repeat",1), "clip.repeat", minimum=1, maximum=(duration-start)//length)
+            total += repeat * len(rows)
+            clips.append((start, repeat, length, rows))
+        plans.append((track, clips))
+    required = total * 128 + 4096
+    if required > memory:
+        raise AudioError("audio memory overflow", [_diagnostic("audio_memory_overflow",
+            "expanded notes exceed the working-set budget; reduce repetitions or increase max_memory_bytes",
+            bytes=required, available=memory)])
+    result = []
+    for track, clips in plans:
+        rows = list(track.get("notes", []))
+        for c, (start, repeat, length, notes) in enumerate(clips):
+            for r in range(repeat):
+                for i,note in enumerate(notes):
+                    rows.append({**note, "tick": start+r*length+note["tick"],
+                                 "id": f"{track.get('id','track')}@{c}:{r}:{i}:{note.get('id','')}"})
+        result.append({**{k:v for k,v in track.items() if k!="clips"}, "notes":rows})
+    return result
+
+
 def compile_sequence(document: Mapping[str, Any]) -> Sequence:
     if not isinstance(document, Mapping):
         raise AudioError("sequence must be an object")
@@ -205,10 +276,10 @@ def compile_sequence(document: Mapping[str, Any]) -> Sequence:
         )
     if document.get("tick_rate_hz", TICK_RATE_HZ) != TICK_RATE_HZ:
         raise AudioError("the authoritative audio tick rate is 48000 Hz")
-    duration = _integer(document.get("duration_ticks"), "duration_ticks", minimum=1, maximum=TICK_RATE_HZ * 3600)
+    duration = _integer(document.get("duration_ticks"), "duration_ticks", minimum=1, maximum=audio_song.MAX_EXACT_TICK)
     instruments_doc = document.get("instruments", [])
-    if not isinstance(instruments_doc, list) or not 1 <= len(instruments_doc) <= 64:
-        raise AudioError("sequence requires 1..64 instruments")
+    if not isinstance(instruments_doc, list) or not instruments_doc:
+        raise AudioError("sequence requires at least one instrument")
     instruments: dict[str, Instrument] = {}
     for entry in instruments_doc:
         if not isinstance(entry, Mapping):
@@ -218,14 +289,14 @@ def compile_sequence(document: Mapping[str, Any]) -> Sequence:
             raise AudioError(f"duplicate instrument id '{instrument.id}'")
         instruments[instrument.id] = instrument
     notes: list[Note] = []
-    tracks_doc = document.get("tracks", [])
+    tracks_doc = expanded_tracks(document)
     if not isinstance(tracks_doc, list):
         raise AudioError("tracks must be an array")
     for track in tracks_doc:
         if not isinstance(track, Mapping):
             raise AudioError("track entries must be objects")
         bus = track.get("bus", "music")
-        if bus not in BUSES:
+        if not isinstance(bus, str) or not bus:
             raise AudioError(f"track bus '{bus}' is unsupported")
         notes_doc = track.get("notes", [])
         if not isinstance(notes_doc, list):
@@ -237,7 +308,7 @@ def compile_sequence(document: Mapping[str, Any]) -> Sequence:
             if instrument_id not in instruments:
                 raise AudioError(f"note references unknown instrument '{instrument_id}'")
             tick = _integer(note_doc.get("tick"), "note.tick", minimum=0, maximum=duration - 1)
-            note_duration = _integer(note_doc.get("duration"), "note.duration", minimum=1, maximum=duration - tick)
+            note_duration = _integer(note_doc.get("duration"), "note.duration", minimum=1, maximum=min(0xFFFFFFFF, duration - tick))
             frequency = _integer(note_doc.get("frequency_millihz"), "note.frequency_millihz", minimum=1, maximum=20_000_000)
             notes.append(
                 Note(
@@ -256,7 +327,7 @@ def compile_sequence(document: Mapping[str, Any]) -> Sequence:
         if not isinstance(entry, Mapping):
             raise AudioError("automation entries must be objects")
         bus = entry.get("bus", "music")
-        if bus not in BUSES:
+        if not isinstance(bus, str) or not bus:
             raise AudioError(f"automation bus '{bus}' is unsupported")
         keys_doc = entry.get("keys", [])
         keys: list[AutomationKey] = []
@@ -270,7 +341,9 @@ def compile_sequence(document: Mapping[str, Any]) -> Sequence:
                 )
             )
         keys.sort(key=lambda key: key.tick)
-        automation[str(bus)] = tuple(keys)
+        if bus in automation:
+            raise AudioError(f"duplicate automation bus {bus!r}")
+        automation[bus] = tuple(keys)
     sequence = Sequence(duration, instruments, tuple(notes), automation, dict(document))
     _validate_budget(sequence, document.get("budget", {}))
     return sequence
@@ -280,7 +353,7 @@ def _validate_budget(sequence: Sequence, budget: Any) -> None:
     if not isinstance(budget, Mapping):
         budget = {}
     max_voices = budget.get("max_voices", 64)
-    if not isinstance(max_voices, int) or max_voices <= 0:
+    if type(max_voices) is not int or max_voices <= 0:
         raise AudioError("audio max_voices budget must be positive")
     # compile_sequence produces start-time order. A note ending at this tick
     # no longer occupies a slot. O(events log active), O(active) workspace.
@@ -294,14 +367,15 @@ def _validate_budget(sequence: Sequence, budget: Any) -> None:
     if maximum > max_voices:
         raise AudioError(
             "audio voice overflow",
-            [_diagnostic("audio_voice_overflow", "simultaneous voices exceed the declared budget", voices=maximum, max_voices=max_voices)],
+            [_diagnostic("audio_voice_overflow", "reduce simultaneous notes or increase measured max_voices", voices=maximum, max_voices=max_voices)],
         )
     memory_budget = budget.get("max_memory_bytes", 16 * 1024 * 1024)
-    estimated = len(sequence.notes) * 128 + len(sequence.instruments) * 256 + 4096
-    if not isinstance(memory_budget, int) or estimated > memory_budget:
+    estimated = (len(sequence.notes) * 128 + len(sequence.instruments) * 256 + 4096
+                 + sum(64 + len(keys) * 32 for keys in sequence.automation.values()) + maximum * 128)
+    if type(memory_budget) is not int or estimated > memory_budget:
         raise AudioError(
             "audio memory overflow",
-            [_diagnostic("audio_memory_overflow", "audio payload exceeds the declared memory budget", bytes=estimated)],
+            [_diagnostic("audio_memory_overflow", "reduce score working set or increase max_memory_bytes", bytes=estimated, available=memory_budget)],
         )
 
 
@@ -321,20 +395,17 @@ def _encode_v2(sequence: Sequence) -> bytes:
             "audio event underflow",
             [_diagnostic("audio_event_underflow", "NWAS requires at least one event")],
         )
-    if len(sequence.notes) > MAX_NWAS_EVENTS:
-        raise AudioError(
-            "audio event overflow",
-            [_diagnostic("audio_event_overflow", "NWAS accepts at most 64 events", events=len(sequence.notes))],
-        )
     instrument_list = list(sequence.instruments.values())
-    if not 1 <= len(instrument_list) <= MAX_INSTRUMENTS:
-        raise AudioError("audio instrument overflow")
     instrument_index = {instrument.id: index for index, instrument in enumerate(instrument_list)}
-    if len(sequence.automation) > MAX_AUTOMATION_BUSES:
-        raise AudioError("audio automation bus overflow")
-    for keys in sequence.automation.values():
-        if len(keys) > MAX_AUTOMATION_KEYS:
-            raise AudioError("audio automation key overflow")
+    names = {note.bus for note in sequence.notes} | sequence.automation.keys()
+    codes = dict(BUS_CODES)
+    codes.update({name: index for index, name in enumerate(sorted(names - codes.keys()), 2)})
+    scalable = (len(sequence.notes) > MAX_NWAS_EVENTS or len(instrument_list) > MAX_INSTRUMENTS
+        or len(codes) > 2 or any(len(keys) > MAX_AUTOMATION_KEYS for keys in sequence.automation.values())
+        or sequence.duration_ticks > audio_song.MAX_SONG_TICKS or any(
+            max(i.envelope.attack_ticks,i.envelope.decay_ticks,i.envelope.release_ticks) > audio_song.MAX_SONG_TICKS for i in instrument_list))
+    if max(len(sequence.notes),len(instrument_list),len(codes), *(len(k) for k in sequence.automation.values())) > 0xffffffff:
+        raise AudioError("score count cannot be represented by NWAS uint32")
     instruments = b"".join(
         NWAS_V2_INSTRUMENT.pack(
             WAVEFORM_CODES[instrument.waveform],
@@ -351,33 +422,33 @@ def _encode_v2(sequence: Sequence) -> bytes:
         for instrument in instrument_list
     )
     notes = b"".join(
-        NWAS_V2_NOTE.pack(
+        (audio_song.NWAS_V3_NOTE if scalable else NWAS_V2_NOTE).pack(
             note.tick,
             note.duration,
             note.frequency_millihz,
             _milli(note.velocity),
             instrument_index[note.instrument],
-            BUS_CODES[note.bus],
-            0,
+            codes[note.bus],
+            *(() if scalable else (0,)),
         )
         for note in sequence.notes
     )
     automation_parts = []
-    for bus, keys in sequence.automation.items():
-        automation_parts.append(NWAS_V2_AUTOMATION_HEADER.pack(BUS_CODES[bus], 0, 0, len(keys)))
-        automation_parts.extend(
-            NWAS_V2_AUTOMATION_KEY.pack(key.tick, _milli(key.value), 0) for key in keys
-        )
+    curves = sequence.automation.items()
+    if scalable:
+        curves = sorted(curves, key=lambda item: codes[item[0]])
+    for bus, keys in curves:
+        if scalable:
+            automation_parts.append(audio_song.NWAS_V3_CURVE.pack(codes[bus],len(keys)))
+            automation_parts.extend(audio_song.NWAS_V3_KEY.pack(key.tick,_milli(key.value)) for key in keys)
+        else:
+            automation_parts.append(NWAS_V2_AUTOMATION_HEADER.pack(codes[bus],0,0,len(keys)))
+            automation_parts.extend(NWAS_V2_AUTOMATION_KEY.pack(key.tick,_milli(key.value),0) for key in keys)
     return b"".join(
         [
-            NWAS_V2_HEADER.pack(
-                b"NWAS",
-                NWAS_V2_VERSION,
-                sequence.duration_ticks,
-                len(sequence.notes),
-                len(instrument_list),
-                len(sequence.automation),
-            ),
+            (audio_song.NWAS_V3_HEADER if scalable else NWAS_V2_HEADER).pack(b"NWAS", 3 if scalable else 2,
+                sequence.duration_ticks, len(sequence.notes),len(instrument_list),len(sequence.automation),
+                *((len(codes),) if scalable else ())),
             instruments,
             notes,
             *automation_parts,
@@ -440,15 +511,15 @@ def render_pcm(
         raise AudioError("channels must be 1 or 2")
     if first_sample < 0:
         raise AudioError("first_sample must be non-negative")
-    duration_samples = int(sequence.duration_ticks * sample_rate / TICK_RATE_HZ)
+    duration_samples = sequence.duration_ticks
     if sample_count is None:
         sample_count = max(0, duration_samples - first_sample)
     if sample_count < 0 or first_sample + sample_count > duration_samples:
         raise AudioError("render range exceeds the sequence duration")
     voices = []
     for note in sequence.notes:
-        start = int(note.tick * sample_rate / TICK_RATE_HZ)
-        end = int((note.tick + note.duration) * sample_rate / TICK_RATE_HZ)
+        start = note.tick
+        end = note.tick + note.duration
         if end <= first_sample or start >= first_sample + sample_count:
             continue
         instrument = sequence.instruments[note.instrument]
@@ -486,11 +557,17 @@ def render_pcm(
         for sample in range(begin, first_sample):
             advance_filter(voice, sample)
     output: list[int] = []
+    active = []
+    next_voice = 0
     for frame in range(sample_count):
         sample = first_sample + frame
         left = 0.0
         right = 0.0
-        for voice in voices:
+        active = [v for v in active if v["end"] > sample]
+        while next_voice < len(voices) and voices[next_voice]["start"] <= sample:
+            active.append(voices[next_voice])
+            next_voice += 1
+        for voice in active:
             start = voice["start"]
             end = voice["end"]
             if sample < start or sample >= end:
@@ -506,7 +583,7 @@ def render_pcm(
                     "audio filter state overflow",
                     [_diagnostic("audio_filter_state_overflow", "filter state became non-finite or unbounded", note_id=note.id)],
                 )
-            bus = sequence.automation_at(note.bus, sample * TICK_RATE_HZ / sample_rate)
+            bus = sequence.automation_at(note.bus, sample)
             amplitude = state * envelope * note.velocity * instrument.gain * bus
             left += amplitude * voice["left_gain"]
             right += amplitude * voice["right_gain"]

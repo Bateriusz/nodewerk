@@ -77,7 +77,7 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
         return leaves(child[0])+leaves(child[1])
     assert sorted(leaves(tree)) == list(range(len(scene.objects)))
     hlsl = film.emit(graph, root, entry_point="NativeFilm")
-    assert "firstbitlow(mask)" in hlsl and "found && occlusion" in hlsl
+    assert "node=next;continue;" in hlsl and "&& occlusion)return true;" in hlsl and "firstbitlow(mask)" not in hlsl
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
     assert "i+=GROUP_X*GROUP_Y" in hlsl
     assert hlsl.index("prepareDust(lane,group.xy,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
@@ -220,7 +220,8 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     _,_,work=film.admit_film(graph,root)
     hlsl=film.emit(graph,root,entry_point="Main")
     assert work["max_swept_aabb_tests"]>0 and work["max_particle_coverage_tests"]>work["max_particle_evaluations"]>0
-    assert all(text in hlsl for text in ("candidateMask", "prepareDust", "dustList"))
+    assert all(text in hlsl for text in ("sceneData.Load(40)", "prepareDust", "dustList"))
+    assert "candidateMask" not in hlsl
 
 
 def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
@@ -294,6 +295,12 @@ def test_inline_ray_query_is_only_a_candidate_source_for_ordered_solid_hits(fixt
     doc = production.load_production(ROOT, f"fixtures/{fixture}.production.json")
     graph, _ = production.film_graph(ROOT, doc)
     hlsl = film.emit(graph, graph.nodes["film"], entry_point="Main")
+    if fixture.startswith("nw14/"):
+        query=hlsl.split("while(query.Proceed())",1)[1].split("#else",1)[0]
+        assert "CandidatePrimitiveIndex" in query and "traceObject(" in query
+        assert "CommitProcedural" not in hlsl and "query.Abort" not in hlsl and "rayCandidates" not in hlsl
+        assert "candidate==hit.distance && i>=hit.objectId" in hlsl
+        return
     query = hlsl.split("while (query.Proceed())", 1)[1].split("#else", 1)[0]
     collecting, ordered = query.split("for (uint mask=rayCandidates", 1)
     assert "CandidatePrimitiveIndex" in collecting and "rayCandidates|=1u << index" in collecting

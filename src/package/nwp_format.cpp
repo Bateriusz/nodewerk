@@ -1,4 +1,6 @@
 #include "nwp_format.h"
+#include "../audio/nwas_wire.h"
+#include "film_scene_wire.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2059,6 +2061,10 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
             expected = 3u;
         } else if (parameter.type == "float4") {
             expected = 4u;
+        } else if (parameter.type == "film_scene_v1") {
+            expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
+            if(parameter.name!="nw.buffer.init.6" || parameter.phase!="initialization" ||
+               !filmwire::Valid(parameter.value)) error("package_film_scene_table","invalid immutable scene table");
         } else {
             error("package_parameter_type",
                   "unknown parameter type '" + parameter.type + "'");
@@ -3091,6 +3097,7 @@ static bool ValidAudioPayload(const std::uint8_t* bytes, std::size_t size) {
     const auto version = ReadU32(bytes + 4);
     if (version == 1u) return ValidAudioPayloadV1(bytes, size);
     if (version == 2u) return ValidAudioPayloadV2(bytes, size);
+    if (version == 3u) return nw::audio::wire::ValidV3(bytes, size);
     return false;
 }
 #endif
@@ -3128,6 +3135,13 @@ bool ValidatePackage(const Package& package,
     ValidateTransientBindingReuse(package.resources, package.frame,
                                   diagnostics);
     ValidateParameters(package.parameters, diagnostics);
+    bool has_scene_table=false;
+    for(const auto& p:package.parameters) if(p.type=="film_scene_v1"){
+        if(has_scene_table || !std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& r){
+            return r.resource_id==6u && r.kind=="buffer" && r.usage=="srv" && r.size_bytes==p.value.size();
+        })) AddDiagnostic(diagnostics,"package_film_scene_table","scene SRV allocation must match its immutable payload",std::string(kSectionParameters));
+        has_scene_table=true;
+    }
     ValidateRootSignatures(package.root_signatures, package.resources,
                            diagnostics);
     ValidateShaders(package.shaders, package.root_signatures, diagnostics);
@@ -3280,8 +3294,9 @@ bool ValidatePackage(const Package& package,
                 sampled_height = read_uint("nw05.present.height");
                 sampled_duration = read_uint("nw13.film.duration_ticks");
             }
+            const bool table_scene=std::any_of(package.parameters.begin(),package.parameters.end(),[](const ParameterRecord& p){return p.type=="film_scene_v1";});
             const auto has_sampled_schedule = [&] {
-                if (package.frame.size() != 17u || package.parameters.empty()) return false;
+                if (package.frame.size() != (table_scene?18u:17u) || package.parameters.empty()) return false;
                 // Keep in sync with nwp_package.sampled_scene_frame. A valid
                 // predecessor must run before the current UAV is written,
                 // and each SRV must bind its own immutable sample.
@@ -3289,7 +3304,7 @@ bool ValidatePackage(const Package& package,
                 struct Arg { Type type; std::uint64_t number; std::string_view text = {}; };
                 auto op = [&](std::size_t index, std::string_view opcode,
                               std::initializer_list<Arg> expected) {
-                    const auto& instruction = package.frame[index];
+                    const auto& instruction = package.frame[index==17u ? 4u : index+(table_scene && index>=4u ? 1u : 0u)];
                     if (instruction.opcode != opcode || instruction.operands.size() != expected.size()) return false;
                     std::size_t i = 0;
                     for (const auto& want : expected) {
@@ -3313,7 +3328,7 @@ bool ValidatePackage(const Package& package,
                 const Arg x{Type::U32, (sampled_width + 7u)/8u}, y{Type::U32, (sampled_height + 7u)/8u};
                 const Arg z{Type::U32, 1u}, sample{Type::ShaderRef, 1u}, feedback{Type::ShaderRef, 2u};
                 return op(0, "frame.set_timeline", {{Type::U32, package.parameters.front().parameter_id}, {Type::U64, 0u}}) &&
-                       op(1, "frame.set_root_signature", {{Type::RootSignatureRef, 1u}}) && constants(2) && table(3, 1u, 2u) &&
+                       op(1, "frame.set_root_signature", {{Type::RootSignatureRef, 1u}}) && constants(2) && table(3, 1u, 2u) && (!table_scene || table(17u,2u,6u)) &&
                        op(4, "frame.simulation_step", {x, y, z, sample, {Type::U32, history.state_id}}) && constants(5) &&
                        op(6, "frame.dispatch", {x, y, z, sample}) && barrier(7, 2u) &&
                        op(8, "frame.copy_buffer", {{Type::ResourceRef, 2u}, {Type::ResourceRef, 4u},
@@ -3324,14 +3339,14 @@ bool ValidatePackage(const Package& package,
                        op(16, "frame.present", {{Type::ResourceRef, 5u}});
             };
             if (sampled && (package.history.size() != 1u ||
-                !sampled_width || sampled_width > 1920u || !sampled_height || sampled_height > 1080u ||
+                !sampled_width || sampled_width > (table_scene?kMaxTexture2dDimension:1920u) || !sampled_height || sampled_height > (table_scene?kMaxTexture2dDimension:1080u) ||
                 !sampled_duration || sampled_duration > 48'000u * 3'600u ||
                 package.parameters.empty() || package.parameters.front().name != "time" ||
                 package.parameters.front().type != "uint" ||
                 !package.release_checkpoints.empty() || !history.initial_state.empty() ||
                 history.initial_value != "rebuild-previous-sample" ||
                 history.reset_policy != "on-seek" || history.flags != 0u ||
-                history.values_per_element != 4u || history.element_count > 1920u * 1080u ||
+                history.values_per_element != 4u || history.element_count > (table_scene?kMaxBufferBytes/16u:1920u*1080u) ||
                 history.element_count != static_cast<std::uint64_t>(sampled_width) * sampled_height ||
                 history.current_resource_id != 2u || history.previous_resource_id != 3u || !has_sampled_schedule())) {
                 AddDiagnostic(diagnostics, "package_history_sampled_schedule",
@@ -4682,7 +4697,7 @@ std::string InspectJson(const Package& package, bool valid,
     if (valid) {
 #if NW_PACKAGE_AUDIO
         if (package.audio_song.has_value()) {
-            out << ",\"audio_extension\":{\"format\":\"NWAS\",\"version\":1,\"clock\":\"wasapi_endpoint\",\"duration_ticks\":"
+            out << ",\"audio_extension\":{\"format\":\"NWAS\",\"version\":" << ReadU32(package.audio_song->data() + 4) << ",\"clock\":\"wasapi_endpoint\",\"duration_ticks\":"
                 << ReadU64(package.audio_song->data() + 8)
                 << ",\"song_bytes\":" << package.audio_song->size()
                 << ",\"song_sha256\":" << JsonEscape(Sha256Hex(*package.audio_song)) << "}";

@@ -15,7 +15,7 @@ namespace nw::film {
 using Microsoft::WRL::ComPtr;
 inline constexpr D3D12_SHADER_BYTECODE kShader{kFilmRayDxil, sizeof(kFilmRayDxil)};
 inline constexpr UINT kBoxCount = static_cast<UINT>(std::size(kFilmRayBounds));
-static_assert(kBoxCount && kBoxCount <= 32);
+static_assert(kBoxCount > 0 && std::size(kFilmRayBounds) <= UINT32_MAX);
 inline constexpr UINT64 kAccelerationBudget = 16ull * 1024 * 1024;
 
 inline bool Supported(ID3D12Device* device) {
@@ -31,12 +31,17 @@ inline HRESULT Root(ID3D12Device* device, ID3D12RootSignature** root) {
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     range.NumDescriptors = 1;
-    D3D12_ROOT_PARAMETER parameters[3]{};
+    D3D12_ROOT_PARAMETER parameters[kSampleTlasRootParameter+1]{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameters[0].Constants.Num32BitValues = 4;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[1].DescriptorTable = {1, &range};
-    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    parameters[kSampleTlasRootParameter].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+#if defined(NW_FILM_SCENE_TABLE) && NW_FILM_SCENE_TABLE
+    D3D12_DESCRIPTOR_RANGE input{};input.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_SRV;input.NumDescriptors=1;
+    parameters[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;parameters[2].DescriptorTable={1,&input};
+    parameters[kSampleTlasRootParameter].Descriptor.ShaderRegister=1;
+#endif
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = static_cast<UINT>(std::size(parameters));
     desc.pParameters = parameters;

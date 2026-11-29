@@ -36,11 +36,30 @@ the sample and disclose the raw observations. No percentage waiver or blanket
 
 | Subsystem | Baseline source and restriction | Architectural cause / treatment |
 |---|---|---|
-| Film preflight | `tools/nw13_film.py`, `PROFILES`, `bounded_work`, `prepare`, `projected`: production 225B, 1080p, 32 objects, eight lights, 128 keys, single effect | Fixed whole-scene multiplied cost; distinguish actual live dispatch/resources and measured runtime from old proof profiles. |
+| Film preflight | `tools/nw13_film.py`, `WORK_PROFILES`, `_workload`, `admit_film`, `project_inspection_rasters`: production 225B, 1080p, 32 objects, eight lights, 128 keys, single effect | Fixed whole-scene multiplied cost; distinguish actual live dispatch/resources and measured runtime from old proof profiles. |
 | Lowering | `tools/nw13_film.py` / `shaders/nw13/film.hlsl`, common/DXR candidate mask, per-group frame array and generated tracks | Group-local storage and uint32 masks cannot scale by simply admitting larger arrays. Preserve stable tie/occlusion. |
 | Geometry | `tools/nw13_geometry.py:Budget,_prepare_node,prepare`, `schemas/nw13-geometry-graph.v1.json` | Expanded-node/repeat/depth, primitive, memory and eval estimates mix different resources. Distinguish shared DAG storage from repeated evaluation and retain finite traversal. |
-| Timeline | `tools/nw13_scene.py:_compile_track,_check_hierarchy_cycles,world_matrix`, `schemas/nw13-scene.v1.json` | Parent DFS depth 64, track key cap 4096 and linear interpolation scan; finite explicit object graph can be checked iteratively. |
+| Timeline | `tools/nw13_scene.py:_parse_track,_check_hierarchy_cycles,world_matrix`, `schemas/nw13-scene.v1.json` | Parent DFS depth 64, track key cap 4096 and linear interpolation scan; finite explicit object graph can be checked iteratively. |
 | Particles | `tools/nw13_particles.py`, `tools/nw13_film.py`, shader | Authoring count and native reconstruction are separately bounded; do not admit data the renderer cannot execute. |
 | Audio | `tools/nw13_audio.py:compile_sequence,_validate_budget,_encode_v2`, `tools/audio_song.py:decode_v2`, `src/audio/procedural_audio.{h,cpp}` | Total events vs simultaneous voices, static tables and full-song scans. Keep immutable sorted records and sparse active scheduling. |
 | Audio second pass | `src/package/nwp_format.cpp:ValidAudioPayloadV2`, `fixtures/audio/offline.cpp`, `tools/audio_presentation_cues.py` and compact/studio | Duplicate independent readers and proof-specific buffers: changing only the author or decoder cannot produce a playable export. |
 | Proof limits | `tools/nw13_physical_inspection.py`, historical profiles | Capture size/time and historical artifact-specific proof are not admission for an authored production. |
+
+### Audio disposition (implementation cross-check)
+
+* Source/schema: `tools/nw13_audio.py:expanded_tracks,compile_sequence,_validate_budget`
+  compile reusable, nonrecursive clips, check expanded storage before copying and admit
+  simultaneous half-open intervals rather than a total-event quota.
+* Format: `tools/audio_song.py:decode_song,decode_v2`, `src/audio/nwas_wire.h`,
+  `src/audio/procedural_audio.cpp:DecodeSong,ValidateSong,PcmStream` and the independent
+  `src/package/nwp_format.cpp` validate v3 fields against available bytes and mix
+  from an indexed, actual-peak pool. V1/v2 retain their original wire limits.
+* Shipping: `tools/nw05_export.py:_attach_audio_manifest,_audio_playback_source`
+  bind the expanded score and its measured polyphony to its hash; compact packaging
+  wraps the canonical NWP bytes rather than rewriting AUDI. `src/studio/nw_studio_preview_host.cpp`
+  shares native decode, independent preview admission and the WASAPI worker.
+* Regression: `tests/test_nw13_audio.py` includes real C++ NWP v2/v3 round trips,
+  10,009 events, 80 instruments, 10 automated buses and all 10,000 audible onsets;
+  `tests/nw13_audio_contract.cpp` checks chunk and seek PCM. Hotel Corridor's
+  legacy native WAV SHA-256 remains `af9240e45dd482acccff553ca154c7b930c8cf5f5c3a847066a40ba631b9d258`.
+  No Windows/physical endpoint timing can be inferred from portable tests.

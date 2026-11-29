@@ -22,15 +22,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "Usage: nw_audio_offline song.nwas output.wav frame-plan.csv\n");
         return 10;
     }
-    constexpr auto max_payload = 28 + 40 * kMaxInstruments + 24 * kMaxEvents +
-        kMaxAutomationBuses * (8 + 16 * kMaxAutomationKeys);
-    std::array<std::uint8_t, max_payload + 1> bytes{};
-    std::ifstream input(argv[1], std::ios::binary);
+    std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
     if (!input) return 70;
-    input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    Song song{};
-    if (input.bad() || !DecodeSong(bytes.data(), static_cast<std::size_t>(input.gcount()), song))
+    const auto length = input.tellg();
+    if (length <= 0 || static_cast<std::uint64_t>(length) > AudioResources{}.payload_bytes)
         return 70;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), length)) return 70;
+    Song song{};
+    if (!DecodeSong(bytes.data(), bytes.size(), song)) return 70;
     const PcmFormat format = SongPcmFormat(song);
     const auto rate = format.sample_rate;
     const auto frame_bytes = format.channels * 2u;

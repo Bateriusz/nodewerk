@@ -203,7 +203,7 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
         spec = read_feedback(document)
         root_node = document.nodes[spec.film_id]
         data, dispatch, workload = nw13_film.admit_film(document, root_node)
-        _, _, _, scene, settings, _ = data
+        _, recipes, bounds, scene, settings, _ = data
         width, height = dispatch.extent
         timing, _ = nw13_film.film_timing(scene, settings)
         group = dispatch.thread_group
@@ -252,6 +252,13 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
     )
     feedback_root = replace(base_root, root_signature_id=2, dword_cost=7, bindings=feedback_bindings,
                             blob=nwp.make_root_signature_blob(base_root.family, feedback_bindings))
+    has_table = dispatch.profile=="production-v1"
+    if has_table:
+        import film_scene_table as fst
+        scene_bytes=nw13_film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
+        sample_bindings=base_root.bindings+(nwp.RootBinding("input","srv",0,0,2),)
+        base_root=replace(base_root,dword_cost=6,bindings=sample_bindings,
+                          blob=nwp.make_root_signature_blob(base_root.family,sample_bindings))
     shaders = tuple(replace(shader, root_signature_id=1 if shader.shader_id == sample_id else 2)
                     for shader in package.shaders)
     roots = (base_root, feedback_root)
@@ -281,6 +288,10 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
                             struct.pack("<I", scene.duration_ticks)),
     ]
 
+    if has_table:
+        resources += (buffer(fst.RESOURCE_ID, "input", "srv",len(scene_bytes)),)
+        parameters.append(nwp.ParameterRecord(6,fst.PARAMETER,"film_scene_v1","initialization",len(scene_bytes)//4,scene_bytes))
+
     def ins(opcode, *operands):
         return nwp.Instruction(opcode, tuple(nwp.InstructionOperand(kind, value) for kind, value in operands))
 
@@ -291,7 +302,9 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
         *(ins("init.create_pipeline", ("shader_ref", shader.shader_id), ("root_signature_ref", shader.root_signature_id))
           for shader in shaders),
     )
-    frame = nwp.sampled_scene_frame(width, height, parameters[0].parameter_id, 1)
+    if has_table:
+        initialization += (ins("init.upload_resource",("resource_ref",fst.RESOURCE_ID)),)
+    frame = nwp.sampled_scene_frame(width, height, parameters[0].parameter_id, 1, scene_table=has_table)
     declared_history = document.nodes[spec.node_id].history
     state = nwp.HistoryRecord(
         1, spec.node_id, OPERATOR, STATE_TYPE, INITIAL, "on-seek", 120,

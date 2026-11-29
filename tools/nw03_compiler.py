@@ -3131,12 +3131,19 @@ def _build_package(
         RootBinding("params", "cbv", 0, 0, 0),
         RootBinding("output", "uav", 0, 0, 1),
     )
+    scene_bytes = None
+    if film_dispatch and film_dispatch.profile == "production-v1":
+        import nw13_film as film
+        film_root = next(n for n in _reachable_shader_roots(document) if n.operator_id == film.OPERATOR)
+        _, recipes, bounds, scene, film_settings, _ = film.read_film(document, film_root)
+        scene_bytes = film.packed_scene(scene, recipes, bounds, film_settings["rendering"]["epsilon"])
+        bindings += (RootBinding("input","srv",0,0,2),)
     root_blob = nwp_package.make_root_signature_blob(PASS_FAMILY, bindings)
     root_signature = RootSignatureRecord(
         root_signature_id=1,
         family=PASS_FAMILY,
         convention=ROOT_SIGNATURE_CONVENTION,
-        dword_cost=5,
+        dword_cost=5 + int(scene_bytes is not None),
         blob=root_blob,
         bindings=bindings,
     )
@@ -3243,6 +3250,16 @@ def _build_package(
             ),
         ),
     ]
+    if scene_bytes is not None:
+        from film_scene_table import RESOURCE_ID, PARAMETER
+        resources.append(ResourceDescriptor(resource_id=RESOURCE_ID, name="input", kind="buffer",
+            format="DXGI_FORMAT_R32_UINT", usage="srv", pass_family=PASS_FAMILY,
+            binding_slot=0, binding_space=0, size_bytes=len(scene_bytes)))
+        parameters.append(ParameterRecord(6,PARAMETER,"film_scene_v1","initialization",len(scene_bytes)//4,scene_bytes))
+        ref=InstructionOperand("resource_ref",RESOURCE_ID)
+        initialization.extend((Instruction("init.create_resource",(ref,)), Instruction("init.upload_resource",(ref,))))
+        frame.append(Instruction("frame.set_descriptor_table",(InstructionOperand("u32",2),
+                    InstructionOperand("string","cbv_srv_uav"),ref)))
     if film_clock:
         frame.insert(0, Instruction("frame.set_timeline", (InstructionOperand("u32", 1), InstructionOperand("u64", 0))))
     for shader in shaders:

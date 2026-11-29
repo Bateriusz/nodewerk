@@ -126,7 +126,6 @@
         "keys": {
           "type": "array",
           "minItems": 2,
-          "maxItems": 4096,
           "items": { "$ref": "#/$defs/key" }
         }
       },

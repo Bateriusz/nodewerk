@@ -130,7 +130,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int"}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1"}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -3029,6 +3029,11 @@ def _validate_parameters(
             "uint": 1,
             "int": 1,
         }.get(parameter.type, 0)
+        if parameter.type == "film_scene_v1":
+            import film_scene_table as fst
+            expected_components = len(parameter.value)//4
+            if parameter.name != fst.PARAMETER or parameter.phase!="initialization" or not fst.validate(parameter.value):
+                error("package_film_scene_table","invalid initialization scene table")
         if parameter.component_count != expected_components:
             error(
                 "package_parameter_dimensions",
@@ -3703,6 +3708,10 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     )
     _validate_resources(package.resources, diagnostics)
     _validate_parameters(package.parameters, diagnostics)
+    scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
+    if scene_tables and (len(scene_tables)!=1 or not any(r.resource_id==6 and r.kind=="buffer" and
+            r.usage=="srv" and r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
+        diagnostics.append(package_diagnostic("package_film_scene_table","scene SRV allocation must match its immutable payload",section=SECTION_PARAMETERS))
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)
     _check_decoded_blob_budget(
@@ -3753,7 +3762,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     return diagnostics
 
 
-def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_id: int) -> tuple[Instruction, ...]:
+def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_id: int, *, scene_table=False) -> tuple[Instruction, ...]:
     """The v1 sampled History command ABI shared by emission and admission."""
     def ins(opcode, *operands):
         return Instruction(opcode, tuple(InstructionOperand(kind, value) for kind, value in operands))
@@ -3770,6 +3779,7 @@ def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_
     return (
         ins("frame.set_timeline", ("u32", timeline_parameter), ("u64", 0)),
         ins("frame.set_root_signature", ("root_signature_ref", 1)), constants, table(1, producer),
+        *((table(2,6),) if scene_table else ()),
         ins("frame.simulation_step", *shape, ("shader_ref", 1), ("u32", state_id)),
         constants, ins("frame.dispatch", *shape, ("shader_ref", 1)), barrier(producer),
         ins("frame.copy_buffer", ("resource_ref", producer), ("resource_ref", current), ("u64", width*height*16)),
@@ -3804,14 +3814,15 @@ def _validate_stateful_extension(
         diagnostics.append(package_diagnostic(
             "package_history_sampled_schedule", "sampled scene History cannot share recursive state or checkpoints",
             section=SECTION_HISTORY))
+    table_scene=any(p.type=="film_scene_v1" for p in package.parameters)
     sampled_dimensions = {}
     if sampled_records:
         for name in ("nw05.present.width", "nw05.present.height", "nw13.film.duration_ticks"):
             matching = [param for param in package.parameters if param.name == name]
             if len(matching) == 1 and matching[0].type == "uint" and len(matching[0].value) == 4:
                 sampled_dimensions[name] = struct.unpack("<I", matching[0].value)[0]
-        if (not 1 <= sampled_dimensions.get("nw05.present.width", 0) <= 1920
-                or not 1 <= sampled_dimensions.get("nw05.present.height", 0) <= 1080
+        if (not 1 <= sampled_dimensions.get("nw05.present.width", 0) <= (MAX_TEXTURE_2D_DIMENSION if table_scene else 1920)
+                or not 1 <= sampled_dimensions.get("nw05.present.height", 0) <= (MAX_TEXTURE_2D_DIMENSION if table_scene else 1080)
                 or not 1 <= sampled_dimensions.get("nw13.film.duration_ticks", 0) <= 48_000 * 3_600
                 or not package.parameters or package.parameters[0].name != "time"
                 or package.parameters[0].type != "uint"):
@@ -3883,14 +3894,14 @@ def _validate_stateful_extension(
         if sampled and (
             record.initial_value != "rebuild-previous-sample" or record.initial_state
             or record.reset_policy != "on-seek" or record.flags
-            or record.values_per_element != 4 or not 1 <= record.element_count <= 1920 * 1080
+            or record.values_per_element != 4 or not 1 <= record.element_count <= (MAX_BUFFER_BYTES//16 if table_scene else 1920*1080)
             or record.current_resource_id != 2 or record.previous_resource_id != 3
             or record.element_count != (sampled_dimensions.get("nw05.present.width", 0)
                                         * sampled_dimensions.get("nw05.present.height", 0))
             or not package.parameters
             or tuple(package.frame) != sampled_scene_frame(
                 sampled_dimensions.get("nw05.present.width", 0), sampled_dimensions.get("nw05.present.height", 0),
-                package.parameters[0].parameter_id, record.state_id)
+                package.parameters[0].parameter_id, record.state_id, scene_table=any(p.type=="film_scene_v1" for p in package.parameters))
         ):
             diagnostics.append(package_diagnostic(
                 "package_history_sampled_schedule", "sampled scene History has an invalid bounded predecessor contract",

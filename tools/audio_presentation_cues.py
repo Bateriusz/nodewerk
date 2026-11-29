@@ -22,20 +22,20 @@ def _sha256(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def _effect_indices(song: Mapping[str, Any], tick: int) -> list[int]:
-    return [
-        index
-        for index, note in enumerate(song["notes"])
-        if (note["tick"] == tick and note["bus"] == "effect" and note["velocity_milli"] > 0
-            and song["instruments"][note["instrument"]]["gain_milli"] > 0)
-    ]
+def _indexed_effects(song: Mapping[str, Any]) -> dict[int, list[int]]:
+    effects: dict[int, list[int]] = {}
+    for index, note in enumerate(song["notes"]):
+        if (note["bus"] == "effect" and note["velocity_milli"] > 0
+                and song["instruments"][note["instrument"]]["gain_milli"] > 0):
+            effects.setdefault(note["tick"], []).append(index)
+    return effects
 
 
 def validate_schedule(
     schedule: Mapping[str, Any], song: Mapping[str, Any], *, song_sha256: str
 ) -> list[Mapping[str, Any]]:
     """Require complete, unambiguous declared visual/effect occurrences."""
-    if (song.get("version") != audio_song.NWAS_V2_VERSION
+    if (song.get("version") not in (2, 3)
             or not isinstance(schedule, Mapping)
             or set(schedule) != {"format", "version", "graph_sha256", "song_sha256", "cues"}
             or schedule["format"] != FORMAT or type(schedule["version"]) is not int
@@ -43,9 +43,10 @@ def validate_schedule(
             or not _sha256(song_sha256) or schedule["song_sha256"] != song_sha256):
         raise ValueError("invalid film presentation cue schedule or song binding")
     cues = schedule["cues"]
-    if not isinstance(cues, list) or not 1 <= len(cues) <= audio_song.MAX_NWAS_EVENTS:
+    if not isinstance(cues, list) or not 1 <= len(cues) <= len(song["notes"]):
         raise ValueError("physical A/V needs a nonempty emitted presentation cue schedule")
     previous = -1
+    effects = _indexed_effects(song)
     for cue in cues:
         if (not isinstance(cue, Mapping)
                 or set(cue) != {"cue_id", "presentation_tick", "effect_note_index"}
@@ -54,7 +55,7 @@ def validate_schedule(
             raise ValueError("invalid emitted presentation cue")
         tick, index = cue["presentation_tick"], cue["effect_note_index"]
         if (type(tick) is not int or not previous < tick < song["duration_ticks"]
-                or type(index) is not int or _effect_indices(song, tick) != [index]):
+                or type(index) is not int or effects.get(tick, []) != [index]):
             raise ValueError("presentation cue is not paired with one emitted effect note")
         previous = tick
     return cues
@@ -67,7 +68,7 @@ def from_film(document: Any, song_bytes: bytes) -> dict[str, Any] | None:
     but it cannot be used to certify physical A/V alignment.
     """
     song = audio_song.decode_song(song_bytes)
-    if song["version"] != audio_song.NWAS_V2_VERSION:
+    if song["version"] not in (2, 3):
         return None
     import nw03_compiler
     import nw13_film
@@ -87,8 +88,9 @@ def from_film(document: Any, song_bytes: bytes) -> dict[str, Any] | None:
             or scene.lights[flash["light"]].intensity <= 0):
         return None
     cues = []
+    effects = _indexed_effects(song)
     for tick in onsets:
-        indices = _effect_indices(song, tick)
+        indices = effects.get(tick, [])
         if len(indices) != 1:
             return None
         cues.append({"cue_id": flash["cue"], "presentation_tick": tick,

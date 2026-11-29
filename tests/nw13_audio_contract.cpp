@@ -15,7 +15,9 @@ nw::audio::Song MakeSong(std::uint32_t waveform) {
     song.duration_ticks = 48000;
     song.count = 1;
     song.instrument_count = 1;
+    song.instruments.resize(1);
     song.instruments[0] = {waveform, 1234, 1000, 0, 0, 0, 1000, 0, 96000, 0};
+    song.events.resize(1);
     song.events[0] = {0, 4800, 440000, 8000, 0, 0};
     return song;
 }
@@ -66,6 +68,8 @@ int main() {
     // Bus automation is read from the shared song payload.
     auto automated = MakeSong(0);
     automated.automation_count = 1;
+    automated.automation.resize(1);
+    automated.automation[0].keys.resize(2);
     automated.automation[0].bus = 0;
     automated.automation[0].count = 2;
     automated.automation[0].keys[0] = {0, 250};
@@ -99,10 +103,33 @@ int main() {
     CHECK(RenderPcm(long_note, channels, late, sought.data(), sought.size() / 2));
     CHECK(std::equal(sought.begin(), sought.end(), full.begin() + late * 2));
 
+    // Dense, non-silent 1024-note polyphony; changing block sizes and
+    // seeking across coincident starts/ends must never alter one sample.
+    Song dense = MakeSong(0);
+    dense.version = 3; dense.count = 1024;
+    dense.duration_ticks = 2048; dense.active_voice_budget = 64;
+    dense.events.resize(dense.count);
+    for (unsigned i = 0; i < dense.count; ++i)
+        dense.events[i] = {(i / 64u) * 128u, 128u, 220000u + 1000u*(i%64u), 15u, 0u, 0u};
+    std::vector<std::int16_t> reference(4096), chunked(4096);
+    CHECK(RenderPcm(dense, channels, 0, reference.data(), 2048));
+    CHECK(Rms(reference, 2, 0) > 0.0);
+    CHECK(stream.Start(dense, channels, 0));
+    for (std::size_t i = 0; i < 2048;) {
+        const auto n = (std::min<std::size_t>)(37, 2048-i);
+        CHECK(stream.Render(chunked.data()+2*i, n)); i += n;
+    }
+    CHECK(reference == chunked);
+    CHECK(stream.Seek(119) && stream.Render(sought.data(), sought.size()/2));
+    CHECK(std::equal(sought.begin(), sought.end(), reference.begin()+238));
+    dense.active_voice_budget = 63;
+    CHECK(!stream.Start(dense, channels, 0));
+
     // Preserve NWAS v1 decode and mono rendering.
     Song v1{};
     v1.duration_ticks = 2000;
     v1.count = 1;
+    v1.events.resize(1);
     v1.events[0] = {100, 300, 440000, 12000, 0, 0};
     std::array<std::int16_t, 1000> mono{};
     CHECK(RenderPcm(v1, {}, 0, mono.data(), mono.size()));

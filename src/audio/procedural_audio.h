@@ -1,6 +1,7 @@
 #pragma once
 #include "player/clock_provider.h"
 #include <array>
+#include <vector>
 #include <cstddef>
 #include <cstdint>
 
@@ -32,30 +33,32 @@ struct Event {
     std::uint32_t duration = 0;
     std::uint32_t frequency_millihz = 0;
     std::uint16_t gain = 0;
-    std::uint16_t instrument = 0;
-    std::uint8_t bus = 0;
+    std::uint32_t instrument = 0;
+    std::uint32_t bus = 0;
 };
 struct AutomationKey {
     std::uint64_t tick = 0;
     std::uint32_t value_milli = 0;
 };
 struct Automation {
-    std::uint8_t bus = 0;
+    std::uint32_t bus = 0;
     std::uint32_t count = 0;
-    std::array<AutomationKey, kMaxAutomationKeys> keys{};
+    std::vector<AutomationKey> keys;
 };
 struct Song {
     std::uint32_t version = 1;
     std::uint64_t duration_ticks = 0;
     std::uint32_t count = 0;
-    std::array<Event, kMaxEvents> events{};
+    std::vector<Event> events;
     std::uint32_t instrument_count = 0;
-    std::array<Instrument, kMaxInstruments> instruments{};
+    std::vector<Instrument> instruments;
     std::uint32_t automation_count = 0;
-    std::array<Automation, kMaxAutomationBuses> automation{};
+    std::vector<Automation> automation;
+    std::uint32_t bus_count = 2;
+    std::size_t active_voice_budget = 64;
 };
 constexpr PcmFormat SongPcmFormat(const Song& song) noexcept {
-    return {48'000, song.version == 2u ? 2u : 1u};
+    return {48'000, song.version == 1u ? 1u : 2u};
 }
 
 // One stream per consumer. The source song must remain alive and unchanged.
@@ -64,11 +67,14 @@ constexpr PcmFormat SongPcmFormat(const Song& song) noexcept {
 class PcmStream {
 public:
     bool Start(const Song& song, PcmFormat format, std::uint64_t first_sample) noexcept;
+    // Reuse the prepared interval index and preallocated voice pool on recovery.
+    bool Seek(std::uint64_t first_sample) noexcept;
     bool Render(std::int16_t* output, std::size_t count) noexcept;
 
 private:
     struct Voice {
         std::uint64_t start = 0, end = 0;
+        std::uint32_t event = 0;
         double left_gain = 0.0, right_gain = 0.0;
         double alpha = 0.0, filter = 0.0, warming_filter = 0.0;
     };
@@ -76,12 +82,31 @@ private:
     const Song* song_ = nullptr;
     PcmFormat format_{};
     std::uint64_t cursor_ = 0, window_ = 0;
-    std::array<Voice, kMaxEvents> voices_{};
+    struct Interval {
+        std::uint64_t start, end;
+        std::uint32_t event;
+    };
+    std::vector<Interval> schedule_;
+    std::vector<const Automation*> curves_; // indexed by event, not sparse bus ID
+    std::vector<std::uint64_t> max_end_;
+    std::vector<Voice> voices_; // exact peak simultaneously audible at this sample rate
+    std::size_t leaf_ = 0, next_ = 0, active_ = 0;
+    std::uint64_t next_boundary_ = UINT64_MAX;
+    bool Activate(const Interval& interval, std::uint64_t first_sample) noexcept;
+    bool Restore(std::size_t node, std::size_t first, std::size_t last,
+                 std::uint64_t sample) noexcept;
 };
-// NWAS v1 (read-only) and v2 are little-endian and independent of the GPU
-// package ABI.  v1 remains decodable; v2 carries the instrument, pan, filter,
-// bus and automation fields used by the shared procedural-audio renderer.
-bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song) noexcept;
+// NWAS v1/v2 keep their historical wire policy; v3 expands score indices,
+// curves and buses. All versions are little-endian and independent of the GPU ABI.
+struct AudioResources {
+    // Detached inputs use the same default envelope as the NWP audio section.
+    std::size_t payload_bytes = 16u * 1024u * 1024u;
+    // Author defaults to 64 simultaneous voices. A caller may select another
+    // realtime budget, never a cap on the total length of a score.
+    std::size_t max_active_voices = 64;
+};
+bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song,
+                AudioResources resources = {}) noexcept;
 bool ValidateSong(const Song& song) noexcept;
 // Floor: playback sample -> absolute tick. Ceil: first sample at or after event.
 bool SampleToTick(std::uint64_t sample, std::uint32_t rate,

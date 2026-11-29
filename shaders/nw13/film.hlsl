@@ -4,7 +4,11 @@ RWByteAddressBuffer outputImage : register(u0);
 /* FILM_SETTINGS */
 
 #ifdef INLINE_RAY
+// @film-production-only
+RaytracingAccelerationStructure objectBounds : register(t1);
+// @film-profile-else
 RaytracingAccelerationStructure objectBounds : register(t0);
+// @film-profile-end
 #endif
 
 struct Camera { float3 eye, target, up; float4 lens; };
@@ -79,6 +83,11 @@ bool boundHit(float3 origin,float3 ray,float begin,float end,float3 lo,float3 hi
 // @film-profile-end
 /* FILM_DATA */
 
+// @film-production-only
+#define FILM_OBJECT_PARAM
+#define FILM_OBJECT_ARG
+#define FILM_OBJECT(i) frameAt(i,actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS)))
+// @film-profile-else
 #if FILM_SHARED_OBJECTS
 groupshared ObjectFrame sharedObjects[OBJECT_COUNT];
 #define FILM_OBJECT_PARAM
@@ -90,12 +99,20 @@ groupshared ObjectFrame sharedObjects[OBJECT_COUNT];
 #define FILM_OBJECT(i) objects[i]
 #endif
 
+// @film-profile-end
+
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,inout Hit hit) {
     float3 localOrigin=mul(pose.inverse,float4(origin,1)).xyz;
     float3 raw=mul(pose.inverse,float4(ray,0)).xyz;
     float scale=length(raw);
     float3 dir=raw/scale;
+// @film-production-only
+    // Allow the same representable world distance to compete in any traversal
+    // order. traceObject still rejects farther candidates against the exact hit.
+    float t=begin*scale, end=hit.objectId==0xffffffffu?hit.distance*scale:asfloat(asuint(hit.distance*scale)+1u);
+// @film-profile-else
     float t=begin*scale, end=hit.distance*scale;
+// @film-profile-end
     [unroll]
     for (uint iAxis=0;iAxis<3;++iAxis) {
         if (dir[iAxis]==0) {
@@ -112,7 +129,13 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
         float3 p=localOrigin+dir*t;
         float d=abs(objectField(i,p));
         if (d<=EPS) {
+// @film-production-only
+            float candidate=t/scale;
+            if(candidate>hit.distance || (candidate==hit.distance && i>=hit.objectId))return false;
+            hit.distance=candidate;
+// @film-profile-else
             hit.distance=t/scale;
+// @film-profile-end
             hit.position=origin+ray*hit.distance;
 // @film-qualification-only
             float3 normal=0;
@@ -156,10 +179,25 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     rayDesc.TMax=hit.distance;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_TRIANGLES> query;
     query.TraceRayInline(objectBounds, RAY_FLAG_NONE, 0xff, rayDesc);
-    // Procedural candidates are reported in opaque implementation order;
-    // committing a hit during that traversal also shortens the ray. Collect
-    // against the original bound, then use the same authored tie order as
-    // Common when evaluating the real solid fields and materials.
+// @film-production-only
+    [loop] while(query.Proceed()){
+        uint i=query.CandidatePrimitiveIndex();
+        if(i<OBJECT_COUNT && i!=ignored &&
+           traceObject(FILM_OBJECT(i),i,origin,ray,begin,hit) && occlusion)return true;
+    }
+#else
+    uint first=sceneData.Load(40), total=sceneData.Load(20);
+    [loop] for(uint node=0;node<total;){
+        uint pos=first+32*node;
+        float3 low=vectorAt(pos),high=vectorAt(pos+16);
+        uint next=sceneData.Load(pos+12), leaf=sceneData.Load(pos+28);
+        if(!boundHit(origin,ray,begin,hit.distance,low,high)){node=next;continue;}
+        if(leaf!=0xffffffffu && leaf!=ignored &&
+           traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,hit) && occlusion)return true;
+        ++node;
+    }
+#endif
+// @film-profile-else
     uint rayCandidates=0u;
     [loop]
     while (query.Proceed()) {
@@ -169,30 +207,17 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     [loop]
     for (uint mask=rayCandidates;mask;mask &= mask-1u) {
         uint index=firstbitlow(mask);
-// @film-qualification-only
         traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
-// @film-profile-else
-        if (traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit) && occlusion) return true;
-// @film-profile-end
     }
 #else
     [loop]
-// @film-qualification-only
     for (uint index=0;index<OBJECT_COUNT;++index) {
         if (index!=ignored) traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
-// @film-profile-else
-    for (uint mask=candidateMask(origin,ray,begin,hit.distance);mask;mask &= mask-1u) {
-        uint index=firstbitlow(mask);
-        if (index!=ignored) {
-            bool found=traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
-            if (found && occlusion) return true;
-        }
-// @film-profile-end
     }
 #endif
-// @film-qualification-only
     return hit.objectId!=0xffffffffu;
-// @film-profile-else
+// @film-profile-end
+// @film-production-only
     if (hit.objectId==0xffffffffu) return false;
     uint i=hit.objectId;
     ObjectFrame pose=FILM_OBJECT(i);
@@ -240,8 +265,13 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
     }
     return color;
 }
+// @film-production-only
+float3 sceneSample(int2 pixel,float2 jitter,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out float depth) {
+    float2 uv=(float2(pixel)+jitter)/float2(FRAME_WIDTH,FRAME_HEIGHT);
+// @film-profile-else
 float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out float depth) {
     float2 uv=(float2(pixel)+0.5)/float2(FRAME_WIDTH,FRAME_HEIGHT);
+// @film-profile-end
     float3 forward=normalize(cam.target-cam.eye), right=normalize(cross(forward,cam.up));
     float3 up=normalize(cross(right,forward));
     float2 q=(uv*2-1)*tan(radians(cam.lens.x)*0.5)*float2(cam.lens.y,-1);
@@ -257,21 +287,49 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
 // @film-profile-end
         color=direct(FILM_OBJECT_ARG hit,ray,t);
         depth=hit.distance*projection;
+// @film-production-only
+        float3 accumulated=0;
+        float throughput=1;
+        [loop] for(uint level=0;level<REFLECTIONS;++level){
+            Material m=materialAt(hit.objectId);
+            if(m.response.y<=0.2)break;
+            float weight=m.response.y*(1-m.response.x*0.5);
+            accumulated+=throughput*(1-weight)*color;throughput*=weight;
+            ray=reflect(ray,hit.normal);
+            Hit nextHit;
+            if(!trace(FILM_OBJECT_ARG hit.position+ray*6*EPS,ray,0,TRACE_LIMIT,hit.objectId,false,nextHit)){
+                color=miss(ray);break;
+            }
+            hit=nextHit;color=direct(FILM_OBJECT_ARG hit,ray,t);
+        }
+        color=accumulated+throughput*color;
+// @film-profile-else
         Material m=materialAt(hit.objectId);
         if (REFLECTIONS && m.response.y>0.2) {
             float3 reflected=reflect(ray,hit.normal);
             Hit bounce;
             float3 radiance=miss(reflected);
-// @film-qualification-only
             if (trace(FILM_OBJECT_ARG hit.position+reflected*6*EPS,reflected,0,TRACE_LIMIT,hit.objectId,bounce))
-// @film-profile-else
-            if (trace(FILM_OBJECT_ARG hit.position+reflected*6*EPS,reflected,0,TRACE_LIMIT,hit.objectId,false,bounce))
-// @film-profile-end
                 radiance=direct(FILM_OBJECT_ARG bounce,reflected,t);
             color=lerp(color,radiance,m.response.y*(1-m.response.x*0.5));
         }
+// @film-profile-end
     }
+// @film-production-only
+    return color;
+}
+float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out float depth) {
+    float3 color=0; depth=1e20;
+    [loop] for(uint s=0;s<RAY_SAMPLES;++s){
+        // Centred low-discrepancy points; one sample is exactly pixel centre.
+        float2 jitter=RAY_SAMPLES==1 ? float2(.5,.5) :
+            float2((s+.5)/RAY_SAMPLES,frac(.5+s*.61803398875));
+        float d;color+=sceneSample(pixel,jitter,cam,t,action,FILM_OBJECT_ARG d);depth=min(depth,d);
+    }
+    return dust(color/RAY_SAMPLES,(float2(pixel)+.5)/float2(FRAME_WIDTH,FRAME_HEIGHT),depth,action,cam);
+// @film-profile-else
     return dust(color,uv,depth,action,cam);
+// @film-profile-end
 }
 
 #define TILE_WIDTH (GROUP_X+2*BLOOM_RADIUS)
@@ -285,6 +343,7 @@ groupshared float tileDepth[TILE_WIDTH*TILE_HEIGHT];
 void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint lane:SV_GroupIndex) {
     uint t=min(presentationTick,(uint)FILM_DURATION_TICKS), action=actionAt(t);
     Camera cam=cameraAt(t);
+// @film-qualification-only
 #if FILM_SHARED_OBJECTS
     if (lane<OBJECT_COUNT) sharedObjects[lane]=frameAt(lane,action);
     GroupMemoryBarrierWithGroupSync();
@@ -292,6 +351,7 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     ObjectFrame objects[OBJECT_COUNT];
     setupObjects(action,objects);
 #endif
+// @film-profile-end
 // @film-production-only
     prepareDust(lane,group.xy,action,cam);
 // @film-profile-end

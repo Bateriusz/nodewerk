@@ -59,6 +59,7 @@ struct Options {
     std::string capture_dir;
     std::string stats_path;
     std::uint64_t memory_budget_bytes = 0u;
+    nw::audio::AudioResources audio_resources{};
 };
 
 void Usage() {
@@ -66,7 +67,7 @@ void Usage() {
         stderr,
         "usage: nodewerk-studio-preview --package <nwp> [--tick N] "
         "[--width N] [--height N] [--capture-dir DIR] "
-        "[--memory-budget N] [--stats-json PATH] [--session] "
+        "[--memory-budget N] [--audio-max-active-voices N] [--stats-json PATH] [--session] "
         "[--allow-software-adapter] [--visible]\n");
 }
 
@@ -79,7 +80,9 @@ bool ParseU64(const char* text, std::uint64_t* value) {
         if (*cursor < '0' || *cursor > '9') {
             return false;
         }
-        result = result * 10u + static_cast<std::uint64_t>(*cursor - '0');
+        const auto digit = static_cast<std::uint64_t>(*cursor - '0');
+        if (result > (UINT64_MAX - digit) / 10u) return false;
+        result = result * 10u + digit;
     }
     *value = result;
     return true;
@@ -106,6 +109,10 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             if (!ParseU64(value, &options->memory_budget_bytes)) {
                 return false;
             }
+        } else if (arg == "--audio-max-active-voices" && next(&value)) {
+            std::uint64_t limit = 0;
+            if (!ParseU64(value, &limit) || !limit || limit > SIZE_MAX) return false;
+            options->audio_resources.max_active_voices = static_cast<std::size_t>(limit);
         } else if (arg == "--tick" && next(&value)) {
             if (!ParseU64(value, &options->tick)) {
                 return false;
@@ -441,7 +448,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             nw::audio::Song song{};
             const auto& payload = player->package().audio_song;
             bool ok = ParseU64(command.c_str() + 12u, &target) && payload &&
-                nw::audio::DecodeSong(payload->data(), payload->size(), song) &&
+                nw::audio::DecodeSong(payload->data(), payload->size(), song, options.audio_resources) &&
                 target < song.duration_ticks;
             if (ok && player->requiresHistoryReplayForAuthoring() &&
                 target / nw::package::kTimelineTicksPerSimulationTick < player->history_simulation_tick()) {

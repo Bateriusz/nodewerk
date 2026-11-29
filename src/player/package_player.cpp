@@ -1407,6 +1407,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
     frame_ops_.reserve(package_.frame.size());
     timeline_duration_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
         if (parameter.name == "nw06.timeline.duration_ticks" &&
             parameter.value.size() == sizeof(std::uint32_t)) {
             std::memcpy(&timeline_duration_ticks_, parameter.value.data(),
@@ -1465,6 +1466,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -1626,6 +1628,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
     last_frame_order_.reserve(package_.frame.size());
     timeline_duration_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
         if (parameter.name == "nw06.timeline.duration_ticks" &&
             parameter.type == "uint" && parameter.component_count == 1u &&
             parameter.value.size() == sizeof(std::uint32_t)) {
@@ -1655,6 +1658,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     history_loop_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
         if ((parameter.name == "nw09.loop_ticks" ||
              parameter.name == "nw09_loop_ticks") &&
             parameter.type == "uint" &&
@@ -1852,6 +1856,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -2418,6 +2423,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.tick_value = instruction.operands[1].u64;
             bool parameter_known = false;
             for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
                 if (parameter.parameter_id == op.parameter_id) {
                     parameter_known = true;
                     break;
@@ -4203,6 +4209,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const std::size_t byte_limit =
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
                 if (prefixed && parameter.name.rfind(prefix, 0u) != 0u) {
                     continue;
                 }
@@ -4704,8 +4711,14 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             } else
 #endif
             {
+                auto table = std::find_if(package_.parameters.begin(),package_.parameters.end(),
+                    [](const package::ParameterRecord& p){ return p.type=="film_scene_v1"; });
+                if (resource_id==6u && table!=package_.parameters.end()) {
+                    std::memcpy(mapped,table->value.data(),table->value.size());
+                } else {
                 std::size_t offset = 0u;
                 for (const auto& parameter : package_.parameters) {
+                if (parameter.type == "film_scene_v1") continue;
                     if (offset + parameter.value.size() >
                         upload_bytes) {
                         break;
@@ -4714,6 +4727,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         static_cast<std::uint8_t*>(mapped) + offset,
                         parameter.value.data(), parameter.value.size());
                     offset += parameter.value.size();
+                }
                 }
             }
             D3D12_RANGE write_range{0u,
