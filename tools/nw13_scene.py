@@ -14,6 +14,8 @@ a CSG operation, and every hierarchy is cycle-checked before evaluation.
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from operator import attrgetter
 import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
@@ -165,17 +167,16 @@ class TypedTrack:
             return self.keys[0].value
         if tick >= self.keys[-1].tick:
             return self.keys[-1].value
-        for index in range(1, len(self.keys)):
-            previous = self.keys[index - 1]
-            current = self.keys[index]
-            if tick <= current.tick:
-                if current.interpolation == "step" or current.tick == previous.tick:
-                    return previous.value
-                alpha = (tick - previous.tick) / (current.tick - previous.tick)
-                if current.interpolation == "smoothstep":
-                    alpha = _smoothstep(alpha)
-                return tuple(_lerp(previous.value[i], current.value[i], alpha) for i in range(3))  # type: ignore[return-value]
-        return self.keys[-1].value
+        # First right endpoint retains the existing duplicate-tick and step
+        # convention. Exact seeks and reverse transport need no mutable cursor.
+        index = bisect_left(self.keys, tick, lo=1, key=attrgetter("tick"))
+        previous, current = self.keys[index - 1], self.keys[index]
+        if current.interpolation == "step":
+            return previous.value
+        alpha = (tick - previous.tick) / (current.tick - previous.tick)
+        if current.interpolation == "smoothstep":
+            alpha = _smoothstep(alpha)
+        return tuple(_lerp(a, b, alpha) for a, b in zip(previous.value, current.value))
 
 
 @dataclass

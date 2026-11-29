@@ -15,6 +15,9 @@ v2 container.
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from operator import attrgetter
+import heapq
 import hashlib
 import json
 import math
@@ -149,15 +152,10 @@ class Sequence:
             return keys[0].value
         if tick >= keys[-1].tick:
             return keys[-1].value
-        for index in range(1, len(keys)):
-            previous = keys[index - 1]
-            current = keys[index]
-            if tick <= current.tick:
-                if current.tick == previous.tick:
-                    return current.value
-                alpha = (tick - previous.tick) / (current.tick - previous.tick)
-                return previous.value + (current.value - previous.value) * alpha
-        return keys[-1].value
+        upper = bisect_left(keys, tick, lo=1, key=attrgetter("tick"))
+        previous, current = keys[upper - 1], keys[upper]
+        alpha = (tick - previous.tick) / (current.tick - previous.tick)
+        return previous.value + (current.value - previous.value) * alpha
 
 
 def _compile_instrument(document: Mapping[str, Any]) -> Instrument:
@@ -284,12 +282,15 @@ def _validate_budget(sequence: Sequence, budget: Any) -> None:
     max_voices = budget.get("max_voices", 64)
     if not isinstance(max_voices, int) or max_voices <= 0:
         raise AudioError("audio max_voices budget must be positive")
-    # Sweep note boundaries to find the maximum simultaneous voice count.
-    boundaries = sorted({note.tick for note in sequence.notes} | {note.tick + note.duration for note in sequence.notes})
+    # compile_sequence produces start-time order. A note ending at this tick
+    # no longer occupies a slot. O(events log active), O(active) workspace.
+    ends: list[int] = []
     maximum = 0
-    for tick in boundaries:
-        active = sum(1 for note in sequence.notes if note.tick <= tick < note.tick + note.duration)
-        maximum = max(maximum, active)
+    for note in sequence.notes:
+        while ends and ends[0] <= note.tick:
+            heapq.heappop(ends)
+        heapq.heappush(ends, note.tick + note.duration)
+        maximum = max(maximum, len(ends))
     if maximum > max_voices:
         raise AudioError(
             "audio voice overflow",

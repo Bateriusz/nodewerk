@@ -388,3 +388,15 @@ def test_offline_writer_preserves_v2_stereo_pan(tmp_path: Path) -> None:
     samples = struct.unpack("<9600h", pcm)
     assert any(samples[::2])
     assert not any(samples[1::2])
+
+
+def test_sparse_10000_note_preflight_and_half_open_polyphony():
+    document = _sequence([_instrument("i", "sine")], [
+        _note(str(i), "i", tick=3*i, duration=3) for i in range(10000)
+    ], duration=30000)
+    document["budget"] = {"max_voices": 1}
+    assert len(audio.compile_sequence(document).notes) == 10000
+    document["tracks"][0]["notes"][9998]["duration"] = 4
+    with pytest.raises(audio.AudioError) as exc:
+        audio.compile_sequence(document)
+    assert exc.value.diagnostics[0]["voices"] == 2

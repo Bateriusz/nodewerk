@@ -1,0 +1,46 @@
+# Production scalability: checkpoint and measurement protocol
+
+Baseline: main `b2ab899ccff1d08ac3d682a5a3883012d1ce3c55`, tree
+`e62baba60a29ff23c3f086d569f991aa7bbfaf58`. Preserve both original NW-15
+graphs and the linked [published playback artifact](https://github.com/Bateriusz/nodewerk/actions/runs/46316472898/artifacts/15332635689).
+The owner accepted those films as a baseline. Their Present counts and endpoint logs
+are neither unique displayed frame counts nor a matched benchmark of new code.
+
+## Matched Ada protocol (declare before code changes)
+
+Use the same RTX 4060 Ti, adapter LUID, driver, display mode/refresh, power settings,
+foreground window and native 1920×1080 output in a single owner-operated session.
+Use exact-source player packages and verify component hashes. No rebuilding, OBS,
+overlays, forced cold start or Blackwell experiment. First run an untimed warm-up
+on each arm. Interleave baseline/new/baseline for the accepted NW-14 reference;
+repeat if thermal/pacing drift prevents an interpretable comparison. Keep
+identical camera, timeline, seed, material, effects and actual source resolution.
+Profile admitted new workloads separately; don't substitute cheap new settings
+for the accepted baseline. Preserve start/end times and PresentMon coverage.
+
+Report real CPU/GPU times, p50/p95 frame times, startup, working set/VRAM, audio
+worker CPU, observed starvation/discontinuities/underruns, compile/export cost and
+dropped or missing evidence fields. Report presented and actually displayed unique
+frames separately. Report native vs reconstructed output and optional vs Common
+separately. A missing counter is unavailable, not zero.
+
+Use the bracketed baseline repeats to establish noise **per metric and workload**:
+a new result inside the baseline range is indistinguishable at this sample size;
+an adverse result outside it must be rerun, not automatically waived. Reproducible
+adverse changes require explanation and a matched owner disposition if material.
+If timer resolution or run-to-run instability dominates, mark inconclusive, increase
+the sample and disclose the raw observations. No percentage waiver or blanket
+60 FPS claim. Capture/subjective listening is a separate pass outside the timed run.
+
+## Baseline register (living; open rows are not implemented)
+
+| Subsystem | Baseline source and restriction | Architectural cause / treatment |
+|---|---|---|
+| Film preflight | `tools/nw13_film.py`, `PROFILES`, `bounded_work`, `prepare`, `projected`: production 225B, 1080p, 32 objects, eight lights, 128 keys, single effect | Fixed whole-scene multiplied cost; distinguish actual live dispatch/resources and measured runtime from old proof profiles. |
+| Lowering | `tools/nw13_film.py` / `shaders/nw13/film.hlsl`, common/DXR candidate mask, per-group frame array and generated tracks | Group-local storage and uint32 masks cannot scale by simply admitting larger arrays. Preserve stable tie/occlusion. |
+| Geometry | `tools/nw13_geometry.py:Budget,_prepare_node,prepare`, `schemas/nw13-geometry-graph.v1.json` | Expanded-node/repeat/depth, primitive, memory and eval estimates mix different resources. Distinguish shared DAG storage from repeated evaluation and retain finite traversal. |
+| Timeline | `tools/nw13_scene.py:_compile_track,_check_hierarchy_cycles,world_matrix`, `schemas/nw13-scene.v1.json` | Parent DFS depth 64, track key cap 4096 and linear interpolation scan; finite explicit object graph can be checked iteratively. |
+| Particles | `tools/nw13_particles.py`, `tools/nw13_film.py`, shader | Authoring count and native reconstruction are separately bounded; do not admit data the renderer cannot execute. |
+| Audio | `tools/nw13_audio.py:compile_sequence,_validate_budget,_encode_v2`, `tools/audio_song.py:decode_v2`, `src/audio/procedural_audio.{h,cpp}` | Total events vs simultaneous voices, static tables and full-song scans. Keep immutable sorted records and sparse active scheduling. |
+| Audio second pass | `src/package/nwp_format.cpp:ValidAudioPayloadV2`, `fixtures/audio/offline.cpp`, `tools/audio_presentation_cues.py` and compact/studio | Duplicate independent readers and proof-specific buffers: changing only the author or decoder cannot produce a playable export. |
+| Proof limits | `tools/nw13_physical_inspection.py`, historical profiles | Capture size/time and historical artifact-specific proof are not admission for an authored production. |
