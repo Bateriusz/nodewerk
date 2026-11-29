@@ -27,6 +27,10 @@ not inputs. Shared installation is confined to the two provisioned Windows jobs.
 PRs use only hosted machines and read-only repository access. Full toolchain
 archives are hash-verified on cache hits as well as downloads. GPU-specific
 optional approvals and physical evidence remain separate.
+The Work Graphs experiment compiles, runs hosted WARP and stages any explicitly
+requested handoff from a detached, pristine worktree at the tested commit and
+tree. Core BuildChecks can write benchmark evidence in the shared checkout;
+those writes are preserved there but do not enter Work Graphs provenance.
 
 ## Developing the next production
 

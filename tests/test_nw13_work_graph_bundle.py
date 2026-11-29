@@ -72,6 +72,40 @@ def bundle(tmp_path, prepared):
     return root, trust, revision
 
 
+def test_ci_work_graphs_use_pristine_planned_sources_after_core_rewrites_evidence(tmp_path, prepared):
+    args, revision = prepared
+    source = args[0]
+    tree = git(source, "rev-parse", "HEAD^{tree}")
+    measured = source / "benchmarks/toolchain-manifest.v1.json"
+    original = measured.read_bytes()
+    measured.write_bytes(b"staged evidence change")
+    git(source, "add", str(measured))
+    measured.write_bytes(b"further unstaged evidence change")
+    dirty = git(source, "status", "--porcelain=v1")
+    with pytest.raises(ValueError, match="tracked modifications"):
+        runner._source_identity(source, revision)
+
+    isolated = tmp_path / "runner temp" / "wg-source"
+    script = ROOT / "tools/ci/checked_worktree.py"
+    def prepare(path, expected_tree=tree):
+        return subprocess.run([sys.executable, str(script), str(path)], cwd=source, capture_output=True,
+                              env={**os.environ, "PLAN": json.dumps({"revision": revision, "tree": expected_tree})})
+
+    assert prepare(isolated, "0" * 40).returncode != 0
+    assert prepare(source / "forbidden").returncode != 0
+    result = prepare(isolated)
+    assert result.returncode == 0, result.stderr
+    assert prepare(isolated).returncode != 0
+    assert (isolated / measured.relative_to(source)).read_bytes() == original
+    assert git(source, "status", "--porcelain=v1") == dirty
+    assert measured.read_bytes() == b"further unstaged evidence change"
+    trust = runner.stage(isolated, *args[1:], tmp_path / "isolated-bundle", tmp_path / "isolated-trust.json", revision)
+    assert trust["commit"] == revision and trust["tree"] == tree
+    (isolated / measured.relative_to(source)).write_bytes(b"modified measured checkout")
+    with pytest.raises(ValueError, match="tracked modifications"):
+        runner._source_identity(isolated, revision)
+
+
 def test_exact_bundle_files_and_extracted_normal_cli(tmp_path, bundle):
     root, trust, revision = bundle
     record = runner.verify_bundle(root, trust, revision)
@@ -359,10 +393,15 @@ def test_matrix_matches_export_selection_and_the_active_nw11_record():
 
 def test_workflow_uploads_independently_anchored_bundle_not_just_warp_report():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    prepare = workflow.index("python tools/ci/checked_worktree.py")
+    warp = workflow.index("tools/nw13_work_graph.py warp")
     stage = workflow.index("tools/nw13_work_graph.py stage")
     upload = workflow.index("name: nw13-work-graph-physical-", stage)
-    assert workflow.index("tools/nw13_work_graph.py warp") < stage < upload
-    assert "path: build/nw13-work-graph-physical/" in workflow[upload:]
+    assert prepare < warp < stage < upload
+    assert "working-directory: ${{ runner.temp }}/wg-source" in workflow[warp:stage]
+    assert "working-directory: ${{ runner.temp }}/wg-source" in workflow[stage:upload]
+    assert "path: ${{ runner.temp }}/wg-output/work-graph-warp.json" in workflow[warp:stage]
+    assert "path: ${{ runner.temp }}/wg-output/bundle/" in workflow[upload:]
     assert "steps.work-graph-upload.outputs.artifact-digest" in workflow[upload:]
     assert "Add-Content $env:GITHUB_STEP_SUMMARY" in workflow[upload:]
 

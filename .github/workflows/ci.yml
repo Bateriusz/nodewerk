@@ -1740,46 +1740,60 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Prepare pristine exact checkout for Work Graphs
+      shell: pwsh
+      run: python tools/ci/checked_worktree.py "$env:RUNNER_TEMP/wg-source"
+      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
     - name: Build and run the bounded Work Graphs experiment
       shell: pwsh
       run: |
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        cmake -S src/nw13 -B build/nw13-work-graph -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        cmake -S src/nw13 -B "$env:RUNNER_TEMP/wg-output/native" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw13-work-graph --target nw13_work_graph --parallel 2
+        cmake --build "$env:RUNNER_TEMP/wg-output/native" --target nw13_work_graph --parallel 2
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw13_work_graph.py warp --executable build/nw13-work-graph/nw13_work_graph.exe --revision $env:CI_REVISION --output build/nw13-evidence/work-graph-warp.json
+        python tools/nw13_work_graph.py warp --executable "$env:RUNNER_TEMP/wg-output/native/nw13_work_graph.exe" --revision $env:CI_REVISION --output "$env:RUNNER_TEMP/wg-output/work-graph-warp.json"
         exit $LASTEXITCODE
+      working-directory: ${{ runner.temp }}/wg-source
+      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+    - uses: actions/upload-artifact@v4
+      with:
+        name: work-graph-warp-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/wg-output/work-graph-warp.json
+        if-no-files-found: error
+        retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
     - name: Configure NW-11 command paths and build the capability probe
       shell: pwsh
       run: |
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        cmake -S src/nw11 -B build/nw11-experiments -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        cmake -S src/nw11 -B "$env:RUNNER_TEMP/wg-output/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw11-experiments --target nw11_capability_probe --parallel 2
+        cmake --build "$env:RUNNER_TEMP/wg-output/probe" --target nw11_capability_probe --parallel 2
         exit $LASTEXITCODE
+      working-directory: ${{ runner.temp }}/wg-source
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
     - name: Stage the same-revision offline Work Graphs validation bundle
       shell: pwsh
       run: |
         $pythonRoot = python -c "import sys; print(sys.base_prefix)"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $probes = @(Get-ChildItem -Path build/nw11-experiments -Filter nw11_capability_probe.exe -Recurse)
+        $probes = @(Get-ChildItem -Path "$env:RUNNER_TEMP/wg-output/probe" -Filter nw11_capability_probe.exe -Recurse)
         if ($probes.Count -ne 1) { throw "Expected exactly one same-build capability probe" }
-        python tools/nw13_work_graph.py stage --repo . --build build/nw13-work-graph `
+        python tools/nw13_work_graph.py stage --repo . --build "$env:RUNNER_TEMP/wg-output/native" `
           --probe $probes[0].FullName --python-root $pythonRoot `
-          --warp-record build/nw13-evidence/work-graph-warp.json `
-          --bundle build/nw13-work-graph-physical --revision $env:CI_REVISION `
-          --trust build/nw13-evidence/work-graph-physical-trust.json
+          --warp-record "$env:RUNNER_TEMP/wg-output/work-graph-warp.json" `
+          --bundle "$env:RUNNER_TEMP/wg-output/bundle" --revision $env:CI_REVISION `
+          --trust "$env:RUNNER_TEMP/wg-output/work-graph-physical-trust.json"
         exit $LASTEXITCODE
+      working-directory: ${{ runner.temp }}/wg-source
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
     - name: Upload immutable Work Graphs physical handoff
       id: work-graph-upload
       uses: actions/upload-artifact@v4
       with:
         name: nw13-work-graph-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: build/nw13-work-graph-physical/
+        path: ${{ runner.temp }}/wg-output/bundle/
         if-no-files-found: error
         retention-days: 14
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
@@ -1793,7 +1807,7 @@ jobs:
         if ($sha -cnotmatch '^[0-9a-f]{64}$' -or $env:WORK_GRAPH_ARCHIVE_ID -notmatch '^[0-9]+$') {
           throw "Missing GitHub Work Graphs artifact identity"
         }
-        $path = "build/nw13-evidence/work-graph-physical-trust.json"
+        $path = "$env:RUNNER_TEMP/wg-output/work-graph-physical-trust.json"
         $trust = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
         $trust.archive_sha256 = $sha
         $trust.github_artifact_id = $env:WORK_GRAPH_ARCHIVE_ID
@@ -1809,7 +1823,7 @@ jobs:
     - uses: actions/upload-artifact@v4
       with:
         name: work-graph-trust-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: build/nw13-evidence/work-graph-physical-trust.json
+        path: ${{ runner.temp }}/wg-output/work-graph-physical-trust.json
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
