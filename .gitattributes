@@ -6,3 +6,5 @@ fixtures/nw13/*.json text eol=lf
 fixtures/nw14/*.json text eol=lf
 fixtures/nw13/evidence/*.json text eol=lf
 fixtures/nw13/**/*.ppm -text
+# New original film sources are compared to the exact tracked byte streams.
+productions/nw15/*.json text eol=lf

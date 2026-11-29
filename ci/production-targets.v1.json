@@ -6,6 +6,74 @@
       "manifest": "fixtures/nw14/hotel_corridor.production.json",
       "additional_inputs": [],
       "graph_authority": "imported"
+    },
+    "nw15.latchkey": {
+      "manifest": "productions/nw15/latchkey.production.json",
+      "graph_authority": "imported",
+      "additional_inputs": [
+        {
+          "path": "productions/nw15/latchkey.cues.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/README.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/production-gap-report.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/author.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/model.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/scores.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/latchkey.py",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw15.umbra": {
+      "manifest": "productions/nw15/umbra.production.json",
+      "graph_authority": "imported",
+      "additional_inputs": [
+        {
+          "path": "productions/nw15/umbra.cues.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/README.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/production-gap-report.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/author.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/model.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/scores.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/umbra.py",
+          "role": "reference-metadata"
+        }
+      ]
     }
   },
   "reference_sources": [

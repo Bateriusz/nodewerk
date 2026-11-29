@@ -1,0 +1,218 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "nw15.umbra",
+  "title": "Umbra Relay",
+  "implementation_base": "f737765aabffae7c6939c351d08933295bf70ef4",
+  "graph": "productions/nw15/umbra.nwgraph",
+  "scene": "productions/nw15/umbra.scene.json",
+  "geometry": "productions/nw15/umbra.geometry.json",
+  "song": "productions/nw15/umbra.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 35,
+    "max_distance": 64,
+    "epsilon": 0.003,
+    "shadows": true,
+    "reflection_bounces": 0,
+    "miss_radiance": [
+      0.002,
+      0.004,
+      0.01
+    ],
+    "tolerances": {
+      "max_abs_channel_error": 0.02,
+      "rmse": 0.01
+    },
+    "regions": [
+      {
+        "name": "center",
+        "rect": [
+          0.2,
+          0.2,
+          0.8,
+          0.8
+        ],
+        "minimum_luma": 0.008,
+        "maximum_luma": 1.5
+      }
+    ]
+  },
+  "particles": {
+    "emitter": {
+      "id": "ore_debris",
+      "seed": 8701,
+      "count": 116,
+      "origin": [
+        85,
+        -20,
+        34
+      ],
+      "direction": [
+        -0.38,
+        0.66,
+        0.19
+      ],
+      "speed_min": 0.34,
+      "speed_max": 6.55,
+      "spread_degrees": 67,
+      "gravity": [
+        0,
+        0,
+        0
+      ],
+      "drag": 0.01,
+      "lifetime_ticks": 96000,
+      "size_start": 0.069,
+      "size_end": 0.007,
+      "depth_bias": 0.003,
+      "material": "hot-debris-core",
+      "origin_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 0,
+            "value": [
+              85,
+              -20,
+              34
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 1506240,
+            "value": [
+              2.92,
+              1.44,
+              1.97
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 1514400,
+            "value": [
+              85,
+              -20,
+              34
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 1656480,
+            "value": [
+              -2.91,
+              1.37,
+              9.58
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 1670880,
+            "value": [
+              85,
+              -20,
+              34
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 2131200,
+            "value": [
+              1.31,
+              1.37,
+              18.44
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 2181600,
+            "value": [
+              85,
+              -20,
+              34
+            ],
+            "interpolation": "step"
+          }
+        ]
+      }
+    }
+  },
+  "effects": {
+    "bloom": {
+      "threshold": 0.66,
+      "intensity": 0.18,
+      "radius": 0
+    },
+    "tonemap": {
+      "exposure": 1.32,
+      "gamma": 2.2,
+      "operator": "reinhard"
+    }
+  },
+  "fixed_ticks": [
+    5760,
+    240000,
+    480000,
+    696000,
+    912000,
+    1147200,
+    1213920,
+    1447200,
+    1508640,
+    1658400,
+    1747200,
+    1929600,
+    2101440,
+    2130720,
+    2147040,
+    2193600,
+    2251200,
+    2337600,
+    2420160,
+    2630400,
+    2889600,
+    3144000,
+    3292800,
+    3489600,
+    3631200
+  ],
+  "transport_script": {},
+  "flash": {
+    "cue": "major-fracture",
+    "light": "rupture-white",
+    "duration_ticks": 12000
+  },
+  "audio_cue_bindings": {
+    "gannet-intro-thrust": "gannet-intro-thrust",
+    "kite-lock-thrust": "kite-lock-thrust",
+    "gannet-bank-swell": "gannet-bank-swell",
+    "first-laser": "first-laser",
+    "shelf-laser": "shelf-laser",
+    "shelf-contact": "shelf-contact",
+    "return-laser": "return-laser",
+    "basalt-contact": "basalt-contact",
+    "kite-surge": "kite-surge",
+    "fracture-laser": "fracture-laser",
+    "major-fracture": "major-fracture",
+    "expanding-fragments": "expanding-fragments",
+    "evasive-acceleration": "evasive-acceleration",
+    "debris-spark": "debris-spark",
+    "relay-resolve": "relay-resolve",
+    "end-halo": "end-halo"
+  },
+  "optional_requests": [
+    "dxr_inline_ray_query"
+  ],
+  "presentation": {
+    "mode": "native-client"
+  },
+  "provenance": {
+    "clean_room": "Original editable procedural assets, score, sound design and shot composition.",
+    "farbrausch_code_copied": false,
+    "farbrausch_assets_copied": false
+  }
+}

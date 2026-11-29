@@ -1,0 +1,3048 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 3648000,
+  "bounds": {
+    "minimum": [
+      -190,
+      -120,
+      -180
+    ],
+    "maximum": [
+      190,
+      140,
+      180
+    ]
+  },
+  "materials": [
+    {
+      "id": "ivory-copper-ceramic",
+      "base_color": [
+        0.57,
+        0.45,
+        0.32,
+        1
+      ],
+      "roughness": 0.37,
+      "metallic": 0.41,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "raw-copper-vanes",
+      "base_color": [
+        0.56,
+        0.24,
+        0.1,
+        1
+      ],
+      "roughness": 0.41,
+      "metallic": 0.68,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "canopy-glazed-oil",
+      "base_color": [
+        0.031,
+        0.17,
+        0.24,
+        1
+      ],
+      "roughness": 0.17,
+      "metallic": 0.38,
+      "specular": 0.34,
+      "emission": [
+        0.006,
+        0.036,
+        0.07
+      ]
+    },
+    {
+      "id": "interceptor-blued-titanium",
+      "base_color": [
+        0.095,
+        0.145,
+        0.23,
+        1
+      ],
+      "roughness": 0.34,
+      "metallic": 0.69,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pursuit-polished-steel",
+      "base_color": [
+        0.31,
+        0.36,
+        0.43,
+        1
+      ],
+      "roughness": 0.33,
+      "metallic": 0.66,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "plasma-azure",
+      "base_color": [
+        0.13,
+        0.62,
+        0.84,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.14,
+        0.83,
+        1.42
+      ]
+    },
+    {
+      "id": "pursuer-turbine",
+      "base_color": [
+        0.92,
+        0.21,
+        0.11,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        1.25,
+        0.24,
+        0.09
+      ]
+    },
+    {
+      "id": "silicate-umber",
+      "base_color": [
+        0.31,
+        0.204,
+        0.143,
+        1
+      ],
+      "roughness": 0.91,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "fragment-magnetite",
+      "base_color": [
+        0.19,
+        0.22,
+        0.243,
+        1
+      ],
+      "roughness": 0.88,
+      "metallic": 0.11,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "variegated-lunar-silicate",
+      "base_color": [
+        0.39,
+        0.36,
+        0.29,
+        1
+      ],
+      "roughness": 0.92,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "hot-debris-core",
+      "base_color": [
+        0.96,
+        0.54,
+        0.18,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        1.77,
+        0.74,
+        0.18
+      ]
+    },
+    {
+      "id": "parallax-stars",
+      "base_color": [
+        0.42,
+        0.53,
+        0.68,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.51,
+        0.63,
+        0.81
+      ]
+    },
+    {
+      "id": "relay-titles",
+      "base_color": [
+        0.68,
+        0.84,
+        0.84,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.52,
+        0.72,
+        0.79
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "id": "sun-rake",
+      "type": "point",
+      "position": [
+        -28,
+        33,
+        -42
+      ],
+      "color": [
+        1,
+        0.81,
+        0.57
+      ],
+      "intensity": 3600,
+      "range": 184
+    },
+    {
+      "id": "ore-bounce",
+      "type": "point",
+      "position": [
+        34,
+        11,
+        43
+      ],
+      "color": [
+        0.37,
+        0.65,
+        1
+      ],
+      "intensity": 2200,
+      "range": 167
+    },
+    {
+      "id": "rupture-white",
+      "type": "point",
+      "position": [
+        1.7,
+        0.85,
+        18
+      ],
+      "color": [
+        1,
+        0.65,
+        0.32
+      ],
+      "intensity": 34,
+      "range": 13
+    }
+  ],
+  "objects": [
+    {
+      "id": "silver_gannet_keel",
+      "parent": null,
+      "material": "ivory-copper-ceramic",
+      "geometry": "silver_gannet_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -0.15,
+                1.17,
+                -34.0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 480000,
+              "value": [
+                0.4,
+                1.0,
+                -23.4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 912000,
+              "value": [
+                0.4,
+                1.12,
+                -13.1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1104000,
+              "value": [
+                2.05,
+                1.19,
+                -8
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1248000,
+              "value": [
+                -0.5,
+                0.92,
+                -5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1440000,
+              "value": [
+                -1.42,
+                1.17,
+                0.45
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1680000,
+              "value": [
+                0.2,
+                1.31,
+                6.09
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1920000,
+              "value": [
+                -0.72,
+                1.18,
+                12.8
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2064000,
+              "value": [
+                -0.73,
+                0.8,
+                16.5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2208000,
+              "value": [
+                -3.14,
+                1.55,
+                21.5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                -2.9,
+                1.09,
+                30.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2784000,
+              "value": [
+                1.28,
+                1.45,
+                42
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 3072000,
+              "value": [
+                0.62,
+                1.25,
+                52
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 3312000,
+              "value": [
+                0.12,
+                1.26,
+                60
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 672000,
+              "value": [
+                -4,
+                9,
+                -11
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1104000,
+              "value": [
+                -4,
+                -13,
+                -31
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1296000,
+              "value": [
+                10,
+                12,
+                41
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1536000,
+              "value": [
+                -9,
+                16,
+                -8
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1920000,
+              "value": [
+                -7,
+                -5,
+                16
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2112000,
+              "value": [
+                -13,
+                -20,
+                46
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2304000,
+              "value": [
+                8,
+                -3,
+                24
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2592000,
+              "value": [
+                -3,
+                13,
+                -32
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2928000,
+              "value": [
+                1,
+                -8,
+                7
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 3312000,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "silver_gannet_canopy",
+      "parent": "silver_gannet_keel",
+      "material": "canopy-glazed-oil",
+      "geometry": "silver_gannet_canopy",
+      "transform": {
+        "position": [
+          0,
+          0.325,
+          0.32
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "silver_gannet_radiators_and_emitter",
+      "parent": "silver_gannet_keel",
+      "material": "raw-copper-vanes",
+      "geometry": "silver_gannet_radiators_and_emitter",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "silver_gannet_propulsion",
+      "parent": "silver_gannet_keel",
+      "material": "plasma-azure",
+      "geometry": "silver_gannet_propulsion",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.scale",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                1,
+                1,
+                1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1056000,
+              "value": [
+                1,
+                1,
+                1.24
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1776000,
+              "value": [
+                1,
+                1,
+                1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2208000,
+              "value": [
+                1,
+                1,
+                1.12
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 3264000,
+              "value": [
+                1,
+                1,
+                0.94
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "black_kite_fuselage",
+      "parent": null,
+      "material": "interceptor-blued-titanium",
+      "geometry": "black_kite_fuselage",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -2.0,
+                1.08,
+                -40
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 480000,
+              "value": [
+                -1.7,
+                1.0,
+                -33.6
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 912000,
+              "value": [
+                -1.32,
+                1.32,
+                -19.5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1104000,
+              "value": [
+                0.84,
+                0.91,
+                -14.7
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1248000,
+              "value": [
+                -0.96,
+                1.2,
+                -10.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1440000,
+              "value": [
+                -0.8,
+                1.05,
+                -5.51
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1680000,
+              "value": [
+                0.18,
+                1.22,
+                1.78
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1920000,
+              "value": [
+                -0.15,
+                1.67,
+                8.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2064000,
+              "value": [
+                0.25,
+                1.23,
+                12.4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2208000,
+              "value": [
+                1.96,
+                2.51,
+                16.7
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2400000,
+              "value": [
+                0.88,
+                4.42,
+                15.7
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2640000,
+              "value": [
+                -3.74,
+                4.9,
+                12.2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2928000,
+              "value": [
+                -7.92,
+                3.99,
+                11.4
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                3,
+                -10,
+                4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 912000,
+              "value": [
+                -9,
+                8,
+                -15
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1200000,
+              "value": [
+                8,
+                -9,
+                28
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1584000,
+              "value": [
+                0,
+                6,
+                -13
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2064000,
+              "value": [
+                -14,
+                3,
+                15
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2256000,
+              "value": [
+                -27,
+                30,
+                -53
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2640000,
+              "value": [
+                18,
+                112,
+                32
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "black_kite_cockpit",
+      "parent": "black_kite_fuselage",
+      "material": "canopy-glazed-oil",
+      "geometry": "black_kite_cockpit",
+      "transform": {
+        "position": [
+          0,
+          0.212,
+          0.19
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "black_kite_lift_vanes",
+      "parent": "black_kite_fuselage",
+      "material": "pursuit-polished-steel",
+      "geometry": "black_kite_lift_vanes",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "black_kite_magnetoplasma",
+      "parent": "black_kite_fuselage",
+      "material": "pursuer-turbine",
+      "geometry": "black_kite_magnetoplasma",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "field_spall",
+      "parent": null,
+      "material": "silicate-umber",
+      "geometry": "field_spall",
+      "transform": {
+        "position": [
+          -5.9,
+          1.86,
+          -30.6
+        ],
+        "rotation": [
+          7,
+          27,
+          14
+        ],
+        "scale": [
+          2.0,
+          1.88,
+          2.74
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "field_ochre",
+      "parent": null,
+      "material": "variegated-lunar-silicate",
+      "geometry": "field_ochre",
+      "transform": {
+        "position": [
+          6.03,
+          4.6,
+          -23.8
+        ],
+        "rotation": [
+          32,
+          45,
+          26
+        ],
+        "scale": [
+          2.83,
+          2.75,
+          2.64
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "field_basalt",
+      "parent": null,
+      "material": "fragment-magnetite",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          -5.53,
+          -2.7,
+          -17.6
+        ],
+        "rotation": [
+          42,
+          7,
+          52
+        ],
+        "scale": [
+          2.13,
+          2.65,
+          1.75
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "near_razor",
+      "parent": null,
+      "material": "fragment-magnetite",
+      "geometry": "field_spall",
+      "transform": {
+        "position": [
+          3.55,
+          1.63,
+          -9.1
+        ],
+        "rotation": [
+          25,
+          -29,
+          7
+        ],
+        "scale": [
+          1.5,
+          2.24,
+          1.41
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "ore_seam",
+      "parent": null,
+      "material": "variegated-lunar-silicate",
+      "geometry": "field_ochre",
+      "transform": {
+        "position": [
+          -3.6,
+          2.9,
+          -4.1
+        ],
+        "rotation": [
+          49,
+          14,
+          -31
+        ],
+        "scale": [
+          1.21,
+          2.13,
+          1.59
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "impact_shelf",
+      "parent": null,
+      "material": "silicate-umber",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          3.21,
+          1.35,
+          2.1
+        ],
+        "rotation": [
+          72,
+          -43,
+          8
+        ],
+        "scale": [
+          1.03,
+          0.83,
+          0.93
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "violet_rim",
+      "parent": null,
+      "material": "silicate-umber",
+      "geometry": "field_ochre",
+      "transform": {
+        "position": [
+          5.62,
+          -0.83,
+          8.3
+        ],
+        "rotation": [
+          17,
+          52,
+          8
+        ],
+        "scale": [
+          2.23,
+          1.19,
+          2.19
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "left_ridge",
+      "parent": null,
+      "material": "fragment-magnetite",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          -5.05,
+          3.62,
+          13.3
+        ],
+        "rotation": [
+          33,
+          20,
+          45
+        ],
+        "scale": [
+          2.92,
+          1.8,
+          2.38
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "escape_boulder",
+      "parent": null,
+      "material": "variegated-lunar-silicate",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          4.14,
+          2.82,
+          27.1
+        ],
+        "rotation": [
+          28,
+          -23,
+          60
+        ],
+        "scale": [
+          2.61,
+          2.49,
+          2.13
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "far_parallax",
+      "parent": null,
+      "material": "fragment-magnetite",
+      "geometry": "field_ochre",
+      "transform": {
+        "position": [
+          10.1,
+          -2.55,
+          50
+        ],
+        "rotation": [
+          15,
+          8,
+          76
+        ],
+        "scale": [
+          3.68,
+          2.75,
+          4.04
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "exit_shadow",
+      "parent": null,
+      "material": "silicate-umber",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          -6.6,
+          1.9,
+          46
+        ],
+        "rotation": [
+          -27,
+          -63,
+          9
+        ],
+        "scale": [
+          2.66,
+          1.13,
+          2.23
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "ore_moon_intact",
+      "parent": null,
+      "material": "silicate-umber",
+      "geometry": "field_spall",
+      "transform": {
+        "position": [
+          1.45,
+          1.42,
+          18.4
+        ],
+        "rotation": [
+          16,
+          24,
+          -27
+        ],
+        "scale": [
+          2.3,
+          1.45,
+          2.56
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                1.45,
+                1.42,
+                18.4
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ore_fragment_1",
+      "parent": null,
+      "material": "fragment-magnetite",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.95,
+          0.8,
+          1.12
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                0.45,
+                1.37,
+                17.34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2323200,
+              "value": [
+                -4.29,
+                3.45,
+                23.9
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2640000,
+              "value": [
+                -5.748600000000001,
+                4.416,
+                26.9
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                12,
+                13,
+                -17
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                92,
+                41,
+                36
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2784000,
+              "value": [
+                122.36000000000001,
+                49.199999999999996,
+                36
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ore_fragment_2",
+      "parent": null,
+      "material": "silicate-umber",
+      "geometry": "field_ochre",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.85,
+          0.81,
+          1.02
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                2.51,
+                1.56,
+                19.04
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2323200,
+              "value": [
+                5.84,
+                4.84,
+                24.5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2640000,
+              "value": [
+                7.8256000000000006,
+                6.1952,
+                27.5
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                21,
+                13,
+                -17
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                49,
+                -76,
+                62
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2784000,
+              "value": [
+                65.17,
+                -91.2,
+                62
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ore_fragment_3",
+      "parent": null,
+      "material": "variegated-lunar-silicate",
+      "geometry": "field_spall",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.76,
+          0.72,
+          0.83
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                0.9,
+                0.52,
+                18.68
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2323200,
+              "value": [
+                -2.02,
+                -1.73,
+                23.07
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2640000,
+              "value": [
+                -2.7068000000000003,
+                -2.2144,
+                26.07
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                30,
+                13,
+                -17
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                77,
+                53,
+                -48
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2784000,
+              "value": [
+                102.41000000000001,
+                63.599999999999994,
+                -48
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ore_fragment_4",
+      "parent": null,
+      "material": "fragment-magnetite",
+      "geometry": "field_basalt",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.6,
+          0.52,
+          0.58
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                1.94,
+                2.53,
+                18.45
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2323200,
+              "value": [
+                2.08,
+                6.45,
+                20.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2640000,
+              "value": [
+                2.7872000000000003,
+                8.256,
+                23.3
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                39,
+                13,
+                -17
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                17,
+                184,
+                37
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2784000,
+              "value": [
+                22.61,
+                220.79999999999998,
+                37
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pursuit_laser_line",
+      "parent": null,
+      "material": "pursuer-turbine",
+      "geometry": "pursuit_laser_line",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1204800,
+              "value": [
+                -1.01,
+                1.08,
+                -8.5
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1214880,
+              "value": [
+                -0.47,
+                1.08,
+                -5.9
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1223040,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1497600,
+              "value": [
+                0.76,
+                1.2,
+                -2.35
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1505280,
+              "value": [
+                2.18,
+                1.31,
+                0.93
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1511040,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2106720,
+              "value": [
+                0.56,
+                1.28,
+                13.8
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                1.22,
+                1.28,
+                17.1
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 2134560,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                -10,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1200000,
+              "value": [
+                0,
+                18,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1488000,
+              "value": [
+                0,
+                36,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2016000,
+              "value": [
+                0,
+                11,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gannet_defense_line",
+      "parent": null,
+      "material": "plasma-azure",
+      "geometry": "gannet_defense_line",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1644000,
+              "value": [
+                -0.23,
+                1.12,
+                5.9
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1656000,
+              "value": [
+                -1.86,
+                1.23,
+                8.4
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1663680,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2414400,
+              "value": [
+                -1.38,
+                1.24,
+                30.5
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2425440,
+              "value": [
+                -1.74,
+                2.55,
+                27.3
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 2430240,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1632000,
+              "value": [
+                0,
+                -31,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2400000,
+              "value": [
+                14,
+                171,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "molten_impact",
+      "parent": null,
+      "material": "hot-debris-core",
+      "geometry": "molten_impact",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1506240,
+              "value": [
+                2.92,
+                1.44,
+                1.97
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1522560,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1656480,
+              "value": [
+                -2.91,
+                1.37,
+                9.58
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1673760,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                1.3,
+                1.33,
+                18.49
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2186400,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.scale",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.25,
+                0.25,
+                0.25
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1506240,
+              "value": [
+                0.27,
+                0.27,
+                0.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1522080,
+              "value": [
+                0.77,
+                0.59,
+                0.79
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1656000,
+              "value": [
+                0.2,
+                0.22,
+                0.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1672800,
+              "value": [
+                0.67,
+                0.46,
+                0.65
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                0.34,
+                0.33,
+                0.31
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2159040,
+              "value": [
+                1.91,
+                1.55,
+                1.82
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2184000,
+              "value": [
+                3.2,
+                2.64,
+                3.15
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "relay_arch",
+      "parent": null,
+      "material": "raw-copper-vanes",
+      "geometry": "relay_arch",
+      "transform": {
+        "position": [
+          0.17,
+          1.2,
+          62.9
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "relay_arch_current",
+      "parent": null,
+      "material": "plasma-azure",
+      "geometry": "relay_arch_current",
+      "transform": {
+        "position": [
+          0.17,
+          1.2,
+          62.82
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "relay_fields",
+      "parent": null,
+      "material": "parallax-stars",
+      "geometry": "relay_fields",
+      "transform": {
+        "position": [
+          0,
+          3,
+          57
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "umbra_lettering",
+      "parent": null,
+      "material": "relay-titles",
+      "geometry": "umbra_lettering",
+      "transform": {
+        "position": [
+          -55,
+          3,
+          3
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "umbra_title_frame",
+      "parent": null,
+      "material": "plasma-azure",
+      "geometry": "umbra_title_frame",
+      "transform": {
+        "position": [
+          -55,
+          3,
+          3
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    }
+  ],
+  "cameras": [
+    {
+      "id": "presentation",
+      "shots": [
+        {
+          "id": "vein_and_freighter",
+          "start_tick": 0,
+          "end_tick": 480000,
+          "position": [
+            5.9,
+            4.6,
+            -39.0
+          ],
+          "target": [
+            -0.28,
+            1.2,
+            -33
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 44,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  5.9,
+                  4.6,
+                  -39.0
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 480000,
+                "value": [
+                  4.8,
+                  3.0,
+                  -27.2
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  -0.29,
+                  1.2,
+                  -33.5
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 480000,
+                "value": [
+                  0.1,
+                  1.1,
+                  -23.8
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "interceptor_reveal",
+          "start_tick": 480000,
+          "end_tick": 912000,
+          "position": [
+            -4.3,
+            1.7,
+            -29.6
+          ],
+          "target": [
+            -1.7,
+            1.0,
+            -33.6
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 44,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 480000,
+                "value": [
+                  -4.3,
+                  1.7,
+                  -29.6
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 912000,
+                "value": [
+                  -3.7,
+                  1.91,
+                  -16.0
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 480000,
+                "value": [
+                  -1.7,
+                  1.0,
+                  -33.6
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 912000,
+                "value": [
+                  -1.32,
+                  1.32,
+                  -19.5
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "knife_edge_bank",
+          "start_tick": 912000,
+          "end_tick": 1440000,
+          "position": [
+            4.8,
+            3.3,
+            -16.5
+          ],
+          "target": [
+            0.6,
+            1.2,
+            -12.7
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 54,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 912000,
+                "value": [
+                  4.8,
+                  3.3,
+                  -16.5
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1152000,
+                "value": [
+                  6.0,
+                  1.7,
+                  -1.9
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1440000,
+                "value": [
+                  3.9,
+                  2.5,
+                  4.1
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 912000,
+                "value": [
+                  0.44,
+                  1.2,
+                  -13.0
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1152000,
+                "value": [
+                  0.94,
+                  1.1,
+                  -6.85
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1440000,
+                "value": [
+                  -0.84,
+                  1.15,
+                  0.0
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "fire_marks_ore",
+          "start_tick": 1440000,
+          "end_tick": 1920000,
+          "position": [
+            -5.6,
+            3.8,
+            -1.0
+          ],
+          "target": [
+            0.67,
+            1.36,
+            2.2
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 57,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1440000,
+                "value": [
+                  -5.6,
+                  3.8,
+                  -1
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1920000,
+                "value": [
+                  -4.45,
+                  2.8,
+                  9.55
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1440000,
+                "value": [
+                  0.48,
+                  1.22,
+                  0.6
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1584000,
+                "value": [
+                  0.85,
+                  1.67,
+                  2.61
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1920000,
+                "value": [
+                  -0.28,
+                  1.24,
+                  12.1
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "the_fracture",
+          "start_tick": 1920000,
+          "end_tick": 2352000,
+          "position": [
+            -5.7,
+            3.1,
+            19.4
+          ],
+          "target": [
+            1.07,
+            1.38,
+            17.3
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 61,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1920000,
+                "value": [
+                  -5.7,
+                  3.1,
+                  19.4
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2112000,
+                "value": [
+                  -5.19,
+                  2.87,
+                  20.91
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2352000,
+                "value": [
+                  -4.25,
+                  3.72,
+                  22.81
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1920000,
+                "value": [
+                  -0.18,
+                  1.24,
+                  13.78
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2112000,
+                "value": [
+                  1.0,
+                  1.57,
+                  18.21
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2352000,
+                "value": [
+                  1.31,
+                  2.27,
+                  21.63
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "break_on_shards",
+          "start_tick": 2352000,
+          "end_tick": 2832000,
+          "position": [
+            -5.1,
+            2.4,
+            34.4
+          ],
+          "target": [
+            -2.2,
+            1.03,
+            28
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 53,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2352000,
+                "value": [
+                  -5.1,
+                  2.4,
+                  33.8
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2832000,
+                "value": [
+                  3.7,
+                  3.02,
+                  46.4
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2352000,
+                "value": [
+                  -2.72,
+                  1.22,
+                  27.3
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2640000,
+                "value": [
+                  -0.13,
+                  1.25,
+                  38
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2832000,
+                "value": [
+                  1.02,
+                  1.45,
+                  44.2
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "signal_reaches_relay",
+          "start_tick": 2832000,
+          "end_tick": 3312000,
+          "position": [
+            5.5,
+            3.6,
+            48.2
+          ],
+          "target": [
+            0.28,
+            1.27,
+            52.1
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 55,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2832000,
+                "value": [
+                  5.5,
+                  3.6,
+                  48.2
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3312000,
+                "value": [
+                  4.3,
+                  2.59,
+                  57.4
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2832000,
+                "value": [
+                  0.28,
+                  1.27,
+                  52.1
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3168000,
+                "value": [
+                  0.31,
+                  1.28,
+                  59.2
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3312000,
+                "value": [
+                  0.16,
+                  1.26,
+                  62.93
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "umbra_end",
+          "start_tick": 3312000,
+          "end_tick": 3648000,
+          "position": [
+            -55,
+            3,
+            7.55
+          ],
+          "target": [
+            -55,
+            3,
+            3
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 47,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 3312000,
+                "value": [
+                  -55,
+                  3,
+                  8.1
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3648000,
+                "value": [
+                  -55,
+                  3,
+                  7.12
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "cuts": [
+    480000,
+    912000,
+    1440000,
+    1920000,
+    2352000,
+    2832000,
+    3312000
+  ],
+  "cues": [
+    {
+      "id": "gannet-intro-thrust",
+      "tick": 132000,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "kite-lock-thrust",
+      "tick": 628800,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "gannet-bank-swell",
+      "tick": 1022880,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "first-laser",
+      "tick": 1204800,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "shelf-laser",
+      "tick": 1497600,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "shelf-contact",
+      "tick": 1506240,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "return-laser",
+      "tick": 1644000,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "basalt-contact",
+      "tick": 1656480,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "kite-surge",
+      "tick": 1912800,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "fracture-laser",
+      "tick": 2106720,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "major-fracture",
+      "tick": 2131200,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "expanding-fragments",
+      "tick": 2137920,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "evasive-acceleration",
+      "tick": 2191680,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "debris-spark",
+      "tick": 2414400,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "relay-resolve",
+      "tick": 3144000,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "end-halo",
+      "tick": 3312000,
+      "kind": "action",
+      "policy": "one-shot"
+    }
+  ],
+  "provenance": {
+    "authored": "Umbra Relay",
+    "clean_room": "Original procedural nodewerk scene."
+  }
+}

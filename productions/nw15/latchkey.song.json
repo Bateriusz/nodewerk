@@ -1,0 +1,893 @@
+{
+  "format": "nw13.instrument-sequence",
+  "version": 2,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 3552000,
+  "instruments": [
+    {
+      "id": "dusk-cello",
+      "waveform": "triangle",
+      "gain": 0.16,
+      "pan": -0.18,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 50400,
+        "decay_ticks": 30720,
+        "sustain": 0.56,
+        "release_ticks": 56640
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 540
+      }
+    },
+    {
+      "id": "tape-brass",
+      "waveform": "saw",
+      "gain": 0.108,
+      "pan": 0.27,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 20160,
+        "decay_ticks": 64800,
+        "sustain": 0.42,
+        "release_ticks": 86400
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1180
+      }
+    },
+    {
+      "id": "balcony-bell",
+      "waveform": "sine",
+      "gain": 0.24,
+      "pan": -0.39,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 1488,
+        "decay_ticks": 38400,
+        "sustain": 0.3,
+        "release_ticks": 33600
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 3000
+      }
+    },
+    {
+      "id": "floor-tom",
+      "waveform": "sine",
+      "gain": 0.41,
+      "pan": 0.05,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 288,
+        "decay_ticks": 5760,
+        "sustain": 0.03,
+        "release_ticks": 4320
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 130
+      }
+    },
+    {
+      "id": "ship-air",
+      "waveform": "noise",
+      "gain": 0.2,
+      "pan": -0.44,
+      "seed": 361,
+      "envelope": {
+        "attack_ticks": 38400,
+        "decay_ticks": 96000,
+        "sustain": 0.25,
+        "release_ticks": 43200
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 175
+      }
+    },
+    {
+      "id": "hotel-vent",
+      "waveform": "noise",
+      "gain": 0.105,
+      "pan": 0.22,
+      "seed": 853,
+      "envelope": {
+        "attack_ticks": 57600,
+        "decay_ticks": 19200,
+        "sustain": 0.5,
+        "release_ticks": 62400
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 520
+      }
+    },
+    {
+      "id": "hall-current",
+      "waveform": "triangle",
+      "gain": 0.072,
+      "pan": 0.2,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 96000,
+        "decay_ticks": 38400,
+        "sustain": 0.45,
+        "release_ticks": 52800
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 260
+      }
+    },
+    {
+      "id": "transit-swell",
+      "waveform": "saw",
+      "gain": 0.37,
+      "pan": 0.27,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 13440,
+        "decay_ticks": 52800,
+        "sustain": 0.29,
+        "release_ticks": 22560
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1900
+      }
+    },
+    {
+      "id": "breach-shell",
+      "waveform": "noise",
+      "gain": 0.65,
+      "pan": -0.2,
+      "seed": 1603,
+      "envelope": {
+        "attack_ticks": 192,
+        "decay_ticks": 12000,
+        "sustain": 0.1,
+        "release_ticks": 12960
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 720
+      }
+    },
+    {
+      "id": "boot-sole",
+      "waveform": "noise",
+      "gain": 0.42,
+      "pan": -0.18,
+      "seed": 1609,
+      "envelope": {
+        "attack_ticks": 384,
+        "decay_ticks": 3840,
+        "sustain": 0.045,
+        "release_ticks": 7200
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 280
+      }
+    },
+    {
+      "id": "arc-sidearm",
+      "waveform": "saw",
+      "gain": 0.33,
+      "pan": 0.44,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 432,
+        "decay_ticks": 7680,
+        "sustain": 0.07,
+        "release_ticks": 10080
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 3800
+      }
+    },
+    {
+      "id": "disruptor-body",
+      "waveform": "square",
+      "gain": 0.47,
+      "pan": 0.06,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 720,
+        "decay_ticks": 10560,
+        "sustain": 0.18,
+        "release_ticks": 14400
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 730
+      }
+    },
+    {
+      "id": "temporal-wash",
+      "waveform": "noise",
+      "gain": 0.16,
+      "pan": -0.27,
+      "seed": 971,
+      "envelope": {
+        "attack_ticks": 20640,
+        "decay_ticks": 48000,
+        "sustain": 0.25,
+        "release_ticks": 67200
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 980
+      }
+    },
+    {
+      "id": "fall-contact",
+      "waveform": "noise",
+      "gain": 0.45,
+      "pan": 0.15,
+      "seed": 579,
+      "envelope": {
+        "attack_ticks": 576,
+        "decay_ticks": 9120,
+        "sustain": 0.08,
+        "release_ticks": 15360
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 365
+      }
+    },
+    {
+      "id": "title-chime",
+      "waveform": "triangle",
+      "gain": 0.37,
+      "pan": 0,
+      "seed": 0,
+      "envelope": {
+        "attack_ticks": 2160,
+        "decay_ticks": 38400,
+        "sustain": 0.12,
+        "release_ticks": 52800
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1800
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": "music.foundation",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "bass.00",
+          "tick": 0,
+          "duration": 624000,
+          "frequency_millihz": 73416,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.01",
+          "tick": 624000,
+          "duration": 528000,
+          "frequency_millihz": 65406,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.02",
+          "tick": 1152000,
+          "duration": 480000,
+          "frequency_millihz": 58270,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.03",
+          "tick": 1632000,
+          "duration": 576000,
+          "frequency_millihz": 48999,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.04",
+          "tick": 2208000,
+          "duration": 480000,
+          "frequency_millihz": 55000,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.05",
+          "tick": 2688000,
+          "duration": 480000,
+          "frequency_millihz": 69296,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        },
+        {
+          "id": "bass.06",
+          "tick": 3168000,
+          "duration": 376800,
+          "frequency_millihz": 73416,
+          "instrument": "dusk-cello",
+          "velocity": 0.78
+        }
+      ]
+    },
+    {
+      "id": "music.harmonics",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "harmony.00",
+          "tick": 72000,
+          "duration": 528000,
+          "frequency_millihz": 220000,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.01",
+          "tick": 648000,
+          "duration": 480000,
+          "frequency_millihz": 195998,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.02",
+          "tick": 1161600,
+          "duration": 460800,
+          "frequency_millihz": 174614,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.03",
+          "tick": 1656000,
+          "duration": 540000,
+          "frequency_millihz": 233082,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.04",
+          "tick": 2222400,
+          "duration": 446400,
+          "frequency_millihz": 220000,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.05",
+          "tick": 2692800,
+          "duration": 465600,
+          "frequency_millihz": 277183,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        },
+        {
+          "id": "harmony.06",
+          "tick": 3172800,
+          "duration": 369600,
+          "frequency_millihz": 293665,
+          "instrument": "tape-brass",
+          "velocity": 0.78
+        }
+      ]
+    },
+    {
+      "id": "music.signal",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "motif.00",
+          "tick": 96000,
+          "duration": 86400,
+          "frequency_millihz": 440000,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.01",
+          "tick": 244800,
+          "duration": 96000,
+          "frequency_millihz": 523251,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.02",
+          "tick": 384000,
+          "duration": 129600,
+          "frequency_millihz": 587330,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.03",
+          "tick": 744000,
+          "duration": 96000,
+          "frequency_millihz": 391995,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.04",
+          "tick": 883200,
+          "duration": 134400,
+          "frequency_millihz": 440000,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.05",
+          "tick": 1262400,
+          "duration": 81600,
+          "frequency_millihz": 349228,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.06",
+          "tick": 1375200,
+          "duration": 62400,
+          "frequency_millihz": 440000,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.07",
+          "tick": 1512000,
+          "duration": 120000,
+          "frequency_millihz": 523251,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.08",
+          "tick": 1737600,
+          "duration": 72000,
+          "frequency_millihz": 587330,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.09",
+          "tick": 1944000,
+          "duration": 206400,
+          "frequency_millihz": 698456,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.10",
+          "tick": 2328000,
+          "duration": 148800,
+          "frequency_millihz": 523251,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.11",
+          "tick": 2505600,
+          "duration": 134400,
+          "frequency_millihz": 440000,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.12",
+          "tick": 2772000,
+          "duration": 62400,
+          "frequency_millihz": 554365,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.13",
+          "tick": 2928000,
+          "duration": 139200,
+          "frequency_millihz": 466164,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        },
+        {
+          "id": "motif.14",
+          "tick": 3276000,
+          "duration": 244800,
+          "frequency_millihz": 440000,
+          "instrument": "balcony-bell",
+          "velocity": 0.78
+        }
+      ]
+    },
+    {
+      "id": "music.drums",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "drum.00",
+          "tick": 571200,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.01",
+          "tick": 979200,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.02",
+          "tick": 1300800,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.03",
+          "tick": 1430400,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.04",
+          "tick": 1512000,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.05",
+          "tick": 1593600,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.06",
+          "tick": 2222400,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.07",
+          "tick": 2529600,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.08",
+          "tick": 2611200,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.09",
+          "tick": 2750400,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.92
+        },
+        {
+          "id": "drum.10",
+          "tick": 2956800,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        },
+        {
+          "id": "drum.11",
+          "tick": 3163200,
+          "duration": 17280,
+          "frequency_millihz": 77782,
+          "instrument": "floor-tom",
+          "velocity": 0.76
+        }
+      ]
+    },
+    {
+      "id": "effect.ambience",
+      "bus": "effect",
+      "notes": [
+        {
+          "id": "orbital-pressure",
+          "tick": 9600,
+          "duration": 484800,
+          "frequency_millihz": 73416,
+          "instrument": "ship-air",
+          "velocity": 0.75
+        },
+        {
+          "id": "guest-room-vent",
+          "tick": 432000,
+          "duration": 888000,
+          "frequency_millihz": 103826,
+          "instrument": "hotel-vent",
+          "velocity": 0.7
+        },
+        {
+          "id": "hall-electricity",
+          "tick": 1440000,
+          "duration": 1536000,
+          "frequency_millihz": 146832,
+          "instrument": "hall-current",
+          "velocity": 0.62
+        }
+      ]
+    },
+    {
+      "id": "effect.actions",
+      "bus": "effect",
+      "notes": [
+        {
+          "id": "teleport-rise",
+          "tick": 612000,
+          "duration": 65760,
+          "frequency_millihz": 261626,
+          "instrument": "transit-swell",
+          "velocity": 0.85
+        },
+        {
+          "id": "teleport-lock",
+          "tick": 626880,
+          "duration": 34560,
+          "frequency_millihz": 659255,
+          "instrument": "title-chime",
+          "velocity": 0.72
+        },
+        {
+          "id": "heel-contact",
+          "tick": 996960,
+          "duration": 16320,
+          "frequency_millihz": 82407,
+          "instrument": "boot-sole",
+          "velocity": 0.79
+        },
+        {
+          "id": "door-kick",
+          "tick": 1015200,
+          "duration": 37920,
+          "frequency_millihz": 46249,
+          "instrument": "breach-shell",
+          "velocity": 0.93
+        },
+        {
+          "id": "door-stop",
+          "tick": 1046400,
+          "duration": 19680,
+          "frequency_millihz": 92499,
+          "instrument": "boot-sole",
+          "velocity": 0.78
+        },
+        {
+          "id": "arc-onset",
+          "tick": 1298400,
+          "duration": 23040,
+          "frequency_millihz": 783991,
+          "instrument": "arc-sidearm",
+          "velocity": 0.93
+        },
+        {
+          "id": "red-agent-fall",
+          "tick": 1430400,
+          "duration": 32640,
+          "frequency_millihz": 82407,
+          "instrument": "fall-contact",
+          "velocity": 0.83
+        },
+        {
+          "id": "escape-first-step",
+          "tick": 1488000,
+          "duration": 17280,
+          "frequency_millihz": 82407,
+          "instrument": "boot-sole",
+          "velocity": 0.71
+        },
+        {
+          "id": "escape-second-step",
+          "tick": 1584000,
+          "duration": 16320,
+          "frequency_millihz": 77782,
+          "instrument": "boot-sole",
+          "velocity": 0.67
+        },
+        {
+          "id": "hall-step",
+          "tick": 1718400,
+          "duration": 18720,
+          "frequency_millihz": 110000,
+          "instrument": "boot-sole",
+          "velocity": 0.74
+        },
+        {
+          "id": "freeze-texture",
+          "tick": 1872000,
+          "duration": 201600,
+          "frequency_millihz": 174614,
+          "instrument": "temporal-wash",
+          "velocity": 0.76
+        },
+        {
+          "id": "draw-latch",
+          "tick": 2272800,
+          "duration": 16320,
+          "frequency_millihz": 130813,
+          "instrument": "boot-sole",
+          "velocity": 0.66
+        },
+        {
+          "id": "disruptor",
+          "tick": 2395200,
+          "duration": 33600,
+          "frequency_millihz": 130813,
+          "instrument": "disruptor-body",
+          "velocity": 0.97
+        },
+        {
+          "id": "disruptor-halo",
+          "tick": 2404320,
+          "duration": 47520,
+          "frequency_millihz": 415305,
+          "instrument": "arc-sidearm",
+          "velocity": 0.54
+        },
+        {
+          "id": "floor-contact",
+          "tick": 2448000,
+          "duration": 37440,
+          "frequency_millihz": 58270,
+          "instrument": "fall-contact",
+          "velocity": 0.85
+        },
+        {
+          "id": "ending-chime",
+          "tick": 3168000,
+          "duration": 134400,
+          "frequency_millihz": 587330,
+          "instrument": "title-chime",
+          "velocity": 0.87
+        }
+      ]
+    }
+  ],
+  "automation": [
+    {
+      "bus": "music",
+      "keys": [
+        {
+          "tick": 0,
+          "value": 0.635
+        },
+        {
+          "tick": 240000,
+          "value": 0.991
+        },
+        {
+          "tick": 528000,
+          "value": 0.94
+        },
+        {
+          "tick": 624000,
+          "value": 0.737
+        },
+        {
+          "tick": 1152000,
+          "value": 0.94
+        },
+        {
+          "tick": 1488000,
+          "value": 1.092
+        },
+        {
+          "tick": 1800000,
+          "value": 1.105
+        },
+        {
+          "tick": 1872000,
+          "value": 0.724
+        },
+        {
+          "tick": 2016000,
+          "value": 0.572
+        },
+        {
+          "tick": 2160000,
+          "value": 0.711
+        },
+        {
+          "tick": 2400000,
+          "value": 0.876
+        },
+        {
+          "tick": 2688000,
+          "value": 1.13
+        },
+        {
+          "tick": 2784000,
+          "value": 0.724
+        },
+        {
+          "tick": 2832000,
+          "value": 1.029
+        },
+        {
+          "tick": 3072000,
+          "value": 0.686
+        },
+        {
+          "tick": 3168000,
+          "value": 1.016
+        },
+        {
+          "tick": 3456000,
+          "value": 0.953
+        },
+        {
+          "tick": 3552000,
+          "value": 0.0
+        }
+      ]
+    },
+    {
+      "bus": "effect",
+      "keys": [
+        {
+          "tick": 0,
+          "value": 0.918
+        },
+        {
+          "tick": 576000,
+          "value": 1.053
+        },
+        {
+          "tick": 1632000,
+          "value": 0.974
+        },
+        {
+          "tick": 2304000,
+          "value": 1.12
+        },
+        {
+          "tick": 2928000,
+          "value": 0.986
+        },
+        {
+          "tick": 3552000,
+          "value": 0.0
+        }
+      ]
+    }
+  ],
+  "budget": {
+    "max_voices": 12,
+    "max_memory_bytes": 65536
+  }
+}

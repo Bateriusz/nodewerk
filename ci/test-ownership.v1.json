@@ -131,7 +131,8 @@
       "name": "nw13",
       "patterns": [
         "tests/test_nw13_*.py",
-        "tests/test_nw14_*.py"
+        "tests/test_nw14_*.py",
+        "tests/test_nw15_*.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
       "platform_gate": "windows-film"
