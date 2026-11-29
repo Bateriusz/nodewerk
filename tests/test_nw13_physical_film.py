@@ -12,6 +12,8 @@ import zipfile
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
 import nw03_compiler
 import nw05_export
 import nw09_export
@@ -337,7 +339,7 @@ def test_timing_uses_only_current_process_clock_and_swapchain(tmp_path, clock, c
         "start_qpc_ms": 1000, "end_qpc_ms": 4000}, 1)
     if reason is None:
         assert report["status"] == ("partial" if v2 else "observed")
-        assert report["gpu_time"] == {"status": "observed", "count": 5, "median_ms": 2}
+        assert report["gpu_time"] == {"status": "observed", "count": 5, "median_ms": 2, "p95_ms": 2, "over_60hz_budget": 0}
         if v2:
             assert report["cpu_submit"] == {"status": "unavailable", "reason": "present_api_time_not_reported_by_schema"}
         else:
@@ -373,16 +375,18 @@ def test_optional_collector_classifies_actual_permission_without_disclosing_priv
     assert ("administrator" in report.get("action", "")) is (reason == "etw_access_denied")
 
 
-def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_hosted_execution(tmp_path, monkeypatch):
+@pytest.mark.parametrize("native", [False, True], ids=["inspection", "native"])
+def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_hosted_execution(tmp_path, monkeypatch, native):
     from nw13_physical_inspection import build
 
-    relative = "fixtures/nw13/hotel_corridor.inspection.production.json"
+    relative = "fixtures/nw14/hotel_corridor.production.json" if native else "fixtures/nw13/hotel_corridor.inspection.production.json"
     if not (ROOT / relative).is_file():
         pytest.skip("the separately authored native inspection profile is not in this checkout")
     repo = tmp_path / "repo"
     repo.mkdir()
     d = nw13_production.load_production(ROOT, relative)
-    assert [d["rendering"][key] for key in ("width", "height")] == [320, 180]
+    size = [1920,1080] if native else [320,180]
+    assert [d["rendering"][key] for key in ("width", "height")] == size
     sources = [relative, d["graph"], d["song"], "tools/nw13/run-film.ps1",
                *(f"tools/{name}" for name in handoff.HELPERS)]
     for source in sources:
@@ -406,14 +410,14 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
         assert graph_path.read_bytes() == (repo / d["graph"]).read_bytes()
         assert template == player and dxc.is_file()
         assert revision == git("rev-parse", "HEAD")
-        calls.append((delivered.relative_to(emitted).as_posix(), build_path))
+        calls.append((delivered.relative_to(emitted).as_posix() if delivered.is_relative_to(emitted) else "dxr-copy", build_path))
         if selection:
             assert selection["capability_provenance"] == "compile_target_only_not_observed"
             selection = {**selection, "revision": revision}
         # Exercise the real container/manifest/PE readers only. Reuse the
         # previous known-good package fixture and overwrite its NWAS entirely.
         raw = nwp.encode_package(replace(base_artifact, audio_song=song))
-        link = {"package_sha256": handoff.digest(raw), "present_geometry": {"width": 320, "height": 180}}
+        link = {"package_sha256": handoff.digest(raw), "present_geometry": {"width": size[0], "height": size[1]}}
         if selection:
             link["film_lowering"] = selection
         nw05_export._refresh_manifest_sha256(link)
@@ -422,19 +426,19 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
         delivered.mkdir(parents=True)
         for filename, data in ((handoff.PLAYER, executable), ("common.nwp", raw), ("link-manifest.json", manifest)):
             (delivered / filename).write_bytes(data)
-        return {"executable_sha256": handoff.digest(executable), "package_sha256": handoff.digest(raw),
+        return {"dependency_identities": [], "executable_sha256": handoff.digest(executable), "package_sha256": handoff.digest(raw),
                 "manifest_file_sha256": handoff.digest(manifest), "manifest_sha256": link["manifest_sha256"],
                 "audio_song_sha256": handoff.digest(song)}
 
     # Reuse the regular graph's real NWP codec fixture without pretending
     # Python could produce a native high-resolution Windows shader/PE here.
-    base_result = nw05_export.export_graph(ROOT / nw13_production.load_production(ROOT, PRODUCTION)["graph"],
+    base_result = nw05_export.export_graph(ROOT / d["graph"],
         tmp_path / "base-codec", allow_test_payloads=True, dxc_executable=str(dxc))
     base_artifact = base_result.artifacts[nwp.COMMON_PROFILE_ID].package
     build(repo, Path(relative), emitted, player, dxc, revision, windows=True, export=fake_export,
           describe=lambda result: result)
-    assert [lane for lane, _ in calls] == list(handoff.ARMS.values())
-    assert len({build_path for _, build_path in calls}) == 3
+    assert [lane for lane, _ in calls] == [*handoff.ARMS.values(), *(["dxr-copy"] if native else [])]
+    assert len({build_path for _, build_path in calls}) == (4 if native else 3)
     observed = json.loads((emitted / handoff.INSPECTION_INPUT).read_text())
     assert observed["hosted_execution"] == "not_run"
     assert set(observed["ticks"]) >= set(d["fixed_ticks"])
@@ -448,9 +452,9 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
                             revision=revision, inspection=True)
     root, ids = unpack(tmp_path, (archive, receipt))
     result = handoff.verify(root, **ids)
-    assert result["image_reference"] == handoff.PEER
-    assert result["render_size"] == verify_packaged_cli(tmp_path, root, ids)["render_size"] == [320, 180]
-    assert not (root / "reference").exists()
+    assert result["image_reference"] == (handoff.CROPS if native else handoff.PEER)
+    assert result["render_size"] == verify_packaged_cli(tmp_path, root, ids)["render_size"] == size
+    assert (root / "reference").exists() == native
     assert result["graph_sha256"] == handoff.sha(repo / d["graph"])
 
 
@@ -529,3 +533,52 @@ def test_reanalyze_entrypoint_binds_legacy_sidecars_without_rewriting_them(tmp_p
     handoff.write_json(launch, original)
     assert handoff.main(cli()) == 2
     assert "does not name the selected verified arm" in capsys.readouterr().err
+
+
+def test_v2_deliveries_use_physical_display_timestamp_not_submission_or_interval_count(tmp_path):
+    # 75 app submits + a synthetic generator row. All submits are in the
+    # first CPU second; physical latency moves one to the second display window.
+    csv_path=tmp_path/handoff.timing.PRESENTMON_CSV
+    header="Application,ProcessID,SwapChainAddress,SyncInterval,CPUStartQPCTime,FrameTime,CPUBusy,GPUTime,DisplayLatency,DisplayedTime,FrameType"
+    rows=[f"{handoff.PLAYER},500,0x01,1,{2000+i*10},10,1,5,{1100 if i==74 else 10},{'NA' if i==0 else 13},Application" for i in range(75)]
+    rows.append(f"{handoff.PLAYER},500,0x01,1,2800,10,1,5,20,13,Intel XeSS-FG")
+    csv_path.write_text("\n".join([header,*rows]))
+    metadata=fixture_collector(tmp_path/"PresentMon.exe",csv_path,handoff.sha(csv_path))
+    metadata["command"]+=["--v2_metrics","--track_frame_type"]
+    launch={"pid":500,"start_qpc_ms":1000,"end_qpc_ms":6000,"presentmon":csv_path.name}
+    obs=handoff.performance(tmp_path,launch,1,metadata=metadata,warmup_ms=0,delivery_seconds=2)
+    assert obs["gpu_time"]["count"]==75 and obs["display_intervals"]["count"]==74
+    assert obs["observed_displayed_app_frames"]==75 and obs["full_second_display_counts"]==[74,1]
+
+
+def test_pinned_first_and_last_etw_rows_use_real_guards_and_actual_dxgi_binding(tmp_path):
+    """Pinned console skips the seed; v2 needs next scanout to finalize the last."""
+    csv_path=tmp_path/handoff.timing.PRESENTMON_CSV
+    header="Application,ProcessID,SwapChainAddress,SyncInterval,CPUStartQPCTime,FrameTime,CPUBusy,GPUTime,DisplayLatency,DisplayedTime,FrameType"
+    windows=[(2000+i*1000/60-.01,2000+i*1000/60+.01) for i in range(360)]
+    def application(i, kind="Application"):
+        # Pinned v2 CPUStart + CPUBusy = PresentStart; independently log its
+        # native DXGI bracket. DisplayLatency is relative to CPUStart.
+        return f"{handoff.PLAYER},500,0x01,1,{1999+i*1000/60:.4f},16.6667,1,4,3,16.6667,{kind}"
+    def run(source, extras=()):
+        rows=[application(i) for i in source[1:-1]] # actual pinned boundary model
+        csv_path.write_text("\n".join([header,*rows,*extras]))
+        metadata=fixture_collector(tmp_path/"PresentMon.exe",csv_path,handoff.sha(csv_path))
+        metadata["command"]+=["--v2_metrics","--track_frame_type"]
+        launch={"pid":500,"start_qpc_ms":1000,"end_qpc_ms":10000,"presentmon":csv_path.name}
+        return handoff.performance(tmp_path,launch,1,metadata=metadata,warmup_ms=0,delivery_seconds=6,present_windows_ms=windows)
+    assert run(range(360))["reason"]=="incomplete_native_present_join" # only 358/360 rows
+    # Six real guards surround the song. Neither guards nor unrelated/generated
+    # display rows (even if labeled Application by a release build) can count.
+    measured=run(range(-3,363), [application(10,"AMD AFMF"), application(200.5)])
+    assert measured["observed_displayed_app_frames"]==measured["gpu_time"]["count"]==360
+    assert measured["full_second_display_counts"]==[60]*6
+    assert measured["native_join"]=={"joined_presents":360,"not_displayed_presents":0,"observed_lead_and_tail":True}
+    assert run([i for i in range(-3,363) if i!=42])["reason"]=="incomplete_native_present_join"
+    dropped=run([i for i in range(-3,363) if i!=42],[application(42).replace(",3,16.6667,Application",",NA,NA,Application")])
+    assert dropped["native_join"]["not_displayed_presents"]==1 and dropped["observed_displayed_app_frames"]==359
+    all_drops=run([-3,-2,-1,360,361,362],[application(i).replace(",3,16.6667,Application",",NA,NA,Application") for i in range(360)])
+    assert all_drops["native_join"]["not_displayed_presents"]==360 and all_drops["observed_displayed_app_frames"]==0
+    assert all_drops["full_second_display_counts"]==[0]*6
+    assert run(range(-1,361))["reason"]=="native_etw_guard_coverage_missing"
+    assert run(range(-3,363),[application(10)])["status"]=="unavailable"

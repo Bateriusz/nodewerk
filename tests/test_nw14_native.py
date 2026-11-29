@@ -1,0 +1,354 @@
+"""Native-film regressions, runnable without a GPU. Test DXIL is not hardware evidence."""
+import json
+from pathlib import Path
+
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import nw03_compiler as compiler
+import nw05_export as export
+import nw09_export
+import nw13_artifact_measure as measure
+import nw13_film as film
+import nw13_production as production
+import nwp_package as nwp
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = "fixtures/nw14/hotel_corridor.production.json"
+
+
+def source():
+    doc = production.load_production(ROOT, SOURCE)
+    graph, _ = production.film_graph(ROOT, doc)
+    return doc, graph, compiler._reachable_shader_roots(graph)[0]
+
+
+def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
+    doc, graph, root = source()
+    rebuilt = tmp_path / "import.nwgraph"
+    production.import_graph(ROOT, doc, rebuilt)
+    assert rebuilt.read_bytes() == (ROOT / doc["graph"]).read_bytes()
+    small = json.loads((ROOT / "fixtures/nw13/hotel_corridor.inspection.production.json").read_text())
+    for key in ("scene", "geometry", "song", "fixed_ticks", "particles", "effects", "transport_script"):
+        assert doc[key] == small[key]
+    assert {k:v for k,v in doc["rendering"].items() if k not in {"width", "height", "work_profile"}} == {
+        k:v for k,v in small["rendering"].items() if k not in {"width", "height", "work_profile"}}
+    monkeypatch.setenv("NODEWERK_NW03_TEST_DIGEST", "1")
+    path = ROOT / doc["graph"]
+    result = export.export_graph(path, tmp_path / "export", allow_test_payloads=True,
+            settings=export.ExportSettings(),
+            audio_song_payload=production.playback_song(ROOT, doc, graph=graph),
+            dxc_executable=nw09_export._test_dxc(tmp_path / "dxc"))
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    generated = (tmp_path/"export"/"common.player.cpp").read_text()
+    for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
+        assert fragment in generated
+    model = artifact.manifest["film_workload"]
+    assert artifact.size_report["stateful"]["memory_budget_bytes"] == measure.film_memory_budget(path)
+    with pytest.raises(export.ExportError, match="budget"):
+        export.export_graph(path, tmp_path/"too-small", allow_test_payloads=True,
+                settings=export.ExportSettings(memory_budget=export.DEFAULT_MEMORY_BUDGET),
+                dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
+    assert model["raster"] == [1920, 1080]
+    assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
+    assert model["max_particle_evaluations"] < model["max_particle_coverage_tests"] // 90
+    assert model["work_units"] <= model["work_limit"]
+    assert artifact.package.history[0].state_bytes == 1920 * 1080 * 16
+    assert artifact.package.audio_song == production.playback_song(ROOT, doc, graph=graph)
+    assert not nwp.validate_package_model(artifact.package)
+    assert all(tuple(o.value for o in cmd.operands[:3]) == (240, 135, 1) for cmd in artifact.package.frame
+               if cmd.opcode in ("frame.dispatch", "frame.simulation_step"))
+
+
+def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
+    _, graph, root = source()
+    _, _, bounds, scene, settings, _ = film.read_film(graph, root)
+    tree = film._bounds_tree(scene, bounds, settings["rendering"]["epsilon"])
+    def leaves(node):
+        lo, hi, child = node
+        if isinstance(child, int):
+            return [child]
+        for lower, upper, _ in child:
+            assert all(a <= b <= c <= d for a,b,c,d in zip(lo, lower, upper, hi))
+        return leaves(child[0])+leaves(child[1])
+    assert sorted(leaves(tree)) == list(range(len(scene.objects)))
+    hlsl = film.emit(graph, root, entry_point="NativeFilm")
+    assert "firstbitlow(mask)" in hlsl and "found && occlusion" in hlsl
+    assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
+    assert "i+=GROUP_X*GROUP_Y" in hlsl
+    assert hlsl.index("prepareDust(lane,group.xy,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
+
+
+def test_sparse_oracle_equals_full_pixels_including_edges_and_history():
+    doc = production.load_production(ROOT, "fixtures/nw13/hotel_corridor.production.json")
+    graph, _ = production.film_graph(ROOT, doc)
+    oracle = film.FrameOracle(graph, compiler._reachable_shader_roots(graph)[0])
+    w,h = oracle.width,oracle.height
+    for tick in (0, 123200, 192000, 252000):
+        whole = oracle.render(tick)
+        for rect in ((0,0,2,2), (w//2,h//2,w//2+2,h//2+2), (w-2,h-2,w,h)):
+            expected = [k for y in range(rect[1],rect[3]) for x in range(rect[0],rect[2])
+                        for k in whole[(y*w+x)*4:(y*w+x+1)*4]]
+            assert oracle.render_crop(tick, rect) == expected
+
+
+def test_profile_budget_ignores_unreachable_film_and_explicit_nonfilm(tmp_path):
+    from nw08_editor import emit_graph_text
+    doc, film_graph, _ = source()
+    unrelated = ROOT / "fixtures/nw05/procedural_image.nwgraph"
+    graph = compiler.load_graph(unrelated)
+    assert measure.film_memory_budget(unrelated) == 64 * 1024**2
+    for key,node in film_graph.nodes.items():
+        if node.operator_id in {"nw.render.present","nw.render.film"}:
+            continue
+        node.node_id = "unused_"+key
+        node.inputs = {port:("unused_"+src,out) for port,(src,out) in node.inputs.items()}
+        graph.nodes[node.node_id] = node
+    mixed = tmp_path/"mixed.nwgraph"
+    mixed.write_text(emit_graph_text(graph))
+    assert measure.film_memory_budget(mixed) == 64 * 1024**2
+
+
+@pytest.mark.parametrize("size", [(640,360),(1280,720)])
+def test_native_intermediate_presets_lower_editable_graph(tmp_path, size):
+    path = tmp_path/"variant.nwgraph"
+    doc, original, _ = source()
+    production.write_native_variant(ROOT,doc,size,path)
+    g = compiler.load_graph(path)
+    _, dispatch, work = film.admit_film(g,g.nodes["film"])
+    assert dispatch.extent == size and dispatch.groups == ((size[0]+7)//8,(size[1]+7)//8,1)
+    assert work["work_units"] < work["work_limit"]
+    assert g.nodes["film"].params["scene"] == original.nodes["film"].params["scene"]
+
+
+def test_native_objective_rejects_missing_proof_and_slow_tails():
+    import nw13_physical_film as handoff
+    from copy import deepcopy
+    metric = {"status":"observed","p95_ms":12,"count":450}
+    setup={"endpoint_display_binding":"salted","refresh_numerator":75,"refresh_denominator":1,"present_sync_interval":1}
+    sample = {"status":"observed","setup":setup,"rendered_frames":450,"displayed_app_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"full_second_display_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
+              "audio_counters":{"underruns":0},"presentmon":{"native_join":{"joined_presents":450,"not_displayed_presents":0,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":dict(metric)}}
+    def verdict(samples,device="pci:10de:2803"):
+        return handoff.native_objective(samples,device=device,qualified=True,correct=True,warmup_setup=setup)
+    assert verdict([sample]*3)=="met"
+    mixed=deepcopy(sample)
+    mixed.update(displayed_app_frames=420,full_second_display_counts=[70]*6,presented_fps_lower_bound=70)
+    mixed["presentmon"]["native_join"]["not_displayed_presents"]=30
+    mixed["presentmon"]["display_intervals"].update(count=420,p95_ms=14.286)
+    assert verdict([mixed]*3)=="met" # 75 renders, 70 observed scanouts each second
+    weak=deepcopy(mixed);weak["presentmon"]["gpu_time"]["count"]=400
+    assert verdict([weak]*3)=="unavailable" # GPU population still includes all 450 renders
+    incomplete=deepcopy(sample);incomplete["presentmon"]["native_join"]["joined_presents"]-=1
+    assert verdict([incomplete,sample,sample])=="unavailable"
+    incomplete["presented_fps_lower_bound"]=59
+    assert verdict([incomplete,sample,sample])=="unavailable" # telemetry loss is not a measured miss
+
+    assert verdict([sample]*2)=="not_qualified"
+    burst=deepcopy(sample);burst["full_second_display_counts"]=[75,75,56,75,75,75]
+    burst["presented_fps_lower_bound"]=431/6
+    assert verdict([burst,sample,sample])=="below_target"
+    assert verdict([incomplete,burst,sample])==verdict([burst,incomplete,sample])=="below_target"
+    for key,value in (("endpoint_display_binding","different"),("refresh_numerator",74),("present_sync_interval",0)):
+        changed=deepcopy(sample);changed["setup"][key]=value
+        assert verdict([sample,changed,sample])=="unavailable"
+    assert handoff.native_objective([sample]*3,device="pci:10de:2803",qualified=True,correct=True,
+                                    warmup_setup={**setup,"refresh_denominator":2})=="unavailable"
+    assert verdict([sample]*3,device="pci:10de:2c05")=="not_qualified"
+    bad=deepcopy(sample);bad["presentmon"]["display_intervals"]["count"]=2
+    assert verdict([bad,sample,sample])=="unavailable"
+    bad=deepcopy(sample);bad["presentmon"]["gpu_time"]["p95_ms"]=22
+    assert verdict([bad,sample,sample])=="below_target"
+    bad=deepcopy(sample);bad["audio_counters"]["underruns"]=1
+    assert verdict([bad,sample,sample])=="below_target"
+
+
+def test_unrecognized_or_incomplete_native_samples_never_qualify(tmp_path, monkeypatch):
+    import nw13_physical_film as h
+    prefix = """NW14_COMPLETE_SONG=1
+NW14_FOREGROUND=1
+NW14_EXTENT_STABLE=1
+NW14_TRACE_OVERFLOW=0
+AUDIO_STARVATION_OBSERVATIONS=0
+AUDIO_CLOCK_DISCONTINUITIES=0
+AUDIO_OBSERVED_UNDERRUNS=0
+"""
+    refresh = "AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"75","1","456","288000"])+"\n"
+    stamps = "".join(f"NW14_RENDER_SAMPLE={i*640},{i*13333},{i*13333+5000}\n" for i in range(450))
+    size = [1920,1080]
+    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":456,
+            "successful_present_calls":456,"present_sync_interval":1,"native_startup_us":100}
+    launch={"returncode":0,"timed_out":False}
+    metric={"status":"observed","p95_ms":13.3,"count":450}
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"native_join":{"joined_presents":450,"not_displayed_presents":0,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
+    def run(text):
+        (tmp_path/"stdout.bin").write_text(text)
+        return h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64,song_ticks=288000)
+    good = (prefix+refresh+stamps+"NW14_QPC_FREQUENCY=1000000\nNW14_ETW_GUARD_PRESENTS=6\n"+
+            "".join(f"NW14_PRESENT_QPC={i*640},{i*13333+100},{i*13333+400}\n" for i in range(450)))
+    row = run(good)
+    assert row["rendered_fps"] == 75 and row["elapsed_s"]==6
+    assert h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True,warmup_setup=row["setup"])=="met"
+    for marker in ("NW14_COMPLETE_SONG=1","NW14_FOREGROUND=1","NW14_EXTENT_STABLE=1","NW14_TRACE_OVERFLOW=0"):
+        assert run(good.replace(marker,"missing"))["status"]=="unavailable"
+    assert run(good.replace("NW14_RENDER_SAMPLE=640,", "NW14_RENDER_SAMPLE=0,"))["status"]=="unavailable"
+    assert run(good.replace(refresh,""))["status"]=="unavailable"
+    native["present_extent"] = [1280,720]
+    assert run(good)["status"]=="unavailable"
+
+
+@pytest.mark.parametrize("fixture", ["hotel_corridor", "hotel_corridor.inspection"])
+def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixture):
+    doc=production.load_production(ROOT,f"fixtures/nw13/{fixture}.production.json")
+    graph,_=production.film_graph(ROOT,doc)
+    root=graph.nodes["film"]
+    hlsl=film.emit(graph,root,entry_point="Main")
+    _,_,work=film.admit_film(graph,root)
+    assert work["max_swept_aabb_tests"]==work["max_particle_coverage_tests"]==0
+    assert work["max_particle_evaluations"]>0
+    assert all(text not in hlsl for text in ("candidateMask", "prepareDust", "dustList", "@film-"))
+    assert "for (uint index=0;index<OBJECT_COUNT;++index)" in hlsl
+
+    # The exact same authored dimensions/content can use the new production
+    # lowering. The extra work is charged only in the path that executes it.
+    settings=json.loads(root.params["production"][0])
+    settings["rendering"]["work_profile"]="production-v1"
+    root.params["production"]=[json.dumps(settings)]
+    _,_,work=film.admit_film(graph,root)
+    hlsl=film.emit(graph,root,entry_point="Main")
+    assert work["max_swept_aabb_tests"]>0 and work["max_particle_coverage_tests"]>work["max_particle_evaluations"]>0
+    assert all(text in hlsl for text in ("candidateMask", "prepareDust", "dustList"))
+
+
+def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
+    import nw13_physical_film as h
+    size=[1920,1080]
+    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":366,
+            "successful_present_calls":366,"present_sync_interval":1,"native_startup_us":100}
+    launch={"returncode":0,"timed_out":False}
+    out=("NW14_COMPLETE_SONG=1\nNW14_FOREGROUND=1\nNW14_EXTENT_STABLE=1\nNW14_TRACE_OVERFLOW=0\n"
+         "AUDIO_STARVATION_OBSERVATIONS=0\nAUDIO_CLOCK_DISCONTINUITIES=0\nAUDIO_OBSERVED_UNDERRUNS=0\n"
+         +"AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"60","1","366","288000"])+"\n")
+    out+="NW14_QPC_FREQUENCY=1000000\nNW14_ETW_GUARD_PRESENTS=6\n"
+    for i in range(360):
+        out+=f"NW14_PRESENT_QPC={i*800},{i*16000+10},{i*16000+90}\n"
+        end=round((i+1)*1_000_000/60)
+        out+=f"NW14_RENDER_SAMPLE={i*800},{end-1000},{end}\n"
+    (tmp_path/"stdout.bin").write_text(out)
+    observed={"status":"observed","count":359,"p95_ms":16.6667}
+    etw={"native_join":{"joined_presents":360,"not_displayed_presents":0,"observed_lead_and_tail":True},"gpu_time":{**observed,"count":360},"display_intervals":observed,"observed_displayed_app_frames":360,"full_second_display_counts":[60]*6}
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:etw)
+    def verdict():
+        row=h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64,song_ticks=288000)
+        return h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True,warmup_setup=row["setup"])
+    assert verdict()=="met"
+    (tmp_path/"stdout.bin").write_text(out.replace("366,288000","366,288480"))
+    assert verdict()=="met" # normal 10 ms WASAPI poll lag isn't a render stall
+    (tmp_path/"stdout.bin").write_text(out.replace(",6000000\n",",6010000\n"))
+    assert verdict()=="below_target" # an actually late render still counts
+    (tmp_path/"stdout.bin").write_text(out)
+    etw["observed_displayed_app_frames"]=359;etw["native_join"]["not_displayed_presents"]=1
+    assert verdict()=="below_target"
+    etw["observed_displayed_app_frames"]=360;etw["native_join"]["not_displayed_presents"]=0;observed["p95_ms"]=16.68
+    assert verdict()=="below_target"
+
+
+def test_optional_rejection_never_overrides_independently_correct_native_target():
+    from nw13_physical_film import evidence_exit_code, CROPS
+    import copy
+    common={"functional":{"status":"pass"},"correctness":{"status":"pass"},"budgets":{"managed":"pass"},
+            "performance":{"native_1080p60":"met"}}
+    rejected={"functional":{"status":"fail"},"correctness":{"status":"unavailable"},"budgets":{"managed":"unavailable"},
+              "performance":{"native_1080p60":"not_qualified"}}
+    run={"image_reference":CROPS,"arms":{"common":common,"fallback":copy.deepcopy(common),"dxr":rejected}}
+    assert evidence_exit_code(run,collect_timing=True)==0
+    run["arms"]["fallback"]["functional"]["status"]="fail"
+    assert evidence_exit_code(run,collect_timing=False)==1
+    run["arms"]["fallback"]["functional"]["status"]="pass"
+    for key in ("common","fallback"):
+        run["arms"][key]["performance"]["native_1080p60"]="below_target"
+    assert evidence_exit_code(run,collect_timing=True)==1
+    assert evidence_exit_code(run,collect_timing=False)==0
+
+
+def test_fullhd_graph_validates_via_normal_cli_without_test_digest():
+    import os
+    import subprocess
+    import shutil
+    if not any(shutil.which(c) for c in ("c++","g++","clang++","clang-cl","cl")):
+        pytest.skip("authoritative graph digest requires a C++ compiler")
+    env=dict(os.environ);env.pop("NODEWERK_NW03_TEST_DIGEST",None)
+    graph=production.load_production(ROOT,SOURCE)["graph"]
+    result=subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"validate",str(ROOT/graph)],
+                          cwd=ROOT,env=env,capture_output=True,text=True)
+    assert result.returncode==0, result.stdout+result.stderr
+    report=json.loads(result.stdout)
+    assert report["valid"] and report["semantic_digest"].startswith("sha256:v1:")
+
+
+@pytest.mark.parametrize("fixture", ["nw13/hotel_corridor", "nw14/hotel_corridor"])
+def test_inline_ray_query_is_only_a_candidate_source_for_ordered_solid_hits(fixture):
+    doc = production.load_production(ROOT, f"fixtures/{fixture}.production.json")
+    graph, _ = production.film_graph(ROOT, doc)
+    hlsl = film.emit(graph, graph.nodes["film"], entry_point="Main")
+    query = hlsl.split("while (query.Proceed())", 1)[1].split("#else", 1)[0]
+    collecting, ordered = query.split("for (uint mask=rayCandidates", 1)
+    assert "CandidatePrimitiveIndex" in collecting and "rayCandidates|=1u << index" in collecting
+    assert "CommitProcedural" not in hlsl and "query.Abort" not in hlsl and "traceObject" not in collecting
+    assert "mask &= mask-1u" in ordered and "firstbitlow(mask)" in ordered and "traceObject" in ordered
+
+
+def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_observations(tmp_path, monkeypatch):
+    import nw13_artifact_measure as measure
+    _, graph, _ = source()
+    payload = b"test-audio"
+    def export(graph, output, *args, **kwargs):
+        output.mkdir(parents=True)
+        return output.name[-1]
+    monkeypatch.setattr(measure, "_export", export)
+    monkeypatch.setattr(measure, "_description", lambda result: {
+        "executable_sha256": "a"*64, "package_sha256": "b"*64, "manifest_file_sha256": "c"*64,
+        "dependency_identities": [], "audio_song_sha256": measure._sha256(payload)})
+    monkeypatch.setattr(measure, "_smoke", lambda result, *args, **kwargs: {
+        "status": "pass", "returncode": 0, "capture_sha256": ("d" if result=="a" else "e")*64,
+        "acceleration_structure_bytes": 4096, "error": str(tmp_path/"private")})
+    with pytest.raises(measure.evidence.EvidenceError, match="standalones disagree"):
+        measure._independent_observations(graph, tmp_path/"out", tmp_path/"build", None, None, payload, (48,27))
+    retained = (tmp_path/"out"/"independent-smoke-diagnostics.json").read_text()
+    assert str(tmp_path) not in retained
+    assert json.loads(retained)["b"]["smoke"]["capture_sha256"]=="e"*64
+
+
+def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
+    import subprocess
+
+    graph = json.loads((ROOT / SOURCE).read_bytes())
+    sources = (SOURCE, graph["graph"], graph["song"])
+    payloads = {path: (ROOT / path).read_bytes() for path in sources}
+    control = "plain.json"  # Without an EOL attribute, prove autocrlf is active.
+    for name, data in {".gitattributes": (ROOT / ".gitattributes").read_bytes(),
+                       control: b"{}\n", **payloads}.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def git(*arguments):
+        return subprocess.run(["git", *arguments], cwd=tmp_path, check=True, capture_output=True).stdout
+
+    git("init")
+    git("config", "core.autocrlf", "false")
+    git("add", "--", ".gitattributes", control, *sources)
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-m", "Native handoff provenance sources")
+    revision = git("rev-parse", "HEAD").decode("ascii").strip()
+    git("config", "core.autocrlf", "true")
+    for name in (control, *sources):
+        (tmp_path / name).unlink()
+    git("checkout-index", "--force", "--", control, *sources)
+
+    assert (tmp_path / control).read_bytes() == b"{}\r\n"
+    for name in sources:
+        assert measure._tracked_source(tmp_path, name, revision) == (name, payloads[name])

@@ -31,11 +31,23 @@ def _sha256(value: bytes) -> str:
     return "sha256:" + hashlib.sha256(value).hexdigest()
 
 
+def verify_native_benchmark_controls(executable):
+    # Linkage sanity for the actual immutable PE, not a claim that CI ran
+    # its desktop benchmark. The physical packet later requires real counters.
+    for marker in (b"--audio-evidence", b"NW14_RENDER_SAMPLE=", b"NW14_COMPLETE_SONG=", b"NW14_FOREGROUND=",
+                   b"NW14_ETW_GUARD_PRESENTS=", b"NW14_PRESENT_QPC=", b"NW14_QPC_FREQUENCY=",
+                   b"NW14_EXTENT_STABLE=", b"NW14_SOURCE_WIDTH=", b"AUDIO_PLAYBACK_EVIDENCE_V1="):
+        if marker not in executable:
+            raise evidence.EvidenceError(f"native standalone missing linked benchmark control: {marker.decode('ascii')}")
+
+
 def _description(result: nw05_export.ExportResult) -> dict[str, Any]:
     artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
     if artifact.executable_bytes is None:
         raise evidence.EvidenceError("export did not produce a standalone executable")
     executable = artifact.executable_bytes
+    if artifact.manifest.get("film_workload", {}).get("profile") == "production-v1" and artifact.package.audio_song:
+        verify_native_benchmark_controls(executable)
     pe = dependency_check.parse_pe64_sections_and_imports(executable)
     imports = [
         f"{library.lower()}!{symbol}"
@@ -131,6 +143,13 @@ def _smoke(result, directory, dimensions, *, tick=148800, adapter=None):
     return _capture(directory / artifact.executable_name, directory, dimensions, tick=tick, adapter=adapter)
 
 
+def film_memory_budget(graph):
+    # Four distinct full-raster buffers + retired frame slots + player overhead.
+    # A bounded execution resource budget; this is NOT an artifact byte ceiling.
+    document = nw03_compiler.load_graph(graph)
+    return nw05_export.profile_memory_budget(document, default=64 * 1024**2)
+
+
 def _export(graph, directory, build, template, dxc, audio_payload=None, *, selection=None, revision=None):
     extra = {}
     if selection:
@@ -147,7 +166,7 @@ def _export(graph, directory, build, template, dxc, audio_payload=None, *, selec
         graph, directory,
         settings=nw05_export.ExportSettings(
             byte_ceiling=None,
-            memory_budget=64 * 1024 * 1024, player_template=str(template),
+            memory_budget=film_memory_budget(graph), player_template=str(template),
             specialized_build_root=str(build / "native"),
             film_inline_ray_payload_dir=str(payload) if selection else "",
         ),
@@ -171,6 +190,15 @@ def _independent_observations(graph, output, build, template, dxc, audio_payload
             raise evidence.EvidenceError("standalone package song differs from the compiled film song")
         descriptions.append(description)
     first, second = descriptions
+    # Keep comparable, path-free proof even when a later invariant rejects a
+    # rebuild. Exact readbacks are already retained under each separate arm.
+    fields = ("status", "returncode", "stdout_sha256", "stderr_sha256", "capture_sha256",
+              "image_hash", "acceleration_structure_bytes")
+    (output / "independent-smoke-diagnostics.json").write_text(json.dumps({
+        arm: {**{key: value.get(key) for key in ("executable_sha256", "package_sha256", "manifest_file_sha256")},
+              "smoke": {key: value["smoke"].get(key) for key in fields}}
+        for arm, value in zip(("a","b"), descriptions, strict=True)
+    }, indent=2, sort_keys=True)+"\n", encoding="utf-8")
     identities = ("executable_sha256", "package_sha256", "manifest_file_sha256", "dependency_identities")
     different = [key for key in identities if first[key] != second[key]]
     if different:

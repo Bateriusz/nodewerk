@@ -11,7 +11,11 @@ struct Camera { float3 eye, target, up; float4 lens; };
 struct ObjectFrame { float4x4 inverse; float3 low, high; float stepScale; };
 struct Material { float3 base, emission, response; };
 struct Light { float3 position, color; float intensity, range; };
+// @film-qualification-only
 struct Hit { float distance; float3 position, normal; uint objectId; };
+// @film-profile-else
+struct Hit { float distance; float3 position, normal, localHit; uint objectId; };
+// @film-profile-end
 
 float sdBox(float3 p,float3 halfSize) {
     float3 q=abs(p)-halfSize;
@@ -57,6 +61,22 @@ float noise3(float3 p,uint seed) {
     return lerp(lerp(a,b,f.y),lerp(c,d,f.y),f.z);
 }
 
+// @film-production-only
+// Segment/AABB test. Avoid the 0*infinity NaN on a slab boundary.
+bool boundHit(float3 origin,float3 ray,float begin,float end,float3 lo,float3 hi) {
+    [unroll] for(uint axis=0;axis<3;++axis) {
+        if (ray[axis]==0) {
+            if(origin[axis]<lo[axis] || origin[axis]>hi[axis]) return false;
+        } else {
+            float a=(lo[axis]-origin[axis])/ray[axis], b=(hi[axis]-origin[axis])/ray[axis];
+            begin=max(begin,min(a,b));
+            end=min(end,max(a,b));
+        }
+    }
+    return begin<=end;
+}
+
+// @film-profile-end
 /* FILM_DATA */
 
 #if FILM_SHARED_OBJECTS
@@ -94,6 +114,7 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
         if (d<=EPS) {
             hit.distance=t/scale;
             hit.position=origin+ray*hit.distance;
+// @film-qualification-only
             float3 normal=0;
             [loop]
             for (uint sampleIndex=0;sampleIndex<6;++sampleIndex) {
@@ -104,6 +125,9 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
                 normal[axis]+=direction*objectField(i,q);
             }
             hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
+// @film-profile-else
+            hit.localHit=p;
+// @film-profile-end
             hit.objectId=i;
             return true;
         }
@@ -115,7 +139,11 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
 }
 
 bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
+// @film-qualification-only
            float begin,float limit,uint ignored,out Hit hit) {
+// @film-profile-else
+           float begin,float limit,uint ignored,bool occlusion,out Hit hit) {
+// @film-profile-end
     hit=(Hit)0;
     hit.distance=min(limit,TRACE_LIMIT);
     hit.objectId=0xffffffffu;
@@ -128,21 +156,59 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     rayDesc.TMax=hit.distance;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_TRIANGLES> query;
     query.TraceRayInline(objectBounds, RAY_FLAG_NONE, 0xff, rayDesc);
+    // Procedural candidates are reported in opaque implementation order;
+    // committing a hit during that traversal also shortens the ray. Collect
+    // against the original bound, then use the same authored tie order as
+    // Common when evaluating the real solid fields and materials.
+    uint rayCandidates=0u;
     [loop]
     while (query.Proceed()) {
         uint index=query.CandidatePrimitiveIndex();
-        if (index!=ignored && index<OBJECT_COUNT &&
-            traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit)) {
-            query.CommitProceduralPrimitiveHit(hit.distance);
-        }
+        if (index<OBJECT_COUNT && index!=ignored) rayCandidates|=1u << index;
+    }
+    [loop]
+    for (uint mask=rayCandidates;mask;mask &= mask-1u) {
+        uint index=firstbitlow(mask);
+// @film-qualification-only
+        traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
+// @film-profile-else
+        if (traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit) && occlusion) return true;
+// @film-profile-end
     }
 #else
     [loop]
+// @film-qualification-only
     for (uint index=0;index<OBJECT_COUNT;++index) {
         if (index!=ignored) traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
+// @film-profile-else
+    for (uint mask=candidateMask(origin,ray,begin,hit.distance);mask;mask &= mask-1u) {
+        uint index=firstbitlow(mask);
+        if (index!=ignored) {
+            bool found=traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
+            if (found && occlusion) return true;
+        }
+// @film-profile-end
     }
 #endif
+// @film-qualification-only
     return hit.objectId!=0xffffffffu;
+// @film-profile-else
+    if (hit.objectId==0xffffffffu) return false;
+    uint i=hit.objectId;
+    ObjectFrame pose=FILM_OBJECT(i);
+    float3 p=hit.localHit;
+    float3 normal=0;
+    [loop]
+    for (uint sampleIndex=0;sampleIndex<6;++sampleIndex) {
+        uint axis=sampleIndex/2;
+        float direction=sampleIndex%2==0?1:-1;
+        float3 q=p;
+        q[axis]+=direction*2*EPS;
+        normal[axis]+=direction*objectField(i,q);
+    }
+    hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
+    return true;
+// @film-profile-end
 }
 
 float3 miss(float3 ray) {
@@ -161,7 +227,11 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
         float cosine=dot(hit.normal,toward);
         if (cosine<=0) continue;
         Hit occluder;
+// @film-qualification-only
         if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,occluder)) continue;
+// @film-profile-else
+        if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,true,occluder)) continue;
+// @film-profile-end
         float falloff=saturate(1-d/light.range);
         float attenuation=light.intensity*falloff*falloff/(1+d*d);
         float3 halfRay=normalize(toward-ray);
@@ -180,7 +250,11 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
     Hit hit;
     float3 color=miss(ray);
     depth=1e20;
+// @film-qualification-only
     if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,hit)) {
+// @film-profile-else
+    if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,false,hit)) {
+// @film-profile-end
         color=direct(FILM_OBJECT_ARG hit,ray,t);
         depth=hit.distance*projection;
         Material m=materialAt(hit.objectId);
@@ -188,7 +262,11 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
             float3 reflected=reflect(ray,hit.normal);
             Hit bounce;
             float3 radiance=miss(reflected);
+// @film-qualification-only
             if (trace(FILM_OBJECT_ARG hit.position+reflected*6*EPS,reflected,0,TRACE_LIMIT,hit.objectId,bounce))
+// @film-profile-else
+            if (trace(FILM_OBJECT_ARG hit.position+reflected*6*EPS,reflected,0,TRACE_LIMIT,hit.objectId,false,bounce))
+// @film-profile-end
                 radiance=direct(FILM_OBJECT_ARG bounce,reflected,t);
             color=lerp(color,radiance,m.response.y*(1-m.response.x*0.5));
         }
@@ -214,6 +292,9 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     ObjectFrame objects[OBJECT_COUNT];
     setupObjects(action,objects);
 #endif
+// @film-production-only
+    prepareDust(lane,group.xy,action,cam);
+// @film-profile-end
     int2 corner=int2(group.xy)*int2(GROUP_X,GROUP_Y)-BLOOM_RADIUS;
     for (uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=GROUP_X*GROUP_Y) {
         int2 pixelCoord=corner+int2(slot%TILE_WIDTH,slot/TILE_WIDTH);

@@ -46,6 +46,7 @@ EMBED_FOOTER_SIZE = EMBED_FOOTER.size
 
 DEFAULT_BYTE_CEILING = 48 * 1024 * 1024
 DEFAULT_MEMORY_BUDGET = 256 * 1024 * 1024
+NATIVE_FILM_MEMORY_BUDGET = 512 * 1024 * 1024
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Render-target dimension settings.  These are intentionally separate from the
@@ -123,7 +124,7 @@ class ExportError(RuntimeError):
 @dataclass(frozen=True)
 class ExportSettings:
     byte_ceiling: int | None = DEFAULT_BYTE_CEILING
-    memory_budget: int = DEFAULT_MEMORY_BUDGET
+    memory_budget: int | None = None  # auto: resolve from reachable production profile
     quantization_tolerance: float | None = None
     target_profile: str = nwp.COMMON_PROFILE_ID
     requirements_digest: str = nwp.COMMON_REQUIREMENTS_DIGEST
@@ -908,7 +909,7 @@ def _attach_audio_manifest(manifest: dict[str, Any], song: bytes,
         retained[key] = sorted(set(retained.get(key, [])) | set(values))
 
 
-def _audio_playback_source(audio: Mapping[str, Any]) -> str:
+def _audio_playback_source(audio: Mapping[str, Any], *, benchmark=False) -> str:
     expected = audio["song_sha256"]
     if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
         raise ExportError("invalid audio manifest digest")
@@ -935,10 +936,12 @@ def _audio_playback_source(audio: Mapping[str, Any]) -> str:
     bool same_display = display.monitor != nullptr;
     bool finished_song = false;
     nw::audio::WasapiOutput audio_output;
+    {"if (audio_evidence) { for (unsigned i=0;i<3;++i) if (player.window_closed() || player.renderAtTick(0)!=nw::player::ExitCode::Success || player.window_closed()) return 80; }" if benchmark else ""}
     if (!audio_output.start(song, 0, audio_evidence)) {{
         std::fprintf(stderr, "NW_AUDIO_INITIALIZATION_FAILED\\n");
         return 80;
     }}
+    {"nw::player::FilmBenchmark bench; if (audio_evidence) bench.Start();" if benchmark else ""}
     std::uint64_t frames = 0;
     std::uint64_t previous = UINT64_MAX;
     while (!player.window_closed() && !audio_output.failed()) {{
@@ -946,13 +949,17 @@ def _audio_playback_source(audio: Mapping[str, Any]) -> str:
         if (tick >= song.duration_ticks) {{ finished_song = true; break; }}
         if (tick == previous) {{ ::Sleep(1); continue; }}
         previous = tick;
+        {"if (audio_evidence) bench.Begin();" if benchmark else ""}
         const auto frame = player.renderAtTick(tick);
         if (frame != nw::player::ExitCode::Success) return static_cast<int>(frame);
+        {"if (audio_evidence) bench.End(tick, window, player.width()==player.present_source_width() && player.height()==player.present_source_height(), player.allocation_stats().present_qpc_before, player.allocation_stats().present_qpc_after);" if benchmark else ""}
         if (same_display && !nw::audio::IsWindowOnPlaybackMonitor(window, display.monitor))
             same_display = false;
         if (max_frames != 0 && ++frames >= max_frames) break;
     }}
     audio_output.stop();
+    {'if (audio_evidence) { if (!finished_song || audio_output.failed()) return 80; for (unsigned i=0;i<3;++i) if (player.window_closed() || player.renderAtTick(song.duration_ticks-1)!=nw::player::ExitCode::Success || player.window_closed()) return 80; std::puts("NW14_ETW_GUARD_PRESENTS=6"); }' if benchmark else ""}
+    {"if (audio_evidence) bench.Report(finished_song);" if benchmark else ""}
     const auto endpoint = audio_output.selected_endpoint_id();
     const auto presents = player.allocation_stats().frames_presented;
     if (audio_evidence && !audio_output.failed() && finished_song && presents != 0 &&
@@ -1044,7 +1051,10 @@ def generate_player_source(
         clock_includes = ('#include "audio/procedural_audio.h"\n'
                           '#if !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n'
                           '#include "audio/wasapi_output.h"\n#endif\n')
-        playback_loop = _audio_playback_source(manifest["audio"])
+        native_benchmark = manifest.get("film_workload", {}).get("profile") == "production-v1"
+        if native_benchmark:
+            clock_includes += '#if !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n#include "player/film_benchmark.h"\n#endif\n'
+        playback_loop = _audio_playback_source(manifest["audio"], benchmark=native_benchmark)
     elif temporal_fixed_step:
         if ticks_per_second != 48_000:
             raise ExportError(
@@ -1325,7 +1335,9 @@ def generate_player_source(
         "        }\n"
         "    }\n"
         "#endif\n"
-        "    nw::player::PackagePlayer player(config);\n"
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
+           "    config.record_present_qpc = audio_evidence;\n#endif\n" if manifest.get("audio") and native_benchmark else "")
+        + "    nw::player::PackagePlayer player(config);\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
            "    const auto startup_begin = std::chrono::steady_clock::now();\n"
            "#endif\n" if film_controls else "")
@@ -1410,7 +1422,9 @@ def generate_player_source(
         "    }\n"
         "#endif\n"
         "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
-        + ("    const auto& stats = player.allocation_stats();\n"
+        + ("    std::printf(\"NW14_SOURCE_WIDTH=%u\\nNW14_SOURCE_HEIGHT=%u\\nNW14_PRESENT_WIDTH=%u\\nNW14_PRESENT_HEIGHT=%u\\n\",\n"
+           "        player.present_source_width(),player.present_source_height(),player.width(),player.height());\n"
+           "    const auto& stats = player.allocation_stats();\n"
            "    std::printf(\"NW13_MANAGED_COMMITTED_BYTES=%llu\\n\", static_cast<unsigned long long>(\n"
            "        stats.engine_resource_bytes + stats.engine_upload_bytes));\n"
            if film_controls else "")
@@ -3286,6 +3300,26 @@ def read_audio_song(path: str, *, film_document: nw03.GraphDocument | None = Non
     return audio_song.compile_song(document)
 
 
+def profile_memory_budget(document, *, default=DEFAULT_MEMORY_BUDGET, retained_ids=None):
+    """Resolve an unset memory ceiling from reachable content only.
+
+    Actual profile and raster admission remains the compiler's job; malformed
+    shader descriptors must still receive its normal structured diagnostics.
+    """
+    if retained_ids is None:
+        retained_ids, _ = optimizer.reachable_node_ports(document, optimizer.semantic_outputs(document))
+    for key in retained_ids:
+        node = document.nodes[key]
+        if node.operator_id == "nw.shader.film":
+            try:
+                rendering = json.loads(node.params["production"][0])["rendering"]
+                if rendering.get("work_profile") == "production-v1":
+                    return NATIVE_FILM_MEMORY_BUDGET
+            except (ValueError,KeyError,TypeError,AttributeError,IndexError):
+                pass
+    return default
+
+
 def export_graph(
     graph_path: str | os.PathLike[str],
     output_directory: str | os.PathLike[str],
@@ -3327,6 +3361,10 @@ def export_graph(
             # Use the shared optimizer's external outputs even without an
             # explicit Present. Dead film must not change unrelated exports.
             settings = replace(settings, byte_ceiling=None)
+    if settings.memory_budget is None:
+        budget = (profile_memory_budget(document, retained_ids=retained_ids)
+                  if "nw.shader.film" in active_film_operators else DEFAULT_MEMORY_BUDGET)
+        settings = replace(settings, memory_budget=budget)
     audio_payload = b""
     presentation_cues = None
     if settings.audio_song_path or audio_song_payload is not None:

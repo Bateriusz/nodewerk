@@ -3324,14 +3324,14 @@ bool ValidatePackage(const Package& package,
                        op(16, "frame.present", {{Type::ResourceRef, 5u}});
             };
             if (sampled && (package.history.size() != 1u ||
-                !sampled_width || sampled_width > 512u || !sampled_height || sampled_height > 288u ||
+                !sampled_width || sampled_width > 1920u || !sampled_height || sampled_height > 1080u ||
                 !sampled_duration || sampled_duration > 48'000u * 3'600u ||
                 package.parameters.empty() || package.parameters.front().name != "time" ||
                 package.parameters.front().type != "uint" ||
                 !package.release_checkpoints.empty() || !history.initial_state.empty() ||
                 history.initial_value != "rebuild-previous-sample" ||
                 history.reset_policy != "on-seek" || history.flags != 0u ||
-                history.values_per_element != 4u || history.element_count > 512u * 288u ||
+                history.values_per_element != 4u || history.element_count > 1920u * 1080u ||
                 history.element_count != static_cast<std::uint64_t>(sampled_width) * sampled_height ||
                 history.current_resource_id != 2u || history.previous_resource_id != 3u || !has_sampled_schedule())) {
                 AddDiagnostic(diagnostics, "package_history_sampled_schedule",

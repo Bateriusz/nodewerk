@@ -96,7 +96,7 @@ def presentmon_binding(metadata: Mapping, *, process_id: int, expected_tool_sha2
 def bound_presentmon_samples(
     payload: bytes, metadata: Mapping, *, process_id: int, expected_tool_sha256: str,
     expected_csv_sha256: str | None, start_qpc_ms: float, end_qpc_ms: float, sync_interval: int,
-    application: str | None = None,
+    application: str | None = None, present_windows_ms=None,
 ) -> dict:
     """Decode only a proven collector's exact PID, clock window and swap chain."""
     if type(process_id) is not int or process_id <= 0:
@@ -153,10 +153,85 @@ def bound_presentmon_samples(
             raise PresentMonError("etw_process_window_unavailable")
         if len(chains) != 1:
             raise PresentMonError("unmatched_sync_interval_or_swapchain")
-        gpu, cpu, displayed = extract_samples(filtered, process_id=process_id)
+        # Between-display intervals alone cannot count displayed frames: at
+        # startup the first displayed frame has no preceding display change.
+        # The pinned collector emits NA latency for non-displayed/unknown rows.
+        track_type = "--track_frame_type" in metadata["command"]
+        latency = "DisplayLatency" if is_v2 else "MsUntilDisplayed"
+        display_qpc_ms = None
+        native_join = None
+        if is_v2 and track_type and "FrameType" in fields and latency in fields:
+            app_rows = [row for row in filtered if row["FrameType"] == "Application"]
+            if present_windows_ms is not None:
+                # Pinned v2: CPUBusy = PresentStart - CPUStart for an actual
+                # application frame. Match it to the QPC bracket of the real
+                # DXGI call. This excludes pre/post-song guards, and cannot
+                # promote an unmarked repeated/generated row into a unique
+                # render. The two printed inputs each round to 0.0001 ms.
+                from bisect import bisect_left
+                epsilon = 0.000101
+                starts = [a for a,_ in present_windows_ms]
+                ends = [b for _,b in present_windows_ms]
+                matched = {}
+                lead = tail = False
+                for row in app_rows:
+                    busy = _metric_value(row["CPUBusy"])
+                    if busy is None or busy <= 0:
+                        continue
+                    event = float(row[clock]) + busy
+                    if event < starts[0]-epsilon or event > ends[-1]+epsilon:
+                        if _metric_value(row[latency]) is not None and _metric_value(row["DisplayedTime"]) not in (None,0):
+                            lead |= event < starts[0]-epsilon
+                            tail |= event > ends[-1]+epsilon
+                        continue
+                    index = bisect_left(ends, event-epsilon)
+                    if index >= len(starts) or starts[index] > event+epsilon:
+                        continue
+                    if index in matched or (index+1 < len(starts) and starts[index+1] <= event+epsilon):
+                        raise PresentMonError("ambiguous_native_display_event")
+                    matched[index] = row
+                if len(matched) != len(starts):
+                    raise PresentMonError("incomplete_native_present_join")
+                if not (lead and tail):
+                    raise PresentMonError("native_etw_guard_coverage_missing")
+                app_rows = [matched[k] for k in sorted(matched)]
+                # A row with NA/NA is an observed app Present with no scanout;
+                # a missing row is *lost evidence*, not an observed dropped frame.
+                not_displayed = 0
+                for row in app_rows:
+                    raw_latency, raw_duration = row[latency].strip(), row["DisplayedTime"].strip()
+                    if raw_latency == raw_duration == "NA":
+                        not_displayed += 1
+                    elif (_metric_value(raw_latency) is None or _metric_value(raw_duration) in (None,0)
+                          or not start_qpc_ms <= float(row[clock])+float(raw_latency) <= end_qpc_ms):
+                        raise PresentMonError("native_display_disposition_unavailable")
+                native_join = {"joined_presents":len(matched), "not_displayed_presents":not_displayed,
+                               "observed_lead_and_tail":True}
+            # V2 DisplayLatency is measured from CPUStart. Unlike legacy
+            # MsUntilDisplayed (relative to Present), this yields the physical
+            # display QPC instant. Never substitute CPU submission timestamps.
+            displays = {}
+            for row in app_rows:
+                delay = _metric_value(row[latency])
+                if delay is None:
+                    continue
+                start = float(row[clock])
+                instant = start + delay
+                if not start_qpc_ms <= instant <= end_qpc_ms:
+                    continue
+                if start in displays and displays[start] != instant:
+                    raise PresentMonError("ambiguous_native_display_event")
+                displays[start] = instant
+            display_qpc_ms = sorted(set(displays.values()))
+            if native_join is not None and len(display_qpc_ms) + native_join["not_displayed_presents"] != len(app_rows):
+                raise PresentMonError("ambiguous_native_display_event")
+            gpu, cpu, displayed = extract_samples(app_rows, process_id=process_id)
+        else:
+            gpu, cpu, displayed = extract_samples(filtered, process_id=process_id)
     except (UnicodeError, ValueError, csv.Error) as exc:
         raise PresentMonError("invalid_etw_samples") from exc
     return {"gpu_time": gpu, "cpu_submit": cpu, "display_intervals": displayed,
+            "display_qpc_ms": display_qpc_ms, "native_join":native_join,
             "cpu_submit_reported": not is_v2, "bound_rows": len(filtered), "clock_schema": _QPC_MS_SCHEMA[clock], "csv_sha256": csv_hash}
 
 
@@ -233,6 +308,7 @@ def run_presentmon(
     run_seconds: float,
     run_dir: Path,
     run_index: str,
+    track_frame_type: bool = False,
 ) -> Path:
     run_dir.mkdir(parents=True, exist_ok=True)
     csv_path = run_dir / PRESENTMON_CSV
@@ -256,6 +332,8 @@ def run_presentmon(
         "--session_name",
         session,
     ]
+    if track_frame_type:
+        command.extend(["--track_frame_type", "--v2_metrics"])
     tool_hash = _sha256_file(presentmon)
     exit_code, code = None, None
     stdout, stderr = b"", b""

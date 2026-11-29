@@ -163,7 +163,9 @@
         "benchmarks/nw13/**",
         "schemas/nw13*",
         "references/operator_catalog/**",
-        "fixtures/nw13/**"
+        "fixtures/nw13/**",
+        "fixtures/nw14/**",
+        "tests/test_nw14_*"
       ],
       "propagates_to": []
     }

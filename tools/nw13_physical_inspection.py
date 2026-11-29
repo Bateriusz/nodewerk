@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import struct
 import tempfile
 
 import nw03_compiler
@@ -27,7 +28,8 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
     source_name, source_bytes = measurement._tracked_source(repo, production_path, revision)
     document = handoff.json_object(source_bytes)
     rendering = document["rendering"]
-    if rendering.get("work_profile") != handoff.INSPECTION_PROFILE:
+    native = rendering.get("work_profile") == handoff.NATIVE_PROFILE
+    if not native and rendering.get("work_profile") != handoff.INSPECTION_PROFILE:
         raise handoff.HandoffError("inspection must name the distinct admitted graph profile")
     graph_name, graph_bytes = measurement._tracked_source(repo, document["graph"], revision)
     song_name, song_bytes = measurement._tracked_source(repo, document["song"], revision)
@@ -51,18 +53,43 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
         required_dxr = film.select_lowering("dxr_inline_ray_query",
                     {"d3d_feature_level": "12_0", "highest_shader_model": "6_5", "raytracing_tier": 1.1})
         dxr = {**required_dxr, "capability_provenance": "compile_target_only_not_observed"}
+        reference = handoff.CROPS if native else handoff.PEER
+        if native:
+            oracle = nw13_film.FrameOracle(graph_document, shader)
+            # Never render a tiny frame and call it a native reference. Each
+            # crop uses the original full raster, bloom halo, and History.
+            for tick in ticks:
+                for i, rect in enumerate(handoff.crop_layout((oracle.width, oracle.height))):
+                    pixels = oracle.render_crop(tick, rect)
+                    handoff.copy_member(output, handoff.crop_name(tick, i), struct.pack(f"<{len(pixels)}f", *pixels))
         arms = {}
         for name, path in handoff.ARMS.items():
             selection = dxr if name == "dxr" else None
+            if native and selection:
+                selection = {**selection, "budgets": {**selection["budgets"], "max_memory_bytes": measurement.film_memory_budget(graph)}}
             result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
-            arms[name] = {**describe(result), "measurement_status": "built_only", "revision": revision,
-                          "budgets": {"max_memory_bytes": 64 * 1024 * 1024, **(selection or {}).get("budgets", {})}}
+            observed = describe(result)
+            if native:
+                # Common and fallback use separate build roots and must be
+                # byte-identical, while optional DXR gets its own duplicate.
+                keys = ("executable_sha256", "package_sha256", "manifest_file_sha256", "dependency_identities")
+                if name == "fallback":
+                    other = arms["common"]
+                elif name == "dxr":
+                    other = describe(export(graph, root / "dxr-copy", root / "dxr-copy-build", template, dxc, audio,
+                                            selection=selection, revision=revision))
+                else:
+                    other = None
+                if other is not None and any(other[k] != observed[k] for k in keys):
+                    raise handoff.HandoffError(f"independent {name} rebuild differs")
+            arms[name] = {**observed, "measurement_status": "built_only", "revision": revision,
+                          "budgets": {"max_memory_bytes": measurement.film_memory_budget(graph), **(selection or {}).get("budgets", {})}}
     sources = {name: {"path": path, "sha256": handoff.digest(data)}
                for name, path, data in (("production", source_name, source_bytes),
                         ("graph", graph_name, graph_bytes), ("song", song_name, song_bytes))}
     sources["song"]["nwas_sha256"] = handoff.digest(audio)
     handoff.write_json(output / handoff.INSPECTION_INPUT, film.seal_bundle({
         "format": "nw13.inspection-build", "revision": revision, "tree": tree,
-        "hosted_execution": "not_run", "image_reference": handoff.PEER, "measured_sources": sources,
+        "hosted_execution": "not_run", "image_reference": reference, "measured_sources": sources,
         "render_size": [rendering["width"], rendering["height"]], "ticks": ticks, "arms": arms,
     }))

@@ -589,7 +589,7 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument(
         "--memory-budget",
         type=int,
-        default=nw05_export.DEFAULT_MEMORY_BUDGET,
+        default=None,
         help="per-artifact physical peak-memory budget",
     )
     export.add_argument(
