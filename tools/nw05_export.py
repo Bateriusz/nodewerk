@@ -936,6 +936,7 @@ def _audio_playback_source(audio: Mapping[str, Any], *, benchmark=False) -> str:
     bool same_display = display.monitor != nullptr;
     bool finished_song = false;
     nw::audio::WasapiOutput audio_output;
+    {"if (audio_evidence) { for (unsigned i=0;i<3;++i) if (player.window_closed() || player.renderAtTick(0)!=nw::player::ExitCode::Success || player.window_closed()) return 80; }" if benchmark else ""}
     if (!audio_output.start(song, 0, audio_evidence)) {{
         std::fprintf(stderr, "NW_AUDIO_INITIALIZATION_FAILED\\n");
         return 80;
@@ -951,12 +952,13 @@ def _audio_playback_source(audio: Mapping[str, Any], *, benchmark=False) -> str:
         {"if (audio_evidence) bench.Begin();" if benchmark else ""}
         const auto frame = player.renderAtTick(tick);
         if (frame != nw::player::ExitCode::Success) return static_cast<int>(frame);
-        {"if (audio_evidence) bench.End(tick, window, player.width()==player.present_source_width() && player.height()==player.present_source_height());" if benchmark else ""}
+        {"if (audio_evidence) bench.End(tick, window, player.width()==player.present_source_width() && player.height()==player.present_source_height(), player.allocation_stats().present_qpc_before, player.allocation_stats().present_qpc_after);" if benchmark else ""}
         if (same_display && !nw::audio::IsWindowOnPlaybackMonitor(window, display.monitor))
             same_display = false;
         if (max_frames != 0 && ++frames >= max_frames) break;
     }}
     audio_output.stop();
+    {'if (audio_evidence) { if (!finished_song || audio_output.failed()) return 80; for (unsigned i=0;i<3;++i) if (player.window_closed() || player.renderAtTick(song.duration_ticks-1)!=nw::player::ExitCode::Success || player.window_closed()) return 80; std::puts("NW14_ETW_GUARD_PRESENTS=6"); }' if benchmark else ""}
     {"if (audio_evidence) bench.Report(finished_song);" if benchmark else ""}
     const auto endpoint = audio_output.selected_endpoint_id();
     const auto presents = player.allocation_stats().frames_presented;
@@ -1333,7 +1335,9 @@ def generate_player_source(
         "        }\n"
         "    }\n"
         "#endif\n"
-        "    nw::player::PackagePlayer player(config);\n"
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
+           "    config.record_present_qpc = audio_evidence;\n#endif\n" if manifest.get("audio") and native_benchmark else "")
+        + "    nw::player::PackagePlayer player(config);\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
            "    const auto startup_begin = std::chrono::steady_clock::now();\n"
            "#endif\n" if film_controls else "")

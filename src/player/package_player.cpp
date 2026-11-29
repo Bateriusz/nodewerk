@@ -6309,10 +6309,17 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         TraceD3D12ValidationStage(config_.enable_validation,
                                   "frame.swapchain.present.before");
 #endif
+        LARGE_INTEGER present_before{}, present_after{};
+        if (config_.record_present_qpc) ::QueryPerformanceCounter(&present_before);
         const HRESULT present_hr =
             config_.simulate_presentation_failure
                 ? static_cast<HRESULT>(E_FAIL)
                 : state->swapchain->Present(config_.present_sync_interval, 0u);
+        if (config_.record_present_qpc) {
+            ::QueryPerformanceCounter(&present_after);
+            stats_.present_qpc_before = static_cast<std::uint64_t>(present_before.QuadPart);
+            stats_.present_qpc_after = static_cast<std::uint64_t>(present_after.QuadPart);
+        }
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
         TraceD3D12ValidationStage(config_.enable_validation,
                                   "frame.swapchain.present.after");

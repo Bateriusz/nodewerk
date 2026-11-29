@@ -533,7 +533,7 @@ def device_report(output: Path, launch: dict, adapter: dict, driver: str, *, log
 
 
 def performance(output: Path, launch: dict, sync_interval: int | None, *,
-                historical_csv_sha: str | None = None, metadata: dict | None = None, warmup_ms=PRESENTMON_WARMUP_MS, delivery_seconds=None) -> dict:
+                historical_csv_sha: str | None = None, metadata: dict | None = None, warmup_ms=PRESENTMON_WARMUP_MS, delivery_seconds=None, present_windows_ms=None) -> dict:
     failure = launch.get("presentmon_error")
     if isinstance(failure, dict):
         # Only the current collector produces structured diagnostic values.
@@ -552,7 +552,7 @@ def performance(output: Path, launch: dict, sync_interval: int | None, *,
             member(output, timing.PRESENTMON_CSV).read_bytes(), metadata,
             process_id=launch["pid"], expected_tool_sha256=PRESENTMON_HASH, expected_csv_sha256=historical_csv_sha,
             start_qpc_ms=start + warmup_ms, end_qpc_ms=end, sync_interval=sync_interval,
-            application=PLAYER,
+            application=PLAYER, present_windows_ms=present_windows_ms,
         )
     except timing.PresentMonError as exc:
         return timing.presentmon_unavailable(exc.code, exc.exit_code)
@@ -595,11 +595,19 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
     out = host.decode_windows_output((directory / "stdout.bin").read_bytes())
     samples = [(int(t),int(a),int(b)) for t,a,b in re.findall(
         r"^NW14_RENDER_SAMPLE=([0-9]+),([0-9]+),([0-9]+)\r?$",out,re.M)]
+    present_qpc = [(int(t),int(a),int(b)) for t,a,b in re.findall(
+        r"^NW14_PRESENT_QPC=([0-9]+),([0-9]+),([0-9]+)\r?$",out,re.M)]
+    frequency = counter(out,"NW14_QPC_FREQUENCY")
+    guards = counter(out,"NW14_ETW_GUARD_PRESENTS")
     refresh = re.findall(r"^AUDIO_PLAYBACK_EVIDENCE_V1=([a-fA-F0-9]{64}),([a-fA-F0-9]{64}),"
                          r"([0-9]+),([0-9]+),([0-9]+),([0-9]+)\r?$",out,re.M)
     if (launch["returncode"] != 0 or launch["timed_out"] or not native["same_adapter"] or
             native["source_extent"] != size or native["present_extent"] != size or
-            len(samples) != native["frames_rendered"] or len(samples) != native["successful_present_calls"] or
+            guards != 6 or not frequency or
+            [t for t,_,_ in present_qpc] != [t for t,_,_ in samples] or
+            not all(0<a<b for _,a,b in present_qpc) or
+            not all(b<na for (_,_,b),(_,na,_) in zip(present_qpc,present_qpc[1:])) or
+            len(samples)+guards != native["frames_rendered"] or len(samples)+guards != native["successful_present_calls"] or
             len(samples)<5 or not all(a<=b for _,a,b in samples) or
             not all(t<nt and b<=na and b<nb for (t,_,b),(nt,na,nb) in zip(samples,samples[1:])) or
             counter(out,"NW14_COMPLETE_SONG")!=1 or counter(out,"NW14_FOREGROUND")!=1 or
@@ -607,7 +615,7 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
         return unavailable("incomplete_or_unmatched_native_trace")
     endpoint, display, *numbers = refresh[0]
     num,den,presents,clock = map(int,numbers)
-    if not num or not den or presents != len(samples) or clock < samples[-1][0]:
+    if not num or not den or presents != len(samples)+guards or clock < samples[-1][0]:
         return unavailable("missing_stable_display_or_audio_clock")
     divisor = math.gcd(num,den)
     # Only a bundle-scoped fingerprint is shareable; persistent endpoint and
@@ -620,7 +628,8 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
     def dist(values):
         return {"p50_ms":statistics.median(values),"p95_ms":sorted(values)[math.ceil(.95*len(values))-1],
                 "over_60hz_budget":sum(v>NATIVE_MS_LIMIT for v in values)}
-    metrics = performance(directory,launch,native["present_sync_interval"],warmup_ms=0,delivery_seconds=elapsed)
+    metrics = performance(directory,launch,native["present_sync_interval"],warmup_ms=0,delivery_seconds=elapsed,
+                          present_windows_ms=[(a*1000/frequency,b*1000/frequency) for _,a,b in present_qpc])
     # Include startup-to-first-render and final render-to-end of song: neither
     # truncation nor an unusually late last frame may produce a false pass.
     times = [0,*[s[2]/1000 for s in samples], elapsed*1000]
@@ -632,7 +641,7 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
                          for s in range(full_seconds)]
     audio_keys = ("AUDIO_STARVATION_OBSERVATIONS","AUDIO_CLOCK_DISCONTINUITIES","AUDIO_OBSERVED_UNDERRUNS")
     displayed = metrics.get("observed_displayed_app_frames")
-    return {"status":"observed","setup":setup,"rendered_frames":len(samples),"rendered_fps":len(samples)/elapsed,
+    return {"status":"observed","setup":setup,"excluded_etw_guard_presents":guards,"rendered_frames":len(samples),"rendered_fps":len(samples)/elapsed,
             "elapsed_s":elapsed,"render_intervals":dist(intervals),"refresh_hz":num/den,
             "full_second_render_counts":one_second_counts,"raw_collector_rows":metrics.get("bound_rows"),
             "displayed_app_frames":displayed,"full_second_display_counts":metrics.get("full_second_display_counts"),

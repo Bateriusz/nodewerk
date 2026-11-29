@@ -54,6 +54,7 @@ struct PlayerConfig {
     // command list has been submitted, exercising retirement-fence handling.
     bool simulate_presentation_failure = false;
     bool emit_benchmark_metrics = false;
+    bool record_present_qpc = false; // Opt-in bracket of the real DXGI call, for process-bound ETW joins.
     bool emit_readback_values = false;
     // Diagnostic/qualification seam: force the established non-aliased
     // committed realization even when the package has a proven alias plan.
@@ -103,6 +104,7 @@ struct PlayerAllocationStats {
     std::uint64_t upload_reuse_waits = 0u;
     std::uint64_t frames_rendered = 0u;
     std::uint64_t frames_presented = 0u;
+    std::uint64_t present_qpc_before = 0, present_qpc_after = 0;
     std::uint64_t uav_barrier_count = 0u;
     std::uint64_t alias_barrier_count = 0u;
     std::uint64_t present_failure_retirements = 0u;

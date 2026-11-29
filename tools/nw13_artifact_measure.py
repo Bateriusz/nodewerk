@@ -35,6 +35,7 @@ def verify_native_benchmark_controls(executable):
     # Linkage sanity for the actual immutable PE, not a claim that CI ran
     # its desktop benchmark. The physical packet later requires real counters.
     for marker in (b"--audio-evidence", b"NW14_RENDER_SAMPLE=", b"NW14_COMPLETE_SONG=", b"NW14_FOREGROUND=",
+                   b"NW14_ETW_GUARD_PRESENTS=", b"NW14_PRESENT_QPC=", b"NW14_QPC_FREQUENCY=",
                    b"NW14_EXTENT_STABLE=", b"NW14_SOURCE_WIDTH=", b"AUDIO_PLAYBACK_EVIDENCE_V1="):
         if marker not in executable:
             raise evidence.EvidenceError(f"native standalone missing linked benchmark control: {marker.decode('ascii')}")

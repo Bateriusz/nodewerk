@@ -96,7 +96,7 @@ def presentmon_binding(metadata: Mapping, *, process_id: int, expected_tool_sha2
 def bound_presentmon_samples(
     payload: bytes, metadata: Mapping, *, process_id: int, expected_tool_sha256: str,
     expected_csv_sha256: str | None, start_qpc_ms: float, end_qpc_ms: float, sync_interval: int,
-    application: str | None = None,
+    application: str | None = None, present_windows_ms=None,
 ) -> dict:
     """Decode only a proven collector's exact PID, clock window and swap chain."""
     if type(process_id) is not int or process_id <= 0:
@@ -161,6 +161,29 @@ def bound_presentmon_samples(
         display_qpc_ms = None
         if is_v2 and track_type and "FrameType" in fields and latency in fields:
             app_rows = [row for row in filtered if row["FrameType"] == "Application"]
+            if present_windows_ms is not None:
+                # Pinned v2: CPUBusy = PresentStart - CPUStart for an actual
+                # application frame. Match it to the QPC bracket of the real
+                # DXGI call. This excludes pre/post-song guards, and cannot
+                # promote an unmarked repeated/generated row into a unique
+                # render. The two printed inputs each round to 0.0001 ms.
+                from bisect import bisect_left
+                epsilon = 0.000101
+                starts = [a for a,_ in present_windows_ms]
+                ends = [b for _,b in present_windows_ms]
+                matched = {}
+                for row in app_rows:
+                    busy = _metric_value(row["CPUBusy"])
+                    if busy is None or busy <= 0:
+                        continue
+                    event = float(row[clock]) + busy
+                    index = bisect_left(ends, event-epsilon)
+                    if index >= len(starts) or starts[index] > event+epsilon:
+                        continue
+                    if index in matched or (index+1 < len(starts) and starts[index+1] <= event+epsilon):
+                        raise PresentMonError("ambiguous_native_display_event")
+                    matched[index] = row
+                app_rows = [matched[k] for k in sorted(matched)]
             # V2 DisplayLatency is measured from CPUStart. Unlike legacy
             # MsUntilDisplayed (relative to Present), this yields the physical
             # display QPC instant. Never substitute CPU submission timestamps.

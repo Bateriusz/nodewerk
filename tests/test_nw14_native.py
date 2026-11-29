@@ -45,7 +45,7 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
             dxc_executable=nw09_export._test_dxc(tmp_path / "dxc"))
     artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
     generated = (tmp_path/"export"/"common.player.cpp").read_text()
-    for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report("):
+    for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
         assert fragment in generated
     model = artifact.manifest["film_workload"]
     assert artifact.size_report["stateful"]["memory_budget_bytes"] == measure.film_memory_budget(path)
@@ -163,18 +163,19 @@ AUDIO_STARVATION_OBSERVATIONS=0
 AUDIO_CLOCK_DISCONTINUITIES=0
 AUDIO_OBSERVED_UNDERRUNS=0
 """
-    refresh = "AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"75","1","450","288000"])+"\n"
+    refresh = "AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"75","1","456","288000"])+"\n"
     stamps = "".join(f"NW14_RENDER_SAMPLE={i*640},{i*13333},{i*13333+5000}\n" for i in range(450))
     size = [1920,1080]
-    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":450,
-            "successful_present_calls":450,"present_sync_interval":1,"native_startup_us":100}
+    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":456,
+            "successful_present_calls":456,"present_sync_interval":1,"native_startup_us":100}
     launch={"returncode":0,"timed_out":False}
     metric={"status":"observed","p95_ms":13.3,"count":450}
     monkeypatch.setattr(h,"performance",lambda *a,**kw:{"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
     def run(text):
         (tmp_path/"stdout.bin").write_text(text)
         return h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64)
-    good = prefix+refresh+stamps
+    good = (prefix+refresh+stamps+"NW14_QPC_FREQUENCY=1000000\nNW14_ETW_GUARD_PRESENTS=6\n"+
+            "".join(f"NW14_PRESENT_QPC={i*640},{i*13333+100},{i*13333+400}\n" for i in range(450)))
     row = run(good)
     assert row["rendered_fps"] == 75 and row["elapsed_s"]==6
     assert h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True,warmup_setup=row["setup"])=="met"
@@ -202,13 +203,15 @@ def test_hierarchy_is_charged_in_small_profile_without_emitter():
 def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
     import nw13_physical_film as h
     size=[1920,1080]
-    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":360,
-            "successful_present_calls":360,"present_sync_interval":1,"native_startup_us":100}
+    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":366,
+            "successful_present_calls":366,"present_sync_interval":1,"native_startup_us":100}
     launch={"returncode":0,"timed_out":False}
     out=("NW14_COMPLETE_SONG=1\nNW14_FOREGROUND=1\nNW14_EXTENT_STABLE=1\nNW14_TRACE_OVERFLOW=0\n"
          "AUDIO_STARVATION_OBSERVATIONS=0\nAUDIO_CLOCK_DISCONTINUITIES=0\nAUDIO_OBSERVED_UNDERRUNS=0\n"
-         +"AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"60","1","360","288000"])+"\n")
+         +"AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"60","1","366","288000"])+"\n")
+    out+="NW14_QPC_FREQUENCY=1000000\nNW14_ETW_GUARD_PRESENTS=6\n"
     for i in range(360):
+        out+=f"NW14_PRESENT_QPC={i*800},{i*16000+10},{i*16000+90}\n"
         end=round((i+1)*1_000_000/60)
         out+=f"NW14_RENDER_SAMPLE={i*800},{end-1000},{end}\n"
     (tmp_path/"stdout.bin").write_text(out)

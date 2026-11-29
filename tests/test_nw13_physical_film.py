@@ -549,3 +549,28 @@ def test_v2_deliveries_use_physical_display_timestamp_not_submission_or_interval
     obs=handoff.performance(tmp_path,launch,1,metadata=metadata,warmup_ms=0,delivery_seconds=2)
     assert obs["gpu_time"]["count"]==75 and obs["display_intervals"]["count"]==74
     assert obs["observed_displayed_app_frames"]==75 and obs["full_second_display_counts"]==[74,1]
+
+
+def test_pinned_first_and_last_etw_rows_use_real_guards_and_actual_dxgi_binding(tmp_path):
+    """Pinned console skips the seed; v2 needs next scanout to finalize the last."""
+    csv_path=tmp_path/handoff.timing.PRESENTMON_CSV
+    header="Application,ProcessID,SwapChainAddress,SyncInterval,CPUStartQPCTime,FrameTime,CPUBusy,GPUTime,DisplayLatency,DisplayedTime,FrameType"
+    windows=[(2000+i*1000/60-.01,2000+i*1000/60+.01) for i in range(360)]
+    def application(i, kind="Application"):
+        # Pinned v2 CPUStart + CPUBusy = PresentStart; independently log its
+        # native DXGI bracket. DisplayLatency is relative to CPUStart.
+        return f"{handoff.PLAYER},500,0x01,1,{1999+i*1000/60:.4f},16.6667,1,4,3,16.6667,{kind}"
+    def run(source, extras=()):
+        rows=[application(i) for i in source[1:-1]] # actual pinned boundary model
+        csv_path.write_text("\n".join([header,*rows,*extras]))
+        metadata=fixture_collector(tmp_path/"PresentMon.exe",csv_path,handoff.sha(csv_path))
+        metadata["command"]+=["--v2_metrics","--track_frame_type"]
+        launch={"pid":500,"start_qpc_ms":1000,"end_qpc_ms":10000,"presentmon":csv_path.name}
+        return handoff.performance(tmp_path,launch,1,metadata=metadata,warmup_ms=0,delivery_seconds=6,present_windows_ms=windows)
+    assert run(range(360))["observed_displayed_app_frames"]==358
+    # Six real guards surround the song. Neither guards nor unrelated/generated
+    # display rows (even if labeled Application by a release build) can count.
+    measured=run(range(-3,363), [application(10,"AMD AFMF"), application(200.5)])
+    assert measured["observed_displayed_app_frames"]==measured["gpu_time"]["count"]==360
+    assert measured["full_second_display_counts"]==[60]*6
+    assert run(range(-3,363),[application(10)])["status"]=="unavailable"
