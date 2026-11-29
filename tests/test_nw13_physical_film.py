@@ -375,11 +375,14 @@ def test_optional_collector_classifies_actual_permission_without_disclosing_priv
     assert ("administrator" in report.get("action", "")) is (reason == "etw_access_denied")
 
 
-@pytest.mark.parametrize("native", [False, True], ids=["inspection", "native"])
+@pytest.mark.parametrize("native", [False, True, "stateless"], ids=["inspection", "native", "native-no-history"])
 def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_hosted_execution(tmp_path, monkeypatch, native):
-    from nw13_physical_inspection import build
+    from nw13_physical_inspection import build, retain_arm_members
 
-    relative = "fixtures/nw14/hotel_corridor.production.json" if native else "fixtures/nw13/hotel_corridor.inspection.production.json"
+    if native == "stateless":
+        relative = "productions/nw15/latchkey.production.json"
+    else:
+        relative = "fixtures/nw14/hotel_corridor.production.json" if native else "fixtures/nw13/hotel_corridor.inspection.production.json"
     if not (ROOT / relative).is_file():
         pytest.skip("the separately authored native inspection profile is not in this checkout")
     repo = tmp_path / "repo"
@@ -424,8 +427,11 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
         manifest = nw05_export.optimizer.manifest_bytes(link)
         executable = nw05_export.embed_package(pe, raw, manifest)
         delivered.mkdir(parents=True)
-        for filename, data in ((handoff.PLAYER, executable), ("common.nwp", raw), ("link-manifest.json", manifest)):
+        # Use the actual codec's filename rather than a pre-normalized fixture.
+        for filename, data in ((handoff.PLAYER, executable), (package_filename, raw), ("link-manifest.json", manifest)):
             (delivered / filename).write_bytes(data)
+        if native == "stateless":
+            (delivered / f"{Path(handoff.PLAYER).stem}.manifest.json").write_bytes(manifest)
         return {"dependency_identities": [], "executable_sha256": handoff.digest(executable), "package_sha256": handoff.digest(raw),
                 "manifest_file_sha256": handoff.digest(manifest), "manifest_sha256": link["manifest_sha256"],
                 "audio_song_sha256": handoff.digest(song)}
@@ -435,6 +441,13 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
     base_result = nw05_export.export_graph(ROOT / d["graph"],
         tmp_path / "base-codec", allow_test_payloads=True, dxc_executable=str(dxc))
     base_artifact = base_result.artifacts[nwp.COMMON_PROFILE_ID].package
+    package_files = sorted((tmp_path / "base-codec").glob("*.nwp"))
+    assert len(package_files) == 1
+    package_filename = package_files[0].name
+    if native == "stateless":
+        assert not base_artifact.history
+        assert package_filename == f"{Path(handoff.PLAYER).stem}.nwp"
+        assert not (tmp_path / "base-codec" / "common.nwp").exists()
     build(repo, Path(relative), emitted, player, dxc, revision, windows=True, export=fake_export,
           describe=lambda result: result)
     assert [lane for lane, _ in calls] == [*handoff.ARMS.values(), *(["dxr-copy"] if native else [])]
@@ -442,6 +455,9 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
     observed = json.loads((emitted / handoff.INSPECTION_INPUT).read_text())
     assert observed["hosted_execution"] == "not_run"
     assert set(observed["ticks"]) >= set(d["fixed_ticks"])
+    for name, lane in handoff.ARMS.items():
+        assert handoff.sha(emitted/lane/"common.nwp") == handoff.hash_value(observed["arms"][name]["package_sha256"])
+        assert (emitted/lane/"common.nwp").read_bytes() == (emitted/lane/package_filename).read_bytes()
     runtime = tmp_path / "runtime"
     for relative in ("python.exe", "LICENSE.txt", "Lib/json/__init__.py", "Lib/encodings/__init__.py"):
         path = runtime / relative
@@ -454,7 +470,7 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
     result = handoff.verify(root, **ids)
     assert result["image_reference"] == (handoff.CROPS if native else handoff.PEER)
     assert result["render_size"] == verify_packaged_cli(tmp_path, root, ids)["render_size"] == size
-    assert (root / "reference").exists() == native
+    assert (root / "reference").exists() == bool(native)
     assert result["graph_sha256"] == handoff.sha(repo / d["graph"])
 
     # Ordinary artifact admission is independent of staging a physical campaign.
@@ -486,6 +502,11 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
         (emitted/crop).write_bytes(b"truncated")
         with pytest.raises(handoff.HandoffError,match="dimensions"):
             qualify(repo,revision,expected_source,emitted,tmp_path/"bad-crop")
+        if native == "stateless":
+            arm=emitted/handoff.ARMS["common"]
+            (arm/package_filename).write_bytes(b"unexpected second package")
+            with pytest.raises(handoff.HandoffError,match="differs from its embedded"):
+                retain_arm_members(arm,observed["arms"]["common"])
 
 
 def test_reanalyze_entrypoint_binds_legacy_sidecars_without_rewriting_them(tmp_path, prepared, monkeypatch, capsys):
@@ -612,3 +633,43 @@ def test_pinned_first_and_last_etw_rows_use_real_guards_and_actual_dxgi_binding(
     assert all_drops["full_second_display_counts"]==[0]*6
     assert run(range(-1,361))["reason"]=="native_etw_guard_coverage_missing"
     assert run(range(-3,363),[application(10)])["status"]=="unavailable"
+
+
+def test_native_player_and_presentmon_windows_use_the_exact_bounded_nwas_duration():
+    import audio_song
+
+    def sequence(ticks):
+        return audio_song.compile_song({"version":1,"duration_ticks":ticks,
+            "events":[{"tick":0,"duration":1000,"frequency_millihz":440000,"gain":1000}]})
+
+    for seconds,player,collector in ((6,60,12),(74,102,80),(76,104,82),(120,148,126),(180,208,186)):
+        ticks=seconds*48000
+        assert handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":ticks},sequence(ticks))==(ticks,player,collector)
+    with pytest.raises(ValueError,match="oversized"):
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":181*48000},sequence(181*48000))
+    with pytest.raises(ValueError,match="oversized"):
+        handoff.native_playback_limits({"tick_rate_hz":44100,"duration_ticks":74*48000},sequence(74*48000))
+    with pytest.raises(ValueError,match="differs"):
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":74*48000},sequence(75*48000))
+    with pytest.raises(ValueError):
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":74*48000},b"malformed")
+
+
+def test_native_sampled_history_admission_tracks_the_exact_source_without_relaxing_dimensions():
+    from types import SimpleNamespace
+    original=nw13_production.load_production(ROOT,"fixtures/nw14/hotel_corridor.production.json")
+    assert handoff.sampled_history_declared(original)
+    assert not handoff.sampled_history_declared({"effects":{"bloom":{}}})
+    with pytest.raises(ValueError,match="invalid source"):
+        handoff.sampled_history_declared({"effects":{"temporal_feedback":None}})
+    full=SimpleNamespace(state_type=nwp.SAMPLED_SCENE_HISTORY_TYPE,state_bytes=1920*1080*16)
+    wrong=SimpleNamespace(state_type=nwp.SAMPLED_SCENE_HISTORY_TYPE,state_bytes=320*180*16)
+    def verify(history,required):
+        handoff.validate_native_history(SimpleNamespace(history=history),[1920,1080],expected=required)
+    verify([full],True)
+    verify([],False)
+    for invalid in ([],[wrong],[full,full]):
+        with pytest.raises(ValueError,match="disagrees"):
+            verify(invalid,True)
+    with pytest.raises(ValueError,match="unexpected"):
+        verify([full],False)

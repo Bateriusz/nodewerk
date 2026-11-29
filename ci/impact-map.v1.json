@@ -177,7 +177,10 @@
         "src/nw11/capability*",
         "tools/nw11_capability.py",
         "src/nw11/CMakeLists.txt",
-        "src/nw11/*probe*"
+        "src/nw11/*probe*",
+        "tools/nw15/**",
+        "productions/nw15/**",
+        "tests/test_nw15_*.py"
       ],
       "propagates_to": []
     }

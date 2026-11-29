@@ -1,0 +1,1294 @@
+{
+  "format": "nw15.cue-map.v1",
+  "production": "nw15.latchkey",
+  "sample_rate": 48000,
+  "duration_samples": 3552000,
+  "shots": [
+    {
+      "id": "orbital_ferry",
+      "start_tick": 0,
+      "end_tick": 432000,
+      "position": [
+        40,
+        5.3,
+        10
+      ],
+      "target": [
+        48.5,
+        3.1,
+        0
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 45,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 0,
+            "value": [
+              40,
+              5.3,
+              10
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 432000,
+            "value": [
+              43.6,
+              4.25,
+              7.2
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "quiet_suite",
+      "start_tick": 432000,
+      "end_tick": 816000,
+      "position": [
+        -2.15,
+        1.45,
+        -4.03
+      ],
+      "target": [
+        -0.27,
+        0.88,
+        -2.8
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 61,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 432000,
+            "value": [
+              -2.15,
+              1.45,
+              -4.03
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 816000,
+            "value": [
+              -1.9,
+              1.5,
+              -3.88
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "brass_hinge",
+      "start_tick": 816000,
+      "end_tick": 1248000,
+      "position": [
+        1.55,
+        1.2,
+        -2.05
+      ],
+      "target": [
+        -0.19,
+        0.9,
+        -0.31
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 57,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 816000,
+            "value": [
+              1.55,
+              1.2,
+              -2.05
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1027200,
+            "value": [
+              1.44,
+              0.98,
+              -1.8
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1248000,
+            "value": [
+              1.32,
+              1.34,
+              -2.42
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agents_and_exit",
+      "start_tick": 1248000,
+      "end_tick": 1776000,
+      "position": [
+        -2.29,
+        1.46,
+        -0.76
+      ],
+      "target": [
+        0.25,
+        1.03,
+        -1.28
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 58,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1248000,
+            "value": [
+              -2.29,
+              1.46,
+              -0.76
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1776000,
+            "value": [
+              -1.82,
+              1.44,
+              -1.04
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1248000,
+            "value": [
+              0.12,
+              1.11,
+              -1.35
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1440000,
+            "value": [
+              0.28,
+              1.25,
+              -0.51
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1776000,
+            "value": [
+              0.21,
+              1.16,
+              0.38
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "frozen_dolly",
+      "start_tick": 1776000,
+      "end_tick": 2256000,
+      "position": [
+        1.04,
+        1.41,
+        -1.94
+      ],
+      "target": [
+        -0.08,
+        1.01,
+        -0.55
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 53,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1776000,
+            "value": [
+              1.04,
+              1.41,
+              -1.94
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2016000,
+            "value": [
+              1.1,
+              1.54,
+              -0.98
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2256000,
+            "value": [
+              0.58,
+              1.3,
+              -0.32
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1776000,
+            "value": [
+              -0.1,
+              1.04,
+              -1.14
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2016000,
+            "value": [
+              -0.02,
+              1.01,
+              -0.45
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2256000,
+            "value": [
+              0.1,
+              1.14,
+              0.18
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "agent_draws",
+      "start_tick": 2256000,
+      "end_tick": 2832000,
+      "position": [
+        -0.98,
+        1.29,
+        1.01
+      ],
+      "target": [
+        0.36,
+        1.11,
+        3.82
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 49,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2256000,
+            "value": [
+              -0.98,
+              1.29,
+              1.01
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2832000,
+            "value": [
+              -0.76,
+              1.33,
+              2.02
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2256000,
+            "value": [
+              0.35,
+              1.07,
+              3.54
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2688000,
+            "value": [
+              0.44,
+              1.18,
+              3.78
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2832000,
+            "value": [
+              -0.23,
+              1.06,
+              2.36
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fall_and_exit",
+      "start_tick": 2832000,
+      "end_tick": 3168000,
+      "position": [
+        1.18,
+        1.05,
+        3.55
+      ],
+      "target": [
+        -0.32,
+        0.59,
+        2.42
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 56,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2832000,
+            "value": [
+              1.18,
+              1.05,
+              3.55
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3168000,
+            "value": [
+              0.63,
+              0.77,
+              2.91
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "latchkey_end",
+      "start_tick": 3168000,
+      "end_tick": 3552000,
+      "position": [
+        -46,
+        2,
+        -0.58
+      ],
+      "target": [
+        -46,
+        2,
+        -4.7
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 46,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 3168000,
+            "value": [
+              -46,
+              2,
+              -0.58
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3552000,
+            "value": [
+              -46,
+              2,
+              -1.33
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    }
+  ],
+  "transport_events": [
+    {
+      "kind": "cut",
+      "cut_tick": 432000,
+      "presentation_tick": 432000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 816000,
+      "presentation_tick": 816000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 1248000,
+      "presentation_tick": 1248000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 1776000,
+      "presentation_tick": 1776000
+    },
+    {
+      "kind": "freeze",
+      "tick": 1872000,
+      "presentation_tick": 1872000
+    },
+    {
+      "kind": "resume",
+      "tick": 1872000,
+      "presentation_tick": 1982400
+    },
+    {
+      "kind": "reverse",
+      "tick": 2001600,
+      "direction": -1,
+      "presentation_tick": 2112000
+    },
+    {
+      "kind": "reverse",
+      "tick": 1924800,
+      "direction": 1,
+      "presentation_tick": 2188800
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 2256000,
+      "presentation_tick": 2256000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 2832000,
+      "presentation_tick": 2832000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 3168000,
+      "presentation_tick": 3168000
+    }
+  ],
+  "native_evidence_markers": [
+    {
+      "id": "arc.muzzle",
+      "cue": "arc-onset",
+      "nominal_sample": 1298400,
+      "presentation_tick": 1298408,
+      "action_tick": 1298408
+    },
+    {
+      "id": "arc.solid-contact",
+      "cue": "arc-contact",
+      "nominal_sample": 1304640,
+      "presentation_tick": 1304648,
+      "action_tick": 1304648
+    },
+    {
+      "id": "disruptor.muzzle",
+      "cue": "disruptor",
+      "nominal_sample": 2659200,
+      "presentation_tick": 2659208,
+      "action_tick": 2395208
+    },
+    {
+      "id": "disruptor.solid-contact",
+      "cue": "disruptor-halo",
+      "nominal_sample": 2668320,
+      "presentation_tick": 2668328,
+      "action_tick": 2404328
+    },
+    {
+      "id": "fall.floor-contact",
+      "cue": "floor-contact",
+      "nominal_sample": 2712000,
+      "presentation_tick": 2712008,
+      "action_tick": 2448008
+    }
+  ],
+  "notes": [
+    {
+      "note": "bass.00",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "orbital_ferry",
+      "source_tick": 0,
+      "presentation_tick": 0,
+      "sample_48khz": 0,
+      "duration_samples": 624000,
+      "action_cue": null
+    },
+    {
+      "note": "orbital-pressure",
+      "bus": "effect",
+      "track": "effect.ambience",
+      "shot": "orbital_ferry",
+      "source_tick": 9600,
+      "presentation_tick": 9600,
+      "sample_48khz": 9600,
+      "duration_samples": 484800,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.00",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "orbital_ferry",
+      "source_tick": 72000,
+      "presentation_tick": 72000,
+      "sample_48khz": 72000,
+      "duration_samples": 528000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.00",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "orbital_ferry",
+      "source_tick": 96000,
+      "presentation_tick": 96000,
+      "sample_48khz": 96000,
+      "duration_samples": 86400,
+      "action_cue": null
+    },
+    {
+      "note": "motif.01",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "orbital_ferry",
+      "source_tick": 244800,
+      "presentation_tick": 244800,
+      "sample_48khz": 244800,
+      "duration_samples": 96000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.02",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "orbital_ferry",
+      "source_tick": 384000,
+      "presentation_tick": 384000,
+      "sample_48khz": 384000,
+      "duration_samples": 129600,
+      "action_cue": null
+    },
+    {
+      "note": "guest-room-vent",
+      "bus": "effect",
+      "track": "effect.ambience",
+      "shot": "quiet_suite",
+      "source_tick": 432000,
+      "presentation_tick": 432000,
+      "sample_48khz": 432000,
+      "duration_samples": 888000,
+      "action_cue": null
+    },
+    {
+      "note": "drum.00",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "quiet_suite",
+      "source_tick": 571200,
+      "presentation_tick": 571200,
+      "sample_48khz": 571200,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "teleport-rise",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "quiet_suite",
+      "source_tick": 612000,
+      "presentation_tick": 612000,
+      "sample_48khz": 612000,
+      "duration_samples": 65760,
+      "action_cue": "teleport-rise"
+    },
+    {
+      "note": "bass.01",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "quiet_suite",
+      "source_tick": 624000,
+      "presentation_tick": 624000,
+      "sample_48khz": 624000,
+      "duration_samples": 528000,
+      "action_cue": null
+    },
+    {
+      "note": "teleport-lock",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "quiet_suite",
+      "source_tick": 626880,
+      "presentation_tick": 626880,
+      "sample_48khz": 626880,
+      "duration_samples": 34560,
+      "action_cue": "teleport-lock"
+    },
+    {
+      "note": "harmony.01",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "quiet_suite",
+      "source_tick": 648000,
+      "presentation_tick": 648000,
+      "sample_48khz": 648000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.03",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "quiet_suite",
+      "source_tick": 744000,
+      "presentation_tick": 744000,
+      "sample_48khz": 744000,
+      "duration_samples": 96000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.04",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "brass_hinge",
+      "source_tick": 883200,
+      "presentation_tick": 883200,
+      "sample_48khz": 883200,
+      "duration_samples": 134400,
+      "action_cue": null
+    },
+    {
+      "note": "drum.01",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "brass_hinge",
+      "source_tick": 979200,
+      "presentation_tick": 979200,
+      "sample_48khz": 979200,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "heel-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "brass_hinge",
+      "source_tick": 996960,
+      "presentation_tick": 996960,
+      "sample_48khz": 996960,
+      "duration_samples": 16320,
+      "action_cue": "heel-contact"
+    },
+    {
+      "note": "door-kick",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "brass_hinge",
+      "source_tick": 1015200,
+      "presentation_tick": 1015200,
+      "sample_48khz": 1015200,
+      "duration_samples": 37920,
+      "action_cue": "door-kick"
+    },
+    {
+      "note": "door-stop",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "brass_hinge",
+      "source_tick": 1046400,
+      "presentation_tick": 1046400,
+      "sample_48khz": 1046400,
+      "duration_samples": 19680,
+      "action_cue": "door-stop"
+    },
+    {
+      "note": "bass.02",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "brass_hinge",
+      "source_tick": 1152000,
+      "presentation_tick": 1152000,
+      "sample_48khz": 1152000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.02",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "brass_hinge",
+      "source_tick": 1161600,
+      "presentation_tick": 1161600,
+      "sample_48khz": 1161600,
+      "duration_samples": 460800,
+      "action_cue": null
+    },
+    {
+      "note": "motif.05",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agents_and_exit",
+      "source_tick": 1262400,
+      "presentation_tick": 1262400,
+      "sample_48khz": 1262400,
+      "duration_samples": 81600,
+      "action_cue": null
+    },
+    {
+      "note": "arc-onset",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agents_and_exit",
+      "source_tick": 1298400,
+      "presentation_tick": 1298400,
+      "sample_48khz": 1298400,
+      "duration_samples": 23040,
+      "action_cue": "arc-onset"
+    },
+    {
+      "note": "drum.02",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agents_and_exit",
+      "source_tick": 1300800,
+      "presentation_tick": 1300800,
+      "sample_48khz": 1300800,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "arc-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agents_and_exit",
+      "source_tick": 1304640,
+      "presentation_tick": 1304640,
+      "sample_48khz": 1304640,
+      "duration_samples": 18240,
+      "action_cue": "arc-contact"
+    },
+    {
+      "note": "motif.06",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agents_and_exit",
+      "source_tick": 1375200,
+      "presentation_tick": 1375200,
+      "sample_48khz": 1375200,
+      "duration_samples": 62400,
+      "action_cue": null
+    },
+    {
+      "note": "drum.03",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agents_and_exit",
+      "source_tick": 1430400,
+      "presentation_tick": 1430400,
+      "sample_48khz": 1430400,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "red-agent-fall",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agents_and_exit",
+      "source_tick": 1430400,
+      "presentation_tick": 1430400,
+      "sample_48khz": 1430400,
+      "duration_samples": 32640,
+      "action_cue": "red-agent-fall"
+    },
+    {
+      "note": "hall-electricity",
+      "bus": "effect",
+      "track": "effect.ambience",
+      "shot": "agents_and_exit",
+      "source_tick": 1440000,
+      "presentation_tick": 1440000,
+      "sample_48khz": 1440000,
+      "duration_samples": 1536000,
+      "action_cue": null
+    },
+    {
+      "note": "escape-first-step",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agents_and_exit",
+      "source_tick": 1488000,
+      "presentation_tick": 1488000,
+      "sample_48khz": 1488000,
+      "duration_samples": 17280,
+      "action_cue": "escape-first-step"
+    },
+    {
+      "note": "drum.04",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agents_and_exit",
+      "source_tick": 1512000,
+      "presentation_tick": 1512000,
+      "sample_48khz": 1512000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "motif.07",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agents_and_exit",
+      "source_tick": 1512000,
+      "presentation_tick": 1512000,
+      "sample_48khz": 1512000,
+      "duration_samples": 120000,
+      "action_cue": null
+    },
+    {
+      "note": "escape-second-step",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agents_and_exit",
+      "source_tick": 1584000,
+      "presentation_tick": 1584000,
+      "sample_48khz": 1584000,
+      "duration_samples": 16320,
+      "action_cue": "escape-second-step"
+    },
+    {
+      "note": "drum.05",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agents_and_exit",
+      "source_tick": 1593600,
+      "presentation_tick": 1593600,
+      "sample_48khz": 1593600,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "bass.03",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "agents_and_exit",
+      "source_tick": 1632000,
+      "presentation_tick": 1632000,
+      "sample_48khz": 1632000,
+      "duration_samples": 576000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.03",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "agents_and_exit",
+      "source_tick": 1656000,
+      "presentation_tick": 1656000,
+      "sample_48khz": 1656000,
+      "duration_samples": 540000,
+      "action_cue": null
+    },
+    {
+      "note": "hall-step",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agents_and_exit",
+      "source_tick": 1718400,
+      "presentation_tick": 1718400,
+      "sample_48khz": 1718400,
+      "duration_samples": 18720,
+      "action_cue": "hall-step"
+    },
+    {
+      "note": "motif.08",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agents_and_exit",
+      "source_tick": 1737600,
+      "presentation_tick": 1737600,
+      "sample_48khz": 1737600,
+      "duration_samples": 72000,
+      "action_cue": null
+    },
+    {
+      "note": "freeze-texture",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "frozen_dolly",
+      "source_tick": 1872000,
+      "presentation_tick": 1872000,
+      "sample_48khz": 1872000,
+      "duration_samples": 201600,
+      "action_cue": null
+    },
+    {
+      "note": "motif.09",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "frozen_dolly",
+      "source_tick": 1944000,
+      "presentation_tick": 1944000,
+      "sample_48khz": 1944000,
+      "duration_samples": 206400,
+      "action_cue": null
+    },
+    {
+      "note": "bass.04",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "frozen_dolly",
+      "source_tick": 2208000,
+      "presentation_tick": 2208000,
+      "sample_48khz": 2208000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "drum.06",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "frozen_dolly",
+      "source_tick": 2222400,
+      "presentation_tick": 2222400,
+      "sample_48khz": 2222400,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.04",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "frozen_dolly",
+      "source_tick": 2222400,
+      "presentation_tick": 2222400,
+      "sample_48khz": 2222400,
+      "duration_samples": 446400,
+      "action_cue": null
+    },
+    {
+      "note": "motif.10",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agent_draws",
+      "source_tick": 2328000,
+      "presentation_tick": 2328000,
+      "sample_48khz": 2328000,
+      "duration_samples": 148800,
+      "action_cue": null
+    },
+    {
+      "note": "motif.11",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agent_draws",
+      "source_tick": 2505600,
+      "presentation_tick": 2505600,
+      "sample_48khz": 2505600,
+      "duration_samples": 134400,
+      "action_cue": null
+    },
+    {
+      "note": "drum.07",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agent_draws",
+      "source_tick": 2529600,
+      "presentation_tick": 2529600,
+      "sample_48khz": 2529600,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "draw-latch",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agent_draws",
+      "source_tick": 2272800,
+      "presentation_tick": 2536800,
+      "sample_48khz": 2536800,
+      "duration_samples": 16320,
+      "action_cue": "draw-latch"
+    },
+    {
+      "note": "drum.08",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agent_draws",
+      "source_tick": 2611200,
+      "presentation_tick": 2611200,
+      "sample_48khz": 2611200,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "disruptor",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agent_draws",
+      "source_tick": 2395200,
+      "presentation_tick": 2659200,
+      "sample_48khz": 2659200,
+      "duration_samples": 33600,
+      "action_cue": "disruptor"
+    },
+    {
+      "note": "disruptor-halo",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agent_draws",
+      "source_tick": 2404320,
+      "presentation_tick": 2668320,
+      "sample_48khz": 2668320,
+      "duration_samples": 47520,
+      "action_cue": "disruptor-halo"
+    },
+    {
+      "note": "bass.05",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "agent_draws",
+      "source_tick": 2688000,
+      "presentation_tick": 2688000,
+      "sample_48khz": 2688000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.05",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "agent_draws",
+      "source_tick": 2692800,
+      "presentation_tick": 2692800,
+      "sample_48khz": 2692800,
+      "duration_samples": 465600,
+      "action_cue": null
+    },
+    {
+      "note": "floor-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "agent_draws",
+      "source_tick": 2448000,
+      "presentation_tick": 2712000,
+      "sample_48khz": 2712000,
+      "duration_samples": 37440,
+      "action_cue": "floor-contact"
+    },
+    {
+      "note": "drum.09",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "agent_draws",
+      "source_tick": 2750400,
+      "presentation_tick": 2750400,
+      "sample_48khz": 2750400,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "motif.12",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "agent_draws",
+      "source_tick": 2772000,
+      "presentation_tick": 2772000,
+      "sample_48khz": 2772000,
+      "duration_samples": 62400,
+      "action_cue": null
+    },
+    {
+      "note": "motif.13",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "fall_and_exit",
+      "source_tick": 2928000,
+      "presentation_tick": 2928000,
+      "sample_48khz": 2928000,
+      "duration_samples": 139200,
+      "action_cue": null
+    },
+    {
+      "note": "drum.10",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "fall_and_exit",
+      "source_tick": 2956800,
+      "presentation_tick": 2956800,
+      "sample_48khz": 2956800,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "drum.11",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "fall_and_exit",
+      "source_tick": 3163200,
+      "presentation_tick": 3163200,
+      "sample_48khz": 3163200,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "bass.06",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "latchkey_end",
+      "source_tick": 3168000,
+      "presentation_tick": 3168000,
+      "sample_48khz": 3168000,
+      "duration_samples": 376800,
+      "action_cue": null
+    },
+    {
+      "note": "ending-chime",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "latchkey_end",
+      "source_tick": 3168000,
+      "presentation_tick": 3168000,
+      "sample_48khz": 3168000,
+      "duration_samples": 134400,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.06",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "latchkey_end",
+      "source_tick": 3172800,
+      "presentation_tick": 3172800,
+      "sample_48khz": 3172800,
+      "duration_samples": 369600,
+      "action_cue": null
+    },
+    {
+      "note": "motif.14",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "latchkey_end",
+      "source_tick": 3276000,
+      "presentation_tick": 3276000,
+      "sample_48khz": 3276000,
+      "duration_samples": 244800,
+      "action_cue": null
+    }
+  ]
+}

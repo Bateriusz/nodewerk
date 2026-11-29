@@ -20,6 +20,7 @@ import zipfile
 
 # The verified portable-runtime invocation uses Python's isolated mode.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audio_song
 import hardware_evidence_devices as devices
 import hardware_evidence_host as host
 import nw11_pe_dependencies as pe
@@ -53,6 +54,7 @@ HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 LUID = re.compile(r"[0-9a-fA-F]{8}:[0-9a-fA-F]{8}")
 PRESENTMON_WARMUP_MS = 1000
+MAX_NATIVE_SONG_SECONDS = 180
 # Native steady_clock endpoints are truncated to microseconds. Two endpoint
 # subtractions introduce <1 microsecond interval error (not 1 millisecond).
 NATIVE_MS_LIMIT = 1000 / 60 + .001
@@ -153,7 +155,29 @@ def copy_member(root: Path, name: str, data: bytes) -> None:
     path.write_bytes(data)
 
 
-def arm_bytes(root: Path, name: str, record: dict, song_sha: str, size: list[int], revision: str) -> None:
+def sampled_history_declared(definition: dict) -> bool:
+    effects = definition.get("effects", {})
+    if not isinstance(effects, dict):
+        raise HandoffError("invalid source effects document")
+    if "temporal_feedback" not in effects:
+        return False
+    feedback = effects["temporal_feedback"]
+    if not isinstance(feedback, dict) or set(feedback) != {"weight", "depth_tolerance"}:
+        raise HandoffError("invalid source sampled History declaration")
+    return True
+
+
+def validate_native_history(package, size: list[int], *, expected: bool) -> None:
+    if expected:
+        if (len(package.history) != 1 or package.history[0].state_type != nwp.SAMPLED_SCENE_HISTORY_TYPE
+                or package.history[0].state_bytes != size[0] * size[1] * 16):
+            raise HandoffError("package sampled History disagrees with the exact native source and raster")
+    elif package.history:
+        raise HandoffError("unexpected sampled History in a source without temporal feedback")
+
+
+def arm_bytes(root: Path, name: str, record: dict, song_sha: str, size: list[int], revision: str,
+              *, sampled_history: bool) -> None:
     names = {role: f"arms/{name}/{file}" for role, file in (
         ("executable", PLAYER), ("package", "common.nwp"), ("manifest", "link-manifest.json"))}
     for role, path in names.items():
@@ -178,9 +202,7 @@ def arm_bytes(root: Path, name: str, record: dict, song_sha: str, size: list[int
     if digest(history.audio_song) != song_sha or hash_value(record.get("song_sha256")) != song_sha:
         raise HandoffError(f"{name}: embedded NWAS song differs")
     if size == [1920,1080]:
-        if (len(history.history) != 1 or history.history[0].state_type != nwp.SAMPLED_SCENE_HISTORY_TYPE
-                or history.history[0].state_bytes != size[0]*size[1]*16):
-            raise HandoffError(f"{name}: package sampled History disagrees with native raster")
+        validate_native_history(history, size, expected=sampled_history)
         params = {p.name:int.from_bytes(p.value,"little") for p in history.parameters if p.type=="uint"}
         if [params.get(k) for k in ("nw05.present.width","nw05.present.height")] != size:
             raise HandoffError(f"{name}: package dimensions disagree with native raster")
@@ -247,7 +269,8 @@ def verify(root: Path, *, index_sha: str, revision: str, tree: str) -> dict:
     if set(values["arms"]) not in ({"common", "fallback"}, set(ARMS)):
         raise HandoffError("film bundle lacks both portable arms")
     for name, record in values["arms"].items():
-        arm_bytes(root, name, record, hash_value(values["song_sha256"]), size, revision)
+        arm_bytes(root, name, record, hash_value(values["song_sha256"]), size, revision,
+                  sampled_history=sampled_history_declared(definition))
     probe = member(root, PROBE)
     if not probe.read_bytes().startswith(b"MZ"):
         raise HandoffError("capability probe is not a Windows executable")
@@ -720,6 +743,22 @@ def unavailable(code: str) -> dict:
     return {"status": "unavailable", "reason": code}
 
 
+def native_playback_limits(source: dict, exact_nwas: bytes) -> tuple[int, int, int]:
+    """Bound separate player and collector windows to the verified 48 kHz song."""
+    ticks = source.get("duration_ticks")
+    if (source.get("tick_rate_hz") != 48000 or type(ticks) is not int
+            or not 0 < ticks <= MAX_NATIVE_SONG_SECONDS * 48000):
+        raise HandoffError("invalid or oversized native song timing source")
+    if audio_song.decode_song(exact_nwas)["duration_ticks"] != ticks:
+        raise HandoffError("authored duration differs from the embedded NWAS clock")
+    seconds = (ticks + 47999) // 48000
+    # Six seconds for lead-in/tail and ordinary setup, and enough player
+    # deadline for PresentMon's own bounded 20-second completion allowance.
+    # Keep the historical 6s qualification's original 12/60s minimums.
+    collector = max(12, seconds + 6)
+    return ticks, max(60, collector + 22), collector
+
+
 def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, adapter_luid: str,
         collect_timing: bool = False, windows=os.name == "nt", execute=capture_process) -> dict:
     root = root.resolve(strict=True)
@@ -732,12 +771,14 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
     native_run = values["image_reference"] == CROPS
     song_ticks = None
     if native_run:
-        # The hash-verified authored source, independently of native playback
-        # polling cadence. The package build binds this source to the NWAS.
+        # verify() already checked every executable, attached NWP and exact
+        # embedded song; derive the timeouts from the paired source and wire.
         song = json_object(member(root, "source/" + values["sources"]["song"]["path"]).read_bytes())
-        song_ticks = song["duration_ticks"]
-        if song.get("tick_rate_hz") != 48000 or type(song_ticks) is not int or song_ticks <= 0:
-            raise HandoffError("invalid native song timing source")
+        package = member(root, values["arms"]["common"]["package"])
+        exact_nwas = nwp.decode_package(package.read_bytes()).audio_song
+        if not exact_nwas or digest(exact_nwas) != hash_value(values["song_sha256"]):
+            raise HandoffError("bound native audio changed before timing")
+        song_ticks, playback_timeout, collector_seconds = native_playback_limits(song, exact_nwas)
     output.mkdir(parents=True)
     raw = output / "private"
     raw.mkdir()
@@ -838,7 +879,7 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             window = "--borderless" if native_run else "--maximized"
             args = [window,"--audio-evidence"] if native_run else [window,"--frames","420" if collect_timing else "120"]
             if native_run:
-                pilot = execute([check_arm(), *args], lane/"visible", cwd=lane,env=env,timeout=60)
+                pilot = execute([check_arm(), *args], lane/"visible", cwd=lane,env=env,timeout=playback_timeout)
             else:
                 pilot = execute([check_arm(), *args], lane/"visible", cwd=lane,env=env,timeout=45,presentmon=presentmon)
             native = device_report(lane / "visible", pilot, adapter, snapshot["driver_version"])
@@ -865,8 +906,8 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             if native_run and shown and use_etw:
                 for rep in range(1,4):
                     folder = lane / f"timing-{rep:02d}"
-                    launch = execute([check_arm(), *args],folder,cwd=lane,env=env,timeout=60,
-                                     presentmon=presentmon,collector_seconds=12,track_frame_type=True)
+                    launch = execute([check_arm(), *args],folder,cwd=lane,env=env,timeout=playback_timeout,
+                                     presentmon=presentmon,collector_seconds=collector_seconds,track_frame_type=True)
                     sample = native_sample(folder,launch,device_report(folder,launch,adapter,snapshot["driver_version"]),size,
                                            bundle_identity=index_sha,song_ticks=song_ticks)
                     samples.append(sample)

@@ -53,7 +53,8 @@ def qualify(repo, revision, source, out, dest):
             if handoff.digest(payload)!=handoff.hash_value(obs[key]):raise ValueError("arm hash mismatch")
             desc[role]="arms/"+arm+"/"+f;desc[role+"_sha256"]=obs[key]
             handoff.copy_member(dest,desc[role],payload)
-        handoff.arm_bytes(dest,arm,desc,song,[1920,1080],revision)
+        handoff.arm_bytes(dest,arm,desc,song,[1920,1080],revision,
+                          sampled_history=handoff.sampled_history_declared(definition))
         if handoff.pe.forbidden(handoff.pe.imports(dest/desc["executable"])):raise ValueError("non-inbox native dependency")
     for t in ticks:
         for i,(x0,y0,x1,y1) in enumerate(handoff.crop_layout([1920,1080])):
@@ -120,7 +121,8 @@ def verify_role(role,t,plan):
         spec={"link_manifest_sha256":obs["manifest_sha256"],"song_sha256":song}
         for key,name,hashed in (("executable",handoff.PLAYER,"executable_sha256"),("package","common.nwp","package_sha256"),("manifest","link-manifest.json","manifest_file_sha256")):
             spec[key]=f"arms/{arm}/{name}";spec[key+"_sha256"]=obs[hashed]
-        handoff.arm_bytes(role,arm,spec,song,[1920,1080],plan["revision"])
+        handoff.arm_bytes(role,arm,spec,song,[1920,1080],plan["revision"],
+                          sampled_history=handoff.sampled_history_declared(doc))
     if handoff.sha(role/"nodewerk-player.exe")!=handoff.hash_value(report["arms"]["common"]["executable_sha256"]):
         raise ValueError("wrong native runnable executable")
     for tick in report["ticks"]:

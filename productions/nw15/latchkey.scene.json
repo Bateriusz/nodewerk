@@ -1,0 +1,3015 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 3552000,
+  "bounds": {
+    "minimum": [
+      -190,
+      -120,
+      -180
+    ],
+    "maximum": [
+      190,
+      140,
+      180
+    ]
+  },
+  "materials": [
+    {
+      "id": "ceramic-hull",
+      "base_color": [
+        0.29,
+        0.39,
+        0.43,
+        1
+      ],
+      "roughness": 0.29,
+      "metallic": 0.7,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "rib-alloy",
+      "base_color": [
+        0.58,
+        0.37,
+        0.17,
+        1
+      ],
+      "roughness": 0.32,
+      "metallic": 0.67,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "vented-carbon",
+      "base_color": [
+        0.063,
+        0.083,
+        0.097,
+        1
+      ],
+      "roughness": 0.4,
+      "metallic": 0.29,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "orbital-emission",
+      "base_color": [
+        0.3,
+        0.49,
+        0.68,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.4,
+        0.64,
+        0.96
+      ]
+    },
+    {
+      "id": "bone-plaster",
+      "base_color": [
+        0.54,
+        0.46,
+        0.36,
+        1
+      ],
+      "roughness": 0.85,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "sienna-carpet",
+      "base_color": [
+        0.25,
+        0.066,
+        0.039,
+        1
+      ],
+      "roughness": 0.96,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "smoked-walnut",
+      "base_color": [
+        0.19,
+        0.087,
+        0.043,
+        1
+      ],
+      "roughness": 0.66,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "aged-bronze",
+      "base_color": [
+        0.68,
+        0.37,
+        0.12,
+        1
+      ],
+      "roughness": 0.33,
+      "metallic": 0.61,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "ivory-linen",
+      "base_color": [
+        0.74,
+        0.69,
+        0.56,
+        1
+      ],
+      "roughness": 0.96,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "cyan-velvet",
+      "base_color": [
+        0.018,
+        0.25,
+        0.26,
+        1
+      ],
+      "roughness": 0.89,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "teal-suit",
+      "base_color": [
+        0.025,
+        0.33,
+        0.39,
+        1
+      ],
+      "roughness": 0.57,
+      "metallic": 0.1,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "jade-trim",
+      "base_color": [
+        0.28,
+        0.75,
+        0.73,
+        1
+      ],
+      "roughness": 0.4,
+      "metallic": 0.35,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "slate-overcoat",
+      "base_color": [
+        0.14,
+        0.21,
+        0.29,
+        1
+      ],
+      "roughness": 0.71,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "oxblood-jacket",
+      "base_color": [
+        0.35,
+        0.092,
+        0.071,
+        1
+      ],
+      "roughness": 0.67,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "warm-ochre-skin",
+      "base_color": [
+        0.57,
+        0.34,
+        0.24,
+        1
+      ],
+      "roughness": 0.79,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "olive-skin",
+      "base_color": [
+        0.51,
+        0.37,
+        0.25,
+        1
+      ],
+      "roughness": 0.77,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "sepia-skin",
+      "base_color": [
+        0.36,
+        0.22,
+        0.157,
+        1
+      ],
+      "roughness": 0.81,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "lamp-milkglass",
+      "base_color": [
+        0.93,
+        0.57,
+        0.19,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.98,
+        0.64,
+        0.22
+      ]
+    },
+    {
+      "id": "ion-teal",
+      "base_color": [
+        0.11,
+        0.6,
+        0.67,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.34,
+        1.12,
+        1.45
+      ]
+    },
+    {
+      "id": "copper-lettering",
+      "base_color": [
+        0.77,
+        0.52,
+        0.25,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.3,
+        0.26,
+        0.14
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "id": "warm-room",
+      "type": "point",
+      "position": [
+        -1.1,
+        2.25,
+        -2.7
+      ],
+      "color": [
+        1,
+        0.77,
+        0.58
+      ],
+      "intensity": 11,
+      "range": 8
+    },
+    {
+      "id": "corridor-blue",
+      "type": "point",
+      "position": [
+        0.9,
+        2.34,
+        2.6
+      ],
+      "color": [
+        0.42,
+        0.74,
+        1
+      ],
+      "intensity": 13,
+      "range": 10
+    },
+    {
+      "id": "orbit-rake",
+      "type": "point",
+      "position": [
+        44,
+        7,
+        6
+      ],
+      "color": [
+        0.68,
+        0.85,
+        1
+      ],
+      "intensity": 76,
+      "range": 26
+    },
+    {
+      "id": "pulse-reflection",
+      "type": "point",
+      "position": [
+        -0.542917,
+        0.93373,
+        -1.640691
+      ],
+      "color": [
+        0.17,
+        0.9,
+        1
+      ],
+      "intensity": 21,
+      "range": 5
+    }
+  ],
+  "objects": [
+    {
+      "id": "mothership_body",
+      "parent": null,
+      "material": "ceramic-hull",
+      "geometry": "mothership_body",
+      "transform": {
+        "position": [
+          49,
+          3,
+          1.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                -18,
+                -2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 432000,
+              "value": [
+                0,
+                8,
+                3
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "radiator_rails",
+      "parent": "mothership_body",
+      "material": "rib-alloy",
+      "geometry": "radiator_rails",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "mothership_windows",
+      "parent": "mothership_body",
+      "material": "orbital-emission",
+      "geometry": "mothership_windows",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "orbital_parallax",
+      "parent": null,
+      "material": "orbital-emission",
+      "geometry": "orbital_parallax",
+      "transform": {
+        "position": [
+          49,
+          3,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "carpet_runner",
+      "parent": null,
+      "material": "sienna-carpet",
+      "geometry": "carpet_runner",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "room_shell",
+      "parent": null,
+      "material": "bone-plaster",
+      "geometry": "room_shell",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "connected_corridor",
+      "parent": null,
+      "material": "smoked-walnut",
+      "geometry": "connected_corridor",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "hotel_furniture",
+      "parent": null,
+      "material": "smoked-walnut",
+      "geometry": "hotel_furniture",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "bed_linen",
+      "parent": null,
+      "material": "ivory-linen",
+      "geometry": "bed_linen",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "room_textile",
+      "parent": null,
+      "material": "cyan-velvet",
+      "geometry": "room_textile",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "brass_inlays",
+      "parent": null,
+      "material": "aged-bronze",
+      "geometry": "brass_inlays",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "practical_lamp_fixtures",
+      "parent": null,
+      "material": "lamp-milkglass",
+      "geometry": "practical_lamp_fixtures",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "hinged_leaf",
+      "parent": null,
+      "material": "smoked-walnut",
+      "geometry": "hinged_leaf",
+      "transform": {
+        "position": [
+          -0.8,
+          0,
+          0.02
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1014960,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1023840,
+              "value": [
+                0,
+                -108,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1046400,
+              "value": [
+                0,
+                -95,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1104000,
+              "value": [
+                0,
+                -101,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "protagonist_root",
+      "parent": null,
+      "material": "teal-suit",
+      "geometry": "protagonist_root",
+      "transform": {
+        "position": [
+          -1.05,
+          0.86,
+          -2.48
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -1,
+                -8,
+                -2.4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 609600,
+              "value": [
+                -1,
+                -8,
+                -2.4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 620160,
+              "value": [
+                -1.05,
+                0.86,
+                -2.48
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 864000,
+              "value": [
+                -0.63,
+                0.87,
+                -1.78
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1015200,
+              "value": [
+                -0.4,
+                0.88,
+                -0.663
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1200000,
+              "value": [
+                0.44,
+                0.86,
+                -1.37
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1440000,
+              "value": [
+                0.65,
+                0.86,
+                -1.77
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1776000,
+              "value": [
+                0.16,
+                0.86,
+                -0.67
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2112000,
+              "value": [
+                -0.34,
+                0.86,
+                0.5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2304000,
+              "value": [
+                -0.41,
+                0.86,
+                1.41
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2400000,
+              "value": [
+                -0.3,
+                0.85,
+                2.04
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                -0.42,
+                0.23,
+                2.56
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2736000,
+              "value": [
+                -0.42,
+                0.23,
+                2.56
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                166,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 816000,
+              "value": [
+                0,
+                68,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1056000,
+              "value": [
+                -12,
+                164,
+                6
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1296000,
+              "value": [
+                0,
+                -79,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1632000,
+              "value": [
+                0,
+                108,
+                -4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2160000,
+              "value": [
+                0,
+                180,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2400000,
+              "value": [
+                -8,
+                172,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                -74,
+                157,
+                -12
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "protagonist_head",
+      "parent": "protagonist_root",
+      "material": "warm-ochre-skin",
+      "geometry": "protagonist_head",
+      "transform": {
+        "position": [
+          0,
+          0.63,
+          -0.032
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "hair_halo_and_brow",
+      "parent": "protagonist_root",
+      "material": "vented-carbon",
+      "geometry": "hair_halo_and_brow",
+      "transform": {
+        "position": [
+          0,
+          0.678,
+          -0.014
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "left_sleeve_and_hand",
+      "parent": "protagonist_root",
+      "material": "jade-trim",
+      "geometry": "left_sleeve_and_hand",
+      "transform": {
+        "position": [
+          -0.215,
+          0.356,
+          -0.01
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                14,
+                0,
+                -8
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 960000,
+              "value": [
+                11,
+                0,
+                -21
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1017600,
+              "value": [
+                37,
+                -11,
+                -34
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1344000,
+              "value": [
+                -39,
+                5,
+                -30
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1872000,
+              "value": [
+                14,
+                0,
+                -11
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "right_sleeve_and_hand",
+      "parent": "protagonist_root",
+      "material": "teal-suit",
+      "geometry": "right_sleeve_and_hand",
+      "transform": {
+        "position": [
+          0.214,
+          0.355,
+          -0.01
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -2,
+                0,
+                10
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1008000,
+              "value": [
+                -20,
+                0,
+                28
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1248000,
+              "value": [
+                73,
+                0,
+                12
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1392000,
+              "value": [
+                82,
+                0,
+                -22
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1728000,
+              "value": [
+                61,
+                -11,
+                14
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2160000,
+              "value": [
+                16,
+                0,
+                1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2352000,
+              "value": [
+                52,
+                0,
+                16
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2448000,
+              "value": [
+                -15,
+                0,
+                17
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "protagonist_left_boot",
+      "parent": "protagonist_root",
+      "material": "vented-carbon",
+      "geometry": "protagonist_left_boot",
+      "transform": {
+        "position": [
+          -0.105,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 816000,
+              "value": [
+                11,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 921600,
+              "value": [
+                -9,
+                0,
+                -3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 986400,
+              "value": [
+                7,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1015200,
+              "value": [
+                11,
+                0,
+                -1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1056000,
+              "value": [
+                -1,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1728000,
+              "value": [
+                -14,
+                0,
+                4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2208000,
+              "value": [
+                12,
+                0,
+                -5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2400000,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "protagonist_right_boot",
+      "parent": "protagonist_root",
+      "material": "vented-carbon",
+      "geometry": "protagonist_right_boot",
+      "transform": {
+        "position": [
+          0.105,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 816000,
+              "value": [
+                -7,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 921600,
+              "value": [
+                10,
+                0,
+                3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 986400,
+              "value": [
+                -7,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1015200,
+              "value": [
+                61,
+                4,
+                5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1056000,
+              "value": [
+                -3,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1728000,
+              "value": [
+                16,
+                0,
+                -2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2208000,
+              "value": [
+                -12,
+                0,
+                3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2400000,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reactor_sidearm",
+      "parent": "right_sleeve_and_hand",
+      "material": "aged-bronze",
+      "geometry": "reactor_sidearm",
+      "transform": {
+        "position": [
+          0.01,
+          -0.44,
+          -0.1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "escape_agent",
+      "parent": null,
+      "material": "slate-overcoat",
+      "geometry": "escape_agent",
+      "transform": {
+        "position": [
+          0.98,
+          0.88,
+          -2.2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.98,
+                0.88,
+                -2.2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1056000,
+              "value": [
+                0.98,
+                0.88,
+                -2.2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1248000,
+              "value": [
+                0.8,
+                0.86,
+                -1.5
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1344000,
+              "value": [
+                0.4,
+                0.84,
+                -1.01
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1488000,
+              "value": [
+                0.29,
+                0.88,
+                -0.09
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1584000,
+              "value": [
+                0.22,
+                0.87,
+                1.66
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1728000,
+              "value": [
+                0.53,
+                0.86,
+                3.41
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2064000,
+              "value": [
+                0.81,
+                0.86,
+                4.46
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2304000,
+              "value": [
+                0.69,
+                0.86,
+                4.1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2544000,
+              "value": [
+                0.66,
+                0.86,
+                3.7
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                28,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1296000,
+              "value": [
+                0,
+                -72,
+                -6
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1536000,
+              "value": [
+                -13,
+                169,
+                3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1776000,
+              "value": [
+                -9,
+                183,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2208000,
+              "value": [
+                0,
+                12,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "escape_agent_face",
+      "parent": "escape_agent",
+      "material": "olive-skin",
+      "geometry": "escape_agent_face",
+      "transform": {
+        "position": [
+          0,
+          0.65,
+          -0.025
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "escape_agent_stride",
+      "parent": "escape_agent",
+      "material": "slate-overcoat",
+      "geometry": "escape_agent_stride",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                -2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1344000,
+              "value": [
+                6,
+                0,
+                4
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1536000,
+              "value": [
+                -16,
+                0,
+                -7
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1728000,
+              "value": [
+                14,
+                0,
+                2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2304000,
+              "value": [
+                0,
+                0,
+                0
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "escape_agent_drawing_arm",
+      "parent": "escape_agent",
+      "material": "slate-overcoat",
+      "geometry": "escape_agent_drawing_arm",
+      "transform": {
+        "position": [
+          0.24,
+          0.37,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                0,
+                12
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2268000,
+              "value": [
+                -8,
+                0,
+                9
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2347200,
+              "value": [
+                74,
+                -2,
+                11
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2404800,
+              "value": [
+                88,
+                0,
+                1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2544000,
+              "value": [
+                76,
+                2,
+                9
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "disruptor_prop",
+      "parent": "escape_agent_drawing_arm",
+      "material": "ceramic-hull",
+      "geometry": "disruptor_prop",
+      "transform": {
+        "position": [
+          0.005,
+          -0.438,
+          -0.104
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "hotel_agent",
+      "parent": null,
+      "material": "oxblood-jacket",
+      "geometry": "hotel_agent",
+      "transform": {
+        "position": [
+          -0.96,
+          0.87,
+          -0.73
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -0.96,
+                0.87,
+                -0.73
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1104000,
+              "value": [
+                -0.64,
+                0.86,
+                -0.98
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1296000,
+              "value": [
+                -0.9,
+                0.84,
+                -1.7
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1430400,
+              "value": [
+                -1.23,
+                0.31,
+                -1.28
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0,
+                -5,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1104000,
+              "value": [
+                0,
+                37,
+                0
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1344000,
+              "value": [
+                9,
+                16,
+                -11
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1430400,
+              "value": [
+                89,
+                45,
+                -7
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hotel_agent_face",
+      "parent": "hotel_agent",
+      "material": "sepia-skin",
+      "geometry": "hotel_agent_face",
+      "transform": {
+        "position": [
+          0,
+          0.64,
+          -0.021
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "hotel_agent_boots_and_sleeves",
+      "parent": "hotel_agent",
+      "material": "oxblood-jacket",
+      "geometry": "hotel_agent_boots_and_sleeves",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                1,
+                0,
+                -1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1248000,
+              "value": [
+                4,
+                3,
+                -11
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1440000,
+              "value": [
+                14,
+                -2,
+                4
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "latchkey_lettering",
+      "parent": null,
+      "material": "copper-lettering",
+      "geometry": "latchkey_lettering",
+      "transform": {
+        "position": [
+          -46,
+          2.0,
+          -4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": []
+    },
+    {
+      "id": "corridor_energy_ray",
+      "parent": null,
+      "material": "ion-teal",
+      "geometry": "corridor_energy_ray",
+      "transform": {
+        "position": [
+          12,
+          -12,
+          30
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1298400,
+              "value": [
+                0.4953214359533228,
+                1.2213874871449768,
+                -1.4844526256352961
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1304640,
+              "value": [
+                -0.14113565952202134,
+                1.045048830644237,
+                -1.5802294857612842
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1308240,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2395200,
+              "value": [
+                0.4774742834394792,
+                1.2754209524214248,
+                3.0438420152039165
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2404320,
+              "value": [
+                0.15193566522823865,
+                1.0920084563540708,
+                2.629952878180341
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 2407920,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 1298399,
+              "value": [
+                15.321802330401324,
+                -98.55790667622801,
+                0
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2395199,
+              "value": [
+                19.203902487120743,
+                -141.81368269189858,
+                0
+              ],
+              "interpolation": "step"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ion_assembly",
+      "parent": null,
+      "material": "ion-teal",
+      "geometry": "ion_assembly",
+      "transform": {
+        "position": [
+          12,
+          -12,
+          30
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 612000,
+              "value": [
+                -1.05,
+                1.11,
+                -2.48
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 640800,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1304640,
+              "value": [
+                -0.7009685066681597,
+                0.8899399115473353,
+                -1.6644755923350567
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1314240,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2404320,
+              "value": [
+                -0.190766193300289,
+                0.8989259777682225,
+                2.194242432328697
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2418720,
+              "value": [
+                12,
+                -12,
+                30
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.scale",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                1,
+                1,
+                1
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 609600,
+              "value": [
+                0.77,
+                0.52,
+                0.77
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 637440,
+              "value": [
+                1.6,
+                2,
+                1.6
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1304160,
+              "value": [
+                0.24,
+                0.35,
+                0.19
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1313760,
+              "value": [
+                0.95,
+                0.75,
+                0.82
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2403840,
+              "value": [
+                0.29,
+                0.48,
+                0.29
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2418720,
+              "value": [
+                1.13,
+                1.32,
+                0.98
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "cameras": [
+    {
+      "id": "presentation",
+      "shots": [
+        {
+          "id": "orbital_ferry",
+          "start_tick": 0,
+          "end_tick": 432000,
+          "position": [
+            40,
+            5.3,
+            10
+          ],
+          "target": [
+            48.5,
+            3.1,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 45,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  40,
+                  5.3,
+                  10
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 432000,
+                "value": [
+                  43.6,
+                  4.25,
+                  7.2
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "quiet_suite",
+          "start_tick": 432000,
+          "end_tick": 816000,
+          "position": [
+            -2.15,
+            1.45,
+            -4.03
+          ],
+          "target": [
+            -0.27,
+            0.88,
+            -2.8
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 61,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 432000,
+                "value": [
+                  -2.15,
+                  1.45,
+                  -4.03
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 816000,
+                "value": [
+                  -1.9,
+                  1.5,
+                  -3.88
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "brass_hinge",
+          "start_tick": 816000,
+          "end_tick": 1248000,
+          "position": [
+            1.55,
+            1.2,
+            -2.05
+          ],
+          "target": [
+            -0.19,
+            0.9,
+            -0.31
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 57,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 816000,
+                "value": [
+                  1.55,
+                  1.2,
+                  -2.05
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1027200,
+                "value": [
+                  1.44,
+                  0.98,
+                  -1.8
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1248000,
+                "value": [
+                  1.32,
+                  1.34,
+                  -2.42
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "agents_and_exit",
+          "start_tick": 1248000,
+          "end_tick": 1776000,
+          "position": [
+            -2.29,
+            1.46,
+            -0.76
+          ],
+          "target": [
+            0.25,
+            1.03,
+            -1.28
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 58,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1248000,
+                "value": [
+                  -2.29,
+                  1.46,
+                  -0.76
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1776000,
+                "value": [
+                  -1.82,
+                  1.44,
+                  -1.04
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1248000,
+                "value": [
+                  0.12,
+                  1.11,
+                  -1.35
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1440000,
+                "value": [
+                  0.28,
+                  1.25,
+                  -0.51
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 1776000,
+                "value": [
+                  0.21,
+                  1.16,
+                  0.38
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "frozen_dolly",
+          "start_tick": 1776000,
+          "end_tick": 2256000,
+          "position": [
+            1.04,
+            1.41,
+            -1.94
+          ],
+          "target": [
+            -0.08,
+            1.01,
+            -0.55
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 53,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1776000,
+                "value": [
+                  1.04,
+                  1.41,
+                  -1.94
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2016000,
+                "value": [
+                  1.1,
+                  1.54,
+                  -0.98
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2256000,
+                "value": [
+                  0.58,
+                  1.3,
+                  -0.32
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 1776000,
+                "value": [
+                  -0.1,
+                  1.04,
+                  -1.14
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2016000,
+                "value": [
+                  -0.02,
+                  1.01,
+                  -0.45
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2256000,
+                "value": [
+                  0.1,
+                  1.14,
+                  0.18
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "agent_draws",
+          "start_tick": 2256000,
+          "end_tick": 2832000,
+          "position": [
+            -0.98,
+            1.29,
+            1.01
+          ],
+          "target": [
+            0.36,
+            1.11,
+            3.82
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 49,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2256000,
+                "value": [
+                  -0.98,
+                  1.29,
+                  1.01
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2832000,
+                "value": [
+                  -0.76,
+                  1.33,
+                  2.02
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2256000,
+                "value": [
+                  0.35,
+                  1.07,
+                  3.54
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2688000,
+                "value": [
+                  0.44,
+                  1.18,
+                  3.78
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 2832000,
+                "value": [
+                  -0.23,
+                  1.06,
+                  2.36
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "fall_and_exit",
+          "start_tick": 2832000,
+          "end_tick": 3168000,
+          "position": [
+            1.18,
+            1.05,
+            3.55
+          ],
+          "target": [
+            -0.32,
+            0.59,
+            2.42
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 56,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 2832000,
+                "value": [
+                  1.18,
+                  1.05,
+                  3.55
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3168000,
+                "value": [
+                  0.63,
+                  0.77,
+                  2.91
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "latchkey_end",
+          "start_tick": 3168000,
+          "end_tick": 3552000,
+          "position": [
+            -46,
+            2,
+            -0.58
+          ],
+          "target": [
+            -46,
+            2,
+            -4.7
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 46,
+            "near": 0.05,
+            "far": 105,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 3168000,
+                "value": [
+                  -46,
+                  2,
+                  -0.58
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3552000,
+                "value": [
+                  -46,
+                  2,
+                  -1.33
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "cuts": [
+    432000,
+    816000,
+    1248000,
+    1776000,
+    2256000,
+    2832000,
+    3168000
+  ],
+  "cues": [
+    {
+      "id": "teleport-rise",
+      "tick": 612000,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "teleport-lock",
+      "tick": 626880,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "heel-contact",
+      "tick": 996960,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "door-kick",
+      "tick": 1015200,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "door-stop",
+      "tick": 1046400,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "arc-onset",
+      "tick": 1298400,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "arc-contact",
+      "tick": 1304640,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "red-agent-fall",
+      "tick": 1430400,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "escape-first-step",
+      "tick": 1488000,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "escape-second-step",
+      "tick": 1584000,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "hall-step",
+      "tick": 1718400,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "draw-latch",
+      "tick": 2272800,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "disruptor",
+      "tick": 2395200,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "disruptor-halo",
+      "tick": 2404320,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "floor-contact",
+      "tick": 2448000,
+      "kind": "action",
+      "policy": "one-shot"
+    }
+  ],
+  "provenance": {
+    "authored": "Latchkey Protocol",
+    "clean_room": "Original procedural nodewerk scene."
+  }
+}

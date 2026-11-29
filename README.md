@@ -251,3 +251,9 @@ separate physical evidence and `pending_unverified` until captured.
 [Product CI and artifact delivery](docs/architecture/0011-product-ci.md) documents
 the exact-source integration verdict, downloadable production player, manual
 build-only hardware packages, and separately authorized physical execution.
+
+## NW-15 Original Procedural Films
+
+See [Latchkey Protocol and Umbra Relay](docs/nw15/README.md) for editable scene/score
+sources, separate Windows artifact roles, capture instructions and the NW-16
+production gap report.

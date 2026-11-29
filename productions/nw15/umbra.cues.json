@@ -1,0 +1,1441 @@
+{
+  "format": "nw15.cue-map.v1",
+  "production": "nw15.umbra",
+  "sample_rate": 48000,
+  "duration_samples": 3648000,
+  "shots": [
+    {
+      "id": "vein_and_freighter",
+      "start_tick": 0,
+      "end_tick": 480000,
+      "position": [
+        5.9,
+        4.6,
+        -39.0
+      ],
+      "target": [
+        -0.28,
+        1.2,
+        -33
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 44,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 0,
+            "value": [
+              5.9,
+              4.6,
+              -39.0
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 480000,
+            "value": [
+              4.8,
+              3.0,
+              -27.2
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 0,
+            "value": [
+              -0.29,
+              1.2,
+              -33.5
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 480000,
+            "value": [
+              0.1,
+              1.1,
+              -23.8
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "interceptor_reveal",
+      "start_tick": 480000,
+      "end_tick": 912000,
+      "position": [
+        1.63,
+        2.03,
+        -29.9
+      ],
+      "target": [
+        -1.7,
+        1.0,
+        -33.6
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 44,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 480000,
+            "value": [
+              1.63,
+              2.03,
+              -29.9
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 912000,
+            "value": [
+              1.31,
+              2.18,
+              -16.1
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 480000,
+            "value": [
+              -1.7,
+              1.0,
+              -33.6
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 912000,
+            "value": [
+              -1.32,
+              1.32,
+              -19.5
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "knife_edge_bank",
+      "start_tick": 912000,
+      "end_tick": 1440000,
+      "position": [
+        4.8,
+        3.3,
+        -16.5
+      ],
+      "target": [
+        0.6,
+        1.2,
+        -12.7
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 54,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 912000,
+            "value": [
+              4.8,
+              3.3,
+              -16.5
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1152000,
+            "value": [
+              6.0,
+              1.7,
+              -1.9
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1440000,
+            "value": [
+              3.9,
+              2.5,
+              4.1
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 912000,
+            "value": [
+              0.44,
+              1.2,
+              -13.0
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1152000,
+            "value": [
+              0.94,
+              1.1,
+              -6.85
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1440000,
+            "value": [
+              -0.84,
+              1.15,
+              0.0
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fire_marks_ore",
+      "start_tick": 1440000,
+      "end_tick": 1920000,
+      "position": [
+        -5.6,
+        3.8,
+        -1.0
+      ],
+      "target": [
+        0.67,
+        1.36,
+        2.2
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 57,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1440000,
+            "value": [
+              -5.6,
+              3.8,
+              -1
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1920000,
+            "value": [
+              -4.45,
+              2.8,
+              9.55
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1440000,
+            "value": [
+              0.48,
+              1.22,
+              0.6
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1584000,
+            "value": [
+              0.85,
+              1.67,
+              2.61
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 1920000,
+            "value": [
+              -0.28,
+              1.24,
+              12.1
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "the_fracture",
+      "start_tick": 1920000,
+      "end_tick": 2352000,
+      "position": [
+        -5.7,
+        3.1,
+        19.4
+      ],
+      "target": [
+        1.07,
+        1.38,
+        17.3
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 61,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1920000,
+            "value": [
+              -5.7,
+              3.1,
+              19.4
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2112000,
+            "value": [
+              -5.19,
+              2.87,
+              20.91
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2352000,
+            "value": [
+              -4.25,
+              3.72,
+              22.81
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 1920000,
+            "value": [
+              -0.18,
+              1.24,
+              13.78
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2112000,
+            "value": [
+              1.0,
+              1.57,
+              18.21
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2352000,
+            "value": [
+              1.31,
+              2.27,
+              21.63
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "break_on_shards",
+      "start_tick": 2352000,
+      "end_tick": 2832000,
+      "position": [
+        -5.1,
+        2.4,
+        34.4
+      ],
+      "target": [
+        -2.2,
+        1.03,
+        28
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 53,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2352000,
+            "value": [
+              -5.1,
+              2.4,
+              33.8
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2832000,
+            "value": [
+              3.7,
+              3.02,
+              46.4
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2352000,
+            "value": [
+              -2.72,
+              1.22,
+              27.3
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2640000,
+            "value": [
+              -0.13,
+              1.25,
+              38
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 2832000,
+            "value": [
+              1.02,
+              1.45,
+              44.2
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "signal_reaches_relay",
+      "start_tick": 2832000,
+      "end_tick": 3312000,
+      "position": [
+        4.0,
+        3.0,
+        40.75
+      ],
+      "target": [
+        0.9,
+        1.35,
+        44.6
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 55,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2832000,
+            "value": [
+              4.0,
+              3.0,
+              40.75
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3168000,
+            "value": [
+              3.6,
+              2.75,
+              49.4
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3312000,
+            "value": [
+              3.1,
+              2.22,
+              58.4
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      },
+      "target_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 2832000,
+            "value": [
+              0.9,
+              1.35,
+              44.6
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3168000,
+            "value": [
+              0.29,
+              1.28,
+              57.4
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3312000,
+            "value": [
+              0.17,
+              1.26,
+              63.6
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    },
+    {
+      "id": "umbra_end",
+      "start_tick": 3312000,
+      "end_tick": 3648000,
+      "position": [
+        -55,
+        3,
+        7.55
+      ],
+      "target": [
+        -55,
+        3,
+        3
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ],
+      "projection": {
+        "fov_degrees": 47,
+        "near": 0.05,
+        "far": 105,
+        "aspect": 1.7777777777777777
+      },
+      "position_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 3312000,
+            "value": [
+              -55,
+              3,
+              8.1
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3648000,
+            "value": [
+              -55,
+              3,
+              7.12
+            ],
+            "interpolation": "smoothstep"
+          }
+        ]
+      }
+    }
+  ],
+  "transport_events": [
+    {
+      "kind": "cut",
+      "cut_tick": 480000,
+      "presentation_tick": 480000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 912000,
+      "presentation_tick": 912000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 1440000,
+      "presentation_tick": 1440000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 1920000,
+      "presentation_tick": 1920000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 2352000,
+      "presentation_tick": 2352000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 2832000,
+      "presentation_tick": 2832000
+    },
+    {
+      "kind": "cut",
+      "cut_tick": 3312000,
+      "presentation_tick": 3312000
+    }
+  ],
+  "native_evidence_markers": [
+    {
+      "id": "first-laser.muzzle",
+      "cue": "first-laser",
+      "nominal_sample": 1204800,
+      "presentation_tick": 1204808,
+      "action_tick": 1204808
+    },
+    {
+      "id": "ore-shelf.muzzle",
+      "cue": "shelf-laser",
+      "nominal_sample": 1497600,
+      "presentation_tick": 1497608,
+      "action_tick": 1497608
+    },
+    {
+      "id": "ore-shelf.solid-contact",
+      "cue": "shelf-contact",
+      "nominal_sample": 1506240,
+      "presentation_tick": 1506248,
+      "action_tick": 1506248
+    },
+    {
+      "id": "basalt.muzzle",
+      "cue": "return-laser",
+      "nominal_sample": 1644000,
+      "presentation_tick": 1644008,
+      "action_tick": 1644008
+    },
+    {
+      "id": "basalt.solid-contact",
+      "cue": "basalt-contact",
+      "nominal_sample": 1656480,
+      "presentation_tick": 1656488,
+      "action_tick": 1656488
+    },
+    {
+      "id": "fracture.muzzle",
+      "cue": "fracture-laser",
+      "nominal_sample": 2106720,
+      "presentation_tick": 2106728,
+      "action_tick": 2106728
+    },
+    {
+      "id": "fracture.intact",
+      "cue": "major-fracture",
+      "nominal_sample": 2131200,
+      "presentation_tick": 2131192,
+      "action_tick": 2131192
+    },
+    {
+      "id": "fracture.active",
+      "cue": "major-fracture",
+      "nominal_sample": 2131200,
+      "presentation_tick": 2131208,
+      "action_tick": 2131208
+    },
+    {
+      "id": "fragment.muzzle",
+      "cue": "debris-spark",
+      "nominal_sample": 2414400,
+      "presentation_tick": 2414408,
+      "action_tick": 2414408
+    },
+    {
+      "id": "fragment.solid-contact",
+      "cue": "shard-contact",
+      "nominal_sample": 2426400,
+      "presentation_tick": 2426408,
+      "action_tick": 2426408
+    }
+  ],
+  "notes": [
+    {
+      "note": "bass.00",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "vein_and_freighter",
+      "source_tick": 0,
+      "presentation_tick": 0,
+      "sample_48khz": 0,
+      "duration_samples": 576000,
+      "action_cue": null
+    },
+    {
+      "note": "ore-field",
+      "bus": "effect",
+      "track": "effect.ambience",
+      "shot": "vein_and_freighter",
+      "source_tick": 14400,
+      "presentation_tick": 14400,
+      "sample_48khz": 14400,
+      "duration_samples": 624000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.00",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "vein_and_freighter",
+      "source_tick": 67200,
+      "presentation_tick": 67200,
+      "sample_48khz": 67200,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.00",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "vein_and_freighter",
+      "source_tick": 67200,
+      "presentation_tick": 67200,
+      "sample_48khz": 67200,
+      "duration_samples": 91200,
+      "action_cue": null
+    },
+    {
+      "note": "gannet-intro-thrust",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "vein_and_freighter",
+      "source_tick": 132000,
+      "presentation_tick": 132000,
+      "sample_48khz": 132000,
+      "duration_samples": 196800,
+      "action_cue": "gannet-intro-thrust"
+    },
+    {
+      "note": "motif.01",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "vein_and_freighter",
+      "source_tick": 175200,
+      "presentation_tick": 175200,
+      "sample_48khz": 175200,
+      "duration_samples": 81600,
+      "action_cue": null
+    },
+    {
+      "note": "motif.02",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "vein_and_freighter",
+      "source_tick": 321600,
+      "presentation_tick": 321600,
+      "sample_48khz": 321600,
+      "duration_samples": 120000,
+      "action_cue": null
+    },
+    {
+      "note": "drum.00",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "interceptor_reveal",
+      "source_tick": 542400,
+      "presentation_tick": 542400,
+      "sample_48khz": 542400,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "bass.01",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "interceptor_reveal",
+      "source_tick": 576000,
+      "presentation_tick": 576000,
+      "sample_48khz": 576000,
+      "duration_samples": 384000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.01",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "interceptor_reveal",
+      "source_tick": 585600,
+      "presentation_tick": 585600,
+      "sample_48khz": 585600,
+      "duration_samples": 360000,
+      "action_cue": null
+    },
+    {
+      "note": "kite-lock-thrust",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "interceptor_reveal",
+      "source_tick": 628800,
+      "presentation_tick": 628800,
+      "sample_48khz": 628800,
+      "duration_samples": 225600,
+      "action_cue": "kite-lock-thrust"
+    },
+    {
+      "note": "motif.03",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "interceptor_reveal",
+      "source_tick": 662400,
+      "presentation_tick": 662400,
+      "sample_48khz": 662400,
+      "duration_samples": 134400,
+      "action_cue": null
+    },
+    {
+      "note": "drum.01",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "interceptor_reveal",
+      "source_tick": 806400,
+      "presentation_tick": 806400,
+      "sample_48khz": 806400,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "motif.04",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "interceptor_reveal",
+      "source_tick": 816000,
+      "presentation_tick": 816000,
+      "sample_48khz": 816000,
+      "duration_samples": 84000,
+      "action_cue": null
+    },
+    {
+      "note": "bass.02",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "knife_edge_bank",
+      "source_tick": 960000,
+      "presentation_tick": 960000,
+      "sample_48khz": 960000,
+      "duration_samples": 384000,
+      "action_cue": null
+    },
+    {
+      "note": "drum.02",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "knife_edge_bank",
+      "source_tick": 960000,
+      "presentation_tick": 960000,
+      "sample_48khz": 960000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.02",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "knife_edge_bank",
+      "source_tick": 967200,
+      "presentation_tick": 967200,
+      "sample_48khz": 967200,
+      "duration_samples": 360000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.05",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "knife_edge_bank",
+      "source_tick": 1022400,
+      "presentation_tick": 1022400,
+      "sample_48khz": 1022400,
+      "duration_samples": 69600,
+      "action_cue": null
+    },
+    {
+      "note": "gannet-bank-swell",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "knife_edge_bank",
+      "source_tick": 1022880,
+      "presentation_tick": 1022880,
+      "sample_48khz": 1022880,
+      "duration_samples": 109440,
+      "action_cue": "gannet-bank-swell"
+    },
+    {
+      "note": "drum.03",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "knife_edge_bank",
+      "source_tick": 1080000,
+      "presentation_tick": 1080000,
+      "sample_48khz": 1080000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "motif.06",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "knife_edge_bank",
+      "source_tick": 1104000,
+      "presentation_tick": 1104000,
+      "sample_48khz": 1104000,
+      "duration_samples": 67200,
+      "action_cue": null
+    },
+    {
+      "note": "drum.04",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "knife_edge_bank",
+      "source_tick": 1200000,
+      "presentation_tick": 1200000,
+      "sample_48khz": 1200000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "first-laser",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "knife_edge_bank",
+      "source_tick": 1204800,
+      "presentation_tick": 1204800,
+      "sample_48khz": 1204800,
+      "duration_samples": 22080,
+      "action_cue": "first-laser"
+    },
+    {
+      "note": "motif.07",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "knife_edge_bank",
+      "source_tick": 1248000,
+      "presentation_tick": 1248000,
+      "sample_48khz": 1248000,
+      "duration_samples": 86400,
+      "action_cue": null
+    },
+    {
+      "note": "drum.05",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "knife_edge_bank",
+      "source_tick": 1320000,
+      "presentation_tick": 1320000,
+      "sample_48khz": 1320000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "bass.03",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "knife_edge_bank",
+      "source_tick": 1344000,
+      "presentation_tick": 1344000,
+      "sample_48khz": 1344000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.03",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "knife_edge_bank",
+      "source_tick": 1360800,
+      "presentation_tick": 1360800,
+      "sample_48khz": 1360800,
+      "duration_samples": 432000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.08",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "fire_marks_ore",
+      "source_tick": 1440000,
+      "presentation_tick": 1440000,
+      "sample_48khz": 1440000,
+      "duration_samples": 67200,
+      "action_cue": null
+    },
+    {
+      "note": "shelf-laser",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "fire_marks_ore",
+      "source_tick": 1497600,
+      "presentation_tick": 1497600,
+      "sample_48khz": 1497600,
+      "duration_samples": 21120,
+      "action_cue": "shelf-laser"
+    },
+    {
+      "note": "drum.06",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "fire_marks_ore",
+      "source_tick": 1500000,
+      "presentation_tick": 1500000,
+      "sample_48khz": 1500000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "shelf-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "fire_marks_ore",
+      "source_tick": 1506240,
+      "presentation_tick": 1506240,
+      "sample_48khz": 1506240,
+      "duration_samples": 28800,
+      "action_cue": "shelf-contact"
+    },
+    {
+      "note": "motif.09",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "fire_marks_ore",
+      "source_tick": 1596000,
+      "presentation_tick": 1596000,
+      "sample_48khz": 1596000,
+      "duration_samples": 100800,
+      "action_cue": null
+    },
+    {
+      "note": "return-laser",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "fire_marks_ore",
+      "source_tick": 1644000,
+      "presentation_tick": 1644000,
+      "sample_48khz": 1644000,
+      "duration_samples": 17760,
+      "action_cue": "return-laser"
+    },
+    {
+      "note": "basalt-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "fire_marks_ore",
+      "source_tick": 1656480,
+      "presentation_tick": 1656480,
+      "sample_48khz": 1656480,
+      "duration_samples": 31680,
+      "action_cue": "basalt-contact"
+    },
+    {
+      "note": "drum.07",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "fire_marks_ore",
+      "source_tick": 1680000,
+      "presentation_tick": 1680000,
+      "sample_48khz": 1680000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "bass.04",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "fire_marks_ore",
+      "source_tick": 1824000,
+      "presentation_tick": 1824000,
+      "sample_48khz": 1824000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.04",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "fire_marks_ore",
+      "source_tick": 1843200,
+      "presentation_tick": 1843200,
+      "sample_48khz": 1843200,
+      "duration_samples": 432000,
+      "action_cue": null
+    },
+    {
+      "note": "kite-surge",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "fire_marks_ore",
+      "source_tick": 1912800,
+      "presentation_tick": 1912800,
+      "sample_48khz": 1912800,
+      "duration_samples": 126720,
+      "action_cue": "kite-surge"
+    },
+    {
+      "note": "motif.10",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "the_fracture",
+      "source_tick": 1920000,
+      "presentation_tick": 1920000,
+      "sample_48khz": 1920000,
+      "duration_samples": 86400,
+      "action_cue": null
+    },
+    {
+      "note": "debris-bed",
+      "bus": "effect",
+      "track": "effect.ambience",
+      "shot": "the_fracture",
+      "source_tick": 1968000,
+      "presentation_tick": 1968000,
+      "sample_48khz": 1968000,
+      "duration_samples": 580800,
+      "action_cue": null
+    },
+    {
+      "note": "motif.11",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "the_fracture",
+      "source_tick": 2040000,
+      "presentation_tick": 2040000,
+      "sample_48khz": 2040000,
+      "duration_samples": 134400,
+      "action_cue": null
+    },
+    {
+      "note": "drum.08",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "the_fracture",
+      "source_tick": 2064000,
+      "presentation_tick": 2064000,
+      "sample_48khz": 2064000,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "fracture-laser",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "the_fracture",
+      "source_tick": 2106720,
+      "presentation_tick": 2106720,
+      "sample_48khz": 2106720,
+      "duration_samples": 21600,
+      "action_cue": "fracture-laser"
+    },
+    {
+      "note": "major-fracture",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "the_fracture",
+      "source_tick": 2131200,
+      "presentation_tick": 2131200,
+      "sample_48khz": 2131200,
+      "duration_samples": 68160,
+      "action_cue": "major-fracture"
+    },
+    {
+      "note": "expanding-fragments",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "the_fracture",
+      "source_tick": 2137920,
+      "presentation_tick": 2137920,
+      "sample_48khz": 2137920,
+      "duration_samples": 131040,
+      "action_cue": "expanding-fragments"
+    },
+    {
+      "note": "evasive-acceleration",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "the_fracture",
+      "source_tick": 2191680,
+      "presentation_tick": 2191680,
+      "sample_48khz": 2191680,
+      "duration_samples": 166560,
+      "action_cue": "evasive-acceleration"
+    },
+    {
+      "note": "bass.05",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "the_fracture",
+      "source_tick": 2304000,
+      "presentation_tick": 2304000,
+      "sample_48khz": 2304000,
+      "duration_samples": 480000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.05",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "the_fracture",
+      "source_tick": 2316000,
+      "presentation_tick": 2316000,
+      "sample_48khz": 2316000,
+      "duration_samples": 432000,
+      "action_cue": null
+    },
+    {
+      "note": "drum.09",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "the_fracture",
+      "source_tick": 2335200,
+      "presentation_tick": 2335200,
+      "sample_48khz": 2335200,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "motif.12",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "break_on_shards",
+      "source_tick": 2352000,
+      "presentation_tick": 2352000,
+      "sample_48khz": 2352000,
+      "duration_samples": 100800,
+      "action_cue": null
+    },
+    {
+      "note": "debris-spark",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "break_on_shards",
+      "source_tick": 2414400,
+      "presentation_tick": 2414400,
+      "sample_48khz": 2414400,
+      "duration_samples": 24960,
+      "action_cue": "debris-spark"
+    },
+    {
+      "note": "shard-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "break_on_shards",
+      "source_tick": 2426400,
+      "presentation_tick": 2426400,
+      "sample_48khz": 2426400,
+      "duration_samples": 23520,
+      "action_cue": "shard-contact"
+    },
+    {
+      "note": "drum.10",
+      "bus": "music",
+      "track": "music.drums",
+      "shot": "break_on_shards",
+      "source_tick": 2467200,
+      "presentation_tick": 2467200,
+      "sample_48khz": 2467200,
+      "duration_samples": 17280,
+      "action_cue": null
+    },
+    {
+      "note": "motif.13",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "break_on_shards",
+      "source_tick": 2659200,
+      "presentation_tick": 2659200,
+      "sample_48khz": 2659200,
+      "duration_samples": 124800,
+      "action_cue": null
+    },
+    {
+      "note": "bass.06",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "break_on_shards",
+      "source_tick": 2784000,
+      "presentation_tick": 2784000,
+      "sample_48khz": 2784000,
+      "duration_samples": 384000,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.06",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "break_on_shards",
+      "source_tick": 2803200,
+      "presentation_tick": 2803200,
+      "sample_48khz": 2803200,
+      "duration_samples": 336000,
+      "action_cue": null
+    },
+    {
+      "note": "motif.14",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "signal_reaches_relay",
+      "source_tick": 2976000,
+      "presentation_tick": 2976000,
+      "sample_48khz": 2976000,
+      "duration_samples": 124800,
+      "action_cue": null
+    },
+    {
+      "note": "relay-resolve",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "signal_reaches_relay",
+      "source_tick": 3144000,
+      "presentation_tick": 3144000,
+      "sample_48khz": 3144000,
+      "duration_samples": 224640,
+      "action_cue": "relay-resolve"
+    },
+    {
+      "note": "bass.07",
+      "bus": "music",
+      "track": "music.foundation",
+      "shot": "signal_reaches_relay",
+      "source_tick": 3168000,
+      "presentation_tick": 3168000,
+      "sample_48khz": 3168000,
+      "duration_samples": 475200,
+      "action_cue": null
+    },
+    {
+      "note": "harmony.07",
+      "bus": "music",
+      "track": "music.harmonics",
+      "shot": "signal_reaches_relay",
+      "source_tick": 3182400,
+      "presentation_tick": 3182400,
+      "sample_48khz": 3182400,
+      "duration_samples": 456000,
+      "action_cue": null
+    },
+    {
+      "note": "end-halo",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "umbra_end",
+      "source_tick": 3312000,
+      "presentation_tick": 3312000,
+      "sample_48khz": 3312000,
+      "duration_samples": 232800,
+      "action_cue": "end-halo"
+    },
+    {
+      "note": "motif.15",
+      "bus": "music",
+      "track": "music.signal",
+      "shot": "umbra_end",
+      "source_tick": 3312000,
+      "presentation_tick": 3312000,
+      "sample_48khz": 3312000,
+      "duration_samples": 321600,
+      "action_cue": null
+    }
+  ]
+}
