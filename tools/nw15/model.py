@@ -95,6 +95,7 @@ class World:
     recipes: dict = field(default_factory=dict)
     shots: list = field(default_factory=list)
     cues: list = field(default_factory=list)
+    anchors: dict = field(default_factory=dict)
 
     def material(self, id, rgb, *, roughness=.55, metallic=0, specular=.34, emission=(0, 0, 0)):
         self.materials.append({"id": id, "base_color": [*rgb, 1], "roughness": roughness,
@@ -185,3 +186,66 @@ def stencil(text, unit=.23, stroke=.024):
                 plate = turn(box(half, stroke, .04), "z", degrees(atan2(y2-y1, x2-x1)))
             parts.append(move(plate, (cx+(x1+x2)/2)*unit, ((y1+y2)/2-1)*unit, 0))
     return join(*parts)
+
+
+def at(scene, obj, seconds, local=(0,0,0)):
+    from nw13_scene import transform_point, world_matrix
+    return transform_point(world_matrix(scene,obj,tick(seconds)),local)
+
+
+def surface_contact(world, scene, object_id, seconds, source):
+    """First exact local SDF crossing along a ray aimed at the solid's center."""
+    from nw13_geometry import evaluate_node
+    from nw13_scene import transform_point, world_matrix
+    from nw13_render import invert_matrix
+    geometry,_=world.documents()
+    recipes={}
+    def flatten(node):
+        recipes[node["id"]]=node
+        for child in node.get("children",[]):
+            flatten(child)
+    flatten(geometry["root"])
+    inverse=invert_matrix(world_matrix(scene,object_id,tick(seconds)))
+    recipe=recipes[scene.objects[object_id].geometry]
+    center=at(scene,object_id,seconds)
+    point=lambda u:tuple(a+(b-a)*u for a,b in zip(source,center,strict=True))
+    def distance(u):
+        return evaluate_node(recipe,transform_point(inverse,point(u)))
+    # Coarse bounds bracket the *first* surface even if the final center
+    # happens to be carved. Retain enough precision for sub-frame anchors.
+    previous=0
+    if distance(previous)<=0:
+        raise ValueError(f"{object_id}: ray origin already inside target")
+    for i in range(1,257):
+        sample=i/256
+        if distance(sample)<=0:
+            lo,hi=previous,sample
+            for _ in range(23):
+                mid=(lo+hi)/2
+                if distance(mid)<=0:
+                    hi=mid
+                else:
+                    lo=mid
+            return point(hi)
+        previous=sample
+    raise ValueError(f"{object_id}: the authored ray misses its intended solid")
+
+
+def add_beams(world, id, material, hide, events, *, half=1.0, radius=.035):
+    """Each filmed ray sweeps a short real segment from a muzzle to a contact."""
+    from math import asin, atan2, dist, degrees
+    directions=[]
+    motion=[(0,hide,"step")]
+    for start,end,source,contact in events:
+        distance=dist(source,contact)
+        unit=tuple((b-a)/distance for a,b in zip(source,contact,strict=True))
+        yaw=degrees(atan2(unit[0],unit[2]))
+        pitch=-degrees(asin(max(-1,min(1,unit[1]))))
+        directions.append((start-1/HZ,(pitch,yaw,0),"step"))
+        # Both capsule endpoints include radius; align actual mesh caps near
+        # rather than offsetting the visual segment from either authored point.
+        length=half+radius
+        begin=tuple(q+v*length for q,v in zip(source,unit,strict=True))
+        arrive=tuple(q-v*length for q,v in zip(contact,unit,strict=True))
+        motion.extend([(start,begin,"step"),(end,arrive,"linear"),(end+.075,hide,"step")])
+    world.add(id,material,turn(capsule(radius,half),"x",90),hide,motion=motion,spin=directions)

@@ -20,14 +20,33 @@ from scores import soundtrack
 import latchkey
 import umbra
 
-IMPLEMENTATION_MAIN="f737765aabffae7c6939c351d08933295bf70ef4"
+IMPLEMENTATION_MAIN="0bffb733c55ffe6e45ae81156e34a45555976765"
 CI_STAGING="bcd07f8ded8b735a3d08b26cf1bca73670def2c8"
 
 FILMS={
-    "latchkey": (latchkey.compose, 74, (0.12,5.4,9.8,12.7,13.05,17.4,21.15,22.15,26.5,
-                   28.8,31.85,38.70,41.0,44.8,47.5,55.37,56.5,62.0,69.2,73.6)),
-    "umbra": (umbra.compose, 76, (0.12,5.0,10.0,14.5,19.0,23.9,25.29,30.15,31.43,34.55,36.4,
-                   40.2,43.78,44.39,44.73,45.7,46.9,48.7,50.42,54.8,60.2,65.5,68.6,72.7,75.65)),
+    "latchkey": (latchkey.compose, 74, (0.12,5.4,9.8,13.05,17.4,21.15,22.15,26.5,31.85,38.70,
+                   41.0,44.8,47.5,62.0,73.6)),
+    "umbra": (umbra.compose, 76, (0.12,5.0,10.0,14.5,19.0,23.9,30.15,36.4,40.2,
+                   44.73,45.7,60.2,65.5,68.6,72.7)),
+}
+
+# 8 samples = 0.167 ms after the audio clock edge, inside one 60-Hz
+# frame, but after step-interpolated geometry becomes visible.
+VISIBLE=8
+EVIDENCE_EVENTS={
+    "latchkey":{
+        "arc.muzzle":("arc-onset",VISIBLE),"arc.solid-contact":("arc-contact",VISIBLE),
+        "disruptor.muzzle":("disruptor",VISIBLE),"disruptor.solid-contact":("disruptor-halo",VISIBLE),
+        "fall.floor-contact":("floor-contact",VISIBLE),
+    },
+    "umbra":{
+        "first-laser.muzzle":("first-laser",VISIBLE),
+        "ore-shelf.muzzle":("shelf-laser",VISIBLE),"ore-shelf.solid-contact":("shelf-contact",VISIBLE),
+        "basalt.muzzle":("return-laser",VISIBLE),"basalt.solid-contact":("basalt-contact",VISIBLE),
+        "fracture.muzzle":("fracture-laser",VISIBLE),"fracture.intact":("major-fracture",-VISIBLE),
+        "fracture.active":("major-fracture",VISIBLE),
+        "fragment.muzzle":("debris-spark",VISIBLE),"fragment.solid-contact":("shard-contact",VISIBLE),
+    },
 }
 
 
@@ -62,7 +81,7 @@ def settings(code, refined=True):
                    "tonemap":{"exposure":1.21 if branch else 1.32,"gamma":2.2,"operator":"reinhard"}},
         "fixed_ticks":[tick(t) for t in samples],
         "transport_script":transport,
-        "flash":{"cue":"arc-onset" if branch else "major-fracture",
+        "flash":{"cue":"arc-contact" if branch else "major-fracture",
                  "light":"pulse-reflection" if branch else "rupture-white","duration_ticks":tick(.19 if branch else .25)},
         "audio_cue_bindings":bindings, "optional_requests":["dxr_inline_ray_query"],
         "presentation":{"mode":"native-client"},
@@ -72,12 +91,20 @@ def settings(code, refined=True):
     from model import track
     hidden=(12,-12,30) if branch else (85,-20,34)
     rows=([(0,hidden,"step"),(12.75,(-1.04,1.01,-2.48),"step"),(13.38,hidden,"step"),
-           (27.05,(-.66,1.34,-1.57),"step"),(27.43,hidden,"step"),
-           (49.9,(.14,1.42,3.0),"step"),(50.4,hidden,"step")] if branch else
-          [(0,hidden,"step"),(31.38,(2.92,1.44,1.97),"step"),(31.55,hidden,"step"),
-           (34.51,(-2.91,1.37,9.58),"step"),(34.81,hidden,"step"),
-           (44.4,(1.31,1.37,18.44),"step"),(45.45,hidden,"step")])
+           (27.18,world.anchors["arc"],"step"),(27.43,hidden,"step"),
+           (50.09,world.anchors["disruptor"],"step"),(50.4,hidden,"step")] if branch else
+          [(0,hidden,"step"),(31.38,world.anchors["shelf"],"step"),(31.55,hidden,"step"),
+           (34.51,world.anchors["basalt"],"step"),(34.81,hidden,"step"),
+           (44.4,world.anchors["fracture"],"step"),(45.45,hidden,"step")])
     production["particles"]["emitter"]["origin_track"]=track("position",rows)
+    timeline=nw13_scene.compile_film_timeline(nw13_scene.compile_scene(scene),transport)
+    markers=[]
+    for id,(cue,offset) in EVIDENCE_EVENTS[code].items():
+        nominal,=timeline.cue_onsets(cue)
+        markers.append({"id":id,"cue":cue,"nominal_sample":nominal,
+                        "presentation_tick":nominal+offset,"action_tick":timeline.at(nominal+offset)["action_tick"]})
+    production["native_evidence_markers"]=markers
+    production["fixed_ticks"]=sorted(set(production["fixed_ticks"])|{m["presentation_tick"] for m in markers})
     return production,geometry,scene,song
 
 
@@ -96,6 +123,7 @@ def cues(production, scene, song):
     return {"format":"nw15.cue-map.v1","production":production["id"],"sample_rate":HZ,
             "duration_samples":scene["duration_ticks"],"shots":scene["cameras"][0]["shots"],
             "transport_events":[e for e in timeline.events if e["kind"]!="cue"],
+            "native_evidence_markers":production["native_evidence_markers"],
             "notes":sorted(rows,key=lambda row:(row["presentation_tick"],row["note"]))}
 
 

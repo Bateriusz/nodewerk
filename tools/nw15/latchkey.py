@@ -126,22 +126,21 @@ def compose(refined=True):
         (cylinder(.17,.093),(2.62,.82,-3.95)), (box(.35,.020,.11),(-1.2,2.72,-2.8)),
         (repeated(box(.21,.026,.12),(1,1,4),(1,1,1.74)),(0,2.75,4.43)),
     ]))
-    swing = points((0,(0,0,0)),(20.95,(0,0,0)),(21.24,(0,-108,0)),(21.8,(0,-95,0)),(23,(0,-101,0)))
+    swing = points((0,(0,0,0)),(21.145,(0,0,0)),(21.33,(0,-108,0)),(21.8,(0,-95,0)),(23,(0,-101,0)))
     door = move(cut(box(.79,1.045,.058), move(box(.57,.79,.030),0,0,-.058)),.79,1.065,0)
-    w.add("hinged_leaf",wood,door,(-.80,0,.020),spin=swing)
-    w.add("door_handle",trim,join(box(.020,.13,.024),move(box(.078,.023,.041),-.033,0,-.044)),
-          (1.36,1.03,-.063),parent="hinged_leaf")
+    handle=join(box(.020,.13,.024),move(box(.078,.023,.041),-.033,0,-.044))
+    w.add("hinged_leaf",wood,join(door,move(handle,1.36,1.03,-.063)),(-.80,0,.020),spin=swing)
 
     # Properly nested compact rigs. Root pitch gives postural/fall changes without a new skeleton.
     woman = w.add("protagonist_root",coat,body(),(-1.05,.86,-2.48),
         motion=points((0,(-1,-8,-2.4)),(12.70,(-1,-8,-2.4)),(12.92,(-1.05,.86,-2.48)),
-                      (18,(-.63,.87,-1.78)),(21.15,(-.40,.88,-.72)),(25,(.44,.86,-1.37)),(30,(.65,.86,-1.77)),
+                      (18,(-.63,.87,-1.78)),(21.15,(-.40,.88,-.663)),(25,(.44,.86,-1.37)),(30,(.65,.86,-1.77)),
                       (37,(.16,.86,-.67)),(44,(-.34,.86,.50)),(48,(-.41,.86,1.41)),
                       (50,(-.30,.85,2.04)),(51,(-.42,.23,2.56)),(57,(-.42,.23,2.56))),
         spin=points((0,(0,166,0)),(17,(0,68,0)),(22,(-12,164,6)),(27,(0,-79,0)),
                     (34,(0,108,-4)),(45,(0,180,0)),(50,(-8,172,0)),(51,(-74,157,-12))))
-    w.add("protagonist_head",face,head(),(0,.63,-.032),parent=woman)
-    hair_shape = cut(scale(ball(.133),.95,1,.94),move(box(.13,.089,.12),0,-.030,-.095))
+    w.add("protagonist_head",face,head() if refined else scale(ball(.126),.84,1.17,.88),(0,.63,-.032),parent=woman)
+    hair_shape = cut(scale(ball(.133),.95,1,.94),move(box(.13,.089,.12),0,-.030,-.095)) if refined else scale(ball(.133),.87,.76,.87)
     w.add("hair_halo_and_brow",ivory,join(hair_shape,move(box(.094,.015,.033),0,.012,-.090)),
           (0,.678,-.014),parent=woman)
     w.add("left_sleeve_and_hand",frost,upper_arm(-1),(-.215,.356,-.010),parent=woman,
@@ -154,12 +153,12 @@ def compose(refined=True):
                       (21.15,(11,0,-1)),(22,(-1,0,0)),(36,(-14,0,4)),(46,(12,0,-5)),(50,(0,0,0))))
     w.add("protagonist_right_boot",ivory,leg(1),(.105,0,0),parent=woman,
           spin=points((0,(0,0,0)),(17,(-7,0,0)),(19.2,(10,0,3)),(20.55,(-7,0,0)),
-                      (21.15,(-61,4,5)),(22,(-3,0,0)),(36,(16,0,-2)),(46,(-12,0,3)),(50,(0,0,0))))
+                      (21.15,(61,4,5)),(22,(-3,0,0)),(36,(16,0,-2)),(46,(-12,0,3)),(50,(0,0,0))))
     w.add("reactor_sidearm",trim,join(box(.046,.038,.18),move(box(.034,.064,.048),0,-.047,.053)),
           (.010,-.44,-.10),parent=right)
 
-    escape = w.add("escape_agent",medic,body(1.03),(.60,.88,-1.75),
-        motion=points((0,(.60,.88,-1.75)),(22,(.60,.88,-1.75)),(26,(.80,.86,-1.50)),
+    escape = w.add("escape_agent",medic,body(1.03),(.98,.88,-2.20),
+        motion=points((0,(.98,.88,-2.20)),(22,(.98,.88,-2.20)),(26,(.80,.86,-1.50)),
                       (28,(.40,.84,-1.01)),(31,(.29,.88,-.09)),(33,(.22,.87,1.66)),(36,(.53,.86,3.41)),
                       (43,(.81,.86,4.46)),(48,(.69,.86,4.10)),(53,(.66,.86,3.70))),
         spin=points((0,(0,28,0)),(27,(0,-72,-6)),(32,(-13,169,3)),(37,(-9,183,0)),(46,(0,12,0))))
@@ -171,21 +170,13 @@ def compose(refined=True):
     w.add("disruptor_prop",shell,join(scale(ball(.14),.30,.42,1.35),move(box(.052,.063,.067),0,-.035,.064),
                                      move(turn(cylinder(.055,.012),"x",90),0,0,-.146)),
           (.005,-.438,-.104),parent=brace)
-    other = w.add("hotel_agent",guard,body(.99),(.22,.87,-.68),
-          motion=points((0,(.22,.87,-.68)),(23,(-.18,.86,-.98)),(27,(-.90,.84,-1.70)),(29.8,(-1.23,.31,-1.28))),
+    other = w.add("hotel_agent",guard,body(.99),(-.96,.87,-.73),
+          motion=points((0,(-.96,.87,-.73)),(23,(-.64,.86,-.98)),(27,(-.90,.84,-1.70)),(29.8,(-1.23,.31,-1.28))),
           spin=points((0,(0,-5,0)),(23,(0,37,0)),(28,(9,16,-11)),(29.8,(89,45,-7))))
     w.add("hotel_agent_face",walnut,head(),(0,.64,-.021),parent=other)
     w.add("hotel_agent_boots_and_sleeves",guard,agent_limbs(),parent=other,
           spin=points((0,(1,0,-1)),(26,(4,3,-11)),(30,(14,-2,4))))
 
-    # Same in-world procedural effect object for three beat-specific silhouettes.
-    hidden = (12,-12,30)
-    w.add("ion_assembly",plasma,turn(ring(.43,.028),"x",72),hidden,
-          motion=[(0,hidden,"step"),(12.75,(-1.05,1.11,-2.48),"step"),(13.35,hidden,"step"),
-                  (27.05,(-.13,1.28,-1.53),"step"),(27.38,hidden,"step"),
-                  (49.90,(.13,1.36,3.15),"step"),(50.12,hidden,"step")],
-          scale_keys=points((0,(1,1,1)),(12.70,(.77,.52,.77)),(13.28,(1.6,2,1.6)),
-                            (27,(.72,.51,2.1)),(27.31,(1.42,.50,2.1)),(49.9,(.8,.42,1.3)),(50.12,(2.4,.6,1))))
     lettering=join(stencil("LATCH",.193),move(box(1.48,.013,.018),0,-.42,0),
                    move(box(1.05,.010,.018),0,.36,0))
     w.add("latchkey_lettering",paper,lettering,(-46,2.0,-4.7))
@@ -193,21 +184,43 @@ def compose(refined=True):
     w.shots = [
         camera("orbital_ferry",0,9,(40,5.3,10),(48.5,3.1,0),eyes=points((0,(40,5.3,10)),(9,(43.6,4.25,7.2))),fov=45),
         camera("quiet_suite",9,17,(-2.15,1.45,-4.03),(-.27,.88,-2.8),eyes=points((9,(-2.15,1.45,-4.03)),(17,(-1.9,1.50,-3.88))),fov=61),
-        camera("brass_hinge",17,26,(1.78,1.43,-2.70),(-.12,1.02,-.25),eyes=points((17,(1.78,1.43,-2.70)),(26,(1.32,1.34,-2.41))),fov=57),
+        camera("brass_hinge",17,26,(1.55,1.20,-2.05),(-.19,.90,-.31),eyes=points((17,(1.55,1.20,-2.05)),(21.4,(1.44,.98,-1.80)),(26,(1.32,1.34,-2.42))),fov=57),
         camera("agents_and_exit",26,37,(-2.29,1.46,-.76),(.25,1.03,-1.28),
                eyes=points((26,(-2.29,1.46,-.76)),(37,(-1.82,1.44,-1.04))),
                targets=points((26,(.12,1.11,-1.35)),(30,(.28,1.25,-.51)),(37,(.21,1.16,.38))),fov=58),
         camera("frozen_dolly",37,47,(1.04,1.41,-1.94),(-.08,1.01,-.55),
-               eyes=points((37,(1.04,1.41,-1.94)),(42,(1.27,1.58,-.55)),(47,(.92,1.29,.22))),
+               eyes=points((37,(1.04,1.41,-1.94)),(42,(1.10,1.54,-.98)),(47,(.58,1.30,-.32))),
                targets=points((37,(-.10,1.04,-1.14)),(42,(-.02,1.01,-.45)),(47,(.10,1.14,.18))),fov=53),
         camera("agent_draws",47,59,(-.98,1.29,1.01),(.36,1.11,3.82),
                eyes=points((47,(-.98,1.29,1.01)),(59,(-.76,1.33,2.02))),
                targets=points((47,(.35,1.07,3.54)),(56,(.44,1.18,3.78)),(59,(-.23,1.06,2.36))),fov=49),
         camera("fall_and_exit",59,66,(1.18,1.05,3.55),(-.32,.59,2.42),
                eyes=points((59,(1.18,1.05,3.55)),(66,(.63,.77,2.91))),fov=56),
-        camera("latchkey_end",66,74,(-46,2,.8),(-46,2,-4.70),
-               eyes=points((66,(-46,2,1.1)),(74,(-46,2,.48))),fov=46),
+        camera("latchkey_end",66,74,(-46,2,-.58),(-46,2,-4.70),
+               eyes=points((66,(-46,2,-.58)),(74,(-46,2,-1.33))),fov=46),
     ]
+    # Receiver and muzzle are evaluated in the exact articulated scene before
+    # generating the in-world effect tracks; action and presentation clocks
+    # are bound independently by the film compiler.
+    from nw13_scene import compile_scene
+    scene=compile_scene(w.documents()[1])
+    hidden=(12,-12,30)
+    arc_source=at(scene,"reactor_sidearm",27.05,(0,0,-.18))
+    disrupted_by=at(scene,"disruptor_prop",49.90,(0,0,-.158))
+    arc_hit=surface_contact(w,scene,"hotel_agent",27.18,arc_source)
+    disruptor_hit=surface_contact(w,scene,"protagonist_root",50.09,disrupted_by)
+    w.anchors.update(arc=arc_hit, disruptor=disruptor_hit)
+    add_beams(w,"corridor_energy_ray",plasma,hidden,[
+        (27.05,27.18,arc_source,arc_hit),(49.90,50.09,disrupted_by,disruptor_hit)],half=.56,radius=.027)
+    w.add("ion_assembly",plasma,turn(ring(.43,.028),"x",72),hidden,
+          motion=[(0,hidden,"step"),(12.75,(-1.05,1.11,-2.48),"step"),(13.35,hidden,"step"),
+                  (27.18,arc_hit,"step"),(27.38,hidden,"step"),
+                  (50.09,disruptor_hit,"step"),(50.39,hidden,"step")],
+          scale_keys=points((0,(1,1,1)),(12.70,(.77,.52,.77)),(13.28,(1.6,2,1.6)),
+                            (27.17,(.24,.35,.19)),(27.37,(.95,.75,.82)),
+                            (50.08,(.29,.48,.29)),(50.39,(1.13,1.32,.98))))
+    flash=next(light for light in w.lights if light["id"]=="pulse-reflection")
+    flash["position"]=[round(c+.09*(a-c),6) for a,c in zip(arc_source,arc_hit,strict=True)]
     actions = [
         ("teleport-rise",12.75,1.37,60,"transit-swell",.85),
         ("teleport-lock",13.06,.72,76,"title-chime",.72),
@@ -215,6 +228,7 @@ def compose(refined=True):
         ("door-kick",21.15,.79,30,"breach-shell",.93),
         ("door-stop",21.8,.41,42,"boot-sole",.78),
         ("arc-onset",27.05,.48,79,"arc-sidearm",.93),
+        ("arc-contact",27.18,.38,46,"boot-sole",.70),
         ("red-agent-fall",29.8,.68,40,"fall-contact",.83),
         ("escape-first-step",31.0,.36,40,"boot-sole",.71),
         ("escape-second-step",33.0,.34,39,"boot-sole",.67),

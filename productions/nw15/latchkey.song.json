@@ -696,6 +696,14 @@
           "velocity": 0.93
         },
         {
+          "id": "arc-contact",
+          "tick": 1304640,
+          "duration": 18240,
+          "frequency_millihz": 116541,
+          "instrument": "boot-sole",
+          "velocity": 0.7
+        },
+        {
           "id": "red-agent-fall",
           "tick": 1430400,
           "duration": 32640,

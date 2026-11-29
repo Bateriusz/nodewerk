@@ -5,12 +5,12 @@ setting frequency_policy strict
 setting nw05_output_height 1080
 setting nw05_output_width 1920
 setting optimization O2
+node assembly_bed_linen_to_hair_halo_and_brow nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_bed_linen_to_practical_lamp_fixtures.out
+  input b assembly_hinged_leaf_to_hair_halo_and_brow.out
 node assembly_bed_linen_to_practical_lamp_fixtures nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a assembly_bed_linen_to_room_textile.out
   input b assembly_brass_inlays_to_practical_lamp_fixtures.out
-node assembly_bed_linen_to_protagonist_head nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_bed_linen_to_practical_lamp_fixtures.out
-  input b assembly_hinged_leaf_to_protagonist_head.out
 node assembly_bed_linen_to_room_textile nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a bed_linen.out
   input b room_textile.out
@@ -26,78 +26,78 @@ node assembly_carpet_runner_to_room_shell nw.geom.library@1.0.0 frequency=initia
 node assembly_connected_corridor_to_hotel_furniture nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a connected_corridor.out
   input b hotel_furniture.out
-node assembly_disruptor_prop_to_hotel_agent nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a disruptor_prop.out
-  input b hotel_agent.out
-node assembly_escape_agent_stride_to_escape_agent_drawing_arm nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a escape_agent_stride.out
-  input b escape_agent_drawing_arm.out
-node assembly_escape_agent_stride_to_hotel_agent nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_escape_agent_stride_to_escape_agent_drawing_arm.out
-  input b assembly_disruptor_prop_to_hotel_agent.out
-node assembly_escape_agent_stride_to_latchkey_lettering nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_escape_agent_stride_to_hotel_agent.out
-  input b assembly_hotel_agent_face_to_latchkey_lettering.out
-node assembly_escape_agent_to_escape_agent_face nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a escape_agent.out
-  input b escape_agent_face.out
-node assembly_hair_halo_and_brow_to_escape_agent_face nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_hair_halo_and_brow_to_protagonist_left_boot.out
-  input b assembly_protagonist_right_boot_to_escape_agent_face.out
-node assembly_hair_halo_and_brow_to_latchkey_lettering nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_hair_halo_and_brow_to_escape_agent_face.out
-  input b assembly_escape_agent_stride_to_latchkey_lettering.out
-node assembly_hair_halo_and_brow_to_left_sleeve_and_hand nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a hair_halo_and_brow.out
-  input b left_sleeve_and_hand.out
-node assembly_hair_halo_and_brow_to_protagonist_left_boot nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_hair_halo_and_brow_to_left_sleeve_and_hand.out
-  input b assembly_right_sleeve_and_hand_to_protagonist_left_boot.out
-node assembly_hinged_leaf_to_door_handle nw.geom.library@1.0.0 frequency=initialization residency=logical
+node assembly_corridor_energy_ray_to_ion_assembly nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a corridor_energy_ray.out
+  input b ion_assembly.out
+node assembly_escape_agent_drawing_arm_to_disruptor_prop nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a escape_agent_drawing_arm.out
+  input b disruptor_prop.out
+node assembly_escape_agent_drawing_arm_to_hotel_agent_face nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_escape_agent_drawing_arm_to_disruptor_prop.out
+  input b assembly_hotel_agent_to_hotel_agent_face.out
+node assembly_escape_agent_drawing_arm_to_ion_assembly nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_escape_agent_drawing_arm_to_hotel_agent_face.out
+  input b assembly_hotel_agent_boots_and_sleeves_to_ion_assembly.out
+node assembly_escape_agent_face_to_escape_agent_stride nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a escape_agent_face.out
+  input b escape_agent_stride.out
+node assembly_hinged_leaf_to_hair_halo_and_brow nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_hinged_leaf_to_protagonist_root.out
+  input b assembly_protagonist_head_to_hair_halo_and_brow.out
+node assembly_hinged_leaf_to_protagonist_root nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a hinged_leaf.out
-  input b door_handle.out
-node assembly_hinged_leaf_to_protagonist_head nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_hinged_leaf_to_door_handle.out
-  input b assembly_protagonist_root_to_protagonist_head.out
-node assembly_hotel_agent_face_to_hotel_agent_boots_and_sleeves nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a hotel_agent_face.out
-  input b hotel_agent_boots_and_sleeves.out
-node assembly_hotel_agent_face_to_latchkey_lettering nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_hotel_agent_face_to_hotel_agent_boots_and_sleeves.out
-  input b assembly_ion_assembly_to_latchkey_lettering.out
-node assembly_ion_assembly_to_latchkey_lettering nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a ion_assembly.out
+  input b protagonist_root.out
+node assembly_hotel_agent_boots_and_sleeves_to_ion_assembly nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_hotel_agent_boots_and_sleeves_to_latchkey_lettering.out
+  input b assembly_corridor_energy_ray_to_ion_assembly.out
+node assembly_hotel_agent_boots_and_sleeves_to_latchkey_lettering nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a hotel_agent_boots_and_sleeves.out
   input b latchkey_lettering.out
+node assembly_hotel_agent_to_hotel_agent_face nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a hotel_agent.out
+  input b hotel_agent_face.out
+node assembly_left_sleeve_and_hand_to_escape_agent_stride nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_left_sleeve_and_hand_to_protagonist_right_boot.out
+  input b assembly_reactor_sidearm_to_escape_agent_stride.out
+node assembly_left_sleeve_and_hand_to_ion_assembly nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_left_sleeve_and_hand_to_escape_agent_stride.out
+  input b assembly_escape_agent_drawing_arm_to_ion_assembly.out
+node assembly_left_sleeve_and_hand_to_protagonist_right_boot nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_left_sleeve_and_hand_to_right_sleeve_and_hand.out
+  input b assembly_protagonist_left_boot_to_protagonist_right_boot.out
+node assembly_left_sleeve_and_hand_to_right_sleeve_and_hand nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a left_sleeve_and_hand.out
+  input b right_sleeve_and_hand.out
+node assembly_mothership_body_to_hair_halo_and_brow nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_mothership_body_to_hotel_furniture.out
+  input b assembly_bed_linen_to_hair_halo_and_brow.out
 node assembly_mothership_body_to_hotel_furniture nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a assembly_mothership_body_to_orbital_parallax.out
   input b assembly_carpet_runner_to_hotel_furniture.out
-node assembly_mothership_body_to_latchkey_lettering nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_mothership_body_to_protagonist_head.out
-  input b assembly_hair_halo_and_brow_to_latchkey_lettering.out
+node assembly_mothership_body_to_ion_assembly nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_mothership_body_to_hair_halo_and_brow.out
+  input b assembly_left_sleeve_and_hand_to_ion_assembly.out
 node assembly_mothership_body_to_orbital_parallax nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a assembly_mothership_body_to_radiator_rails.out
   input b assembly_mothership_windows_to_orbital_parallax.out
-node assembly_mothership_body_to_protagonist_head nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_mothership_body_to_hotel_furniture.out
-  input b assembly_bed_linen_to_protagonist_head.out
 node assembly_mothership_body_to_radiator_rails nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a mothership_body.out
   input b radiator_rails.out
 node assembly_mothership_windows_to_orbital_parallax nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a mothership_windows.out
   input b orbital_parallax.out
-node assembly_protagonist_right_boot_to_escape_agent_face nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a assembly_protagonist_right_boot_to_reactor_sidearm.out
-  input b assembly_escape_agent_to_escape_agent_face.out
-node assembly_protagonist_right_boot_to_reactor_sidearm nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a protagonist_right_boot.out
-  input b reactor_sidearm.out
-node assembly_protagonist_root_to_protagonist_head nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a protagonist_root.out
-  input b protagonist_head.out
-node assembly_right_sleeve_and_hand_to_protagonist_left_boot nw.geom.library@1.0.0 frequency=initialization residency=logical
-  input a right_sleeve_and_hand.out
-  input b protagonist_left_boot.out
+node assembly_protagonist_head_to_hair_halo_and_brow nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a protagonist_head.out
+  input b hair_halo_and_brow.out
+node assembly_protagonist_left_boot_to_protagonist_right_boot nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a protagonist_left_boot.out
+  input b protagonist_right_boot.out
+node assembly_reactor_sidearm_to_escape_agent nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a reactor_sidearm.out
+  input b escape_agent.out
+node assembly_reactor_sidearm_to_escape_agent_stride nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_reactor_sidearm_to_escape_agent.out
+  input b assembly_escape_agent_face_to_escape_agent_stride.out
 node bed_linen nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_119.out
   input b solid_121.out
@@ -110,46 +110,47 @@ node carpet_runner nw.geom.union@1.0.0 frequency=initialization residency=logica
 node connected_corridor nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_094.out
   input b solid_099.out
+node corridor_energy_ray nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis x
+  param degrees 90
+  input child solid_475.out
 node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
   input shader film.out
 node disruptor_prop nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_335.out
-  input b solid_337.out
-node door_handle nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_177.out
-  input b solid_178.out
+  input a solid_337.out
+  input b solid_339.out
 node escape_agent nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 1 1.03 1
-  input child solid_261.out
+  input child solid_263.out
 node escape_agent_drawing_arm nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_325.out
-  input b solid_327.out
+  input a solid_327.out
+  input b solid_329.out
 node escape_agent_face nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_272.out
-  input b solid_282.out
+  input a solid_274.out
+  input b solid_284.out
 node escape_agent_stride nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_288.out
-  input b solid_313.out
+  input a solid_290.out
+  input b solid_315.out
 node film nw.shader.film@1.0.0 frequency=frame residency=logical
-  param production "{\"audio_cue_bindings\":{\"arc-onset\":\"arc-onset\",\"disruptor\":\"disruptor\",\"disruptor-halo\":\"disruptor-halo\",\"door-kick\":\"door-kick\",\"door-stop\":\"door-stop\",\"draw-latch\":\"draw-latch\",\"escape-first-step\":\"escape-first-step\",\"escape-second-step\":\"escape-second-step\",\"floor-contact\":\"floor-contact\",\"hall-step\":\"hall-step\",\"heel-contact\":\"heel-contact\",\"red-agent-fall\":\"red-agent-fall\",\"teleport-lock\":\"teleport-lock\",\"teleport-rise\":\"teleport-rise\"},\"effects\":{\"bloom\":{\"intensity\":0.18,\"radius\":0,\"threshold\":0.66},\"tonemap\":{\"exposure\":1.21,\"gamma\":2.2,\"operator\":\"reinhard\"}},\"flash\":{\"cue\":\"arc-onset\",\"duration_ticks\":9120,\"light\":\"pulse-reflection\"},\"geometry_budget\":{\"max_depth\":32,\"max_evaluation_steps\":1048576,\"max_generated_primitives\":131072,\"max_memory_bytes\":67108864,\"max_nodes\":512,\"max_repetition_instances\":4096},\"particles\":{\"emitter\":{\"count\":88,\"depth_bias\":0.003,\"direction\":[-0.52,0.35,-0.27],\"drag\":0.23,\"gravity\":[0,-0.39,0],\"id\":\"ion_motes\",\"lifetime_ticks\":36000,\"material\":\"ion-teal\",\"origin\":[12,-12,30],\"origin_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"step\",\"tick\":0,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":612000,\"value\":[-1.04,1.01,-2.48]},{\"interpolation\":\"step\",\"tick\":642240,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":1298400,\"value\":[-0.66,1.34,-1.57]},{\"interpolation\":\"step\",\"tick\":1316640,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":2395200,\"value\":[0.14,1.42,3.0]},{\"interpolation\":\"step\",\"tick\":2419200,\"value\":[12,-12,30]}],\"value_type\":\"vec3\"},\"seed\":7740,\"size_end\":0.007,\"size_start\":0.027,\"speed_max\":2.5,\"speed_min\":0.34,\"spread_degrees\":67}},\"rendering\":{\"epsilon\":0.002,\"height\":1080,\"max_distance\":48,\"max_steps\":35,\"miss_radiance\":[0.028,0.036,0.053],\"reflection_bounces\":0,\"regions\":[{\"maximum_luma\":1.5,\"minimum_luma\":0.008,\"name\":\"center\",\"rect\":[0.2,0.2,0.8,0.8]}],\"samples\":1,\"shadows\":true,\"tolerances\":{\"max_abs_channel_error\":0.02,\"rmse\":0.01},\"width\":1920,\"work_profile\":\"production-v1\"},\"transport_script\":{\"forward_at\":2188800,\"freeze_at\":1872000,\"resume_at\":1982400,\"reverse_at\":2112000}}"
-  param scene "{\"bounds\":{\"maximum\":[190,140,180],\"minimum\":[-190,-120,-180]},\"cameras\":[{\"id\":\"presentation\",\"shots\":[{\"end_tick\":432000,\"id\":\"orbital_ferry\",\"position\":[40,5.3,10],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[40,5.3,10]},{\"interpolation\":\"smoothstep\",\"tick\":432000,\"value\":[43.6,4.25,7.2]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":45,\"near\":0.05},\"start_tick\":0,\"target\":[48.5,3.1,0],\"up\":[0,1,0]},{\"end_tick\":816000,\"id\":\"quiet_suite\",\"position\":[-2.15,1.45,-4.03],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":432000,\"value\":[-2.15,1.45,-4.03]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[-1.9,1.5,-3.88]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":61,\"near\":0.05},\"start_tick\":432000,\"target\":[-0.27,0.88,-2.8],\"up\":[0,1,0]},{\"end_tick\":1248000,\"id\":\"brass_hinge\",\"position\":[1.78,1.43,-2.7],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[1.78,1.43,-2.7]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[1.32,1.34,-2.41]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":57,\"near\":0.05},\"start_tick\":816000,\"target\":[-0.12,1.02,-0.25],\"up\":[0,1,0]},{\"end_tick\":1776000,\"id\":\"agents_and_exit\",\"position\":[-2.29,1.46,-0.76],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[-2.29,1.46,-0.76]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[-1.82,1.44,-1.04]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":58,\"near\":0.05},\"start_tick\":1248000,\"target\":[0.25,1.03,-1.28],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[0.12,1.11,-1.35]},{\"interpolation\":\"smoothstep\",\"tick\":1440000,\"value\":[0.28,1.25,-0.51]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[0.21,1.16,0.38]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":2256000,\"id\":\"frozen_dolly\",\"position\":[1.04,1.41,-1.94],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[1.04,1.41,-1.94]},{\"interpolation\":\"smoothstep\",\"tick\":2016000,\"value\":[1.27,1.58,-0.55]},{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.92,1.29,0.22]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":53,\"near\":0.05},\"start_tick\":1776000,\"target\":[-0.08,1.01,-0.55],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[-0.1,1.04,-1.14]},{\"interpolation\":\"smoothstep\",\"tick\":2016000,\"value\":[-0.02,1.01,-0.45]},{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.1,1.14,0.18]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":2832000,\"id\":\"agent_draws\",\"position\":[-0.98,1.29,1.01],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[-0.98,1.29,1.01]},{\"interpolation\":\"smoothstep\",\"tick\":2832000,\"value\":[-0.76,1.33,2.02]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":49,\"near\":0.05},\"start_tick\":2256000,\"target\":[0.36,1.11,3.82],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.35,1.07,3.54]},{\"interpolation\":\"smoothstep\",\"tick\":2688000,\"value\":[0.44,1.18,3.78]},{\"interpolation\":\"smoothstep\",\"tick\":2832000,\"value\":[-0.23,1.06,2.36]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":3168000,\"id\":\"fall_and_exit\",\"position\":[1.18,1.05,3.55],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2832000,\"value\":[1.18,1.05,3.55]},{\"interpolation\":\"smoothstep\",\"tick\":3168000,\"value\":[0.63,0.77,2.91]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":56,\"near\":0.05},\"start_tick\":2832000,\"target\":[-0.32,0.59,2.42],\"up\":[0,1,0]},{\"end_tick\":3552000,\"id\":\"latchkey_end\",\"position\":[-46,2,0.8],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":3168000,\"value\":[-46,2,1.1]},{\"interpolation\":\"smoothstep\",\"tick\":3552000,\"value\":[-46,2,0.48]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":46,\"near\":0.05},\"start_tick\":3168000,\"target\":[-46,2,-4.7],\"up\":[0,1,0]}]}],\"cues\":[{\"id\":\"teleport-rise\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":612000},{\"id\":\"teleport-lock\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":626880},{\"id\":\"heel-contact\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":996960},{\"id\":\"door-kick\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1015200},{\"id\":\"door-stop\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1046400},{\"id\":\"arc-onset\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1298400},{\"id\":\"red-agent-fall\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1430400},{\"id\":\"escape-first-step\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1488000},{\"id\":\"escape-second-step\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1584000},{\"id\":\"hall-step\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1718400},{\"id\":\"draw-latch\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2272800},{\"id\":\"disruptor\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2395200},{\"id\":\"disruptor-halo\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2404320},{\"id\":\"floor-contact\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2448000}],\"cuts\":[432000,816000,1248000,1776000,2256000,2832000,3168000],\"duration_ticks\":3552000,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1,0.77,0.58],\"id\":\"warm-room\",\"intensity\":11,\"position\":[-1.1,2.25,-2.7],\"range\":8,\"type\":\"point\"},{\"color\":[0.42,0.74,1],\"id\":\"corridor-blue\",\"intensity\":13,\"position\":[0.9,2.34,2.6],\"range\":10,\"type\":\"point\"},{\"color\":[0.68,0.85,1],\"id\":\"orbit-rake\",\"intensity\":76,\"position\":[44,7,6],\"range\":26,\"type\":\"point\"},{\"color\":[0.17,0.9,1],\"id\":\"pulse-reflection\",\"intensity\":21,\"position\":[-0.2,1.63,-1.0],\"range\":5,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.29,0.39,0.43,1],\"emission\":[0,0,0],\"id\":\"ceramic-hull\",\"metallic\":0.7,\"roughness\":0.29,\"specular\":0.34},{\"base_color\":[0.58,0.37,0.17,1],\"emission\":[0,0,0],\"id\":\"rib-alloy\",\"metallic\":0.67,\"roughness\":0.32,\"specular\":0.34},{\"base_color\":[0.063,0.083,0.097,1],\"emission\":[0,0,0],\"id\":\"vented-carbon\",\"metallic\":0.29,\"roughness\":0.4,\"specular\":0.34},{\"base_color\":[0.3,0.49,0.68,1],\"emission\":[0.4,0.64,0.96],\"id\":\"orbital-emission\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34},{\"base_color\":[0.54,0.46,0.36,1],\"emission\":[0,0,0],\"id\":\"bone-plaster\",\"metallic\":0,\"roughness\":0.85,\"specular\":0.34},{\"base_color\":[0.25,0.066,0.039,1],\"emission\":[0,0,0],\"id\":\"sienna-carpet\",\"metallic\":0,\"roughness\":0.96,\"specular\":0.34},{\"base_color\":[0.19,0.087,0.043,1],\"emission\":[0,0,0],\"id\":\"smoked-walnut\",\"metallic\":0,\"roughness\":0.66,\"specular\":0.34},{\"base_color\":[0.68,0.37,0.12,1],\"emission\":[0,0,0],\"id\":\"aged-bronze\",\"metallic\":0.61,\"roughness\":0.33,\"specular\":0.34},{\"base_color\":[0.74,0.69,0.56,1],\"emission\":[0,0,0],\"id\":\"ivory-linen\",\"metallic\":0,\"roughness\":0.96,\"specular\":0.34},{\"base_color\":[0.018,0.25,0.26,1],\"emission\":[0,0,0],\"id\":\"cyan-velvet\",\"metallic\":0,\"roughness\":0.89,\"specular\":0.34},{\"base_color\":[0.025,0.33,0.39,1],\"emission\":[0,0,0],\"id\":\"teal-suit\",\"metallic\":0.1,\"roughness\":0.57,\"specular\":0.34},{\"base_color\":[0.28,0.75,0.73,1],\"emission\":[0,0,0],\"id\":\"jade-trim\",\"metallic\":0.35,\"roughness\":0.4,\"specular\":0.34},{\"base_color\":[0.14,0.21,0.29,1],\"emission\":[0,0,0],\"id\":\"slate-overcoat\",\"metallic\":0,\"roughness\":0.71,\"specular\":0.34},{\"base_color\":[0.35,0.092,0.071,1],\"emission\":[0,0,0],\"id\":\"oxblood-jacket\",\"metallic\":0,\"roughness\":0.67,\"specular\":0.34},{\"base_color\":[0.57,0.34,0.24,1],\"emission\":[0,0,0],\"id\":\"warm-ochre-skin\",\"metallic\":0,\"roughness\":0.79,\"specular\":0.34},{\"base_color\":[0.51,0.37,0.25,1],\"emission\":[0,0,0],\"id\":\"olive-skin\",\"metallic\":0,\"roughness\":0.77,\"specular\":0.34},{\"base_color\":[0.36,0.22,0.157,1],\"emission\":[0,0,0],\"id\":\"sepia-skin\",\"metallic\":0,\"roughness\":0.81,\"specular\":0.34},{\"base_color\":[0.93,0.57,0.19,1],\"emission\":[0.98,0.64,0.22],\"id\":\"lamp-milkglass\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34},{\"base_color\":[0.11,0.6,0.67,1],\"emission\":[0.34,1.12,1.45],\"id\":\"ion-teal\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34},{\"base_color\":[0.77,0.52,0.25,1],\"emission\":[0.3,0.26,0.14],\"id\":\"copper-lettering\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34}],\"objects\":[{\"geometry\":\"mothership_body\",\"id\":\"mothership_body\",\"material\":\"ceramic-hull\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,-18,-2]},{\"interpolation\":\"smoothstep\",\"tick\":432000,\"value\":[0,8,3]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[49,3,1.5],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"radiator_rails\",\"id\":\"radiator_rails\",\"material\":\"rib-alloy\",\"parent\":\"mothership_body\",\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"mothership_windows\",\"id\":\"mothership_windows\",\"material\":\"orbital-emission\",\"parent\":\"mothership_body\",\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"orbital_parallax\",\"id\":\"orbital_parallax\",\"material\":\"orbital-emission\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[49,3,1],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"carpet_runner\",\"id\":\"carpet_runner\",\"material\":\"sienna-carpet\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"room_shell\",\"id\":\"room_shell\",\"material\":\"bone-plaster\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"connected_corridor\",\"id\":\"connected_corridor\",\"material\":\"smoked-walnut\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_furniture\",\"id\":\"hotel_furniture\",\"material\":\"smoked-walnut\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"bed_linen\",\"id\":\"bed_linen\",\"material\":\"ivory-linen\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"room_textile\",\"id\":\"room_textile\",\"material\":\"cyan-velvet\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"brass_inlays\",\"id\":\"brass_inlays\",\"material\":\"aged-bronze\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"practical_lamp_fixtures\",\"id\":\"practical_lamp_fixtures\",\"material\":\"lamp-milkglass\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hinged_leaf\",\"id\":\"hinged_leaf\",\"material\":\"smoked-walnut\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1005600,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1019520,\"value\":[0,-108,0]},{\"interpolation\":\"smoothstep\",\"tick\":1046400,\"value\":[0,-95,0]},{\"interpolation\":\"smoothstep\",\"tick\":1104000,\"value\":[0,-101,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.8,0,0.02],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"door_handle\",\"id\":\"door_handle\",\"material\":\"aged-bronze\",\"parent\":\"hinged_leaf\",\"tracks\":[],\"transform\":{\"position\":[1.36,1.03,-0.063],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_root\",\"id\":\"protagonist_root\",\"material\":\"teal-suit\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-1,-8,-2.4]},{\"interpolation\":\"smoothstep\",\"tick\":609600,\"value\":[-1,-8,-2.4]},{\"interpolation\":\"smoothstep\",\"tick\":620160,\"value\":[-1.05,0.86,-2.48]},{\"interpolation\":\"smoothstep\",\"tick\":864000,\"value\":[-0.63,0.87,-1.78]},{\"interpolation\":\"smoothstep\",\"tick\":1015200,\"value\":[-0.4,0.88,-0.72]},{\"interpolation\":\"smoothstep\",\"tick\":1200000,\"value\":[0.44,0.86,-1.37]},{\"interpolation\":\"smoothstep\",\"tick\":1440000,\"value\":[0.65,0.86,-1.77]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[0.16,0.86,-0.67]},{\"interpolation\":\"smoothstep\",\"tick\":2112000,\"value\":[-0.34,0.86,0.5]},{\"interpolation\":\"smoothstep\",\"tick\":2304000,\"value\":[-0.41,0.86,1.41]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[-0.3,0.85,2.04]},{\"interpolation\":\"smoothstep\",\"tick\":2448000,\"value\":[-0.42,0.23,2.56]},{\"interpolation\":\"smoothstep\",\"tick\":2736000,\"value\":[-0.42,0.23,2.56]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,166,0]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[0,68,0]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[-12,164,6]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[0,-79,0]},{\"interpolation\":\"smoothstep\",\"tick\":1632000,\"value\":[0,108,-4]},{\"interpolation\":\"smoothstep\",\"tick\":2160000,\"value\":[0,180,0]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[-8,172,0]},{\"interpolation\":\"smoothstep\",\"tick\":2448000,\"value\":[-74,157,-12]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-1.05,0.86,-2.48],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_head\",\"id\":\"protagonist_head\",\"material\":\"warm-ochre-skin\",\"parent\":\"protagonist_root\",\"tracks\":[],\"transform\":{\"position\":[0,0.63,-0.032],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hair_halo_and_brow\",\"id\":\"hair_halo_and_brow\",\"material\":\"vented-carbon\",\"parent\":\"protagonist_root\",\"tracks\":[],\"transform\":{\"position\":[0,0.678,-0.014],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"left_sleeve_and_hand\",\"id\":\"left_sleeve_and_hand\",\"material\":\"jade-trim\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[14,0,-8]},{\"interpolation\":\"smoothstep\",\"tick\":960000,\"value\":[11,0,-21]},{\"interpolation\":\"smoothstep\",\"tick\":1017600,\"value\":[37,-11,-34]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[-39,5,-30]},{\"interpolation\":\"smoothstep\",\"tick\":1872000,\"value\":[14,0,-11]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.215,0.356,-0.01],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"right_sleeve_and_hand\",\"id\":\"right_sleeve_and_hand\",\"material\":\"teal-suit\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-2,0,10]},{\"interpolation\":\"smoothstep\",\"tick\":1008000,\"value\":[-20,0,28]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[73,0,12]},{\"interpolation\":\"smoothstep\",\"tick\":1392000,\"value\":[82,0,-22]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[61,-11,14]},{\"interpolation\":\"smoothstep\",\"tick\":2160000,\"value\":[16,0,1]},{\"interpolation\":\"smoothstep\",\"tick\":2352000,\"value\":[52,0,16]},{\"interpolation\":\"smoothstep\",\"tick\":2448000,\"value\":[-15,0,17]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.214,0.355,-0.01],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_left_boot\",\"id\":\"protagonist_left_boot\",\"material\":\"vented-carbon\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[11,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":921600,\"value\":[-9,0,-3]},{\"interpolation\":\"smoothstep\",\"tick\":986400,\"value\":[7,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1015200,\"value\":[11,0,-1]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[-1,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[-14,0,4]},{\"interpolation\":\"smoothstep\",\"tick\":2208000,\"value\":[12,0,-5]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[0,0,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.105,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_right_boot\",\"id\":\"protagonist_right_boot\",\"material\":\"vented-carbon\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[-7,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":921600,\"value\":[10,0,3]},{\"interpolation\":\"smoothstep\",\"tick\":986400,\"value\":[-7,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1015200,\"value\":[-61,4,5]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[-3,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[16,0,-2]},{\"interpolation\":\"smoothstep\",\"tick\":2208000,\"value\":[-12,0,3]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[0,0,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.105,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"reactor_sidearm\",\"id\":\"reactor_sidearm\",\"material\":\"aged-bronze\",\"parent\":\"right_sleeve_and_hand\",\"tracks\":[],\"transform\":{\"position\":[0.01,-0.44,-0.1],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent\",\"id\":\"escape_agent\",\"material\":\"slate-overcoat\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.6,0.88,-1.75]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[0.6,0.88,-1.75]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[0.8,0.86,-1.5]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[0.4,0.84,-1.01]},{\"interpolation\":\"smoothstep\",\"tick\":1488000,\"value\":[0.29,0.88,-0.09]},{\"interpolation\":\"smoothstep\",\"tick\":1584000,\"value\":[0.22,0.87,1.66]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[0.53,0.86,3.41]},{\"interpolation\":\"smoothstep\",\"tick\":2064000,\"value\":[0.81,0.86,4.46]},{\"interpolation\":\"smoothstep\",\"tick\":2304000,\"value\":[0.69,0.86,4.1]},{\"interpolation\":\"smoothstep\",\"tick\":2544000,\"value\":[0.66,0.86,3.7]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,28,0]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[0,-72,-6]},{\"interpolation\":\"smoothstep\",\"tick\":1536000,\"value\":[-13,169,3]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[-9,183,0]},{\"interpolation\":\"smoothstep\",\"tick\":2208000,\"value\":[0,12,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.6,0.88,-1.75],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent_face\",\"id\":\"escape_agent_face\",\"material\":\"olive-skin\",\"parent\":\"escape_agent\",\"tracks\":[],\"transform\":{\"position\":[0,0.65,-0.025],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent_stride\",\"id\":\"escape_agent_stride\",\"material\":\"slate-overcoat\",\"parent\":\"escape_agent\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,-2]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[6,0,4]},{\"interpolation\":\"smoothstep\",\"tick\":1536000,\"value\":[-16,0,-7]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[14,0,2]},{\"interpolation\":\"smoothstep\",\"tick\":2304000,\"value\":[0,0,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent_drawing_arm\",\"id\":\"escape_agent_drawing_arm\",\"material\":\"slate-overcoat\",\"parent\":\"escape_agent\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,12]},{\"interpolation\":\"smoothstep\",\"tick\":2268000,\"value\":[-8,0,9]},{\"interpolation\":\"smoothstep\",\"tick\":2347200,\"value\":[74,-2,11]},{\"interpolation\":\"smoothstep\",\"tick\":2404800,\"value\":[88,0,1]},{\"interpolation\":\"smoothstep\",\"tick\":2544000,\"value\":[76,2,9]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.24,0.37,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"disruptor_prop\",\"id\":\"disruptor_prop\",\"material\":\"ceramic-hull\",\"parent\":\"escape_agent_drawing_arm\",\"tracks\":[],\"transform\":{\"position\":[0.005,-0.438,-0.104],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_agent\",\"id\":\"hotel_agent\",\"material\":\"oxblood-jacket\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.22,0.87,-0.68]},{\"interpolation\":\"smoothstep\",\"tick\":1104000,\"value\":[-0.18,0.86,-0.98]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[-0.9,0.84,-1.7]},{\"interpolation\":\"smoothstep\",\"tick\":1430400,\"value\":[-1.23,0.31,-1.28]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,-5,0]},{\"interpolation\":\"smoothstep\",\"tick\":1104000,\"value\":[0,37,0]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[9,16,-11]},{\"interpolation\":\"smoothstep\",\"tick\":1430400,\"value\":[89,45,-7]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.22,0.87,-0.68],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_agent_face\",\"id\":\"hotel_agent_face\",\"material\":\"sepia-skin\",\"parent\":\"hotel_agent\",\"tracks\":[],\"transform\":{\"position\":[0,0.64,-0.021],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_agent_boots_and_sleeves\",\"id\":\"hotel_agent_boots_and_sleeves\",\"material\":\"oxblood-jacket\",\"parent\":\"hotel_agent\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[1,0,-1]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[4,3,-11]},{\"interpolation\":\"smoothstep\",\"tick\":1440000,\"value\":[14,-2,4]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"ion_assembly\",\"id\":\"ion_assembly\",\"material\":\"ion-teal\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"step\",\"tick\":0,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":612000,\"value\":[-1.05,1.11,-2.48]},{\"interpolation\":\"step\",\"tick\":640800,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":1298400,\"value\":[-0.13,1.28,-1.53]},{\"interpolation\":\"step\",\"tick\":1314240,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":2395200,\"value\":[0.13,1.36,3.15]},{\"interpolation\":\"step\",\"tick\":2405760,\"value\":[12,-12,30]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.scale\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[1,1,1]},{\"interpolation\":\"smoothstep\",\"tick\":609600,\"value\":[0.77,0.52,0.77]},{\"interpolation\":\"smoothstep\",\"tick\":637440,\"value\":[1.6,2,1.6]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[0.72,0.51,2.1]},{\"interpolation\":\"smoothstep\",\"tick\":1310880,\"value\":[1.42,0.5,2.1]},{\"interpolation\":\"smoothstep\",\"tick\":2395200,\"value\":[0.8,0.42,1.3]},{\"interpolation\":\"smoothstep\",\"tick\":2405760,\"value\":[2.4,0.6,1]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[12,-12,30],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"latchkey_lettering\",\"id\":\"latchkey_lettering\",\"material\":\"copper-lettering\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[-46,2.0,-4.7],\"rotation\":[0,0,0],\"scale\":[1,1,1]}}],\"provenance\":{\"authored\":\"Latchkey Protocol\",\"clean_room\":\"Original procedural nodewerk scene.\"},\"tick_rate_hz\":48000,\"version\":1}"
-  input geometry assembly_mothership_body_to_latchkey_lettering.out
+  param production "{\"audio_cue_bindings\":{\"arc-contact\":\"arc-contact\",\"arc-onset\":\"arc-onset\",\"disruptor\":\"disruptor\",\"disruptor-halo\":\"disruptor-halo\",\"door-kick\":\"door-kick\",\"door-stop\":\"door-stop\",\"draw-latch\":\"draw-latch\",\"escape-first-step\":\"escape-first-step\",\"escape-second-step\":\"escape-second-step\",\"floor-contact\":\"floor-contact\",\"hall-step\":\"hall-step\",\"heel-contact\":\"heel-contact\",\"red-agent-fall\":\"red-agent-fall\",\"teleport-lock\":\"teleport-lock\",\"teleport-rise\":\"teleport-rise\"},\"effects\":{\"bloom\":{\"intensity\":0.18,\"radius\":0,\"threshold\":0.66},\"tonemap\":{\"exposure\":1.21,\"gamma\":2.2,\"operator\":\"reinhard\"}},\"flash\":{\"cue\":\"arc-contact\",\"duration_ticks\":9120,\"light\":\"pulse-reflection\"},\"geometry_budget\":{\"max_depth\":32,\"max_evaluation_steps\":1048576,\"max_generated_primitives\":131072,\"max_memory_bytes\":67108864,\"max_nodes\":512,\"max_repetition_instances\":4096},\"particles\":{\"emitter\":{\"count\":88,\"depth_bias\":0.003,\"direction\":[-0.52,0.35,-0.27],\"drag\":0.23,\"gravity\":[0,-0.39,0],\"id\":\"ion_motes\",\"lifetime_ticks\":36000,\"material\":\"ion-teal\",\"origin\":[12,-12,30],\"origin_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"step\",\"tick\":0,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":612000,\"value\":[-1.04,1.01,-2.48]},{\"interpolation\":\"step\",\"tick\":642240,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":1304640,\"value\":[-0.7009685066681597,0.8899399115473353,-1.6644755923350567]},{\"interpolation\":\"step\",\"tick\":1316640,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":2404320,\"value\":[-0.190766193300289,0.8989259777682225,2.194242432328697]},{\"interpolation\":\"step\",\"tick\":2419200,\"value\":[12,-12,30]}],\"value_type\":\"vec3\"},\"seed\":7740,\"size_end\":0.007,\"size_start\":0.027,\"speed_max\":2.5,\"speed_min\":0.34,\"spread_degrees\":67}},\"rendering\":{\"epsilon\":0.002,\"height\":1080,\"max_distance\":48,\"max_steps\":35,\"miss_radiance\":[0.028,0.036,0.053],\"reflection_bounces\":0,\"regions\":[{\"maximum_luma\":1.5,\"minimum_luma\":0.008,\"name\":\"center\",\"rect\":[0.2,0.2,0.8,0.8]}],\"samples\":1,\"shadows\":true,\"tolerances\":{\"max_abs_channel_error\":0.02,\"rmse\":0.01},\"width\":1920,\"work_profile\":\"production-v1\"},\"transport_script\":{\"forward_at\":2188800,\"freeze_at\":1872000,\"resume_at\":1982400,\"reverse_at\":2112000}}"
+  param scene "{\"bounds\":{\"maximum\":[190,140,180],\"minimum\":[-190,-120,-180]},\"cameras\":[{\"id\":\"presentation\",\"shots\":[{\"end_tick\":432000,\"id\":\"orbital_ferry\",\"position\":[40,5.3,10],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[40,5.3,10]},{\"interpolation\":\"smoothstep\",\"tick\":432000,\"value\":[43.6,4.25,7.2]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":45,\"near\":0.05},\"start_tick\":0,\"target\":[48.5,3.1,0],\"up\":[0,1,0]},{\"end_tick\":816000,\"id\":\"quiet_suite\",\"position\":[-2.15,1.45,-4.03],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":432000,\"value\":[-2.15,1.45,-4.03]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[-1.9,1.5,-3.88]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":61,\"near\":0.05},\"start_tick\":432000,\"target\":[-0.27,0.88,-2.8],\"up\":[0,1,0]},{\"end_tick\":1248000,\"id\":\"brass_hinge\",\"position\":[1.55,1.2,-2.05],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[1.55,1.2,-2.05]},{\"interpolation\":\"smoothstep\",\"tick\":1027200,\"value\":[1.44,0.98,-1.8]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[1.32,1.34,-2.42]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":57,\"near\":0.05},\"start_tick\":816000,\"target\":[-0.19,0.9,-0.31],\"up\":[0,1,0]},{\"end_tick\":1776000,\"id\":\"agents_and_exit\",\"position\":[-2.29,1.46,-0.76],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[-2.29,1.46,-0.76]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[-1.82,1.44,-1.04]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":58,\"near\":0.05},\"start_tick\":1248000,\"target\":[0.25,1.03,-1.28],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[0.12,1.11,-1.35]},{\"interpolation\":\"smoothstep\",\"tick\":1440000,\"value\":[0.28,1.25,-0.51]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[0.21,1.16,0.38]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":2256000,\"id\":\"frozen_dolly\",\"position\":[1.04,1.41,-1.94],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[1.04,1.41,-1.94]},{\"interpolation\":\"smoothstep\",\"tick\":2016000,\"value\":[1.1,1.54,-0.98]},{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.58,1.3,-0.32]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":53,\"near\":0.05},\"start_tick\":1776000,\"target\":[-0.08,1.01,-0.55],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[-0.1,1.04,-1.14]},{\"interpolation\":\"smoothstep\",\"tick\":2016000,\"value\":[-0.02,1.01,-0.45]},{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.1,1.14,0.18]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":2832000,\"id\":\"agent_draws\",\"position\":[-0.98,1.29,1.01],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[-0.98,1.29,1.01]},{\"interpolation\":\"smoothstep\",\"tick\":2832000,\"value\":[-0.76,1.33,2.02]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":49,\"near\":0.05},\"start_tick\":2256000,\"target\":[0.36,1.11,3.82],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.35,1.07,3.54]},{\"interpolation\":\"smoothstep\",\"tick\":2688000,\"value\":[0.44,1.18,3.78]},{\"interpolation\":\"smoothstep\",\"tick\":2832000,\"value\":[-0.23,1.06,2.36]}],\"value_type\":\"vec3\"},\"up\":[0,1,0]},{\"end_tick\":3168000,\"id\":\"fall_and_exit\",\"position\":[1.18,1.05,3.55],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2832000,\"value\":[1.18,1.05,3.55]},{\"interpolation\":\"smoothstep\",\"tick\":3168000,\"value\":[0.63,0.77,2.91]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":56,\"near\":0.05},\"start_tick\":2832000,\"target\":[-0.32,0.59,2.42],\"up\":[0,1,0]},{\"end_tick\":3552000,\"id\":\"latchkey_end\",\"position\":[-46,2,-0.58],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":3168000,\"value\":[-46,2,-0.58]},{\"interpolation\":\"smoothstep\",\"tick\":3552000,\"value\":[-46,2,-1.33]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":105,\"fov_degrees\":46,\"near\":0.05},\"start_tick\":3168000,\"target\":[-46,2,-4.7],\"up\":[0,1,0]}]}],\"cues\":[{\"id\":\"teleport-rise\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":612000},{\"id\":\"teleport-lock\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":626880},{\"id\":\"heel-contact\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":996960},{\"id\":\"door-kick\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1015200},{\"id\":\"door-stop\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1046400},{\"id\":\"arc-onset\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1298400},{\"id\":\"arc-contact\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1304640},{\"id\":\"red-agent-fall\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1430400},{\"id\":\"escape-first-step\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1488000},{\"id\":\"escape-second-step\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1584000},{\"id\":\"hall-step\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":1718400},{\"id\":\"draw-latch\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2272800},{\"id\":\"disruptor\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2395200},{\"id\":\"disruptor-halo\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2404320},{\"id\":\"floor-contact\",\"kind\":\"action\",\"policy\":\"one-shot\",\"tick\":2448000}],\"cuts\":[432000,816000,1248000,1776000,2256000,2832000,3168000],\"duration_ticks\":3552000,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1,0.77,0.58],\"id\":\"warm-room\",\"intensity\":11,\"position\":[-1.1,2.25,-2.7],\"range\":8,\"type\":\"point\"},{\"color\":[0.42,0.74,1],\"id\":\"corridor-blue\",\"intensity\":13,\"position\":[0.9,2.34,2.6],\"range\":10,\"type\":\"point\"},{\"color\":[0.68,0.85,1],\"id\":\"orbit-rake\",\"intensity\":76,\"position\":[44,7,6],\"range\":26,\"type\":\"point\"},{\"color\":[0.17,0.9,1],\"id\":\"pulse-reflection\",\"intensity\":21,\"position\":[-0.542917,0.93373,-1.640691],\"range\":5,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.29,0.39,0.43,1],\"emission\":[0,0,0],\"id\":\"ceramic-hull\",\"metallic\":0.7,\"roughness\":0.29,\"specular\":0.34},{\"base_color\":[0.58,0.37,0.17,1],\"emission\":[0,0,0],\"id\":\"rib-alloy\",\"metallic\":0.67,\"roughness\":0.32,\"specular\":0.34},{\"base_color\":[0.063,0.083,0.097,1],\"emission\":[0,0,0],\"id\":\"vented-carbon\",\"metallic\":0.29,\"roughness\":0.4,\"specular\":0.34},{\"base_color\":[0.3,0.49,0.68,1],\"emission\":[0.4,0.64,0.96],\"id\":\"orbital-emission\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34},{\"base_color\":[0.54,0.46,0.36,1],\"emission\":[0,0,0],\"id\":\"bone-plaster\",\"metallic\":0,\"roughness\":0.85,\"specular\":0.34},{\"base_color\":[0.25,0.066,0.039,1],\"emission\":[0,0,0],\"id\":\"sienna-carpet\",\"metallic\":0,\"roughness\":0.96,\"specular\":0.34},{\"base_color\":[0.19,0.087,0.043,1],\"emission\":[0,0,0],\"id\":\"smoked-walnut\",\"metallic\":0,\"roughness\":0.66,\"specular\":0.34},{\"base_color\":[0.68,0.37,0.12,1],\"emission\":[0,0,0],\"id\":\"aged-bronze\",\"metallic\":0.61,\"roughness\":0.33,\"specular\":0.34},{\"base_color\":[0.74,0.69,0.56,1],\"emission\":[0,0,0],\"id\":\"ivory-linen\",\"metallic\":0,\"roughness\":0.96,\"specular\":0.34},{\"base_color\":[0.018,0.25,0.26,1],\"emission\":[0,0,0],\"id\":\"cyan-velvet\",\"metallic\":0,\"roughness\":0.89,\"specular\":0.34},{\"base_color\":[0.025,0.33,0.39,1],\"emission\":[0,0,0],\"id\":\"teal-suit\",\"metallic\":0.1,\"roughness\":0.57,\"specular\":0.34},{\"base_color\":[0.28,0.75,0.73,1],\"emission\":[0,0,0],\"id\":\"jade-trim\",\"metallic\":0.35,\"roughness\":0.4,\"specular\":0.34},{\"base_color\":[0.14,0.21,0.29,1],\"emission\":[0,0,0],\"id\":\"slate-overcoat\",\"metallic\":0,\"roughness\":0.71,\"specular\":0.34},{\"base_color\":[0.35,0.092,0.071,1],\"emission\":[0,0,0],\"id\":\"oxblood-jacket\",\"metallic\":0,\"roughness\":0.67,\"specular\":0.34},{\"base_color\":[0.57,0.34,0.24,1],\"emission\":[0,0,0],\"id\":\"warm-ochre-skin\",\"metallic\":0,\"roughness\":0.79,\"specular\":0.34},{\"base_color\":[0.51,0.37,0.25,1],\"emission\":[0,0,0],\"id\":\"olive-skin\",\"metallic\":0,\"roughness\":0.77,\"specular\":0.34},{\"base_color\":[0.36,0.22,0.157,1],\"emission\":[0,0,0],\"id\":\"sepia-skin\",\"metallic\":0,\"roughness\":0.81,\"specular\":0.34},{\"base_color\":[0.93,0.57,0.19,1],\"emission\":[0.98,0.64,0.22],\"id\":\"lamp-milkglass\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34},{\"base_color\":[0.11,0.6,0.67,1],\"emission\":[0.34,1.12,1.45],\"id\":\"ion-teal\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34},{\"base_color\":[0.77,0.52,0.25,1],\"emission\":[0.3,0.26,0.14],\"id\":\"copper-lettering\",\"metallic\":0,\"roughness\":0.55,\"specular\":0.34}],\"objects\":[{\"geometry\":\"mothership_body\",\"id\":\"mothership_body\",\"material\":\"ceramic-hull\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,-18,-2]},{\"interpolation\":\"smoothstep\",\"tick\":432000,\"value\":[0,8,3]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[49,3,1.5],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"radiator_rails\",\"id\":\"radiator_rails\",\"material\":\"rib-alloy\",\"parent\":\"mothership_body\",\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"mothership_windows\",\"id\":\"mothership_windows\",\"material\":\"orbital-emission\",\"parent\":\"mothership_body\",\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"orbital_parallax\",\"id\":\"orbital_parallax\",\"material\":\"orbital-emission\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[49,3,1],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"carpet_runner\",\"id\":\"carpet_runner\",\"material\":\"sienna-carpet\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"room_shell\",\"id\":\"room_shell\",\"material\":\"bone-plaster\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"connected_corridor\",\"id\":\"connected_corridor\",\"material\":\"smoked-walnut\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_furniture\",\"id\":\"hotel_furniture\",\"material\":\"smoked-walnut\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"bed_linen\",\"id\":\"bed_linen\",\"material\":\"ivory-linen\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"room_textile\",\"id\":\"room_textile\",\"material\":\"cyan-velvet\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"brass_inlays\",\"id\":\"brass_inlays\",\"material\":\"aged-bronze\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"practical_lamp_fixtures\",\"id\":\"practical_lamp_fixtures\",\"material\":\"lamp-milkglass\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hinged_leaf\",\"id\":\"hinged_leaf\",\"material\":\"smoked-walnut\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1014960,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1023840,\"value\":[0,-108,0]},{\"interpolation\":\"smoothstep\",\"tick\":1046400,\"value\":[0,-95,0]},{\"interpolation\":\"smoothstep\",\"tick\":1104000,\"value\":[0,-101,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.8,0,0.02],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_root\",\"id\":\"protagonist_root\",\"material\":\"teal-suit\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-1,-8,-2.4]},{\"interpolation\":\"smoothstep\",\"tick\":609600,\"value\":[-1,-8,-2.4]},{\"interpolation\":\"smoothstep\",\"tick\":620160,\"value\":[-1.05,0.86,-2.48]},{\"interpolation\":\"smoothstep\",\"tick\":864000,\"value\":[-0.63,0.87,-1.78]},{\"interpolation\":\"smoothstep\",\"tick\":1015200,\"value\":[-0.4,0.88,-0.663]},{\"interpolation\":\"smoothstep\",\"tick\":1200000,\"value\":[0.44,0.86,-1.37]},{\"interpolation\":\"smoothstep\",\"tick\":1440000,\"value\":[0.65,0.86,-1.77]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[0.16,0.86,-0.67]},{\"interpolation\":\"smoothstep\",\"tick\":2112000,\"value\":[-0.34,0.86,0.5]},{\"interpolation\":\"smoothstep\",\"tick\":2304000,\"value\":[-0.41,0.86,1.41]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[-0.3,0.85,2.04]},{\"interpolation\":\"smoothstep\",\"tick\":2448000,\"value\":[-0.42,0.23,2.56]},{\"interpolation\":\"smoothstep\",\"tick\":2736000,\"value\":[-0.42,0.23,2.56]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,166,0]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[0,68,0]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[-12,164,6]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[0,-79,0]},{\"interpolation\":\"smoothstep\",\"tick\":1632000,\"value\":[0,108,-4]},{\"interpolation\":\"smoothstep\",\"tick\":2160000,\"value\":[0,180,0]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[-8,172,0]},{\"interpolation\":\"smoothstep\",\"tick\":2448000,\"value\":[-74,157,-12]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-1.05,0.86,-2.48],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_head\",\"id\":\"protagonist_head\",\"material\":\"warm-ochre-skin\",\"parent\":\"protagonist_root\",\"tracks\":[],\"transform\":{\"position\":[0,0.63,-0.032],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hair_halo_and_brow\",\"id\":\"hair_halo_and_brow\",\"material\":\"vented-carbon\",\"parent\":\"protagonist_root\",\"tracks\":[],\"transform\":{\"position\":[0,0.678,-0.014],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"left_sleeve_and_hand\",\"id\":\"left_sleeve_and_hand\",\"material\":\"jade-trim\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[14,0,-8]},{\"interpolation\":\"smoothstep\",\"tick\":960000,\"value\":[11,0,-21]},{\"interpolation\":\"smoothstep\",\"tick\":1017600,\"value\":[37,-11,-34]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[-39,5,-30]},{\"interpolation\":\"smoothstep\",\"tick\":1872000,\"value\":[14,0,-11]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.215,0.356,-0.01],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"right_sleeve_and_hand\",\"id\":\"right_sleeve_and_hand\",\"material\":\"teal-suit\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-2,0,10]},{\"interpolation\":\"smoothstep\",\"tick\":1008000,\"value\":[-20,0,28]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[73,0,12]},{\"interpolation\":\"smoothstep\",\"tick\":1392000,\"value\":[82,0,-22]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[61,-11,14]},{\"interpolation\":\"smoothstep\",\"tick\":2160000,\"value\":[16,0,1]},{\"interpolation\":\"smoothstep\",\"tick\":2352000,\"value\":[52,0,16]},{\"interpolation\":\"smoothstep\",\"tick\":2448000,\"value\":[-15,0,17]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.214,0.355,-0.01],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_left_boot\",\"id\":\"protagonist_left_boot\",\"material\":\"vented-carbon\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[11,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":921600,\"value\":[-9,0,-3]},{\"interpolation\":\"smoothstep\",\"tick\":986400,\"value\":[7,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1015200,\"value\":[11,0,-1]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[-1,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[-14,0,4]},{\"interpolation\":\"smoothstep\",\"tick\":2208000,\"value\":[12,0,-5]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[0,0,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.105,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"protagonist_right_boot\",\"id\":\"protagonist_right_boot\",\"material\":\"vented-carbon\",\"parent\":\"protagonist_root\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":816000,\"value\":[-7,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":921600,\"value\":[10,0,3]},{\"interpolation\":\"smoothstep\",\"tick\":986400,\"value\":[-7,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1015200,\"value\":[61,4,5]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[-3,0,0]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[16,0,-2]},{\"interpolation\":\"smoothstep\",\"tick\":2208000,\"value\":[-12,0,3]},{\"interpolation\":\"smoothstep\",\"tick\":2400000,\"value\":[0,0,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.105,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"reactor_sidearm\",\"id\":\"reactor_sidearm\",\"material\":\"aged-bronze\",\"parent\":\"right_sleeve_and_hand\",\"tracks\":[],\"transform\":{\"position\":[0.01,-0.44,-0.1],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent\",\"id\":\"escape_agent\",\"material\":\"slate-overcoat\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.98,0.88,-2.2]},{\"interpolation\":\"smoothstep\",\"tick\":1056000,\"value\":[0.98,0.88,-2.2]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[0.8,0.86,-1.5]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[0.4,0.84,-1.01]},{\"interpolation\":\"smoothstep\",\"tick\":1488000,\"value\":[0.29,0.88,-0.09]},{\"interpolation\":\"smoothstep\",\"tick\":1584000,\"value\":[0.22,0.87,1.66]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[0.53,0.86,3.41]},{\"interpolation\":\"smoothstep\",\"tick\":2064000,\"value\":[0.81,0.86,4.46]},{\"interpolation\":\"smoothstep\",\"tick\":2304000,\"value\":[0.69,0.86,4.1]},{\"interpolation\":\"smoothstep\",\"tick\":2544000,\"value\":[0.66,0.86,3.7]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,28,0]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[0,-72,-6]},{\"interpolation\":\"smoothstep\",\"tick\":1536000,\"value\":[-13,169,3]},{\"interpolation\":\"smoothstep\",\"tick\":1776000,\"value\":[-9,183,0]},{\"interpolation\":\"smoothstep\",\"tick\":2208000,\"value\":[0,12,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.98,0.88,-2.2],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent_face\",\"id\":\"escape_agent_face\",\"material\":\"olive-skin\",\"parent\":\"escape_agent\",\"tracks\":[],\"transform\":{\"position\":[0,0.65,-0.025],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent_stride\",\"id\":\"escape_agent_stride\",\"material\":\"slate-overcoat\",\"parent\":\"escape_agent\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,-2]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[6,0,4]},{\"interpolation\":\"smoothstep\",\"tick\":1536000,\"value\":[-16,0,-7]},{\"interpolation\":\"smoothstep\",\"tick\":1728000,\"value\":[14,0,2]},{\"interpolation\":\"smoothstep\",\"tick\":2304000,\"value\":[0,0,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"escape_agent_drawing_arm\",\"id\":\"escape_agent_drawing_arm\",\"material\":\"slate-overcoat\",\"parent\":\"escape_agent\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,0,12]},{\"interpolation\":\"smoothstep\",\"tick\":2268000,\"value\":[-8,0,9]},{\"interpolation\":\"smoothstep\",\"tick\":2347200,\"value\":[74,-2,11]},{\"interpolation\":\"smoothstep\",\"tick\":2404800,\"value\":[88,0,1]},{\"interpolation\":\"smoothstep\",\"tick\":2544000,\"value\":[76,2,9]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0.24,0.37,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"disruptor_prop\",\"id\":\"disruptor_prop\",\"material\":\"ceramic-hull\",\"parent\":\"escape_agent_drawing_arm\",\"tracks\":[],\"transform\":{\"position\":[0.005,-0.438,-0.104],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_agent\",\"id\":\"hotel_agent\",\"material\":\"oxblood-jacket\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-0.96,0.87,-0.73]},{\"interpolation\":\"smoothstep\",\"tick\":1104000,\"value\":[-0.64,0.86,-0.98]},{\"interpolation\":\"smoothstep\",\"tick\":1296000,\"value\":[-0.9,0.84,-1.7]},{\"interpolation\":\"smoothstep\",\"tick\":1430400,\"value\":[-1.23,0.31,-1.28]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0,-5,0]},{\"interpolation\":\"smoothstep\",\"tick\":1104000,\"value\":[0,37,0]},{\"interpolation\":\"smoothstep\",\"tick\":1344000,\"value\":[9,16,-11]},{\"interpolation\":\"smoothstep\",\"tick\":1430400,\"value\":[89,45,-7]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[-0.96,0.87,-0.73],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_agent_face\",\"id\":\"hotel_agent_face\",\"material\":\"sepia-skin\",\"parent\":\"hotel_agent\",\"tracks\":[],\"transform\":{\"position\":[0,0.64,-0.021],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"hotel_agent_boots_and_sleeves\",\"id\":\"hotel_agent_boots_and_sleeves\",\"material\":\"oxblood-jacket\",\"parent\":\"hotel_agent\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[1,0,-1]},{\"interpolation\":\"smoothstep\",\"tick\":1248000,\"value\":[4,3,-11]},{\"interpolation\":\"smoothstep\",\"tick\":1440000,\"value\":[14,-2,4]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[0,0,0],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"latchkey_lettering\",\"id\":\"latchkey_lettering\",\"material\":\"copper-lettering\",\"parent\":null,\"tracks\":[],\"transform\":{\"position\":[-46,2.0,-4.7],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"corridor_energy_ray\",\"id\":\"corridor_energy_ray\",\"material\":\"ion-teal\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"step\",\"tick\":0,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":1298400,\"value\":[0.4953214359533228,1.2213874871449768,-1.4844526256352961]},{\"interpolation\":\"linear\",\"tick\":1304640,\"value\":[-0.14113565952202134,1.045048830644237,-1.5802294857612842]},{\"interpolation\":\"step\",\"tick\":1308240,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":2395200,\"value\":[0.4774742834394792,1.2754209524214248,3.0438420152039165]},{\"interpolation\":\"linear\",\"tick\":2404320,\"value\":[0.15193566522823865,1.0920084563540708,2.629952878180341]},{\"interpolation\":\"step\",\"tick\":2407920,\"value\":[12,-12,30]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.rotation\",\"keys\":[{\"interpolation\":\"step\",\"tick\":1298399,\"value\":[15.321802330401324,-98.55790667622801,0]},{\"interpolation\":\"step\",\"tick\":2395199,\"value\":[19.203902487120743,-141.81368269189858,0]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[12,-12,30],\"rotation\":[0,0,0],\"scale\":[1,1,1]}},{\"geometry\":\"ion_assembly\",\"id\":\"ion_assembly\",\"material\":\"ion-teal\",\"parent\":null,\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"step\",\"tick\":0,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":612000,\"value\":[-1.05,1.11,-2.48]},{\"interpolation\":\"step\",\"tick\":640800,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":1304640,\"value\":[-0.7009685066681597,0.8899399115473353,-1.6644755923350567]},{\"interpolation\":\"step\",\"tick\":1314240,\"value\":[12,-12,30]},{\"interpolation\":\"step\",\"tick\":2404320,\"value\":[-0.190766193300289,0.8989259777682225,2.194242432328697]},{\"interpolation\":\"step\",\"tick\":2418720,\"value\":[12,-12,30]}],\"value_type\":\"vec3\"},{\"channel\":\"transform.scale\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[1,1,1]},{\"interpolation\":\"smoothstep\",\"tick\":609600,\"value\":[0.77,0.52,0.77]},{\"interpolation\":\"smoothstep\",\"tick\":637440,\"value\":[1.6,2,1.6]},{\"interpolation\":\"smoothstep\",\"tick\":1304160,\"value\":[0.24,0.35,0.19]},{\"interpolation\":\"smoothstep\",\"tick\":1313760,\"value\":[0.95,0.75,0.82]},{\"interpolation\":\"smoothstep\",\"tick\":2403840,\"value\":[0.29,0.48,0.29]},{\"interpolation\":\"smoothstep\",\"tick\":2418720,\"value\":[1.13,1.32,0.98]}],\"value_type\":\"vec3\"}],\"transform\":{\"position\":[12,-12,30],\"rotation\":[0,0,0],\"scale\":[1,1,1]}}],\"provenance\":{\"authored\":\"Latchkey Protocol\",\"clean_room\":\"Original procedural nodewerk scene.\"},\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry assembly_mothership_body_to_ion_assembly.out
 node hair_halo_and_brow nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_207.out
-  input b solid_212.out
-node hinged_leaf nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.79 1.065 0
-  input child solid_172.out
+  input a solid_209.out
+  input b solid_214.out
+node hinged_leaf nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a solid_172.out
+  input b solid_177.out
 node hotel_agent nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 1 0.99 1
-  input child solid_344.out
+  input child solid_346.out
 node hotel_agent_boots_and_sleeves nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_371.out
-  input b solid_396.out
+  input a solid_373.out
+  input b solid_398.out
 node hotel_agent_face nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_355.out
-  input b solid_365.out
+  input a solid_357.out
+  input b solid_367.out
 node hotel_furniture nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_105.out
   input b solid_110.out
@@ -158,14 +159,14 @@ node hotel_screen nw.render.present@1.0.0 frequency=frame residency=gpu
 node ion_assembly nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis x
   param degrees 72
-  input child solid_420.out
+  input child solid_477.out
 node latchkey_lettering nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_422.out
   input b solid_469.out
 node left_sleeve_and_hand nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_215.out
-  input b solid_217.out
+  input a solid_217.out
+  input b solid_219.out
 node mothership_body nw.geom.subtract@1.0.0 frequency=initialization residency=logical
   input a solid_002.out
   input b solid_016.out
@@ -179,30 +180,30 @@ node practical_lamp_fixtures nw.geom.union@1.0.0 frequency=initialization reside
   input a solid_163.out
   input b solid_165.out
 node protagonist_head nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_191.out
-  input b solid_201.out
+  input a solid_193.out
+  input b solid_203.out
 node protagonist_left_boot nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.021
-  input a solid_235.out
-  input b solid_238.out
+  input a solid_237.out
+  input b solid_240.out
 node protagonist_right_boot nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.021
-  input a solid_246.out
-  input b solid_249.out
+  input a solid_248.out
+  input b solid_251.out
 node protagonist_root nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.05
-  input a solid_181.out
-  input b solid_184.out
+  input a solid_183.out
+  input b solid_186.out
 node radiator_rails nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_019.out
   input b solid_024.out
 node reactor_sidearm nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_257.out
-  input b solid_258.out
+  input a solid_259.out
+  input b solid_260.out
 node right_sleeve_and_hand nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_225.out
-  input b solid_227.out
+  input a solid_227.out
+  input b solid_229.out
 node room_shell nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_074.out
   input b solid_082.out
@@ -639,701 +640,707 @@ node solid_169 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
   input child solid_170.out
 node solid_170 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.21 0.026 0.12
-node solid_172 nw.geom.subtract@1.0.0 frequency=initialization residency=logical
-  input a solid_173.out
-  input b solid_174.out
-node solid_173 nw.geom.box@1.0.0 frequency=initialization residency=logical
+node solid_172 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.79 1.065 0
+  input child solid_173.out
+node solid_173 nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a solid_174.out
+  input b solid_175.out
+node solid_174 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.79 1.045 0.058
-node solid_174 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_175 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 0 -0.058
-  input child solid_175.out
-node solid_175 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  input child solid_176.out
+node solid_176 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.57 0.79 0.03
-node solid_177 nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 0.02 0.13 0.024
-node solid_178 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.033 0 -0.044
-  input child solid_179.out
+node solid_177 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 1.36 1.03 -0.063
+  input child solid_178.out
+node solid_178 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a solid_179.out
+  input b solid_180.out
 node solid_179 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.02 0.13 0.024
+node solid_180 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.033 0 -0.044
+  input child solid_181.out
+node solid_181 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.078 0.023 0.041
-node solid_181 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_183 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 0.24 0
-  input child solid_182.out
-node solid_182 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_184.out
+node solid_184 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.82 1.18 0.55
-  input child solid_183.out
-node solid_183 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_185.out
+node solid_185 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.27
-node solid_184 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_186 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.05
-  input a solid_185.out
-  input b solid_188.out
-node solid_185 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_187.out
+  input b solid_190.out
+node solid_187 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.06 -0.012
-  input child solid_186.out
-node solid_186 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_188.out
+node solid_188 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.75 0.8 0.59
-  input child solid_187.out
-node solid_187 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.28
-node solid_188 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.028 0.016
   input child solid_189.out
-node solid_189 nw.geom.box@1.0.0 frequency=initialization residency=logical
+node solid_189 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.28
+node solid_190 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.028 0.016
+  input child solid_191.out
+node solid_191 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.19 0.055 0.157
-node solid_191 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_193 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.023
-  input a solid_192.out
-  input b solid_194.out
-node solid_192 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input a solid_194.out
+  input b solid_196.out
+node solid_194 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 1.2 0.87
-  input child solid_193.out
-node solid_193 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_195.out
+node solid_195 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.128
-node solid_194 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_196 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.023
-  input a solid_195.out
-  input b solid_198.out
-node solid_195 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_197.out
+  input b solid_200.out
+node solid_197 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.068 -0.032
-  input child solid_196.out
-node solid_196 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_198.out
+node solid_198 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.95 0.7 0.86
-  input child solid_197.out
-node solid_197 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.098
-node solid_198 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.015 -0.114
   input child solid_199.out
-node solid_199 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_199 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.098
+node solid_200 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.015 -0.114
+  input child solid_201.out
+node solid_201 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.5 0.85 1
-  input child solid_200.out
-node solid_200 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_202.out
+node solid_202 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.043
-node solid_201 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_202.out
-  input b solid_204.out
-node solid_202 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.102 -0.003 0
-  input child solid_203.out
-node solid_203 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.03
+node solid_203 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a solid_204.out
+  input b solid_206.out
 node solid_204 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.102 -0.003 0
+  param offset 0.102 -0.003 0
   input child solid_205.out
 node solid_205 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.03
+node solid_206 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.102 -0.003 0
+  input child solid_207.out
+node solid_207 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.029
-node solid_207 nw.geom.subtract@1.0.0 frequency=initialization residency=logical
-  input a solid_208.out
-  input b solid_210.out
-node solid_208 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_209 nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a solid_210.out
+  input b solid_212.out
+node solid_210 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.95 1 0.94
-  input child solid_209.out
-node solid_209 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.133
-node solid_210 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.03 -0.095
   input child solid_211.out
-node solid_211 nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 0.13 0.089 0.12
+node solid_211 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.133
 node solid_212 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 0.012 -0.09
+  param offset 0 -0.03 -0.095
   input child solid_213.out
 node solid_213 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.13 0.089 0.12
+node solid_214 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.012 -0.09
+  input child solid_215.out
+node solid_215 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.094 0.015 0.033
-node solid_215 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_217 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.13 0
-  input child solid_216.out
-node solid_216 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_218.out
+node solid_218 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.128
   param radius 0.063
-node solid_217 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_219 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_218.out
-  input b solid_221.out
-node solid_218 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_220.out
+  input b solid_223.out
+node solid_220 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.343 -0.055
-  input child solid_219.out
-node solid_219 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_221.out
+node solid_221 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis x
   param degrees -19
-  input child solid_220.out
-node solid_220 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.118
-  param radius 0.046
-node solid_221 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.012 -0.461 -0.09
   input child solid_222.out
-node solid_222 nw.geom.scale@1.0.0 frequency=initialization residency=logical
-  param scale 0.66 1.04 0.72
-  input child solid_223.out
-node solid_223 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.052
-node solid_225 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.13 0
-  input child solid_226.out
-node solid_226 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.128
-  param radius 0.063
-node solid_227 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.022
-  input a solid_228.out
-  input b solid_231.out
-node solid_228 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.343 -0.055
-  input child solid_229.out
-node solid_229 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis x
-  param degrees -19
-  input child solid_230.out
-node solid_230 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+node solid_222 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.118
   param radius 0.046
-node solid_231 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.012 -0.461 -0.09
-  input child solid_232.out
-node solid_232 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_223 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.012 -0.461 -0.09
+  input child solid_224.out
+node solid_224 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.66 1.04 0.72
-  input child solid_233.out
-node solid_233 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_225.out
+node solid_225 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.052
-node solid_235 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_227 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.13 0
+  input child solid_228.out
+node solid_228 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.128
+  param radius 0.063
+node solid_229 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.022
+  input a solid_230.out
+  input b solid_233.out
+node solid_230 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.343 -0.055
+  input child solid_231.out
+node solid_231 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis x
+  param degrees -19
+  input child solid_232.out
+node solid_232 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.118
+  param radius 0.046
+node solid_233 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.012 -0.461 -0.09
+  input child solid_234.out
+node solid_234 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 0.66 1.04 0.72
+  input child solid_235.out
+node solid_235 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.052
+node solid_237 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.238 0
-  input child solid_236.out
-node solid_236 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_238.out
+node solid_238 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees -3
-  input child solid_237.out
-node solid_237 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_239.out
+node solid_239 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.193
   param radius 0.071
-node solid_238 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_240 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.021
-  input a solid_239.out
-  input b solid_242.out
-node solid_239 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_241.out
+  input b solid_244.out
+node solid_241 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset -0.01 -0.599 0.012
-  input child solid_240.out
-node solid_240 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_242.out
+node solid_242 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees 3
-  input child solid_241.out
-node solid_241 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_243.out
+node solid_243 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.166
   param radius 0.055
-node solid_242 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_244 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset -0.01 -0.784 -0.052
-  input child solid_243.out
-node solid_243 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_245.out
+node solid_245 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 0.65 1.67
-  input child solid_244.out
-node solid_244 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_246.out
+node solid_246 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.082
-node solid_246 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_248 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.238 0
-  input child solid_247.out
-node solid_247 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_249.out
+node solid_249 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees 3
-  input child solid_248.out
-node solid_248 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_250.out
+node solid_250 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.193
   param radius 0.071
-node solid_249 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_251 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.021
-  input a solid_250.out
-  input b solid_253.out
-node solid_250 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_252.out
+  input b solid_255.out
+node solid_252 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0.01 -0.599 0.012
-  input child solid_251.out
-node solid_251 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_253.out
+node solid_253 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees -3
-  input child solid_252.out
-node solid_252 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_254.out
+node solid_254 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.166
   param radius 0.055
-node solid_253 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+node solid_255 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0.01 -0.784 -0.052
-  input child solid_254.out
-node solid_254 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_256.out
+node solid_256 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 0.65 1.67
-  input child solid_255.out
-node solid_255 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_257.out
+node solid_257 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.082
-node solid_257 nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 0.046 0.038 0.18
-node solid_258 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.047 0.053
-  input child solid_259.out
 node solid_259 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.046 0.038 0.18
+node solid_260 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.047 0.053
+  input child solid_261.out
+node solid_261 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.034 0.064 0.048
-node solid_261 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_263 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.05
-  input a solid_262.out
-  input b solid_265.out
-node solid_262 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_264.out
+  input b solid_267.out
+node solid_264 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 0.24 0
-  input child solid_263.out
-node solid_263 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_265.out
+node solid_265 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.82 1.18 0.55
-  input child solid_264.out
-node solid_264 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_266.out
+node solid_266 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.27
-node solid_265 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_267 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.05
-  input a solid_266.out
-  input b solid_269.out
-node solid_266 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_268.out
+  input b solid_271.out
+node solid_268 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.06 -0.012
-  input child solid_267.out
-node solid_267 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_269.out
+node solid_269 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.75 0.8 0.59
-  input child solid_268.out
-node solid_268 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.28
-node solid_269 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.028 0.016
   input child solid_270.out
-node solid_270 nw.geom.box@1.0.0 frequency=initialization residency=logical
+node solid_270 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.28
+node solid_271 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.028 0.016
+  input child solid_272.out
+node solid_272 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.19 0.055 0.157
-node solid_272 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_274 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.023
-  input a solid_273.out
-  input b solid_275.out
-node solid_273 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input a solid_275.out
+  input b solid_277.out
+node solid_275 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 1.2 0.87
-  input child solid_274.out
-node solid_274 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_276.out
+node solid_276 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.128
-node solid_275 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_277 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.023
-  input a solid_276.out
-  input b solid_279.out
-node solid_276 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_278.out
+  input b solid_281.out
+node solid_278 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.068 -0.032
-  input child solid_277.out
-node solid_277 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_279.out
+node solid_279 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.95 0.7 0.86
-  input child solid_278.out
-node solid_278 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.098
-node solid_279 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.015 -0.114
   input child solid_280.out
-node solid_280 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_280 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.098
+node solid_281 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.015 -0.114
+  input child solid_282.out
+node solid_282 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.5 0.85 1
-  input child solid_281.out
-node solid_281 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_283.out
+node solid_283 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.043
-node solid_282 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_283.out
-  input b solid_285.out
-node solid_283 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.102 -0.003 0
-  input child solid_284.out
-node solid_284 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.03
+node solid_284 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a solid_285.out
+  input b solid_287.out
 node solid_285 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.102 -0.003 0
+  param offset 0.102 -0.003 0
   input child solid_286.out
 node solid_286 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.03
+node solid_287 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.102 -0.003 0
+  input child solid_288.out
+node solid_288 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.029
-node solid_288 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_289.out
-  input b solid_301.out
-node solid_289 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.105 0 0
-  input child solid_290.out
-node solid_290 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.021
+node solid_290 nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_291.out
-  input b solid_294.out
+  input b solid_303.out
 node solid_291 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.238 0
+  param offset -0.105 0 0
   input child solid_292.out
-node solid_292 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees -3
-  input child solid_293.out
-node solid_293 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.193
-  param radius 0.071
-node solid_294 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_292 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.021
-  input a solid_295.out
-  input b solid_298.out
-node solid_295 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.01 -0.599 0.012
-  input child solid_296.out
-node solid_296 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees 3
-  input child solid_297.out
-node solid_297 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.166
-  param radius 0.055
-node solid_298 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.01 -0.784 -0.052
-  input child solid_299.out
-node solid_299 nw.geom.scale@1.0.0 frequency=initialization residency=logical
-  param scale 0.84 0.65 1.67
-  input child solid_300.out
-node solid_300 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.082
-node solid_301 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.105 0 0
-  input child solid_302.out
-node solid_302 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.021
-  input a solid_303.out
-  input b solid_306.out
-node solid_303 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_293.out
+  input b solid_296.out
+node solid_293 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.238 0
-  input child solid_304.out
-node solid_304 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees 3
-  input child solid_305.out
-node solid_305 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.193
-  param radius 0.071
-node solid_306 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.021
-  input a solid_307.out
-  input b solid_310.out
-node solid_307 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.01 -0.599 0.012
-  input child solid_308.out
-node solid_308 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_294.out
+node solid_294 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees -3
-  input child solid_309.out
-node solid_309 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_295.out
+node solid_295 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.193
+  param radius 0.071
+node solid_296 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.021
+  input a solid_297.out
+  input b solid_300.out
+node solid_297 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.01 -0.599 0.012
+  input child solid_298.out
+node solid_298 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 3
+  input child solid_299.out
+node solid_299 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.166
   param radius 0.055
-node solid_310 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.01 -0.784 -0.052
-  input child solid_311.out
-node solid_311 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_300 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.01 -0.784 -0.052
+  input child solid_301.out
+node solid_301 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 0.65 1.67
-  input child solid_312.out
-node solid_312 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_302.out
+node solid_302 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.082
-node solid_313 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.23 0.37 0
+node solid_303 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.105 0 0
+  input child solid_304.out
+node solid_304 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.021
+  input a solid_305.out
+  input b solid_308.out
+node solid_305 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.238 0
+  input child solid_306.out
+node solid_306 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 3
+  input child solid_307.out
+node solid_307 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.193
+  param radius 0.071
+node solid_308 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.021
+  input a solid_309.out
+  input b solid_312.out
+node solid_309 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.01 -0.599 0.012
+  input child solid_310.out
+node solid_310 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees -3
+  input child solid_311.out
+node solid_311 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.166
+  param radius 0.055
+node solid_312 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.01 -0.784 -0.052
+  input child solid_313.out
+node solid_313 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 0.84 0.65 1.67
   input child solid_314.out
-node solid_314 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.022
-  input a solid_315.out
-  input b solid_317.out
+node solid_314 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.082
 node solid_315 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.13 0
+  param offset -0.23 0.37 0
   input child solid_316.out
-node solid_316 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.128
-  param radius 0.063
-node solid_317 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_316 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_318.out
-  input b solid_321.out
-node solid_318 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.343 -0.055
-  input child solid_319.out
-node solid_319 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis x
-  param degrees -19
-  input child solid_320.out
-node solid_320 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.118
-  param radius 0.046
-node solid_321 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.012 -0.461 -0.09
-  input child solid_322.out
-node solid_322 nw.geom.scale@1.0.0 frequency=initialization residency=logical
-  param scale 0.66 1.04 0.72
-  input child solid_323.out
-node solid_323 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.052
-node solid_325 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_317.out
+  input b solid_319.out
+node solid_317 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.13 0
-  input child solid_326.out
-node solid_326 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_318.out
+node solid_318 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.128
   param radius 0.063
-node solid_327 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_319 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_328.out
-  input b solid_331.out
-node solid_328 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_320.out
+  input b solid_323.out
+node solid_320 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.343 -0.055
-  input child solid_329.out
-node solid_329 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_321.out
+node solid_321 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis x
   param degrees -19
-  input child solid_330.out
-node solid_330 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_322.out
+node solid_322 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.118
   param radius 0.046
-node solid_331 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.012 -0.461 -0.09
-  input child solid_332.out
-node solid_332 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_323 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.012 -0.461 -0.09
+  input child solid_324.out
+node solid_324 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.66 1.04 0.72
-  input child solid_333.out
-node solid_333 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_325.out
+node solid_325 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.052
-node solid_335 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_327 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.13 0
+  input child solid_328.out
+node solid_328 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.128
+  param radius 0.063
+node solid_329 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.022
+  input a solid_330.out
+  input b solid_333.out
+node solid_330 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.343 -0.055
+  input child solid_331.out
+node solid_331 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis x
+  param degrees -19
+  input child solid_332.out
+node solid_332 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.118
+  param radius 0.046
+node solid_333 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.012 -0.461 -0.09
+  input child solid_334.out
+node solid_334 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 0.66 1.04 0.72
+  input child solid_335.out
+node solid_335 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.052
+node solid_337 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.3 0.42 1.35
-  input child solid_336.out
-node solid_336 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_338.out
+node solid_338 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.14
-node solid_337 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_338.out
-  input b solid_340.out
-node solid_338 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.035 0.064
-  input child solid_339.out
-node solid_339 nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 0.052 0.063 0.067
+node solid_339 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a solid_340.out
+  input b solid_342.out
 node solid_340 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 0 -0.146
+  param offset 0 -0.035 0.064
   input child solid_341.out
-node solid_341 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+node solid_341 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.052 0.063 0.067
+node solid_342 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0 -0.146
+  input child solid_343.out
+node solid_343 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis x
   param degrees 90
-  input child solid_342.out
-node solid_342 nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
+  input child solid_344.out
+node solid_344 nw.geom.cylinder@1.0.0 frequency=initialization residency=logical
   param half_height 0.012
   param radius 0.055
-node solid_344 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_346 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.05
-  input a solid_345.out
-  input b solid_348.out
-node solid_345 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_347.out
+  input b solid_350.out
+node solid_347 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 0.24 0
-  input child solid_346.out
-node solid_346 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_348.out
+node solid_348 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.82 1.18 0.55
-  input child solid_347.out
-node solid_347 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_349.out
+node solid_349 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.27
-node solid_348 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_350 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.05
-  input a solid_349.out
-  input b solid_352.out
-node solid_349 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_351.out
+  input b solid_354.out
+node solid_351 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.06 -0.012
-  input child solid_350.out
-node solid_350 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_352.out
+node solid_352 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.75 0.8 0.59
-  input child solid_351.out
-node solid_351 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.28
-node solid_352 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.028 0.016
   input child solid_353.out
-node solid_353 nw.geom.box@1.0.0 frequency=initialization residency=logical
+node solid_353 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.28
+node solid_354 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.028 0.016
+  input child solid_355.out
+node solid_355 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.19 0.055 0.157
-node solid_355 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_357 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.023
-  input a solid_356.out
-  input b solid_358.out
-node solid_356 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input a solid_358.out
+  input b solid_360.out
+node solid_358 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 1.2 0.87
-  input child solid_357.out
-node solid_357 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_359.out
+node solid_359 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.128
-node solid_358 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_360 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.023
-  input a solid_359.out
-  input b solid_362.out
-node solid_359 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_361.out
+  input b solid_364.out
+node solid_361 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.068 -0.032
-  input child solid_360.out
-node solid_360 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  input child solid_362.out
+node solid_362 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.95 0.7 0.86
-  input child solid_361.out
-node solid_361 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.098
-node solid_362 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.015 -0.114
   input child solid_363.out
-node solid_363 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_363 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.098
+node solid_364 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.015 -0.114
+  input child solid_365.out
+node solid_365 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.5 0.85 1
-  input child solid_364.out
-node solid_364 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_366.out
+node solid_366 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.043
-node solid_365 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_366.out
-  input b solid_368.out
-node solid_366 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.102 -0.003 0
-  input child solid_367.out
-node solid_367 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.03
+node solid_367 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a solid_368.out
+  input b solid_370.out
 node solid_368 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.102 -0.003 0
+  param offset 0.102 -0.003 0
   input child solid_369.out
 node solid_369 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.03
+node solid_370 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.102 -0.003 0
+  input child solid_371.out
+node solid_371 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.029
-node solid_371 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_372.out
-  input b solid_384.out
-node solid_372 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.105 0 0
-  input child solid_373.out
-node solid_373 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.021
+node solid_373 nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_374.out
-  input b solid_377.out
+  input b solid_386.out
 node solid_374 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.238 0
+  param offset -0.105 0 0
   input child solid_375.out
-node solid_375 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees -3
-  input child solid_376.out
-node solid_376 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.193
-  param radius 0.071
-node solid_377 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_375 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.021
-  input a solid_378.out
-  input b solid_381.out
-node solid_378 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.01 -0.599 0.012
-  input child solid_379.out
-node solid_379 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees 3
-  input child solid_380.out
-node solid_380 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.166
-  param radius 0.055
-node solid_381 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.01 -0.784 -0.052
-  input child solid_382.out
-node solid_382 nw.geom.scale@1.0.0 frequency=initialization residency=logical
-  param scale 0.84 0.65 1.67
-  input child solid_383.out
-node solid_383 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.082
-node solid_384 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.105 0 0
-  input child solid_385.out
-node solid_385 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.021
-  input a solid_386.out
-  input b solid_389.out
-node solid_386 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_376.out
+  input b solid_379.out
+node solid_376 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.238 0
-  input child solid_387.out
-node solid_387 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees 3
-  input child solid_388.out
-node solid_388 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.193
-  param radius 0.071
-node solid_389 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.021
-  input a solid_390.out
-  input b solid_393.out
-node solid_390 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.01 -0.599 0.012
-  input child solid_391.out
-node solid_391 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_377.out
+node solid_377 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees -3
-  input child solid_392.out
-node solid_392 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_378.out
+node solid_378 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.193
+  param radius 0.071
+node solid_379 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.021
+  input a solid_380.out
+  input b solid_383.out
+node solid_380 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.01 -0.599 0.012
+  input child solid_381.out
+node solid_381 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 3
+  input child solid_382.out
+node solid_382 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.166
   param radius 0.055
-node solid_393 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.01 -0.784 -0.052
-  input child solid_394.out
-node solid_394 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_383 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.01 -0.784 -0.052
+  input child solid_384.out
+node solid_384 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.84 0.65 1.67
-  input child solid_395.out
-node solid_395 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_385.out
+node solid_385 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.082
-node solid_396 nw.geom.union@1.0.0 frequency=initialization residency=logical
-  input a solid_397.out
-  input b solid_408.out
-node solid_397 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.239 0.361 0
-  input child solid_398.out
-node solid_398 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.022
+node solid_386 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.105 0 0
+  input child solid_387.out
+node solid_387 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.021
+  input a solid_388.out
+  input b solid_391.out
+node solid_388 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.238 0
+  input child solid_389.out
+node solid_389 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 3
+  input child solid_390.out
+node solid_390 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.193
+  param radius 0.071
+node solid_391 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.021
+  input a solid_392.out
+  input b solid_395.out
+node solid_392 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.01 -0.599 0.012
+  input child solid_393.out
+node solid_393 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees -3
+  input child solid_394.out
+node solid_394 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.166
+  param radius 0.055
+node solid_395 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.01 -0.784 -0.052
+  input child solid_396.out
+node solid_396 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 0.84 0.65 1.67
+  input child solid_397.out
+node solid_397 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.082
+node solid_398 nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_399.out
-  input b solid_401.out
+  input b solid_410.out
 node solid_399 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.13 0
+  param offset -0.239 0.361 0
   input child solid_400.out
-node solid_400 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.128
-  param radius 0.063
-node solid_401 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_400 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_402.out
-  input b solid_405.out
-node solid_402 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.343 -0.055
-  input child solid_403.out
-node solid_403 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis x
-  param degrees -19
-  input child solid_404.out
-node solid_404 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
-  param half_height 0.118
-  param radius 0.046
-node solid_405 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.012 -0.461 -0.09
-  input child solid_406.out
-node solid_406 nw.geom.scale@1.0.0 frequency=initialization residency=logical
-  param scale 0.66 1.04 0.72
-  input child solid_407.out
-node solid_407 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
-  param radius 0.052
-node solid_408 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.239 0.361 0
-  input child solid_409.out
-node solid_409 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
-  param k 0.022
-  input a solid_410.out
-  input b solid_412.out
-node solid_410 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_401.out
+  input b solid_403.out
+node solid_401 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.13 0
-  input child solid_411.out
-node solid_411 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_402.out
+node solid_402 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.128
   param radius 0.063
-node solid_412 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+node solid_403 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
   param k 0.022
-  input a solid_413.out
-  input b solid_416.out
-node solid_413 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  input a solid_404.out
+  input b solid_407.out
+node solid_404 nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset 0 -0.343 -0.055
-  input child solid_414.out
-node solid_414 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  input child solid_405.out
+node solid_405 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis x
   param degrees -19
-  input child solid_415.out
-node solid_415 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  input child solid_406.out
+node solid_406 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
   param half_height 0.118
   param radius 0.046
-node solid_416 nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0.012 -0.461 -0.09
-  input child solid_417.out
-node solid_417 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+node solid_407 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.012 -0.461 -0.09
+  input child solid_408.out
+node solid_408 nw.geom.scale@1.0.0 frequency=initialization residency=logical
   param scale 0.66 1.04 0.72
-  input child solid_418.out
-node solid_418 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  input child solid_409.out
+node solid_409 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
   param radius 0.052
-node solid_420 nw.geom.torus@1.0.0 frequency=initialization residency=logical
-  param major_radius 0.43
-  param minor_radius 0.028
+node solid_410 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.239 0.361 0
+  input child solid_411.out
+node solid_411 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.022
+  input a solid_412.out
+  input b solid_414.out
+node solid_412 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.13 0
+  input child solid_413.out
+node solid_413 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.128
+  param radius 0.063
+node solid_414 nw.geom.smooth_union@1.0.0 frequency=initialization residency=logical
+  param k 0.022
+  input a solid_415.out
+  input b solid_418.out
+node solid_415 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -0.343 -0.055
+  input child solid_416.out
+node solid_416 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis x
+  param degrees -19
+  input child solid_417.out
+node solid_417 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.118
+  param radius 0.046
+node solid_418 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.012 -0.461 -0.09
+  input child solid_419.out
+node solid_419 nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 0.66 1.04 0.72
+  input child solid_420.out
+node solid_420 nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.052
 node solid_422 nw.geom.union@1.0.0 frequency=initialization residency=logical
   input a solid_423.out
   input b solid_444.out
@@ -1477,70 +1484,76 @@ node solid_472 nw.geom.translate@1.0.0 frequency=initialization residency=logica
   input child solid_473.out
 node solid_473 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 1.05 0.01 0.018
+node solid_475 nw.geom.capsule@1.0.0 frequency=initialization residency=logical
+  param half_height 0.56
+  param radius 0.027
+node solid_477 nw.geom.torus@1.0.0 frequency=initialization residency=logical
+  param major_radius 0.43
+  param minor_radius 0.028
+layout assembly_bed_linen_to_hair_halo_and_brow 600 17100
 layout assembly_bed_linen_to_practical_lamp_fixtures 400 13425
-layout assembly_bed_linen_to_protagonist_head 600 16350
 layout assembly_bed_linen_to_room_textile 200 10650
 layout assembly_brass_inlays_to_practical_lamp_fixtures 200 13350
 layout assembly_carpet_runner_to_hotel_furniture 400 9150
 layout assembly_carpet_runner_to_room_shell 200 7125
 layout assembly_connected_corridor_to_hotel_furniture 200 9075
-layout assembly_disruptor_prop_to_hotel_agent 200 28200
-layout assembly_escape_agent_stride_to_escape_agent_drawing_arm 200 26625
-layout assembly_escape_agent_stride_to_hotel_agent 400 28275
-layout assembly_escape_agent_stride_to_latchkey_lettering 600 37575
-layout assembly_escape_agent_to_escape_agent_face 200 22875
-layout assembly_hair_halo_and_brow_to_escape_agent_face 600 23025
-layout assembly_hair_halo_and_brow_to_latchkey_lettering 800 37650
-layout assembly_hair_halo_and_brow_to_left_sleeve_and_hand 200 17850
-layout assembly_hair_halo_and_brow_to_protagonist_left_boot 400 19575
-layout assembly_hinged_leaf_to_door_handle 200 14175
-layout assembly_hinged_leaf_to_protagonist_head 400 16275
-layout assembly_hotel_agent_face_to_hotel_agent_boots_and_sleeves 200 33225
-layout assembly_hotel_agent_face_to_latchkey_lettering 400 37500
-layout assembly_ion_assembly_to_latchkey_lettering 200 37425
+layout assembly_corridor_energy_ray_to_ion_assembly 200 37725
+layout assembly_escape_agent_drawing_arm_to_disruptor_prop 200 27450
+layout assembly_escape_agent_drawing_arm_to_hotel_agent_face 400 29625
+layout assembly_escape_agent_drawing_arm_to_ion_assembly 600 37875
+layout assembly_escape_agent_face_to_escape_agent_stride 200 25800
+layout assembly_hinged_leaf_to_hair_halo_and_brow 400 17025
+layout assembly_hinged_leaf_to_protagonist_root 200 15075
+layout assembly_hotel_agent_boots_and_sleeves_to_ion_assembly 400 37800
+layout assembly_hotel_agent_boots_and_sleeves_to_latchkey_lettering 200 37350
+layout assembly_hotel_agent_to_hotel_agent_face 200 29550
+layout assembly_left_sleeve_and_hand_to_escape_agent_stride 600 25950
+layout assembly_left_sleeve_and_hand_to_ion_assembly 800 37950
+layout assembly_left_sleeve_and_hand_to_protagonist_right_boot 400 20550
+layout assembly_left_sleeve_and_hand_to_right_sleeve_and_hand 200 18750
+layout assembly_mothership_body_to_hair_halo_and_brow 800 17175
 layout assembly_mothership_body_to_hotel_furniture 600 9225
-layout assembly_mothership_body_to_latchkey_lettering 1000 37725
+layout assembly_mothership_body_to_ion_assembly 1000 38025
 layout assembly_mothership_body_to_orbital_parallax 400 5175
-layout assembly_mothership_body_to_protagonist_head 800 16425
 layout assembly_mothership_body_to_radiator_rails 200 2175
 layout assembly_mothership_windows_to_orbital_parallax 200 5100
-layout assembly_protagonist_right_boot_to_escape_agent_face 400 22950
-layout assembly_protagonist_right_boot_to_reactor_sidearm 200 20775
-layout assembly_protagonist_root_to_protagonist_head 200 16200
-layout assembly_right_sleeve_and_hand_to_protagonist_left_boot 200 19500
+layout assembly_protagonist_head_to_hair_halo_and_brow 200 16950
+layout assembly_protagonist_left_boot_to_protagonist_right_boot 200 20475
+layout assembly_reactor_sidearm_to_escape_agent 200 21750
+layout assembly_reactor_sidearm_to_escape_agent_stride 400 25875
 layout bed_linen 0 9975
 layout brass_inlays 0 12600
 layout carpet_runner 0 5550
 layout connected_corridor 0 7950
+layout corridor_energy_ray 0 37500
 layout corridor_render 1440 300
-layout disruptor_prop 0 27300
-layout door_handle 0 14100
-layout escape_agent 0 21600
-layout escape_agent_drawing_arm 0 26550
-layout escape_agent_face 0 22800
-layout escape_agent_stride 0 25800
+layout disruptor_prop 0 27375
+layout escape_agent 0 21675
+layout escape_agent_drawing_arm 0 26700
+layout escape_agent_face 0 22950
+layout escape_agent_stride 0 25725
 layout film 1220 300
-layout hair_halo_and_brow 0 17025
-layout hinged_leaf 0 13800
-layout hotel_agent 0 28125
-layout hotel_agent_boots_and_sleeves 0 33150
+layout hair_halo_and_brow 0 16875
+layout hinged_leaf 0 14250
+layout hotel_agent 0 28275
+layout hotel_agent_boots_and_sleeves 0 33300
 layout hotel_agent_face 0 29475
 layout hotel_furniture 0 9000
 layout hotel_screen 1660 300
-layout ion_assembly 0 33375
-layout latchkey_lettering 0 37350
-layout left_sleeve_and_hand 0 17775
+layout ion_assembly 0 37650
+layout latchkey_lettering 0 37275
+layout left_sleeve_and_hand 0 17925
 layout mothership_body 0 1200
 layout mothership_windows 0 3300
 layout orbital_parallax 0 5025
 layout practical_lamp_fixtures 0 13275
-layout protagonist_head 0 16125
-layout protagonist_left_boot 0 19425
+layout protagonist_head 0 16275
+layout protagonist_left_boot 0 19575
 layout protagonist_right_boot 0 20400
-layout protagonist_root 0 14925
+layout protagonist_root 0 15000
 layout radiator_rails 0 2100
-layout reactor_sidearm 0 20700
-layout right_sleeve_and_hand 0 18600
+layout reactor_sidearm 0 20850
+layout right_sleeve_and_hand 0 18675
 layout room_shell 0 7050
 layout room_textile 0 10575
 layout solid_002 0 975
@@ -1701,286 +1714,290 @@ layout solid_167 0 12825
 layout solid_168 0 13125
 layout solid_169 0 13050
 layout solid_170 0 12975
-layout solid_172 0 13725
-layout solid_173 0 13500
-layout solid_174 0 13650
-layout solid_175 0 13575
-layout solid_177 0 13875
-layout solid_178 0 14025
-layout solid_179 0 13950
-layout solid_181 0 14400
-layout solid_182 0 14325
-layout solid_183 0 14250
-layout solid_184 0 14850
-layout solid_185 0 14625
-layout solid_186 0 14550
-layout solid_187 0 14475
-layout solid_188 0 14775
-layout solid_189 0 14700
-layout solid_191 0 15675
-layout solid_192 0 15075
-layout solid_193 0 15000
-layout solid_194 0 15600
-layout solid_195 0 15300
-layout solid_196 0 15225
-layout solid_197 0 15150
-layout solid_198 0 15525
-layout solid_199 0 15450
-layout solid_200 0 15375
-layout solid_201 0 16050
-layout solid_202 0 15825
-layout solid_203 0 15750
+layout solid_172 0 13800
+layout solid_173 0 13725
+layout solid_174 0 13500
+layout solid_175 0 13650
+layout solid_176 0 13575
+layout solid_177 0 14175
+layout solid_178 0 14100
+layout solid_179 0 13875
+layout solid_180 0 14025
+layout solid_181 0 13950
+layout solid_183 0 14475
+layout solid_184 0 14400
+layout solid_185 0 14325
+layout solid_186 0 14925
+layout solid_187 0 14700
+layout solid_188 0 14625
+layout solid_189 0 14550
+layout solid_190 0 14850
+layout solid_191 0 14775
+layout solid_193 0 15825
+layout solid_194 0 15225
+layout solid_195 0 15150
+layout solid_196 0 15750
+layout solid_197 0 15450
+layout solid_198 0 15375
+layout solid_199 0 15300
+layout solid_200 0 15675
+layout solid_201 0 15600
+layout solid_202 0 15525
+layout solid_203 0 16200
 layout solid_204 0 15975
 layout solid_205 0 15900
-layout solid_207 0 16800
-layout solid_208 0 16575
-layout solid_209 0 16500
-layout solid_210 0 16725
-layout solid_211 0 16650
-layout solid_212 0 16950
-layout solid_213 0 16875
-layout solid_215 0 17175
-layout solid_216 0 17100
-layout solid_217 0 17700
-layout solid_218 0 17400
-layout solid_219 0 17325
-layout solid_220 0 17250
-layout solid_221 0 17625
-layout solid_222 0 17550
-layout solid_223 0 17475
-layout solid_225 0 18000
-layout solid_226 0 17925
-layout solid_227 0 18525
-layout solid_228 0 18225
-layout solid_229 0 18150
-layout solid_230 0 18075
-layout solid_231 0 18450
-layout solid_232 0 18375
-layout solid_233 0 18300
-layout solid_235 0 18825
-layout solid_236 0 18750
-layout solid_237 0 18675
-layout solid_238 0 19350
-layout solid_239 0 19050
-layout solid_240 0 18975
-layout solid_241 0 18900
-layout solid_242 0 19275
-layout solid_243 0 19200
-layout solid_244 0 19125
-layout solid_246 0 19800
-layout solid_247 0 19725
-layout solid_248 0 19650
-layout solid_249 0 20325
-layout solid_250 0 20025
-layout solid_251 0 19950
-layout solid_252 0 19875
-layout solid_253 0 20250
-layout solid_254 0 20175
-layout solid_255 0 20100
-layout solid_257 0 20475
-layout solid_258 0 20625
-layout solid_259 0 20550
-layout solid_261 0 21525
-layout solid_262 0 21000
-layout solid_263 0 20925
-layout solid_264 0 20850
-layout solid_265 0 21450
-layout solid_266 0 21225
-layout solid_267 0 21150
-layout solid_268 0 21075
-layout solid_269 0 21375
-layout solid_270 0 21300
-layout solid_272 0 22350
-layout solid_273 0 21750
-layout solid_274 0 21675
-layout solid_275 0 22275
-layout solid_276 0 21975
-layout solid_277 0 21900
-layout solid_278 0 21825
-layout solid_279 0 22200
-layout solid_280 0 22125
-layout solid_281 0 22050
-layout solid_282 0 22725
-layout solid_283 0 22500
-layout solid_284 0 22425
+layout solid_206 0 16125
+layout solid_207 0 16050
+layout solid_209 0 16650
+layout solid_210 0 16425
+layout solid_211 0 16350
+layout solid_212 0 16575
+layout solid_213 0 16500
+layout solid_214 0 16800
+layout solid_215 0 16725
+layout solid_217 0 17325
+layout solid_218 0 17250
+layout solid_219 0 17850
+layout solid_220 0 17550
+layout solid_221 0 17475
+layout solid_222 0 17400
+layout solid_223 0 17775
+layout solid_224 0 17700
+layout solid_225 0 17625
+layout solid_227 0 18075
+layout solid_228 0 18000
+layout solid_229 0 18600
+layout solid_230 0 18300
+layout solid_231 0 18225
+layout solid_232 0 18150
+layout solid_233 0 18525
+layout solid_234 0 18450
+layout solid_235 0 18375
+layout solid_237 0 18975
+layout solid_238 0 18900
+layout solid_239 0 18825
+layout solid_240 0 19500
+layout solid_241 0 19200
+layout solid_242 0 19125
+layout solid_243 0 19050
+layout solid_244 0 19425
+layout solid_245 0 19350
+layout solid_246 0 19275
+layout solid_248 0 19800
+layout solid_249 0 19725
+layout solid_250 0 19650
+layout solid_251 0 20325
+layout solid_252 0 20025
+layout solid_253 0 19950
+layout solid_254 0 19875
+layout solid_255 0 20250
+layout solid_256 0 20175
+layout solid_257 0 20100
+layout solid_259 0 20625
+layout solid_260 0 20775
+layout solid_261 0 20700
+layout solid_263 0 21600
+layout solid_264 0 21075
+layout solid_265 0 21000
+layout solid_266 0 20925
+layout solid_267 0 21525
+layout solid_268 0 21300
+layout solid_269 0 21225
+layout solid_270 0 21150
+layout solid_271 0 21450
+layout solid_272 0 21375
+layout solid_274 0 22500
+layout solid_275 0 21900
+layout solid_276 0 21825
+layout solid_277 0 22425
+layout solid_278 0 22125
+layout solid_279 0 22050
+layout solid_280 0 21975
+layout solid_281 0 22350
+layout solid_282 0 22275
+layout solid_283 0 22200
+layout solid_284 0 22875
 layout solid_285 0 22650
 layout solid_286 0 22575
-layout solid_288 0 24900
-layout solid_289 0 23925
-layout solid_290 0 23850
-layout solid_291 0 23250
-layout solid_292 0 23175
-layout solid_293 0 23100
-layout solid_294 0 23775
-layout solid_295 0 23475
-layout solid_296 0 23400
-layout solid_297 0 23325
-layout solid_298 0 23700
-layout solid_299 0 23625
-layout solid_300 0 23550
-layout solid_301 0 24825
-layout solid_302 0 24750
-layout solid_303 0 24150
-layout solid_304 0 24075
-layout solid_305 0 24000
-layout solid_306 0 24675
-layout solid_307 0 24375
-layout solid_308 0 24300
-layout solid_309 0 24225
-layout solid_310 0 24600
-layout solid_311 0 24525
-layout solid_312 0 24450
-layout solid_313 0 25725
-layout solid_314 0 25650
-layout solid_315 0 25050
-layout solid_316 0 24975
-layout solid_317 0 25575
-layout solid_318 0 25275
-layout solid_319 0 25200
-layout solid_320 0 25125
-layout solid_321 0 25500
-layout solid_322 0 25425
-layout solid_323 0 25350
-layout solid_325 0 25950
-layout solid_326 0 25875
-layout solid_327 0 26475
-layout solid_328 0 26175
-layout solid_329 0 26100
-layout solid_330 0 26025
-layout solid_331 0 26400
-layout solid_332 0 26325
-layout solid_333 0 26250
-layout solid_335 0 26775
-layout solid_336 0 26700
-layout solid_337 0 27225
-layout solid_338 0 26925
-layout solid_339 0 26850
-layout solid_340 0 27150
-layout solid_341 0 27075
-layout solid_342 0 27000
-layout solid_344 0 28050
-layout solid_345 0 27525
-layout solid_346 0 27450
-layout solid_347 0 27375
-layout solid_348 0 27975
-layout solid_349 0 27750
-layout solid_350 0 27675
-layout solid_351 0 27600
-layout solid_352 0 27900
-layout solid_353 0 27825
-layout solid_355 0 29025
-layout solid_356 0 28425
-layout solid_357 0 28350
-layout solid_358 0 28950
-layout solid_359 0 28650
-layout solid_360 0 28575
-layout solid_361 0 28500
-layout solid_362 0 28875
-layout solid_363 0 28800
-layout solid_364 0 28725
-layout solid_365 0 29400
-layout solid_366 0 29175
-layout solid_367 0 29100
-layout solid_368 0 29325
-layout solid_369 0 29250
-layout solid_371 0 31350
-layout solid_372 0 30375
-layout solid_373 0 30300
-layout solid_374 0 29700
-layout solid_375 0 29625
-layout solid_376 0 29550
-layout solid_377 0 30225
-layout solid_378 0 29925
-layout solid_379 0 29850
-layout solid_380 0 29775
-layout solid_381 0 30150
-layout solid_382 0 30075
-layout solid_383 0 30000
-layout solid_384 0 31275
-layout solid_385 0 31200
-layout solid_386 0 30600
-layout solid_387 0 30525
-layout solid_388 0 30450
-layout solid_389 0 31125
-layout solid_390 0 30825
-layout solid_391 0 30750
-layout solid_392 0 30675
-layout solid_393 0 31050
-layout solid_394 0 30975
-layout solid_395 0 30900
-layout solid_396 0 33075
-layout solid_397 0 32175
-layout solid_398 0 32100
-layout solid_399 0 31500
-layout solid_400 0 31425
-layout solid_401 0 32025
-layout solid_402 0 31725
-layout solid_403 0 31650
-layout solid_404 0 31575
-layout solid_405 0 31950
-layout solid_406 0 31875
-layout solid_407 0 31800
-layout solid_408 0 33000
-layout solid_409 0 32925
-layout solid_410 0 32325
-layout solid_411 0 32250
-layout solid_412 0 32850
-layout solid_413 0 32550
-layout solid_414 0 32475
-layout solid_415 0 32400
-layout solid_416 0 32775
-layout solid_417 0 32700
-layout solid_418 0 32625
-layout solid_420 0 33300
-layout solid_422 0 36900
-layout solid_423 0 34950
-layout solid_424 0 34050
-layout solid_425 0 33525
-layout solid_426 0 33450
-layout solid_427 0 33975
-layout solid_428 0 33675
-layout solid_429 0 33600
-layout solid_430 0 33900
-layout solid_431 0 33825
-layout solid_432 0 33750
-layout solid_433 0 34875
-layout solid_434 0 34500
-layout solid_435 0 34275
-layout solid_436 0 34200
-layout solid_437 0 34125
-layout solid_438 0 34425
-layout solid_439 0 34350
-layout solid_440 0 34800
-layout solid_441 0 34650
-layout solid_442 0 34575
-layout solid_443 0 34725
-layout solid_444 0 36825
-layout solid_445 0 35925
-layout solid_446 0 35400
-layout solid_447 0 35100
-layout solid_448 0 35025
-layout solid_449 0 35325
-layout solid_450 0 35250
-layout solid_451 0 35175
-layout solid_452 0 35850
-layout solid_453 0 35550
-layout solid_454 0 35475
-layout solid_455 0 35775
-layout solid_456 0 35700
-layout solid_457 0 35625
-layout solid_458 0 36750
-layout solid_459 0 36300
-layout solid_460 0 36075
-layout solid_461 0 36000
-layout solid_462 0 36225
-layout solid_463 0 36150
-layout solid_464 0 36675
-layout solid_465 0 36450
-layout solid_466 0 36375
-layout solid_467 0 36600
-layout solid_468 0 36525
-layout solid_469 0 37275
-layout solid_470 0 37050
-layout solid_471 0 36975
-layout solid_472 0 37200
-layout solid_473 0 37125
+layout solid_287 0 22800
+layout solid_288 0 22725
+layout solid_290 0 24825
+layout solid_291 0 23850
+layout solid_292 0 23775
+layout solid_293 0 23175
+layout solid_294 0 23100
+layout solid_295 0 23025
+layout solid_296 0 23700
+layout solid_297 0 23400
+layout solid_298 0 23325
+layout solid_299 0 23250
+layout solid_300 0 23625
+layout solid_301 0 23550
+layout solid_302 0 23475
+layout solid_303 0 24750
+layout solid_304 0 24675
+layout solid_305 0 24075
+layout solid_306 0 24000
+layout solid_307 0 23925
+layout solid_308 0 24600
+layout solid_309 0 24300
+layout solid_310 0 24225
+layout solid_311 0 24150
+layout solid_312 0 24525
+layout solid_313 0 24450
+layout solid_314 0 24375
+layout solid_315 0 25650
+layout solid_316 0 25575
+layout solid_317 0 24975
+layout solid_318 0 24900
+layout solid_319 0 25500
+layout solid_320 0 25200
+layout solid_321 0 25125
+layout solid_322 0 25050
+layout solid_323 0 25425
+layout solid_324 0 25350
+layout solid_325 0 25275
+layout solid_327 0 26100
+layout solid_328 0 26025
+layout solid_329 0 26625
+layout solid_330 0 26325
+layout solid_331 0 26250
+layout solid_332 0 26175
+layout solid_333 0 26550
+layout solid_334 0 26475
+layout solid_335 0 26400
+layout solid_337 0 26850
+layout solid_338 0 26775
+layout solid_339 0 27300
+layout solid_340 0 27000
+layout solid_341 0 26925
+layout solid_342 0 27225
+layout solid_343 0 27150
+layout solid_344 0 27075
+layout solid_346 0 28200
+layout solid_347 0 27675
+layout solid_348 0 27600
+layout solid_349 0 27525
+layout solid_350 0 28125
+layout solid_351 0 27900
+layout solid_352 0 27825
+layout solid_353 0 27750
+layout solid_354 0 28050
+layout solid_355 0 27975
+layout solid_357 0 29025
+layout solid_358 0 28425
+layout solid_359 0 28350
+layout solid_360 0 28950
+layout solid_361 0 28650
+layout solid_362 0 28575
+layout solid_363 0 28500
+layout solid_364 0 28875
+layout solid_365 0 28800
+layout solid_366 0 28725
+layout solid_367 0 29400
+layout solid_368 0 29175
+layout solid_369 0 29100
+layout solid_370 0 29325
+layout solid_371 0 29250
+layout solid_373 0 31500
+layout solid_374 0 30525
+layout solid_375 0 30450
+layout solid_376 0 29850
+layout solid_377 0 29775
+layout solid_378 0 29700
+layout solid_379 0 30375
+layout solid_380 0 30075
+layout solid_381 0 30000
+layout solid_382 0 29925
+layout solid_383 0 30300
+layout solid_384 0 30225
+layout solid_385 0 30150
+layout solid_386 0 31425
+layout solid_387 0 31350
+layout solid_388 0 30750
+layout solid_389 0 30675
+layout solid_390 0 30600
+layout solid_391 0 31275
+layout solid_392 0 30975
+layout solid_393 0 30900
+layout solid_394 0 30825
+layout solid_395 0 31200
+layout solid_396 0 31125
+layout solid_397 0 31050
+layout solid_398 0 33225
+layout solid_399 0 32325
+layout solid_400 0 32250
+layout solid_401 0 31650
+layout solid_402 0 31575
+layout solid_403 0 32175
+layout solid_404 0 31875
+layout solid_405 0 31800
+layout solid_406 0 31725
+layout solid_407 0 32100
+layout solid_408 0 32025
+layout solid_409 0 31950
+layout solid_410 0 33150
+layout solid_411 0 33075
+layout solid_412 0 32475
+layout solid_413 0 32400
+layout solid_414 0 33000
+layout solid_415 0 32700
+layout solid_416 0 32625
+layout solid_417 0 32550
+layout solid_418 0 32925
+layout solid_419 0 32850
+layout solid_420 0 32775
+layout solid_422 0 36825
+layout solid_423 0 34875
+layout solid_424 0 33975
+layout solid_425 0 33450
+layout solid_426 0 33375
+layout solid_427 0 33900
+layout solid_428 0 33600
+layout solid_429 0 33525
+layout solid_430 0 33825
+layout solid_431 0 33750
+layout solid_432 0 33675
+layout solid_433 0 34800
+layout solid_434 0 34425
+layout solid_435 0 34200
+layout solid_436 0 34125
+layout solid_437 0 34050
+layout solid_438 0 34350
+layout solid_439 0 34275
+layout solid_440 0 34725
+layout solid_441 0 34575
+layout solid_442 0 34500
+layout solid_443 0 34650
+layout solid_444 0 36750
+layout solid_445 0 35850
+layout solid_446 0 35325
+layout solid_447 0 35025
+layout solid_448 0 34950
+layout solid_449 0 35250
+layout solid_450 0 35175
+layout solid_451 0 35100
+layout solid_452 0 35775
+layout solid_453 0 35475
+layout solid_454 0 35400
+layout solid_455 0 35700
+layout solid_456 0 35625
+layout solid_457 0 35550
+layout solid_458 0 36675
+layout solid_459 0 36225
+layout solid_460 0 36000
+layout solid_461 0 35925
+layout solid_462 0 36150
+layout solid_463 0 36075
+layout solid_464 0 36600
+layout solid_465 0 36375
+layout solid_466 0 36300
+layout solid_467 0 36525
+layout solid_468 0 36450
+layout solid_469 0 37200
+layout solid_470 0 36975
+layout solid_471 0 36900
+layout solid_472 0 37125
+layout solid_473 0 37050
+layout solid_475 0 37425
+layout solid_477 0 37575

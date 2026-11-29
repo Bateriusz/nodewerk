@@ -275,9 +275,9 @@
       "id": "rupture-white",
       "type": "point",
       "position": [
-        1.7,
-        0.85,
-        18
+        1.104038,
+        1.404486,
+        16.358514
       ],
       "color": [
         1,
@@ -434,11 +434,20 @@
               "interpolation": "smoothstep"
             },
             {
-              "tick": 3312000,
+              "tick": 3282720,
               "value": [
                 0.12,
                 1.26,
-                60
+                63.2
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 3312000,
+              "value": [
+                0.16,
+                1.25,
+                66
               ],
               "interpolation": "smoothstep"
             }
@@ -1714,468 +1723,6 @@
       ]
     },
     {
-      "id": "pursuit_laser_line",
-      "parent": null,
-      "material": "pursuer-turbine",
-      "geometry": "pursuit_laser_line",
-      "transform": {
-        "position": [
-          85,
-          -20,
-          34
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "tracks": [
-        {
-          "channel": "transform.position",
-          "value_type": "vec3",
-          "keys": [
-            {
-              "tick": 0,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1204800,
-              "value": [
-                -1.01,
-                1.08,
-                -8.5
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1214880,
-              "value": [
-                -0.47,
-                1.08,
-                -5.9
-              ],
-              "interpolation": "linear"
-            },
-            {
-              "tick": 1223040,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1497600,
-              "value": [
-                0.76,
-                1.2,
-                -2.35
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1505280,
-              "value": [
-                2.18,
-                1.31,
-                0.93
-              ],
-              "interpolation": "linear"
-            },
-            {
-              "tick": 1511040,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 2106720,
-              "value": [
-                0.56,
-                1.28,
-                13.8
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 2131200,
-              "value": [
-                1.22,
-                1.28,
-                17.1
-              ],
-              "interpolation": "linear"
-            },
-            {
-              "tick": 2134560,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            }
-          ]
-        },
-        {
-          "channel": "transform.rotation",
-          "value_type": "vec3",
-          "keys": [
-            {
-              "tick": 0,
-              "value": [
-                0,
-                -10,
-                0
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1200000,
-              "value": [
-                0,
-                18,
-                0
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1488000,
-              "value": [
-                0,
-                36,
-                0
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 2016000,
-              "value": [
-                0,
-                11,
-                0
-              ],
-              "interpolation": "smoothstep"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "gannet_defense_line",
-      "parent": null,
-      "material": "plasma-azure",
-      "geometry": "gannet_defense_line",
-      "transform": {
-        "position": [
-          85,
-          -20,
-          34
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "tracks": [
-        {
-          "channel": "transform.position",
-          "value_type": "vec3",
-          "keys": [
-            {
-              "tick": 0,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1644000,
-              "value": [
-                -0.23,
-                1.12,
-                5.9
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1656000,
-              "value": [
-                -1.86,
-                1.23,
-                8.4
-              ],
-              "interpolation": "linear"
-            },
-            {
-              "tick": 1663680,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 2414400,
-              "value": [
-                -1.38,
-                1.24,
-                30.5
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 2425440,
-              "value": [
-                -1.74,
-                2.55,
-                27.3
-              ],
-              "interpolation": "linear"
-            },
-            {
-              "tick": 2430240,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            }
-          ]
-        },
-        {
-          "channel": "transform.rotation",
-          "value_type": "vec3",
-          "keys": [
-            {
-              "tick": 0,
-              "value": [
-                0,
-                0,
-                0
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1632000,
-              "value": [
-                0,
-                -31,
-                0
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 2400000,
-              "value": [
-                14,
-                171,
-                0
-              ],
-              "interpolation": "smoothstep"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "molten_impact",
-      "parent": null,
-      "material": "hot-debris-core",
-      "geometry": "molten_impact",
-      "transform": {
-        "position": [
-          85,
-          -20,
-          34
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "tracks": [
-        {
-          "channel": "transform.position",
-          "value_type": "vec3",
-          "keys": [
-            {
-              "tick": 0,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1506240,
-              "value": [
-                2.92,
-                1.44,
-                1.97
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1522560,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1656480,
-              "value": [
-                -2.91,
-                1.37,
-                9.58
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 1673760,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 2131200,
-              "value": [
-                1.3,
-                1.33,
-                18.49
-              ],
-              "interpolation": "step"
-            },
-            {
-              "tick": 2186400,
-              "value": [
-                85,
-                -20,
-                34
-              ],
-              "interpolation": "step"
-            }
-          ]
-        },
-        {
-          "channel": "transform.scale",
-          "value_type": "vec3",
-          "keys": [
-            {
-              "tick": 0,
-              "value": [
-                0.25,
-                0.25,
-                0.25
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1506240,
-              "value": [
-                0.27,
-                0.27,
-                0.3
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1522080,
-              "value": [
-                0.77,
-                0.59,
-                0.79
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1656000,
-              "value": [
-                0.2,
-                0.22,
-                0.3
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 1672800,
-              "value": [
-                0.67,
-                0.46,
-                0.65
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 2131200,
-              "value": [
-                0.34,
-                0.33,
-                0.31
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 2159040,
-              "value": [
-                1.91,
-                1.55,
-                1.82
-              ],
-              "interpolation": "smoothstep"
-            },
-            {
-              "tick": 2184000,
-              "value": [
-                3.2,
-                2.64,
-                3.15
-              ],
-              "interpolation": "smoothstep"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "relay_arch",
       "parent": null,
       "material": "raw-copper-vanes",
@@ -2294,6 +1841,468 @@
         ]
       },
       "tracks": []
+    },
+    {
+      "id": "pursuit_laser_line",
+      "parent": null,
+      "material": "pursuer-turbine",
+      "geometry": "pursuit_laser_line",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1204800,
+              "value": [
+                -0.1259978291615383,
+                0.8936311082448449,
+                -9.588136731126788
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1216320,
+              "value": [
+                0.9379377556268387,
+                1.31204444863287,
+                -6.168661048965111
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1219920,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1497600,
+              "value": [
+                -0.02397370729854298,
+                0.8571841173224066,
+                -2.8735439675927466
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1506240,
+              "value": [
+                1.9825655422972734,
+                1.162954819534709,
+                0.21232254951684537
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1509840,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2106720,
+              "value": [
+                0.8950704116452356,
+                1.3951158779759052,
+                15.12541945659638
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                0.9351535105723897,
+                1.396913282089397,
+                15.361945564810076
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 2134800,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 1204799,
+              "value": [
+                -6.664057511868963,
+                17.283006294625917,
+                0
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1497599,
+              "value": [
+                -4.748675970000886,
+                33.03334281745958,
+                0
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2106719,
+              "value": [
+                -0.42927227433148407,
+                9.618298004814967,
+                0
+              ],
+              "interpolation": "step"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gannet_defense_line",
+      "parent": null,
+      "material": "plasma-azure",
+      "geometry": "gannet_defense_line",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1644000,
+              "value": [
+                -0.3533696139094485,
+                1.5808618215330301,
+                7.935653370042623
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1656480,
+              "value": [
+                -3.380324724921658,
+                2.895076316599689,
+                11.39294830576498
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 1660080,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2414400,
+              "value": [
+                -3.13216175756395,
+                1.2554106985487345,
+                30.253548270915367
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2426400,
+              "value": [
+                -4.259014503539405,
+                2.9869473857555793,
+                26.543619012369806
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 2430000,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 1643999,
+              "value": [
+                -15.960568683238659,
+                -41.203022671223664,
+                0
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2414399,
+              "value": [
+                -24.064790893834537,
+                -163.10438233420533,
+                0
+              ],
+              "interpolation": "step"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "molten_impact",
+      "parent": null,
+      "material": "hot-debris-core",
+      "geometry": "molten_impact",
+      "transform": {
+        "position": [
+          85,
+          -20,
+          34
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1506240,
+              "value": [
+                2.6154585563224906,
+                1.2593995521073376,
+                1.1856518084816985
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1522560,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1656480,
+              "value": [
+                -4.118161061174731,
+                3.215423058631951,
+                12.235682252971309
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 1673760,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                1.1298004720273769,
+                1.4056416304098125,
+                16.510536604446003
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2186400,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2426400,
+              "value": [
+                -4.568169352446899,
+                3.461998775409711,
+                25.525790708290643
+              ],
+              "interpolation": "step"
+            },
+            {
+              "tick": 2434560,
+              "value": [
+                85,
+                -20,
+                34
+              ],
+              "interpolation": "step"
+            }
+          ]
+        },
+        {
+          "channel": "transform.scale",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.25,
+                0.25,
+                0.25
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1506240,
+              "value": [
+                0.27,
+                0.27,
+                0.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1522080,
+              "value": [
+                0.77,
+                0.59,
+                0.79
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1656000,
+              "value": [
+                0.2,
+                0.22,
+                0.3
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 1672800,
+              "value": [
+                0.67,
+                0.46,
+                0.65
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2131200,
+              "value": [
+                0.34,
+                0.33,
+                0.31
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2159040,
+              "value": [
+                1.91,
+                1.55,
+                1.82
+              ],
+              "interpolation": "smoothstep"
+            },
+            {
+              "tick": 2425920,
+              "value": [
+                0.26,
+                0.23,
+                0.3
+              ],
+              "interpolation": "smoothstep"
+            }
+          ]
+        }
+      ]
     }
   ],
   "cameras": [
@@ -2379,9 +2388,9 @@
           "start_tick": 480000,
           "end_tick": 912000,
           "position": [
-            -4.3,
-            1.7,
-            -29.6
+            1.63,
+            2.03,
+            -29.9
           ],
           "target": [
             -1.7,
@@ -2406,18 +2415,18 @@
               {
                 "tick": 480000,
                 "value": [
-                  -4.3,
-                  1.7,
-                  -29.6
+                  1.63,
+                  2.03,
+                  -29.9
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 912000,
                 "value": [
-                  -3.7,
-                  1.91,
-                  -16.0
+                  1.31,
+                  2.18,
+                  -16.1
                 ],
                 "interpolation": "smoothstep"
               }
@@ -2803,14 +2812,14 @@
           "start_tick": 2832000,
           "end_tick": 3312000,
           "position": [
-            5.5,
-            3.6,
-            48.2
+            4.0,
+            3.0,
+            40.75
           ],
           "target": [
-            0.28,
-            1.27,
-            52.1
+            0.9,
+            1.35,
+            44.6
           ],
           "up": [
             0,
@@ -2830,18 +2839,27 @@
               {
                 "tick": 2832000,
                 "value": [
-                  5.5,
+                  4.0,
+                  3.0,
+                  40.75
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 3168000,
+                "value": [
                   3.6,
-                  48.2
+                  2.75,
+                  49.4
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 3312000,
                 "value": [
-                  4.3,
-                  2.59,
-                  57.4
+                  3.1,
+                  2.22,
+                  58.4
                 ],
                 "interpolation": "smoothstep"
               }
@@ -2854,27 +2872,27 @@
               {
                 "tick": 2832000,
                 "value": [
-                  0.28,
-                  1.27,
-                  52.1
+                  0.9,
+                  1.35,
+                  44.6
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 3168000,
                 "value": [
-                  0.31,
+                  0.29,
                   1.28,
-                  59.2
+                  57.4
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 3312000,
                 "value": [
-                  0.16,
+                  0.17,
                   1.26,
-                  62.93
+                  63.6
                 ],
                 "interpolation": "smoothstep"
               }
@@ -3025,6 +3043,12 @@
     {
       "id": "debris-spark",
       "tick": 2414400,
+      "kind": "action",
+      "policy": "one-shot"
+    },
+    {
+      "id": "shard-contact",
+      "tick": 2426400,
       "kind": "action",
       "policy": "one-shot"
     },

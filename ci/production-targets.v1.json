@@ -24,6 +24,10 @@
           "role": "reference-metadata"
         },
         {
+          "path": "docs/nw15/offline-audio.md",
+          "role": "reference-metadata"
+        },
+        {
           "path": "tools/nw15/author.py",
           "role": "reference-metadata"
         },
@@ -55,6 +59,10 @@
         },
         {
           "path": "docs/nw15/production-gap-report.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/offline-audio.md",
           "role": "reference-metadata"
         },
         {

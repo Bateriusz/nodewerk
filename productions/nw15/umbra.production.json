@@ -3,7 +3,7 @@
   "version": 1,
   "id": "nw15.umbra",
   "title": "Umbra Relay",
-  "implementation_base": "f737765aabffae7c6939c351d08933295bf70ef4",
+  "implementation_base": "0bffb733c55ffe6e45ae81156e34a45555976765",
   "graph": "productions/nw15/umbra.nwgraph",
   "scene": "productions/nw15/umbra.scene.json",
   "geometry": "productions/nw15/umbra.geometry.json",
@@ -86,9 +86,9 @@
           {
             "tick": 1506240,
             "value": [
-              2.92,
-              1.44,
-              1.97
+              2.6154585563224906,
+              1.2593995521073376,
+              1.1856518084816985
             ],
             "interpolation": "step"
           },
@@ -104,9 +104,9 @@
           {
             "tick": 1656480,
             "value": [
-              -2.91,
-              1.37,
-              9.58
+              -4.118161061174731,
+              3.215423058631951,
+              12.235682252971309
             ],
             "interpolation": "step"
           },
@@ -122,9 +122,9 @@
           {
             "tick": 2131200,
             "value": [
-              1.31,
-              1.37,
-              18.44
+              1.1298004720273769,
+              1.4056416304098125,
+              16.510536604446003
             ],
             "interpolation": "step"
           },
@@ -160,25 +160,25 @@
     696000,
     912000,
     1147200,
-    1213920,
+    1204808,
     1447200,
-    1508640,
-    1658400,
+    1497608,
+    1506248,
+    1644008,
+    1656488,
     1747200,
     1929600,
-    2101440,
-    2130720,
+    2106728,
+    2131192,
+    2131208,
     2147040,
     2193600,
-    2251200,
-    2337600,
-    2420160,
-    2630400,
+    2414408,
+    2426408,
     2889600,
     3144000,
     3292800,
-    3489600,
-    3631200
+    3489600
   ],
   "transport_script": {},
   "flash": {
@@ -201,6 +201,7 @@
     "expanding-fragments": "expanding-fragments",
     "evasive-acceleration": "evasive-acceleration",
     "debris-spark": "debris-spark",
+    "shard-contact": "shard-contact",
     "relay-resolve": "relay-resolve",
     "end-halo": "end-halo"
   },
@@ -214,5 +215,77 @@
     "clean_room": "Original editable procedural assets, score, sound design and shot composition.",
     "farbrausch_code_copied": false,
     "farbrausch_assets_copied": false
-  }
+  },
+  "native_evidence_markers": [
+    {
+      "id": "first-laser.muzzle",
+      "cue": "first-laser",
+      "nominal_sample": 1204800,
+      "presentation_tick": 1204808,
+      "action_tick": 1204808
+    },
+    {
+      "id": "ore-shelf.muzzle",
+      "cue": "shelf-laser",
+      "nominal_sample": 1497600,
+      "presentation_tick": 1497608,
+      "action_tick": 1497608
+    },
+    {
+      "id": "ore-shelf.solid-contact",
+      "cue": "shelf-contact",
+      "nominal_sample": 1506240,
+      "presentation_tick": 1506248,
+      "action_tick": 1506248
+    },
+    {
+      "id": "basalt.muzzle",
+      "cue": "return-laser",
+      "nominal_sample": 1644000,
+      "presentation_tick": 1644008,
+      "action_tick": 1644008
+    },
+    {
+      "id": "basalt.solid-contact",
+      "cue": "basalt-contact",
+      "nominal_sample": 1656480,
+      "presentation_tick": 1656488,
+      "action_tick": 1656488
+    },
+    {
+      "id": "fracture.muzzle",
+      "cue": "fracture-laser",
+      "nominal_sample": 2106720,
+      "presentation_tick": 2106728,
+      "action_tick": 2106728
+    },
+    {
+      "id": "fracture.intact",
+      "cue": "major-fracture",
+      "nominal_sample": 2131200,
+      "presentation_tick": 2131192,
+      "action_tick": 2131192
+    },
+    {
+      "id": "fracture.active",
+      "cue": "major-fracture",
+      "nominal_sample": 2131200,
+      "presentation_tick": 2131208,
+      "action_tick": 2131208
+    },
+    {
+      "id": "fragment.muzzle",
+      "cue": "debris-spark",
+      "nominal_sample": 2414400,
+      "presentation_tick": 2414408,
+      "action_tick": 2414408
+    },
+    {
+      "id": "fragment.solid-contact",
+      "cue": "shard-contact",
+      "nominal_sample": 2426400,
+      "presentation_tick": 2426408,
+      "action_tick": 2426408
+    }
+  ]
 }

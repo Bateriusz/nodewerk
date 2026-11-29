@@ -751,6 +751,14 @@
           "velocity": 0.77
         },
         {
+          "id": "shard-contact",
+          "tick": 2426400,
+          "duration": 23520,
+          "frequency_millihz": 155563,
+          "instrument": "nickel-spall",
+          "velocity": 0.69
+        },
+        {
           "id": "relay-resolve",
           "tick": 3144000,
           "duration": 224640,

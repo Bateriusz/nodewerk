@@ -612,3 +612,43 @@ def test_pinned_first_and_last_etw_rows_use_real_guards_and_actual_dxgi_binding(
     assert all_drops["full_second_display_counts"]==[0]*6
     assert run(range(-1,361))["reason"]=="native_etw_guard_coverage_missing"
     assert run(range(-3,363),[application(10)])["status"]=="unavailable"
+
+
+def test_native_player_and_presentmon_windows_use_the_exact_bounded_nwas_duration():
+    import audio_song
+
+    def sequence(ticks):
+        return audio_song.compile_song({"version":1,"duration_ticks":ticks,
+            "events":[{"tick":0,"duration":1000,"frequency_millihz":440000,"gain":1000}]})
+
+    for seconds,player,collector in ((6,60,12),(74,102,80),(76,104,82),(120,148,126),(180,208,186)):
+        ticks=seconds*48000
+        assert handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":ticks},sequence(ticks))==(ticks,player,collector)
+    with pytest.raises(ValueError,match="oversized"):
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":181*48000},sequence(181*48000))
+    with pytest.raises(ValueError,match="oversized"):
+        handoff.native_playback_limits({"tick_rate_hz":44100,"duration_ticks":74*48000},sequence(74*48000))
+    with pytest.raises(ValueError,match="differs"):
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":74*48000},sequence(75*48000))
+    with pytest.raises(ValueError):
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":74*48000},b"malformed")
+
+
+def test_native_sampled_history_admission_tracks_the_exact_source_without_relaxing_dimensions():
+    from types import SimpleNamespace
+    original=nw13_production.load_production(ROOT,"fixtures/nw14/hotel_corridor.production.json")
+    assert handoff.sampled_history_declared(original)
+    assert not handoff.sampled_history_declared({"effects":{"bloom":{}}})
+    with pytest.raises(ValueError,match="invalid source"):
+        handoff.sampled_history_declared({"effects":{"temporal_feedback":None}})
+    full=SimpleNamespace(state_type=nwp.SAMPLED_SCENE_HISTORY_TYPE,state_bytes=1920*1080*16)
+    wrong=SimpleNamespace(state_type=nwp.SAMPLED_SCENE_HISTORY_TYPE,state_bytes=320*180*16)
+    def verify(history,required):
+        handoff.validate_native_history(SimpleNamespace(history=history),[1920,1080],expected=required)
+    verify([full],True)
+    verify([],False)
+    for invalid in ([],[wrong],[full,full]):
+        with pytest.raises(ValueError,match="disagrees"):
+            verify(invalid,True)
+    with pytest.raises(ValueError,match="unexpected"):
+        verify([full],False)

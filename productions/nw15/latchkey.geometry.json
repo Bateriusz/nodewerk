@@ -10,12 +10,12 @@
     "max_memory_bytes": 67108864
   },
   "root": {
-    "id": "assembly_mothership_body_to_latchkey_lettering",
+    "id": "assembly_mothership_body_to_ion_assembly",
     "operator": "nw.geom.union",
     "version": "1.0.0",
     "children": [
       {
-        "id": "assembly_mothership_body_to_protagonist_head",
+        "id": "assembly_mothership_body_to_hair_halo_and_brow",
         "operator": "nw.geom.union",
         "version": "1.0.0",
         "children": [
@@ -1377,7 +1377,7 @@
             ]
           },
           {
-            "id": "assembly_bed_linen_to_protagonist_head",
+            "id": "assembly_bed_linen_to_hair_halo_and_brow",
             "operator": "nw.geom.union",
             "version": "1.0.0",
             "children": [
@@ -2005,67 +2005,133 @@
                 ]
               },
               {
-                "id": "assembly_hinged_leaf_to_protagonist_head",
+                "id": "assembly_hinged_leaf_to_hair_halo_and_brow",
                 "operator": "nw.geom.union",
                 "version": "1.0.0",
                 "children": [
                   {
-                    "id": "assembly_hinged_leaf_to_door_handle",
+                    "id": "assembly_hinged_leaf_to_protagonist_root",
                     "operator": "nw.geom.union",
                     "version": "1.0.0",
                     "children": [
                       {
                         "id": "hinged_leaf",
-                        "operator": "nw.geom.translate",
+                        "operator": "nw.geom.union",
                         "version": "1.0.0",
-                        "parameters": {
-                          "offset": [
-                            0.79,
-                            1.065,
-                            0
-                          ]
-                        },
                         "children": [
                           {
                             "id": "solid_172",
-                            "operator": "nw.geom.subtract",
+                            "operator": "nw.geom.translate",
                             "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                0.79,
+                                1.065,
+                                0
+                              ]
+                            },
                             "children": [
                               {
                                 "id": "solid_173",
-                                "operator": "nw.geom.box",
+                                "operator": "nw.geom.subtract",
                                 "version": "1.0.0",
-                                "parameters": {
-                                  "half_extents": [
-                                    0.79,
-                                    1.045,
-                                    0.058
-                                  ]
-                                }
-                              },
-                              {
-                                "id": "solid_174",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0,
-                                    0,
-                                    -0.058
-                                  ]
-                                },
                                 "children": [
                                   {
-                                    "id": "solid_175",
+                                    "id": "solid_174",
                                     "operator": "nw.geom.box",
                                     "version": "1.0.0",
                                     "parameters": {
                                       "half_extents": [
-                                        0.57,
                                         0.79,
-                                        0.03
+                                        1.045,
+                                        0.058
                                       ]
                                     }
+                                  },
+                                  {
+                                    "id": "solid_175",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        0,
+                                        0,
+                                        -0.058
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_176",
+                                        "operator": "nw.geom.box",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "half_extents": [
+                                            0.57,
+                                            0.79,
+                                            0.03
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_177",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                1.36,
+                                1.03,
+                                -0.063
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_178",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_179",
+                                    "operator": "nw.geom.box",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "half_extents": [
+                                        0.02,
+                                        0.13,
+                                        0.024
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "id": "solid_180",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        -0.033,
+                                        0,
+                                        -0.044
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_181",
+                                        "operator": "nw.geom.box",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "half_extents": [
+                                            0.078,
+                                            0.023,
+                                            0.041
+                                          ]
+                                        }
+                                      }
+                                    ]
                                   }
                                 ]
                               }
@@ -2073,58 +2139,6 @@
                           }
                         ]
                       },
-                      {
-                        "id": "door_handle",
-                        "operator": "nw.geom.union",
-                        "version": "1.0.0",
-                        "children": [
-                          {
-                            "id": "solid_177",
-                            "operator": "nw.geom.box",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "half_extents": [
-                                0.02,
-                                0.13,
-                                0.024
-                              ]
-                            }
-                          },
-                          {
-                            "id": "solid_178",
-                            "operator": "nw.geom.translate",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "offset": [
-                                -0.033,
-                                0,
-                                -0.044
-                              ]
-                            },
-                            "children": [
-                              {
-                                "id": "solid_179",
-                                "operator": "nw.geom.box",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "half_extents": [
-                                    0.078,
-                                    0.023,
-                                    0.041
-                                  ]
-                                }
-                              }
-                            ]
-                          }
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "id": "assembly_protagonist_root_to_protagonist_head",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
                       {
                         "id": "protagonist_root",
                         "operator": "nw.geom.smooth_union",
@@ -2134,7 +2148,7 @@
                         },
                         "children": [
                           {
-                            "id": "solid_181",
+                            "id": "solid_183",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -2146,7 +2160,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_182",
+                                "id": "solid_184",
                                 "operator": "nw.geom.scale",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2158,7 +2172,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_183",
+                                    "id": "solid_185",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2170,7 +2184,7 @@
                             ]
                           },
                           {
-                            "id": "solid_184",
+                            "id": "solid_186",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -2178,7 +2192,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_185",
+                                "id": "solid_187",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2190,7 +2204,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_186",
+                                    "id": "solid_188",
                                     "operator": "nw.geom.scale",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2202,7 +2216,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_187",
+                                        "id": "solid_189",
                                         "operator": "nw.geom.sphere",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2214,7 +2228,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_188",
+                                "id": "solid_190",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2226,7 +2240,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_189",
+                                    "id": "solid_191",
                                     "operator": "nw.geom.box",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2242,14 +2256,21 @@
                             ]
                           }
                         ]
-                      },
+                      }
+                    ]
+                  },
+                  {
+                    "id": "assembly_protagonist_head_to_hair_halo_and_brow",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
                       {
                         "id": "protagonist_head",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_191",
+                            "id": "solid_193",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -2257,7 +2278,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_192",
+                                "id": "solid_194",
                                 "operator": "nw.geom.scale",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2269,7 +2290,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_193",
+                                    "id": "solid_195",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2279,7 +2300,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_194",
+                                "id": "solid_196",
                                 "operator": "nw.geom.smooth_union",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2287,7 +2308,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_195",
+                                    "id": "solid_197",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2299,7 +2320,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_196",
+                                        "id": "solid_198",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2311,7 +2332,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_197",
+                                            "id": "solid_199",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -2323,7 +2344,7 @@
                                     ]
                                   },
                                   {
-                                    "id": "solid_198",
+                                    "id": "solid_200",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2335,7 +2356,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_199",
+                                        "id": "solid_201",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2347,7 +2368,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_200",
+                                            "id": "solid_202",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -2363,12 +2384,12 @@
                             ]
                           },
                           {
-                            "id": "solid_201",
+                            "id": "solid_203",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_202",
+                                "id": "solid_204",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2380,7 +2401,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_203",
+                                    "id": "solid_205",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2390,7 +2411,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_204",
+                                "id": "solid_206",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2402,7 +2423,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_205",
+                                    "id": "solid_207",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2414,47 +2435,19 @@
                             ]
                           }
                         ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "id": "assembly_hair_halo_and_brow_to_latchkey_lettering",
-        "operator": "nw.geom.union",
-        "version": "1.0.0",
-        "children": [
-          {
-            "id": "assembly_hair_halo_and_brow_to_escape_agent_face",
-            "operator": "nw.geom.union",
-            "version": "1.0.0",
-            "children": [
-              {
-                "id": "assembly_hair_halo_and_brow_to_protagonist_left_boot",
-                "operator": "nw.geom.union",
-                "version": "1.0.0",
-                "children": [
-                  {
-                    "id": "assembly_hair_halo_and_brow_to_left_sleeve_and_hand",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
+                      },
                       {
                         "id": "hair_halo_and_brow",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_207",
+                            "id": "solid_209",
                             "operator": "nw.geom.subtract",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_208",
+                                "id": "solid_210",
                                 "operator": "nw.geom.scale",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2466,7 +2459,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_209",
+                                    "id": "solid_211",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2476,7 +2469,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_210",
+                                "id": "solid_212",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2488,7 +2481,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_211",
+                                    "id": "solid_213",
                                     "operator": "nw.geom.box",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2504,7 +2497,7 @@
                             ]
                           },
                           {
-                            "id": "solid_212",
+                            "id": "solid_214",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -2516,7 +2509,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_213",
+                                "id": "solid_215",
                                 "operator": "nw.geom.box",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2530,7 +2523,35 @@
                             ]
                           }
                         ]
-                      },
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "assembly_left_sleeve_and_hand_to_ion_assembly",
+        "operator": "nw.geom.union",
+        "version": "1.0.0",
+        "children": [
+          {
+            "id": "assembly_left_sleeve_and_hand_to_escape_agent_stride",
+            "operator": "nw.geom.union",
+            "version": "1.0.0",
+            "children": [
+              {
+                "id": "assembly_left_sleeve_and_hand_to_protagonist_right_boot",
+                "operator": "nw.geom.union",
+                "version": "1.0.0",
+                "children": [
+                  {
+                    "id": "assembly_left_sleeve_and_hand_to_right_sleeve_and_hand",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
                       {
                         "id": "left_sleeve_and_hand",
                         "operator": "nw.geom.smooth_union",
@@ -2540,7 +2561,7 @@
                         },
                         "children": [
                           {
-                            "id": "solid_215",
+                            "id": "solid_217",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -2552,7 +2573,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_216",
+                                "id": "solid_218",
                                 "operator": "nw.geom.capsule",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2563,7 +2584,7 @@
                             ]
                           },
                           {
-                            "id": "solid_217",
+                            "id": "solid_219",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -2571,7 +2592,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_218",
+                                "id": "solid_220",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2583,7 +2604,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_219",
+                                    "id": "solid_221",
                                     "operator": "nw.geom.rotate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2592,7 +2613,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_220",
+                                        "id": "solid_222",
                                         "operator": "nw.geom.capsule",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2605,7 +2626,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_221",
+                                "id": "solid_223",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2617,7 +2638,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_222",
+                                    "id": "solid_224",
                                     "operator": "nw.geom.scale",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2629,7 +2650,120 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_223",
+                                        "id": "solid_225",
+                                        "operator": "nw.geom.sphere",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "radius": 0.052
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "right_sleeve_and_hand",
+                        "operator": "nw.geom.smooth_union",
+                        "version": "1.0.0",
+                        "parameters": {
+                          "k": 0.022
+                        },
+                        "children": [
+                          {
+                            "id": "solid_227",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                0,
+                                -0.13,
+                                0
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_228",
+                                "operator": "nw.geom.capsule",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "radius": 0.063,
+                                  "half_height": 0.128
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_229",
+                            "operator": "nw.geom.smooth_union",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "k": 0.022
+                            },
+                            "children": [
+                              {
+                                "id": "solid_230",
+                                "operator": "nw.geom.translate",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "offset": [
+                                    0,
+                                    -0.343,
+                                    -0.055
+                                  ]
+                                },
+                                "children": [
+                                  {
+                                    "id": "solid_231",
+                                    "operator": "nw.geom.rotate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "axis": "x",
+                                      "degrees": -19
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_232",
+                                        "operator": "nw.geom.capsule",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "radius": 0.046,
+                                          "half_height": 0.118
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_233",
+                                "operator": "nw.geom.translate",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "offset": [
+                                    0.012,
+                                    -0.461,
+                                    -0.09
+                                  ]
+                                },
+                                "children": [
+                                  {
+                                    "id": "solid_234",
+                                    "operator": "nw.geom.scale",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "scale": [
+                                        0.66,
+                                        1.04,
+                                        0.72
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_235",
                                         "operator": "nw.geom.sphere",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2647,123 +2781,10 @@
                     ]
                   },
                   {
-                    "id": "assembly_right_sleeve_and_hand_to_protagonist_left_boot",
+                    "id": "assembly_protagonist_left_boot_to_protagonist_right_boot",
                     "operator": "nw.geom.union",
                     "version": "1.0.0",
                     "children": [
-                      {
-                        "id": "right_sleeve_and_hand",
-                        "operator": "nw.geom.smooth_union",
-                        "version": "1.0.0",
-                        "parameters": {
-                          "k": 0.022
-                        },
-                        "children": [
-                          {
-                            "id": "solid_225",
-                            "operator": "nw.geom.translate",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "offset": [
-                                0,
-                                -0.13,
-                                0
-                              ]
-                            },
-                            "children": [
-                              {
-                                "id": "solid_226",
-                                "operator": "nw.geom.capsule",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "radius": 0.063,
-                                  "half_height": 0.128
-                                }
-                              }
-                            ]
-                          },
-                          {
-                            "id": "solid_227",
-                            "operator": "nw.geom.smooth_union",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "k": 0.022
-                            },
-                            "children": [
-                              {
-                                "id": "solid_228",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0,
-                                    -0.343,
-                                    -0.055
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_229",
-                                    "operator": "nw.geom.rotate",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "axis": "x",
-                                      "degrees": -19
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_230",
-                                        "operator": "nw.geom.capsule",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.046,
-                                          "half_height": 0.118
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_231",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0.012,
-                                    -0.461,
-                                    -0.09
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_232",
-                                    "operator": "nw.geom.scale",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "scale": [
-                                        0.66,
-                                        1.04,
-                                        0.72
-                                      ]
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_233",
-                                        "operator": "nw.geom.sphere",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.052
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      },
                       {
                         "id": "protagonist_left_boot",
                         "operator": "nw.geom.smooth_union",
@@ -2773,7 +2794,7 @@
                         },
                         "children": [
                           {
-                            "id": "solid_235",
+                            "id": "solid_237",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -2785,7 +2806,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_236",
+                                "id": "solid_238",
                                 "operator": "nw.geom.rotate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2794,7 +2815,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_237",
+                                    "id": "solid_239",
                                     "operator": "nw.geom.capsule",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2807,7 +2828,7 @@
                             ]
                           },
                           {
-                            "id": "solid_238",
+                            "id": "solid_240",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -2815,7 +2836,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_239",
+                                "id": "solid_241",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2827,7 +2848,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_240",
+                                    "id": "solid_242",
                                     "operator": "nw.geom.rotate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2836,7 +2857,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_241",
+                                        "id": "solid_243",
                                         "operator": "nw.geom.capsule",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2849,7 +2870,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_242",
+                                "id": "solid_244",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -2861,7 +2882,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_243",
+                                    "id": "solid_245",
                                     "operator": "nw.geom.scale",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -2873,7 +2894,131 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_244",
+                                        "id": "solid_246",
+                                        "operator": "nw.geom.sphere",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "radius": 0.082
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "protagonist_right_boot",
+                        "operator": "nw.geom.smooth_union",
+                        "version": "1.0.0",
+                        "parameters": {
+                          "k": 0.021
+                        },
+                        "children": [
+                          {
+                            "id": "solid_248",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                0,
+                                -0.238,
+                                0
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_249",
+                                "operator": "nw.geom.rotate",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "axis": "z",
+                                  "degrees": 3
+                                },
+                                "children": [
+                                  {
+                                    "id": "solid_250",
+                                    "operator": "nw.geom.capsule",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "radius": 0.071,
+                                      "half_height": 0.193
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_251",
+                            "operator": "nw.geom.smooth_union",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "k": 0.021
+                            },
+                            "children": [
+                              {
+                                "id": "solid_252",
+                                "operator": "nw.geom.translate",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "offset": [
+                                    0.01,
+                                    -0.599,
+                                    0.012
+                                  ]
+                                },
+                                "children": [
+                                  {
+                                    "id": "solid_253",
+                                    "operator": "nw.geom.rotate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "axis": "z",
+                                      "degrees": -3
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_254",
+                                        "operator": "nw.geom.capsule",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "radius": 0.055,
+                                          "half_height": 0.166
+                                        }
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_255",
+                                "operator": "nw.geom.translate",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "offset": [
+                                    0.01,
+                                    -0.784,
+                                    -0.052
+                                  ]
+                                },
+                                "children": [
+                                  {
+                                    "id": "solid_256",
+                                    "operator": "nw.geom.scale",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "scale": [
+                                        0.84,
+                                        0.65,
+                                        1.67
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_257",
                                         "operator": "nw.geom.sphere",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -2893,146 +3038,22 @@
                 ]
               },
               {
-                "id": "assembly_protagonist_right_boot_to_escape_agent_face",
+                "id": "assembly_reactor_sidearm_to_escape_agent_stride",
                 "operator": "nw.geom.union",
                 "version": "1.0.0",
                 "children": [
                   {
-                    "id": "assembly_protagonist_right_boot_to_reactor_sidearm",
+                    "id": "assembly_reactor_sidearm_to_escape_agent",
                     "operator": "nw.geom.union",
                     "version": "1.0.0",
                     "children": [
-                      {
-                        "id": "protagonist_right_boot",
-                        "operator": "nw.geom.smooth_union",
-                        "version": "1.0.0",
-                        "parameters": {
-                          "k": 0.021
-                        },
-                        "children": [
-                          {
-                            "id": "solid_246",
-                            "operator": "nw.geom.translate",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "offset": [
-                                0,
-                                -0.238,
-                                0
-                              ]
-                            },
-                            "children": [
-                              {
-                                "id": "solid_247",
-                                "operator": "nw.geom.rotate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "axis": "z",
-                                  "degrees": 3
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_248",
-                                    "operator": "nw.geom.capsule",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.071,
-                                      "half_height": 0.193
-                                    }
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "solid_249",
-                            "operator": "nw.geom.smooth_union",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "k": 0.021
-                            },
-                            "children": [
-                              {
-                                "id": "solid_250",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0.01,
-                                    -0.599,
-                                    0.012
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_251",
-                                    "operator": "nw.geom.rotate",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "axis": "z",
-                                      "degrees": -3
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_252",
-                                        "operator": "nw.geom.capsule",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.055,
-                                          "half_height": 0.166
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_253",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0.01,
-                                    -0.784,
-                                    -0.052
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_254",
-                                    "operator": "nw.geom.scale",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "scale": [
-                                        0.84,
-                                        0.65,
-                                        1.67
-                                      ]
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_255",
-                                        "operator": "nw.geom.sphere",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.082
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      },
                       {
                         "id": "reactor_sidearm",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_257",
+                            "id": "solid_259",
                             "operator": "nw.geom.box",
                             "version": "1.0.0",
                             "parameters": {
@@ -3044,7 +3065,7 @@
                             }
                           },
                           {
-                            "id": "solid_258",
+                            "id": "solid_260",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -3056,7 +3077,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_259",
+                                "id": "solid_261",
                                 "operator": "nw.geom.box",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3070,14 +3091,7 @@
                             ]
                           }
                         ]
-                      }
-                    ]
-                  },
-                  {
-                    "id": "assembly_escape_agent_to_escape_agent_face",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
+                      },
                       {
                         "id": "escape_agent",
                         "operator": "nw.geom.scale",
@@ -3091,7 +3105,7 @@
                         },
                         "children": [
                           {
-                            "id": "solid_261",
+                            "id": "solid_263",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -3099,7 +3113,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_262",
+                                "id": "solid_264",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3111,7 +3125,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_263",
+                                    "id": "solid_265",
                                     "operator": "nw.geom.scale",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3123,7 +3137,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_264",
+                                        "id": "solid_266",
                                         "operator": "nw.geom.sphere",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3135,7 +3149,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_265",
+                                "id": "solid_267",
                                 "operator": "nw.geom.smooth_union",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3143,7 +3157,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_266",
+                                    "id": "solid_268",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3155,7 +3169,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_267",
+                                        "id": "solid_269",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3167,7 +3181,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_268",
+                                            "id": "solid_270",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3179,7 +3193,7 @@
                                     ]
                                   },
                                   {
-                                    "id": "solid_269",
+                                    "id": "solid_271",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3191,7 +3205,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_270",
+                                        "id": "solid_272",
                                         "operator": "nw.geom.box",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3209,14 +3223,21 @@
                             ]
                           }
                         ]
-                      },
+                      }
+                    ]
+                  },
+                  {
+                    "id": "assembly_escape_agent_face_to_escape_agent_stride",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
                       {
                         "id": "escape_agent_face",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_272",
+                            "id": "solid_274",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -3224,7 +3245,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_273",
+                                "id": "solid_275",
                                 "operator": "nw.geom.scale",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3236,7 +3257,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_274",
+                                    "id": "solid_276",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3246,7 +3267,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_275",
+                                "id": "solid_277",
                                 "operator": "nw.geom.smooth_union",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3254,7 +3275,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_276",
+                                    "id": "solid_278",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3266,7 +3287,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_277",
+                                        "id": "solid_279",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3278,7 +3299,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_278",
+                                            "id": "solid_280",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3290,7 +3311,7 @@
                                     ]
                                   },
                                   {
-                                    "id": "solid_279",
+                                    "id": "solid_281",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3302,7 +3323,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_280",
+                                        "id": "solid_282",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3314,7 +3335,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_281",
+                                            "id": "solid_283",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3330,12 +3351,12 @@
                             ]
                           },
                           {
-                            "id": "solid_282",
+                            "id": "solid_284",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_283",
+                                "id": "solid_285",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3347,7 +3368,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_284",
+                                    "id": "solid_286",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3357,7 +3378,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_285",
+                                "id": "solid_287",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3369,7 +3390,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_286",
+                                    "id": "solid_288",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3381,40 +3402,19 @@
                             ]
                           }
                         ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "assembly_escape_agent_stride_to_latchkey_lettering",
-            "operator": "nw.geom.union",
-            "version": "1.0.0",
-            "children": [
-              {
-                "id": "assembly_escape_agent_stride_to_hotel_agent",
-                "operator": "nw.geom.union",
-                "version": "1.0.0",
-                "children": [
-                  {
-                    "id": "assembly_escape_agent_stride_to_escape_agent_drawing_arm",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
+                      },
                       {
                         "id": "escape_agent_stride",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_288",
+                            "id": "solid_290",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_289",
+                                "id": "solid_291",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3426,7 +3426,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_290",
+                                    "id": "solid_292",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3434,7 +3434,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_291",
+                                        "id": "solid_293",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3446,7 +3446,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_292",
+                                            "id": "solid_294",
                                             "operator": "nw.geom.rotate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3455,7 +3455,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_293",
+                                                "id": "solid_295",
                                                 "operator": "nw.geom.capsule",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3468,7 +3468,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_294",
+                                        "id": "solid_296",
                                         "operator": "nw.geom.smooth_union",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3476,7 +3476,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_295",
+                                            "id": "solid_297",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3488,7 +3488,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_296",
+                                                "id": "solid_298",
                                                 "operator": "nw.geom.rotate",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3497,7 +3497,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_297",
+                                                    "id": "solid_299",
                                                     "operator": "nw.geom.capsule",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -3510,7 +3510,7 @@
                                             ]
                                           },
                                           {
-                                            "id": "solid_298",
+                                            "id": "solid_300",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3522,7 +3522,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_299",
+                                                "id": "solid_301",
                                                 "operator": "nw.geom.scale",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3534,7 +3534,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_300",
+                                                    "id": "solid_302",
                                                     "operator": "nw.geom.sphere",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -3552,7 +3552,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_301",
+                                "id": "solid_303",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3564,7 +3564,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_302",
+                                    "id": "solid_304",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3572,7 +3572,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_303",
+                                        "id": "solid_305",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3584,7 +3584,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_304",
+                                            "id": "solid_306",
                                             "operator": "nw.geom.rotate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3593,7 +3593,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_305",
+                                                "id": "solid_307",
                                                 "operator": "nw.geom.capsule",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3606,7 +3606,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_306",
+                                        "id": "solid_308",
                                         "operator": "nw.geom.smooth_union",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3614,7 +3614,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_307",
+                                            "id": "solid_309",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3626,7 +3626,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_308",
+                                                "id": "solid_310",
                                                 "operator": "nw.geom.rotate",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3635,7 +3635,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_309",
+                                                    "id": "solid_311",
                                                     "operator": "nw.geom.capsule",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -3648,7 +3648,7 @@
                                             ]
                                           },
                                           {
-                                            "id": "solid_310",
+                                            "id": "solid_312",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3660,7 +3660,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_311",
+                                                "id": "solid_313",
                                                 "operator": "nw.geom.scale",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3672,7 +3672,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_312",
+                                                    "id": "solid_314",
                                                     "operator": "nw.geom.sphere",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -3692,7 +3692,7 @@
                             ]
                           },
                           {
-                            "id": "solid_313",
+                            "id": "solid_315",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -3704,7 +3704,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_314",
+                                "id": "solid_316",
                                 "operator": "nw.geom.smooth_union",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3712,7 +3712,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_315",
+                                    "id": "solid_317",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3724,7 +3724,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_316",
+                                        "id": "solid_318",
                                         "operator": "nw.geom.capsule",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3735,7 +3735,7 @@
                                     ]
                                   },
                                   {
-                                    "id": "solid_317",
+                                    "id": "solid_319",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3743,7 +3743,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_318",
+                                        "id": "solid_320",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3755,7 +3755,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_319",
+                                            "id": "solid_321",
                                             "operator": "nw.geom.rotate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3764,7 +3764,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_320",
+                                                "id": "solid_322",
                                                 "operator": "nw.geom.capsule",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3777,7 +3777,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_321",
+                                        "id": "solid_323",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3789,7 +3789,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_322",
+                                            "id": "solid_324",
                                             "operator": "nw.geom.scale",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -3801,7 +3801,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_323",
+                                                "id": "solid_325",
                                                 "operator": "nw.geom.sphere",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -3819,7 +3819,28 @@
                             ]
                           }
                         ]
-                      },
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "assembly_escape_agent_drawing_arm_to_ion_assembly",
+            "operator": "nw.geom.union",
+            "version": "1.0.0",
+            "children": [
+              {
+                "id": "assembly_escape_agent_drawing_arm_to_hotel_agent_face",
+                "operator": "nw.geom.union",
+                "version": "1.0.0",
+                "children": [
+                  {
+                    "id": "assembly_escape_agent_drawing_arm_to_disruptor_prop",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
                       {
                         "id": "escape_agent_drawing_arm",
                         "operator": "nw.geom.smooth_union",
@@ -3829,7 +3850,7 @@
                         },
                         "children": [
                           {
-                            "id": "solid_325",
+                            "id": "solid_327",
                             "operator": "nw.geom.translate",
                             "version": "1.0.0",
                             "parameters": {
@@ -3841,7 +3862,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_326",
+                                "id": "solid_328",
                                 "operator": "nw.geom.capsule",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3852,7 +3873,7 @@
                             ]
                           },
                           {
-                            "id": "solid_327",
+                            "id": "solid_329",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -3860,7 +3881,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_328",
+                                "id": "solid_330",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3872,7 +3893,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_329",
+                                    "id": "solid_331",
                                     "operator": "nw.geom.rotate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3881,7 +3902,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_330",
+                                        "id": "solid_332",
                                         "operator": "nw.geom.capsule",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3894,7 +3915,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_331",
+                                "id": "solid_333",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3906,7 +3927,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_332",
+                                    "id": "solid_334",
                                     "operator": "nw.geom.scale",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3918,7 +3939,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_333",
+                                        "id": "solid_335",
                                         "operator": "nw.geom.sphere",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -3932,21 +3953,14 @@
                             ]
                           }
                         ]
-                      }
-                    ]
-                  },
-                  {
-                    "id": "assembly_disruptor_prop_to_hotel_agent",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
+                      },
                       {
                         "id": "disruptor_prop",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_335",
+                            "id": "solid_337",
                             "operator": "nw.geom.scale",
                             "version": "1.0.0",
                             "parameters": {
@@ -3958,7 +3972,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_336",
+                                "id": "solid_338",
                                 "operator": "nw.geom.sphere",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3968,12 +3982,12 @@
                             ]
                           },
                           {
-                            "id": "solid_337",
+                            "id": "solid_339",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_338",
+                                "id": "solid_340",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -3985,7 +3999,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_339",
+                                    "id": "solid_341",
                                     "operator": "nw.geom.box",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -3999,7 +4013,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_340",
+                                "id": "solid_342",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4011,7 +4025,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_341",
+                                    "id": "solid_343",
                                     "operator": "nw.geom.rotate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4020,7 +4034,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_342",
+                                        "id": "solid_344",
                                         "operator": "nw.geom.cylinder",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4035,7 +4049,14 @@
                             ]
                           }
                         ]
-                      },
+                      }
+                    ]
+                  },
+                  {
+                    "id": "assembly_hotel_agent_to_hotel_agent_face",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
                       {
                         "id": "hotel_agent",
                         "operator": "nw.geom.scale",
@@ -4049,7 +4070,7 @@
                         },
                         "children": [
                           {
-                            "id": "solid_344",
+                            "id": "solid_346",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -4057,7 +4078,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_345",
+                                "id": "solid_347",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4069,7 +4090,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_346",
+                                    "id": "solid_348",
                                     "operator": "nw.geom.scale",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4081,7 +4102,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_347",
+                                        "id": "solid_349",
                                         "operator": "nw.geom.sphere",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4093,7 +4114,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_348",
+                                "id": "solid_350",
                                 "operator": "nw.geom.smooth_union",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4101,7 +4122,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_349",
+                                    "id": "solid_351",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4113,7 +4134,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_350",
+                                        "id": "solid_352",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4125,7 +4146,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_351",
+                                            "id": "solid_353",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4137,7 +4158,7 @@
                                     ]
                                   },
                                   {
-                                    "id": "solid_352",
+                                    "id": "solid_354",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4149,7 +4170,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_353",
+                                        "id": "solid_355",
                                         "operator": "nw.geom.box",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4167,28 +4188,14 @@
                             ]
                           }
                         ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "assembly_hotel_agent_face_to_latchkey_lettering",
-                "operator": "nw.geom.union",
-                "version": "1.0.0",
-                "children": [
-                  {
-                    "id": "assembly_hotel_agent_face_to_hotel_agent_boots_and_sleeves",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
+                      },
                       {
                         "id": "hotel_agent_face",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_355",
+                            "id": "solid_357",
                             "operator": "nw.geom.smooth_union",
                             "version": "1.0.0",
                             "parameters": {
@@ -4196,7 +4203,7 @@
                             },
                             "children": [
                               {
-                                "id": "solid_356",
+                                "id": "solid_358",
                                 "operator": "nw.geom.scale",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4208,7 +4215,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_357",
+                                    "id": "solid_359",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4218,7 +4225,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_358",
+                                "id": "solid_360",
                                 "operator": "nw.geom.smooth_union",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4226,7 +4233,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_359",
+                                    "id": "solid_361",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4238,7 +4245,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_360",
+                                        "id": "solid_362",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4250,7 +4257,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_361",
+                                            "id": "solid_363",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4262,7 +4269,7 @@
                                     ]
                                   },
                                   {
-                                    "id": "solid_362",
+                                    "id": "solid_364",
                                     "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4274,7 +4281,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_363",
+                                        "id": "solid_365",
                                         "operator": "nw.geom.scale",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4286,7 +4293,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_364",
+                                            "id": "solid_366",
                                             "operator": "nw.geom.sphere",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4302,12 +4309,12 @@
                             ]
                           },
                           {
-                            "id": "solid_365",
+                            "id": "solid_367",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_366",
+                                "id": "solid_368",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4319,7 +4326,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_367",
+                                    "id": "solid_369",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4329,7 +4336,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_368",
+                                "id": "solid_370",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4341,7 +4348,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_369",
+                                    "id": "solid_371",
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4353,19 +4360,33 @@
                             ]
                           }
                         ]
-                      },
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "assembly_hotel_agent_boots_and_sleeves_to_ion_assembly",
+                "operator": "nw.geom.union",
+                "version": "1.0.0",
+                "children": [
+                  {
+                    "id": "assembly_hotel_agent_boots_and_sleeves_to_latchkey_lettering",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
                       {
                         "id": "hotel_agent_boots_and_sleeves",
                         "operator": "nw.geom.union",
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_371",
+                            "id": "solid_373",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_372",
+                                "id": "solid_374",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4377,7 +4398,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_373",
+                                    "id": "solid_375",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4385,7 +4406,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_374",
+                                        "id": "solid_376",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4397,7 +4418,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_375",
+                                            "id": "solid_377",
                                             "operator": "nw.geom.rotate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4406,7 +4427,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_376",
+                                                "id": "solid_378",
                                                 "operator": "nw.geom.capsule",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4419,7 +4440,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_377",
+                                        "id": "solid_379",
                                         "operator": "nw.geom.smooth_union",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4427,7 +4448,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_378",
+                                            "id": "solid_380",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4439,7 +4460,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_379",
+                                                "id": "solid_381",
                                                 "operator": "nw.geom.rotate",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4448,7 +4469,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_380",
+                                                    "id": "solid_382",
                                                     "operator": "nw.geom.capsule",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4461,7 +4482,7 @@
                                             ]
                                           },
                                           {
-                                            "id": "solid_381",
+                                            "id": "solid_383",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4473,7 +4494,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_382",
+                                                "id": "solid_384",
                                                 "operator": "nw.geom.scale",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4485,7 +4506,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_383",
+                                                    "id": "solid_385",
                                                     "operator": "nw.geom.sphere",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4503,7 +4524,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_384",
+                                "id": "solid_386",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4515,7 +4536,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_385",
+                                    "id": "solid_387",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4523,7 +4544,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_386",
+                                        "id": "solid_388",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4535,7 +4556,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_387",
+                                            "id": "solid_389",
                                             "operator": "nw.geom.rotate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4544,7 +4565,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_388",
+                                                "id": "solid_390",
                                                 "operator": "nw.geom.capsule",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4557,7 +4578,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_389",
+                                        "id": "solid_391",
                                         "operator": "nw.geom.smooth_union",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4565,7 +4586,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_390",
+                                            "id": "solid_392",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4577,7 +4598,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_391",
+                                                "id": "solid_393",
                                                 "operator": "nw.geom.rotate",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4586,7 +4607,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_392",
+                                                    "id": "solid_394",
                                                     "operator": "nw.geom.capsule",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4599,7 +4620,7 @@
                                             ]
                                           },
                                           {
-                                            "id": "solid_393",
+                                            "id": "solid_395",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4611,7 +4632,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_394",
+                                                "id": "solid_396",
                                                 "operator": "nw.geom.scale",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4623,7 +4644,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_395",
+                                                    "id": "solid_397",
                                                     "operator": "nw.geom.sphere",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4643,12 +4664,12 @@
                             ]
                           },
                           {
-                            "id": "solid_396",
+                            "id": "solid_398",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_397",
+                                "id": "solid_399",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4660,7 +4681,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_398",
+                                    "id": "solid_400",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4668,7 +4689,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_399",
+                                        "id": "solid_401",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4680,7 +4701,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_400",
+                                            "id": "solid_402",
                                             "operator": "nw.geom.capsule",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4691,7 +4712,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_401",
+                                        "id": "solid_403",
                                         "operator": "nw.geom.smooth_union",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4699,7 +4720,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_402",
+                                            "id": "solid_404",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4711,7 +4732,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_403",
+                                                "id": "solid_405",
                                                 "operator": "nw.geom.rotate",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4720,7 +4741,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_404",
+                                                    "id": "solid_406",
                                                     "operator": "nw.geom.capsule",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4733,7 +4754,7 @@
                                             ]
                                           },
                                           {
-                                            "id": "solid_405",
+                                            "id": "solid_407",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4745,7 +4766,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_406",
+                                                "id": "solid_408",
                                                 "operator": "nw.geom.scale",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4757,7 +4778,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_407",
+                                                    "id": "solid_409",
                                                     "operator": "nw.geom.sphere",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4775,7 +4796,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_408",
+                                "id": "solid_410",
                                 "operator": "nw.geom.translate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -4787,7 +4808,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_409",
+                                    "id": "solid_411",
                                     "operator": "nw.geom.smooth_union",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -4795,7 +4816,7 @@
                                     },
                                     "children": [
                                       {
-                                        "id": "solid_410",
+                                        "id": "solid_412",
                                         "operator": "nw.geom.translate",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4807,7 +4828,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_411",
+                                            "id": "solid_413",
                                             "operator": "nw.geom.capsule",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4818,7 +4839,7 @@
                                         ]
                                       },
                                       {
-                                        "id": "solid_412",
+                                        "id": "solid_414",
                                         "operator": "nw.geom.smooth_union",
                                         "version": "1.0.0",
                                         "parameters": {
@@ -4826,7 +4847,7 @@
                                         },
                                         "children": [
                                           {
-                                            "id": "solid_413",
+                                            "id": "solid_415",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4838,7 +4859,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_414",
+                                                "id": "solid_416",
                                                 "operator": "nw.geom.rotate",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4847,7 +4868,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_415",
+                                                    "id": "solid_417",
                                                     "operator": "nw.geom.capsule",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4860,7 +4881,7 @@
                                             ]
                                           },
                                           {
-                                            "id": "solid_416",
+                                            "id": "solid_418",
                                             "operator": "nw.geom.translate",
                                             "version": "1.0.0",
                                             "parameters": {
@@ -4872,7 +4893,7 @@
                                             },
                                             "children": [
                                               {
-                                                "id": "solid_417",
+                                                "id": "solid_419",
                                                 "operator": "nw.geom.scale",
                                                 "version": "1.0.0",
                                                 "parameters": {
@@ -4884,7 +4905,7 @@
                                                 },
                                                 "children": [
                                                   {
-                                                    "id": "solid_418",
+                                                    "id": "solid_420",
                                                     "operator": "nw.geom.sphere",
                                                     "version": "1.0.0",
                                                     "parameters": {
@@ -4902,33 +4923,6 @@
                                 ]
                               }
                             ]
-                          }
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "id": "assembly_ion_assembly_to_latchkey_lettering",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
-                      {
-                        "id": "ion_assembly",
-                        "operator": "nw.geom.rotate",
-                        "version": "1.0.0",
-                        "parameters": {
-                          "axis": "x",
-                          "degrees": 72
-                        },
-                        "children": [
-                          {
-                            "id": "solid_420",
-                            "operator": "nw.geom.torus",
-                            "version": "1.0.0",
-                            "parameters": {
-                              "major_radius": 0.43,
-                              "minor_radius": 0.028
-                            }
                           }
                         ]
                       },
@@ -5513,6 +5507,53 @@
                                 ]
                               }
                             ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "assembly_corridor_energy_ray_to_ion_assembly",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
+                      {
+                        "id": "corridor_energy_ray",
+                        "operator": "nw.geom.rotate",
+                        "version": "1.0.0",
+                        "parameters": {
+                          "axis": "x",
+                          "degrees": 90
+                        },
+                        "children": [
+                          {
+                            "id": "solid_475",
+                            "operator": "nw.geom.capsule",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "radius": 0.027,
+                              "half_height": 0.56
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "ion_assembly",
+                        "operator": "nw.geom.rotate",
+                        "version": "1.0.0",
+                        "parameters": {
+                          "axis": "x",
+                          "degrees": 72
+                        },
+                        "children": [
+                          {
+                            "id": "solid_477",
+                            "operator": "nw.geom.torus",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "major_radius": 0.43,
+                              "minor_radius": 0.028
+                            }
                           }
                         ]
                       }

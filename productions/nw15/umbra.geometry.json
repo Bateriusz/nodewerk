@@ -10,7 +10,7 @@
     "max_memory_bytes": 67108864
   },
   "root": {
-    "id": "assembly_silver_gannet_keel_to_umbra_title_frame",
+    "id": "assembly_silver_gannet_keel_to_molten_impact",
     "operator": "nw.geom.union",
     "version": "1.0.0",
     "children": [
@@ -1321,12 +1321,12 @@
         ]
       },
       {
-        "id": "assembly_field_ochre_to_umbra_title_frame",
+        "id": "assembly_field_ochre_to_molten_impact",
         "operator": "nw.geom.union",
         "version": "1.0.0",
         "children": [
           {
-            "id": "assembly_field_ochre_to_molten_impact",
+            "id": "assembly_field_ochre_to_relay_fields",
             "operator": "nw.geom.union",
             "version": "1.0.0",
             "children": [
@@ -1654,6 +1654,1708 @@
                 ]
               },
               {
+                "id": "assembly_relay_arch_to_relay_fields",
+                "operator": "nw.geom.union",
+                "version": "1.0.0",
+                "children": [
+                  {
+                    "id": "relay_arch",
+                    "operator": "nw.geom.rotate",
+                    "version": "1.0.0",
+                    "parameters": {
+                      "axis": "x",
+                      "degrees": 90
+                    },
+                    "children": [
+                      {
+                        "id": "solid_141",
+                        "operator": "nw.geom.torus",
+                        "version": "1.0.0",
+                        "parameters": {
+                          "major_radius": 2.27,
+                          "minor_radius": 0.12
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "assembly_relay_arch_current_to_relay_fields",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
+                      {
+                        "id": "relay_arch_current",
+                        "operator": "nw.geom.rotate",
+                        "version": "1.0.0",
+                        "parameters": {
+                          "axis": "x",
+                          "degrees": 90
+                        },
+                        "children": [
+                          {
+                            "id": "solid_143",
+                            "operator": "nw.geom.torus",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "major_radius": 2.21,
+                              "minor_radius": 0.026
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "relay_fields",
+                        "operator": "nw.geom.union",
+                        "version": "1.0.0",
+                        "children": [
+                          {
+                            "id": "solid_145",
+                            "operator": "nw.geom.union",
+                            "version": "1.0.0",
+                            "children": [
+                              {
+                                "id": "solid_146",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_147",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_148",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -5,
+                                            3,
+                                            2
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_149",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.08
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_150",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -8,
+                                            8,
+                                            11
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_151",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.07
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_152",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_153",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            7,
+                                            6,
+                                            8
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_154",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.05
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_155",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            9,
+                                            -3,
+                                            7
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_156",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.09
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_157",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_158",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_159",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            6,
+                                            9,
+                                            12
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_160",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.05
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_161",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -12,
+                                            4,
+                                            18
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_162",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.07
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_163",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_164",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            11,
+                                            1,
+                                            14
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_165",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.07
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_166",
+                                        "operator": "nw.geom.union",
+                                        "version": "1.0.0",
+                                        "children": [
+                                          {
+                                            "id": "solid_167",
+                                            "operator": "nw.geom.translate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "offset": [
+                                                -3,
+                                                11,
+                                                19
+                                              ]
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_168",
+                                                "operator": "nw.geom.sphere",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "radius": 0.068
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "solid_169",
+                                            "operator": "nw.geom.translate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "offset": [
+                                                1,
+                                                -5,
+                                                2
+                                              ]
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_170",
+                                                "operator": "nw.geom.sphere",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "radius": 0.09
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_171",
+                            "operator": "nw.geom.union",
+                            "version": "1.0.0",
+                            "children": [
+                              {
+                                "id": "solid_172",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_173",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_174",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            3,
+                                            8,
+                                            3
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_175",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.04
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_176",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -21,
+                                            -6,
+                                            -68
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_177",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.1
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_178",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_179",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -17,
+                                            10,
+                                            -70
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_180",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.11
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_181",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            10,
+                                            -9,
+                                            -88
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_182",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.09
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_183",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_184",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_185",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            12,
+                                            12,
+                                            -85
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_186",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.07
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_187",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -23,
+                                            9,
+                                            -97
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_188",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.13
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_189",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_190",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -18,
+                                            -5,
+                                            -100
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_191",
+                                            "operator": "nw.geom.sphere",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "radius": 0.11
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_192",
+                                        "operator": "nw.geom.union",
+                                        "version": "1.0.0",
+                                        "children": [
+                                          {
+                                            "id": "solid_193",
+                                            "operator": "nw.geom.translate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "offset": [
+                                                7,
+                                                11,
+                                                -41
+                                              ]
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_194",
+                                                "operator": "nw.geom.sphere",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "radius": 0.09
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "id": "solid_195",
+                                            "operator": "nw.geom.translate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "offset": [
+                                                -15,
+                                                -5,
+                                                -39
+                                              ]
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_196",
+                                                "operator": "nw.geom.sphere",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "radius": 0.1
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "assembly_umbra_lettering_to_molten_impact",
+            "operator": "nw.geom.union",
+            "version": "1.0.0",
+            "children": [
+              {
+                "id": "assembly_umbra_lettering_to_umbra_title_frame",
+                "operator": "nw.geom.union",
+                "version": "1.0.0",
+                "children": [
+                  {
+                    "id": "umbra_lettering",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
+                      {
+                        "id": "solid_198",
+                        "operator": "nw.geom.union",
+                        "version": "1.0.0",
+                        "children": [
+                          {
+                            "id": "solid_199",
+                            "operator": "nw.geom.union",
+                            "version": "1.0.0",
+                            "children": [
+                              {
+                                "id": "solid_200",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_201",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        -1.4427,
+                                        0.03434999999999998,
+                                        0
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_202",
+                                        "operator": "nw.geom.box",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "half_extents": [
+                                            0.024,
+                                            0.20784999999999998,
+                                            0.04
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_203",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_204",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -1.40835,
+                                            -0.19465,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_205",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -45.0
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_206",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.06177823586751582,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_207",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -1.2137,
+                                            -0.229,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_208",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.1735,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_209",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_210",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        -1.0190499999999998,
+                                        -0.19465,
+                                        0
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_211",
+                                        "operator": "nw.geom.rotate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "axis": "z",
+                                          "degrees": 44.99999999999999
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_212",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.061778235867515824,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_213",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_214",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -0.9847,
+                                            0.03434999999999998,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_215",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.024,
+                                                0.20784999999999998,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_216",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -0.83585,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_217",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.024,
+                                                0.2422,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_218",
+                            "operator": "nw.geom.union",
+                            "version": "1.0.0",
+                            "children": [
+                              {
+                                "id": "solid_219",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_220",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        -0.72135,
+                                        0.1145,
+                                        0
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_221",
+                                        "operator": "nw.geom.rotate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "axis": "z",
+                                          "degrees": -45.0
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_222",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.17512745289171938,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_223",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_224",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -0.49235,
+                                            0.1145,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_225",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": 45.0
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_226",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.17512745289171938,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_227",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -0.37785,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_228",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.024,
+                                                0.2422,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_229",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_230",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_231",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -0.229,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_232",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.024,
+                                                0.2422,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_233",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            -0.051524999999999994,
+                                            0.229,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_234",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.190675,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_235",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_236",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.177475,
+                                            0.177475,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_237",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -45.0
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_238",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.08606735380127373,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_239",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.177475,
+                                            0.06297499999999998,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_240",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -129.28940686250036
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_241",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.0945675380603346,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "solid_242",
+                        "operator": "nw.geom.union",
+                        "version": "1.0.0",
+                        "children": [
+                          {
+                            "id": "solid_243",
+                            "operator": "nw.geom.union",
+                            "version": "1.0.0",
+                            "children": [
+                              {
+                                "id": "solid_244",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_245",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        -0.051524999999999994,
+                                        0.0,
+                                        0
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_246",
+                                        "operator": "nw.geom.box",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "half_extents": [
+                                            0.190675,
+                                            0.024,
+                                            0.04
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_247",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_248",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.177475,
+                                            -0.062975,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_249",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -50.71059313749965
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_250",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.0945675380603346,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_251",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.177475,
+                                            -0.17747500000000002,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_252",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -135.0
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_253",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.08606735380127373,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_254",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_255",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        -0.051524999999999994,
+                                        -0.229,
+                                        0
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_256",
+                                        "operator": "nw.geom.box",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "half_extents": [
+                                            0.190675,
+                                            0.024,
+                                            0.04
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_257",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_258",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.37785,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_259",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.024,
+                                                0.2422,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_260",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.56105,
+                                            0.229,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_261",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.19640000000000002,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_262",
+                            "operator": "nw.geom.union",
+                            "version": "1.0.0",
+                            "children": [
+                              {
+                                "id": "solid_263",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_264",
+                                    "operator": "nw.geom.translate",
+                                    "version": "1.0.0",
+                                    "parameters": {
+                                      "offset": [
+                                        0.79005,
+                                        0.177475,
+                                        0
+                                      ]
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "solid_265",
+                                        "operator": "nw.geom.rotate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "axis": "z",
+                                          "degrees": -48.366460663429805
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_266",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.08213812896358588,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_267",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_268",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.79005,
+                                            0.06297499999999998,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_269",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -126.02737338510362
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_270",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.09106841866251042,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_271",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.56105,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_272",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.19640000000000002,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "solid_273",
+                                "operator": "nw.geom.union",
+                                "version": "1.0.0",
+                                "children": [
+                                  {
+                                    "id": "solid_274",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_275",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            0.7156250000000001,
+                                            -0.1145,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_276",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -43.60281897270362
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_277",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.179225,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_278",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            1.0992,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_279",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": 63.43494882292201
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_280",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.26922978342372594,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "id": "solid_281",
+                                    "operator": "nw.geom.union",
+                                    "version": "1.0.0",
+                                    "children": [
+                                      {
+                                        "id": "solid_282",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            1.3282,
+                                            0.0,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_283",
+                                            "operator": "nw.geom.rotate",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "axis": "z",
+                                              "degrees": -63.43494882292201
+                                            },
+                                            "children": [
+                                              {
+                                                "id": "solid_284",
+                                                "operator": "nw.geom.box",
+                                                "version": "1.0.0",
+                                                "parameters": {
+                                                  "half_extents": [
+                                                    0.26922978342372594,
+                                                    0.024,
+                                                    0.04
+                                                  ]
+                                                }
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "id": "solid_285",
+                                        "operator": "nw.geom.translate",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "offset": [
+                                            1.2137,
+                                            -0.034350000000000006,
+                                            0
+                                          ]
+                                        },
+                                        "children": [
+                                          {
+                                            "id": "solid_286",
+                                            "operator": "nw.geom.box",
+                                            "version": "1.0.0",
+                                            "parameters": {
+                                              "half_extents": [
+                                                0.1277,
+                                                0.024,
+                                                0.04
+                                              ]
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "umbra_title_frame",
+                    "operator": "nw.geom.union",
+                    "version": "1.0.0",
+                    "children": [
+                      {
+                        "id": "solid_288",
+                        "operator": "nw.geom.union",
+                        "version": "1.0.0",
+                        "children": [
+                          {
+                            "id": "solid_289",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                0,
+                                -0.44,
+                                0
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_290",
+                                "operator": "nw.geom.box",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "half_extents": [
+                                    1.71,
+                                    0.012,
+                                    0.017
+                                  ]
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_291",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                0,
+                                0.4,
+                                0
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_292",
+                                "operator": "nw.geom.box",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "half_extents": [
+                                    1.2,
+                                    0.011,
+                                    0.017
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "solid_293",
+                        "operator": "nw.geom.union",
+                        "version": "1.0.0",
+                        "children": [
+                          {
+                            "id": "solid_294",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                -1.78,
+                                -0.35,
+                                0
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_295",
+                                "operator": "nw.geom.box",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "half_extents": [
+                                    0.02,
+                                    0.08,
+                                    0.019
+                                  ]
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "solid_296",
+                            "operator": "nw.geom.translate",
+                            "version": "1.0.0",
+                            "parameters": {
+                              "offset": [
+                                1.78,
+                                -0.35,
+                                0
+                              ]
+                            },
+                            "children": [
+                              {
+                                "id": "solid_297",
+                                "operator": "nw.geom.box",
+                                "version": "1.0.0",
+                                "parameters": {
+                                  "half_extents": [
+                                    0.02,
+                                    0.08,
+                                    0.019
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
                 "id": "assembly_pursuit_laser_line_to_molten_impact",
                 "operator": "nw.geom.union",
                 "version": "1.0.0",
@@ -1668,12 +3370,12 @@
                     },
                     "children": [
                       {
-                        "id": "solid_141",
+                        "id": "solid_299",
                         "operator": "nw.geom.capsule",
                         "version": "1.0.0",
                         "parameters": {
-                          "radius": 0.036,
-                          "half_height": 1.18
+                          "radius": 0.035,
+                          "half_height": 1.13
                         }
                       }
                     ]
@@ -1693,12 +3395,12 @@
                         },
                         "children": [
                           {
-                            "id": "solid_143",
+                            "id": "solid_301",
                             "operator": "nw.geom.capsule",
                             "version": "1.0.0",
                             "parameters": {
-                              "radius": 0.036,
-                              "half_height": 1.18
+                              "radius": 0.035,
+                              "half_height": 1.13
                             }
                           }
                         ]
@@ -1709,7 +3411,7 @@
                         "version": "1.0.0",
                         "children": [
                           {
-                            "id": "solid_145",
+                            "id": "solid_303",
                             "operator": "nw.geom.sphere",
                             "version": "1.0.0",
                             "parameters": {
@@ -1717,12 +3419,12 @@
                             }
                           },
                           {
-                            "id": "solid_146",
+                            "id": "solid_304",
                             "operator": "nw.geom.union",
                             "version": "1.0.0",
                             "children": [
                               {
-                                "id": "solid_147",
+                                "id": "solid_305",
                                 "operator": "nw.geom.rotate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -1731,7 +3433,7 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_148",
+                                    "id": "solid_306",
                                     "operator": "nw.geom.torus",
                                     "version": "1.0.0",
                                     "parameters": {
@@ -1742,7 +3444,7 @@
                                 ]
                               },
                               {
-                                "id": "solid_149",
+                                "id": "solid_307",
                                 "operator": "nw.geom.rotate",
                                 "version": "1.0.0",
                                 "parameters": {
@@ -1751,1482 +3453,12 @@
                                 },
                                 "children": [
                                   {
-                                    "id": "solid_150",
+                                    "id": "solid_308",
                                     "operator": "nw.geom.torus",
                                     "version": "1.0.0",
                                     "parameters": {
                                       "major_radius": 0.51,
                                       "minor_radius": 0.045
-                                    }
-                                  }
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            ]
-          },
-          {
-            "id": "assembly_relay_arch_to_umbra_title_frame",
-            "operator": "nw.geom.union",
-            "version": "1.0.0",
-            "children": [
-              {
-                "id": "assembly_relay_arch_to_relay_arch_current",
-                "operator": "nw.geom.union",
-                "version": "1.0.0",
-                "children": [
-                  {
-                    "id": "relay_arch",
-                    "operator": "nw.geom.rotate",
-                    "version": "1.0.0",
-                    "parameters": {
-                      "axis": "x",
-                      "degrees": 90
-                    },
-                    "children": [
-                      {
-                        "id": "solid_152",
-                        "operator": "nw.geom.torus",
-                        "version": "1.0.0",
-                        "parameters": {
-                          "major_radius": 2.27,
-                          "minor_radius": 0.12
-                        }
-                      }
-                    ]
-                  },
-                  {
-                    "id": "relay_arch_current",
-                    "operator": "nw.geom.rotate",
-                    "version": "1.0.0",
-                    "parameters": {
-                      "axis": "x",
-                      "degrees": 90
-                    },
-                    "children": [
-                      {
-                        "id": "solid_154",
-                        "operator": "nw.geom.torus",
-                        "version": "1.0.0",
-                        "parameters": {
-                          "major_radius": 2.21,
-                          "minor_radius": 0.026
-                        }
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "id": "assembly_relay_fields_to_umbra_title_frame",
-                "operator": "nw.geom.union",
-                "version": "1.0.0",
-                "children": [
-                  {
-                    "id": "relay_fields",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
-                      {
-                        "id": "solid_156",
-                        "operator": "nw.geom.union",
-                        "version": "1.0.0",
-                        "children": [
-                          {
-                            "id": "solid_157",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_158",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    -5,
-                                    3,
-                                    2
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_159",
-                                    "operator": "nw.geom.sphere",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.08
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_160",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    -8,
-                                    8,
-                                    11
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_161",
-                                    "operator": "nw.geom.sphere",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.07
-                                    }
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "solid_162",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_163",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    7,
-                                    6,
-                                    8
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_164",
-                                    "operator": "nw.geom.sphere",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.05
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_165",
-                                "operator": "nw.geom.union",
-                                "version": "1.0.0",
-                                "children": [
-                                  {
-                                    "id": "solid_166",
-                                    "operator": "nw.geom.translate",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "offset": [
-                                        9,
-                                        -3,
-                                        7
-                                      ]
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_167",
-                                        "operator": "nw.geom.sphere",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.09
-                                        }
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "solid_168",
-                                    "operator": "nw.geom.translate",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "offset": [
-                                        6,
-                                        9,
-                                        12
-                                      ]
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_169",
-                                        "operator": "nw.geom.sphere",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.05
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "id": "solid_170",
-                        "operator": "nw.geom.union",
-                        "version": "1.0.0",
-                        "children": [
-                          {
-                            "id": "solid_171",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_172",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    -12,
-                                    4,
-                                    18
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_173",
-                                    "operator": "nw.geom.sphere",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.07
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_174",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    11,
-                                    1,
-                                    14
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_175",
-                                    "operator": "nw.geom.sphere",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.07
-                                    }
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "solid_176",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_177",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    -3,
-                                    11,
-                                    19
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_178",
-                                    "operator": "nw.geom.sphere",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "radius": 0.068
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_179",
-                                "operator": "nw.geom.union",
-                                "version": "1.0.0",
-                                "children": [
-                                  {
-                                    "id": "solid_180",
-                                    "operator": "nw.geom.translate",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "offset": [
-                                        1,
-                                        -5,
-                                        2
-                                      ]
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_181",
-                                        "operator": "nw.geom.sphere",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.09
-                                        }
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "solid_182",
-                                    "operator": "nw.geom.translate",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "offset": [
-                                        3,
-                                        8,
-                                        3
-                                      ]
-                                    },
-                                    "children": [
-                                      {
-                                        "id": "solid_183",
-                                        "operator": "nw.geom.sphere",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "radius": 0.04
-                                        }
-                                      }
-                                    ]
-                                  }
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "id": "assembly_umbra_lettering_to_umbra_title_frame",
-                    "operator": "nw.geom.union",
-                    "version": "1.0.0",
-                    "children": [
-                      {
-                        "id": "umbra_lettering",
-                        "operator": "nw.geom.union",
-                        "version": "1.0.0",
-                        "children": [
-                          {
-                            "id": "solid_185",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_186",
-                                "operator": "nw.geom.union",
-                                "version": "1.0.0",
-                                "children": [
-                                  {
-                                    "id": "solid_187",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_188",
-                                        "operator": "nw.geom.translate",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "offset": [
-                                            -1.4427,
-                                            0.03434999999999998,
-                                            0
-                                          ]
-                                        },
-                                        "children": [
-                                          {
-                                            "id": "solid_189",
-                                            "operator": "nw.geom.box",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "half_extents": [
-                                                0.024,
-                                                0.20784999999999998,
-                                                0.04
-                                              ]
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_190",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_191",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -1.40835,
-                                                -0.19465,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_192",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -45.0
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_193",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.06177823586751582,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_194",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -1.2137,
-                                                -0.229,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_195",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.1735,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "solid_196",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_197",
-                                        "operator": "nw.geom.translate",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "offset": [
-                                            -1.0190499999999998,
-                                            -0.19465,
-                                            0
-                                          ]
-                                        },
-                                        "children": [
-                                          {
-                                            "id": "solid_198",
-                                            "operator": "nw.geom.rotate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "axis": "z",
-                                              "degrees": 44.99999999999999
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_199",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.061778235867515824,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_200",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_201",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -0.9847,
-                                                0.03434999999999998,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_202",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.024,
-                                                    0.20784999999999998,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_203",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -0.83585,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_204",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.024,
-                                                    0.2422,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_205",
-                                "operator": "nw.geom.union",
-                                "version": "1.0.0",
-                                "children": [
-                                  {
-                                    "id": "solid_206",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_207",
-                                        "operator": "nw.geom.translate",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "offset": [
-                                            -0.72135,
-                                            0.1145,
-                                            0
-                                          ]
-                                        },
-                                        "children": [
-                                          {
-                                            "id": "solid_208",
-                                            "operator": "nw.geom.rotate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "axis": "z",
-                                              "degrees": -45.0
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_209",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.17512745289171938,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_210",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_211",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -0.49235,
-                                                0.1145,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_212",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": 45.0
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_213",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.17512745289171938,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_214",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -0.37785,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_215",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.024,
-                                                    0.2422,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "solid_216",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_217",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_218",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -0.229,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_219",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.024,
-                                                    0.2422,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_220",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                -0.051524999999999994,
-                                                0.229,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_221",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.190675,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_222",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_223",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.177475,
-                                                0.177475,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_224",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -45.0
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_225",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.08606735380127373,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_226",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.177475,
-                                                0.06297499999999998,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_227",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -129.28940686250036
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_228",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.0945675380603346,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "solid_229",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_230",
-                                "operator": "nw.geom.union",
-                                "version": "1.0.0",
-                                "children": [
-                                  {
-                                    "id": "solid_231",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_232",
-                                        "operator": "nw.geom.translate",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "offset": [
-                                            -0.051524999999999994,
-                                            0.0,
-                                            0
-                                          ]
-                                        },
-                                        "children": [
-                                          {
-                                            "id": "solid_233",
-                                            "operator": "nw.geom.box",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "half_extents": [
-                                                0.190675,
-                                                0.024,
-                                                0.04
-                                              ]
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_234",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_235",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.177475,
-                                                -0.062975,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_236",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -50.71059313749965
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_237",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.0945675380603346,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_238",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.177475,
-                                                -0.17747500000000002,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_239",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -135.0
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_240",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.08606735380127373,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "solid_241",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_242",
-                                        "operator": "nw.geom.translate",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "offset": [
-                                            -0.051524999999999994,
-                                            -0.229,
-                                            0
-                                          ]
-                                        },
-                                        "children": [
-                                          {
-                                            "id": "solid_243",
-                                            "operator": "nw.geom.box",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "half_extents": [
-                                                0.190675,
-                                                0.024,
-                                                0.04
-                                              ]
-                                            }
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_244",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_245",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.37785,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_246",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.024,
-                                                    0.2422,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_247",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.56105,
-                                                0.229,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_248",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.19640000000000002,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_249",
-                                "operator": "nw.geom.union",
-                                "version": "1.0.0",
-                                "children": [
-                                  {
-                                    "id": "solid_250",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_251",
-                                        "operator": "nw.geom.translate",
-                                        "version": "1.0.0",
-                                        "parameters": {
-                                          "offset": [
-                                            0.79005,
-                                            0.177475,
-                                            0
-                                          ]
-                                        },
-                                        "children": [
-                                          {
-                                            "id": "solid_252",
-                                            "operator": "nw.geom.rotate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "axis": "z",
-                                              "degrees": -48.366460663429805
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_253",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.08213812896358588,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_254",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_255",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.79005,
-                                                0.06297499999999998,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_256",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -126.02737338510362
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_257",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.09106841866251042,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_258",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.56105,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_259",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.19640000000000002,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  },
-                                  {
-                                    "id": "solid_260",
-                                    "operator": "nw.geom.union",
-                                    "version": "1.0.0",
-                                    "children": [
-                                      {
-                                        "id": "solid_261",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_262",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                0.7156250000000001,
-                                                -0.1145,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_263",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -43.60281897270362
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_264",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.179225,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_265",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                1.0992,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_266",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": 63.43494882292201
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_267",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.26922978342372594,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      },
-                                      {
-                                        "id": "solid_268",
-                                        "operator": "nw.geom.union",
-                                        "version": "1.0.0",
-                                        "children": [
-                                          {
-                                            "id": "solid_269",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                1.3282,
-                                                0.0,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_270",
-                                                "operator": "nw.geom.rotate",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "axis": "z",
-                                                  "degrees": -63.43494882292201
-                                                },
-                                                "children": [
-                                                  {
-                                                    "id": "solid_271",
-                                                    "operator": "nw.geom.box",
-                                                    "version": "1.0.0",
-                                                    "parameters": {
-                                                      "half_extents": [
-                                                        0.26922978342372594,
-                                                        0.024,
-                                                        0.04
-                                                      ]
-                                                    }
-                                                  }
-                                                ]
-                                              }
-                                            ]
-                                          },
-                                          {
-                                            "id": "solid_272",
-                                            "operator": "nw.geom.translate",
-                                            "version": "1.0.0",
-                                            "parameters": {
-                                              "offset": [
-                                                1.2137,
-                                                -0.034350000000000006,
-                                                0
-                                              ]
-                                            },
-                                            "children": [
-                                              {
-                                                "id": "solid_273",
-                                                "operator": "nw.geom.box",
-                                                "version": "1.0.0",
-                                                "parameters": {
-                                                  "half_extents": [
-                                                    0.1277,
-                                                    0.024,
-                                                    0.04
-                                                  ]
-                                                }
-                                              }
-                                            ]
-                                          }
-                                        ]
-                                      }
-                                    ]
-                                  }
-                                ]
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "id": "umbra_title_frame",
-                        "operator": "nw.geom.union",
-                        "version": "1.0.0",
-                        "children": [
-                          {
-                            "id": "solid_275",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_276",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0,
-                                    -0.44,
-                                    0
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_277",
-                                    "operator": "nw.geom.box",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "half_extents": [
-                                        1.71,
-                                        0.012,
-                                        0.017
-                                      ]
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_278",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    0,
-                                    0.4,
-                                    0
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_279",
-                                    "operator": "nw.geom.box",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "half_extents": [
-                                        1.2,
-                                        0.011,
-                                        0.017
-                                      ]
-                                    }
-                                  }
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "id": "solid_280",
-                            "operator": "nw.geom.union",
-                            "version": "1.0.0",
-                            "children": [
-                              {
-                                "id": "solid_281",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    -1.78,
-                                    -0.35,
-                                    0
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_282",
-                                    "operator": "nw.geom.box",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "half_extents": [
-                                        0.02,
-                                        0.08,
-                                        0.019
-                                      ]
-                                    }
-                                  }
-                                ]
-                              },
-                              {
-                                "id": "solid_283",
-                                "operator": "nw.geom.translate",
-                                "version": "1.0.0",
-                                "parameters": {
-                                  "offset": [
-                                    1.78,
-                                    -0.35,
-                                    0
-                                  ]
-                                },
-                                "children": [
-                                  {
-                                    "id": "solid_284",
-                                    "operator": "nw.geom.box",
-                                    "version": "1.0.0",
-                                    "parameters": {
-                                      "half_extents": [
-                                        0.02,
-                                        0.08,
-                                        0.019
-                                      ]
                                     }
                                   }
                                 ]

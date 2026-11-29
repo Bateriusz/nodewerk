@@ -83,9 +83,9 @@
       "start_tick": 480000,
       "end_tick": 912000,
       "position": [
-        -4.3,
-        1.7,
-        -29.6
+        1.63,
+        2.03,
+        -29.9
       ],
       "target": [
         -1.7,
@@ -110,18 +110,18 @@
           {
             "tick": 480000,
             "value": [
-              -4.3,
-              1.7,
-              -29.6
+              1.63,
+              2.03,
+              -29.9
             ],
             "interpolation": "smoothstep"
           },
           {
             "tick": 912000,
             "value": [
-              -3.7,
-              1.91,
-              -16.0
+              1.31,
+              2.18,
+              -16.1
             ],
             "interpolation": "smoothstep"
           }
@@ -507,14 +507,14 @@
       "start_tick": 2832000,
       "end_tick": 3312000,
       "position": [
-        5.5,
-        3.6,
-        48.2
+        4.0,
+        3.0,
+        40.75
       ],
       "target": [
-        0.28,
-        1.27,
-        52.1
+        0.9,
+        1.35,
+        44.6
       ],
       "up": [
         0,
@@ -534,18 +534,27 @@
           {
             "tick": 2832000,
             "value": [
-              5.5,
+              4.0,
+              3.0,
+              40.75
+            ],
+            "interpolation": "smoothstep"
+          },
+          {
+            "tick": 3168000,
+            "value": [
               3.6,
-              48.2
+              2.75,
+              49.4
             ],
             "interpolation": "smoothstep"
           },
           {
             "tick": 3312000,
             "value": [
-              4.3,
-              2.59,
-              57.4
+              3.1,
+              2.22,
+              58.4
             ],
             "interpolation": "smoothstep"
           }
@@ -558,27 +567,27 @@
           {
             "tick": 2832000,
             "value": [
-              0.28,
-              1.27,
-              52.1
+              0.9,
+              1.35,
+              44.6
             ],
             "interpolation": "smoothstep"
           },
           {
             "tick": 3168000,
             "value": [
-              0.31,
+              0.29,
               1.28,
-              59.2
+              57.4
             ],
             "interpolation": "smoothstep"
           },
           {
             "tick": 3312000,
             "value": [
-              0.16,
+              0.17,
               1.26,
-              62.93
+              63.6
             ],
             "interpolation": "smoothstep"
           }
@@ -671,6 +680,78 @@
       "kind": "cut",
       "cut_tick": 3312000,
       "presentation_tick": 3312000
+    }
+  ],
+  "native_evidence_markers": [
+    {
+      "id": "first-laser.muzzle",
+      "cue": "first-laser",
+      "nominal_sample": 1204800,
+      "presentation_tick": 1204808,
+      "action_tick": 1204808
+    },
+    {
+      "id": "ore-shelf.muzzle",
+      "cue": "shelf-laser",
+      "nominal_sample": 1497600,
+      "presentation_tick": 1497608,
+      "action_tick": 1497608
+    },
+    {
+      "id": "ore-shelf.solid-contact",
+      "cue": "shelf-contact",
+      "nominal_sample": 1506240,
+      "presentation_tick": 1506248,
+      "action_tick": 1506248
+    },
+    {
+      "id": "basalt.muzzle",
+      "cue": "return-laser",
+      "nominal_sample": 1644000,
+      "presentation_tick": 1644008,
+      "action_tick": 1644008
+    },
+    {
+      "id": "basalt.solid-contact",
+      "cue": "basalt-contact",
+      "nominal_sample": 1656480,
+      "presentation_tick": 1656488,
+      "action_tick": 1656488
+    },
+    {
+      "id": "fracture.muzzle",
+      "cue": "fracture-laser",
+      "nominal_sample": 2106720,
+      "presentation_tick": 2106728,
+      "action_tick": 2106728
+    },
+    {
+      "id": "fracture.intact",
+      "cue": "major-fracture",
+      "nominal_sample": 2131200,
+      "presentation_tick": 2131192,
+      "action_tick": 2131192
+    },
+    {
+      "id": "fracture.active",
+      "cue": "major-fracture",
+      "nominal_sample": 2131200,
+      "presentation_tick": 2131208,
+      "action_tick": 2131208
+    },
+    {
+      "id": "fragment.muzzle",
+      "cue": "debris-spark",
+      "nominal_sample": 2414400,
+      "presentation_tick": 2414408,
+      "action_tick": 2414408
+    },
+    {
+      "id": "fragment.solid-contact",
+      "cue": "shard-contact",
+      "nominal_sample": 2426400,
+      "presentation_tick": 2426408,
+      "action_tick": 2426408
     }
   ],
   "notes": [
@@ -1234,6 +1315,17 @@
       "sample_48khz": 2414400,
       "duration_samples": 24960,
       "action_cue": "debris-spark"
+    },
+    {
+      "note": "shard-contact",
+      "bus": "effect",
+      "track": "effect.actions",
+      "shot": "break_on_shards",
+      "source_tick": 2426400,
+      "presentation_tick": 2426400,
+      "sample_48khz": 2426400,
+      "duration_samples": 23520,
+      "action_cue": "shard-contact"
     },
     {
       "note": "drum.10",

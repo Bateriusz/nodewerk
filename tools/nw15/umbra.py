@@ -44,7 +44,7 @@ def compose(refined=True):
                      (23,(2.05,1.19,-8)),(26,(-.50,.92,-5)),(30,(-1.42,1.17,.45)),
                      (35,(.20,1.31,6.09)),(40,(-.72,1.18,12.8)),(43,(-.73,.80,16.5)),
                      (46,(-3.14,1.55,21.5)),(51,(-2.90,1.09,30.3)),(58,(1.28,1.45,42)),
-                     (64,(.62,1.25,52)),(69,(.12,1.26,60)))
+                     (64,(.62,1.25,52)),(68.39,(.12,1.26,63.2)),(69,(.16,1.25,66)))
     lead_roll=points((0,(0,0,0)),(14,(-4,9,-11)),(23,(-4,-13,-31)),(27,(10,12,41)),
                       (32,(-9,16,-8)),(40,(-7,-5,16)),(44,(-13,-20,46)),(48,(8,-3,24)),
                       (54,(-3,13,-32)),(61,(1,-8,7)),(69,(0,0,0)))
@@ -116,42 +116,23 @@ def compose(refined=True):
     hide=(85,-20,34)
     w.add("ore_moon_intact",rock,"field_spall",origin,size=(2.30,1.45,2.56),rotation=(16,24,-27),
           motion=[(0,origin,"step"),(44.40,hide,"step")])
-    for i,(recipe,mat,at,out,size,rot) in enumerate([
+    for i,(recipe,mat,peak,out,size,rot) in enumerate([
         ("field_basalt",nickel,(.45,1.37,17.34),(-4.29,3.45,23.9),(.95,.80,1.12),(92,41,36)),
         ("field_ochre",rock,(2.51,1.56,19.04),(5.84,4.84,24.5),(.85,.81,1.02),(49,-76,62)),
         ("field_spall",pale,(.90,.52,18.68),(-2.02,-1.73,23.07),(.76,.72,.83),(77,53,-48)),
         ("field_basalt",nickel,(1.94,2.53,18.45),(2.08,6.45,20.30),(.60,.52,.58),(17,184,37)),
     ]):
-        m=[(0,hide,"step"),(44.4,at,"step"),(48.4,out,"smoothstep"),(55,(out[0]*1.34,out[1]*1.28,out[2]+3.0),"linear")]
+        m=[(0,hide,"step"),(44.4,peak,"step"),(48.4,out,"smoothstep"),(55,(out[0]*1.34,out[1]*1.28,out[2]+3.0),"linear")]
         w.add(f"ore_fragment_{i+1}",mat,recipe,hide,size=size,motion=m,
               spin=points((0,(0,0,0)),(44.4,(12+9*i,13,-17)),(51,rot),(58,(rot[0]*1.33,rot[1]*1.2,rot[2]))))
-
-    # Three emitter/impact colors are staged on world-space beam lines and
-    # the visual impact is authored at their contact positions.
-    beam = turn(capsule(.036,1.18),"x",90)
-    w.add("pursuit_laser_line",ruby,beam,hide, motion=[
-        (0,hide,"step"),(25.10,(-1.01,1.08,-8.5),"step"),(25.31,(-.47,1.08,-5.90),"linear"),
-        (25.48,hide,"step"),(31.20,(.76,1.20,-2.35),"step"),(31.36,(2.18,1.31,.93),"linear"),(31.48,hide,"step"),
-        (43.89,(.56,1.28,13.8),"step"),(44.40,(1.22,1.28,17.1),"linear"),(44.47,hide,"step")],
-        spin=points((0,(0,-10,0)),(25,(0,18,0)),(31,(0,36,0)),(42,(0,11,0))))
-    w.add("gannet_defense_line",flux,beam,hide,motion=[
-        (0,hide,"step"),(34.25,(-.23,1.12,5.9),"step"),(34.50,(-1.86,1.23,8.40),"linear"),(34.66,hide,"step"),
-        (50.30,(-1.38,1.24,30.50),"step"),(50.53,(-1.74,2.55,27.3),"linear"),(50.63,hide,"step")],
-        spin=points((0,(0,0,0)),(34,(0,-31,0)),(50,(14,171,0))))
-    blast = join(ball(.63),turn(ring(.91,.060),"x",83),turn(ring(.51,.045),"z",27)) if refined else ball(.67)
-    w.add("molten_impact",nova,blast,hide,motion=[
-        (0,hide,"step"),(31.38,(2.92,1.44,1.97),"step"),(31.72,hide,"step"),
-        (34.51,(-2.91,1.37,9.58),"step"),(34.87,hide,"step"),
-        (44.40,(1.30,1.33,18.49),"step"),(45.55,hide,"step")],
-        scale_keys=points((0,(.25,.25,.25)),(31.38,(.27,.27,.30)),(31.71,(.77,.59,.79)),
-                          (34.50,(.20,.22,.30)),(34.85,(.67,.46,.65)),
-                          (44.4,(.34,.33,.31)),(44.98,(1.91,1.55,1.82)),(45.5,(3.2,2.64,3.15))))
 
     w.add("relay_arch",fin,turn(ring(2.27,.12),"x",90),(.17,1.2,62.9))
     w.add("relay_arch_current",flux,turn(ring(2.21,.026),"x",90),(.17,1.2,62.82))
     w.add("relay_fields",starlight,shifted(*[(ball(r),p) for r,p in (
         (.08,(-5,3,2)),(.07,(-8,8,11)),(.05,(7,6,8)),(.09,(9,-3,7)),(.05,(6,9,12)),
         (.07,(-12,4,18)),(.07,(11,1,14)),(.068,(-3,11,19)),(.09,(1,-5,2)),(.04,(3,8,3)),
+        (.10,(-21,-6,-68)),(.11,(-17,10,-70)),(.09,(10,-9,-88)),(.07,(12,12,-85)),
+        (.13,(-23,9,-97)),(.11,(-18,-5,-100)),(.09,(7,11,-41)),(.10,(-15,-5,-39)),
     )]),(0,3,57))
     w.add("umbra_lettering",lettering,stencil("UMBRA",.229),(-55,3,3))
     w.add("umbra_title_frame",flux,shifted((box(1.71,.012,.017),(0,-.44,0)),(box(1.2,.011,.017),(0,.40,0)),
@@ -161,8 +142,8 @@ def compose(refined=True):
         camera("vein_and_freighter",0,10,(5.9,4.6,-39.0),(-.28,1.2,-33),
             eyes=points((0,(5.9,4.6,-39.0)),(10,(4.8,3.0,-27.2))),
             targets=points((0,(-.29,1.2,-33.5)),(10,(.1,1.1,-23.8))),fov=44),
-        camera("interceptor_reveal",10,19,(-4.3,1.7,-29.6),(-1.7,1.0,-33.6),
-            eyes=points((10,(-4.3,1.7,-29.6)),(19,(-3.7,1.91,-16.0))),
+        camera("interceptor_reveal",10,19,(1.63,2.03,-29.9),(-1.7,1.0,-33.6),
+            eyes=points((10,(1.63,2.03,-29.9)),(19,(1.31,2.18,-16.1))),
             targets=points((10,(-1.7,1.0,-33.6)),(19,(-1.32,1.32,-19.5))),fov=44),
         camera("knife_edge_bank",19,30,(4.8,3.3,-16.5),(.60,1.20,-12.7),
             eyes=points((19,(4.8,3.3,-16.5)),(24,(6.0,1.7,-1.9)),(30,(3.9,2.5,4.1))),
@@ -176,12 +157,44 @@ def compose(refined=True):
         camera("break_on_shards",49,59,(-5.1,2.4,34.4),(-2.20,1.03,28),
             eyes=points((49,(-5.1,2.4,33.8)),(59,(3.7,3.02,46.4))),
             targets=points((49,(-2.72,1.22,27.3)),(55,(-.13,1.25,38)),(59,(1.02,1.45,44.2))),fov=53),
-        camera("signal_reaches_relay",59,69,(5.5,3.6,48.2),(.28,1.27,52.10),
-            eyes=points((59,(5.5,3.6,48.2)),(69,(4.3,2.59,57.4))),
-            targets=points((59,(.28,1.27,52.10)),(66,(.31,1.28,59.2)),(69,(.16,1.26,62.93))),fov=55),
+        camera("signal_reaches_relay",59,69,(4.0,3.0,40.75),(.9,1.35,44.6),
+            eyes=points((59,(4.0,3.0,40.75)),(66,(3.6,2.75,49.4)),(69,(3.1,2.22,58.4))),
+            targets=points((59,(.9,1.35,44.6)),(66,(.29,1.28,57.4)),(69,(.17,1.26,63.6))),fov=55),
         camera("umbra_end",69,76,(-55,3,7.55),(-55,3,3),
             eyes=points((69,(-55,3,8.1)),(76,(-55,3,7.12))),fov=47),
     ]
+    # Do not place effects in screen space. Evaluate actual nested poses and
+    # intersect the public solid fields at the authored action samples.
+    from nw13_scene import compile_scene
+    scene=compile_scene(w.documents()[1])
+    kite=lambda t:at(scene,"black_kite_magnetoplasma",t,(0,-.30,.612))
+    gannet=lambda t:at(scene,"silver_gannet_propulsion",t,(0,-.23,1.328))
+    near=at(scene,"silver_gannet_keel",25.30)
+    missed=(near[0]+1.43,near[1]+.49,near[2]+.35)
+    shelf=surface_contact(w,scene,"impact_shelf",31.38,kite(31.2))
+    basalt=surface_contact(w,scene,"left_ridge",34.51,gannet(34.25))
+    # The intact source persists on the impact sample, then swaps the next
+    # sample; query it just before the deterministic boundary.
+    fracture=surface_contact(w,scene,"ore_moon_intact",44.4-1/HZ,kite(43.89))
+    spark=surface_contact(w,scene,"ore_fragment_1",50.55,gannet(50.3))
+    w.anchors.update(shelf=shelf,basalt=basalt,fracture=fracture,spark=spark)
+    add_beams(w,"pursuit_laser_line",ruby,hide,[
+        (25.10,25.34,kite(25.10),missed),(31.20,31.38,kite(31.20),shelf),
+        (43.89,44.40,kite(43.89),fracture)],half=1.13)
+    add_beams(w,"gannet_defense_line",flux,hide,[
+        (34.25,34.51,gannet(34.25),basalt),(50.30,50.55,gannet(50.30),spark)],half=1.13)
+    blast=join(ball(.63),turn(ring(.91,.060),"x",83),turn(ring(.51,.045),"z",27)) if refined else ball(.67)
+    w.add("molten_impact",nova,blast,hide,motion=[
+        (0,hide,"step"),(31.38,shelf,"step"),(31.72,hide,"step"),
+        (34.51,basalt,"step"),(34.87,hide,"step"),
+        (44.40,fracture,"step"),(45.55,hide,"step"),
+        (50.55,spark,"step"),(50.72,hide,"step")],
+        scale_keys=points((0,(.25,.25,.25)),(31.38,(.27,.27,.30)),(31.71,(.77,.59,.79)),
+                          (34.50,(.20,.22,.30)),(34.85,(.67,.46,.65)),
+                          (44.4,(.34,.33,.31)),(44.98,(1.91,1.55,1.82)),(50.54,(.26,.23,.30))))
+    flash=next(light for light in w.lights if light["id"]=="rupture-white")
+    origin=kite(43.89)
+    flash["position"]=[round(c+.06*(a-c),6) for a,c in zip(origin,fracture,strict=True)]
     actions=[
         ("gannet-intro-thrust",2.75,4.1,36,"lead-thruster",.82),
         ("kite-lock-thrust",13.1,4.7,45,"pursuit-turbine",.80),
@@ -197,6 +210,7 @@ def compose(refined=True):
         ("expanding-fragments",44.54,2.73,58,"fragment-rain",.90),
         ("evasive-acceleration",45.66,3.47,43,"lead-thruster",.92),
         ("debris-spark",50.30,.52,79,"amber-lance",.77),
+        ("shard-contact",50.55,.49,51,"nickel-spall",.69),
         ("relay-resolve",65.5,4.68,71,"relay-halo",.76),
         ("end-halo",69,4.85,78,"relay-halo",.83),
     ]

@@ -4100,6 +4100,9 @@ def export_graph(
             if "nw.shader.film" in manifest["retained"]["code"]:
                 manifest["package_sha256"] = hashlib.sha256(package_bytes).hexdigest()
                 manifest["film_workload"] = compile_report["film_workload"]
+                # Native film still presents its declared raster when the
+                # editable graph does not opt in to sampled History.
+                manifest["present_geometry"] = {"width": render_width, "height": render_height}
             if film_optional_provenance:
                 manifest["film_lowering"] = dict(film_optional_provenance)
             _attach_audio_manifest(manifest, audio_payload, presentation_cues)
