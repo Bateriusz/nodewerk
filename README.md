@@ -245,3 +245,9 @@ See [`docs/nw09-temporal-state.md`](docs/nw09-temporal-state.md) and
 [ADR-0008](docs/architecture/0008-nw09-temporal-state.md). Windows D3D12
 execution/synchronization on representative Ada and Blackwell hardware remains
 separate physical evidence and `pending_unverified` until captured.
+
+### CI, playable artifacts and physical handoffs
+
+[Product CI and artifact delivery](docs/architecture/0011-product-ci.md) documents
+the exact-source integration verdict, downloadable production player, manual
+build-only hardware packages, and separately authorized physical execution.

@@ -789,7 +789,7 @@ def test_studio_native_host_links_player_implementation_and_profile() -> None:
     assert "nw_apply_player_profile" in cmake
     assert "NW_STUDIO_RUNTIME_BUILD_DIR" in cmake
     assert "gdi32" in cmake
-    workflow = (REPO_ROOT / ".github" / "workflows" / "nw08-studio.yml").read_text(
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
     assert "nodewerk-studio-preview" in workflow

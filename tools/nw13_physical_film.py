@@ -1073,6 +1073,7 @@ def main(argv=None) -> int:
     make.add_argument("--presentmon-license", type=Path)
     make.add_argument("--receipt", type=Path)
     make.add_argument("--inspection-production", type=Path)
+    make.add_argument("--prepared-inspection", action="store_true", help="seal an independently built, exact-tree inspection record")
     make.add_argument("--template", type=Path)
     make.add_argument("--dxc", type=Path)
     for mode in ("verify", "run", "reanalyze"):
@@ -1095,6 +1096,9 @@ def main(argv=None) -> int:
         if action == "stage":
             receipt = args.pop("receipt")
             production_path, template, dxc = (args.pop(name) for name in ("inspection_production", "template", "dxc"))
+            prepared = args.pop("prepared_inspection")
+            if prepared and production_path:
+                raise HandoffError("choose existing or new inspection build, not both")
             if production_path:
                 if not template or not dxc:
                     raise HandoffError("inspection staging requires a Windows template and the pinned offline DXC")
@@ -1102,7 +1106,7 @@ def main(argv=None) -> int:
                 build(args["repo"], production_path, args["emitted"], template, dxc, args["revision"])
             elif template or dxc:
                 raise HandoffError("template and DXC inputs are only for the build-only inspection profile")
-            result = stage(**args, inspection=production_path is not None)
+            result = stage(**args, inspection=prepared or production_path is not None)
             if receipt is not None:
                 write_json(receipt, result)
             print(json.dumps(result, sort_keys=True))

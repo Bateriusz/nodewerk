@@ -1,0 +1,35 @@
+name: Pinned Windows build environment
+description: Verify pinned acquisition, configure MSVC/SDK/LLVM, preserve only verified download payloads.
+runs:
+  using: composite
+  steps:
+  - name: Compute pinned portable-tool cache key
+    id: nw01-portable-cache-key
+    shell: pwsh
+    run: python tools/ci/portable_cache_key.py --runner-os "${{ runner.os }}" --runner-arch "${{ runner.arch }}" --github-output "$env:GITHUB_OUTPUT"
+  - name: Restore pinned portable-tool payload cache
+    uses: actions/cache/restore@v4
+    with:
+      path: ${{ runner.temp }}\nw01-download-cache
+      key: ${{ steps.nw01-portable-cache-key.outputs.key }}
+    id: restore
+  - name: Export portable-tool payload cache root
+    shell: pwsh
+    run: |
+      $cache = Join-Path $env:RUNNER_TEMP "nw01-download-cache"
+      "NW01_DOWNLOAD_CACHE=$cache" | Out-File -FilePath $env:GITHUB_ENV -Append
+  - name: Bootstrap exact NW-01 Windows toolchain
+    shell: pwsh
+    run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json"
+  - name: Save verified portable downloads
+    uses: actions/cache/save@v4
+    if: steps.restore.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+    with:
+      path: ${{ runner.temp }}\nw01-download-cache
+      key: ${{ steps.nw01-portable-cache-key.outputs.key }}
+  - name: Export exact MSVC/SDK build environment
+    shell: pwsh
+    run: pwsh ./tools/nw01/enter-build-env.ps1 -ExportGitHubEnv
+  - name: Verify exact pinned toolchain
+    shell: pwsh
+    run: pwsh ./tools/nw01/doctor.ps1

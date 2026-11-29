@@ -358,7 +358,7 @@ def test_matrix_matches_export_selection_and_the_active_nw11_record():
 
 
 def test_workflow_uploads_independently_anchored_bundle_not_just_warp_report():
-    workflow = (ROOT / ".github/workflows/nw13-procedural-film.yml").read_text()
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
     stage = workflow.index("tools/nw13_work_graph.py stage")
     upload = workflow.index("name: nw13-work-graph-physical-", stage)
     assert workflow.index("tools/nw13_work_graph.py warp") < stage < upload

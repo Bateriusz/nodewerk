@@ -869,7 +869,7 @@ def check_build_controls() -> CheckResult:
         ).read_text(encoding="utf-8")
         if "NW_PLAYER_DIAGNOSTICS" not in instrumentation:
             return _fail("nw07_build_controls", "player diagnostic surface is missing")
-        nightly = (REPO_ROOT / ".github" / "workflows" / "nw07-regression.yml").exists()
+        nightly = (REPO_ROOT / ".github" / "workflows" / "hardware-validation.yml").exists()
         if not nightly:
             return _fail("nw07_build_controls", "NW-07 regression workflow is missing")
         return _ok(

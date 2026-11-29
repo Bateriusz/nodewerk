@@ -993,7 +993,7 @@ def test_feasibility_success_branch_is_schema_valid(monkeypatch) -> None:
 
 def test_workflow_feasibility_roles_match_runtime_product_promotion() -> None:
     workflow = (
-        REPO_ROOT / ".github" / "workflows" / "nw10-compact.yml"
+        REPO_ROOT / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
     promotion = (
         'Copy-Item $candidate.FullName (Join-Path $compactRoot "$stem.exe")'
@@ -2338,7 +2338,7 @@ def test_feasibility_requires_measured_release_decoder_off_proof() -> None:
 
 def test_workflow_binds_feasibility_to_the_uploaded_artifact_identity() -> None:
     workflow = (
-        REPO_ROOT / ".github" / "workflows" / "nw10-compact.yml"
+        REPO_ROOT / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
     assert "--artifact-id" in workflow
     assert "--artifact-digest" in workflow
@@ -2354,7 +2354,7 @@ def test_workflow_binds_feasibility_to_the_uploaded_artifact_identity() -> None:
     assert "nw10-windows-pe-ledger-bound.json" in workflow
 
 def test_workflow_does_not_downgrade_executed_runtime_failure_to_pending() -> None:
-    workflow = (REPO_ROOT / ".github" / "workflows" / "nw10-compact.yml").read_text(
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(
         encoding="utf-8"
     )
     assert '$outcome.compact_candidate_runtime_status = "pending_runtime_validation"' not in workflow

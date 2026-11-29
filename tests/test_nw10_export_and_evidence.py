@@ -32,7 +32,7 @@ def _canonical_text_sha256(path: Path) -> str:
 
 def test_feasibility_workflow_binds_retained_correctness_executables() -> None:
     workflow = (
-        REPO_ROOT / ".github" / "workflows" / "nw10-compact.yml"
+        REPO_ROOT / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
     expected = {
         "--correctness-ada-unpacked-executable":

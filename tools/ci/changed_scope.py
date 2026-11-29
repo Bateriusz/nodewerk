@@ -123,12 +123,12 @@ def classify(event_name: str, paths: Iterable[str], mapping_path: Path) -> Class
 
 def git_changed_paths(base: str, head: str) -> list[str]:
     proc = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=ACMRDTUXB", base, head],
+        ["git", "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRDTUXB", base, head],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if proc.returncode:
         raise RuntimeError(proc.stderr.strip() or f"git diff failed with {proc.returncode}")
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return [name for name in proc.stdout.split("\0") if name]
 
 def write_outputs(path: Path, classification: Classification) -> None:
     with path.open("a", encoding="utf-8") as handle:

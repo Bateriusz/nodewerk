@@ -1,0 +1,31 @@
+"""Bind an exact native payload to its Git tree and plan before any consumer executes it."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+from product_plan import check, digest
+FILE = "ci-payload.json"
+def inventory(root):
+    if not root.is_dir() or root.is_symlink(): raise ValueError("missing or linked artifact root")
+    files={}
+    for p in sorted(root.rglob("*")):
+        if p.is_symlink(): raise ValueError("linked payload member")
+        name=p.relative_to(root).as_posix()
+        if name!=FILE and p.is_file():
+            with p.open("rb") as f: files[name]=hashlib.file_digest(f,"sha256").hexdigest()
+    if not files: raise ValueError("empty artifact")
+    return files
+def bind(root,plan,role):
+    return {"version":1,"source":plan["revision"],"tree":plan["tree"],"plan":plan["id"],"configuration":role,
+            "files":inventory(root)}
+def main():
+    p=argparse.ArgumentParser();p.add_argument("mode",choices=["seal","verify"]);p.add_argument("role");p.add_argument("directory",type=Path);p.add_argument("--expected");a=p.parse_args()
+    plan=json.loads(os.environ["PLAN"]);check(plan); record=bind(a.directory,plan,a.role); name=a.directory/FILE; sha=digest(record)
+    if a.mode=="seal":
+        if name.exists(): raise ValueError("already sealed")
+        name.write_text(json.dumps(record,indent=2,sort_keys=True)+"\n",encoding="utf-8")
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f: print("digest="+sha,file=f)
+    elif not a.expected or sha!=a.expected or json.loads(name.read_text(encoding="utf-8"))!=record:
+        raise ValueError("payload identity, source, configuration or SHA-256 mismatch")
+if __name__=="__main__": main()

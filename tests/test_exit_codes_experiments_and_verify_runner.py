@@ -2124,6 +2124,7 @@ def test_ci_uses_shared_pinned_windows_harness() -> None:
         REPO_ROOT / "tools" / "nw01" / "bootstrap-windows.ps1"
     ).read_text(encoding="utf-8")
 
+    ci += (REPO_ROOT / ".github/actions/windows-build/action.yml").read_text()
     # CI must consume the repository-owned harness rather than duplicating
     # Visual Studio/toolchain provisioning logic in workflow YAML.
     assert "tools/nw01/bootstrap-windows.ps1" in ci
@@ -2158,11 +2159,8 @@ def test_ci_cancels_superseded_runs_and_avoids_duplicate_agent_push_runs() -> No
     )
     assert '"agent/**"' not in ci
     assert "concurrency:" in ci
-    assert (
-        "group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-        in ci
-    )
-    assert "cancel-in-progress: true" in ci
+    assert "github.event.pull_request.number || github.run_id" in ci
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in ci
 
 
 def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(

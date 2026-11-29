@@ -111,7 +111,7 @@ def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallbac
 
 
 def test_ci_consumes_shared_harness_and_exercises_idempotence() -> None:
-    ci = read(".github/workflows/ci.yml")
+    ci = "\n".join(read(name) for name in (".github/workflows/ci.yml",".github/actions/windows-build/action.yml",".github/workflows/hardware-validation.yml"))
 
     assert ci.count("tools/nw01/bootstrap-windows.ps1") >= 2
     assert "tools/nw01/enter-build-env.ps1" in ci

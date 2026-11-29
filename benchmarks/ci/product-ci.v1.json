@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "baseline": {
+    "head": "bb76d5345d50cc2379644fce1ba399c9cd462660",
+    "tested_source": "7a5bff47d949b95d401f94730605bcd228e7fcdb",
+    "tree": "f43f5be09f34372154c786a1258952661f30c66c",
+    "non_skipped_jobs": 28,
+    "toolchain_installs": 9,
+    "approx_runner_minutes": 114.2,
+    "approx_bootstrap_runner_minutes": 46.3,
+    "longest_job_seconds": 1772,
+    "runs": [
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072345",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072304",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072334",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072327",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072341",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072374",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072318"
+    ]
+  },
+  "planning_source": "f737765aabffae7c6939c351d08933295bf70ef4",
+  "planned_cases": {
+    "docs": {
+      "groups": [],
+      "provisioned_windows_lanes": 0
+    },
+    "native-production": {
+      "groups": [
+        "portable",
+        "native",
+        "release"
+      ],
+      "provisioned_windows_lanes": 1
+    },
+    "shared-core": {
+      "groups": [
+        "portable",
+        "cpu",
+        "canonical",
+        "studio",
+        "geometry",
+        "compact",
+        "core",
+        "gpu",
+        "film",
+        "inspection",
+        "native",
+        "work_graphs",
+        "release"
+      ],
+      "provisioned_windows_lanes": 2
+    },
+    "isolated-feature": {
+      "groups": [
+        "portable",
+        "canonical",
+        "gpu",
+        "release"
+      ],
+      "provisioned_windows_lanes": 2
+    },
+    "comprehensive": {
+      "groups": [
+        "portable",
+        "cpu",
+        "canonical",
+        "studio",
+        "geometry",
+        "compact",
+        "core",
+        "gpu",
+        "film",
+        "inspection",
+        "native",
+        "work_graphs",
+        "release"
+      ],
+      "provisioned_windows_lanes": 2
+    }
+  },
+  "hosted_observations": [],
+  "warning": "Planned native setups are not observed execution counts. Append exact candidate measurements from successful hosted runs; do not infer timings from old jobs."
+}

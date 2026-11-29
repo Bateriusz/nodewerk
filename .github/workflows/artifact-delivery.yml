@@ -1,0 +1,30 @@
+name: Artifact Delivery
+'on':
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact reviewed source commit (full 40-character SHA)
+        type: string
+        required: true
+      profile:
+        description: Hosted build / verifier only; does not dispatch physical work
+        type: choice
+        options:
+        - production
+        - film-small
+        - film-inspection
+        - film-native
+        - compact
+        - gpu
+        - work-graphs
+        - audio
+        - examples
+        required: true
+permissions:
+  contents: read
+jobs:
+  deliver:
+    uses: ./.github/workflows/ci.yml
+    with:
+      source: ${{ inputs.source }}
+      delivery: ${{ inputs.profile }}

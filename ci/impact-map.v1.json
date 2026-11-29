@@ -3,15 +3,17 @@
   "description": "Repository-owned dependency-aware CI routing map. Unknown paths fail safe to all scopes.",
   "docs_patterns": [
     "README.md",
-    "docs/**",
-    "**/*.md",
-    ".github/ISSUE_TEMPLATE/**"
+    "docs/**/*.md",
+    "docs/*.md",
+    ".github/ISSUE_TEMPLATE/*.md"
   ],
   "ci_infrastructure_patterns": [
     ".github/workflows/**",
     "tools/ci/**",
     "ci/**",
-    "tests/test_ci_*.py"
+    "tests/test_ci_*.py",
+    ".github/actions/**",
+    "pytest.ini"
   ],
   "scopes": {
     "core": {
@@ -19,9 +21,7 @@
         "CMakeLists.txt",
         "CMakePresets.json",
         "cmake/**",
-        "src/**",
         "include/**",
-        "shaders/**",
         "tools/nodewerkc.py",
         "tools/dependency_check.py",
         "tools/schema_validator.py",
@@ -43,7 +43,6 @@
         "tests/test_nw06_*",
         "tests/test_nw09_*",
         "tests/test_nw09a_*",
-        "fixtures/**",
         "schemas/nw0[2-6]*",
         "schemas/nw09*",
         "schemas/nw12*",
@@ -55,7 +54,12 @@
         "tools/presentation_metrics.py",
         "tools/audio_*.py",
         "tests/test_nw12_*.py",
-        "tests/audio_contract.cpp"
+        "tests/audio_contract.cpp",
+        "src/player/**",
+        "src/graph/**",
+        "src/common/**",
+        "shaders/fixture*",
+        "fixtures/graphs/**"
       ],
       "propagates_to": [
         "nw01",
@@ -81,7 +85,8 @@
         "nw08",
         "nw08a",
         "nw10",
-        "nw11"
+        "nw11",
+        "nw13"
       ]
     },
     "nw07": {
@@ -95,7 +100,8 @@
         "nw08",
         "nw08a",
         "nw10",
-        "nw11"
+        "nw11",
+        "nw13"
       ]
     },
     "nw08": {
@@ -103,7 +109,8 @@
         "tools/nw08_*.py",
         "tests/test_nw08_*",
         "benchmarks/nw08/**",
-        "schemas/nw08*"
+        "schemas/nw08*",
+        "src/studio/**"
       ],
       "propagates_to": [
         "nw08a"
@@ -165,7 +172,9 @@
         "references/operator_catalog/**",
         "fixtures/nw13/**",
         "fixtures/nw14/**",
-        "tests/test_nw14_*"
+        "tests/test_nw14_*",
+        "src/nw11/capability*",
+        "tools/nw11_capability.py"
       ],
       "propagates_to": []
     }

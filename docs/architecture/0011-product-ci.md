@@ -1,0 +1,72 @@
+# ADR 0011: CI owns product contracts, not milestone histories
+
+Implementation base: `f737765aabffae7c6939c351d08933295bf70ef4`, tree
+`f43f5be09f34372154c786a1258952661f30c66c`. This supersedes the *workflow topology*
+of NW-10A, not historical evidence or hardware adoption decisions.
+
+One Actions plan owns the PR synthetic merge SHA/tree. Hosted pushes to main,
+scheduled and manual regression run comprehensive coverage. Unknown files or
+unavailable diffs select comprehensive coverage. The only automatic verdict to
+require is **ci-verdict**. It consumes native Actions job outcomes and source-bound
+receipts. Do not infer a physical PASS from a hosted export or WARP result.
+
+| Family | Portable obligation (single broad collection) | Additional actual native mode |
+|---|---|---|
+| Core | Schema, dependency closure, typed graph, compiler, scheduler, host PackagePlayer and capability targets; unique NW01/03/04/05 verifiers | Pinned bootstrap/idempotence, MSVC and clang-cl configurations, failure recovery; genuine Windows harness; real generated NW05/09 PE build and transferred runtime; NW04 native WARP/debug lifecycle |
+| Studio | NW08 authoring invariants and ContractsOnly | Generated headers from the primary release configuration; build Studio Debug, run real GUI/CLI equivalence, error recovery and device recreation |
+| Canonical | Frozen-host compile, NW07 graph/release invariants | Independent clean A/B templates and exports, PE closure, actual bytes and 262144-byte canonical contract |
+| Presentation | Geometry and size policy | Generic/frozen native fixtures; exported aspect cases exercised at three window sizes, not fabricated matrices |
+| Compact | Codec, deterministic A/B evidence regeneration, parser, stripping | Decoder-ON and decoder-OFF distinct; shared canonical A/B, intro, packaged decoder fuzz/parity, closure/PE ledger; hardware transfer profiles only on demand |
+| GPU | Schema, capability, graph/cost and stripping contracts | Two independently configured variant builds; exact canonical package binding; one WARP group for common/fallback/optional commands; absent optional capability is not a PASS on hardware |
+| Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds/crops. Work Graphs remains a rejected isolated experiment, never a production lowering |
+
+See `ci/test-ownership.v1.json` for file ownership, the portable collection artifact
+for actual node IDs and dispositions, and the workflow's native commands for exact
+node/mode selections. Common CUDA/GPU caches or copied VS/CMake directories are
+not inputs. Shared installation is confined to the two provisioned Windows jobs.
+PRs use only hosted machines and read-only repository access. Full toolchain
+archives are hash-verified on cache hits as well as downloads. GPU-specific
+optional approvals and physical evidence remain separate.
+
+## Developing the next production
+
+Edit graph/song/production sources; an ordinary native-only production iteration
+selects one Windows provisioning and exports the actual specialized standalone player.
+Download `current-production-<tested SHA>` after **ci-verdict** succeeds. Verify
+its file hashes against `ci-payload.json`; `build.json` identifies the graph, song,
+render extent and independent arms. Size for this general production is informational.
+For a different/new production profile, register the tracked graph and its
+dependencies in the planner/export entry point and add routing/identity tests;
+unclassified files run comprehensively, not silently on a narrow plan.
+
+For an offline inspection or hardware package, dispatch **Artifact Delivery** on
+trusted main, choose a profile and an exact reviewed commit reachable from main (40 hex characters).
+Keep the artifact ID, separate receipt, revision and tree; check file hashes
+before running. The delivery workflow cannot reach self-hosted jobs. Full film
+handoffs use their existing immutable launcher/receipt. Follow
+[the native-film instructions](../performance/native-film.md); a native physical
+run is owner-operated on the intended adapter, with raw evidence retained
+locally and sanitized evidence published. GPU experiment packages retain the
+packaged verifier and hash-anchored launcher. **Physical Validation** is an
+independent, opt-in trusted-main dispatch for provisioned Core/Canonical campaigns.
+Existing local clean-system, audio, NW11, compact, and Work Graphs launchers
+remain available offline. No new Ada/Blackwell run is required by this migration.
+
+## Required-check migration and benchmarking
+
+Before merging, compare **ci-verdict** with the old required checks in branch
+protection/rulesets and the owner's pAIrallel repository configuration. An
+administration read returned 403; absence of an external rule is not established.
+Do not retire a required name in settings, bypass protection, or consider this
+migration accepted until the owner has verified continuity. A newly added manual
+workflow may not be dispatchable until GitHub registers it on the default branch.
+
+Baseline: final R9 of PR #53, seven green workflows, 28 non-skipped jobs,
+nine bootstrap calls (about 46.3 runner-minutes), total about 114.2 runner-minutes,
+longest individual job 29m32s. This last number is not the full PR elapsed time.
+Use `tools/ci/benchmark.py --run run.json --jobs jobs.json` for observed candidates,
+record the exact tested merge SHA/tree, scope, cache state, two-lane vs one-lane
+schedule, runner class and artifact counts alongside the API output. Export profiles
+report nested CMake, DXC and WARP durations separately. The normal-production
+10–15 minute target is not a guarantee. A restricted run is not a like-for-like
+comprehensive benchmark. Unmet goals need explicit owner sign-off before closure.

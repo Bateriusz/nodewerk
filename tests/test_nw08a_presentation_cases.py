@@ -187,7 +187,7 @@ def test_windows_validation_workflow_builds_template_and_records_checks() -> Non
         REPO_ROOT
         / ".github"
         / "workflows"
-        / "nw08a-presentation-geometry.yml"
+        / "ci.yml"
     ).read_text(encoding="utf-8")
     template_configure = workflow.index(
         "cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON"
@@ -197,15 +197,9 @@ def test_windows_validation_workflow_builds_template_and_records_checks() -> Non
         "--target nw_procedural_image_player"
     )
     case_export = workflow.index("tools/nw08a_presentation_cases.py")
-    build_checks_call = workflow.index("tools/verify_nw07.py --mode BuildChecks")
-    record_call = workflow.index("tools/nw08a_windows_build_checks.py")
-    assert (
-        template_configure
-        < template_build
-        < case_export
-        < build_checks_call
-        < record_call
-    )
+    shared_proof = workflow.index("tools/canonical_export_reproducibility.py")
+    assert template_configure < template_build < shared_proof < case_export
+    assert "tools/ci/payload.py seal canonical" in workflow
     assert (
         "build/nw07-release/staging/procedural_image_player/"
         "nw_procedural_image_player.exe"
@@ -221,10 +215,8 @@ def test_windows_validation_workflow_builds_template_and_records_checks() -> Non
     assert "$expectedModes = @{ generic = 0; frozen = 1 }" in workflow
     assert "compiled_frozen" in workflow
     assert "--planner-self-test" in workflow
-    assert "tools/nw08a_windows_build_checks.py" in workflow
-    assert "--verification-root build/nw08a-nw07-verification" in workflow
-    assert "nw08a-nw07-build-checks.json" in workflow
-    assert "nw08a-windows-build-checks-record.json" in workflow
+    producer = (REPO_ROOT/"tools/canonical_export_reproducibility.py").read_text()
+    assert "262144" in producer and "link_manifest_sha256" in producer
     assert "actions/upload-artifact@v4" in workflow
 
 

@@ -1,615 +1,2158 @@
-name: Core Build and Deployment Validation
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
+name: Continuous Integration
+'on':
   pull_request:
-    branches: [ main ]
-
+    branches:
+    - main
+  push:
+    branches:
+    - main
+  schedule:
+  - cron: 17 3 * * 1
+  workflow_dispatch: {}
+  workflow_call:
+    inputs:
+      source:
+        type: string
+        required: true
+      delivery:
+        type: string
+        required: true
+permissions:
+  contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
+  group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  ci-impact:
-    name: CI impact routing
+  plan:
     runs-on: ubuntu-latest
     outputs:
-      core: ${{ steps.classify.outputs.core }}
-      nw01: ${{ steps.classify.outputs.nw01 }}
-      nw07: ${{ steps.classify.outputs.nw07 }}
-      nw08: ${{ steps.classify.outputs.nw08 }}
-      nw08a: ${{ steps.classify.outputs.nw08a }}
-      nw10: ${{ steps.classify.outputs.nw10 }}
-      docs_only: ${{ steps.classify.outputs.docs_only }}
-      full_regression: ${{ steps.classify.outputs.full_regression }}
-      fail_safe: ${{ steps.classify.outputs.fail_safe }}
+      plan: ${{ steps.select.outputs.plan }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Classify changed scope
-        id: classify
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: >-
-          python tools/ci/changed_scope.py
-          --event-name "${{ github.event_name }}"
-          --base "$BASE_SHA"
-          --head "$HEAD_SHA"
-          --github-output "$GITHUB_OUTPUT"
-          --summary-file "$GITHUB_STEP_SUMMARY"
-  schema-and-contract-checks:
-    name: Schema, Dependency Closure & Contract Tests
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Authorize explicit delivery source on trusted main
+      shell: bash
+      run: |-
+        set -euo pipefail
+        [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+        git merge-base --is-ancestor "$SOURCE" refs/remotes/origin/main
+      env:
+        SOURCE: ${{ inputs.source }}
+      if: inputs.delivery != ''
+    - uses: actions/checkout@v4
+      if: inputs.delivery != ''
+      with:
+        ref: ${{ inputs.source }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Select exact source and native groups
+      run: python tools/ci/product_plan.py plan
+      id: select
+      env:
+        EXPECTED_SHA: ${{ inputs.source || github.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        EVENT: ${{ github.event_name }}
+        PROFILE: ${{ inputs.delivery }}
+    - name: Prove docs-only routing and schemas
+      run: |-
+        python tools/schema_validator.py
+        python -m pip install pytest
+        python -m pytest -q tests/test_ci_product_plan.py
+      if: fromJSON(steps.select.outputs.plan).docs_only
+  portable-contracts:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['portable-contracts']
     runs-on: ubuntu-latest
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install pytest
-        run: python -m pip install pytest
-
-      - name: Compile PackagePlayer portability target
-        run: |
-          cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
-          cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
-
-      - name: Build NW-06 native capability checker
-        run: |
-          cmake --build build/host-player --target nw06_capability_check --parallel 2
-
-      - name: Run NW-01 automated contract and schema test suite
-        run: pytest -v
-
-      - name: Run NW-03 package/oracle/lowering contract checks
-        run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
-
-      - name: Run NW-04 package-player contract checks
-        run: python tools/verify_nw04.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw04-contracts.json"
-
-      - name: Run NW-05 typed-graph optimisation, scheduling and export closure checks
-        run: python tools/verify_nw05.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw05-contracts.json"
-
-      - name: Run NW-01 ContractsOnly verification
-        run: python tools/verify_nw01.py --mode ContractsOnly
-
-  windows-reproducibility-and-fixtures:
-    needs: ci-impact
-    if: needs.ci-impact.outputs.nw01 == 'true'
-    name: Windows 11 x64 Build, Reproducibility & Concrete Check Gate
-    runs-on: windows-2022
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install pytest
-        run: python -m pip install pytest
-
-      - name: Parse CleanSystem runner with Windows PowerShell 5.1
-        shell: powershell
-        run: |
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - name: Compile PackagePlayer portability target
+      run: |
+        cmake -S . -B build/host-player -DCMAKE_BUILD_TYPE=Release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+        cmake --build build/host-player --target nw_package_player_host_compile --parallel 2
+    - name: Build NW-06 native capability checker
+      run: |
+        cmake --build build/host-player --target nw06_capability_check --parallel 2
+    - name: Run full portable collection exactly once
+      run: python tools/ci/portable_tests.py
+    - name: Run NW-03 package/oracle/lowering contract checks
+      run: python tools/verify_nw03.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw03-contracts.json"
+    - name: Run NW-04 package-player contract checks
+      run: python tools/verify_nw04.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw04-contracts.json"
+    - name: Run NW-05 typed-graph optimisation, scheduling and export closure checks
+      run: python tools/verify_nw05.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw05-contracts.json"
+    - name: Run NW-01 ContractsOnly verification
+      run: python tools/verify_nw01.py --mode ContractsOnly
+    - name: Configure NW-07 frozen host compile gate
+      run: cmake -S . -B build/nw07-frozen-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF
+    - name: Compile exact NW-07 frozen host path
+      run: cmake --build build/nw07-frozen-host --target nw07_frozen_host_compile --parallel 2
+    - name: Run NW-07 ContractsOnly verification
+      run: python tools/verify_nw07.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw07-contracts.json"
+    - name: Run NW-08 ContractsOnly verification
+      run: python tools/verify_nw08.py --mode ContractsOnly --summary-json "$RUNNER_TEMP/nw08-contracts.json"
+    - name: Regenerate deterministic contract evidence twice
+      env:
+        NODEWERK_NW03_TEST_DIGEST: '1'
+      run: |
+        python tools/nw10_evidence.py --output-dir build/nw10-evidence-a
+        python tools/nw10_evidence.py --output-dir build/nw10-evidence-b
+    - name: Parse NW-10 evidence publisher PowerShell
+      shell: pwsh
+      run: |
+        $failed = $false
+        foreach ($path in @(
+          "tools/nw10/run-correctness-evidence.ps1",
+          "tools/nw10/publish-system-evidence.ps1"
+        )) {
           $tokens = $null
           $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path '.\tools\nw01\run-clean-system.ps1'),
+            (Resolve-Path $path).Path,
             [ref]$tokens,
             [ref]$errors
           )
           if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.Message }
+            foreach ($parseError in $errors) {
+              Write-Error (
+                "PowerShell parse failed for " + $path +
+                " line " + $parseError.Extent.StartLineNumber +
+                " col " + $parseError.Extent.StartColumnNumber +
+                ": " + $parseError.Message
+              )
+            }
+            $failed = $true
+          }
+        }
+        if ($failed) { exit 1 }
+    - name: Verify deterministic contract evidence regeneration
+      run: |
+        python - <<'PY'
+        from pathlib import Path
+        names = (
+            "compact-proof.v1.json",
+            "intro-profile.v1.json",
+            "evidence-status.v1.json",
+            "proof-export-report.v1.json",
+            "intro-export-report.v1.json",
+            "common-artifact-correctness.v1.json",
+            "system-validation.v1.json",
+        )
+        for name in names:
+            first = Path("build/nw10-evidence-a") / name
+            second = Path("build/nw10-evidence-b") / name
+            assert first.read_bytes() == second.read_bytes(), f"{name} regeneration is not deterministic"
+        print("NW-10 contract evidence regenerates byte-identically")
+        PY
+    - name: Compile NW-11 Python implementation
+      run: python -m compileall -q tools/nw11_contract.py tools/nw11_capability.py tools/nw11_experiment.py tools/nw11_bundle.py tools/nw11_evidence.py tools/nw11_followup.py tools/nw11_build_bundle.py tools/nw11_verify.py tools/nw11_graph_scene.py tools/nw11_toolchain_identity.py tools/nw11_shader_payloads.py tools/nw11_pe_dependencies.py tools/nw11_pack_python_runtime.py tools/hardware_evidence_host.py tools/hardware_evidence_devices.py tools/validation_gpu_telemetry.py tools/validation_cold_start.py tools/gpu_experiment_measurements.py tools/validation_errors.py tools/nw11_production_binding.py tools/nw11/validate-device.py tools/nw11/collect-evidence.py tools/nw11/compare-captures.py
+    - name: Validate schemas and tracked evidence state
+      run: |
+        python tools/schema_validator.py
+        python tools/nw11_verify.py self-check
+    - uses: actions/upload-artifact@v4
+      with:
+        name: portable-contract-evidence
+        path: build/ci-portable/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job portable-contracts
+      id: receipt
+  cpu-reference:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['cpu-reference']
+    runs-on: ubuntu-latest
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Verify pinned catalog regeneration and clean-room boundary
+      run: |
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
+        git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
+        python tools/operator_catalog.py check --reference-root "$reference"
+    - name: Regenerate fixed-tick frames and contact sheet
+      run: |
+        PYTHONPATH=tools python - <<'PY'
+        from pathlib import Path
+        import json
+        import nw13_production as production
+        root = Path('.').resolve()
+        document = production.load_production(root, 'fixtures/nw13/hotel_corridor.production.json')
+        manifest = production.render_evidence(root, document, output_dir='build/nw13-evidence')
+        print(json.dumps(manifest['contact_sheet'], sort_keys=True))
+        PY
+    - name: Export independent common/optional/fallback artifacts and matched ledger
+      run: env PYTHONPATH=tools python tools/ci/profile_command.py tools/nw13_artifact_measure.py --revision "$CI_REVISION" --output-dir build/nw13-evidence
+    - name: Upload NW-13 evidence bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw13-evidence-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw13-evidence/
+        if-no-files-found: error
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-cpu-reference
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job cpu-reference
+      id: receipt
+  windows-production:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production']
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      canonical: ${{ steps.canonical.outputs.digest }}
+      product: ${{ steps.product.outputs.digest }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+    - name: Configure NW-07 release build
+      run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Build canonical NW-07 release player template
+      shell: pwsh
+      run: |
+        cmake --build --preset nw07-release --target nw_procedural_image_player --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        if (-not (Test-Path $template -PathType Leaf)) {
+          Write-Error "NW-07 release player template was not built: $template"
+          exit 1
+        }
+        "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" |
+          Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Export both real production artifacts and compare SHA-256 and dependencies
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $candidate = (git rev-parse HEAD).Trim()
+        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - name: Seal canonical payload
+      run: python tools/ci/payload.py seal canonical "build/nw11-common-proof"
+      id: canonical
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - uses: actions/upload-artifact@v4
+      with:
+        name: canonical-proof
+        path: build/nw11-common-proof
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - name: Build the frozen runtime inputs and native authoring host
+      shell: pwsh
+      run: |
+        # The authoring host is intentionally separate and diagnostic, but it
+        # still uses the pinned MSVC toolchain so its PackagePlayer overlay and
+        # host executable have one compatible Windows ABI/runtime model.
+        $repoRoot = (Resolve-Path .).Path
+        $runtimeBuild = (Resolve-Path build/nw07-release).Path
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        cmake -S src/studio -B build/nw08-studio -G Ninja `
+          -DCMAKE_BUILD_TYPE=Debug `
+          -DNW_BUILD_PROFILE=dev `
+          "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
+          "-DNW_STUDIO_ROOT=$repoRoot" `
+          "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw08-studio --target nodewerk-studio-preview --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Locate native runtime inputs
+      shell: pwsh
+      run: |
+        $preview = Get-ChildItem build/nw08-studio -Recurse -Filter nodewerk-studio-preview.exe |
+          Select-Object -First 1
+        $template = Get-ChildItem build/nw07-release -Recurse -Filter nw_procedural_image_player.exe |
+          Select-Object -First 1
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        if (-not $preview) { throw "nodewerk-studio-preview.exe was not built" }
+        if (-not $template) { throw "nw_procedural_image_player.exe was not built" }
+        "NW08_PREVIEW_EXE=$($preview.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08_PLAYER_TEMPLATE_EXE=$($template.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08_DXC_EXE=$($dxc.Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Create deterministic contract-test toolchain
+      shell: bash
+      run: |
+        python tools/nw08_test_toolchain.py \
+          --directory "$RUNNER_TEMP/nw08-test-toolchain" \
+          --report "$RUNNER_TEMP/nw08-test-toolchain.json"
+      if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Run Windows integration validation (real export path)
+      shell: bash
+      run: |
+        set +e
+        python tools/nw08_windows_integration.py \
+          --dxc "$NW08_DXC_EXE" \
+          --player-template "$NW08_PLAYER_TEMPLATE_EXE" \
+          --preview-executable "$NW08_PREVIEW_EXE" \
+          --preview-mode package-host \
+          --execution-kind software_adapter \
+          --allow-software-adapter \
+          --report "$RUNNER_TEMP/nw08-windows-integration.json"
+        status=$?
+        set -e
+        python - "$RUNNER_TEMP/nw08-windows-integration.json" <<'PY'
+        import json
+        import sys
+        from pathlib import Path
+
+        report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        checks = {entry["name"]: entry["status"] for entry in report["checks"]}
+        required = {
+            "gui_cli_export_equivalence",
+            "shader_error_recovery",
+            "device_recreation",
+            "fence_safe_cache",
+            "gui_window_interaction",
+            "runtime_shader_error_recovery",
+            "runtime_device_recreation",
+            "runtime_fence_safe_cache",
+            "real_preview",
+        }
+        failed = sorted(name for name in required if checks.get(name) != "passed")
+        if failed:
+            raise SystemExit("NW-08 integration checks failed: " + ", ".join(failed))
+        if report["hardware_evidence"]:
+            raise SystemExit(
+                "contract-test integration must not claim hardware evidence"
+            )
+        if checks.get("real_preview") != "passed":
+            raise SystemExit("native software-adapter preview did not pass")
+        print(
+            "NW-08 native GUI/runtime recovery, device recreation, "
+            "incremental GPU reuse and preview checks passed on WARP; "
+            "no physical hardware evidence claimed."
+        )
+        PY
+        if [ "$status" -eq 2 ]; then
+          echo "::notice::NW-08 native runtime/GUI coverage passed on the software D3D12 adapter; physical hardware evidence remains pending."
+          exit 0
+        fi
+        if [ "$status" -ne 0 ]; then
+          echo "::error::NW-08 Windows integration exited with status $status"
+          exit "$status"
+        fi
+      if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Upload NW-08 integration report
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw08-windows-integration
+        path: ${{ runner.temp }}/nw08-windows-integration.json
+      if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Build generic and frozen package-player fixtures
+      shell: pwsh
+      run: |
+        # Mirror the nw07-release preset's pinned MSVC toolchain and release
+        # cache settings; without the toolchain file the bootstrapped runner
+        # selects clang++ and links forbidden dynamic MSVC runtime imports.
+        $toolchain = Join-Path $PWD "cmake/toolchains/msvc-x64.cmake"
+        foreach ($mode in @("generic", "frozen")) {
+          $frozen = if ($mode -eq "frozen") { "ON" } else { "OFF" }
+          cmake -S . -B "build/nw08a-$mode" -G Ninja `
+            "-DCMAKE_TOOLCHAIN_FILE=$toolchain" `
+            -DCMAKE_BUILD_TYPE=MinSizeRel `
+            -DNW_BUILD_PROFILE=release `
+            -DNW_ENFORCE_PINNED_TOOLCHAIN=ON `
+            -DNW_ENABLE_CRT_ELIMINATION_EXPERIMENT=OFF `
+            -DNW_USE_INBOX_UCRT=ON `
+            -DNW07_CAPTURE_CONTROLS=OFF `
+            "-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=$frozen"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "build/nw08a-$mode" --target nw_package_player_fixture --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $player = "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
+          if (-not (Test-Path $player -PathType Leaf)) {
+            Write-Error "PackagePlayer fixture was not built: $player"
             exit 1
           }
-
-      - name: Compute pinned portable-tool cache key
-        id: nw01-portable-cache-key
-        shell: pwsh
-        run: >-
-          python tools/ci/portable_cache_key.py
-          --runner-os "${{ runner.os }}"
-          --runner-arch "${{ runner.arch }}"
-          --github-output "$env:GITHUB_OUTPUT"
-
-      - name: Restore pinned portable-tool payload cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}\nw01-download-cache
-          key: ${{ steps.nw01-portable-cache-key.outputs.key }}
-
-      - name: Export portable-tool payload cache root
-        shell: pwsh
-        run: |
-          $cache = Join-Path $env:RUNNER_TEMP "nw01-download-cache"
-          "NW01_DOWNLOAD_CACHE=$cache" | Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Bootstrap exact NW-01 Windows toolchain
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/bootstrap-windows.ps1
-          -Ci
-          -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json"
-
-      - name: Verify bootstrap idempotence on an already-correct host
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/bootstrap-windows.ps1
-          -Ci
-          -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-idempotence.json"
-
-      - name: Export exact MSVC/SDK build environment
-        shell: pwsh
-        run: pwsh ./tools/nw01/enter-build-env.ps1 -ExportGitHubEnv
-
-      - name: Verify exact pinned toolchain
-        shell: pwsh
-        run: pwsh ./tools/nw01/doctor.ps1
-
-      - name: Run NW-01 contract test suite on Windows
-        env:
-          NW09_REQUIRE_REAL_DXC: "1"
-        run: >-
-          python -m pytest -v
-          tests/test_nw01_windows_harness.py
-          tests/test_architecture_and_cmake_contracts.py
-          tests/test_dependency_closure_and_accounting.py
-          tests/test_offline_shader_and_compute_fixture.py
-          tests/test_schemas_and_manifests.py
-
-      - name: Run NW-04 package-player contract checks on Windows
-        run: python tools/verify_nw04.py --mode ContractsOnly --summary-json "$env:RUNNER_TEMP\nw04-contracts.json"
-
-      - name: Run NW-05 export reproducibility and recovery checks on Windows
-        run: python tools/verify_nw05.py --mode ContractsOnly --summary-json "$env:RUNNER_TEMP\nw05-contracts.json"
-
-      - name: Run NW-01 Windows harness behaviour tests (required)
-        env:
-          NW_HARNESS_BEHAVIOR_TESTS: "1"
-        shell: pwsh
-        run: python -m pytest -v tests/test_nw01_windows_harness.py
-
-      - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/run-build-checks.ps1
-          -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
-
-      - name: Build current-head runtime-smoke inputs without launching
-        shell: pwsh
-        run: |
-          cmake --preset clang-cl-release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset clang-cl-release --target nw_procedural_image_player --parallel 2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
-          $playerDir = Join-Path $root "player"
-          $dxcDir = Join-Path $root "dxc"
-          $nw05Dir = Join-Path $root "nw05"
-          $nw09Dir = Join-Path $root "nw09"
-          $examplesDir = Join-Path $root "examples"
-          New-Item -ItemType Directory -Force -Path $playerDir,$dxcDir,$nw05Dir,$nw09Dir | Out-Null
-
-          $template = (Resolve-Path "build/clang-cl-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
-          $env:NW05_REAL_PLAYER_TEMPLATE = $template
-          Copy-Item $template (Join-Path $playerDir "nw_procedural_image_player.exe") -Force
-
-          $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-          Copy-Item (Join-Path (Split-Path $dxc -Parent) "*") $dxcDir -Recurse -Force
-
-          $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
-          python -m pytest tests/test_nw05_real_export.py -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $env:NW09_REQUIRE_REAL_PLAYER = "1"
-          $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
-          python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          python tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $manifestFiles = @()
-          foreach ($file in @(Get-ChildItem $root -File -Recurse | Sort-Object FullName)) {
-            $manifestFiles += [ordered]@{
-              path = [System.IO.Path]::GetRelativePath($root, $file.FullName)
-              sha256 = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.geometry
+    - name: Export and decode presentation packages through the release path
+      shell: pwsh
+      run: |
+        python tools/nw08a_presentation_cases.py `
+          --work build/nw08a-cases `
+          --dxc "$env:NW08A_DXC_EXE" `
+          --player-template "$env:NW08A_PLAYER_TEMPLATE" `
+          --report build/nw08a-cases/report.json
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $report = Get-Content -Raw build/nw08a-cases/report.json | ConvertFrom-Json
+        if ($report.success -ne $true -or $report.export_mode -ne "release") {
+          Write-Error "NW-08A presentation package export did not pass"
+          exit 1
+        }
+        foreach ($case in $report.cases) {
+          if ($case.status -ne "passed" -or
+              $case.present_width -ne $case.width -or
+              $case.present_height -ne $case.height) {
+            Write-Error "Presentation parameters do not match $($case.name)"
+            exit 1
+          }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.geometry
+    - name: Exercise generic and frozen frame-plan geometry across window sizes
+      shell: pwsh
+      run: |
+        $cases = @("landscape", "portrait", "canonical_hd", "square")
+        $windows = @(@(320, 180), @(640, 360), @(1280, 720))
+        $expectedModes = @{ generic = 0; frozen = 1 }
+        $expected = @{
+          landscape = @(256, 144)
+          portrait = @(144, 256)
+          canonical_hd = @(1920, 1080)
+          square = @(256, 256)
+        }
+        $records = @()
+        foreach ($mode in @("generic", "frozen")) {
+          $player = Join-Path $PWD "build/nw08a-$mode/staging/package_player/nw_package_player_fixture.exe"
+          if (-not (Test-Path $player -PathType Leaf)) {
+            throw "Missing $mode PackagePlayer fixture: $player"
+          }
+          foreach ($case in $cases) {
+            $package = Join-Path $PWD "build/nw08a-cases/$case/$case.nwp"
+            if (-not (Test-Path $package -PathType Leaf)) {
+              throw "Missing presentation package: $package"
+            }
+            foreach ($size in $windows) {
+              $output = & $player --package $package --planner-self-test `
+                --frames 1 --tick-start 0 --tick-step 1 `
+                --width $size[0] --height $size[1] 2>&1
+              if ($LASTEXITCODE -ne 0) {
+                throw "$mode/$case/$($size[0])x$($size[1]) failed with exit code $LASTEXITCODE"
+              }
+              $lines = @($output | ForEach-Object { "$_" })
+              $modeLine = $lines | Where-Object { $_ -match '^NW_PLAYER_FROZEN_SPECIALIZATION=(\d+)$' } |
+                Select-Object -First 1
+              $widthLine = $lines | Where-Object { $_ -match '^NW_PLAYER_PRESENT_SOURCE_WIDTH=(\d+)$' } |
+                Select-Object -First 1
+              $heightLine = $lines | Where-Object { $_ -match '^NW_PLAYER_PRESENT_SOURCE_HEIGHT=(\d+)$' } |
+                Select-Object -First 1
+              $explicitLine = $lines | Where-Object { $_ -match '^NW_PLAYER_PRESENT_SOURCE_EXPLICIT=(\d+)$' } |
+                Select-Object -First 1
+              if (-not $modeLine -or -not $widthLine -or -not $heightLine -or -not $explicitLine) {
+                throw "$mode/$case/$($size[0])x$($size[1]) emitted incomplete geometry lines"
+              }
+              $compiledFrozen = [int]($modeLine -replace '^NW_PLAYER_FROZEN_SPECIALIZATION=', '')
+              $sourceWidth = [int]($widthLine -replace '^NW_PLAYER_PRESENT_SOURCE_WIDTH=', '')
+              $sourceHeight = [int]($heightLine -replace '^NW_PLAYER_PRESENT_SOURCE_HEIGHT=', '')
+              $explicit = [int]($explicitLine -replace '^NW_PLAYER_PRESENT_SOURCE_EXPLICIT=', '')
+              if ($compiledFrozen -ne $expectedModes[$mode] -or
+                  $sourceWidth -ne $expected[$case][0] -or
+                  $sourceHeight -ne $expected[$case][1] -or $explicit -ne 1) {
+                throw "$mode/$case/$($size[0])x$($size[1]) frozen=$compiledFrozen geometry $sourceWidth x $sourceHeight explicit=$explicit"
+              }
+              $records += [ordered]@{
+                mode = $mode
+                compiled_frozen = ($compiledFrozen -eq 1)
+                case = $case
+                window_width = $size[0]
+                window_height = $size[1]
+                source_width = $sourceWidth
+                source_height = $sourceHeight
+                explicit = ($explicit -eq 1)
+              }
             }
           }
-          [ordered]@{
-            schema_version = 1
-            source_commit = (git rev-parse HEAD).Trim()
-            files = $manifestFiles
-          } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $root "manifest.json")
-
-      - name: Upload current-head runtime-smoke inputs
-        uses: actions/upload-artifact@v4
-        with:
-          name: nw01-runtime-smoke-inputs-${{ github.sha }}
-          path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Upload exact production audio inputs for desktop validation
-        uses: actions/upload-artifact@v4
-        with:
-          name: audio-physical-inputs-${{ github.sha }}
-          path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/nw05/audio-physical-inputs/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload NW-01 build-check evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nw01-windows-build-checks
-          path: |
-            ${{ runner.temp }}/nw01-bootstrap-provenance.json
-            ${{ runner.temp }}/nw01-bootstrap-idempotence.json
-            ${{ runner.temp }}/nw01-build-checks.json
-            benchmarks/reproducibility/*.json
-            benchmarks/ledgers/*.json
-            benchmarks/toolchain-manifest.v1.json
-          if-no-files-found: warn
-
-  windows-runtime-smoke:
-    needs: [ci-impact, windows-reproducibility-and-fixtures]
-    if: needs.ci-impact.outputs.nw01 == 'true' && needs.windows-reproducibility-and-fixtures.result == 'success'
-    name: Windows 11 x64 Generated Player Runtime Smoke Gate
-    runs-on: windows-2025
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install pytest
-        run: python -m pip install pytest
-
-      - name: Download current-head runtime-smoke inputs
-        uses: actions/download-artifact@v4
-        with:
-          name: nw01-runtime-smoke-inputs-${{ github.sha }}
-          path: ${{ runner.temp }}/nw01-runtime-smoke-inputs
-
-      - name: Verify transferred player and pinned DXC
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
-          $manifestPath = Join-Path $root "manifest.json"
-          if (-not (Test-Path $manifestPath -PathType Leaf)) { throw "Runtime-smoke manifest is missing." }
-          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-          $checkout = (git rev-parse HEAD).Trim()
-          if (-not [string]::Equals([string]$manifest.source_commit, $checkout, [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "Runtime-smoke source_commit does not match the checked-out current head."
+        }
+        $records | ConvertTo-Json -Depth 4 |
+          Set-Content -Path build/nw08a-cases/player-geometry.json -Encoding utf8
+      if: fromJSON(needs.plan.outputs.plan).groups.geometry
+    - uses: actions/upload-artifact@v4
+      with:
+        name: presentation-geometry
+        path: build/nw08a-cases/*.json
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.geometry
+    - name: Configure release player template
+      run: cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Build release player template and clean-system fixture
+      run: |-
+        cmake --build build/compact-on --target nw_procedural_image_player --parallel 2
+        cmake --build build/compact-on --target nw_package_player_fixture --parallel 2
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Export canonical NW-07 proof and compact candidate
+      shell: pwsh
+      run: |
+        $template = Join-Path $PWD "build/compact-on/staging/procedural_image_player/nw_procedural_image_player.exe"
+        $canonicalTemplate = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        if (-not (Test-Path $template -PathType Leaf)) {
+          Write-Error "Release player template was not built: $template"
+          exit 1
+        }
+        if (-not (Test-Path $canonicalTemplate -PathType Leaf)) {
+          Write-Error "Decoder-off canonical player template was not built: $canonicalTemplate"
+          exit 1
+        }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nw10_proof.py `
+          --output "$PWD/build/nw10-proof" `
+          --report "$PWD/build/nw10-proof/report.json" `
+          --canonical-player-template $canonicalTemplate `
+          --player-template $template `
+          --dxc $dxc `
+          --canonical-proof build/nw11-common-proof --reproducibility
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw10_intro.py `
+          --output "$PWD/build/nw10-intro" `
+          --report "$PWD/build/nw10-intro/report.json" `
+          --canonical-player-template $canonicalTemplate `
+          --player-template $template `
+          --dxc $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Measure single-file sizes
+      shell: pwsh
+      run: |
+        $proof = Get-Content "$PWD/build/nw10-proof/report.json" | ConvertFrom-Json
+        $intro = Get-Content "$PWD/build/nw10-intro/report.json" | ConvertFrom-Json
+        $candidates = @()
+        if ($proof.success -eq $true) {
+          $proofBytes = [int64]$proof.compact_candidate.selected_executable_bytes
+          $canonicalProofBytes = [int64]$proof.canonical_artifact.executable_bytes
+          $candidates += $proofBytes
+          Write-Host ("NW-10 proof compact bytes: " + $proofBytes)
+          Write-Host ("NW-10 canonical decoder-off proof bytes: " + $canonicalProofBytes)
+          if ($canonicalProofBytes -gt 262144) {
+            throw "Canonical decoder-off NW-07 proof exceeds the 262,144-byte proof tier: $canonicalProofBytes"
           }
-          foreach ($entry in @($manifest.files)) {
-            $path = Join-Path $root ([string]$entry.path)
-            if (-not (Test-Path $path -PathType Leaf)) { throw "Transferred runtime-smoke file is missing: $($entry.path)" }
-            $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
-            if ($actual -ne ([string]$entry.sha256).ToLowerInvariant()) {
-              throw "Transferred runtime-smoke hash mismatch: $($entry.path)"
+        } else {
+          $proofBytes = [int64]$proof.measured_distribution_bytes
+          $canonicalProofBytes = $null
+          $candidates += $proofBytes
+          Write-Host ("NW-10 proof measured blocker bytes: " + $proofBytes)
+        }
+        $introBytes = [int64]$intro.compact_artifact.executable_bytes
+        $canonicalIntroBytes = [int64]$intro.canonical_artifact.executable_bytes
+        $candidates += $introBytes
+        Write-Host ("NW-10 intro compact candidate bytes: " + $introBytes)
+        Write-Host ("NW-10 intro canonical bytes: " + $canonicalIntroBytes)
+        $minimum = ($candidates | Measure-Object -Minimum).Minimum
+        $outcome = [ordered]@{
+          target_bytes = 65536
+          minimum_measured_candidate_bytes = [int64]$minimum
+          target_met = ([int64]$minimum -le 65536)
+          classification = [string]$intro.decision.classification
+          proof_measured_bytes = $canonicalProofBytes
+          proof_compact_candidate_bytes = $proofBytes
+          proof_canonical_decoder_off_bytes = $canonicalProofBytes
+          intro_compact_candidate_bytes = $introBytes
+          intro_canonical_bytes = $canonicalIntroBytes
+          minimum_validated_runnable_bytes = $null
+          validated_executable_sha256 = $null
+          validated_mode = "pending_runtime_validation"
+          compact_candidate_runtime_status = "pending"
+          compact_candidate_exit_code = $null
+          canonical_fallback_exit_code = $null
+          blockers = @()
+          universal_64k_claim = $false
+        }
+        $outcome | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 "$PWD/build/nw10-windows-size-outcome.json"
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Diagnose SDF package through generic PackagePlayer fixture
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        $runtimeDir = Join-Path $PWD "build/nw10-runtime"
+        New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+        $stem = "nw_common_d3d12_fl12_0_sm6_0_v1"
+        $fixture = Join-Path $PWD "build/compact-on/staging/package_player/nw_package_player_fixture.exe"
+        $package = Join-Path $PWD "build/nw10-intro/$stem.nwp"
+        if (-not (Test-Path $fixture -PathType Leaf)) { throw "PackagePlayer fixture missing: $fixture" }
+        if (-not (Test-Path $package -PathType Leaf)) { throw "SDF package missing: $package" }
+        $stdout = Join-Path $runtimeDir "sdf-generic-fixture.stdout.txt"
+        $stderr = Join-Path $runtimeDir "sdf-generic-fixture.stderr.txt"
+        $proc = Start-Process -FilePath $fixture -ArgumentList "--package",$package,"--frames","1","--tick-start","0","--tick-step","800","--width","1920","--height","1080","--emit-benchmark-metrics","--emit-image-hash" -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+        [ordered]@{
+          exit_code = [int]$proc.ExitCode
+          package_sha256 = (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()
+          fixture_sha256 = (Get-FileHash -Algorithm SHA256 $fixture).Hash.ToLowerInvariant()
+        } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $runtimeDir "sdf-generic-fixture-result.json")
+        Write-Host "NW-10 generic PackagePlayer SDF diagnostic exit=$($proc.ExitCode)"
+        if (Test-Path $stdout) { Get-Content $stdout }
+        if (Test-Path $stderr) { Get-Content $stderr }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Validate compact candidate, preserve canonical fallback, and check closure
+      shell: pwsh
+      run: |
+        $runtimeDir = Join-Path $PWD "build/nw10-runtime"
+        New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+        $candidate = Get-ChildItem "$PWD/build/nw10-intro/compact/*.compact.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        $canonical = Get-ChildItem "$PWD/build/nw10-intro/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -eq $candidate) { Write-Error "Restricted-intro compact candidate was not emitted"; exit 1 }
+        if ($null -eq $canonical) { Write-Error "Restricted-intro canonical fallback was not emitted"; exit 1 }
+
+        $candidateStdout = Join-Path $runtimeDir "compact-candidate.stdout.txt"
+        $candidateStderr = Join-Path $runtimeDir "compact-candidate.stderr.txt"
+        $candidateProcess = Start-Process -FilePath $candidate.FullName -ArgumentList "--frames","2" -RedirectStandardOutput $candidateStdout -RedirectStandardError $candidateStderr -PassThru -Wait
+
+        $outcomePath = Join-Path $PWD "build/nw10-windows-size-outcome.json"
+        $outcome = Get-Content $outcomePath -Raw | ConvertFrom-Json
+        $blockers = @()
+        $selected = $candidate
+        $validatedMode = "compact"
+        $hostedRuntimeValidated = $false
+        if ($candidateProcess.ExitCode -eq 0) {
+          $outcome.compact_candidate_runtime_status = "validated_runnable"
+          $outcome.compact_candidate_exit_code = 0
+          $hostedRuntimeValidated = $true
+          $compactRoot = Split-Path $candidate.FullName -Parent
+          $artifactRoot = Split-Path $compactRoot -Parent
+          $stem = "nw_common_d3d12_fl12_0_sm6_0_v1"
+          # Root <stem>.exe remains the canonical product. The compact
+          # candidate is promoted into the selected compact/<stem>.exe slot.
+          Copy-Item $candidate.FullName (Join-Path $compactRoot "$stem.exe") -Force
+          $reportPath = Join-Path $artifactRoot "report.json"
+          $introReport = Get-Content $reportPath -Raw | ConvertFrom-Json
+          $introReport.compact_artifact.selected_mode = "compact"
+          $introReport.compact_artifact.selected_reason = "explicit_compact_selection_after_validation"
+          $introReport.compact_artifact.selected_executable_bytes = [int64]$candidate.Length
+          $introReport.compact_artifact.selected_executable_sha256 = (
+            Get-FileHash -Algorithm SHA256 $candidate.FullName
+          ).Hash.ToLowerInvariant()
+          $introReport | ConvertTo-Json -Depth 24 | Set-Content -Encoding utf8 $reportPath
+          Write-Host ("NW-10 compact candidate runtime validation: PASS (" + $candidate.Length + " bytes)")
+        } else {
+          $outcome.compact_candidate_runtime_status = "rejected_runtime_failure"
+          $outcome.compact_candidate_exit_code = [int]$candidateProcess.ExitCode
+          $blockers += [ordered]@{
+            id = "compact_candidate_runtime"
+            status = "rejected"
+            exit_code = [int]$candidateProcess.ExitCode
+            measured_bytes = [int64]$candidate.Length
+            reason = "The measured compact packaging candidate failed hosted Windows runtime validation; it is retained as a tested blocker and is not counted as a validated runnable artifact."
+          }
+          Write-Warning ("NW-10 compact candidate rejected with exit code " + $candidateProcess.ExitCode + "; probing canonical fallback on the hosted runner.")
+
+          $canonicalStdout = Join-Path $runtimeDir "canonical-fallback.stdout.txt"
+          $canonicalStderr = Join-Path $runtimeDir "canonical-fallback.stderr.txt"
+          $canonicalProcess = Start-Process -FilePath $canonical.FullName -ArgumentList "--frames","2" -RedirectStandardOutput $canonicalStdout -RedirectStandardError $canonicalStderr -PassThru -Wait
+          $selected = $canonical
+          if ($canonicalProcess.ExitCode -eq 0) {
+            $outcome.canonical_fallback_exit_code = 0
+            $hostedRuntimeValidated = $true
+            $validatedMode = "canonical_fallback"
+            Write-Host ("NW-10 canonical fallback hosted runtime validation: PASS (" + $canonical.Length + " bytes)")
+          } else {
+            $outcome.canonical_fallback_exit_code = [int]$canonicalProcess.ExitCode
+            # Keep the executed compact runtime failure. Physical certification
+            # eligibility is represented separately by validated_mode.
+            $validatedMode = "canonical_fallback_pending_physical"
+            $blockers += [ordered]@{
+              id = "hosted_canonical_runtime"
+              status = "non_certifying_hosted_failure"
+              exit_code = [int]$canonicalProcess.ExitCode
+              measured_bytes = [int64]$canonical.Length
+              reason = "The hosted Windows runner is non-certifying for the restricted SDF intro. Physical Ada/Blackwell runtime evidence is required before this executable can be counted as validated runnable."
             }
+            Write-Warning ("NW-10 canonical fallback exited " + $canonicalProcess.ExitCode + " on the non-certifying hosted Windows runner; packaging it for physical GPU validation.")
           }
+        }
 
-          Import-Module "$PWD/tools/nw01/Nw01.Windows.psm1" -Force
-          $contract = Get-NwToolchainContract -RepoRoot $PWD
-          $dxc = Join-Path $root "dxc/dxc.exe"
-          Assert-NwExactToolVersion -Tool "dxc" -Executable $dxc -Expected $contract.DxcVersion -Label "transferred runtime-smoke DXC" -RepoRoot $PWD
+        # Keep the intro report's declared selection identical to the
+        # executable copied into the final artifact slot.
+        $reportPath = Join-Path (Join-Path $PWD "build/nw10-intro") "report.json"
+        if (Test-Path $reportPath -PathType Leaf) {
+          $introReport = Get-Content $reportPath -Raw | ConvertFrom-Json
+          $introReport.compact_artifact.selected_executable_bytes = [int64]$selected.Length
+          $introReport.compact_artifact.selected_executable_sha256 = (
+            Get-FileHash -Algorithm SHA256 $selected.FullName
+          ).Hash.ToLowerInvariant()
+          if ($validatedMode -eq "compact") {
+            $introReport.compact_artifact.selected_mode = "compact"
+            $introReport.compact_artifact.selected_reason = "explicit_compact_selection_after_validation"
+          } else {
+            $introReport.compact_artifact.selected_mode = "canonical"
+            $introReport.compact_artifact.selected_reason = "runtime_validation_pending"
+          }
+          $introReport | ConvertTo-Json -Depth 24 | Set-Content -Encoding utf8 $reportPath
+        }
 
-          $player = Join-Path $root "player/nw_procedural_image_player.exe"
-          if (-not (Test-Path $player -PathType Leaf)) { throw "Transferred player template is missing." }
-          "NW05_REAL_PLAYER_TEMPLATE=$player" | Out-File -FilePath $env:GITHUB_ENV -Append
-          (Split-Path $dxc -Parent) | Out-File -FilePath $env:GITHUB_PATH -Append
+        if ($hostedRuntimeValidated) {
+          $outcome.minimum_validated_runnable_bytes = [int64]$selected.Length
+          $outcome.validated_executable_sha256 = (
+            Get-FileHash -Algorithm SHA256 $selected.FullName
+          ).Hash.ToLowerInvariant()
+        } else {
+          $outcome.minimum_validated_runnable_bytes = $null
+          $outcome.validated_executable_sha256 = $null
+        }
+        $outcome.validated_mode = $validatedMode
+        $outcome.blockers = $blockers
+        $outcome.classification = "continue"
+        $outcome | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 $outcomePath
 
-      - name: Run transferred NW-05 and NW-09 runtime behavior
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
-          $env:NW05_RUNTIME_BUNDLE_INPUT = Join-Path $root "nw05"
-          python -m pytest tests/test_nw05_real_export.py::test_real_pe_export_is_byte_identical_in_clean_directories -v
+        $closureRoot = Join-Path $PWD "build/nw10-dependency-check"
+        Remove-Item $closureRoot -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $closureRoot | Out-Null
+        $closureExe = Join-Path $closureRoot "nw10_validated.exe"
+        Copy-Item $selected.FullName $closureExe -Force
+        python tools/dependency_check.py --binary $closureExe --deployment-root $closureRoot --profile compact_experiment --fixture nw10_validated > "$PWD/build/nw10-dependency-closure.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        # Bind the closure report to the exact selected executable bytes.
+        $closurePath = Join-Path $PWD "build/nw10-dependency-closure.json"
+        $closure = Get-Content $closurePath -Raw | ConvertFrom-Json
+        $closure | Add-Member -NotePropertyName binary_sha256 -NotePropertyValue (
+          (Get-FileHash -Algorithm SHA256 $closureExe).Hash.ToLowerInvariant()
+        ) -Force
+        $closure | Add-Member -NotePropertyName binary_bytes -NotePropertyValue (
+          [int64](Get-Item $closureExe).Length
+        ) -Force
+        $closure | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 $closurePath
+
+        Write-Host "NW-10 Windows feasibility outcome:"
+        Get-Content $outcomePath
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Measure exact PE linker elimination and compact-decoder closure
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        $outcome = Get-Content "$PWD/build/nw10-windows-size-outcome.json" -Raw | ConvertFrom-Json
+        if ($outcome.compact_candidate_runtime_status -eq "validated_runnable" -or $outcome.canonical_fallback_exit_code -eq 0) {
+          $runtimeStatus = "validated_runnable"
+          $runtimeExitCode = 0
+        } elseif ($null -ne $outcome.canonical_fallback_exit_code) {
+          $runtimeStatus = "rejected_runtime_failure"
+          $runtimeExitCode = [int]$outcome.canonical_fallback_exit_code
+        } elseif ($null -ne $outcome.compact_candidate_exit_code) {
+          $runtimeStatus = "rejected_runtime_failure"
+          $runtimeExitCode = [int]$outcome.compact_candidate_exit_code
+        } else {
+          $runtimeStatus = "pending_runtime_validation"
+          $runtimeExitCode = $null
+        }
+        $stem = "nw_common_d3d12_fl12_0_sm6_0_v1"
+        $template = Join-Path $PWD "build/compact-on/staging/procedural_image_player/nw_procedural_image_player.exe"
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+
+        # Reuse the decoder-off template built earlier in this same current-head job.
+        # This is not a clean-build reproducibility boundary; rebuilding the
+        # identical CMake target here only adds latency without strengthening
+        # the PE-ledger control.
+        $canonicalTemplate = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        if (-not (Test-Path $canonicalTemplate -PathType Leaf)) {
+          throw "Decoder-off PE-ledger control template was not retained from the current-head build: $canonicalTemplate"
+        }
+        # The link-control export must select the same embedded payload mode
+        # as the final artifact.  Otherwise the compact payload/decoder cost
+        # would be misattributed to linker elimination.
+        if ($outcome.compact_candidate_runtime_status -eq "validated_runnable") {
+          $selectMode = "compact"
+        } else {
+          $selectMode = "canonical"
+        }
+
+        $oldLink = $env:_LINK_
+        try {
+          $env:_LINK_ = "/OPT:NOREF /OPT:NOICF"
+          python tools/nw10_intro.py `
+            --output "$PWD/build/nw10-intro-link-control" `
+            --report "$PWD/build/nw10-intro-link-control-report.json" `
+            --canonical-player-template $canonicalTemplate `
+            --player-template $template `
+            --dxc $dxc `
+            --select-mode $selectMode
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } finally {
+          if ($null -eq $oldLink) {
+            Remove-Item Env:_LINK_ -ErrorAction SilentlyContinue
+          } else {
+            $env:_LINK_ = $oldLink
+          }
+        }
 
-          $env:NW09_REAL_PLAYER_RUNTIME_INPUT = Join-Path $root "nw09/stateful.exe"
-          python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+        $ledgerArgs = @(
+          "tools/nw10_pe_ledger.py",
+          "--final-executable", "$PWD/build/nw10-intro/compact/$stem.exe",
+          "--linker-baseline-executable", "$PWD/build/nw10-intro-link-control/compact/$stem.exe",
+          "--decoder-on-template", $template,
+          "--decoder-off-template", $canonicalTemplate,
+          "--final-package", "$PWD/build/nw10-intro/$stem.nwp",
+          "--linker-baseline-package", "$PWD/build/nw10-intro-link-control/$stem.nwp",
+          "--final-manifest", "$PWD/build/nw10-intro/$stem.manifest.json",
+          "--linker-baseline-manifest", "$PWD/build/nw10-intro-link-control/$stem.manifest.json",
+          "--runtime-status", $runtimeStatus,
+          "--prior-valid-ledger", "$PWD/benchmarks/nw10/windows-pe-ledger.v1.json",
+          "--source-head-sha", "${{ fromJSON(needs.plan.outputs.plan).revision }}",
+          "--workflow-run-id", $env:GITHUB_RUN_ID,
+          "--output", "$PWD/build/nw10-windows-pe-ledger.json"
+        )
+        if ($null -ne $runtimeExitCode) {
+          $ledgerArgs += @("--runtime-exit-code", [string]$runtimeExitCode)
+        }
+        python @ledgerArgs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/schema_validator.py `
+          --document "$PWD/build/nw10-windows-pe-ledger.json" `
+          --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        Get-Content "$PWD/build/nw10-windows-pe-ledger.json"
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Fuzz and parity-test the shipped compact decoder
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        cmake --preset nw07-release -B "$PWD/build/nw10-decoder-tests" `
+          -DNW10_BUILD_DECODER_TESTS=ON `
+          -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$PWD/build/nw10-decoder-tests" --target nw10_compact_decoder_fuzz --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw10_decoder_fixture.py --output "$PWD/build/nw10-decoder-tests"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $fuzz = Get-ChildItem "$PWD/build/nw10-decoder-tests" -Filter nw10_compact_decoder_fuzz.exe -Recurse | Select-Object -First 1
+        if ($null -eq $fuzz) { throw "Compact decoder fuzz harness was not produced" }
+        & $fuzz.FullName `
+          "$PWD/build/nw10-decoder-tests/canonical.bin" `
+          "$PWD/build/nw10-decoder-tests/stored.nwc" `
+          "$PWD/build/nw10-decoder-tests/mszip.nwc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Package clean-system transfer bundle
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        $outcome = Get-Content "$PWD/build/nw10-windows-size-outcome.json" -Raw | ConvertFrom-Json
+        if ([string]$outcome.validated_mode -notin @("compact", "canonical_fallback", "canonical_fallback_pending_physical")) {
+          throw "Clean-system transfer requires a selected compact or canonical fallback executable."
+        }
+
+        $stem = "nw_common_d3d12_fl12_0_sm6_0_v1"
+        $artifactRoot = Join-Path $PWD "build/nw10-intro"
+        $finalExe = Join-Path $artifactRoot "compact/$stem.exe"
+        $canonicalExe = Join-Path $artifactRoot "$stem.exe"
+        $package = Join-Path $artifactRoot "$stem.nwp"
+        $manifest = Join-Path $artifactRoot "$stem.manifest.json"
+        $fixture = Join-Path $PWD "build/compact-on/staging/package_player/nw_package_player_fixture.exe"
+        foreach ($path in @($finalExe, $canonicalExe, $package, $manifest, $fixture)) {
+          if (-not (Test-Path $path -PathType Leaf)) {
+            throw "Clean-system transfer input is missing: $path"
+          }
+        }
+
+        $invalidatedGradientSha = "76c13bcc21da3a17b10b912f5e8ff4270f64749c74b347f174b519cbdd8c96bb"
+        $actualFinalSha = (Get-FileHash -Algorithm SHA256 $finalExe).Hash.ToLowerInvariant()
+        if ($actualFinalSha -eq $invalidatedGradientSha) {
+          throw "NW-10 final executable still matches the invalidated gradient artifact."
+        }
+
+        $transfer = Join-Path $PWD "build/nw10-clean-system-transfer"
+        Remove-Item $transfer -Recurse -Force -ErrorAction SilentlyContinue
+        $deployment = Join-Path $transfer "deployment"
+        $packageRoot = Join-Path $transfer "package"
+        $fixtureRoot = Join-Path $transfer "fixture"
+        $verifierRoot = Join-Path $transfer "verifier"
+        New-Item -ItemType Directory -Force $deployment,$packageRoot,$fixtureRoot,$verifierRoot | Out-Null
+
+        Copy-Item $finalExe (Join-Path $deployment "$stem.exe") -Force
+        # The verifier sibling remains canonical so nw07_export can validate
+        # the published NWP/manifest. nw07_clean_system separately decodes
+        # the exact deployed compact EXE and binds its identity to this NWP.
+        Copy-Item $canonicalExe (Join-Path $packageRoot "$stem.exe") -Force
+        Copy-Item $package (Join-Path $packageRoot "$stem.nwp") -Force
+        Copy-Item $manifest (Join-Path $packageRoot "$stem.manifest.json") -Force
+        Copy-Item $fixture (Join-Path $fixtureRoot "nw_package_player_fixture.exe") -Force
+        Copy-Item "$PWD/tools" (Join-Path $verifierRoot "tools") -Recurse -Force
+        Copy-Item "$PWD/benchmarks" (Join-Path $verifierRoot "benchmarks") -Recurse -Force
+        Copy-Item "$PWD/schemas" (Join-Path $verifierRoot "schemas") -Recurse -Force
+        Copy-Item "$PWD/fixtures" (Join-Path $verifierRoot "fixtures") -Recurse -Force
+        Copy-Item "$PWD/shaders" (Join-Path $verifierRoot "shaders") -Recurse -Force
+        Copy-Item "$PWD/tools/nw10/run-transferred-clean-system.ps1" (Join-Path $transfer "run-clean-system.ps1") -Force
+
+        $transferFull = [System.IO.Path]::GetFullPath($transfer).TrimEnd('\','/')
+        $fileRows = @()
+        foreach ($file in Get-ChildItem $transfer -File -Recurse | Sort-Object FullName) {
+          $fileFull = [System.IO.Path]::GetFullPath($file.FullName)
+          $relative = $fileFull.Substring($transferFull.Length).TrimStart('\','/').Replace('\','/')
+          $fileRows += [ordered]@{
+            path = $relative
+            bytes = [int64]$file.Length
+            sha256 = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
+          }
+        }
+        $bundle = [ordered]@{
+          format = "nw10-clean-system-transfer"
+          version = 1
+          task = "NW-10"
+          source_commit = "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+          final_executable_sha256 = $actualFinalSha
+          final_executable_bytes = [int64](Get-Item $finalExe).Length
+          package_sha256 = (Get-FileHash -Algorithm SHA256 $package).Hash.ToLowerInvariant()
+          files = $fileRows
+        }
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText(
+          (Join-Path $transfer "bundle-manifest.json"),
+          (($bundle | ConvertTo-Json -Depth 8) + [Environment]::NewLine),
+          $utf8NoBom
+        )
+        Write-Host "[NW10 CLEAN] TRANSFER_READY=$transfer"
+        Write-Host "[NW10 CLEAN] FINAL_EXE_SHA256=$actualFinalSha"
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload NW-10 clean-system transfer
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-clean-system-transfer
+        path: build/nw10-clean-system-transfer/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Blackwell correctness transfer bundle
+      shell: pwsh
+      run: |
+        ./tools/nw10/run-correctness-evidence.ps1 `
+          -PrepareTransferBundle `
+          -SkipLlvm `
+          -ReferenceEvidence "$PWD/build/nw10-intro/report.json" `
+          -TargetTier blackwell `
+          -ExpectedBranch ""
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Upload Blackwell correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-blackwell
+        path: build/nw10-correctness-scripted/transfer-blackwell/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Ada correctness transfer bundle
+      shell: pwsh
+      run: |
+        ./tools/nw10/run-correctness-evidence.ps1 `
+          -PrepareTransferBundle `
+          -SkipLlvm `
+          -ReferenceEvidence "$PWD/build/nw10-intro/report.json" `
+          -TargetTier ada `
+          -ReusePreparedTransfer "$PWD/build/nw10-correctness-scripted/transfer-blackwell/transfer-package" `
+          -ExpectedBranch ""
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Upload Ada correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-ada
+        path: build/nw10-correctness-scripted/transfer-ada/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Blackwell packed correctness transfer bundle
+      shell: pwsh
+      run: |
+        ./tools/nw10/run-correctness-evidence.ps1 `
+          -PrepareTransferBundle `
+          -SkipLlvm `
+          -ReferenceEvidence "$PWD/build/nw10-intro/report.json" `
+          -TargetTier blackwell `
+          -PackagingMode packed `
+          -ExpectedBranch ""
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Upload Blackwell packed correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-blackwell-packed
+        path: build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Package Ada packed correctness transfer bundle
+      shell: pwsh
+      run: |
+        ./tools/nw10/run-correctness-evidence.ps1 `
+          -PrepareTransferBundle `
+          -SkipLlvm `
+          -ReferenceEvidence "$PWD/build/nw10-intro/report.json" `
+          -TargetTier ada `
+          -PackagingMode packed `
+          -ReusePreparedTransfer "$PWD/build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package" `
+          -ExpectedBranch ""
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Upload Ada packed correctness transfer bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-correctness-transfer-ada-packed
+        path: build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
+    - name: Upload Windows NW-10 evidence
+      id: nw10_evidence_upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-windows-compact-evidence
+        path: |
+          build/nw10-proof/**
+          build/nw10-intro/**
+          build/nw10-windows-size-outcome.json
+          build/nw10-dependency-closure.json
+          build/nw10-dependency-check/**
+          build/nw10-runtime/**
+          build/nw10-windows-pe-ledger.json
+          build/nw10-intro-link-control-report.json
+          ${{ runner.temp }}/nw10-bootstrap-provenance.json
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Bind PE ledger to the uploaded artifact identity
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        python tools/nw10_pe_ledger.py `
+          --bind-source-report "$PWD/build/nw10-windows-pe-ledger.json" `
+          --artifact-name "nw10-windows-compact-evidence" `
+          --artifact-id "${{ steps.nw10_evidence_upload.outputs.artifact-id }}" `
+          --artifact-digest "${{ steps.nw10_evidence_upload.outputs.artifact-digest }}" `
+          --output "$PWD/build/nw10-windows-pe-ledger-bound.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/schema_validator.py `
+          --document "$PWD/build/nw10-windows-pe-ledger-bound.json" `
+          --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Bind feasibility record to the uploaded artifact identity
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        # Root <stem>.exe is the canonical product. Runtime validation
+        # promotes the compact candidate into the selected compact/<stem>.exe
+        # slot; compact/<stem>.compact.exe remains the measured candidate.
+        python tools/nw10_feasibility.py `
+          --outcome "$PWD/build/nw10-windows-size-outcome.json" `
+          --proof-report "$PWD/build/nw10-proof/report.json" `
+          --intro-report "$PWD/build/nw10-intro/report.json" `
+          --output "$PWD/build/nw10-windows-compact-feasibility-bound.json" `
+          --run-id $env:GITHUB_RUN_ID `
+          --head-sha "${{ fromJSON(needs.plan.outputs.plan).revision }}" `
+          --artifact-name "nw10-windows-compact-evidence" `
+          --artifact-id "${{ steps.nw10_evidence_upload.outputs.artifact-id }}" `
+          --artifact-digest "${{ steps.nw10_evidence_upload.outputs.artifact-digest }}" `
+          --prior-valid-ledger "$PWD/benchmarks/nw10/windows-pe-ledger.v1.json" `
+          --pe-ledger "$PWD/build/nw10-windows-pe-ledger.json" `
+          --dependency-closure "$PWD/build/nw10-dependency-closure.json" `
+          --system-validation "$PWD/benchmarks/nw10/system-validation.v1.json" `
+          --correctness "$PWD/benchmarks/nw10/common-artifact-correctness.v1.json" `
+          --selected-executable "$PWD/build/nw10-intro/compact/nw_common_d3d12_fl12_0_sm6_0_v1.exe" `
+          --canonical-executable "$PWD/build/nw10-intro/nw_common_d3d12_fl12_0_sm6_0_v1.exe" `
+          --compact-executable "$PWD/build/nw10-intro/compact/nw_common_d3d12_fl12_0_sm6_0_v1.compact.exe" `
+          --final-package "$PWD/build/nw10-intro/nw_common_d3d12_fl12_0_sm6_0_v1.nwp" `
+          --final-manifest "$PWD/build/nw10-intro/nw_common_d3d12_fl12_0_sm6_0_v1.manifest.json" `
+          --correctness-ada-unpacked-executable "$PWD/build/nw10-correctness-scripted/transfer-ada/transfer-package/nw10-correctness-diagnostic.exe" `
+          --correctness-ada-packed-executable "$PWD/build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/nw10-correctness-diagnostic.exe" `
+          --correctness-blackwell-unpacked-executable "$PWD/build/nw10-correctness-scripted/transfer-blackwell/transfer-package/nw10-correctness-diagnostic.exe" `
+          --correctness-blackwell-packed-executable "$PWD/build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package/nw10-correctness-diagnostic.exe"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/schema_validator.py `
+          --document "$PWD/build/nw10-windows-compact-feasibility-bound.json" `
+          --schema "$PWD/schemas/nw10-windows-compact-feasibility.schema.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Upload artifact-bound feasibility record
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw10-windows-compact-feasibility-record
+        path: |
+          build/nw10-windows-compact-feasibility-bound.json
+          build/nw10-windows-pe-ledger-bound.json
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Configure NW-11 command paths and build the capability probe
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Independently export, smoke-test and measure common/optional artifacts
+      shell: pwsh
+      run: |
+        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        if (-not (Test-Path $template)) { throw "nw_procedural_image_player.exe was not built" }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
+          Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "nw11_capability_probe.exe was not built" }
+        $env:PYTHONPATH = "tools"
+        python tools/ci/profile_command.py tools/nw13_artifact_measure.py --revision $env:CI_REVISION `
+          --output-dir build/nw13-evidence `
+          --template $template `
+          --probe $probe `
+          --dxc $dxc
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Export inspection production, verify independent arms
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/ci/native_production.py inspection --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      if: fromJSON(needs.plan.outputs.plan).groups.inspection
+    - name: Export native production, verify independent arms
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Seal native-common payload
+      run: python tools/ci/payload.py seal native-common "build/current-production"
+      id: product
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      with:
+        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/current-production/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      with:
+        name: film-warp-controls
+        path: build/nw13-evidence/*.json
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Prepare pinned offline film handoff tools
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
+        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
+        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-small'
+    - name: Seal the immutable physical film handoff (no physical execution)
+      shell: pwsh
+      run: |
+        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
+          Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "Capability probe was not built" }
+        $runtime = python -c "import sys; print(sys.base_prefix)"
+        python tools/ci/profile_command.py tools/nw13_physical_film.py stage --repo . --emitted build/nw13-evidence --probe $probe `
+          --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
+          --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
+          --revision $env:CI_REVISION --output build/nw13-physical-film/film-physical.zip `
+          --receipt build/nw13-physical-film/film-physical.receipt.json
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $receipt = Get-Content build/nw13-physical-film/film-physical.receipt.json -Raw | ConvertFrom-Json
+        @(
+          "### NW-13 physical film handoff (not run on physical hardware)"
+          "Measured revision: $($receipt.revision)"
+          "Measured tree: $($receipt.tree)"
+          "Inner film-physical.zip SHA-256: $($receipt.archive_sha256)"
+          "film-physical.json SHA-256: $($receipt.index_sha256)"
+          "Packaged arms: $($receipt.arms -join ', ')"
+        ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-small'
+    - name: Upload the sealed physical film handoff
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw13-film-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: |
+          build/nw13-physical-film/film-physical.zip
+          build/nw13-physical-film/film-physical.receipt.json
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-small'
+    - name: Configure NW-11 command paths and build the capability probe
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Prepare pinned offline film handoff tools
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
+        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
+        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Build and seal native-raster handoffs (no hosted renderer)
+      shell: pwsh
+      run: |
+        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
+          Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "Capability probe was not built" }
+        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $runtime = python -c "import sys; print(sys.base_prefix)"
+        foreach ($profile in @("inspection")) {
+          $source = if ($profile -eq "inspection") { "fixtures/nw13/hotel_corridor.inspection.production.json" } else { "fixtures/nw14/hotel_corridor.production.json" }
+          $out = "build/nw13-physical-film/$profile-physical"
+          python tools/ci/profile_command.py tools/nw13_physical_film.py stage --repo . --emitted "build/film-$profile" --probe $probe `
+            --prepared-inspection `
+            --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
+            --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
+            --revision $env:CI_REVISION --output "$out.zip" --receipt "$out.receipt.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          python tools/nw09_ci_examples.py --player-template (Join-Path $root "player/nw_procedural_image_player.exe") --output-dir (Join-Path $root "examples") --smoke-only
+          $receipt = Get-Content "$out.receipt.json" -Raw | ConvertFrom-Json
+          @(
+            "### $profile physical handoff (built; physical execution not performed in CI)"
+            "Measured source revision: $($receipt.revision)"
+            "Measured source tree: $($receipt.tree)"
+            "Native raster: $($receipt.render_size -join ' x ')"
+            "Inner $profile-physical.zip SHA-256: $($receipt.archive_sha256)"
+            "film-physical.json SHA-256: $($receipt.index_sha256)"
+            "Packaged arms: $($receipt.arms -join ', ')"
+            "Image reference: $($receipt.image_reference); no hosted performance claim."
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+        }
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Upload the sealed physical inspection handoff
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw13-film-inspection-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: |
+          build/nw13-physical-film/inspection-physical.zip
+          build/nw13-physical-film/inspection-physical.receipt.json
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Configure NW-11 command paths and build the capability probe
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Prepare pinned offline film handoff tools
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
+        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
+        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Build and seal native-raster handoffs (no hosted renderer)
+      shell: pwsh
+      run: |
+        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
+          Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "Capability probe was not built" }
+        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $runtime = python -c "import sys; print(sys.base_prefix)"
+        foreach ($profile in @("native")) {
+          $source = if ($profile -eq "inspection") { "fixtures/nw13/hotel_corridor.inspection.production.json" } else { "fixtures/nw14/hotel_corridor.production.json" }
+          $out = "build/nw13-physical-film/$profile-physical"
+          python tools/ci/profile_command.py tools/nw13_physical_film.py stage --repo . --emitted "build/film-$profile" --probe $probe `
+            --prepared-inspection `
+            --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
+            --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
+            --revision $env:CI_REVISION --output "$out.zip" --receipt "$out.receipt.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Upload runnable NW-09 examples and Asteroid Tunnel
-        uses: actions/upload-artifact@v4
-        with:
-          name: nw09-examples-${{ github.sha }}
-          path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/examples/
-          if-no-files-found: error
-          retention-days: 14
-
-  nw04-native-verification:
-    needs: ci-impact
-    if: needs.ci-impact.outputs.nw01 == 'true'
-    name: NW-04 Native Player Lifecycle & D3D12 Validation (hosted WARP)
+          $receipt = Get-Content "$out.receipt.json" -Raw | ConvertFrom-Json
+          @(
+            "### $profile physical handoff (built; physical execution not performed in CI)"
+            "Measured source revision: $($receipt.revision)"
+            "Measured source tree: $($receipt.tree)"
+            "Native raster: $($receipt.render_size -join ' x ')"
+            "Inner $profile-physical.zip SHA-256: $($receipt.archive_sha256)"
+            "film-physical.json SHA-256: $($receipt.index_sha256)"
+            "Packaged arms: $($receipt.arms -join ', ')"
+            "Image reference: $($receipt.image_reference); no hosted performance claim."
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+        }
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Upload native Full HD physical bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw14-film-native-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: |
+          build/nw13-physical-film/native-physical.zip
+          build/nw13-physical-film/native-physical.receipt.json
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Validate release film shader profiles against pinned DXC
+      run: python -m pytest -q tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes
+      if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Configure NW-07 diagnostic sibling build
+      run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - name: Build diagnostic capture sibling
+      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player --parallel 2
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-production
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job windows-production
+      id: receipt
+  windows-native-proofs:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-proofs']
     runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      generated: ${{ steps.generated.outputs.digest }}
+      gpu: ${{ steps.gpu.outputs.digest }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+    - name: Parse CleanSystem runner with Windows PowerShell 5.1
+      shell: powershell
+      run: |
+        $tokens = $null
+        $errors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile(
+          (Resolve-Path '.\tools\nw01\run-clean-system.ps1'),
+          [ref]$tokens,
+          [ref]$errors
+        )
+        if ($errors.Count -gt 0) {
+          $errors | ForEach-Object { Write-Error $_.Message }
+          exit 1
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Verify bootstrap idempotence on an already-correct host
+      shell: pwsh
+      run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-idempotence.json"
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run NW-01 Windows harness behaviour tests (required)
+      env:
+        NW_HARNESS_BEHAVIOR_TESTS: '1'
+      shell: pwsh
+      run: python -m pytest -v tests/test_nw01_windows_harness.py
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
+      shell: pwsh
+      run: pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Build current-head runtime-smoke inputs without launching
+      shell: pwsh
+      run: |
+        cmake --preset clang-cl-release
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build --preset clang-cl-release --target nw_procedural_image_player --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+        $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
+        $playerDir = Join-Path $root "player"
+        $dxcDir = Join-Path $root "dxc"
+        $nw05Dir = Join-Path $root "nw05"
+        $nw09Dir = Join-Path $root "nw09"
+        $examplesDir = Join-Path $root "examples"
+        New-Item -ItemType Directory -Force -Path $playerDir,$dxcDir,$nw05Dir,$nw09Dir | Out-Null
 
-      - name: Install pytest
-        run: python -m pip install pytest
+        $template = (Resolve-Path "build/clang-cl-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
+        $env:NW05_REAL_PLAYER_TEMPLATE = $template
+        Copy-Item $template (Join-Path $playerDir "nw_procedural_image_player.exe") -Force
 
-      - name: Compute pinned portable-tool cache key
-        id: nw01-portable-cache-key
-        shell: pwsh
-        run: >-
-          python tools/ci/portable_cache_key.py
-          --runner-os "${{ runner.os }}"
-          --runner-arch "${{ runner.arch }}"
-          --github-output "$env:GITHUB_OUTPUT"
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        Copy-Item (Join-Path (Split-Path $dxc -Parent) "*") $dxcDir -Recurse -Force
 
-      - name: Restore pinned portable-tool payload cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}\nw01-download-cache
-          key: ${{ steps.nw01-portable-cache-key.outputs.key }}
+        $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
+        python -m pytest tests/test_nw05_real_export.py -v
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Export portable-tool payload cache root
-        shell: pwsh
-        run: |
-          $cache = Join-Path $env:RUNNER_TEMP "nw01-download-cache"
-          "NW01_DOWNLOAD_CACHE=$cache" | Out-File -FilePath $env:GITHUB_ENV -Append
-      - name: Bootstrap exact NW-01 Windows toolchain
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/bootstrap-windows.ps1
-          -Ci
-          -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json"
+        $env:NW09_REQUIRE_REAL_PLAYER = "1"
+        $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
+        python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Export exact MSVC/SDK build environment
-        shell: pwsh
-        run: pwsh ./tools/nw01/enter-build-env.ps1 -ExportGitHubEnv
+        python tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify exact pinned toolchain
-        shell: pwsh
-        run: pwsh ./tools/nw01/doctor.ps1
-
-      - name: Enable the D3D12 debug layer for hosted validation
-        shell: pwsh
-        run: |
-          $capability = Get-WindowsCapability -Online |
-            Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
-            Select-Object -First 1
-          if ($null -eq $capability) {
-            Write-Error "The Windows Graphics Tools capability is unavailable; D3D12 validation cannot run."
-            exit 1
+        $manifestFiles = @()
+        foreach ($file in @(Get-ChildItem $root -File -Recurse | Sort-Object FullName)) {
+          $manifestFiles += [ordered]@{
+            path = [System.IO.Path]::GetRelativePath($root, $file.FullName)
+            sha256 = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
           }
-          if ($capability.State -ne 'Installed') {
-            Add-WindowsCapability -Online -Name $capability.Name
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        [ordered]@{
+          schema_version = 1
+          source_commit = (git rev-parse HEAD).Trim()
+          files = $manifestFiles
+        } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $root "manifest.json")
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Seal generated payload
+      run: python tools/ci/payload.py seal generated "$env:RUNNER_TEMP/nw01-runtime-smoke-inputs"
+      id: generated
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload current-head runtime-smoke inputs
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw01-runtime-smoke-inputs-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/
+        if-no-files-found: error
+        retention-days: 1
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload NW-01 build-check evidence
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw01-windows-build-checks
+        path: |
+          ${{ runner.temp }}/nw01-bootstrap-provenance.json
+          ${{ runner.temp }}/nw01-bootstrap-idempotence.json
+          ${{ runner.temp }}/nw01-build-checks.json
+          benchmarks/reproducibility/*.json
+          benchmarks/ledgers/*.json
+          benchmarks/toolchain-manifest.v1.json
+        if-no-files-found: warn
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload exact production audio inputs for desktop validation
+      uses: actions/upload-artifact@v4
+      with:
+        name: audio-physical-inputs-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/nw05/audio-physical-inputs/
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'audio'
+    - name: Enable the D3D12 debug layer for hosted validation
+      shell: pwsh
+      run: |
+        $capability = Get-WindowsCapability -Online |
+          Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } |
+          Select-Object -First 1
+        if ($null -eq $capability) {
+          Write-Error "The Windows Graphics Tools capability is unavailable; D3D12 validation cannot run."
+          exit 1
+        }
+        if ($capability.State -ne 'Installed') {
+          Add-WindowsCapability -Online -Name $capability.Name
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Build explicit NW-04 player/package artifacts
+      shell: pwsh
+      run: |
+        cmake --preset clang-cl-dev
+        cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
+
+        # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
+        # discovery contract. On GitHub's Windows image, generic "c++" maps
+        # to MinGW and can take longer than the helper's 120 s timeout.
+        # Prebuild the exact canonical digest CLI with the pinned clang-cl
+        # CMake toolchain and stage it at the cache path that nw03_compiler
+        # already recognizes. This avoids changing any frozen NW-07 input.
+        $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
+          Select-Object -First 1
+        if ($null -eq $graphCli) {
+          Write-Error "Pinned nw_graph_cli.exe was not built."
+          exit 1
+        }
+        $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
+        python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
+        if (-not (Test-Path $fixture -PathType Leaf)) {
+          Write-Error "NW-04 player fixture was not built."
+          exit 1
+        }
+        $dxc = (Get-Command dxc -ErrorAction Stop).Source
+        $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
+        $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
+        python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
+      env:
+        NW04_ALLOW_SOFTWARE_ADAPTER: '1'
+        NW09_REQUIRE_NATIVE: '1'
+        NW09_REQUIRE_REAL_DXC: '1'
+      run: python -m pytest -v tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run required NW-04 native lifecycle and D3D12 validation
+      env:
+        NW04_ALLOW_SOFTWARE_ADAPTER: '1'
+      shell: pwsh
+      run: |
+        python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Confirm pinned offline DXC is available
+      shell: pwsh
+      run: |
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        & $dxc.Source --version
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Configure optional-profile experiment tools
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-experiments -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Build capability probe and experiment executables
+      run: cmake --build build/nw11-experiments --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Independently rebuild native artifacts with the pinned toolchain
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-rebuild -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw11-rebuild --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Launch every artifact in self-check mode
+      shell: pwsh
+      run: |
+        $root = "build/nw11-experiments"
+        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
+          $exe = Get-ChildItem -Recurse $root -Filter "$name.exe" | Select-Object -First 1
+          if (-not $exe) { throw "missing $name.exe" }
+          & $exe.FullName --self-check
+          if ($LASTEXITCODE -ne 0) { throw "$name self-check failed" }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Stage same-revision executables
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path build/nw11-artifacts | Out-Null
+        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
+          $exe = Get-ChildItem -Recurse "build/nw11-experiments" -Filter "$name.exe" | Select-Object -First 1
+          if (-not $exe) { throw "missing $name.exe" }
+          Copy-Item $exe.FullName "build/nw11-artifacts/$name.exe"
+        }
+        Copy-Item "build/nw11-experiments/generated/nw11_scene_generated.json" "build/nw11-artifacts/nw11_scene_generated.json"
+        New-Item -ItemType Directory -Force -Path "build/nw11-artifacts/compiled-specializations" | Out-Null
+        foreach ($name in @("nw11_torus_amplification_as_dxil", "nw11_torus_meshlet_ms_dxil", "nw11_scene_rayquery_ps_dxil", "nw11_deform_cs_dxil", "nw11_analytic_reflection_ps_dxil")) {
+          Copy-Item "build/nw11-experiments/shaders/$name.dxil" "build/nw11-artifacts/compiled-specializations/$name.dxil" -ErrorAction Stop
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Record measured toolchain, DXIL payloads, and PE dependencies
+      shell: pwsh
+      run: |
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        $cache = Get-Content "build/nw11-experiments/CMakeCache.txt"
+        $compilerLine = $cache | Where-Object { $_ -like "CMAKE_CXX_COMPILER:*" } | Select-Object -First 1
+        $compiler = $compilerLine.Split("=", 2)[1]
+        if (-not $compiler) { throw "CMake compiler identity missing" }
+        $activeCl = (Get-Command cl.exe -ErrorAction Stop).Source
+        if ((Resolve-Path $compiler).Path -ne (Resolve-Path $activeCl).Path) { throw "CMake did not use pinned active MSVC" }
+        if (-not $env:WindowsSDKVersion) { throw "Pinned SDK environment is missing" }
+        $sdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
+        $pins = Get-Content "benchmarks/toolchain-manifest.v1.json" -Raw | ConvertFrom-Json
+        if ($sdkVersion -ne $pins.pinned_dependencies.windows_sdk_version) { throw "Active SDK does not match pinned SDK" }
+        python tools/nw11_toolchain_identity.py `
+          --dxc $dxc.Source `
+          --cl $compiler `
+          --cmake cmake `
+          --ninja ninja `
+          --windows-sdk-version $sdkVersion `
+          --out "build/nw11-artifacts/nw11-toolchain-identity.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_shader_payloads.py `
+          --directory "build/nw11-experiments/shaders" `
+          --out "build/nw11-artifacts/nw11-shader-payloads.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_pe_dependencies.py `
+          --exe "build/nw11-artifacts/nw11_capability_probe.exe" `
+          --exe "build/nw11-artifacts/nw11_common_baseline.exe" `
+          --exe "build/nw11-artifacts/nw11_common_analytic.exe" `
+          --exe "build/nw11-artifacts/nw11_fallback_common.exe" `
+          --exe "build/nw11-artifacts/nw11_fallback_analytic.exe" `
+          --exe "build/nw11-artifacts/nw11_optional_mesh.exe" `
+          --exe "build/nw11-artifacts/nw11_optional_ray.exe" `
+          --out "build/nw11-artifacts/nw11-pe-dependencies.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Compare and stage independent native rebuild
+      shell: pwsh
+      run: |
+        $primary = "build/nw11-artifacts"
+        $second = Join-Path $primary "independent"
+        New-Item -ItemType Directory -Path $second, "$second/compiled-specializations" | Out-Null
+        foreach ($exe in Get-ChildItem $primary -Filter "*.exe") {
+          $rebuild = Join-Path "build/nw11-rebuild" $exe.Name
+          if ((Get-FileHash $exe.FullName).Hash -ne (Get-FileHash $rebuild).Hash) {
+            throw "Native rebuild changed $($exe.Name)"
           }
-
-      - name: Build explicit NW-04 player/package artifacts
-        shell: pwsh
-        run: |
-          cmake --preset clang-cl-dev
-          cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc nw_graph_cli
-
-          # nw03_compiler.py intentionally keeps its frozen NW-07 compiler
-          # discovery contract. On GitHub's Windows image, generic "c++" maps
-          # to MinGW and can take longer than the helper's 120 s timeout.
-          # Prebuild the exact canonical digest CLI with the pinned clang-cl
-          # CMake toolchain and stage it at the cache path that nw03_compiler
-          # already recognizes. This avoids changing any frozen NW-07 input.
-          $graphCli = Get-ChildItem "build/clang-cl-dev" -Filter "nw_graph_cli.exe" -Recurse |
-            Select-Object -First 1
-          if ($null -eq $graphCli) {
-            Write-Error "Pinned nw_graph_cli.exe was not built."
-            exit 1
+          Copy-Item $rebuild $second
+        }
+        foreach ($file in Get-ChildItem "build/nw11-experiments/shaders" -Filter "*.dxil") {
+          if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "build/nw11-rebuild/shaders/$($file.Name)").Hash) {
+            throw "Independent shader rebuild changed $($file.Name)"
           }
-          $env:NW03_PREBUILT_DIGEST_CLI = $graphCli.FullName
-          python -c "import hashlib, os, shutil, tempfile; from pathlib import Path; sources=[Path('src/graph/nw_graph.cpp'), Path('src/graph/nw_graph_cli.cpp')]; digest=hashlib.sha256(); [digest.update(source.read_bytes()) for source in sources]; target=Path(tempfile.gettempdir()) / ('nw03-nw02-digest-' + digest.hexdigest()[:16]) / 'nw_graph_cli.exe'; target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(Path(os.environ['NW03_PREBUILT_DIGEST_CLI']), target); print(f'Prepared canonical NW-02 digest helper: {target}')"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
-          if (-not (Test-Path $fixture -PathType Leaf)) {
-            Write-Error "NW-04 player fixture was not built."
-            exit 1
-          }
-          $dxc = (Get-Command dxc -ErrorAction Stop).Source
-          $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
-          $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
-          python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Run required NW-09 native scheduler, post-chain presentation and real-DXC contracts
-        env:
-          NW04_ALLOW_SOFTWARE_ADAPTER: "1"
-          NW09_REQUIRE_NATIVE: "1"
-          NW09_REQUIRE_REAL_DXC: "1"
-        run: >-
-          python -m pytest -v
-          tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available
-          tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available
-          tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available
-          tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available
-
-      - name: Run required NW-04 native lifecycle and D3D12 validation
-        env:
-          NW04_ALLOW_SOFTWARE_ADAPTER: "1"
-        shell: pwsh
-        run: |
-          python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-  windows-physical-evidence:
-    needs: ci-impact
-    name: Physical Windows 11 x64 GPU Evidence & CleanSystem Package
-    if: vars.NW_PHYSICAL_RUNNER_LABEL != '' && needs.ci-impact.outputs.nw01 == 'true'
-    runs-on: ${{ vars.NW_PHYSICAL_RUNNER_LABEL }}
+        }
+        foreach ($file in Get-ChildItem "$primary/compiled-specializations") {
+          Copy-Item "build/nw11-rebuild/shaders/$($file.Name)" "$second/compiled-specializations"
+        }
+        Copy-Item "build/nw11-rebuild/generated/nw11_scene_generated.json" $second
+        foreach ($record in @("nw11-toolchain-identity.json", "nw11-shader-payloads.json", "nw11-pe-dependencies.json")) {
+          Copy-Item "$primary/$record" $second
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Seal gpu-independent payload
+      run: python tools/ci/payload.py seal gpu-independent "build/nw11-artifacts"
+      id: gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Upload same-revision build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw11-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw11-artifacts/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Build and run the bounded Work Graphs experiment
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        cmake -S src/nw13 -B build/nw13-work-graph -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw13-work-graph --target nw13_work_graph --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw13_work_graph.py warp --executable build/nw13-work-graph/nw13_work_graph.exe --revision $env:CI_REVISION --output build/nw13-evidence/work-graph-warp.json
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.work_graphs
+    - name: Configure NW-11 command paths and build the capability probe
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-experiments -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw11-experiments --target nw11_capability_probe --parallel 2
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Stage the same-revision offline Work Graphs validation bundle
+      shell: pwsh
+      run: |
+        $pythonRoot = python -c "import sys; print(sys.base_prefix)"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $probes = @(Get-ChildItem -Path build/nw11-experiments -Filter nw11_capability_probe.exe -Recurse)
+        if ($probes.Count -ne 1) { throw "Expected exactly one same-build capability probe" }
+        python tools/nw13_work_graph.py stage --repo . --build build/nw13-work-graph `
+          --probe $probes[0].FullName --python-root $pythonRoot `
+          --warp-record build/nw13-evidence/work-graph-warp.json `
+          --bundle build/nw13-work-graph-physical --revision $env:CI_REVISION `
+          --trust build/nw13-evidence/work-graph-physical-trust.json
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Upload immutable Work Graphs physical handoff
+      id: work-graph-upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw13-work-graph-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw13-work-graph-physical/
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - name: Anchor Work Graphs delivery digest outside its archive
+      shell: pwsh
+      env:
+        WORK_GRAPH_ARCHIVE_SHA256: ${{ steps.work-graph-upload.outputs.artifact-digest }}
+        WORK_GRAPH_ARCHIVE_ID: ${{ steps.work-graph-upload.outputs.artifact-id }}
+      run: |
+        $sha = ($env:WORK_GRAPH_ARCHIVE_SHA256 -replace '^sha256:', '').ToLowerInvariant()
+        if ($sha -cnotmatch '^[0-9a-f]{64}$' -or $env:WORK_GRAPH_ARCHIVE_ID -notmatch '^[0-9]+$') {
+          throw "Missing GitHub Work Graphs artifact identity"
+        }
+        $path = "build/nw13-evidence/work-graph-physical-trust.json"
+        $trust = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+        $trust.archive_sha256 = $sha
+        $trust.github_artifact_id = $env:WORK_GRAPH_ARCHIVE_ID
+        $trust.github_workflow_run = $env:GITHUB_RUN_ID
+        $trust.github_workflow_attempt = $env:GITHUB_RUN_ATTEMPT
+        $payload = $trust | ConvertTo-Json
+        $payload | Set-Content -LiteralPath $path -Encoding utf8
+        "### NW-13 Work Graphs physical validation trust" | Add-Content $env:GITHUB_STEP_SUMMARY
+        '```json' | Add-Content $env:GITHUB_STEP_SUMMARY
+        $payload | Add-Content $env:GITHUB_STEP_SUMMARY
+        '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: work-graph-trust-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw13-evidence/work-graph-physical-trust.json
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'work-graphs'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-native-proofs
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job windows-native-proofs
+      id: receipt
+  generated-runtime:
+    needs:
+    - plan
+    - windows-native-proofs
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-runtime'] && needs.windows-native-proofs.result == 'success'
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install pytest
-        run: python -m pip install pytest
-
-      - name: Enter pinned physical-host build environment
-        shell: pwsh
-        run: pwsh ./tools/nw01/enter-build-env.ps1 -ExportGitHubEnv
-
-      - name: Verify pinned physical-host toolchain
-        shell: pwsh
-        run: pwsh ./tools/nw01/doctor.ps1
-
-      - name: Run NW-01 Full physical-evidence validation
-        id: full
-        continue-on-error: true
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/run-full.ps1
-          -SummaryPath "$env:RUNNER_TEMP\nw01-full-mode.json"
-          -ExportGitHubEnv
-
-      - name: Build explicit NW-04 player/package artifacts
-        shell: pwsh
-        run: |
-          cmake --preset clang-cl-dev
-          cmake --build build/clang-cl-dev --target nw_package_player_fixture nodewerkc
-          $fixture = Join-Path $PWD "build/clang-cl-dev/staging/package_player/nw_package_player_fixture.exe"
-          if (-not (Test-Path $fixture -PathType Leaf)) {
-            Write-Error "NW-04 player fixture was not built."
-            exit 1
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - name: Download current-head runtime-smoke inputs
+      uses: actions/download-artifact@v4
+      with:
+        name: nw01-runtime-smoke-inputs-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw01-runtime-smoke-inputs
+    - name: Verify generated payload
+      shell: bash
+      run: python tools/ci/payload.py verify generated "$RUNNER_TEMP/nw01-runtime-smoke-inputs" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-native-proofs.outputs.generated }}
+    - name: Verify transferred player and pinned DXC
+      shell: pwsh
+      run: |
+        $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
+        $manifestPath = Join-Path $root "manifest.json"
+        if (-not (Test-Path $manifestPath -PathType Leaf)) { throw "Runtime-smoke manifest is missing." }
+        $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+        $checkout = (git rev-parse HEAD).Trim()
+        if (-not [string]::Equals([string]$manifest.source_commit, $checkout, [System.StringComparison]::OrdinalIgnoreCase)) {
+          throw "Runtime-smoke source_commit does not match the checked-out current head."
+        }
+        foreach ($entry in @($manifest.files)) {
+          $path = Join-Path $root ([string]$entry.path)
+          if (-not (Test-Path $path -PathType Leaf)) { throw "Transferred runtime-smoke file is missing: $($entry.path)" }
+          $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+          if ($actual -ne ([string]$entry.sha256).ToLowerInvariant()) {
+            throw "Transferred runtime-smoke hash mismatch: $($entry.path)"
           }
-          $dxc = (Get-Command dxc -ErrorAction Stop).Source
-          $computePackage = Join-Path $env:RUNNER_TEMP "nw04-compute.nwp"
-          $displayPackage = Join-Path $env:RUNNER_TEMP "nw04-compute-display.nwp"
-          python tools/nodewerkc.py compile-package fixtures/graphs/nw03_math_noise.nwgraph $computePackage --dxc $dxc
+        }
+
+        Import-Module "$PWD/tools/nw01/Nw01.Windows.psm1" -Force
+        $contract = Get-NwToolchainContract -RepoRoot $PWD
+        $dxc = Join-Path $root "dxc/dxc.exe"
+        Assert-NwExactToolVersion -Tool "dxc" -Executable $dxc -Expected $contract.DxcVersion -Label "transferred runtime-smoke DXC" -RepoRoot $PWD
+
+        $player = Join-Path $root "player/nw_procedural_image_player.exe"
+        if (-not (Test-Path $player -PathType Leaf)) { throw "Transferred player template is missing." }
+        "NW05_REAL_PLAYER_TEMPLATE=$player" | Out-File -FilePath $env:GITHUB_ENV -Append
+        (Split-Path $dxc -Parent) | Out-File -FilePath $env:GITHUB_PATH -Append
+    - name: Run transferred NW-05 and NW-09 runtime behavior
+      shell: pwsh
+      run: |
+        $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
+        $env:NW05_RUNTIME_BUNDLE_INPUT = Join-Path $root "nw05"
+        python -m pytest tests/test_nw05_real_export.py::test_real_pe_export_is_byte_identical_in_clean_directories -v
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $env:NW09_REAL_PLAYER_RUNTIME_INPUT = Join-Path $root "nw09/stateful.exe"
+        python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        python tools/nw09_ci_examples.py --player-template (Join-Path $root "player/nw_procedural_image_player.exe") --output-dir (Join-Path $root "examples") --smoke-only
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Upload runnable NW-09 examples and Asteroid Tunnel
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw09-examples-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/examples/
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'examples'
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job generated-runtime
+      id: receipt
+  gpu-runtime:
+    needs:
+    - plan
+    - windows-production
+    - windows-native-proofs
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-runtime'] && needs.windows-production.result == 'success' && needs.windows-native-proofs.result == 'success'
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - uses: actions/download-artifact@v4
+      with:
+        name: nw11-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw11-artifacts
+    - uses: actions/download-artifact@v4
+      with:
+        name: canonical-proof
+        path: build/nw11-common-proof
+    - name: Verify gpu-independent payload
+      shell: bash
+      run: python tools/ci/payload.py verify gpu-independent "build/nw11-artifacts" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-native-proofs.outputs.gpu }}
+    - name: Verify canonical payload
+      shell: bash
+      run: python tools/ci/payload.py verify canonical "build/nw11-common-proof" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.canonical }}
+    - name: Remove verified transport envelopes before packaging
+      shell: pwsh
+      run: Remove-Item build/nw11-artifacts/ci-payload.json,build/nw11-common-proof/ci-payload.json
+    - name: Embed the same verified canonical package into every specialized executable
+      shell: pwsh
+      run: |
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Exercise headless common and fallback D3D12 commands on WARP
+      run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp
+    - name: Exercise headless advanced paths on WARP and check absent features
+      shell: pwsh
+      run: |
+        foreach ($name in @("nw11_optional_mesh", "nw11_optional_ray")) {
+          $report = "build/$name-warp-smoke.json"
+          & "build/nw11-artifacts/$name.exe" --allow-software --headless --benchmark-json $report --warmup-seconds 0 --runs 1 --run-seconds 1
+          $code = $LASTEXITCODE
+          if ($code -eq 3) {
+            if (Test-Path $report) { throw "$name produced samples on an unsupported path" }
+            Write-Host "$name capability unavailable on hosted WARP"
+          } elseif ($code -ne 0 -or -not (Test-Path $report)) {
+            throw "$name WARP command-path validation failed with exit $code"
+          }
+        }
+    - name: Upload the production-package-bound executables
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw11-production-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw11-artifacts/**
+        if-no-files-found: error
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job gpu-runtime
+      id: receipt
+  gpu-bundles:
+    name: Build immutable validation bundle (${{ matrix.experiment }})
+    needs:
+    - plan
+    - gpu-runtime
+    if: fromJSON(needs.plan.outputs.plan).delivery == 'gpu'
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - experiment: nw11.mesh-shader-vs-indexed.v1
+          variant: nw11_optional_mesh.exe
+          baseline: nw11_common_baseline.exe
+          fallback: nw11_fallback_common.exe
+          slug: mesh
+        - experiment: nw11.ray-query-vs-analytic-reflection.v1
+          variant: nw11_optional_ray.exe
+          baseline: nw11_common_analytic.exe
+          fallback: nw11_fallback_analytic.exe
+          slug: ray-query
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Download same-revision executables
+      uses: actions/download-artifact@v4
+      with:
+        name: nw11-production-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw11-artifacts
+    - name: Record the tested revision
+      id: revision
+      shell: pwsh
+      run: |
+        $commit = (git rev-parse HEAD).Trim()
+        if ($commit -ne "${{ fromJSON(needs.plan.outputs.plan).revision }}") { throw "checkout HEAD does not match github.sha" }
+        "commit=$commit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+    - name: Pack the self-contained validation Python runtime
+      shell: pwsh
+      run: |
+        $pythonRoot = python -c "import sys; print(sys.base_prefix)"
+        python tools/nw11_pack_python_runtime.py --python-root "$pythonRoot" --output build/nw11-python-runtime.zip --json-out build/nw11-python-runtime.json
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Stage pinned validation-only presentation collector
+      shell: pwsh
+      run: |
+        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/presentmon.exe
+        if ((Get-FileHash build/presentmon.exe).Hash -ne "b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af") {
+          throw "PresentMon SHA-256 changed"
+        }
+        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/presentmon-license.txt
+    - name: Build and compare validation bundles from both independent native builds
+      shell: pwsh
+      run: |
+        foreach ($arm in @("primary", "independent")) {
+          $native = if ($arm -eq "primary") { "build/nw11-artifacts" } else { "build/nw11-artifacts/independent" }
+          $output = if ($arm -eq "primary") { "build/nw11-bundle-${{ matrix.slug }}" } else { "build/nw11-bundle-${{ matrix.slug }}-independent" }
+          python tools/nw11_build_bundle.py `
+            --output $output `
+            --experiment-id "${{ matrix.experiment }}" `
+            --commit "${{ steps.revision.outputs.commit }}" `
+            --repository "${{ github.repository }}" `
+            --require-head `
+            --baseline-executable "$native/${{ matrix.baseline }}" `
+            --variant-executable "$native/${{ matrix.variant }}" `
+            --fallback-executable "$native/${{ matrix.fallback }}" `
+            --capability-probe "$native/nw11_capability_probe.exe" `
+            --graph-scene "$native/nw11_scene_generated.json" `
+            --toolchain-identity "$native/nw11-toolchain-identity.json" `
+            --shader-payloads "$native/nw11-shader-payloads.json" `
+            --dependency-report "$native/nw11-pe-dependencies.json" `
+            --python-runtime-zip "build/nw11-python-runtime.zip" `
+            --presentmon "build/presentmon.exe" `
+            --presentmon-license "build/presentmon-license.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/nw04_fixture.py --from-package $computePackage --output $displayPackage
+          python tools/nw11_verify.py bundle `
+            --bundle-root $output `
+            --expected-commit "${{ steps.revision.outputs.commit }}" `
+            --json-out "$output-verification.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "NW04_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "NW04_PACKAGE=$displayPackage" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Run required NW-04 native compatibility and validation checks
-        shell: pwsh
-        run: |
-          python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Capture NW-04 representative hardware evidence
-        shell: pwsh
-        run: |
-          if (-not (Test-Path $env:NW04_FIXTURE -PathType Leaf) -or
-              -not (Test-Path $env:NW04_PACKAGE -PathType Leaf)) {
-            Write-Error "NW-04 player/package artifacts are unavailable; Ada/Blackwell qualification cannot be claimed."
-            exit 1
-          }
-          pwsh ./tools/nw01/capture-nw04-player.ps1 -Fixture $env:NW04_FIXTURE -Package $env:NW04_PACKAGE -Tier auto
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Require both representative NW-04 qualifications
-        shell: pwsh
-        run: |
-          python tools/verify_nw04.py --mode Hardware --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-hardware.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Package verified CleanSystem deployment
-        if: always() && env.NW_FULL_SUMMARY != ''
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/prepare-clean-system.ps1
-          -FullSummary "$env:NW_FULL_SUMMARY"
-          -OutputRoot "$env:RUNNER_TEMP\nw01-clean-system-package"
-          -ZipPath "$env:RUNNER_TEMP\nw01-clean-system-package.zip"
-
-      - name: Render NW-01 evidence status
-        if: always() && env.NW_FULL_SUMMARY != ''
-        shell: pwsh
-        run: >-
-          pwsh ./tools/nw01/evidence-summary.ps1
-          -FullSummary "$env:NW_FULL_SUMMARY"
-          -JsonPath "$env:RUNNER_TEMP\nw01-evidence-summary.json"
-      - name: Upload NW-01 clean-system deployment
-        uses: actions/upload-artifact@v4
-        with:
-          name: nw01-clean-system-deploy-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/nw01-clean-system-package/
-            ${{ runner.temp }}/nw01-clean-system-package.zip
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload NW-01 physical evidence summary
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nw01-windows-physical-evidence-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/nw01-full-mode.json
-            ${{ runner.temp }}/nw01-evidence-summary.json
-            ${{ runner.temp }}/nw04-full.json
-            ${{ runner.temp }}/nw04-hardware.json
-            benchmarks/reproducibility/*.json
-            benchmarks/ledgers/*.json
-            benchmarks/toolchain-manifest.v1.json
-            benchmarks/hardware/*.json
-            benchmarks/nw04-hardware-evidence.json
-            benchmarks/clean-system/*.json
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Enforce verified Full baseline
-        if: always()
-        shell: pwsh
-        run: |
-          $summaryPath = Join-Path $env:RUNNER_TEMP "nw01-full-mode.json"
-          if (-not (Test-Path $summaryPath -PathType Leaf)) {
-            Write-Error "Physical Full summary is missing."
-            exit 1
-          }
-          $summary = Get-Content -Raw $summaryPath | ConvertFrom-Json
-          if ([string]::IsNullOrWhiteSpace([string]$summary.wrapper_invocation_id)) {
-            Write-Error "Physical Full summary was not produced by run-full.ps1 in this invocation."
-            exit 1
-          }
-          if ([string]::IsNullOrWhiteSpace([string]$summary.source_commit) -or
-              -not [string]::Equals([string]$summary.source_commit, [string]$env:GITHUB_SHA, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Write-Error "Physical Full summary source_commit does not match the checked-out revision."
-            exit 1
-          }
-          if ($summary.full_baseline_passed -ne $true) {
-            Write-Error "Physical Full baseline remains incomplete or failed; evidence/package artifacts were preserved for operator follow-up."
-            exit 1
-          }
-          Write-Host "Physical Full baseline is verified."
-
+        }
+        $first = Get-Content "build/nw11-bundle-${{ matrix.slug }}-verification.json" -Raw | ConvertFrom-Json
+        $second = Get-Content "build/nw11-bundle-${{ matrix.slug }}-independent-verification.json" -Raw | ConvertFrom-Json
+        if ($first.bundle_id -ne $second.bundle_id -or $first.manifest_sha256 -ne $second.manifest_sha256) {
+          throw "Independent native build changed the validation bundle"
+        }
+    - name: Report integrity and actual distribution sizes
+      shell: pwsh
+      run: |
+        $report = Get-Content "build/nw11-bundle-${{ matrix.slug }}-verification.json" -Raw | ConvertFrom-Json
+        $accounting = $report.accounting
+        if ($report.status -ne "verified") { throw "bundle integrity not verified" }
+        "### NW-11 ${{ matrix.slug }} distribution accounting" >> $env:GITHUB_STEP_SUMMARY
+        "Integrity: verified; adoption: $($accounting.adoption_budget_status)" >> $env:GITHUB_STEP_SUMMARY
+        "Baseline: $($accounting.baseline_distribution_bytes) B; variant: $($accounting.variant_distribution_bytes) B; fallback: $($accounting.fallback_distribution_bytes) B; incremental: $($accounting.incremental_distribution_bytes) B." >> $env:GITHUB_STEP_SUMMARY
+        "Complete within budget: $($accounting.within_complete_ceiling); incremental within budget: $($accounting.within_incremental_budget)." >> $env:GITHUB_STEP_SUMMARY
+        "Ceilings: complete $($accounting.artifact_budget.complete_distribution_bytes_ceiling) B; incremental $($accounting.artifact_budget.incremental_distribution_bytes_ceiling) B." >> $env:GITHUB_STEP_SUMMARY
+        if ($accounting.adoption_budget_status -eq "rejected") {
+          Write-Host "::warning::NW-11 ${{ matrix.slug }} bundle is identity-verified but adoption is rejected by the declared distribution budget."
+        }
+    - name: Stage the CI trust record and its exact launcher
+      shell: pwsh
+      run: |
+        $trust = "build/nw11-trust-${{ matrix.slug }}"
+        New-Item -ItemType Directory -Path $trust | Out-Null
+        Copy-Item -LiteralPath "tools/nw11/run-validation.ps1" -Destination $trust
+        Copy-Item -LiteralPath "build/nw11-bundle-${{ matrix.slug }}-verification.json" -Destination $trust
+    - name: Publish a separate CI trust record
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw11-validation-trust-${{ matrix.slug }}-${{ steps.revision.outputs.commit }}
+        path: build/nw11-trust-${{ matrix.slug }}/
+        if-no-files-found: error
+    - name: Upload immutable bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw11-validation-bundle-${{ matrix.slug }}-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw11-bundle-${{ matrix.slug }}/**
+        if-no-files-found: error
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+  verify-delivered-gpu:
+    name: Exercise downloaded CI validation artifacts (${{ matrix.slug }})
+    needs:
+    - plan
+    - gpu-bundles
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        slug:
+        - mesh
+        - ray-query
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - uses: actions/download-artifact@v4
+      with:
+        name: nw11-validation-trust-${{ matrix.slug }}-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw11 runner with spaces/trusted CI
+    - uses: actions/download-artifact@v4
+      with:
+        name: nw11-validation-bundle-${{ matrix.slug }}-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw11 runner with spaces/validation bundle
+    - name: Run the downloaded launcher and reject an unlisted import
+      shell: pwsh
+      run: |
+        function Invoke-PwshExitCode([string[]]$Arguments) {
+          $psi = [Diagnostics.ProcessStartInfo]::new()
+          $psi.FileName = (Get-Command pwsh -ErrorAction Stop).Source
+          $psi.UseShellExecute = $false
+          foreach ($argument in $Arguments) { [void]$psi.ArgumentList.Add($argument) }
+          $process = [Diagnostics.Process]::Start($psi)
+          if ($null -eq $process) { throw "failed to launch child pwsh" }
+          $process.WaitForExit()
+          return $process.ExitCode
+        }
+        $root = Join-Path $env:RUNNER_TEMP "nw11 runner with spaces"
+        $bundle = Join-Path $root "validation bundle"
+        $launcher = Join-Path $root "trusted CI/run-validation.ps1"
+        $trust = Join-Path $root "trusted CI/nw11-bundle-${{ matrix.slug }}-verification.json"
+        $output = Join-Path $root "dry run evidence"
+        $arguments = @("-NoProfile", "-File", $launcher, "-BundleRoot", $bundle, "-TrustRecord", $trust,
+                       "-ExpectedCommit", "${{ fromJSON(needs.plan.outputs.plan).revision }}",
+                       "-OutputDirectory", $output, "-DryRun")
+        $code = Invoke-PwshExitCode $arguments
+        if ($code -ne 0) { throw "downloaded validation dry-run failed with exit code $code" }
+        $summaries = @(Get-ChildItem -LiteralPath $output -Recurse -Filter "summary.json")
+        if ($summaries.Count -ne 1) { throw "dry run must emit exactly one summary" }
+        $summary = Get-Content -LiteralPath $summaries[0].FullName -Raw | ConvertFrom-Json
+        if ($summary.status -ne "dry_run") { throw "downloaded validation bundle did not complete dry-run verification" }
+        $unexpected = Join-Path $bundle "tools/nw11/nw11_evidence.pyc"
+        try {
+          Set-Content -LiteralPath $unexpected -Value "unexpected bytecode"
+          $code = Invoke-PwshExitCode $arguments
+          if ($code -ne 6) { throw "launcher did not reject the unlisted Python import; exit code $code" }
+        } finally {
+          Remove-Item -LiteralPath $unexpected -Force
+        }
+    if: fromJSON(needs.plan.outputs.plan).delivery == 'gpu'
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+  ci-verdict:
+    name: ci-verdict
+    if: always()
+    needs:
+    - plan
+    - portable-contracts
+    - cpu-reference
+    - windows-production
+    - windows-native-proofs
+    - generated-runtime
+    - gpu-runtime
+    - gpu-bundles
+    - verify-delivered-gpu
+    runs-on: ubuntu-latest
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - uses: actions/download-artifact@v4
+      with:
+        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/delivered
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Verify native-common payload
+      shell: bash
+      run: python tools/ci/payload.py verify native-common "build/delivered" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.product }}
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
+      run: python tools/ci/product_plan.py verdict
+      env:
+        NEEDS: ${{ toJSON(needs) }}

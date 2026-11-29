@@ -908,7 +908,7 @@ def test_blackwell_transfer_bundle_is_runtime_only_and_published_by_ci() -> None
         REPO_ROOT / "tools" / "nw10" / "run-transferred-correctness-capture.ps1"
     ).read_text(encoding="utf-8")
     workflow = (
-        REPO_ROOT / ".github" / "workflows" / "nw10-compact.yml"
+        REPO_ROOT / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
 
     assert '"--preset", "nw07-diagnostics"' in wrapper

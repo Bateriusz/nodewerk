@@ -1,0 +1,2 @@
+self-hosted-runner:
+  labels: [nw07-gpu, nw07-ada, nw07-blackwell]
