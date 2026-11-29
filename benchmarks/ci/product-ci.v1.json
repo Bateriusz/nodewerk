@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "baseline": {
+    "head": "bb76d5345d50cc2379644fce1ba399c9cd462660",
+    "tested_source": "7a5bff47d949b95d401f94730605bcd228e7fcdb",
+    "tree": "f43f5be09f34372154c786a1258952661f30c66c",
+    "non_skipped_jobs": 28,
+    "toolchain_installs": 9,
+    "approx_runner_minutes": 114.2,
+    "approx_bootstrap_runner_minutes": 46.3,
+    "longest_job_seconds": 1772,
+    "runs": [
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072345",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072304",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072334",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072327",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072341",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072374",
+      "https://github.com/Bateriusz/nodewerk/actions/runs/46295072318"
+    ],
+    "timing_method_notes": "Legacy approximate figures use log timestamps. The API rows include runner overhead; elapsed spans every qualifying workflow, not only the longest job.",
+    "api_elapsed_including_queue_seconds": 1785,
+    "api_longest_job_seconds": 1776,
+    "api_runner_minutes": 115.53,
+    "attempt_job_and_step_times": "r9-github-jobs.v1.json"
+  },
+  "planning_source": "f737765aabffae7c6939c351d08933295bf70ef4",
+  "candidate_topology": {
+    "introduced_by": "d1ca6e8297756dc046b1d1ab4314c7a0978048a0",
+    "status": "configured-plan-not-hosted-qualification",
+    "provisioning_owners": [
+      "windows-production",
+      "windows-authoring",
+      "windows-film",
+      "windows-native-proofs"
+    ],
+    "shared_template": "One decoder-OFF release template build; provisioned consumers authenticate its PE, generated shader headers and tool/config signature, then configure fresh local trees.",
+    "conditional_estimate": {
+      "kind": "arithmetic-from-r4-stage-durations-not-an-observation",
+      "assumption": "Cold four-lane comprehensive run starts the four Windows workers together and achieves comparable step speeds; verify scheduling, cache and readiness overhead in hosted results.",
+      "comprehensive_critical_seconds_range": [
+        1170,
+        1260
+      ],
+      "extra_provisioning_runner_minutes_vs_two_lane_estimate": 12
+    }
+  },
+  "planned_cases": {
+    "docs": {
+      "groups": [],
+      "provisioned_windows_lanes": 0,
+      "event": "pull_request",
+      "paths": [
+        "docs/architecture/0011-product-ci.md"
+      ],
+      "provisioned_windows_jobs": []
+    },
+    "native-production": {
+      "groups": [
+        "portable",
+        "native",
+        "release"
+      ],
+      "provisioned_windows_lanes": 1,
+      "event": "pull_request",
+      "paths": [
+        "fixtures/nw14/hotel_corridor.production.json"
+      ],
+      "provisioned_windows_jobs": [
+        "windows-production"
+      ]
+    },
+    "shared-core": {
+      "groups": [
+        "portable",
+        "cpu",
+        "canonical",
+        "studio",
+        "geometry",
+        "compact",
+        "core",
+        "gpu",
+        "film",
+        "inspection",
+        "native",
+        "work_graphs",
+        "release"
+      ],
+      "provisioned_windows_lanes": 4,
+      "event": "pull_request",
+      "paths": [
+        "src/player/package_player.cpp"
+      ],
+      "provisioned_windows_jobs": [
+        "windows-production",
+        "windows-authoring",
+        "windows-film",
+        "windows-native-proofs"
+      ]
+    },
+    "isolated-feature": {
+      "groups": [
+        "portable",
+        "canonical",
+        "gpu",
+        "release"
+      ],
+      "provisioned_windows_lanes": 2,
+      "event": "pull_request",
+      "paths": [
+        "tools/nw11_experiment.py"
+      ],
+      "provisioned_windows_jobs": [
+        "windows-production",
+        "windows-native-proofs"
+      ]
+    },
+    "comprehensive": {
+      "groups": [
+        "portable",
+        "cpu",
+        "canonical",
+        "studio",
+        "geometry",
+        "compact",
+        "core",
+        "gpu",
+        "film",
+        "inspection",
+        "native",
+        "work_graphs",
+        "release"
+      ],
+      "provisioned_windows_lanes": 4,
+      "event": "push",
+      "paths": [],
+      "provisioned_windows_jobs": [
+        "windows-production",
+        "windows-authoring",
+        "windows-film",
+        "windows-native-proofs"
+      ]
+    }
+  },
+  "hosted_observations": [],
+  "warning": "Planned setup counts and arithmetic estimates are not hosted observations. Compare successfully qualified like-for-like runs, preserve exact source/attempt and record cache and queue state.",
+  "historical_incomplete_experiments": [
+    {
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46306792978",
+      "tested_source": "c29690d1db6cb8b4ba28b7fa32efd1969497cbea",
+      "tested_tree": "55d6fd060a872eceefa99329733ce7acdf113a2a",
+      "topology": "historical-two-provisioned-lanes",
+      "qualification": "failed-run-stage-profile-only-not-a-comparable-full-regression",
+      "notes": "Windows production passed; Work Graphs rejected the dirty shared checkout, the aggregate failed on relative artifact validation, and the dependent generated/GPU runtimes did not execute.",
+      "windows_production_job_seconds": 2210,
+      "film_warp_stage_seconds_rounded": 631,
+      "film_warp_profile_artifact_id": 15329711198,
+      "film_warp_profile_sha256": "f437fd1136b72785e2d03f7bbcbd7c7557a568909df1a8966899470ef832d63b"
+    }
+  ]
+}

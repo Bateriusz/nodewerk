@@ -1,0 +1,75 @@
+name: Artifact Delivery
+'on':
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact reviewed source commit (full 40-character SHA)
+        type: string
+        required: true
+      profile:
+        description: Hosted build / verifier only; does not dispatch physical work
+        type: choice
+        options:
+        - clean-system
+        - production
+        - film-small
+        - film-inspection
+        - film-native
+        - compact
+        - gpu
+        - work-graphs
+        - audio
+        - examples
+        required: true
+      qualified_run:
+        type: string
+        required: false
+        description: Exact prior PR CI run for premerge delivery, or trusted physical Full run for legacy CleanSystem
+permissions:
+  contents: read
+jobs:
+  deliver:
+    uses: ./.github/workflows/ci.yml
+    with:
+      source: ${{ inputs.source }}
+      delivery: ${{ inputs.profile }}
+    if: github.ref == 'refs/heads/main' && inputs.qualified_run == '' && inputs.profile != 'clean-system'
+    permissions:
+      contents: read
+      actions: read
+  verified-handoff:
+    if: github.ref == 'refs/heads/main' && (inputs.qualified_run != '' || inputs.profile == 'clean-system')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify exact original run and downloaded ZIPs without running candidate code
+      shell: bash
+      run: python tools/ci/delivery_receipt.py --source "$SOURCE" --profile "$PROFILE" --run "$SOURCE_RUN"
+      env:
+        SOURCE: ${{ inputs.source }}
+        PROFILE: ${{ inputs.profile }}
+        SOURCE_RUN: ${{ inputs.qualified_run || '0' }}
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/upload-artifact@v4
+      with:
+        name: verified-delivery-receipt
+        path: delivery-receipt.json
+        if-no-files-found: error
+        retention-days: 7
+  reject-untrusted-control:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Reject incorrect control ref
+      shell: bash
+      run: echo "Select trusted main as workflow ref"; exit 1

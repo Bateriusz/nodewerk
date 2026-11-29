@@ -1,0 +1,467 @@
+from pathlib import Path
+import json
+import sys
+import pytest
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools/ci'))
+import product_plan as pp
+import payload
+
+def plan(files,event="pull_request",profile="none"):
+    return pp.make(event,files,'a'*40,'b'*40,'c'*40,profile)
+def states(p):
+    return {"plan":{"result":"success"}, **{k:{"result":"success" if v else "skipped",
+        "outputs":{"receipt":pp.digest([p["id"],k,p["revision"],p["tree"]])}} for k,v in p["jobs"].items()}}
+def test_owned_plans():
+    d=plan(["docs/architecture/contract.md"]); assert d["docs_only"] and not any(d["jobs"].values())
+    assert all(plan(["docs/inputs.py"])["groups"].values())
+    f=plan(["fixtures/nw14/hotel_corridor.production.json"]);assert f["groups"]["native"] and f["groups"]["portable"] and not f["groups"]["core"]
+    assert plan(["tools/nw07_export.py"])["groups"]["film"]
+    assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
+    for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
+@pytest.mark.parametrize("result",["skipped","failure","cancelled","neutral",""])
+def test_selected_job_cannot_disappear(result):
+    p=plan(["tools/nw07_export.py"]);n=states(p);pp.verdict(p,n)
+    n["windows-production"]["result"]=result
+    with pytest.raises(ValueError):pp.verdict(p,n)
+def test_foreign_receipt_missing_or_unselected_execution():
+    p=plan(["README.md"]); n=states(p);n["cpu-reference"]["result"]="success"
+    with pytest.raises(ValueError):pp.verdict(p,n)
+    del n["plan"]
+    with pytest.raises(ValueError):pp.verdict(p,n)
+    p=plan(["unknown"]);n=states(p);n["windows-production"]["outputs"]={}
+    with pytest.raises(ValueError):pp.verdict(p,n)
+def test_exact_work_group_manifest_and_revision(monkeypatch):
+    p=plan(["unknown"])
+    monkeypatch.setattr(pp,"facts",lambda:("pull_request","a"*40,"c"*40,"d"*40,"none"))
+    monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
+    pp.check(p);p["groups"]["gpu"]=False
+    with pytest.raises(ValueError):pp.check(p)
+    p=plan(["unknown"]);monkeypatch.setattr(pp,"git",lambda *args:"d"*40)
+    with pytest.raises(ValueError):pp.check(p)
+def test_payload_bytes_extras_and_configuration(tmp_path):
+    p=plan(["unknown"]);f=tmp_path/"fixture.exe";f.write_bytes(b"one");a=payload.bind(tmp_path,p,"release")
+    assert a!=payload.bind(tmp_path,p,"diagnostics");f.write_bytes(b"two")
+    assert a!=payload.bind(tmp_path,p,"release");f.write_bytes(b"one");(tmp_path/"lib").write_bytes(b"x")
+    assert a!=payload.bind(tmp_path,p,"release")
+def test_delivery_is_offline_and_explicit():
+    with pytest.raises(ValueError):plan(["unknown"],event="push",profile="gpu")
+    assert all(plan(["unknown"],profile="gpu")["groups"].values())
+    for profile in pp.PROFILES[1:]:
+        p=plan([],"workflow_dispatch",profile)
+        assert not any("physical" in name for name in p["jobs"]) and p["groups"]["portable"]
+    ci=(ROOT/".github/workflows/ci.yml").read_text()
+    delivery=(ROOT/".github/workflows/artifact-delivery.yml").read_text()
+    for text in (ci,delivery):assert "self-hosted" not in text and "pull_request_target" not in text and "hardware-validation.yml" not in text
+def test_duplicate_portable_owner_or_missing_namespace_fails():
+    from portable_tests import check_collection
+    fam={"name":"a","patterns":["tests/a.py"]}
+    with pytest.raises(ValueError): check_collection(["tests/a.py::x"],{"families":[fam,fam]})
+    with pytest.raises(ValueError): check_collection(["tests/b.py::x"],{"families":[fam]})
+
+def test_missing_impact_map_never_narrows_native_fallback(tmp_path,monkeypatch):
+    monkeypatch.setattr(pp.impact,"DEFAULT_MAP",tmp_path/"missing")
+    p=plan(["fixtures/nw14/hotel_corridor.nwgraph"])
+    assert all(p["groups"].values()) and p["routing_error"]
+
+def test_canonical_changes_reach_all_consumers():
+    p=plan(["tools/canonical_export_reproducibility.py"])
+    assert all(p["groups"][g] for g in ("canonical","compact","gpu","geometry"))
+
+def test_delivery_source_migration_floor():
+    from authorize_source import authorize
+    import subprocess
+    sha="a"*40
+    def old(argv,**kw):
+        return subprocess.CompletedProcess(argv,0,sha+"\n" if "rev-parse" in argv else "", "")
+    with pytest.raises(ValueError,match="predates"):
+        authorize(sha,run=old)
+    with pytest.raises(ValueError,match="full lowercase"):
+        authorize("main",run=old)
+
+def test_work_graphs_delivery_preflight_requires_the_exact_sources_worktree_helper(tmp_path):
+    from authorize_source import authorize, MARKER, REQUIRED
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+    git("init", "-q")
+    git("config", "user.name", "Delivery fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    for name in REQUIRED:
+        path=tmp_path/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text("fixture")
+    (tmp_path/MARKER).write_text((ROOT/MARKER).read_text())
+    git("add", ".");git("commit", "-qm", "Product CI before Work Graphs isolation")
+    prior=git("rev-parse", "HEAD")
+    helper="tools/ci/checked_worktree.py"
+    oid=git("hash-object", "-w", "tools/ci/product_plan.py")
+    git("update-index", "--add", "--cacheinfo", f"120000,{oid},{helper}")
+    git("commit", "-qm", "Not a regular copy of the helper")
+    linked=git("rev-parse", "HEAD")
+    git("update-index", "--cacheinfo", f"100644,{oid},{helper}")
+    git("commit", "-qm", "Delivery-capable tracked helper")
+    exact=git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", exact)
+    def run(argv, **kwargs):
+        return subprocess.run(argv, cwd=tmp_path, **kwargs)
+    authorize(prior,profile="production",run=run)
+    for unsuitable in (prior,linked):
+        with pytest.raises(ValueError,match="predates"):
+            authorize(unsuitable,profile="work-graphs",run=run)
+    authorize(exact,profile="work-graphs",run=run)
+    workflow=(ROOT/".github/workflows/ci.yml").read_text()
+    assert 'authorize_source.py "$SOURCE" "$DELIVERY_PROFILE"' in workflow
+    assert "DELIVERY_PROFILE: ${{ inputs.delivery }}" in workflow
+
+def test_reviewed_node_cannot_disappear_with_surviving_family():
+    from portable_tests import check_collection
+    with pytest.raises(ValueError,match="missing reviewed"):
+        check_collection(["tests/f.py::b"],{"families":[{"name":"f","patterns":["tests/f.py"]}]},["tests/f.py::a","tests/f.py::b"])
+
+def test_capability_build_selects_film_consumer():
+    assert plan(["src/nw11/CMakeLists.txt"])["groups"]["film"]
+
+def test_attempt_benchmark_rejects_missing_retried_or_duplicate_jobs():
+    import benchmark
+    r={"id":17,"status":"completed","head_sha":"a"*40,"conclusion":"success","html_url":"run","run_attempt":2,
+       "created_at":"2026-01-01T10:00:00Z","run_started_at":"2026-01-02T10:00:00Z"}
+    j={"id":1,"run_id":17,"run_attempt":2,"head_sha":r["head_sha"],"name":"compile","html_url":"job","status":"completed",
+       "started_at":"2026-01-02T10:00:02Z","completed_at":"2026-01-02T10:01:02Z","conclusion":"success","steps":[]}
+    report=benchmark.measure(r,{"total_count":1,"jobs":[j]})
+    assert (report["elapsed_seconds"],report["runner_minutes"],report["first_job_queue_seconds"])==(62,1,2)
+    for n,jobs in ((2,[j]),(2,[j,j]),(1,[{**j,"run_attempt":1}]),(1,[{**j,"head_sha":"b"*40}])):
+        with pytest.raises(ValueError):benchmark.measure(r,{"total_count":n,"jobs":jobs})
+
+def test_premerge_artifact_is_qualified_by_exact_source_run_and_attempt():
+    from delivery_receipt import qualify
+    sha,head,base,tree=(x*40 for x in "abcd");repo="owner/nodewerk"
+    run={"repository":{"full_name":repo},"head_repository":{"full_name":repo},"conclusion":"success","id":33,"run_attempt":2,
+         "head_branch":"work","head_sha":head,"path":".github/workflows/ci.yml","event":"pull_request",
+         "pull_requests":[{"base":{"sha":base,"ref":"main"},"head":{"sha":head}}]}
+    jobs=[{"name":"ci-verdict","conclusion":"success","run_id":33,"run_attempt":2,"steps":[{"name":f"Qualified {sha} tree {tree}","conclusion":"success"}]}]
+    commit={"sha":sha,"tree":{"sha":tree},"parents":[{"sha":base},{"sha":head}]}
+    assert qualify(repo,run,jobs,commit,sha,"film-native")==tree
+    for bad in ({**run,"head_repository":{"full_name":"foreign"}},{**run,"run_attempt":1},{**run,"conclusion":"failure"}):
+        with pytest.raises(ValueError):qualify(repo,bad,jobs,commit,sha,"film-native")
+    with pytest.raises(ValueError):qualify(repo,run,jobs,{**commit,"parents":[{"sha":base}]},sha,"film-native")
+    with pytest.raises(ValueError,match="CleanSystem"):qualify(repo,run,jobs,commit,sha,"clean-system")
+    for replacement in ({**commit,"sha":"e"*40},{**commit,"tree":{"sha":"f"*40}}):
+        with pytest.raises(ValueError,match="synthetic merge"):
+            qualify(repo,run,jobs,replacement,replacement["sha"],"film-native")
+    physical={**run,"path":".github/workflows/hardware-validation.yml","head_sha":sha,"head_branch":"main","event":"workflow_dispatch"}
+    job={**jobs[0],"name":"Physical Windows 11 x64 GPU Evidence & CleanSystem Package","steps":[{"name":name,"conclusion":"success"} for name in ("Run NW-01 Full physical-evidence validation","Upload NW-01 clean-system deployment","Enforce verified Full baseline")]}
+    assert qualify(repo,physical,[job],commit,sha,"clean-system")==tree
+    for event in ("push","workflow_dispatch"):
+        legacy={**physical,"path":".github/workflows/ci.yml","event":event}
+        assert qualify(repo,legacy,[job],commit,sha,"clean-system")==tree
+        with pytest.raises(ValueError,match="CleanSystem"):
+            qualify(repo,legacy,[{**job,"steps":job["steps"][:2]}],commit,sha,"clean-system")
+
+def test_cpu_reference_rejects_semantically_wrong_or_corrupt_pixels(tmp_path,monkeypatch):
+    import cpu_reference as cpu
+    import hashlib
+    monkeypatch.setattr(cpu.nw08_editor,"emit_graph_text",lambda g:g)
+    data=cpu.doubles([0.1,0.2,0.3,1.])
+    (tmp_path/"frame-7.f64le").write_bytes(data)
+    row={"file":"frame-7.f64le","sha256":hashlib.sha256(data).hexdigest(),"tick":7,"size":[1,1],"graph":cpu.key("full graph",7,(1,1))[0]}
+    (tmp_path/"oracle.json").write_text(json.dumps({"revision":"c"*40,"format":"graph-cpu-f64le-v1","frames":[row]}))
+    assert list(cpu.load(tmp_path,"full graph",[7],[1,1],"c"*40).values())[0][1]==0.2
+    with pytest.raises(ValueError,match="semantic"):cpu.load(tmp_path,"mutated graph",[7],[1,1],"c"*40)
+    with pytest.raises(ValueError,match="incomplete"):cpu.load(tmp_path,"full graph",[8],[1,1],"c"*40)
+    (tmp_path/"frame-7.f64le").write_bytes(data[::-1])
+    with pytest.raises(ValueError,match="corrupt"):cpu.load(tmp_path,"full graph",[7],[1,1],"c"*40)
+
+def test_reviewed_linux_skip_uses_literal_parameter_id_and_reason():
+    from portable_tests import Audit
+    row="tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available[fixture0]"
+    allowed=json.loads((ROOT/"ci/portable-platform-skips.json").read_text())
+    audit=Audit(allowed);audit.nodes={row:"nw09"};audit.completed={row}
+    audit.skips={row:"Skipped: "+allowed[row]};audit.verify()
+    audit.skips={row.replace("fixture0","future-fixture"):"Skipped: "+allowed[row]}
+    with pytest.raises(ValueError,match="unexpected skip"):audit.verify()
+
+def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
+    from wait_oracle import authenticated
+    plan="b"*64;sha="a"*64;role="cpu-oracle"
+    marker=f"Ready {role} {plan} 44 {sha}"
+    j={"name":"cpu-reference","run_id":12,"run_attempt":2,"conclusion":None,"status":"in_progress","steps":[{"name":marker,"conclusion":"success"}]}
+    a={"id":44,"name":f"{role}-2-{plan}-{sha}","expired":False,"digest":"sha256:"+"c"*64,"workflow_run":{"id":12}}
+    def check(jobs,artifacts):return authenticated(role,jobs,artifacts,run_id=12,attempt=2,plan_id=plan)
+    assert check([j],[a])=={"id":"44","name":a["name"],"digest":sha}
+    assert check([{**j,"run_attempt":1}],[a]) is None
+    assert check([{**j,"steps":[]}],[a]) is None
+    assert check([j],[{**a,"id":45}]) is None
+    for bad in ({**a,"expired":True},{**a,"name":"other"},{**a,"digest":"missing"},{**a,"workflow_run":{"id":13}}):
+        with pytest.raises(ValueError):check([j],[bad])
+    for bad in ({**j,"conclusion":"failure"},{**j,"steps":j["steps"]*2},{**j,"steps":[{"name":marker[:-5],"conclusion":"success"}]}):
+        with pytest.raises(ValueError):check([bad],[a])
+
+def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path,monkeypatch):
+    from production_targets import select
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=tmp_path,text=True).strip()
+    def write(name,obj):
+        p=tmp_path/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(obj))
+    def commit():
+        git("add","-A");git("-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","fixture")
+    git("init","-q")
+    for n in ("old","new"):
+        pre="productions/"+n
+        d={"id":n,"format":"nw13.production","rendering":{"work_profile":"production-v1"},
+           "graph":pre+".nwgraph","song":pre+".song.json","scene":"shared/scene.json","geometry":"shared/geo.json"}
+        write(pre+".production.json",d)
+        for k in ("song","scene","geometry","graph"):write(d[k],{k:"fixture"})
+    registry={"version":1,"current":"old","native":{"old":{"manifest":"productions/old.production.json","graph_authority":"imported"}},"reference_sources":["shared/scene.json"]}
+    write("ci/production-targets.v1.json",registry);commit()
+    with pytest.raises(ValueError,match="register new production"):select(["productions/new.nwgraph"],tmp_path)
+    write("docs/new-input.md",{"owned":True})
+    registry["native"]["new"]={"manifest":"productions/new.production.json","graph_authority":"imported","additional_inputs":[{"path":"docs/new-input.md","role":"reference-metadata"}]};write("ci/production-targets.v1.json",registry);commit()
+    chosen,unique=select(["productions/new.nwgraph"],tmp_path)
+    assert len(chosen)==1;target=chosen[0]
+    assert target["id"]=="new" and target["inputs"]["productions/new.nwgraph"]==git("rev-parse","HEAD:productions/new.nwgraph")
+    assert "shared/scene.json" not in unique and "productions/new.song.json" in unique
+    for event in (["productions/new.nwgraph","productions/old.nwgraph"],["shared/scene.json"],["shared/geo.json"],[]):
+        assert [t["id"] for t in select(event,tmp_path)[0]]==["old","new"]
+    with pytest.raises(ValueError,match="unregistered authored"):select(["productions/unknown.png"],tmp_path)
+    # Exercise the real Git diff with a second production untouched by the graph edit.
+    base=git("rev-parse","HEAD");write("src/player/shared.cpp",{"change":True});write("productions/new.nwgraph",{"edit":True});commit()
+    monkeypatch.chdir(tmp_path);monkeypatch.setattr(pp.production_targets,"select",lambda paths:select(paths,tmp_path))
+    rev=git("rev-parse","HEAD");paths=pp.impact.git_changed_paths(base,rev)
+    mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
+    assert mixed["groups"]["native"] and [t["id"] for t in mixed["targets"]]==["old","new"]
+    pure=pp.make("pull_request",["productions/new.nwgraph","README.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    assert [t["id"] for t in pure["targets"]]==["new"] and not pure["groups"]["film"]
+    owned=pp.make("pull_request",["docs/new-input.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    assert not owned["docs_only"] and owned["groups"]["portable"] and owned["groups"]["native"]
+    assert owned["targets"][0]["input_roles"]["docs/new-input.md"]=="reference-metadata"
+
+
+def test_benchmark_binds_executed_verdict_checkout_not_pull_request_head():
+    import benchmark
+    h,s,t=(c*40 for c in "abc")
+    r={"id":41,"status":"completed","head_sha":h,"conclusion":"success","html_url":"run","run_attempt":1,"name":"Continuous Integration","path":".github/workflows/ci.yml",
+       "created_at":"2026-01-01T10:00:00Z","run_started_at":"2026-01-01T10:00:00Z"}
+    j={"id":1,"run_id":41,"run_attempt":1,"head_sha":h,"name":"ci-verdict","html_url":"job","status":"completed",
+       "started_at":"2026-01-01T10:00:02Z","completed_at":"2026-01-01T10:01:02Z","conclusion":"success","steps":[]}
+    with pytest.raises(ValueError,match="verified tested"):benchmark.measure(r,{"total_count":1,"jobs":[j]})
+    j["steps"]=[{"name":f"Qualified {s} tree {t}","started_at":j["started_at"],"completed_at":j["completed_at"],"conclusion":"success"}]
+    report=benchmark.measure(r,{"total_count":1,"jobs":[j]});assert (report["tested_source"],report["tested_tree"])==(s,t)
+
+def test_partial_rerun_without_current_producer_fails_fast():
+    from wait_oracle import can_wait
+    j={"name":"deliver / cpu-reference","run_attempt":2,"status":"in_progress"}
+    can_wait([j],2,"cpu-reference")
+    for jobs in ([],[{**j,"run_attempt":1}],[{**j,"status":"completed"}],[{**j,"name":"other"}]):
+        with pytest.raises(ValueError,match="Re-run all jobs"):can_wait(jobs,2,"cpu-reference")
+
+def test_only_native_delivery_does_not_compute_small_film_controls():
+    for profile in ("production","film-native"):
+        p=plan([],"workflow_dispatch",profile)
+        assert p["groups"]["native"] and not p["groups"]["cpu"] and not p["groups"]["film"]
+
+def test_all_selected_native_roles_checked_at_download(tmp_path,monkeypatch):
+    import native_production as production
+    targets=[{"id":n,"manifest":"fixtures/"+n+".json","inputs":{}} for n in ("second","first")]
+    p={"revision":"a"*40,"tree":"b"*40,"targets":targets}
+    for t in targets:
+        role=tmp_path/"targets"/t["id"];role.mkdir(parents=True)
+        (role/"nodewerk-player.exe").write_bytes(t["id"].encode());(role/"build.json").write_text("{}")
+    visited=[]
+    monkeypatch.setattr(production,"verify_role",lambda r,t,p:visited.append(t["id"]))
+    production.assemble(p,tmp_path);production.verify_set(p,tmp_path)
+    assert visited==["second","first"]
+    assert (tmp_path/"nodewerk-player.exe").read_bytes()==b"second"
+    with pytest.raises(ValueError,match="role set"):production.verify_set({**p,"targets":targets[:1]},tmp_path)
+    (tmp_path/"targets/first/nodewerk-player.exe").write_bytes(b"another-role")
+    with pytest.raises(ValueError,match="file hash"):production.verify_set(p,tmp_path)
+
+def test_native_verify_set_cli_accepts_relative_download_path_without_following_links(tmp_path,monkeypatch):
+    import os
+    import native_production as production
+    target=pp.make("push",[],"a"*40,"b"*40,None)["targets"][0]
+    p={"revision":"a"*40,"tree":"b"*40,"targets":[target]}
+    delivered=tmp_path/"build/delivered"
+    role=delivered/"targets"/target["id"]
+    role.mkdir(parents=True)
+    (role/"nodewerk-player.exe").write_bytes(b"synthetic player")
+    (role/"build.json").write_text("{}",encoding="utf-8")
+    production.handoff.copy_member(role,"source/"+target["manifest"],(ROOT/target["manifest"]).read_bytes())
+    production.assemble(p,delivered)
+    # Keep the real member guard in this test; stub the independently tested
+    # PE/provenance validation and Git event witness, not the path resolution.
+    def verify_role(directory, selected, _plan):
+        assert production.handoff.member(directory,"source/"+selected["manifest"]).is_file()
+    monkeypatch.setattr(production,"verify_role",verify_role)
+    monkeypatch.setattr(pp,"check",lambda observed: observed==p or pytest.fail("wrong plan"))
+    monkeypatch.setenv("PLAN",json.dumps(p))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys,"argv",["native_production.py","verify-set","--root","build/delivered"])
+    production.main()
+    (delivered/"build.json").write_text("malformed",encoding="utf-8")
+    with pytest.raises(ValueError,match="invalid default runnable role"):
+        production.main()
+    if os.name!="nt":  # hosted Linux always has symlinks; Windows may lack privilege
+        (delivered/"build.json").write_text("{}",encoding="utf-8")
+        delivered.rename(tmp_path/"real-directory")
+        delivered.symlink_to(tmp_path/"real-directory",target_is_directory=True)
+        with pytest.raises(ValueError,match="linked production artifact directory"):
+            production.main()
+
+def test_probe_transfer_uses_reproducibility_lane_when_gpu_and_film_selected():
+    ci=(ROOT/".github/workflows/ci.yml").read_text()
+    assert ci.count("cmake --build build/nw13-probe --target nw11_capability_probe")==1
+    assert "groups.gpu == false && (" in ci and "wait_oracle.py capability-probe" in ci
+    assert "Verify film capability probe source, configuration and binary hash" in ci
+
+def test_forged_plan_with_resigned_digest_cannot_skip_required_jobs(monkeypatch):
+    import copy
+    p=plan(["unknown"]);context=("pull_request","a"*40,"c"*40,"d"*40,"none")
+    monkeypatch.setattr(pp,"facts",lambda:context)
+    monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
+    pp.check(p)
+    for field,subkey,value in (("jobs","windows-production",False),("groups","portable",False),("groups","cpu",1),
+                               ("base",None,"e"*40),("event",None,"push"),("paths",None,["README.md"]),("delivery",None,"gpu")):
+        forged=copy.deepcopy(p)
+        if subkey:forged[field][subkey]=value
+        else:forged[field]=value
+        forged.pop("id");forged["id"]=pp.digest(forged)
+        with pytest.raises(ValueError,match="independent"):pp.check(forged)
+    fallback=pp.observed(context,conservative=True);pp.check(fallback)
+    fallback["jobs"]["gpu-runtime"]=False;fallback.pop("id");fallback["id"]=pp.digest(fallback)
+    with pytest.raises(ValueError,match="independent"):pp.check(fallback)
+
+def test_event_witness_uses_immutable_github_inputs_not_mutated_job_env(tmp_path,monkeypatch):
+    evt=tmp_path/"event.json";evt.write_text(json.dumps({"action":"labeled","label":{"name":"deliver:film-native"},
+        "pull_request":{"base":{"sha":"c"*40},"head":{"sha":"d"*40}}}))
+    monkeypatch.setenv("GITHUB_ACTIONS","true");monkeypatch.setenv("GITHUB_EVENT_NAME","pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH",str(evt));monkeypatch.setenv("GITHUB_SHA","a"*40)
+    monkeypatch.setenv("EXPECTED_SHA","e"*40);monkeypatch.setenv("PROFILE","gpu")
+    assert pp.facts()==("pull_request","a"*40,"c"*40,"d"*40,"film-native")
+    monkeypatch.setenv("GITHUB_EVENT_NAME","workflow_dispatch");evt.write_text(json.dumps({"inputs":{"source":"b"*40,"profile":"examples"}}))
+    assert pp.facts()==("workflow_dispatch","b"*40,None,None,"examples")
+
+def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
+    text=(ROOT/".github/workflows/ci.yml").read_text()
+    # Slice top-level jobs only, not indented fields.
+    import re
+    def block(name):return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",text.split("\n  "+name+":\n",1)[1],maxsplit=1)[0]
+    for host,short,roles in (("generated-runtime","generated",["generated"]),("gpu-runtime","gpu",["gpu","canonical"])):
+        runtime=block(host);ready=block(short+"-ready")
+        assert "    - "+short+"-ready" in runtime and "    - windows-production" not in runtime and "    - windows-native-proofs" not in runtime
+        assert "runs-on: ubuntu-latest" in ready and "wait_oracle.py "+" ".join(roles) in ready and "permissions:" in ready
+        assert all(short+"-ready.outputs."+r+"_id" in runtime and short+"-ready.outputs."+r+"_digest" in runtime for r in roles)
+        assert "artifact-ids:" in runtime and "Verify planned revision and tree" in runtime
+        assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
+    assert "Ready generated " in block("windows-native-proofs") and "Ready canonical " in block("windows-production")
+    assert block("windows-production").split("runs-on:")[0].count("    - ")==1  # only plan; no all-producer barrier
+
+def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,monkeypatch):
+    import io
+    import wait_oracle as wait
+    a="a"*64;p="b"*64;rid=131;attempt=1
+    roles=[("gpu",31,"windows-native-proofs"),("canonical",32,"windows-production")]
+    jobs=[{"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
+           "steps":[{"name":f"Ready {role} {p} {i} {a}","conclusion":"success"}]} for role,i,job in roles]
+    artifacts=[{"id":i,"name":f"{wait.PREFIX[role]}-{attempt}-{p}-{a}","expired":False,"digest":"sha256:"+"d"*64,"workflow_run":{"id":rid}} for role,i,job in roles]
+    reads=[]
+    def api(req,timeout):
+        reads.append(req.full_url);is_job="/jobs?" in req.full_url
+        assert req.get_header("Authorization")=="Bearer fixture"
+        payload={"total_count":2,"jobs":jobs} if is_job else next(a for a in artifacts if str(a["id"])==req.full_url.split("/")[-1])
+        return io.BytesIO(json.dumps(payload).encode())
+    out=tmp_path/"outputs";monkeypatch.setattr(wait,"urlopen",api);monkeypatch.setattr(sys,"argv",["wait","gpu","canonical"])
+    for k,v in {"GITHUB_OUTPUT":str(out),"GITHUB_REPOSITORY":"repo/nodewerk","GITHUB_RUN_ID":str(rid),"GITHUB_RUN_ATTEMPT":"1",
+                "GH_TOKEN":"fixture","PLAN":json.dumps({"id":p})}.items():monkeypatch.setenv(k,v)
+    wait.main()
+    assert "gpu_id=31" in out.read_text() and "canonical_id=32" in out.read_text() and "gpu_digest="+a in out.read_text()
+    assert len(reads)==3 and "/attempts/1/jobs" in reads[0] and reads[1].endswith("/artifacts/31") and reads[2].endswith("/artifacts/32")
+    out.unlink();jobs[0]["conclusion"]="failure"
+    with pytest.raises(ValueError,match="failed/cancelled"):wait.main()
+    assert not out.exists()
+
+def test_readiness_api_conditional_rate_and_network_retries(monkeypatch):
+    import io, urllib.error
+    from email.message import Message
+    import wait_oracle as wait
+    class Resp(io.BytesIO):
+        headers={"ETag":'"subject"'}
+    def err(status,headers=None,msg=b"busy"):
+        h=Message()
+        for k,v in (headers or {}).items():h[k]=v
+        return urllib.error.HTTPError("fixture",status,"test",h,io.BytesIO(msg))
+    api=wait.Api("owner/repo","fake",900);sleeps=[];requests=[]
+    monkeypatch.setattr(wait.time,"monotonic",lambda:10);monkeypatch.setattr(wait.time,"time",lambda:1000)
+    monkeypatch.setattr(wait.random,"uniform",lambda a,b:0.5);monkeypatch.setattr(wait.time,"sleep",sleeps.append)
+    events=[Resp(b'{"ok":true}'),err(304),err(429,{"Retry-After":"17"}),err(503),
+            urllib.error.URLError("temporary DNS"),err(403,{"X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1050"}),Resp(b'{"ok":true}')]
+    def request(req,timeout):
+        requests.append(req);e=events.pop(0)
+        if isinstance(e,Exception):raise e
+        return e
+    monkeypatch.setattr(wait,"urlopen",request)
+    assert api.get("/first")=={"ok":True}==api.get("/first")
+    assert requests[1].get_header("If-none-match")=='"subject"' and not sleeps
+    assert api.get("/second")=={"ok":True}
+    assert min(sleeps)>=2 and sleeps[0]>=17 and sleeps[-1]>=51
+    # ETag is optional. A fresh 200 without one must invalidate the old body.
+    events.extend([io.BytesIO(b'{"new":true}'),io.BytesIO(b'{"other":true}')])
+    assert api.get("/first")=={"new":True} and api.get("/first")=={"other":True}
+    assert requests[-1].get_header("If-none-match") is None
+    events.append(err(304))
+    with pytest.raises(urllib.error.HTTPError):api.get("/never-cached")
+    events.append(err(403,msg=b"permission denied"))
+    with pytest.raises(urllib.error.HTTPError):api.get("/forbidden")
+    events.append(err(429,{"Retry-After":"1000"}))
+    with pytest.raises(ValueError,match="deadline"):api.get("/too-late")
+
+def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
+    import re
+    workflow=(ROOT/".github/workflows/ci.yml").read_text()
+    def block(name):
+        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",workflow.split("\n  "+name+":\n",1)[1],maxsplit=1)[0]
+    primary, authoring, film = map(block, ("windows-production","windows-authoring","windows-film"))
+    assert "nw08_windows_integration.py" not in primary and "nw10_proof.py" not in primary
+    assert "nw13_artifact_measure.py" not in primary and "native_production.py native" in primary
+    assert "nw08_windows_integration.py" in authoring and "nw10_proof.py" in authoring
+    assert "nw13_artifact_measure.py" in film and "native_production.py native" not in film
+    assert workflow.count("cmake --build --preset nw07-release --target nw_procedural_image_player")==1
+    assert "Ready release-template " in primary
+    assert "wait_oracle.py canonical" in authoring
+    for name, lane in (("windows-authoring",authoring),("windows-film",film)):
+        assert "wait_oracle.py release-template" in lane and "release_inputs.py install" in lane
+        assert lane.split("runs-on:")[0].count("    - ")==1
+        assert "    - "+name in block("ci-verdict")
+        assert "receipt --job "+name in lane
+    full=plan(["tools/ci/product_plan.py"])
+    assert full["jobs"]["windows-authoring"] and full["jobs"]["windows-film"]
+    native=plan([],"workflow_dispatch","production")
+    assert native["jobs"]["windows-production"] and not native["jobs"]["windows-authoring"] and not native["jobs"]["windows-film"]
+    for lane in ("windows-authoring","windows-film"):
+        n=states(full);n[lane]["result"]="skipped"
+        with pytest.raises(ValueError):pp.verdict(full,n)
+
+
+def test_release_inputs_transfer_checks_configuration_without_copying_build_tree(tmp_path,monkeypatch):
+    import release_inputs as release
+    producer, consumer, archive = (tmp_path/name for name in ("producer","consumer","payload"))
+    producer.mkdir();consumer.mkdir()
+    signature={"effective":{"NW10_COMPACT_PACKAGE":"OFF"},"tools":{"compiler":"verified"}}
+    monkeypatch.setattr(release,"configuration",lambda root:signature)
+    for name in release.MEMBERS:
+        f=producer/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(name.encode())
+    (producer/"CMakeCache.txt").write_text("producer absolute paths")
+    (consumer/"CMakeCache.txt").write_text("consumer absolute paths")
+    release.stage(producer,archive)
+    assert not (archive/"CMakeCache.txt").exists()
+    monkeypatch.setattr(release,"configuration",lambda root:{"wrong":True})
+    with pytest.raises(ValueError,match="configuration differs"):release.install(consumer,archive)
+    assert not any((consumer/name).exists() for name in release.MEMBERS)
+    monkeypatch.setattr(release,"configuration",lambda root:signature)
+    release.install(consumer,archive)
+    assert all((consumer/name).read_bytes()==(producer/name).read_bytes() for name in release.MEMBERS)
+    assert (consumer/"CMakeCache.txt").read_text()=="consumer absolute paths"
+    with pytest.raises(ValueError,match="pre-existing"):release.install(consumer,archive)

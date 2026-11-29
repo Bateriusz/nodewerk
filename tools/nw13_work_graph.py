@@ -44,7 +44,8 @@ TOOLS = (
     "hardware_evidence_host.py", "validation_gpu_telemetry.py",
 )
 SOURCES = (
-    ".github/workflows/nw13-procedural-film.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/artifact-delivery.yml",
     "benchmarks/toolchain-manifest.v1.json", "src/nw13/CMakeLists.txt",
     "src/nw13/work_graph.cpp", "shaders/nw13/particle_routing.hlsl",
     "src/nw11/CMakeLists.txt", "src/nw11/capability_probe.cpp",

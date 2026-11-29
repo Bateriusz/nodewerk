@@ -67,11 +67,12 @@ def matches(path: str, patterns: Iterable[str]) -> bool:
 def all_scopes(reason: str, changed: tuple[str, ...], *, fail_safe: bool = False, error: str | None = None) -> Classification:
     return Classification(changed, SCOPES, SCOPES, False, True, {scope: reason for scope in SCOPES}, fail_safe, error)
 
-def classify_paths(paths: Iterable[str], mapping: dict) -> Classification:
+def classify_paths(paths: Iterable[str], mapping: dict, *, executable_paths=()) -> Classification:
     changed = tuple(sorted({normalize_path(str(path)) for path in paths if str(path).strip()}))
     if not changed:
         return all_scopes("empty/unknown diff; conservative full regression", changed, fail_safe=True)
-    if all(matches(path, mapping["docs_patterns"]) for path in changed):
+    is_doc=lambda path: path not in executable_paths and matches(path, mapping["docs_patterns"])
+    if all(is_doc(path) for path in changed):
         return Classification(changed, (), (), True, False, {scope: "docs-only change" for scope in SCOPES})
     if any(matches(path, mapping["ci_infrastructure_patterns"]) for path in changed):
         return all_scopes("CI/routing infrastructure changed", changed)
@@ -80,7 +81,7 @@ def classify_paths(paths: Iterable[str], mapping: dict) -> Classification:
     matched: set[str] = set()
     reason_parts = {scope: [] for scope in SCOPES}
     for path in changed:
-        if matches(path, mapping["docs_patterns"]):
+        if is_doc(path):
             matched.add(path)
             continue
         path_scopes = [scope for scope in SCOPES if matches(path, mapping["scopes"][scope]["patterns"])]
@@ -108,11 +109,16 @@ def classify_paths(paths: Iterable[str], mapping: dict) -> Classification:
     }
     return Classification(changed, tuple(sorted(direct)), tuple(scope for scope in SCOPES if scope in impacted), False, False, reasons)
 
-def classify(event_name: str, paths: Iterable[str], mapping_path: Path) -> Classification:
+def classify(event_name: str, paths: Iterable[str], mapping_path: Path, *, production_inputs=()) -> Classification:
     if event_name != "pull_request":
         return all_scopes(f"{event_name} uses full regression", tuple(sorted(paths)))
     try:
-        return classify_paths(paths, load_map(mapping_path))
+        mapping=load_map(mapping_path)
+        # Only already resolved/verified tracked inputs may add exact paths here.
+        # A broken static map still follows its original comprehensive fail-safe.
+        import glob
+        mapping["scopes"]["nw13"]["patterns"].extend(glob.escape(p) for p in production_inputs)
+        return classify_paths(paths, mapping,executable_paths=set(production_inputs))
     except Exception as exc:
         return all_scopes(
             "impact classifier/map failure; conservative full regression",
@@ -123,12 +129,12 @@ def classify(event_name: str, paths: Iterable[str], mapping_path: Path) -> Class
 
 def git_changed_paths(base: str, head: str) -> list[str]:
     proc = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=ACMRDTUXB", base, head],
+        ["git", "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRDTUXB", base, head],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if proc.returncode:
         raise RuntimeError(proc.stderr.strip() or f"git diff failed with {proc.returncode}")
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return [name for name in proc.stdout.split("\0") if name]
 
 def write_outputs(path: Path, classification: Classification) -> None:
     with path.open("a", encoding="utf-8") as handle:

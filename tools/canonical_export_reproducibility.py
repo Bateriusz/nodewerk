@@ -27,7 +27,7 @@ IDENTITY_FIELDS = ("profile_id", "requirements_digest", "artifact_key",
                    "executable_sha256", "executable_bytes", "package_sha256",
                    "package_bytes", "manifest_sha256", "manifest_bytes",
                    "dependency_closure", "capability", "init_opcodes",
-                   "frame_opcodes")
+                   "frame_opcodes", "link_manifest_sha256")
 
 
 def run(args: list[str], cwd: Path) -> None:
@@ -53,6 +53,10 @@ def identity(report: dict, artifact: Path) -> dict:
             or report.get("pe_dependency_closure", {}).get("matches_manifest") is not True):
         raise ValueError("not a verified release-grade NW-07 export")
     result = {key: report["artifact"][key] for key in IDENTITY_FIELDS}
+    distribution = report["distribution"]
+    if distribution.get("within_ceiling") is not True or not 0 < distribution["complete_distribution_bytes"] <= 262144:
+        raise ValueError("canonical release exceeds the 262144-byte proof contract")
+    result["complete_distribution_bytes"] = distribution["complete_distribution_bytes"]
     result["pe_imports"] = sorted(report["pe_dependency_closure"]["imports"])
     if report["build_inputs"].get("source_inputs_recorded") is True:
         result["build_inputs_digest"] = report["build_inputs"]["digest"]
@@ -102,9 +106,37 @@ def build_one(revision: str, worktree: Path, destination: Path, dxc: str) -> dic
         shutil.copy2(report_path, destination / "export-report.json")
         for name in FILES:
             shutil.copy2(artifact / name, destination / name)
+        # Compact specializes a distinct decoder-ON PE from this exact exported source.
+        generated = artifact / f"{STEM}.player.cpp"
+        shutil.copy2(generated, destination / generated.name)
+        result["generated_cpp_sha256"] = sha(generated)
         return result
     finally:
         run(["git", "worktree", "remove", "--force", str(worktree)], ROOT)
+
+
+def verified_arm(proof: Path, revision: str) -> tuple[Path, dict]:
+    """Recompute both arm identities from bytes rather than trusting the producer's PASS."""
+    record = json.loads((proof / "common-regression.json").read_text(encoding="utf-8"))
+    if (record.get("format") != "canonical-export-reproducibility.v2" or record.get("status") != "verified"
+            or record.get("differences") != [] or record.get("candidate_commit") != revision
+            or record.get("base_commit") != revision):
+        raise ValueError("foreign or incomplete canonical proof")
+    identities = []
+    for name in ("base", "candidate"):
+        path = proof / name
+        report = json.loads((path / "export-report.json").read_text(encoding="utf-8"))
+        src = report["build_inputs"]["source_revision"]
+        if src.get("commit") != revision or src.get("tracked_files_clean") is not True:
+            raise ValueError("stale or dirty canonical arm")
+        observed = identity(report, path)
+        observed["generated_cpp_sha256"] = sha(path / f"{STEM}.player.cpp")
+        if observed != record[name]:
+            raise ValueError(f"{name} canonical build evidence differs from payload")
+        identities.append(observed)
+    if identities[0] != identities[1]:
+        raise ValueError("independent canonical arms differ")
+    return proof / "candidate", identities[1]
 
 
 def main() -> int:

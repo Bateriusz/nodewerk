@@ -239,7 +239,7 @@ def _standalone(directory):
     return directory / (nw05_export._profile_file_stem(nwp.COMMON_PROFILE_ID) + ".exe")
 
 
-def _native_frame_set(document, parsed_graph, source, directory, adapter, *, common_frames=None):
+def _native_frame_set(document, parsed_graph, source, directory, adapter, *, common_frames=None, reference_cache=None):
     """Retain real readbacks of all declared key frames, including the exact cut."""
     root = next(node for node in nw03_compiler._reachable_shader_roots(parsed_graph)
                 if node.operator_id == nw13_film.OPERATOR)
@@ -259,7 +259,7 @@ def _native_frame_set(document, parsed_graph, source, directory, adapter, *, com
         capture = directory / observation["capture"]
         _, image = _read_capture(capture, dimensions)
         if common_frames is None:
-            expected = nw13_film.reference_image(parsed_graph, root, tick, width=width, height=height)
+            expected = _reference_pixels(parsed_graph, tick, dimensions, reference_cache)
             reference_kind = "graph_cpu_oracle"
         else:
             _, expected = _read_capture(common_frames / capture.name, dimensions)
@@ -431,21 +431,30 @@ def _steady_receiver_gain(lit, dark, dimensions):
             - nw13_render.luma(dark, *dimensions, *_STEADY_RECEIVER))
 
 
-def _reference_pixels(graph, tick, dimensions):
-    return nw13_film.reference_image(graph, graph.nodes["film"], tick, width=dimensions[0], height=dimensions[1])
+def _reference_pixels(graph, tick, dimensions, cache=None):
+    # The cache lives for one invocation, hence one implementation/source revision.
+    # Full authoring bytes include explicit temporal/history/scene/lamp controls.
+    from ci.cpu_reference import key as semantic_key
+    key = semantic_key(graph,tick,dimensions)
+    if cache is None or key not in cache:
+        image = nw13_film.reference_image(graph, graph.nodes["film"], tick, width=dimensions[0], height=dimensions[1])
+        if cache is None:
+            return image
+        cache[key] = image
+    return cache[key]
 
 
-def _response_channels(name, graph, variant, tick, dimensions):
-    original = _reference_pixels(graph, tick, dimensions)
-    altered = _reference_pixels(variant, tick, dimensions)
+def _response_channels(name, graph, variant, tick, dimensions, cache=None):
+    original = _reference_pixels(graph, tick, dimensions, cache)
+    altered = _reference_pixels(variant, tick, dimensions, cache)
     expected = [b-a for a, b in zip(original, altered, strict=True)]
     # Isolate shadow-only pixels: the authored edit leaves these channels
     # invariant with shadow queries disabled. Material edits cannot change
     # occlusion and this object is behind the camera at the selected tick.
     control = None
     if name == "moving_occluder_shadow":
-        control = [b-a for a, b in zip(_reference_pixels(_unshadowed(graph), tick, dimensions),
-                                      _reference_pixels(_unshadowed(variant), tick, dimensions), strict=True)]
+        control = [b-a for a, b in zip(_reference_pixels(_unshadowed(graph), tick, dimensions, cache),
+                                      _reference_pixels(_unshadowed(variant), tick, dimensions, cache), strict=True)]
     if name in _STEADY_CONTROLS:
         x0, y0, x1, y1 = _STEADY_RECEIVER
         width, _ = dimensions
@@ -462,7 +471,7 @@ def _response_channels(name, graph, variant, tick, dimensions):
 
 
 def _native_controlled_proofs(document, graph, source, output, build, template, dxc, audio, adapter,
-                              *, selection=None, revision=None, common_proofs=None):
+                              *, selection=None, revision=None, reference_cache=None, common_proofs=None):
     dimensions = tuple(document["rendering"][axis] for axis in ("width", "height"))
     tolerance = document["rendering"]["tolerances"]
     old_frames = [
@@ -483,7 +492,7 @@ def _native_controlled_proofs(document, graph, source, output, build, template, 
                                                "image_delta": camera_response}}
     steady_receivers = {}
     for name, tick, variant in _probe_specs(graph, dimensions):
-        reference, expected, channels = _response_channels(name, graph, variant, tick, dimensions)
+        reference, expected, channels = _response_channels(name, graph, variant, tick, dimensions, reference_cache)
         artifact_dir = output / name
         authored = build / name / "source" / "probe.nwgraph"
         authored.parent.mkdir(parents=True, exist_ok=True)
@@ -610,6 +619,7 @@ def write_evidence(
         raise evidence.EvidenceError("native artifact measurement requires Windows, a player template and offline DXC")
     revision = production.measured_revision(repo_root, expected_revision, require_clean=native)
     document["revision"] = revision
+    reference_cache = {}
     output_dir.mkdir(parents=True, exist_ok=True)
     common = fallback = rebuilds = edit_proof = common_frames = common_proofs = source_identity = None
     common_history = None
@@ -647,13 +657,17 @@ def write_evidence(
             common, rebuilds = _independent_observations(
                 graph, output_dir, build / "independent", template, dxc, audio, dimensions, adapter=adapter,
             )
+            if os.environ.get("NW_CI_CPU_REFERENCE"):
+                from ci.cpu_reference import load
+                reference_cache.update(load(Path(os.environ["NW_CI_CPU_REFERENCE"]), parsed_graph,
+                                            document["fixed_ticks"], dimensions, revision))
             common_dir = output_dir / "common-fixed-ticks"
             common_frames = _native_frame_set(document, parsed_graph, output_dir / "independent-a",
-                                              common_dir, adapter)
+                                              common_dir, adapter, reference_cache=reference_cache)
             proof_dir = output_dir / "common-scene-probes"
             common_proofs = _native_controlled_proofs(
                 document, parsed_graph, common_dir, proof_dir, build / "common-scene-probes",
-                template, dxc, audio, adapter,
+                template, dxc, audio, adapter, reference_cache=reference_cache,
             )
             common_history = _native_history_proof(
                 document, parsed_graph, common_dir, output_dir / "common-history-control",
@@ -683,7 +697,7 @@ def write_evidence(
                     optional_proofs[feature] = _native_controlled_proofs(
                         document, parsed_graph, optional_dir / "fixed-ticks", optional_dir / "scene-probes",
                         build / "optional-scene-probes", template, dxc, audio, adapter,
-                        selection=selection, revision=revision, common_proofs=proof_dir,
+                        selection=selection, revision=revision, common_proofs=proof_dir, reference_cache=reference_cache,
                     )
                     optional_history[feature] = _native_history_proof(
                         document, parsed_graph, optional_dir / "fixed-ticks",

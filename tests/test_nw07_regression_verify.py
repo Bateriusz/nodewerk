@@ -261,7 +261,7 @@ def test_nightly_metrics_merge_produces_current_series(tmp_path: Path) -> None:
 
 
 def test_nightly_regression_reports_and_capture_ids_are_aligned() -> None:
-    workflow = (REPO_ROOT / ".github" / "workflows" / "nw07-regression.yml").read_text(
+    workflow = (REPO_ROOT / ".github" / "workflows" / "hardware-validation.yml").read_text(
         encoding="utf-8"
     )
     assert "nw07-regression-$name.json" in workflow

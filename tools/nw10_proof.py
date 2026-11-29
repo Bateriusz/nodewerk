@@ -157,6 +157,7 @@ def export_proof(
     report_path: Path | str | None = None,
     contracts_only: bool = False,
     reproducibility: bool = False,
+    canonical_proof: Path | None = None,
     codec_id: str = "auto",
     layout_id: str = "auto",
 ) -> dict[str, Any]:
@@ -191,7 +192,18 @@ def export_proof(
             canonical_template, expected=False, label="canonical baseline"
         )
     try:
-        if reproducibility:
+        if canonical_proof is not None:
+            import canonical_export_reproducibility as proof
+            if contracts_only or not reproducibility:
+                raise ProofError("shared canonical proof requires native reproducibility mode")
+            arm, ident = proof.verified_arm(canonical_proof, proof.git_sha("HEAD"))
+            canonical.mkdir()
+            for name in (*proof.FILES, f"{proof.STEM}.player.cpp"):
+                shutil.copy2(arm / name, canonical / name)
+            repro = {"format":"nw07-reproducibility-report", "matching":True,
+                     "fields": {k: ident[k] for k in ("artifact_key", "package_sha256", "manifest_sha256",
+                                                      "executable_sha256", "link_manifest_sha256")}}
+        elif reproducibility:
             repro = nw07_export.export_reproducibility(
                 staging / "repro",
                 player_template=canonical_template,
@@ -494,6 +506,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--dxc")
     parser.add_argument("--contracts-only", action="store_true")
+    parser.add_argument("--canonical-proof", type=Path)
     parser.add_argument("--reproducibility", action="store_true")
     parser.add_argument(
         "--codec", default="auto",
@@ -516,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
             report_path=args.report,
             contracts_only=args.contracts_only,
             reproducibility=args.reproducibility,
+            canonical_proof=args.canonical_proof,
             codec_id=args.codec,
             layout_id=args.layout,
         )

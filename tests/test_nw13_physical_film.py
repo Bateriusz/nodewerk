@@ -457,6 +457,36 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
     assert (root / "reference").exists() == native
     assert result["graph_sha256"] == handoff.sha(repo / d["graph"])
 
+    # Ordinary artifact admission is independent of staging a physical campaign.
+    from ci.native_production import qualify
+    expected_source=observed["measured_sources"]["production"]["path"]
+    product=tmp_path/"ordinary"
+    if not native:
+        with pytest.raises(ValueError,match="native Full HD"):
+            qualify(repo,revision,expected_source,emitted,product)
+    else:
+        qualify(repo,revision,expected_source,emitted,product)
+        from ci.native_production import verify_role, attach_inputs, verify_authorship
+        t={"id":d["id"],"manifest":expected_source,"inputs":{q["path"]:git("rev-parse","HEAD:"+q["path"]) for q in observed["measured_sources"].values()}}
+        # The fixture stages its own real Git tree; carry the exact source-side
+        # geometry/scene blobs for the independent regeneration assertion.
+        t["graph_authority"]="imported"
+        for key in ("geometry","scene"):
+            path=d[key];data=(ROOT/path).read_bytes()
+            handoff.copy_member(product,"source/"+path,data)
+        verify_role(product,t,{"revision":revision,"tree":git("rev-parse","HEAD^{tree}")})
+        src=product/"source"/d["graph"];raw=src.read_bytes()
+        src.write_bytes(raw+b"# stale graph\n")
+        with pytest.raises(ValueError,match="regeneration"):verify_authorship(product,t)
+        src.write_bytes(raw)
+        assert (product/"nodewerk-player.exe").read_bytes()==(product/"arms/common"/handoff.PLAYER).read_bytes()
+        assert {p.name for p in (product/"arms").iterdir()}==set(handoff.ARMS)
+        crop=handoff.crop_name(observed["ticks"][0],0)
+        assert (product/crop).read_bytes()==(emitted/crop).read_bytes()
+        (emitted/crop).write_bytes(b"truncated")
+        with pytest.raises(handoff.HandoffError,match="dimensions"):
+            qualify(repo,revision,expected_source,emitted,tmp_path/"bad-crop")
+
 
 def test_reanalyze_entrypoint_binds_legacy_sidecars_without_rewriting_them(tmp_path, prepared, monkeypatch, capsys):
     root, ids = unpack(tmp_path, prepared)

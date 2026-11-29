@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Every pytest namespace must be explicitly owned by the broad Ubuntu gate and a platform/subsystem gate.",
+  "description": "Each test namespace has one portable owner. Native entries identify distinct integration environments, not repeated portable suites.",
   "families": [
     {
       "name": "general",
@@ -11,88 +11,88 @@
         "tests/test_offline_shader_and_compute_fixture.py",
         "tests/test_schemas_and_manifests.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:windows-reproducibility-and-fixtures"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-native-proofs"
     },
     {
       "name": "hardware-evidence",
       "patterns": [
         "tests/test_hardware_evidence_host.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw11-advanced-gpu.yml:contract-and-capability-checks"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "portable-contracts"
     },
     {
       "name": "nw01",
       "patterns": [
         "tests/test_nw01_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:windows-reproducibility-and-fixtures"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-native-proofs"
     },
     {
       "name": "nw02",
       "patterns": [
         "tests/test_nw02_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:schema-and-contract-checks"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "portable-contracts"
     },
     {
       "name": "nw03",
       "patterns": [
         "tests/test_nw03_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:schema-and-contract-checks"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "portable-contracts"
     },
     {
       "name": "nw04",
       "patterns": [
         "tests/test_nw04_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:nw04-native-verification"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-native-proofs"
     },
     {
       "name": "nw05",
       "patterns": [
         "tests/test_nw05_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:windows-reproducibility-and-fixtures"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-production"
     },
     {
       "name": "nw06",
       "patterns": [
         "tests/test_nw06_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw07-regression.yml:windows-release-build"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-production"
     },
     {
       "name": "nw07",
       "patterns": [
         "tests/test_nw07_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw07-regression.yml"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-production"
     },
     {
       "name": "nw08",
       "patterns": [
         "tests/test_nw08_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw08-studio.yml"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-authoring"
     },
     {
       "name": "nw08a",
       "patterns": [
         "tests/test_nw08a_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw08a-presentation-geometry.yml"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-authoring"
     },
     {
       "name": "nw09",
@@ -100,32 +100,32 @@
         "tests/test_nw09_*.py",
         "tests/test_nw09a_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:windows-reproducibility-and-fixtures"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "generated-runtime"
     },
     {
       "name": "nw10",
       "patterns": [
         "tests/test_nw10_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw10-compact.yml"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-authoring"
     },
     {
       "name": "nw11",
       "patterns": [
         "tests/test_nw11_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw11-advanced-gpu.yml:contract-and-capability-checks"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "gpu-runtime"
     },
     {
       "name": "nw12",
       "patterns": [
         "tests/test_nw12_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "ci.yml:schema-and-contract-checks"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-production"
     },
     {
       "name": "nw13",
@@ -133,8 +133,8 @@
         "tests/test_nw13_*.py",
         "tests/test_nw14_*.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw13-procedural-film.yml:headless-warp-and-evidence"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-film"
     },
     {
       "name": "operator-catalog",
@@ -142,8 +142,16 @@
         "tests/test_werkkzeug3_catalog.py",
         "tests/test_werkkzeug4_catalog.py"
       ],
-      "broad_gate": "ci.yml:schema-and-contract-checks",
-      "platform_gate": "nw13-procedural-film.yml:contracts-and-headless-images"
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "cpu-reference"
+    },
+    {
+      "name": "ci",
+      "patterns": [
+        "tests/test_ci_*.py"
+      ],
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "ci.yml:ci-verdict"
     }
   ]
 }

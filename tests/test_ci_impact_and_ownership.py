@@ -23,12 +23,12 @@ def mapping():
         (["tools/nw08_editor.py"], {"nw08", "nw08a"}, False),
         (["tools/nw08a_presentation_cases.py"], {"nw08a"}, False),
         (["tools/werkkzeug4_catalog.py", "tests/test_werkkzeug3_catalog.py"], {"nw13"}, False),
-        (["tools/nw07_export.py"], {"nw07", "nw08", "nw08a", "nw10", "nw11"}, False),
-        (["tools/nw01/bootstrap-windows.ps1"], {"nw01", "nw07", "nw08", "nw08a", "nw10", "nw11"}, False),
+        (["tools/nw07_export.py"], {"nw07", "nw08", "nw08a", "nw10", "nw11", "nw13"}, False),
+        (["tools/nw01/bootstrap-windows.ps1"], {"nw01", "nw07", "nw08", "nw08a", "nw10", "nw11", "nw13"}, False),
         (["src/player/package_player.cpp", "shaders/common.hlsl"], set(changed_scope.SCOPES), False),
         (["docs/architecture.md", "README.md"], set(), True),
         (["src-new-unknown/new.cpp"], set(changed_scope.SCOPES), False),
-        ([".github/workflows/nw10-compact.yml"], set(changed_scope.SCOPES), False),
+        ([".github/workflows/ci.yml"], set(changed_scope.SCOPES), False),
     ],
 )
 def test_impact_routing(paths, expected, docs):
@@ -38,7 +38,7 @@ def test_impact_routing(paths, expected, docs):
 
 
 def test_dot_github_workflow_change_is_explicit_ci_infrastructure_not_unknown():
-    result = changed_scope.classify_paths([".github/workflows/nw10-compact.yml"], mapping())
+    result = changed_scope.classify_paths([".github/workflows/ci.yml"], mapping())
     assert set(result.scopes) == set(changed_scope.SCOPES)
     assert result.full_regression is True
     assert result.fail_safe is False
@@ -117,13 +117,13 @@ def test_portable_cache_key_changes_when_source_identity_changes(tmp_path):
 
 
 def test_nw10_windows_job_uses_msvc_only_bootstrap_profile():
-    workflow = (ROOT / ".github" / "workflows" / "nw10-compact.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     bootstrap = (ROOT / "tools" / "nw01" / "bootstrap-windows.ps1").read_text(encoding="utf-8")
     env_script = (ROOT / "tools" / "nw01" / "enter-build-env.ps1").read_text(encoding="utf-8")
     module = (ROOT / "tools" / "nw01" / "Nw01.Windows.psm1").read_text(encoding="utf-8")
 
     correctness = (ROOT / "tools" / "nw10" / "run-correctness-evidence.ps1").read_text(encoding="utf-8")
-    assert workflow.count("-SkipLlvm") >= 6
+    assert workflow.count("-SkipLlvm") >= 4
     assert "[switch]$SkipLlvm" in correctness
     assert "Enter-NwBuildEnvironment -RepoRoot $repo -SkipLlvm:$SkipLlvm" in correctness
     assert "LLVM provisioning skipped for MSVC-only consumer" in bootstrap
@@ -131,11 +131,11 @@ def test_nw10_windows_job_uses_msvc_only_bootstrap_profile():
     assert "-RequireLlvm:(-not $SkipLlvm)" in module
     assert "cmake --preset nw07-release" in workflow
 
-    windows = workflow.split("  windows-compact-export:", 1)[1]
+    windows = workflow.split("Export canonical NW-07 proof and compact candidate", 1)[1].split("  windows-native-proofs:",1)[0]
     assert "- name: Install pytest" not in windows
     assert 'cmake --preset nw07-release -B "$PWD/build/nw10-decoder-off"' not in windows
     assert 'cmake --build "$PWD/build/nw10-decoder-off"' not in windows
-    assert "build/nw07-release-decoder-off/staging/procedural_image_player/nw_procedural_image_player.exe" in windows
+    assert "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe" in windows
     assert '"--decoder-off-template", $canonicalTemplate,' in windows
 
 
@@ -168,65 +168,55 @@ def test_windows_bootstrap_cache_is_digest_verified_and_vs_install_is_minimal():
 
 
 def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
-    expectations = {
-        ".github/workflows/ci.yml": ("nw01", "windows-reproducibility-and-fixtures"),
-        ".github/workflows/nw07-regression.yml": ("nw07", "windows-release-build"),
-        ".github/workflows/nw08-studio.yml": ("nw08", "windows-integration"),
-        ".github/workflows/nw08a-presentation-geometry.yml": ("nw08a", "windows-canonical-build-checks"),
-        ".github/workflows/nw10-compact.yml": ("nw10", "windows-compact-export"),
-        ".github/workflows/nw11-advanced-gpu.yml": ("nw11", "contract-and-capability-checks"),
-    }
-    for relative, (scope, job) in expectations.items():
-        workflow = (ROOT / relative).read_text(encoding="utf-8")
-        assert "ci-impact:" in workflow
-        assert "tools/ci/changed_scope.py" in workflow
-        assert f"needs.ci-impact.outputs.{scope}" in workflow
-        assert job + ":" in workflow
-        assert "runs-on: windows-latest" not in workflow
-        if job.startswith("windows"):
-            assert "actions/cache@v4" in workflow
-            assert "portable_cache_key.py" in workflow
-            assert "NW01_DOWNLOAD_CACHE" in workflow
+    import re
+    import product_plan
+
+    ci = (ROOT/".github/workflows/ci.yml").read_text()
+    setup = (ROOT/".github/actions/windows-build/action.yml").read_text()
+    jobs=ci.split("\njobs:\n",1)[1]
+    starts=list(re.finditer(r"(?m)^  ([a-z][a-z0-9-]+):$",jobs))
+    owners={}
+    for i,start in enumerate(starts):
+        limit=starts[i+1].start() if i+1<len(starts) else len(jobs)
+        count=jobs[start.end():limit].count("uses: ./.github/actions/windows-build")
+        if count:
+            owners[start.group(1)]=count
+    assert owners==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs"),1)
+    assert ci.count("uses: ./.github/actions/windows-build")==sum(owners.values())
+    assert "portable_cache_key.py" in setup and "NW01_DOWNLOAD_CACHE" in setup
+    assert "actions/cache/restore@v4" in setup and "actions/cache/save@v4" in setup
+    for job in (*owners,"gpu-runtime","generated-runtime"):
+        assert f".jobs['{job}']" in ci
+    case_path=ROOT/"benchmarks/ci/product-ci.v1.json"
+    cases=json.loads(case_path.read_text(encoding="utf-8"))["planned_cases"]
+    assert set(cases)=={"docs","native-production","shared-core","isolated-feature","comprehensive"}
+    for name,case in cases.items():
+        actual=product_plan.make(case["event"],case["paths"],"a"*40,"b"*40,
+                                 "c"*40 if case["event"]=="pull_request" else None)
+        provisioned=[lane for lane in owners if actual["jobs"][lane]]
+        assert provisioned==case["provisioned_windows_jobs"]
+        assert len(provisioned)==case["provisioned_windows_lanes"]
+        assert {g for g,enabled in actual["groups"].items() if enabled}==set(case["groups"])
+        if name=="native-production":
+            assert provisioned==["windows-production"]
 
 
 def test_nw01_splits_build_and_runtime_by_host_capability():
-    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    build = workflow.split("  windows-reproducibility-and-fixtures:", 1)[1].split("  windows-runtime-smoke:", 1)[0]
-    runtime = workflow.split("  windows-runtime-smoke:", 1)[1].split("  nw04-native-verification:", 1)[0]
-    native = workflow.split("  nw04-native-verification:", 1)[1].split("  windows-physical-evidence:", 1)[0]
-
-    assert "runs-on: windows-2022" in build
-    assert "Build current-head runtime-smoke inputs without launching" in build
-    assert "NW05_RUNTIME_BUNDLE_OUTPUT" in build
-    assert "NW09_REAL_PLAYER_BUILD_OUTPUT" in build
-    assert '$env:NW05_REAL_PLAYER_TEMPLATE = $template' in build
-    assert 'Copy-Item $template (Join-Path $playerDir "nw_procedural_image_player.exe")' in build
+    ci = (ROOT/".github/workflows/ci.yml").read_text()
+    build = ci.split("  windows-native-proofs:",1)[1].split("  generated-runtime:",1)[0]
+    runtime = ci.split("  generated-runtime:",1)[1].split("  gpu-runtime:",1)[0]
+    assert "NW05_RUNTIME_BUNDLE_OUTPUT" in build and "NW09_REAL_PLAYER_BUILD_OUTPUT" in build
     assert "--skip-smoke-launch" in build
-    assert "nw01-runtime-smoke-inputs-${{ github.sha }}" in build
-    assert "source_commit = (git rev-parse HEAD).Trim()" in build
-
-    assert "runs-on: windows-2025" in runtime
-    assert "actions/download-artifact@v4" in runtime
-    assert "needs: [ci-impact, windows-reproducibility-and-fixtures]" in runtime
-    assert "source_commit does not match the checked-out current head" in runtime
-    assert "Assert-NwExactToolVersion" in runtime
-    assert "NW05_RUNTIME_BUNDLE_INPUT" in runtime
-    assert "NW09_REAL_PLAYER_RUNTIME_INPUT" in runtime
-    assert "--smoke-only" in runtime
-
-    assert "runs-on: windows-2025" in native
+    assert "NW05_RUNTIME_BUNDLE_INPUT" in runtime and "NW09_REAL_PLAYER_RUNTIME_INPUT" in runtime
+    assert "tools/ci/payload.py verify generated" in runtime and "--smoke-only" in runtime
+    assert "Assert-NwExactToolVersion" in runtime and "windows-build" not in runtime
 
 
 def test_runtime_sensitive_workflows_use_windows_2025():
-    nw08 = (ROOT / ".github" / "workflows" / "nw08-studio.yml").read_text(encoding="utf-8")
-    nw08a = (ROOT / ".github" / "workflows" / "nw08a-presentation-geometry.yml").read_text(encoding="utf-8")
-    nw07 = (ROOT / ".github" / "workflows" / "nw07-regression.yml").read_text(encoding="utf-8")
-
-    assert "runs-on: windows-2025" in nw08
-    assert "runs-on: windows-2022" not in nw08
-    assert "runs-on: windows-2025" in nw08a
-    assert "runs-on: windows-2022" not in nw08a
-    assert "runs-on: windows-2022" in nw07
+    ci = (ROOT/".github/workflows/ci.yml").read_text()
+    for j in ("windows-native-proofs","windows-production","generated-runtime","gpu-runtime"):
+        section=ci.split("  "+j+":",1)[1].split("    steps:",1)[0]
+        assert "runs-on: windows-2025" in section
 
 
 def test_runtime_split_helpers_preserve_build_and_launch_phases():
@@ -242,15 +232,14 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
 
 
 def test_windows_full_pytest_is_not_duplicated():
-    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    marker = "- name: Run NW-01 contract test suite on Windows"
-    tail = workflow.split(marker, 1)[1].split("- name:", 1)[0]
-    assert "run: pytest -v" not in tail
-    assert "tests/test_nw01_windows_harness.py" in tail
+    ci = (ROOT/".github/workflows/ci.yml").read_text()
+    assert ci.count("python tools/ci/portable_tests.py") == 1
+    native=ci.split("  windows-production:",1)[1]
+    assert "run: pytest -v" not in native and "NW_HARNESS_BEHAVIOR_TESTS" in native
 
 
 def test_nw10_transfer_workflow_reuses_same_mode_build_for_second_tier():
-    workflow = (ROOT / ".github" / "workflows" / "nw10-compact.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     runner = (ROOT / "tools" / "nw10" / "run-correctness-evidence.ps1").read_text(encoding="utf-8")
     assert "ReusePreparedTransfer" in runner
     assert "reused transfer file hash" in runner
