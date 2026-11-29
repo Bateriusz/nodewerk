@@ -320,3 +320,35 @@ def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_obser
     retained = (tmp_path/"out"/"independent-smoke-diagnostics.json").read_text()
     assert str(tmp_path) not in retained
     assert json.loads(retained)["b"]["smoke"]["capture_sha256"]=="e"*64
+
+
+def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
+    import subprocess
+
+    graph = json.loads((ROOT / SOURCE).read_bytes())
+    sources = (SOURCE, graph["graph"], graph["song"])
+    payloads = {path: (ROOT / path).read_bytes() for path in sources}
+    control = "plain.json"  # Without an EOL attribute, prove autocrlf is active.
+    for name, data in {".gitattributes": (ROOT / ".gitattributes").read_bytes(),
+                       control: b"{}\n", **payloads}.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def git(*arguments):
+        return subprocess.run(["git", *arguments], cwd=tmp_path, check=True, capture_output=True).stdout
+
+    git("init")
+    git("config", "core.autocrlf", "false")
+    git("add", "--", ".gitattributes", control, *sources)
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-m", "Native handoff provenance sources")
+    revision = git("rev-parse", "HEAD").decode("ascii").strip()
+    git("config", "core.autocrlf", "true")
+    for name in (control, *sources):
+        (tmp_path / name).unlink()
+    git("checkout-index", "--force", "--", control, *sources)
+
+    assert (tmp_path / control).read_bytes() == b"{}\r\n"
+    for name in sources:
+        assert measure._tracked_source(tmp_path, name, revision) == (name, payloads[name])
