@@ -572,6 +572,8 @@ def performance(output: Path, launch: dict, sync_interval: int | None, *,
         observations["cpu_submit"] = unavailable("present_api_time_not_reported_by_schema")
     displays = samples.get("display_qpc_ms")
     delivery = {}
+    if delivery_seconds is not None and displays == [] and samples.get("native_join") is not None:
+        delivery = {"observed_displayed_app_frames":0,"full_second_display_counts":[0]*int(delivery_seconds)}
     if delivery_seconds is not None and displays:
         # Align complete seconds to first scanout, not process launch. A fixed
         # display pipeline latency is not a throughput drop. Count distinct
@@ -585,12 +587,12 @@ def performance(output: Path, launch: dict, sync_interval: int | None, *,
     return {"status": "observed" if all(observations[key]["status"] == "observed" for key in ("gpu_time", "cpu_submit"))
             else "partial" if any(obs["status"] == "observed" for obs in observations.values())
             else "unavailable",
-            **observations, **delivery,
+            **observations, **delivery, "native_join":samples.get("native_join"),
             "raw_csv_sha256": samples["csv_sha256"], "bound_rows": samples["bound_rows"],
             "clock": "absolute_qpc_ms", "clock_schema": samples["clock_schema"]}
 
 
-def native_sample(directory, launch, native, size, *, bundle_identity):
+def native_sample(directory, launch, native, size, *, bundle_identity, song_ticks):
     """Use actual completed renderAtTick calls, not Present count as FPS."""
     out = host.decode_windows_output((directory / "stdout.bin").read_bytes())
     samples = [(int(t),int(a),int(b)) for t,a,b in re.findall(
@@ -615,7 +617,7 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
         return unavailable("incomplete_or_unmatched_native_trace")
     endpoint, display, *numbers = refresh[0]
     num,den,presents,clock = map(int,numbers)
-    if not num or not den or presents != len(samples)+guards or clock < samples[-1][0]:
+    if not num or not den or presents != len(samples)+guards or not samples[-1][0] < song_ticks <= clock:
         return unavailable("missing_stable_display_or_audio_clock")
     divisor = math.gcd(num,den)
     # Only a bundle-scoped fingerprint is shareable; persistent endpoint and
@@ -624,7 +626,11 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
     setup = {"endpoint_display_binding":digest(f"{bundle_identity}:{endpoint.lower()}:{display.lower()}".encode("ascii")),
              "refresh_numerator":num//divisor,"refresh_denominator":den//divisor,
              "present_sync_interval":native["present_sync_interval"]}
-    elapsed = max(clock/48000, samples[-1][2]/1e6)
+    # Device-clock polling can observe a whole engine period after song end.
+    # It proves completion but does not extend the authored duration. A render
+    # actually finishing late does extend elapsed, independently of that poll.
+    nominal = song_ticks/48000
+    elapsed = max(nominal, samples[-1][2]/1e6)
     def dist(values):
         return {"p50_ms":statistics.median(values),"p95_ms":sorted(values)[math.ceil(.95*len(values))-1],
                 "over_60hz_budget":sum(v>NATIVE_MS_LIMIT for v in values)}
@@ -642,7 +648,8 @@ def native_sample(directory, launch, native, size, *, bundle_identity):
     audio_keys = ("AUDIO_STARVATION_OBSERVATIONS","AUDIO_CLOCK_DISCONTINUITIES","AUDIO_OBSERVED_UNDERRUNS")
     displayed = metrics.get("observed_displayed_app_frames")
     return {"status":"observed","setup":setup,"excluded_etw_guard_presents":guards,"rendered_frames":len(samples),"rendered_fps":len(samples)/elapsed,
-            "elapsed_s":elapsed,"render_intervals":dist(intervals),"refresh_hz":num/den,
+            "elapsed_s":elapsed,"authored_song_ticks":song_ticks,"terminal_clock_overshoot_ticks":clock-song_ticks,
+            "render_overhang_ms":max(0,elapsed-nominal)*1000,"render_intervals":dist(intervals),"refresh_hz":num/den,
             "full_second_render_counts":one_second_counts,"raw_collector_rows":metrics.get("bound_rows"),
             "displayed_app_frames":displayed,"full_second_display_counts":metrics.get("full_second_display_counts"),
             "presented_fps_lower_bound":displayed/elapsed if isinstance(displayed,int) and 0<=displayed<=len(samples) else None,
@@ -665,14 +672,17 @@ def native_objective(samples, *, device, qualified, correct, warmup_setup):
         etw = row["presentmon"]
         gpu = etw.get("gpu_time",{})
         display = etw.get("display_intervals",{})
-        if (row["presented_fps_lower_bound"] is None or not row["full_second_display_counts"] or
-                len(row["full_second_display_counts"]) != len(row["full_second_render_counts"]) or any(v is None for v in counters) or
-                any(v.get("status") != "observed" or v["count"] < .95*row["rendered_frames"]
-                    for v in (gpu,display))):
+        join = etw.get("native_join") or {}
+        if (join.get("joined_presents") != row["rendered_frames"] or join.get("observed_lead_and_tail") is not True or
+                row["presented_fps_lower_bound"] is None or not row["full_second_display_counts"] or
+                len(row["full_second_display_counts"]) != len(row["full_second_render_counts"]) or any(v is None for v in counters)):
             return "unavailable"
         if (not row["full_second_render_counts"] or row["rendered_fps"] < 60 or
-                min(row["full_second_render_counts"]) < 60 or min(row["full_second_display_counts"]) < 60 or row["presented_fps_lower_bound"] < 60 or any(counters) or
-                max(row["render_intervals"]["p95_ms"],gpu["p95_ms"],display["p95_ms"]) > NATIVE_MS_LIMIT):
+                min(row["full_second_render_counts"]) < 60 or min(row["full_second_display_counts"]) < 60 or row["presented_fps_lower_bound"] < 60 or any(counters)):
+            return "below_target"
+        if any(v.get("status") != "observed" or v["count"] < .95*row["rendered_frames"] for v in (gpu,display)):
+            return "unavailable"
+        if (max(row["render_intervals"]["p95_ms"],gpu["p95_ms"],display["p95_ms"]) > NATIVE_MS_LIMIT):
             return "below_target"
     return "met"
 
@@ -709,6 +719,14 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
     if not windows or not LUID.fullmatch(adapter_luid):
         raise HandoffError("physical execution requires Windows and a selected DXGI LUID")
     native_run = values["image_reference"] == CROPS
+    song_ticks = None
+    if native_run:
+        # The hash-verified authored source, independently of native playback
+        # polling cadence. The package build binds this source to the NWAS.
+        song = json_object(member(root, "source/" + values["sources"]["song"]["path"]).read_bytes())
+        song_ticks = song["duration_ticks"]
+        if song.get("tick_rate_hz") != 48000 or type(song_ticks) is not int or song_ticks <= 0:
+            raise HandoffError("invalid native song timing source")
     output.mkdir(parents=True)
     raw = output / "private"
     raw.mkdir()
@@ -825,7 +843,7 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             samples = []
             warmup_setup = None
             if native_run and shown:
-                warm = native_sample(lane/"visible",pilot,native,size,bundle_identity=index_sha)
+                warm = native_sample(lane/"visible",pilot,native,size,bundle_identity=index_sha,song_ticks=song_ticks)
                 warmup_setup = warm.get("setup")
                 # A native playback pilot must reach the end of the actual
                 # song on the bound display with stable audio, even without ETW.
@@ -839,7 +857,7 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
                     launch = execute([check_arm(), *args],folder,cwd=lane,env=env,timeout=60,
                                      presentmon=presentmon,collector_seconds=12,track_frame_type=True)
                     sample = native_sample(folder,launch,device_report(folder,launch,adapter,snapshot["driver_version"]),size,
-                                           bundle_identity=index_sha)
+                                           bundle_identity=index_sha,song_ticks=song_ticks)
                     samples.append(sample)
             metrics["vram_bytes"] = unavailable("no_process_scoped_video_memory_observation")
             budget = {}

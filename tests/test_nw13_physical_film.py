@@ -567,10 +567,18 @@ def test_pinned_first_and_last_etw_rows_use_real_guards_and_actual_dxgi_binding(
         metadata["command"]+=["--v2_metrics","--track_frame_type"]
         launch={"pid":500,"start_qpc_ms":1000,"end_qpc_ms":10000,"presentmon":csv_path.name}
         return handoff.performance(tmp_path,launch,1,metadata=metadata,warmup_ms=0,delivery_seconds=6,present_windows_ms=windows)
-    assert run(range(360))["observed_displayed_app_frames"]==358
+    assert run(range(360))["reason"]=="incomplete_native_present_join" # only 358/360 rows
     # Six real guards surround the song. Neither guards nor unrelated/generated
     # display rows (even if labeled Application by a release build) can count.
     measured=run(range(-3,363), [application(10,"AMD AFMF"), application(200.5)])
     assert measured["observed_displayed_app_frames"]==measured["gpu_time"]["count"]==360
     assert measured["full_second_display_counts"]==[60]*6
+    assert measured["native_join"]=={"joined_presents":360,"not_displayed_presents":0,"observed_lead_and_tail":True}
+    assert run([i for i in range(-3,363) if i!=42])["reason"]=="incomplete_native_present_join"
+    dropped=run([i for i in range(-3,363) if i!=42],[application(42).replace(",3,16.6667,Application",",NA,NA,Application")])
+    assert dropped["native_join"]["not_displayed_presents"]==1 and dropped["observed_displayed_app_frames"]==359
+    all_drops=run([-3,-2,-1,360,361,362],[application(i).replace(",3,16.6667,Application",",NA,NA,Application") for i in range(360)])
+    assert all_drops["native_join"]["not_displayed_presents"]==360 and all_drops["observed_displayed_app_frames"]==0
+    assert all_drops["full_second_display_counts"]==[0]*6
+    assert run(range(-1,361))["reason"]=="native_etw_guard_coverage_missing"
     assert run(range(-3,363),[application(10)])["status"]=="unavailable"

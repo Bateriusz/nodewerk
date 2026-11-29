@@ -131,10 +131,15 @@ def test_native_objective_rejects_missing_proof_and_slow_tails():
     metric = {"status":"observed","p95_ms":12,"count":450}
     setup={"endpoint_display_binding":"salted","refresh_numerator":75,"refresh_denominator":1,"present_sync_interval":1}
     sample = {"status":"observed","setup":setup,"rendered_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"full_second_display_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
-              "audio_counters":{"underruns":0},"presentmon":{"gpu_time":metric,"display_intervals":dict(metric)}}
+              "audio_counters":{"underruns":0},"presentmon":{"native_join":{"joined_presents":450,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":dict(metric)}}
     def verdict(samples,device="pci:10de:2803"):
         return handoff.native_objective(samples,device=device,qualified=True,correct=True,warmup_setup=setup)
     assert verdict([sample]*3)=="met"
+    incomplete=deepcopy(sample);incomplete["presentmon"]["native_join"]["joined_presents"]-=1
+    assert verdict([incomplete,sample,sample])=="unavailable"
+    incomplete["presented_fps_lower_bound"]=59
+    assert verdict([incomplete,sample,sample])=="unavailable" # telemetry loss is not a measured miss
+
     assert verdict([sample]*2)=="not_qualified"
     burst=deepcopy(sample);burst["full_second_display_counts"]=[75,75,56,75,75,75]
     burst["presented_fps_lower_bound"]=431/6
@@ -170,10 +175,10 @@ AUDIO_OBSERVED_UNDERRUNS=0
             "successful_present_calls":456,"present_sync_interval":1,"native_startup_us":100}
     launch={"returncode":0,"timed_out":False}
     metric={"status":"observed","p95_ms":13.3,"count":450}
-    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"native_join":{"joined_presents":450,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
     def run(text):
         (tmp_path/"stdout.bin").write_text(text)
-        return h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64)
+        return h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64,song_ticks=288000)
     good = (prefix+refresh+stamps+"NW14_QPC_FREQUENCY=1000000\nNW14_ETW_GUARD_PRESENTS=6\n"+
             "".join(f"NW14_PRESENT_QPC={i*640},{i*13333+100},{i*13333+400}\n" for i in range(450)))
     row = run(good)
@@ -216,12 +221,17 @@ def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monk
         out+=f"NW14_RENDER_SAMPLE={i*800},{end-1000},{end}\n"
     (tmp_path/"stdout.bin").write_text(out)
     observed={"status":"observed","count":359,"p95_ms":16.6667}
-    etw={"gpu_time":{**observed,"count":360},"display_intervals":observed,"observed_displayed_app_frames":360,"full_second_display_counts":[60]*6}
+    etw={"native_join":{"joined_presents":360,"observed_lead_and_tail":True},"gpu_time":{**observed,"count":360},"display_intervals":observed,"observed_displayed_app_frames":360,"full_second_display_counts":[60]*6}
     monkeypatch.setattr(h,"performance",lambda *a,**kw:etw)
     def verdict():
-        row=h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64)
+        row=h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64,song_ticks=288000)
         return h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True,warmup_setup=row["setup"])
     assert verdict()=="met"
+    (tmp_path/"stdout.bin").write_text(out.replace("366,288000","366,288480"))
+    assert verdict()=="met" # normal 10 ms WASAPI poll lag isn't a render stall
+    (tmp_path/"stdout.bin").write_text(out.replace(",6000000\n",",6010000\n"))
+    assert verdict()=="below_target" # an actually late render still counts
+    (tmp_path/"stdout.bin").write_text(out)
     etw["observed_displayed_app_frames"]=359
     assert verdict()=="below_target"
     etw["observed_displayed_app_frames"]=360;observed["p95_ms"]=16.68

@@ -159,6 +159,7 @@ def bound_presentmon_samples(
         track_type = "--track_frame_type" in metadata["command"]
         latency = "DisplayLatency" if is_v2 else "MsUntilDisplayed"
         display_qpc_ms = None
+        native_join = None
         if is_v2 and track_type and "FrameType" in fields and latency in fields:
             app_rows = [row for row in filtered if row["FrameType"] == "Application"]
             if present_windows_ms is not None:
@@ -172,18 +173,40 @@ def bound_presentmon_samples(
                 starts = [a for a,_ in present_windows_ms]
                 ends = [b for _,b in present_windows_ms]
                 matched = {}
+                lead = tail = False
                 for row in app_rows:
                     busy = _metric_value(row["CPUBusy"])
                     if busy is None or busy <= 0:
                         continue
                     event = float(row[clock]) + busy
+                    if event < starts[0]-epsilon or event > ends[-1]+epsilon:
+                        if _metric_value(row[latency]) is not None and _metric_value(row["DisplayedTime"]) not in (None,0):
+                            lead |= event < starts[0]-epsilon
+                            tail |= event > ends[-1]+epsilon
+                        continue
                     index = bisect_left(ends, event-epsilon)
                     if index >= len(starts) or starts[index] > event+epsilon:
                         continue
                     if index in matched or (index+1 < len(starts) and starts[index+1] <= event+epsilon):
                         raise PresentMonError("ambiguous_native_display_event")
                     matched[index] = row
+                if len(matched) != len(starts):
+                    raise PresentMonError("incomplete_native_present_join")
+                if not (lead and tail):
+                    raise PresentMonError("native_etw_guard_coverage_missing")
                 app_rows = [matched[k] for k in sorted(matched)]
+                # A row with NA/NA is an observed app Present with no scanout;
+                # a missing row is *lost evidence*, not an observed dropped frame.
+                not_displayed = 0
+                for row in app_rows:
+                    raw_latency, raw_duration = row[latency].strip(), row["DisplayedTime"].strip()
+                    if raw_latency == raw_duration == "NA":
+                        not_displayed += 1
+                    elif (_metric_value(raw_latency) is None or _metric_value(raw_duration) in (None,0)
+                          or not start_qpc_ms <= float(row[clock])+float(raw_latency) <= end_qpc_ms):
+                        raise PresentMonError("native_display_disposition_unavailable")
+                native_join = {"joined_presents":len(matched), "not_displayed_presents":not_displayed,
+                               "observed_lead_and_tail":True}
             # V2 DisplayLatency is measured from CPUStart. Unlike legacy
             # MsUntilDisplayed (relative to Present), this yields the physical
             # display QPC instant. Never substitute CPU submission timestamps.
@@ -200,13 +223,15 @@ def bound_presentmon_samples(
                     raise PresentMonError("ambiguous_native_display_event")
                 displays[start] = instant
             display_qpc_ms = sorted(set(displays.values()))
+            if native_join is not None and len(display_qpc_ms) + native_join["not_displayed_presents"] != len(app_rows):
+                raise PresentMonError("ambiguous_native_display_event")
             gpu, cpu, displayed = extract_samples(app_rows, process_id=process_id)
         else:
             gpu, cpu, displayed = extract_samples(filtered, process_id=process_id)
     except (UnicodeError, ValueError, csv.Error) as exc:
         raise PresentMonError("invalid_etw_samples") from exc
     return {"gpu_time": gpu, "cpu_submit": cpu, "display_intervals": displayed,
-            "display_qpc_ms": display_qpc_ms,
+            "display_qpc_ms": display_qpc_ms, "native_join":native_join,
             "cpu_submit_reported": not is_v2, "bound_rows": len(filtered), "clock_schema": _QPC_MS_SCHEMA[clock], "csv_sha256": csv_hash}
 
 
