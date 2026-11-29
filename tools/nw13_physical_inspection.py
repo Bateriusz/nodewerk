@@ -13,6 +13,33 @@ import nw13_evidence as film
 import nw13_film
 import nw13_physical_film as handoff
 import nw13_production as production
+from nw11_production_binding import embedded_payloads
+
+
+def retain_arm_members(directory: Path, measured: dict) -> None:
+    """Retain one verified delivery layout for both documented export layouts."""
+    executable = handoff.member(directory, handoff.PLAYER).read_bytes()
+    if handoff.digest(executable) != handoff.hash_value(measured["executable_sha256"]):
+        raise handoff.HandoffError("inspection arm executable differs from measured bytes")
+    _, package, manifest = embedded_payloads(executable)
+    stem = Path(handoff.PLAYER).stem
+    for stable, alternate, embedded, measurement in (
+        ("common.nwp", f"{stem}.nwp", package, "package_sha256"),
+        ("link-manifest.json", f"{stem}.manifest.json", manifest, "manifest_file_sha256"),
+    ):
+        if handoff.digest(embedded) != handoff.hash_value(measured[measurement]):
+            raise handoff.HandoffError(f"inspection arm embedded {stable} differs from measured bytes")
+        exported = [name for name in (stable, alternate)
+                    if (directory / name).exists() or (directory / name).is_symlink()]
+        if not exported:
+            raise handoff.HandoffError(f"inspection export omitted measured {stable}")
+        for name in exported:
+            if handoff.member(directory, name).read_bytes() != embedded:
+                raise handoff.HandoffError(f"inspection arm {name} differs from its embedded {stable}")
+        if stable not in exported:
+            # Copy only bytes verified in both the original export and its PE.
+            # The measured export's informational accounting is unchanged.
+            handoff.copy_member(directory, stable, embedded)
 
 
 def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: Path, revision: str, *,
@@ -69,6 +96,7 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                 selection = {**selection, "budgets": {**selection["budgets"], "max_memory_bytes": measurement.film_memory_budget(graph)}}
             result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
             observed = describe(result)
+            retain_arm_members(output / path, observed)
             if native:
                 # Common and fallback use separate build roots and must be
                 # byte-identical, while optional DXR gets its own duplicate.
