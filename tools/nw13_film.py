@@ -22,6 +22,8 @@ WORK_PROFILES = {
     # Preserve the versioned sampled-History surface limits as well as the
     # independent player allocation budget. A larger raster needs a new proof.
     "inspection-v1": (512, 288, 6_500_000_000),
+    # A separate bounded allocation/work envelope, never a throughput claim.
+    "production-v1": (1920, 1080, 225_000_000_000),
 }
 
 
@@ -106,14 +108,19 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     # Keep other repeated shader work explicitly bounded and visible. Units
     # are deterministic admission weights, not instructions/ticks or timing.
     tile_slots = group_count * (tx + 2 * radius) * (ty + 2 * radius)
-    setup = passes * (group_count if dispatch.profile == "inspection-v1" else lanes) * len(scene.objects)
+    setup = passes * (group_count if dispatch.profile != "verification-v1" else lanes) * len(scene.objects)
     box_tests = passes * samples * rays_per_sample * len(scene.objects)
-    particles = passes * samples * (emitter.count if emitter else 0)
+    candidate_tests = passes * samples * (emitter.count if emitter else 0)
+    projections = passes * group_count * (emitter.count if emitter else 0)
+    # Historical profiles keep their original upper bounds for comparisons.
+    production = dispatch.profile == "production-v1"
+    particles = projections if production else candidate_tests
     bloom_taps = passes * pixels * (1 + 2 * radius) ** 2
     tonemap_pixels = passes * pixels if "tonemap" in effects else 0
     history_lanes = lanes if feedback else 0
     history_copy_bytes = 2 * pixels * 16 if feedback else 0
-    units = (field_units + 32 * setup + 8 * box_tests + 16 * particles + 4 * bloom_taps
+    hierarchy_tests = passes * samples * rays_per_sample * (2 * len(scene.objects) - 1)
+    units = (field_units + (4 * hierarchy_tests if production else 0) + 32 * setup + 8 * box_tests + 16 * particles + (candidate_tests if production else 0) + 4 * bloom_taps
              + 20 * tonemap_pixels + 32 * history_lanes + history_copy_bytes // 4
              + passes * (16 * lanes + 4 * tile_slots))
     return {
@@ -121,9 +128,9 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
         "dispatch_groups": list(dispatch.groups), "rounded_lanes_per_pass": lanes,
         "tile_slots_per_pass": tile_slots,
         "scene_samples_per_pass": samples, "max_scene_passes": passes,
-        "max_rays_per_sample": rays_per_sample, "max_weighted_field_operations": field_units,
+        "max_swept_aabb_tests": hierarchy_tests, "max_rays_per_sample": rays_per_sample, "max_weighted_field_operations": field_units,
         "max_object_frame_initializations": setup, "max_ray_object_candidates": box_tests,
-        "max_particle_evaluations": particles, "max_bloom_taps": bloom_taps, "max_tonemap_pixels": tonemap_pixels,
+        "max_particle_evaluations": particles, "max_particle_coverage_tests": candidate_tests, "max_bloom_taps": bloom_taps, "max_tonemap_pixels": tonemap_pixels,
         "max_history_composite_lanes": history_lanes, "max_history_copy_bytes": history_copy_bytes,
         "rgba32f_surface_bytes": pixels * 16,
         "work_units": units, "work_limit": WORK_PROFILES[dispatch.profile][2],
@@ -464,6 +471,48 @@ def _objects(scene, bounds, recipes, names, epsilon, *, shared=False):
     return "\n".join(lines)
 
 
+def _bounds_tree(scene, bounds, epsilon):
+    """A deterministic median-split hierarchy of conservative swept boxes.
+
+    Leaves retain their authored index. Traversal emits a bit mask so overlap
+    and equal-distance ties are still resolved in the original object order.
+    """
+    boxes = []
+    for index, obj in enumerate(scene.objects.values()):
+        local = bounds[obj.geometry].expanded(8 * epsilon)
+        low, high = scenes.swept_object_bounds(scene, obj, (local.minimum, local.maximum))
+        # Conservative slack also after decimal literal -> DXIL float rounding.
+        slack = max(epsilon, 2e-6 * max(1, *map(abs, low), *map(abs, high)))
+        boxes.append((index, tuple(v - slack for v in low), tuple(v + slack for v in high)))
+
+    def split(rows):
+        low = tuple(min(row[1][a] for row in rows) for a in range(3))
+        high = tuple(max(row[2][a] for row in rows) for a in range(3))
+        if len(rows) == 1:
+            return low, high, rows[0][0]
+        centers = [tuple((a+b)*0.5 for a,b in zip(row[1], row[2])) for row in rows]
+        axis = max(range(3), key=lambda a: max(p[a] for p in centers) - min(p[a] for p in centers))
+        ordered = sorted(rows, key=lambda row: (row[1][axis]+row[2][axis], row[0]))
+        mid = len(ordered)//2
+        return low, high, (split(ordered[:mid]), split(ordered[mid:]))
+    return split(boxes)
+
+
+def _broad_phase(scene, bounds, epsilon):
+    lines = ["uint candidateMask(float3 origin,float3 ray,float begin,float end){uint mask=0u;"]
+    def emit_node(node):
+        low, high, payload = node
+        lines.append(f"if(boundHit(origin,ray,begin,end,{_literal(low)},{_literal(high)})){{")
+        if isinstance(payload, int):
+            lines.append(f"mask|=0x{1 << payload:08x}u;")
+        else:
+            for child in payload:
+                emit_node(child)
+        lines.append("}")
+    emit_node(_bounds_tree(scene, bounds, epsilon))
+    return "\n".join([*lines, "return mask;}"])
+
+
 def _lights(scene, settings, onsets):
     lines = [f"#define LIGHT_COUNT {len(scene.lights)}", "Light lightAt(uint index,uint t){Light light;switch(index){"]
     flash = settings.get("flash")
@@ -481,31 +530,53 @@ def _lights(scene, settings, onsets):
 
 def _particle_code(emitter, scene):
     if emitter is None:
-        return "float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){return color;}"
-    # The seeded launch data is generated once. The film shader reconstructs
-    # motion directly from the bounded lifetime and its absolute action tick.
+        return ("void prepareDust(uint lane,uint2 group,uint action,Camera cam){}\n"
+                "float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){return color;}")
+    # Each workgroup owns exactly one bounded particle list. Count <= 128,
+    # compaction order is immaterial: contributions are combined by max.
     velocities = [_literal(particles._spawn(emitter, i, 0).velocity) for i in range(emitter.count)]
     tint = scene.materials[emitter.material].base_color
     origin = _track(emitter.origin_track, emitter.origin, "spawnTick")
     return f"""
 static const float3 launchVelocity[{emitter.count}]={{{','.join(velocities)}}};
-float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){{
+groupshared uint dustCount;
+groupshared float4 dustList[{emitter.count}];
+void prepareDust(uint lane,uint2 group,uint action,Camera cam){{
+    if(lane==0)dustCount=0;
+    GroupMemoryBarrierWithGroupSync();
     float3 forward=normalize(cam.target-cam.eye), right=normalize(cross(forward,cam.up));
     float3 up=normalize(cross(right,forward));
     float tangent=tan(radians(cam.lens.x)*0.5);
-    float alpha=0;
+    float2 raster=float2(FRAME_WIDTH,FRAME_HEIGHT);
+    // Inclusive broad phase includes the halo's pixel centres and a full
+    // extra pixel on each side so rounding cannot clip a contributing disc.
+    float2 lo=float2(group*uint2(GROUP_X,GROUP_Y))-BLOOM_RADIUS-1;
+    float2 hi=float2((group+1u)*uint2(GROUP_X,GROUP_Y))+BLOOM_RADIUS+1;
     uint step=action/400u;
-    for(uint i=0;i<{emitter.count};++i){{
+    for(uint i=lane;i<{emitter.count};i+=GROUP_X*GROUP_Y){{
         uint ageSteps=(step+i)%{emitter.lifetime_steps}u;
         float age=float(ageSteps)/120.0;
         uint spawnTick=(step>=ageSteps?step-ageSteps:0)*400u;
         float3 p={origin}+launchVelocity[i]*age*exp(-{_literal(emitter.drag)}*age)
                  +0.5*{_literal(emitter.gravity)}*age*age-cam.eye;
         float z=dot(p,forward);
-        if(z<cam.lens.z || z>cam.lens.w || z>depth+{_literal(emitter.depth_bias)})continue;
+        if(z<cam.lens.z || z>cam.lens.w)continue;
         float2 center=0.5+float2(dot(p,right)/cam.lens.y,-dot(p,up))/(2*tangent*z);
         float size=lerp({_literal(emitter.size_start)},{_literal(emitter.size_end)},age/({_literal(emitter.lifetime_steps/120)}));
-        float2 delta=(uv-center)*float2(FRAME_WIDTH,FRAME_HEIGHT)/max(0.6,size*FRAME_WIDTH/z);
+        float radius=max(0.6,size*FRAME_WIDTH/z);
+        if(any(center*raster+radius<lo) || any(center*raster-radius>hi))continue;
+        uint slot;
+        InterlockedAdd(dustCount,1,slot);
+        dustList[slot]=float4(center,radius,z);
+    }}
+    GroupMemoryBarrierWithGroupSync();
+}}
+float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){{
+    float alpha=0;
+    for(uint i=0;i<dustCount;++i){{
+        float4 particle=dustList[i];
+        if(particle.w>depth+{_literal(emitter.depth_bias)})continue;
+        float2 delta=(uv-particle.xy)*float2(FRAME_WIDTH,FRAME_HEIGHT)/particle.z;
         alpha=max(alpha,0.8*saturate(1-dot(delta,delta)));
     }}
     return lerp(color,{_literal(tint[:3])},alpha);
@@ -518,7 +589,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
     )
     feedback = history.read_feedback(document)
-    shared = dispatch.profile == "inspection-v1"
+    shared = dispatch.profile != "verification-v1"
     # The recipe library organizes scene geometry. Only object-bound solids
     # and their dependencies enter the shader.
     solid_ids = set()
@@ -566,7 +637,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "BLOOM_THRESHOLD": _literal(bloom.get("threshold", 1)),
         }.items()
     )).replace("/* FILM_DATA */", "\n".join((
-        solid_functions, timeline, _camera(scene),
+        solid_functions, timeline, _camera(scene), _broad_phase(scene, bounds, rendering["epsilon"]),
         _objects(scene, bounds, recipes, names, rendering["epsilon"], shared=shared),
         _lights(scene, settings, onsets), _particle_code(emitter, scene),
     ))).replace("FILM_ENTRY", entry_point)

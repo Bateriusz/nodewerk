@@ -3807,8 +3807,8 @@ def _validate_stateful_extension(
             matching = [param for param in package.parameters if param.name == name]
             if len(matching) == 1 and matching[0].type == "uint" and len(matching[0].value) == 4:
                 sampled_dimensions[name] = struct.unpack("<I", matching[0].value)[0]
-        if (not 1 <= sampled_dimensions.get("nw05.present.width", 0) <= 512
-                or not 1 <= sampled_dimensions.get("nw05.present.height", 0) <= 288
+        if (not 1 <= sampled_dimensions.get("nw05.present.width", 0) <= 1920
+                or not 1 <= sampled_dimensions.get("nw05.present.height", 0) <= 1080
                 or not 1 <= sampled_dimensions.get("nw13.film.duration_ticks", 0) <= 48_000 * 3_600
                 or not package.parameters or package.parameters[0].name != "time"
                 or package.parameters[0].type != "uint"):
@@ -3880,7 +3880,7 @@ def _validate_stateful_extension(
         if sampled and (
             record.initial_value != "rebuild-previous-sample" or record.initial_state
             or record.reset_policy != "on-seek" or record.flags
-            or record.values_per_element != 4 or not 1 <= record.element_count <= 512 * 288
+            or record.values_per_element != 4 or not 1 <= record.element_count <= 1920 * 1080
             or record.current_resource_id != 2 or record.previous_resource_id != 3
             or record.element_count != (sampled_dimensions.get("nw05.present.width", 0)
                                         * sampled_dimensions.get("nw05.present.height", 0))

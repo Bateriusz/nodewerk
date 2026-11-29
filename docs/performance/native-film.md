@@ -1,0 +1,13 @@
+# After Hours: native rendering (NW-14)
+
+## Measurement contract set before optimization
+
+The target is a sustained **1920×1080 internally rendered and presented at 60 Hz on a physical RTX 4060 Ti**. A 1920×1080 client upscaling an intermediate raster is not success. Before/after comparisons use the same graph content, song, camera, deterministic ticks, display, adapter/driver, visible foreground presentation, power plan and PresentMon configuration, with one unmeasured warm-up for each arm. Preserve the NW-13 48×27 oracle and 320×180 inspection controls. Keep the raw data and immutable commit, graph, executable and package identities; measure the entire sequence, not a still or selected fastest run. Report each arm and resolution separately; no mixing WARP, headless readbacks and physical frame timings. Record p50 and p95 frame intervals, slow frames, displayed/dropped frames and audio continuity. A failed or missing measurement is not a PASS.
+
+## Profile before changing the lowering
+
+At base `a3c20e3949fa349f75a959ef1966dc26bf6ec95f`, run
+`python tools/nw13_production.py --production fixtures/nw13/hotel_corridor.inspection.production.json`.
+The 320×180 workload was 6,309,401,344 weighted upper-bound units. Its 1080p projection was 228,760,936,128. These are static bounds, **not** GPU timings. At FullHD: 3,232,504 primary scene samples per pass including duplicate bloom halo; up to two scene passes for typed History, 620,640,768 per-sample dust projections, 659,430,816 ray/object candidates and 33,177,600 bytes per RGBA32F surface. There is substantial avoidable work before changing any authored feature: the visible dust falls in only a subset of tiles, and occlusion rays never need closest-hit gradients.
+
+A pre-change CPU reference profile of four 8×8 central crops at ticks 0, 120000, 192000 and 240000 executed 456 traces and 3,993 calls to the object marcher. Recursive SDF evaluation accounted for 1.536 s cumulative of 1.768 s on this Linux host (Python cProfile, not an Ada performance measurement). The portable implementation now uses a conservative graph-derived hierarchy of swept boxes, tests candidates in original order, computes gradients only for the final surface and exits shadow traversal after the first true blocker. Both lowerings project particles once per group and compact discs against the bloom-expanded tile; pixel coverage, z-bias and max composition are unchanged. The tile method reduces the bound on projection/reconstruction to 6,220,800 at 1080p, not the worst-case number of cheap coverage tests. Groups share object transforms. DXR still uses the existing offline-built procedural AABB specialization. No claim of superior DXR throughput.

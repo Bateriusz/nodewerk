@@ -131,6 +131,15 @@ def _smoke(result, directory, dimensions, *, tick=148800, adapter=None):
     return _capture(directory / artifact.executable_name, directory, dimensions, tick=tick, adapter=adapter)
 
 
+def film_memory_budget(graph):
+    # Four distinct full-raster buffers + retired frame slots + player overhead.
+    # A bounded execution resource budget; this is NOT an artifact byte ceiling.
+    document = nw03_compiler.load_graph(graph)
+    root = next(node for node in nw03_compiler._reachable_shader_roots(document)
+                if node.operator_id == nw13_film.OPERATOR)
+    return (512 if nw13_film.resolve_dispatch(document, root).profile == "production-v1" else 64) * 1024**2
+
+
 def _export(graph, directory, build, template, dxc, audio_payload=None, *, selection=None, revision=None):
     extra = {}
     if selection:
@@ -147,7 +156,7 @@ def _export(graph, directory, build, template, dxc, audio_payload=None, *, selec
         graph, directory,
         settings=nw05_export.ExportSettings(
             byte_ceiling=None,
-            memory_budget=64 * 1024 * 1024, player_template=str(template),
+            memory_budget=film_memory_budget(graph), player_template=str(template),
             specialized_build_root=str(build / "native"),
             film_inline_ray_payload_dir=str(payload) if selection else "",
         ),
