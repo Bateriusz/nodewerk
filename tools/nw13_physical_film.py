@@ -665,7 +665,7 @@ def native_objective(samples, *, device, qualified, correct, warmup_setup):
         return "unavailable"
     if any(row.get("setup") != warmup_setup for row in samples):
         return "unavailable"
-    for row in samples:
+    def measure(row):
         if row.get("status")!="observed":
             return "unavailable"
         counters = row["audio_counters"].values()
@@ -673,18 +673,29 @@ def native_objective(samples, *, device, qualified, correct, warmup_setup):
         gpu = etw.get("gpu_time",{})
         display = etw.get("display_intervals",{})
         join = etw.get("native_join") or {}
-        if (join.get("joined_presents") != row["rendered_frames"] or join.get("observed_lead_and_tail") is not True or
+        displayed = row.get("displayed_app_frames")
+        if (type(displayed) is not int or type(join.get("not_displayed_presents")) is not int or
+                not 0 <= displayed <= row["rendered_frames"] or displayed+join["not_displayed_presents"] != row["rendered_frames"] or
+                join.get("joined_presents") != row["rendered_frames"] or join.get("observed_lead_and_tail") is not True or
                 row["presented_fps_lower_bound"] is None or not row["full_second_display_counts"] or
                 len(row["full_second_display_counts"]) != len(row["full_second_render_counts"]) or any(v is None for v in counters)):
             return "unavailable"
         if (not row["full_second_render_counts"] or row["rendered_fps"] < 60 or
                 min(row["full_second_render_counts"]) < 60 or min(row["full_second_display_counts"]) < 60 or row["presented_fps_lower_bound"] < 60 or any(counters)):
             return "below_target"
-        if any(v.get("status") != "observed" or v["count"] < .95*row["rendered_frames"] for v in (gpu,display)):
+        # GPU samples characterize renders. A display interval exists only
+        # for a real scanout. Explicitly non-displayed Presents have no
+        # display intervals and the target is a frequency, not a delivery ratio.
+        if any(v.get("status") != "observed" or v["count"] < .95*population
+               for v,population in ((gpu,row["rendered_frames"]),(display,displayed))):
             return "unavailable"
         if (max(row["render_intervals"]["p95_ms"],gpu["p95_ms"],display["p95_ms"]) > NATIVE_MS_LIMIT):
             return "below_target"
-    return "met"
+        return "met"
+    results = {measure(row) for row in samples}
+    # Within a matched setup one complete, measured failure defeats the
+    # all-three target even when another repeat has missing evidence.
+    return "below_target" if "below_target" in results else "unavailable" if "unavailable" in results else "met"
 
 
 def evidence_exit_code(result, *, collect_timing):

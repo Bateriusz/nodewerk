@@ -130,11 +130,18 @@ def test_native_objective_rejects_missing_proof_and_slow_tails():
     from copy import deepcopy
     metric = {"status":"observed","p95_ms":12,"count":450}
     setup={"endpoint_display_binding":"salted","refresh_numerator":75,"refresh_denominator":1,"present_sync_interval":1}
-    sample = {"status":"observed","setup":setup,"rendered_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"full_second_display_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
-              "audio_counters":{"underruns":0},"presentmon":{"native_join":{"joined_presents":450,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":dict(metric)}}
+    sample = {"status":"observed","setup":setup,"rendered_frames":450,"displayed_app_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"full_second_display_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
+              "audio_counters":{"underruns":0},"presentmon":{"native_join":{"joined_presents":450,"not_displayed_presents":0,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":dict(metric)}}
     def verdict(samples,device="pci:10de:2803"):
         return handoff.native_objective(samples,device=device,qualified=True,correct=True,warmup_setup=setup)
     assert verdict([sample]*3)=="met"
+    mixed=deepcopy(sample)
+    mixed.update(displayed_app_frames=420,full_second_display_counts=[70]*6,presented_fps_lower_bound=70)
+    mixed["presentmon"]["native_join"]["not_displayed_presents"]=30
+    mixed["presentmon"]["display_intervals"].update(count=420,p95_ms=14.286)
+    assert verdict([mixed]*3)=="met" # 75 renders, 70 observed scanouts each second
+    weak=deepcopy(mixed);weak["presentmon"]["gpu_time"]["count"]=400
+    assert verdict([weak]*3)=="unavailable" # GPU population still includes all 450 renders
     incomplete=deepcopy(sample);incomplete["presentmon"]["native_join"]["joined_presents"]-=1
     assert verdict([incomplete,sample,sample])=="unavailable"
     incomplete["presented_fps_lower_bound"]=59
@@ -144,6 +151,7 @@ def test_native_objective_rejects_missing_proof_and_slow_tails():
     burst=deepcopy(sample);burst["full_second_display_counts"]=[75,75,56,75,75,75]
     burst["presented_fps_lower_bound"]=431/6
     assert verdict([burst,sample,sample])=="below_target"
+    assert verdict([incomplete,burst,sample])==verdict([burst,incomplete,sample])=="below_target"
     for key,value in (("endpoint_display_binding","different"),("refresh_numerator",74),("present_sync_interval",0)):
         changed=deepcopy(sample);changed["setup"][key]=value
         assert verdict([sample,changed,sample])=="unavailable"
@@ -175,7 +183,7 @@ AUDIO_OBSERVED_UNDERRUNS=0
             "successful_present_calls":456,"present_sync_interval":1,"native_startup_us":100}
     launch={"returncode":0,"timed_out":False}
     metric={"status":"observed","p95_ms":13.3,"count":450}
-    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"native_join":{"joined_presents":450,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"native_join":{"joined_presents":450,"not_displayed_presents":0,"observed_lead_and_tail":True},"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
     def run(text):
         (tmp_path/"stdout.bin").write_text(text)
         return h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64,song_ticks=288000)
@@ -221,7 +229,7 @@ def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monk
         out+=f"NW14_RENDER_SAMPLE={i*800},{end-1000},{end}\n"
     (tmp_path/"stdout.bin").write_text(out)
     observed={"status":"observed","count":359,"p95_ms":16.6667}
-    etw={"native_join":{"joined_presents":360,"observed_lead_and_tail":True},"gpu_time":{**observed,"count":360},"display_intervals":observed,"observed_displayed_app_frames":360,"full_second_display_counts":[60]*6}
+    etw={"native_join":{"joined_presents":360,"not_displayed_presents":0,"observed_lead_and_tail":True},"gpu_time":{**observed,"count":360},"display_intervals":observed,"observed_displayed_app_frames":360,"full_second_display_counts":[60]*6}
     monkeypatch.setattr(h,"performance",lambda *a,**kw:etw)
     def verdict():
         row=h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64,song_ticks=288000)
@@ -232,9 +240,9 @@ def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monk
     (tmp_path/"stdout.bin").write_text(out.replace(",6000000\n",",6010000\n"))
     assert verdict()=="below_target" # an actually late render still counts
     (tmp_path/"stdout.bin").write_text(out)
-    etw["observed_displayed_app_frames"]=359
+    etw["observed_displayed_app_frames"]=359;etw["native_join"]["not_displayed_presents"]=1
     assert verdict()=="below_target"
-    etw["observed_displayed_app_frames"]=360;observed["p95_ms"]=16.68
+    etw["observed_displayed_app_frames"]=360;etw["native_join"]["not_displayed_presents"]=0;observed["p95_ms"]=16.68
     assert verdict()=="below_target"
 
 
