@@ -3675,6 +3675,9 @@ def _validate_cross_references(
             )
 
 
+SAMPLED_SCENE_HISTORY_TYPE = "nw.feedback.scene_image.v1"
+
+
 def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     """Validate a package model and return package-validation diagnostics."""
     diagnostics: list[dict[str, Any]] = []
@@ -3795,7 +3798,7 @@ def _validate_stateful_extension(
     resources_by_id = {
         resource.resource_id: resource for resource in package.resources
     }
-    sampled_scene_history = "nw.feedback.scene_image.v1"
+    sampled_scene_history = SAMPLED_SCENE_HISTORY_TYPE
     sampled_records = [record for record in package.history if record.state_type == sampled_scene_history]
     if sampled_records and (len(package.history) != 1 or package.release_checkpoints):
         diagnostics.append(package_diagnostic(

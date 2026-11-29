@@ -112,15 +112,13 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     box_tests = passes * samples * rays_per_sample * len(scene.objects)
     candidate_tests = passes * samples * (emitter.count if emitter else 0)
     projections = passes * group_count * (emitter.count if emitter else 0)
-    # Historical profiles keep their original upper bounds for comparisons.
-    production = dispatch.profile == "production-v1"
-    particles = projections if production else candidate_tests
+    particles = projections
     bloom_taps = passes * pixels * (1 + 2 * radius) ** 2
     tonemap_pixels = passes * pixels if "tonemap" in effects else 0
     history_lanes = lanes if feedback else 0
     history_copy_bytes = 2 * pixels * 16 if feedback else 0
     hierarchy_tests = passes * samples * rays_per_sample * (2 * len(scene.objects) - 1)
-    units = (field_units + (4 * hierarchy_tests if production else 0) + 32 * setup + 8 * box_tests + 16 * particles + (candidate_tests if production else 0) + 4 * bloom_taps
+    units = (field_units + 4 * hierarchy_tests + 32 * setup + 8 * box_tests + 16 * particles + candidate_tests + 4 * bloom_taps
              + 20 * tonemap_pixels + 32 * history_lanes + history_copy_bytes // 4
              + passes * (16 * lanes + 4 * tile_slots))
     return {
@@ -666,16 +664,65 @@ class FrameOracle:
             return {flash["light"]: float(any(onset <= tick < onset + flash["duration_ticks"] for onset in self.onsets))}
         return {}
 
-    def sample(self, tick):
+    def sample(self, tick, region=None):
         import nw13_production
 
         tick = max(0, min(tick, self.scene.duration_ticks))
         action = self.timing.at(tick)["action_tick"]
-        image, depth = self.renderer.render(tick, action_tick=action, light_gain=self.light_gains(tick))
+        x0,y0,x1,y1 = region or (0, 0, self.width, self.height)
+        if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
+            raise ValueError("reference crop outside film raster")
+        radius = self.settings.get("effects", {}).get("bloom", {}).get("radius", 0)
+        left,top,right,bottom = (max(0,x0-radius), max(0,y0-radius),
+                                 min(self.width,x1+radius), min(self.height,y1+radius))
+        expanded = left,top,right,bottom
+        w,h = right-left,bottom-top
+        image, depth = self.renderer.render_region(tick, expanded, action_tick=action, light_gain=self.light_gains(tick))
         if self.emitter is not None:
-            image = self.renderer.render_particles(image, depth, self.emitter.to_dict(), tick, action_tick=action, film_cycle=True)
-        return (nw13_production._tone_image(self.settings, image, self.width, self.height),
-                depth, scenes.camera_state(self.scene, tick, action_tick=action))
+            image = self.renderer.render_particles(image, depth, self.emitter.to_dict(), tick, action_tick=action,
+                                                   film_cycle=True, region=expanded)
+        image = nw13_production._tone_image(self.settings, image, w, h)
+        if expanded != (x0,y0,x1,y1):
+            indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
+            image = [value for i in indexes for value in image[4*i:4*i+4]]
+            depth = [depth[i] for i in indexes]
+        return image, depth, scenes.camera_state(self.scene, tick, action_tick=action)
+
+    def render_crop(self, tick, region):
+        """Final pixels at actual raster centers, with bloom halo and reprojected History."""
+        tick = max(0, min(tick, self.scene.duration_ticks))
+        pixels, depth, camera = self.sample(tick, region)
+        past = history.compatible_tick(tick, self.resets)
+        if past is None or not self.feedback or not self.feedback.weight:
+            return pixels
+        old_cam = scenes.camera_state(self.scene, past, action_tick=self.timing.at(past)["action_tick"])
+        lookup = history.history_lookup(camera, old_cam, self.width, self.height)
+        x0,y0,x1,_ = region
+        w = x1-x0
+        queries = [(i, source) for i, d in enumerate(depth)
+                   if (source := lookup(x0+i%w, y0+i//w, d)) is not None]
+        if not queries:
+            return pixels
+        # A near-camera disocclusion can scatter a tiny crop over the whole
+        # previous frame. Batch close queries, otherwise bound the work per pixel.
+        left = min(q[0] for _,q in queries)
+        right = max(q[0] for _,q in queries)+1
+        top = min(q[1] for _,q in queries)
+        bottom = max(q[1] for _,q in queries)+1
+        cache = {}
+        batch = self.sample(past, (left,top,right,bottom)) if (right-left)*(bottom-top) <= 4*len(depth) else None
+        for i,(x,y,z) in queries:
+            if batch is not None:
+                previous, zbuf, _ = batch
+                index = (y-top)*(right-left)+x-left
+            else:
+                if (x,y) not in cache:
+                    cache[x,y] = self.sample(past, (x,y,x+1,y+1))
+                previous,zbuf,_ = cache[x,y]
+                index = 0
+            if abs(zbuf[index]-z) <= self.feedback.depth_tolerance:
+                history.blend_sample(pixels, i, previous, index, self.feedback.weight)
+        return pixels
 
     def render(self, tick):
         tick = max(0, min(tick, self.scene.duration_ticks))

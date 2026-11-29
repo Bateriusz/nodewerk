@@ -4,6 +4,8 @@ from pathlib import Path
 
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import nw03_compiler as compiler
@@ -38,11 +40,16 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     monkeypatch.setenv("NODEWERK_NW03_TEST_DIGEST", "1")
     path = ROOT / doc["graph"]
     result = export.export_graph(path, tmp_path / "export", allow_test_payloads=True,
-            settings=export.ExportSettings(memory_budget=measure.film_memory_budget(path)),
+            settings=export.ExportSettings(),
             audio_song_payload=production.playback_song(ROOT, doc, graph=graph),
             dxc_executable=nw09_export._test_dxc(tmp_path / "dxc"))
     artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
     model = artifact.manifest["film_workload"]
+    assert artifact.size_report["stateful"]["memory_budget_bytes"] == measure.film_memory_budget(path)
+    with pytest.raises(export.ExportError, match="budget"):
+        export.export_graph(path, tmp_path/"too-small", allow_test_payloads=True,
+                settings=export.ExportSettings(memory_budget=export.DEFAULT_MEMORY_BUDGET),
+                dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
     assert model["raster"] == [1920, 1080]
     assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
     assert model["max_particle_evaluations"] < model["max_particle_coverage_tests"] // 90
@@ -71,3 +78,110 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
     assert "i+=GROUP_X*GROUP_Y" in hlsl
     assert hlsl.index("prepareDust(lane,group.xy,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
+
+
+def test_sparse_oracle_equals_full_pixels_including_edges_and_history():
+    doc = production.load_production(ROOT, "fixtures/nw13/hotel_corridor.production.json")
+    graph, _ = production.film_graph(ROOT, doc)
+    oracle = film.FrameOracle(graph, compiler._reachable_shader_roots(graph)[0])
+    w,h = oracle.width,oracle.height
+    for tick in (0, 123200, 192000, 252000):
+        whole = oracle.render(tick)
+        for rect in ((0,0,2,2), (w//2,h//2,w//2+2,h//2+2), (w-2,h-2,w,h)):
+            expected = [k for y in range(rect[1],rect[3]) for x in range(rect[0],rect[2])
+                        for k in whole[(y*w+x)*4:(y*w+x+1)*4]]
+            assert oracle.render_crop(tick, rect) == expected
+
+
+def test_profile_budget_ignores_unreachable_film_and_explicit_nonfilm(tmp_path):
+    from nw08_editor import emit_graph_text
+    doc, film_graph, _ = source()
+    unrelated = ROOT / "fixtures/nw05/procedural_image.nwgraph"
+    graph = compiler.load_graph(unrelated)
+    assert measure.film_memory_budget(unrelated) == 64 * 1024**2
+    for key,node in film_graph.nodes.items():
+        if node.operator_id in {"nw.render.present","nw.render.film"}:
+            continue
+        node.node_id = "unused_"+key
+        node.inputs = {port:("unused_"+src,out) for port,(src,out) in node.inputs.items()}
+        graph.nodes[node.node_id] = node
+    mixed = tmp_path/"mixed.nwgraph"
+    mixed.write_text(emit_graph_text(graph))
+    assert measure.film_memory_budget(mixed) == 64 * 1024**2
+
+
+@pytest.mark.parametrize("size", [(640,360),(1280,720)])
+def test_native_intermediate_presets_lower_editable_graph(tmp_path, size):
+    path = tmp_path/"variant.nwgraph"
+    doc, original, _ = source()
+    production.write_native_variant(ROOT,doc,size,path)
+    g = compiler.load_graph(path)
+    _, dispatch, work = film.admit_film(g,g.nodes["film"])
+    assert dispatch.extent == size and dispatch.groups == ((size[0]+7)//8,(size[1]+7)//8,1)
+    assert work["work_units"] < work["work_limit"]
+    assert g.nodes["film"].params["scene"] == original.nodes["film"].params["scene"]
+
+
+def test_native_objective_rejects_missing_proof_and_slow_tails():
+    import nw13_physical_film as handoff
+    from copy import deepcopy
+    metric = {"status":"observed","p95_ms":12,"count":450}
+    sample = {"status":"observed","rendered_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
+              "audio_counters":{"underruns":0},"presentmon":{"gpu_time":metric,"display_intervals":dict(metric)}}
+    def verdict(samples,device="pci:10de:2803"):
+        return handoff.native_objective(samples,device=device,qualified=True,correct=True)
+    assert verdict([sample]*3)=="met"
+    assert verdict([sample]*2)=="not_qualified"
+    assert verdict([sample]*3,device="pci:10de:2c05")=="not_qualified"
+    bad=deepcopy(sample);bad["presentmon"]["display_intervals"]["count"]=2
+    assert verdict([bad,sample,sample])=="unavailable"
+    bad=deepcopy(sample);bad["presentmon"]["gpu_time"]["p95_ms"]=22
+    assert verdict([bad,sample,sample])=="below_target"
+    bad=deepcopy(sample);bad["audio_counters"]["underruns"]=1
+    assert verdict([bad,sample,sample])=="below_target"
+
+
+def test_unrecognized_or_incomplete_native_samples_never_qualify(tmp_path, monkeypatch):
+    import nw13_physical_film as h
+    prefix = """NW14_COMPLETE_SONG=1
+NW14_FOREGROUND=1
+NW14_EXTENT_STABLE=1
+NW14_TRACE_OVERFLOW=0
+AUDIO_STARVATION_OBSERVATIONS=0
+AUDIO_CLOCK_DISCONTINUITIES=0
+AUDIO_OBSERVED_UNDERRUNS=0
+"""
+    refresh = "AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"75","1","450","288000"])+"\n"
+    stamps = "".join(f"NW14_RENDER_SAMPLE={i*640},{i*13333},{i*13333+5000}\n" for i in range(450))
+    size = [1920,1080]
+    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":450,
+            "successful_present_calls":450,"present_sync_interval":1,"native_startup_us":100}
+    launch={"returncode":0,"timed_out":False}
+    metric={"status":"observed","p95_ms":13.3,"count":450}
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"gpu_time":metric,"display_intervals":metric,"bound_rows":450})
+    def run(text):
+        (tmp_path/"stdout.bin").write_text(text)
+        return h.native_sample(tmp_path,launch,native,size)
+    good = prefix+refresh+stamps
+    row = run(good)
+    assert row["rendered_fps"] == 75 and row["elapsed_s"]==6
+    assert h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True)=="met"
+    for marker in ("NW14_COMPLETE_SONG=1","NW14_FOREGROUND=1","NW14_EXTENT_STABLE=1","NW14_TRACE_OVERFLOW=0"):
+        assert run(good.replace(marker,"missing"))["status"]=="unavailable"
+    assert run(good.replace("NW14_RENDER_SAMPLE=640,", "NW14_RENDER_SAMPLE=0,"))["status"]=="unavailable"
+    assert run(good.replace(refresh,""))["status"]=="unavailable"
+    native["present_extent"] = [1280,720]
+    assert run(good)["status"]=="unavailable"
+
+
+def test_hierarchy_is_charged_in_small_profile_without_emitter():
+    doc=production.load_production(ROOT,"fixtures/nw13/hotel_corridor.production.json")
+    graph,_=production.film_graph(ROOT,doc)
+    root=graph.nodes["film"]
+    settings=json.loads(root.params["production"][0])
+    settings.pop("particles",None)
+    settings["rendering"].update(width=37,height=40)
+    graph.settings.update(nw05_output_width="37",nw05_output_height="40")
+    root.params["production"]=[json.dumps(settings)]
+    with pytest.raises(ValueError,match="evaluation budget"):
+        film.admit_film(graph,root)

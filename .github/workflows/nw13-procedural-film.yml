@@ -73,6 +73,7 @@ jobs:
           tests/test_nw13_provenance_and_catalog.py
           tests/test_nw13_work_graph_bundle.py
           tests/test_nw13_physical_film.py
+          tests/test_nw14_native.py
       - name: Regenerate fixed-tick frames and contact sheet
         run: |
           PYTHONPATH=tools python - <<'PY'
@@ -211,6 +212,7 @@ jobs:
           tests/test_nw13_provenance_and_catalog.py
           tests/test_nw13_work_graph_bundle.py
           tests/test_nw13_physical_film.py
+          tests/test_nw14_native.py
       - name: Independently export, smoke-test and measure common/optional artifacts
         shell: pwsh
         run: |
@@ -270,24 +272,27 @@ jobs:
           $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
           $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
           $runtime = python -c "import sys; print(sys.base_prefix)"
-          python tools/nw13_physical_film.py stage --repo . --emitted build/nw13-inspection-build --probe $probe `
-            --inspection-production fixtures/nw13/hotel_corridor.inspection.production.json --template $template --dxc $dxc `
-            --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
-            --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
-            --revision $env:GITHUB_SHA --output build/nw13-physical-film/inspection-physical.zip `
-            --receipt build/nw13-physical-film/inspection-physical.receipt.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $receipt = Get-Content build/nw13-physical-film/inspection-physical.receipt.json -Raw | ConvertFrom-Json
-          @(
-            "### NW-13 physical inspection handoff (CI built; not run in CI or on physical hardware)"
-            "Measured source revision: $($receipt.revision)"
-            "Measured source tree: $($receipt.tree)"
-            "Native raster: $($receipt.render_size -join ' x ')"
-            "Inner inspection-physical.zip SHA-256: $($receipt.archive_sha256)"
-            "film-physical.json SHA-256: $($receipt.index_sha256)"
-            "Packaged arms: $($receipt.arms -join ', ')"
-            "Image evidence: $($receipt.image_reference); no hosted image/oracle/performance claim."
-          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          foreach ($profile in @("inspection", "native")) {
+            $source = if ($profile -eq "inspection") { "fixtures/nw13/hotel_corridor.inspection.production.json" } else { "fixtures/nw14/hotel_corridor.production.json" }
+            $out = "build/nw13-physical-film/$profile-physical"
+            python tools/nw13_physical_film.py stage --repo . --emitted "build/nw13-$profile-build" --probe $probe `
+              --inspection-production $source --template $template --dxc $dxc `
+              --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
+              --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
+              --revision $env:GITHUB_SHA --output "$out.zip" --receipt "$out.receipt.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $receipt = Get-Content "$out.receipt.json" -Raw | ConvertFrom-Json
+            @(
+              "### $profile physical handoff (built; physical execution not performed in CI)"
+              "Measured source revision: $($receipt.revision)"
+              "Measured source tree: $($receipt.tree)"
+              "Native raster: $($receipt.render_size -join ' x ')"
+              "Inner $profile-physical.zip SHA-256: $($receipt.archive_sha256)"
+              "film-physical.json SHA-256: $($receipt.index_sha256)"
+              "Packaged arms: $($receipt.arms -join ', ')"
+              "Image reference: $($receipt.image_reference); no hosted performance claim."
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
       - name: Upload the sealed physical inspection handoff
         uses: actions/upload-artifact@v4
         with:
@@ -295,6 +300,15 @@ jobs:
           path: |
             build/nw13-physical-film/inspection-physical.zip
             build/nw13-physical-film/inspection-physical.receipt.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload native Full HD physical bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: nw14-film-native-physical-${{ github.sha }}
+          path: |
+            build/nw13-physical-film/native-physical.zip
+            build/nw13-physical-film/native-physical.receipt.json
           if-no-files-found: error
           retention-days: 14
       # This is independent of the film validation. A failing film step

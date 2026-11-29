@@ -431,7 +431,14 @@ class Renderer:
         *,
         action_tick: int | None = None,
         film_cycle: bool = False,
+        region: tuple[int, int, int, int] | None = None,
     ) -> list[float]:
+        x0, y0, x1, y1 = region or (0, 0, self.width, self.height)
+        width, height = x1-x0, y1-y0
+        if (not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height)
+                or len(depth) != width*height or len(image) != width*height*4
+                or (region is not None and not film_cycle)):
+            raise RenderError("invalid film particle crop/depth")
         emitter = particles.compile_emitter(emitter_document)
         step = max(0, (tick if action_tick is None else action_tick) // particles.TICKS_PER_STEP)
         state = (particles.film_particles(emitter, step) if film_cycle else
@@ -448,20 +455,21 @@ class Renderer:
                 continue
             px, py, z = projected
             radius = max(0.6, particle.size * self.width / max(0.1, z))
-            for y in range(max(0, int(py - radius)), min(self.height, int(py + radius) + 1)):
-                for x in range(max(0, int(px - radius)), min(self.width, int(px + radius) + 1)):
-                    if z > depth[y * self.width + x] + emitter.depth_bias:
+            for y in range(max(y0, int(py - radius)), min(y1, int(py + radius) + 1)):
+                for x in range(max(x0, int(px - radius)), min(x1, int(px + radius) + 1)):
+                    pixel = (y-y0)*width+(x-x0)
+                    if z > depth[pixel] + emitter.depth_bias:
                         continue
                     dx = (x + 0.5 - px) / radius
                     dy = (y + 0.5 - py) / radius
                     strength = max(0.0, 1.0 - dx * dx - dy * dy)
                     if strength <= 0.0:
                         continue
-                    index = (y * self.width + x) * 4
+                    index = pixel * 4
                     for channel in range(3):
                         rgba[index + channel] = max(rgba[index + channel], tint[channel] * (1.0 if film_cycle else strength))
                     rgba[index + 3] = max(rgba[index + 3], min(1.0, strength * 0.8))
-        return particles.composite(image, rgba, width=self.width, height=self.height)
+        return particles.composite(image, rgba, width=width, height=height)
 
 
 def render_backend(

@@ -136,17 +136,21 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     [loop]
     while (query.Proceed()) {
         uint index=query.CandidatePrimitiveIndex();
-        if (index!=ignored && index<OBJECT_COUNT &&
-            traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit)) {
-            if (occlusion) { query.Abort(); return true; }
-            query.CommitProceduralPrimitiveHit(hit.distance);
+        if (index!=ignored && index<OBJECT_COUNT) {
+            if (traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit)) {
+                if (occlusion) { query.Abort(); return true; }
+                query.CommitProceduralPrimitiveHit(hit.distance);
+            }
         }
     }
 #else
     [loop]
     for (uint mask=candidateMask(origin,ray,begin,hit.distance);mask;mask &= mask-1u) {
         uint index=firstbitlow(mask);
-        if (index!=ignored && traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit) && occlusion) return true;
+        if (index!=ignored) {
+            bool found=traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
+            if (found && occlusion) return true;
+        }
     }
 #endif
     if (hit.objectId==0xffffffffu) return false;

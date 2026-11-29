@@ -1261,9 +1261,9 @@ ResourceDescriptor RenderImageDescriptor() {
 
 ResourceDescriptor FilmFrameDescriptor(bool depth = false) {
     ResourceDescriptor descriptor = RenderImageDescriptor();
-    descriptor.max_width = 512u;
-    descriptor.max_height = 288u;
-    descriptor.max_bytes = 512ull * 288ull * (depth ? 4ull : 16ull);
+    descriptor.max_width = 1920u;
+    descriptor.max_height = 1080u;
+    descriptor.max_bytes = 1920ull * 1080ull * (depth ? 4ull : 16ull);
     descriptor.format_class = depth ? "positive_view_depth_r32_float" : "rgba32_float_opaque";
     return descriptor;
 }

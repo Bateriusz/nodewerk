@@ -542,7 +542,7 @@ def test_native_capture_rejects_truncated_or_nonfinite_readback(tmp_path):
         measure._read_capture(path, (1, 1))
 
 
-@pytest.mark.parametrize("profile", ["hotel_corridor", "hotel_corridor.inspection"])
+@pytest.mark.parametrize("profile", ["nw13/hotel_corridor", "nw13/hotel_corridor.inspection", "nw14/hotel_corridor"])
 def test_release_film_shaders_validate_and_report_actual_bytes(tmp_path, profile):
     import os
     import shutil
@@ -555,7 +555,7 @@ def test_release_film_shaders_validate_and_report_actual_bytes(tmp_path, profile
     dxc = shutil.which("dxc")
     if dxc is None:
         pytest.skip("real DXC is unavailable")
-    document = production.load_production(REPO_ROOT, REPO_ROOT / f"fixtures/nw13/{profile}.production.json")
+    document = production.load_production(REPO_ROOT, REPO_ROOT / f"fixtures/{profile}.production.json")
     graph = compiler.load_graph(REPO_ROOT / document["graph"])
     spec = nw13_film.resolve_dispatch(graph, graph.nodes["film"])
     shaders, diagnostics = compiler.lower_to_fused_hlsl(graph)

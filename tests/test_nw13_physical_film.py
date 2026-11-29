@@ -12,6 +12,8 @@ import zipfile
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
 import nw03_compiler
 import nw05_export
 import nw09_export
@@ -337,7 +339,7 @@ def test_timing_uses_only_current_process_clock_and_swapchain(tmp_path, clock, c
         "start_qpc_ms": 1000, "end_qpc_ms": 4000}, 1)
     if reason is None:
         assert report["status"] == ("partial" if v2 else "observed")
-        assert report["gpu_time"] == {"status": "observed", "count": 5, "median_ms": 2}
+        assert report["gpu_time"] == {"status": "observed", "count": 5, "median_ms": 2, "p95_ms": 2, "over_60hz_budget": 0}
         if v2:
             assert report["cpu_submit"] == {"status": "unavailable", "reason": "present_api_time_not_reported_by_schema"}
         else:
@@ -373,16 +375,18 @@ def test_optional_collector_classifies_actual_permission_without_disclosing_priv
     assert ("administrator" in report.get("action", "")) is (reason == "etw_access_denied")
 
 
-def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_hosted_execution(tmp_path, monkeypatch):
+@pytest.mark.parametrize("native", [False, True], ids=["inspection", "native"])
+def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_hosted_execution(tmp_path, monkeypatch, native):
     from nw13_physical_inspection import build
 
-    relative = "fixtures/nw13/hotel_corridor.inspection.production.json"
+    relative = "fixtures/nw14/hotel_corridor.production.json" if native else "fixtures/nw13/hotel_corridor.inspection.production.json"
     if not (ROOT / relative).is_file():
         pytest.skip("the separately authored native inspection profile is not in this checkout")
     repo = tmp_path / "repo"
     repo.mkdir()
     d = nw13_production.load_production(ROOT, relative)
-    assert [d["rendering"][key] for key in ("width", "height")] == [320, 180]
+    size = [1920,1080] if native else [320,180]
+    assert [d["rendering"][key] for key in ("width", "height")] == size
     sources = [relative, d["graph"], d["song"], "tools/nw13/run-film.ps1",
                *(f"tools/{name}" for name in handoff.HELPERS)]
     for source in sources:
@@ -406,14 +410,14 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
         assert graph_path.read_bytes() == (repo / d["graph"]).read_bytes()
         assert template == player and dxc.is_file()
         assert revision == git("rev-parse", "HEAD")
-        calls.append((delivered.relative_to(emitted).as_posix(), build_path))
+        calls.append((delivered.relative_to(emitted).as_posix() if delivered.is_relative_to(emitted) else "dxr-copy", build_path))
         if selection:
             assert selection["capability_provenance"] == "compile_target_only_not_observed"
             selection = {**selection, "revision": revision}
         # Exercise the real container/manifest/PE readers only. Reuse the
         # previous known-good package fixture and overwrite its NWAS entirely.
         raw = nwp.encode_package(replace(base_artifact, audio_song=song))
-        link = {"package_sha256": handoff.digest(raw), "present_geometry": {"width": 320, "height": 180}}
+        link = {"package_sha256": handoff.digest(raw), "present_geometry": {"width": size[0], "height": size[1]}}
         if selection:
             link["film_lowering"] = selection
         nw05_export._refresh_manifest_sha256(link)
@@ -422,19 +426,19 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
         delivered.mkdir(parents=True)
         for filename, data in ((handoff.PLAYER, executable), ("common.nwp", raw), ("link-manifest.json", manifest)):
             (delivered / filename).write_bytes(data)
-        return {"executable_sha256": handoff.digest(executable), "package_sha256": handoff.digest(raw),
+        return {"dependency_identities": [], "executable_sha256": handoff.digest(executable), "package_sha256": handoff.digest(raw),
                 "manifest_file_sha256": handoff.digest(manifest), "manifest_sha256": link["manifest_sha256"],
                 "audio_song_sha256": handoff.digest(song)}
 
     # Reuse the regular graph's real NWP codec fixture without pretending
     # Python could produce a native high-resolution Windows shader/PE here.
-    base_result = nw05_export.export_graph(ROOT / nw13_production.load_production(ROOT, PRODUCTION)["graph"],
+    base_result = nw05_export.export_graph(ROOT / d["graph"],
         tmp_path / "base-codec", allow_test_payloads=True, dxc_executable=str(dxc))
     base_artifact = base_result.artifacts[nwp.COMMON_PROFILE_ID].package
     build(repo, Path(relative), emitted, player, dxc, revision, windows=True, export=fake_export,
           describe=lambda result: result)
-    assert [lane for lane, _ in calls] == list(handoff.ARMS.values())
-    assert len({build_path for _, build_path in calls}) == 3
+    assert [lane for lane, _ in calls] == [*handoff.ARMS.values(), *(["dxr-copy"] if native else [])]
+    assert len({build_path for _, build_path in calls}) == (4 if native else 3)
     observed = json.loads((emitted / handoff.INSPECTION_INPUT).read_text())
     assert observed["hosted_execution"] == "not_run"
     assert set(observed["ticks"]) >= set(d["fixed_ticks"])
@@ -448,9 +452,9 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
                             revision=revision, inspection=True)
     root, ids = unpack(tmp_path, (archive, receipt))
     result = handoff.verify(root, **ids)
-    assert result["image_reference"] == handoff.PEER
-    assert result["render_size"] == verify_packaged_cli(tmp_path, root, ids)["render_size"] == [320, 180]
-    assert not (root / "reference").exists()
+    assert result["image_reference"] == (handoff.CROPS if native else handoff.PEER)
+    assert result["render_size"] == verify_packaged_cli(tmp_path, root, ids)["render_size"] == size
+    assert (root / "reference").exists() == native
     assert result["graph_sha256"] == handoff.sha(repo / d["graph"])
 
 

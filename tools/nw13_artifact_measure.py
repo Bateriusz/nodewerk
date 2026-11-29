@@ -135,9 +135,7 @@ def film_memory_budget(graph):
     # Four distinct full-raster buffers + retired frame slots + player overhead.
     # A bounded execution resource budget; this is NOT an artifact byte ceiling.
     document = nw03_compiler.load_graph(graph)
-    root = next(node for node in nw03_compiler._reachable_shader_roots(document)
-                if node.operator_id == nw13_film.OPERATOR)
-    return (512 if nw13_film.resolve_dispatch(document, root).profile == "production-v1" else 64) * 1024**2
+    return nw05_export.profile_memory_budget(document, default=64 * 1024**2)
 
 
 def _export(graph, directory, build, template, dxc, audio_payload=None, *, selection=None, revision=None):

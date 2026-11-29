@@ -109,38 +109,50 @@ def _basis(camera):
     return forward, right, up, math.tan(math.radians(camera.fov_degrees) * 0.5)
 
 
+def history_lookup(camera_now, camera_before, width, height):
+    """Return a shared reprojection for both complete and sparse CPU samples."""
+    f, r, up, tan = _basis(camera_now)
+    pf, pr, pu, ptan = _basis(camera_before)
+
+    def lookup(x, y, depth):
+        if not camera_now.near <= depth <= camera_now.far:
+            return None
+        vertical = (1.0 - 2.0 * (y + 0.5) / height) * tan
+        horizontal = (2.0 * (x + 0.5) / width - 1.0) * tan * camera_now.aspect
+        point = tuple(camera_now.position[i] + depth * (f[i] + horizontal*r[i] + vertical*up[i])
+                      - camera_before.position[i] for i in range(3))
+        z = scenes._dot(point, pf)
+        if not camera_before.near <= z <= camera_before.far:
+            return None
+        old_x = 0.5 + scenes._dot(point, pr) / (2.0 * ptan * z * camera_before.aspect)
+        old_y = 0.5 - scenes._dot(point, pu) / (2.0 * ptan * z)
+        if not 0 <= old_x < 1 or not 0 <= old_y < 1:
+            return None
+        return int(old_x * width), int(old_y * height), z
+    return lookup
+
+
+def blend_sample(result, pixel, old_pixels, old, weight):
+    for channel in range(3):
+        i = pixel*4 + channel
+        result[i] = result[i] * (1.0 - weight) + old_pixels[old*4+channel] * weight
+
+
 def composite(current, previous, *, width, height, weight, depth_tolerance):
     """Reproject one raw scene sample. Reject disocclusion and absent depth."""
     current_pixels, current_depth, camera_now = current
     if previous is None or weight == 0:
         return current_pixels
     previous_pixels, previous_depth, camera_before = previous
-    f, r, up, tan = _basis(camera_now)
-    pf, pr, pu, ptan = _basis(camera_before)
+    lookup = history_lookup(camera_now, camera_before, width, height)
     result = list(current_pixels)
-    for y in range(height):
-        vertical = (1.0 - 2.0 * (y + 0.5) / height) * tan
-        for x in range(width):
-            pixel = y * width + x
-            depth = current_depth[pixel]
-            if not camera_now.near <= depth <= camera_now.far:
-                continue
-            horizontal = (2.0 * (x + 0.5) / width - 1.0) * tan * camera_now.aspect
-            point = tuple(camera_now.position[i] + depth * (f[i] + horizontal*r[i] + vertical*up[i])
-                          - camera_before.position[i] for i in range(3))
-            z = scenes._dot(point, pf)
-            if not camera_before.near <= z <= camera_before.far:
-                continue
-            old_x = 0.5 + scenes._dot(point, pr) / (2.0 * ptan * z * camera_before.aspect)
-            old_y = 0.5 - scenes._dot(point, pu) / (2.0 * ptan * z)
-            if not 0 <= old_x < 1 or not 0 <= old_y < 1:
-                continue
-            old = int(old_y * height) * width + int(old_x * width)
-            if abs(previous_depth[old] - z) > depth_tolerance:
-                continue
-            for channel in range(3):
-                i = pixel*4 + channel
-                result[i] = current_pixels[i] * (1.0 - weight) + previous_pixels[old*4+channel] * weight
+    for pixel, depth in enumerate(current_depth):
+        source = lookup(pixel % width, pixel // width, depth)
+        if source:
+            x,y,z = source
+            old = y*width+x
+            if abs(previous_depth[old] - z) <= depth_tolerance:
+                blend_sample(result, pixel, previous_pixels, old, weight)
     return result
 
 

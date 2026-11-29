@@ -332,13 +332,37 @@ def transport_trace(production: Mapping[str, Any], repo_root: Path, *,
     return result
 
 
+def write_native_variant(repo_root, production, extent, destination):
+    """An editable production graph at a chosen internal raster, not a resized window."""
+    from nw08_editor import emit_graph_text
+    if extent not in {(640,360), (1280,720), (1920,1080)}:
+        raise ProductionError("native preset must be 640x360, 1280x720, or 1920x1080")
+    graph, _ = film_graph(repo_root, production)
+    root, = nw03_compiler._reachable_shader_roots(graph)
+    settings = json.loads(root.params["production"][0])
+    settings["rendering"].update(width=extent[0], height=extent[1], work_profile="production-v1")
+    root.params["production"] = [json.dumps(settings, sort_keys=True, separators=(",",":"))]
+    graph.settings.update(nw05_output_width=str(extent[0]), nw05_output_height=str(extent[1]))
+    nw13_film.admit_film(graph, root)
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    with destination.open("x",encoding="utf-8",newline="\n") as out:
+        out.write(emit_graph_text(graph))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Report authored film raster admission, not GPU timing")
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--production", type=Path, default=Path("fixtures/nw13/hotel_corridor.inspection.production.json"))
+    parser.add_argument("--native-preset", choices=("640x360","1280x720","1920x1080"))
+    parser.add_argument("--write-graph",type=Path,help="new editable graph for --native-preset")
     args = parser.parse_args(argv)
+    if bool(args.native_preset) != bool(args.write_graph):
+        parser.error("--native-preset and --write-graph are required together")
     root = args.repo_root.resolve()
     document = load_production(root, args.production)
+    if args.native_preset:
+        write_native_variant(root,document,tuple(map(int,args.native_preset.split("x"))),args.write_graph)
+        return 0
     validation = validate_production(root, document)
     if not validation["ok"]:
         parser.exit(1, json.dumps(validation["diagnostics"]) + "\n")
