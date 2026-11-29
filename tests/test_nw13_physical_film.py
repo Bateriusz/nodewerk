@@ -533,3 +533,19 @@ def test_reanalyze_entrypoint_binds_legacy_sidecars_without_rewriting_them(tmp_p
     handoff.write_json(launch, original)
     assert handoff.main(cli()) == 2
     assert "does not name the selected verified arm" in capsys.readouterr().err
+
+
+def test_v2_deliveries_use_physical_display_timestamp_not_submission_or_interval_count(tmp_path):
+    # 75 app submits + a synthetic generator row. All submits are in the
+    # first CPU second; physical latency moves one to the second display window.
+    csv_path=tmp_path/handoff.timing.PRESENTMON_CSV
+    header="Application,ProcessID,SwapChainAddress,SyncInterval,CPUStartQPCTime,FrameTime,CPUBusy,GPUTime,DisplayLatency,DisplayedTime,FrameType"
+    rows=[f"{handoff.PLAYER},500,0x01,1,{2000+i*10},10,1,5,{1100 if i==74 else 10},{'NA' if i==0 else 13},Application" for i in range(75)]
+    rows.append(f"{handoff.PLAYER},500,0x01,1,2800,10,1,5,20,13,Intel XeSS-FG")
+    csv_path.write_text("\n".join([header,*rows]))
+    metadata=fixture_collector(tmp_path/"PresentMon.exe",csv_path,handoff.sha(csv_path))
+    metadata["command"]+=["--v2_metrics","--track_frame_type"]
+    launch={"pid":500,"start_qpc_ms":1000,"end_qpc_ms":6000,"presentmon":csv_path.name}
+    obs=handoff.performance(tmp_path,launch,1,metadata=metadata,warmup_ms=0,delivery_seconds=2)
+    assert obs["gpu_time"]["count"]==75 and obs["display_intervals"]["count"]==74
+    assert obs["observed_displayed_app_frames"]==75 and obs["full_second_display_counts"]==[74,1]

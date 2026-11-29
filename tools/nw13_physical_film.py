@@ -53,6 +53,9 @@ HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 LUID = re.compile(r"[0-9a-fA-F]{8}:[0-9a-fA-F]{8}")
 PRESENTMON_WARMUP_MS = 1000
+# Native steady_clock endpoints are truncated to microseconds. Two endpoint
+# subtractions introduce <1 microsecond interval error (not 1 millisecond).
+NATIVE_MS_LIMIT = 1000 / 60 + .001
 
 
 class HandoffError(ValueError):
@@ -453,7 +456,7 @@ def stage(*, repo: Path, emitted: Path, probe: Path, python_root: Path, output: 
             "arms": sorted(arms), "render_size": size, "image_reference": values["image_reference"]}
 
 
-def capture_process(command, output: Path, *, cwd: Path, env=None, timeout=60, presentmon=None, collector_seconds=5):
+def capture_process(command, output: Path, *, cwd: Path, env=None, timeout=60, presentmon=None, collector_seconds=5, track_frame_type=False):
     output.mkdir()
     timed_out = False
     with (output / "stdout.bin").open("wb") as stdout, (output / "stderr.bin").open("wb") as stderr:
@@ -465,7 +468,8 @@ def capture_process(command, output: Path, *, cwd: Path, env=None, timeout=60, p
                 if presentmon:
                     try:
                         capture = timing.run_presentmon(presentmon, process_id=proc.pid, run_seconds=collector_seconds,
-                                                        run_dir=output, run_index=output.parent.name)
+                                                        run_dir=output, run_index=output.parent.name,
+                                                        **({"track_frame_type":True} if track_frame_type else {}))
                     except timing.PresentMonError as exc:
                         capture_failure = timing.presentmon_unavailable(exc.code, exc.exit_code)
                     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, UnicodeError) as exc:
@@ -529,7 +533,7 @@ def device_report(output: Path, launch: dict, adapter: dict, driver: str, *, log
 
 
 def performance(output: Path, launch: dict, sync_interval: int | None, *,
-                historical_csv_sha: str | None = None, metadata: dict | None = None, warmup_ms=PRESENTMON_WARMUP_MS) -> dict:
+                historical_csv_sha: str | None = None, metadata: dict | None = None, warmup_ms=PRESENTMON_WARMUP_MS, delivery_seconds=None) -> dict:
     failure = launch.get("presentmon_error")
     if isinstance(failure, dict):
         # Only the current collector produces structured diagnostic values.
@@ -561,24 +565,37 @@ def performance(output: Path, launch: dict, sync_interval: int | None, *,
             if math.isfinite(center):
                 return {"status": "observed", "count": len(values), "median_ms": center,
                         "p95_ms": sorted(values)[math.ceil(.95*len(values))-1],
-                        "over_60hz_budget": sum(v > 1000/60 for v in values)}
+                        "over_60hz_budget": sum(v > NATIVE_MS_LIMIT for v in values)}
         return unavailable("insufficient_process_bound_samples")
     observations = {key: metric(samples[key]) for key in ("gpu_time", "cpu_submit", "display_intervals")}
     if not samples["cpu_submit_reported"]:
         observations["cpu_submit"] = unavailable("present_api_time_not_reported_by_schema")
+    displays = samples.get("display_qpc_ms")
+    delivery = {}
+    if delivery_seconds is not None and displays:
+        # Align complete seconds to first scanout, not process launch. A fixed
+        # display pipeline latency is not a throughput drop. Count distinct
+        # scanouts only. Also retain the startup latency separately.
+        offsets_us = [round((q-displays[0])*1000) for q in displays]
+        from bisect import bisect_left
+        counts = [bisect_left(offsets_us,(i+1)*1_000_000)-bisect_left(offsets_us,i*1_000_000)
+                  for i in range(int(delivery_seconds))]
+        delivery = {"observed_displayed_app_frames":len(displays), "full_second_display_counts":counts,
+                    "first_display_after_launch_ms":displays[0]-start}
     return {"status": "observed" if all(observations[key]["status"] == "observed" for key in ("gpu_time", "cpu_submit"))
             else "partial" if any(obs["status"] == "observed" for obs in observations.values())
             else "unavailable",
-            **observations, "raw_csv_sha256": samples["csv_sha256"], "bound_rows": samples["bound_rows"],
+            **observations, **delivery,
+            "raw_csv_sha256": samples["csv_sha256"], "bound_rows": samples["bound_rows"],
             "clock": "absolute_qpc_ms", "clock_schema": samples["clock_schema"]}
 
 
-def native_sample(directory, launch, native, size):
+def native_sample(directory, launch, native, size, *, bundle_identity):
     """Use actual completed renderAtTick calls, not Present count as FPS."""
     out = host.decode_windows_output((directory / "stdout.bin").read_bytes())
     samples = [(int(t),int(a),int(b)) for t,a,b in re.findall(
         r"^NW14_RENDER_SAMPLE=([0-9]+),([0-9]+),([0-9]+)\r?$",out,re.M)]
-    refresh = re.findall(r"^AUDIO_PLAYBACK_EVIDENCE_V1=[a-fA-F0-9]{64},[a-fA-F0-9]{64},"
+    refresh = re.findall(r"^AUDIO_PLAYBACK_EVIDENCE_V1=([a-fA-F0-9]{64}),([a-fA-F0-9]{64}),"
                          r"([0-9]+),([0-9]+),([0-9]+),([0-9]+)\r?$",out,re.M)
     if (launch["returncode"] != 0 or launch["timed_out"] or not native["same_adapter"] or
             native["source_extent"] != size or native["present_extent"] != size or
@@ -588,14 +605,22 @@ def native_sample(directory, launch, native, size):
             counter(out,"NW14_COMPLETE_SONG")!=1 or counter(out,"NW14_FOREGROUND")!=1 or
             counter(out,"NW14_EXTENT_STABLE")!=1 or counter(out,"NW14_TRACE_OVERFLOW")!=0 or len(refresh)!=1):
         return unavailable("incomplete_or_unmatched_native_trace")
-    num,den,presents,clock = map(int,refresh[0])
+    endpoint, display, *numbers = refresh[0]
+    num,den,presents,clock = map(int,numbers)
     if not num or not den or presents != len(samples) or clock < samples[-1][0]:
         return unavailable("missing_stable_display_or_audio_clock")
+    divisor = math.gcd(num,den)
+    # Only a bundle-scoped fingerprint is shareable; persistent endpoint and
+    # monitor digests remain in the private native logs. Compare exact refresh
+    # rationals (60000/1001 is not 60/1) and swap-chain sync mode.
+    setup = {"endpoint_display_binding":digest(f"{bundle_identity}:{endpoint.lower()}:{display.lower()}".encode("ascii")),
+             "refresh_numerator":num//divisor,"refresh_denominator":den//divisor,
+             "present_sync_interval":native["present_sync_interval"]}
     elapsed = max(clock/48000, samples[-1][2]/1e6)
     def dist(values):
         return {"p50_ms":statistics.median(values),"p95_ms":sorted(values)[math.ceil(.95*len(values))-1],
-                "over_60hz_budget":sum(v>1000/60 for v in values)}
-    metrics = performance(directory,launch,native["present_sync_interval"],warmup_ms=0)
+                "over_60hz_budget":sum(v>NATIVE_MS_LIMIT for v in values)}
+    metrics = performance(directory,launch,native["present_sync_interval"],warmup_ms=0,delivery_seconds=elapsed)
     # Include startup-to-first-render and final render-to-end of song: neither
     # truncation nor an unusually late last frame may produce a false pass.
     times = [0,*[s[2]/1000 for s in samples], elapsed*1000]
@@ -606,18 +631,24 @@ def native_sample(directory, launch, native, size):
     one_second_counts = [bisect_right(completed,(s+1)*1_000_000)-bisect_right(completed,s*1_000_000)
                          for s in range(full_seconds)]
     audio_keys = ("AUDIO_STARVATION_OBSERVATIONS","AUDIO_CLOCK_DISCONTINUITIES","AUDIO_OBSERVED_UNDERRUNS")
-    return {"status":"observed","rendered_frames":len(samples),"rendered_fps":len(samples)/elapsed,
+    displayed = metrics.get("observed_displayed_app_frames")
+    return {"status":"observed","setup":setup,"rendered_frames":len(samples),"rendered_fps":len(samples)/elapsed,
             "elapsed_s":elapsed,"render_intervals":dist(intervals),"refresh_hz":num/den,
             "full_second_render_counts":one_second_counts,"raw_collector_rows":metrics.get("bound_rows"),
-            "presented_fps_lower_bound":metrics.get("display_intervals",{}).get("count",0)/elapsed,
+            "displayed_app_frames":displayed,"full_second_display_counts":metrics.get("full_second_display_counts"),
+            "presented_fps_lower_bound":displayed/elapsed if isinstance(displayed,int) and 0<=displayed<=len(samples) else None,
             "cpu_render_call_including_submit_and_wait":dist([(b-a)/1000 for _,a,b in samples]),
             "raw_stdout_sha256":sha(directory/"stdout.bin"),"presentmon":metrics,
             "startup_us":native["native_startup_us"],"audio_counters":{k:counter(out,k) for k in audio_keys}}
 
 
-def native_objective(samples, *, device, qualified, correct):
+def native_objective(samples, *, device, qualified, correct, warmup_setup):
     if device != "pci:10de:2803" or not qualified or not correct or len(samples)!=3:
         return "not_qualified"
+    if not warmup_setup or warmup_setup.get("present_sync_interval") is None:
+        return "unavailable"
+    if any(row.get("setup") != warmup_setup for row in samples):
+        return "unavailable"
     for row in samples:
         if row.get("status")!="observed":
             return "unavailable"
@@ -625,15 +656,34 @@ def native_objective(samples, *, device, qualified, correct):
         etw = row["presentmon"]
         gpu = etw.get("gpu_time",{})
         display = etw.get("display_intervals",{})
-        if (any(v is None for v in counters) or
+        if (row["presented_fps_lower_bound"] is None or not row["full_second_display_counts"] or
+                len(row["full_second_display_counts"]) != len(row["full_second_render_counts"]) or any(v is None for v in counters) or
                 any(v.get("status") != "observed" or v["count"] < .95*row["rendered_frames"]
                     for v in (gpu,display))):
             return "unavailable"
         if (not row["full_second_render_counts"] or row["rendered_fps"] < 60 or
-                min(row["full_second_render_counts"]) < 60 or row["presented_fps_lower_bound"] < 60 or any(counters) or
-                max(row["render_intervals"]["p95_ms"],gpu["p95_ms"],display["p95_ms"]) > 1000/60):
+                min(row["full_second_render_counts"]) < 60 or min(row["full_second_display_counts"]) < 60 or row["presented_fps_lower_bound"] < 60 or any(counters) or
+                max(row["render_intervals"]["p95_ms"],gpu["p95_ms"],display["p95_ms"]) > NATIVE_MS_LIMIT):
             return "below_target"
     return "met"
+
+
+def evidence_exit_code(result, *, collect_timing):
+    arms = result["arms"]
+    observed = [row for row in arms.values() if "functional" in row]
+    if result["image_reference"] == CROPS:
+        def complete(row):
+            return (row.get("functional",{}).get("status")=="pass" and
+                    row.get("correctness",{}).get("status")=="pass" and bool(row.get("budgets")) and
+                    all(v=="pass" for v in row["budgets"].values()))
+        if not all(complete(arms.get(name,{})) for name in ("common","fallback")):
+            return 1
+        # Optional failure is retained, but never downgrades an independently
+        # qualifying portable implementation. Fallback is a separate copy.
+        return int(collect_timing and not any(complete(row) and row.get("performance",{}).get("native_1080p60")=="met"
+                                              for row in observed))
+    return int(any(row["functional"]["status"]!="pass" or row["correctness"]["status"]=="fail"
+                   or "exceeded" in row["budgets"].values() for row in observed))
 
 
 def unavailable(code: str) -> dict:
@@ -722,6 +772,7 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
         size, ticks, thresholds = values["render_size"], values["ticks"], values["tolerances"]
         run_root = raw / "runs"
         run_root.mkdir()
+        experiment_setup = None
         for name in ARMS:
             if name not in values["arms"]:
                 report["arms"][name] = unavailable("not_built_by_hosted_capability")
@@ -763,12 +814,23 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             metrics["source_extent"] = native["source_extent"]
             metrics["present_extent"] = native["present_extent"]
             samples = []
+            warmup_setup = None
+            if native_run and shown:
+                warm = native_sample(lane/"visible",pilot,native,size,bundle_identity=index_sha)
+                warmup_setup = warm.get("setup")
+                # A native playback pilot must reach the end of the actual
+                # song on the bound display with stable audio, even without ETW.
+                shown = warm.get("status")=="observed" and all(v==0 for v in warm["audio_counters"].values())
+                metrics["warmup_audio"] = warm.get("audio_counters", unavailable("incomplete_song"))
+                if name == "common":
+                    experiment_setup = warmup_setup
             if native_run and shown and use_etw:
                 for rep in range(1,4):
                     folder = lane / f"timing-{rep:02d}"
                     launch = execute([check_arm(), *args],folder,cwd=lane,env=env,timeout=60,
-                                     presentmon=presentmon,collector_seconds=12)
-                    sample = native_sample(folder,launch,device_report(folder,launch,adapter,snapshot["driver_version"]),size)
+                                     presentmon=presentmon,collector_seconds=12,track_frame_type=True)
+                    sample = native_sample(folder,launch,device_report(folder,launch,adapter,snapshot["driver_version"]),size,
+                                           bundle_identity=index_sha)
                     samples.append(sample)
             metrics["vram_bytes"] = unavailable("no_process_scoped_video_memory_observation")
             budget = {}
@@ -850,9 +912,9 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             if native_run:
                 arm_report["correctness"]["absolute_graph_cpu_crops"] = bool(lane_reports) and all("graph_cpu_crops" in row for row in lane_reports)
                 arm_report["build_bytes_informational"] = arm.get("build_bytes")
-                arm_report["performance"] = {"warmup":"excluded","matched_samples":samples,
-                    "native_1080p60":native_objective(samples,device=report["host"]["device"],qualified=qualified,
-                                                      correct=correctness=="pass" and all(v=="pass" for v in budget.values()))}
+                arm_report["performance"] = {"warmup":"excluded","warmup_setup":warmup_setup,"matched_samples":samples,
+                    "native_1080p60":native_objective(samples,device=report["host"]["device"],qualified=qualified and experiment_setup == warmup_setup,
+                                                      warmup_setup=warmup_setup, correct=correctness=="pass" and all(v=="pass" for v in budget.values()))}
             report["arms"][name] = arm_report
             record()
         report["performance_comparison"] = {"status": "observations_only" if collect_timing else "unavailable",
@@ -1013,15 +1075,7 @@ def main(argv=None) -> int:
             print(json.dumps(reanalyze(**args), sort_keys=True))
         else:
             result = run(**args)
-            required = [row for row in result["arms"].values() if "functional" in row]
-            if result["image_reference"] == CROPS:
-                if not all(result["arms"].get(arm,{}).get("correctness",{}).get("status")=="pass"
-                           for arm in ("common","fallback")):
-                    return 1
-                if args["collect_timing"] and not any(row["performance"]["native_1080p60"]=="met" for row in required):
-                    return 1
-            return int(any(row["functional"]["status"] != "pass" or row["correctness"]["status"] == "fail"
-                           or "exceeded" in row["budgets"].values() for row in required))
+            return evidence_exit_code(result,collect_timing=args["collect_timing"])
         return 0
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(f"NW-13 physical handoff: {exc}", file=sys.stderr)

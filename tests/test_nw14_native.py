@@ -44,6 +44,9 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
             audio_song_payload=production.playback_song(ROOT, doc, graph=graph),
             dxc_executable=nw09_export._test_dxc(tmp_path / "dxc"))
     artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    generated = (tmp_path/"export"/"common.player.cpp").read_text()
+    for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report("):
+        assert fragment in generated
     model = artifact.manifest["film_workload"]
     assert artifact.size_report["stateful"]["memory_budget_bytes"] == measure.film_memory_budget(path)
     with pytest.raises(export.ExportError, match="budget"):
@@ -126,12 +129,21 @@ def test_native_objective_rejects_missing_proof_and_slow_tails():
     import nw13_physical_film as handoff
     from copy import deepcopy
     metric = {"status":"observed","p95_ms":12,"count":450}
-    sample = {"status":"observed","rendered_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
+    setup={"endpoint_display_binding":"salted","refresh_numerator":75,"refresh_denominator":1,"present_sync_interval":1}
+    sample = {"status":"observed","setup":setup,"rendered_frames":450,"rendered_fps":75,"full_second_render_counts":[75]*6,"full_second_display_counts":[75]*6,"presented_fps_lower_bound":74,"render_intervals":{"p95_ms":14},
               "audio_counters":{"underruns":0},"presentmon":{"gpu_time":metric,"display_intervals":dict(metric)}}
     def verdict(samples,device="pci:10de:2803"):
-        return handoff.native_objective(samples,device=device,qualified=True,correct=True)
+        return handoff.native_objective(samples,device=device,qualified=True,correct=True,warmup_setup=setup)
     assert verdict([sample]*3)=="met"
     assert verdict([sample]*2)=="not_qualified"
+    burst=deepcopy(sample);burst["full_second_display_counts"]=[75,75,56,75,75,75]
+    burst["presented_fps_lower_bound"]=431/6
+    assert verdict([burst,sample,sample])=="below_target"
+    for key,value in (("endpoint_display_binding","different"),("refresh_numerator",74),("present_sync_interval",0)):
+        changed=deepcopy(sample);changed["setup"][key]=value
+        assert verdict([sample,changed,sample])=="unavailable"
+    assert handoff.native_objective([sample]*3,device="pci:10de:2803",qualified=True,correct=True,
+                                    warmup_setup={**setup,"refresh_denominator":2})=="unavailable"
     assert verdict([sample]*3,device="pci:10de:2c05")=="not_qualified"
     bad=deepcopy(sample);bad["presentmon"]["display_intervals"]["count"]=2
     assert verdict([bad,sample,sample])=="unavailable"
@@ -158,14 +170,14 @@ AUDIO_OBSERVED_UNDERRUNS=0
             "successful_present_calls":450,"present_sync_interval":1,"native_startup_us":100}
     launch={"returncode":0,"timed_out":False}
     metric={"status":"observed","p95_ms":13.3,"count":450}
-    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"gpu_time":metric,"display_intervals":metric,"bound_rows":450})
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:{"gpu_time":metric,"display_intervals":metric,"bound_rows":450,"observed_displayed_app_frames":450,"full_second_display_counts":[75]*6})
     def run(text):
         (tmp_path/"stdout.bin").write_text(text)
-        return h.native_sample(tmp_path,launch,native,size)
+        return h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64)
     good = prefix+refresh+stamps
     row = run(good)
     assert row["rendered_fps"] == 75 and row["elapsed_s"]==6
-    assert h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True)=="met"
+    assert h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True,warmup_setup=row["setup"])=="met"
     for marker in ("NW14_COMPLETE_SONG=1","NW14_FOREGROUND=1","NW14_EXTENT_STABLE=1","NW14_TRACE_OVERFLOW=0"):
         assert run(good.replace(marker,"missing"))["status"]=="unavailable"
     assert run(good.replace("NW14_RENDER_SAMPLE=640,", "NW14_RENDER_SAMPLE=0,"))["status"]=="unavailable"
@@ -185,3 +197,62 @@ def test_hierarchy_is_charged_in_small_profile_without_emitter():
     root.params["production"]=[json.dumps(settings)]
     with pytest.raises(ValueError,match="evaluation budget"):
         film.admit_film(graph,root)
+
+
+def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
+    import nw13_physical_film as h
+    size=[1920,1080]
+    native={"same_adapter":True,"source_extent":size,"present_extent":size,"frames_rendered":360,
+            "successful_present_calls":360,"present_sync_interval":1,"native_startup_us":100}
+    launch={"returncode":0,"timed_out":False}
+    out=("NW14_COMPLETE_SONG=1\nNW14_FOREGROUND=1\nNW14_EXTENT_STABLE=1\nNW14_TRACE_OVERFLOW=0\n"
+         "AUDIO_STARVATION_OBSERVATIONS=0\nAUDIO_CLOCK_DISCONTINUITIES=0\nAUDIO_OBSERVED_UNDERRUNS=0\n"
+         +"AUDIO_PLAYBACK_EVIDENCE_V1="+",".join(["a"*64,"b"*64,"60","1","360","288000"])+"\n")
+    for i in range(360):
+        end=round((i+1)*1_000_000/60)
+        out+=f"NW14_RENDER_SAMPLE={i*800},{end-1000},{end}\n"
+    (tmp_path/"stdout.bin").write_text(out)
+    observed={"status":"observed","count":359,"p95_ms":16.6667}
+    etw={"gpu_time":{**observed,"count":360},"display_intervals":observed,"observed_displayed_app_frames":360,"full_second_display_counts":[60]*6}
+    monkeypatch.setattr(h,"performance",lambda *a,**kw:etw)
+    def verdict():
+        row=h.native_sample(tmp_path,launch,native,size,bundle_identity="c"*64)
+        return h.native_objective([row]*3,device="pci:10de:2803",qualified=True,correct=True,warmup_setup=row["setup"])
+    assert verdict()=="met"
+    etw["observed_displayed_app_frames"]=359
+    assert verdict()=="below_target"
+    etw["observed_displayed_app_frames"]=360;observed["p95_ms"]=16.68
+    assert verdict()=="below_target"
+
+
+def test_optional_rejection_never_overrides_independently_correct_native_target():
+    from nw13_physical_film import evidence_exit_code, CROPS
+    import copy
+    common={"functional":{"status":"pass"},"correctness":{"status":"pass"},"budgets":{"managed":"pass"},
+            "performance":{"native_1080p60":"met"}}
+    rejected={"functional":{"status":"fail"},"correctness":{"status":"unavailable"},"budgets":{"managed":"unavailable"},
+              "performance":{"native_1080p60":"not_qualified"}}
+    run={"image_reference":CROPS,"arms":{"common":common,"fallback":copy.deepcopy(common),"dxr":rejected}}
+    assert evidence_exit_code(run,collect_timing=True)==0
+    run["arms"]["fallback"]["functional"]["status"]="fail"
+    assert evidence_exit_code(run,collect_timing=False)==1
+    run["arms"]["fallback"]["functional"]["status"]="pass"
+    for key in ("common","fallback"):
+        run["arms"][key]["performance"]["native_1080p60"]="below_target"
+    assert evidence_exit_code(run,collect_timing=True)==1
+    assert evidence_exit_code(run,collect_timing=False)==0
+
+
+def test_fullhd_graph_validates_via_normal_cli_without_test_digest():
+    import os
+    import subprocess
+    import shutil
+    if not any(shutil.which(c) for c in ("c++","g++","clang++","clang-cl","cl")):
+        pytest.skip("authoritative graph digest requires a C++ compiler")
+    env=dict(os.environ);env.pop("NODEWERK_NW03_TEST_DIGEST",None)
+    graph=production.load_production(ROOT,SOURCE)["graph"]
+    result=subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"validate",str(ROOT/graph)],
+                          cwd=ROOT,env=env,capture_output=True,text=True)
+    assert result.returncode==0, result.stdout+result.stderr
+    report=json.loads(result.stdout)
+    assert report["valid"] and report["semantic_digest"].startswith("sha256:v1:")

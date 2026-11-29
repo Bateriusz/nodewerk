@@ -198,6 +198,9 @@ struct CompilerSettings {
     std::string shader_model = "6_0";
     std::string frequency_policy = "strict";
     std::string shader_blob_policy = "stable";
+    // Authored raster override; omission must retain historical digests.
+    std::optional<std::uint32_t> output_width;
+    std::optional<std::uint32_t> output_height;
     QuantizationPolicy quantization;
 };
 

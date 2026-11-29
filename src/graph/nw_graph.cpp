@@ -528,6 +528,8 @@ void EncodeCompilerSettings(CanonicalWriter& writer,
     values["shader_model"] = settings.shader_model;
     values["frequency_policy"] = settings.frequency_policy;
     values["shader_blob_policy"] = settings.shader_blob_policy;
+    if (settings.output_width) values["nw05_output_width"] = std::to_string(*settings.output_width);
+    if (settings.output_height) values["nw05_output_height"] = std::to_string(*settings.output_height);
     writer.MapHeader(static_cast<std::uint32_t>(values.size()));
     for (const auto& [key, value] : values) {
         writer.String(key);
@@ -3456,6 +3458,12 @@ bool ApplySetting(const std::string& key, const std::string& value,
         settings.frequency_policy = value;
     } else if (key == "shader_blob_policy") {
         settings.shader_blob_policy = value;
+    } else if (key == "nw05_output_width" || key == "nw05_output_height") {
+        std::uint32_t axis = 0;
+        if (!FromCharsU32(value, axis) || !axis || axis > 8192u) {
+            return invalid(key + " must be a raster axis in 1..8192");
+        }
+        (key == "nw05_output_width" ? settings.output_width : settings.output_height) = axis;
     } else if (key == "quantization_policy") {
         settings.quantization.policy = value;
     } else if (key == "quantization_bits") {
@@ -4552,6 +4560,8 @@ std::string BuildCanonicalText(
     out << "nwgraph " << document.schema_version << "\n";
     out << "profile " << document.profile.id << " "
         << document.profile.requirements_digest << "\n";
+    if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
+    if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";
@@ -5255,6 +5265,8 @@ std::string EmitDocumentText(const GraphDocument& document) {
     out << "nwgraph " << document.schema_version << "\n";
     out << "profile " << document.profile.id << " "
         << document.profile.requirements_digest << "\n";
+    if (document.settings.output_width) out << "setting nw05_output_width " << *document.settings.output_width << "\n";
+    if (document.settings.output_height) out << "setting nw05_output_height " << *document.settings.output_height << "\n";
     out << "setting optimization " << document.settings.optimization << "\n";
     out << "setting deterministic "
         << (document.settings.deterministic ? "true" : "false") << "\n";

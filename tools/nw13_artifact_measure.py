@@ -31,11 +31,22 @@ def _sha256(value: bytes) -> str:
     return "sha256:" + hashlib.sha256(value).hexdigest()
 
 
+def verify_native_benchmark_controls(executable):
+    # Linkage sanity for the actual immutable PE, not a claim that CI ran
+    # its desktop benchmark. The physical packet later requires real counters.
+    for marker in (b"--audio-evidence", b"NW14_RENDER_SAMPLE=", b"NW14_COMPLETE_SONG=", b"NW14_FOREGROUND=",
+                   b"NW14_EXTENT_STABLE=", b"NW14_SOURCE_WIDTH=", b"AUDIO_PLAYBACK_EVIDENCE_V1="):
+        if marker not in executable:
+            raise evidence.EvidenceError(f"native standalone missing linked benchmark control: {marker.decode('ascii')}")
+
+
 def _description(result: nw05_export.ExportResult) -> dict[str, Any]:
     artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
     if artifact.executable_bytes is None:
         raise evidence.EvidenceError("export did not produce a standalone executable")
     executable = artifact.executable_bytes
+    if artifact.manifest.get("film_workload", {}).get("profile") == "production-v1" and artifact.package.audio_song:
+        verify_native_benchmark_controls(executable)
     pe = dependency_check.parse_pe64_sections_and_imports(executable)
     imports = [
         f"{library.lower()}!{symbol}"

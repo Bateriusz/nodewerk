@@ -153,10 +153,37 @@ def bound_presentmon_samples(
             raise PresentMonError("etw_process_window_unavailable")
         if len(chains) != 1:
             raise PresentMonError("unmatched_sync_interval_or_swapchain")
-        gpu, cpu, displayed = extract_samples(filtered, process_id=process_id)
+        # Between-display intervals alone cannot count displayed frames: at
+        # startup the first displayed frame has no preceding display change.
+        # The pinned collector emits NA latency for non-displayed/unknown rows.
+        track_type = "--track_frame_type" in metadata["command"]
+        latency = "DisplayLatency" if is_v2 else "MsUntilDisplayed"
+        display_qpc_ms = None
+        if is_v2 and track_type and "FrameType" in fields and latency in fields:
+            app_rows = [row for row in filtered if row["FrameType"] == "Application"]
+            # V2 DisplayLatency is measured from CPUStart. Unlike legacy
+            # MsUntilDisplayed (relative to Present), this yields the physical
+            # display QPC instant. Never substitute CPU submission timestamps.
+            displays = {}
+            for row in app_rows:
+                delay = _metric_value(row[latency])
+                if delay is None:
+                    continue
+                start = float(row[clock])
+                instant = start + delay
+                if not start_qpc_ms <= instant <= end_qpc_ms:
+                    continue
+                if start in displays and displays[start] != instant:
+                    raise PresentMonError("ambiguous_native_display_event")
+                displays[start] = instant
+            display_qpc_ms = sorted(set(displays.values()))
+            gpu, cpu, displayed = extract_samples(app_rows, process_id=process_id)
+        else:
+            gpu, cpu, displayed = extract_samples(filtered, process_id=process_id)
     except (UnicodeError, ValueError, csv.Error) as exc:
         raise PresentMonError("invalid_etw_samples") from exc
     return {"gpu_time": gpu, "cpu_submit": cpu, "display_intervals": displayed,
+            "display_qpc_ms": display_qpc_ms,
             "cpu_submit_reported": not is_v2, "bound_rows": len(filtered), "clock_schema": _QPC_MS_SCHEMA[clock], "csv_sha256": csv_hash}
 
 
@@ -233,6 +260,7 @@ def run_presentmon(
     run_seconds: float,
     run_dir: Path,
     run_index: str,
+    track_frame_type: bool = False,
 ) -> Path:
     run_dir.mkdir(parents=True, exist_ok=True)
     csv_path = run_dir / PRESENTMON_CSV
@@ -256,6 +284,8 @@ def run_presentmon(
         "--session_name",
         session,
     ]
+    if track_frame_type:
+        command.extend(["--track_frame_type", "--v2_metrics"])
     tool_hash = _sha256_file(presentmon)
     exit_code, code = None, None
     stdout, stderr = b"", b""
