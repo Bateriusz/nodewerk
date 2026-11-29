@@ -278,6 +278,38 @@ def test_all_selected_native_roles_checked_at_download(tmp_path,monkeypatch):
     (tmp_path/"targets/first/nodewerk-player.exe").write_bytes(b"another-role")
     with pytest.raises(ValueError,match="file hash"):production.verify_set(p,tmp_path)
 
+def test_native_verify_set_cli_accepts_relative_download_path_without_following_links(tmp_path,monkeypatch):
+    import os
+    import native_production as production
+    target=pp.make("push",[],"a"*40,"b"*40,None)["targets"][0]
+    p={"revision":"a"*40,"tree":"b"*40,"targets":[target]}
+    delivered=tmp_path/"build/delivered"
+    role=delivered/"targets"/target["id"]
+    role.mkdir(parents=True)
+    (role/"nodewerk-player.exe").write_bytes(b"synthetic player")
+    (role/"build.json").write_text("{}",encoding="utf-8")
+    production.handoff.copy_member(role,"source/"+target["manifest"],(ROOT/target["manifest"]).read_bytes())
+    production.assemble(p,delivered)
+    # Keep the real member guard in this test; stub the independently tested
+    # PE/provenance validation and Git event witness, not the path resolution.
+    def verify_role(directory, selected, _plan):
+        assert production.handoff.member(directory,"source/"+selected["manifest"]).is_file()
+    monkeypatch.setattr(production,"verify_role",verify_role)
+    monkeypatch.setattr(pp,"check",lambda observed: observed==p or pytest.fail("wrong plan"))
+    monkeypatch.setenv("PLAN",json.dumps(p))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys,"argv",["native_production.py","verify-set","--root","build/delivered"])
+    production.main()
+    (delivered/"build.json").write_text("malformed",encoding="utf-8")
+    with pytest.raises(ValueError,match="invalid default runnable role"):
+        production.main()
+    if os.name!="nt":  # hosted Linux always has symlinks; Windows may lack privilege
+        (delivered/"build.json").write_text("{}",encoding="utf-8")
+        delivered.rename(tmp_path/"real-directory")
+        delivered.symlink_to(tmp_path/"real-directory",target_is_directory=True)
+        with pytest.raises(ValueError,match="linked production artifact directory"):
+            production.main()
+
 def test_probe_transfer_uses_reproducibility_lane_when_gpu_and_film_selected():
     ci=(ROOT/".github/workflows/ci.yml").read_text()
     assert ci.count("cmake --build build/nw13-probe --target nw11_capability_probe")==1

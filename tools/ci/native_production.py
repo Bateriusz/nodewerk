@@ -130,20 +130,30 @@ def verify_role(role,t,plan):
 def verify_set(plan,root):
     from payload import inventory
     from product_plan import digest
-    index=handoff.json_object((root/"production-index.json").read_bytes())
+    def ordinary_directory(path):
+        if (path.resolve()!=path or path.is_symlink() or getattr(path,"is_junction",lambda:False)()
+                or not path.is_dir()):
+            raise ValueError(f"missing or linked production artifact directory: {path}")
+        return path
+    # The Actions CLI commonly receives build/delivered relative to checkout.
+    # Make it absolute without following links; do not hide links in any parent.
+    root=ordinary_directory(root.absolute())
+    targets=ordinary_directory(root/"targets")
+    index=handoff.json_object(handoff.member(root,"production-index.json").read_bytes())
     roles=index["roles"]
     if (index["revision"]!=plan["revision"] or index["tree"]!=plan["tree"]
             or [r["target"] for r in roles]!=plan["targets"] or not roles
-            or {p.name for p in (root/"targets").iterdir()}!={r["target"]["id"] for r in roles}):
+            or {p.name for p in targets.iterdir()}!={r["target"]["id"] for r in roles}):
         raise ValueError("native production role set/source does not match plan")
     for r in roles:
         t=r["target"];name="targets/"+t["id"]
         if r["directory"]!=name:raise ValueError("unexpected native artifact role path")
-        role=root/name
+        role=ordinary_directory(root/name)
         if r["inventory"]!=digest(inventory(role)):raise ValueError("wrong per-role file hash")
         verify_role(role,t,plan)
     for item in ("nodewerk-player.exe","build.json"):
-        if handoff.sha(root/item)!=handoff.sha(root/roles[0]["directory"]/item):raise ValueError("invalid default runnable role")
+        if handoff.sha(handoff.member(root,item))!=handoff.sha(handoff.member(root,roles[0]["directory"]+"/"+item)):
+            raise ValueError("invalid default runnable role")
 
 def main():
     import product_plan

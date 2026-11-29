@@ -168,13 +168,37 @@ def test_windows_bootstrap_cache_is_digest_verified_and_vs_install_is_minimal():
 
 
 def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
+    import re
+    import product_plan
+
     ci = (ROOT/".github/workflows/ci.yml").read_text()
     setup = (ROOT/".github/actions/windows-build/action.yml").read_text()
-    assert ci.count("uses: ./.github/actions/windows-build") == 2
+    jobs=ci.split("\njobs:\n",1)[1]
+    starts=list(re.finditer(r"(?m)^  ([a-z][a-z0-9-]+):$",jobs))
+    owners={}
+    for i,start in enumerate(starts):
+        limit=starts[i+1].start() if i+1<len(starts) else len(jobs)
+        count=jobs[start.end():limit].count("uses: ./.github/actions/windows-build")
+        if count:
+            owners[start.group(1)]=count
+    assert owners==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs"),1)
+    assert ci.count("uses: ./.github/actions/windows-build")==sum(owners.values())
     assert "portable_cache_key.py" in setup and "NW01_DOWNLOAD_CACHE" in setup
     assert "actions/cache/restore@v4" in setup and "actions/cache/save@v4" in setup
-    for job in ("windows-production", "windows-native-proofs", "gpu-runtime", "generated-runtime"):
+    for job in (*owners,"gpu-runtime","generated-runtime"):
         assert f".jobs['{job}']" in ci
+    case_path=ROOT/"benchmarks/ci/product-ci.v1.json"
+    cases=json.loads(case_path.read_text(encoding="utf-8"))["planned_cases"]
+    assert set(cases)=={"docs","native-production","shared-core","isolated-feature","comprehensive"}
+    for name,case in cases.items():
+        actual=product_plan.make(case["event"],case["paths"],"a"*40,"b"*40,
+                                 "c"*40 if case["event"]=="pull_request" else None)
+        provisioned=[lane for lane in owners if actual["jobs"][lane]]
+        assert provisioned==case["provisioned_windows_jobs"]
+        assert len(provisioned)==case["provisioned_windows_lanes"]
+        assert {g for g,enabled in actual["groups"].items() if enabled}==set(case["groups"])
+        if name=="native-production":
+            assert provisioned==["windows-production"]
 
 
 def test_nw01_splits_build_and_runtime_by_host_capability():
