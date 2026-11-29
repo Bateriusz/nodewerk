@@ -40,9 +40,10 @@ jobs:
         persist-credentials: false
     - name: Authorize explicit delivery source on trusted main
       shell: bash
-      run: python tools/ci/authorize_source.py "$SOURCE"
+      run: python tools/ci/authorize_source.py "$SOURCE" "$DELIVERY_PROFILE"
       env:
         SOURCE: ${{ inputs.source }}
+        DELIVERY_PROFILE: ${{ inputs.delivery }}
       if: inputs.delivery != ''
     - uses: actions/checkout@v4
       if: inputs.delivery != ''

@@ -80,6 +80,41 @@ def test_delivery_source_migration_floor():
     with pytest.raises(ValueError,match="full lowercase"):
         authorize("main",run=old)
 
+def test_work_graphs_delivery_preflight_requires_the_exact_sources_worktree_helper(tmp_path):
+    from authorize_source import authorize, MARKER, REQUIRED
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+    git("init", "-q")
+    git("config", "user.name", "Delivery fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    for name in REQUIRED:
+        path=tmp_path/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text("fixture")
+    (tmp_path/MARKER).write_text((ROOT/MARKER).read_text())
+    git("add", ".");git("commit", "-qm", "Product CI before Work Graphs isolation")
+    prior=git("rev-parse", "HEAD")
+    helper="tools/ci/checked_worktree.py"
+    oid=git("hash-object", "-w", "tools/ci/product_plan.py")
+    git("update-index", "--add", "--cacheinfo", f"120000,{oid},{helper}")
+    git("commit", "-qm", "Not a regular copy of the helper")
+    linked=git("rev-parse", "HEAD")
+    git("update-index", "--cacheinfo", f"100644,{oid},{helper}")
+    git("commit", "-qm", "Delivery-capable tracked helper")
+    exact=git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", exact)
+    def run(argv, **kwargs):
+        return subprocess.run(argv, cwd=tmp_path, **kwargs)
+    authorize(prior,profile="production",run=run)
+    for unsuitable in (prior,linked):
+        with pytest.raises(ValueError,match="predates"):
+            authorize(unsuitable,profile="work-graphs",run=run)
+    authorize(exact,profile="work-graphs",run=run)
+    workflow=(ROOT/".github/workflows/ci.yml").read_text()
+    assert 'authorize_source.py "$SOURCE" "$DELIVERY_PROFILE"' in workflow
+    assert "DELIVERY_PROFILE: ${{ inputs.delivery }}" in workflow
+
 def test_reviewed_node_cannot_disappear_with_surviving_family():
     from portable_tests import check_collection
     with pytest.raises(ValueError,match="missing reviewed"):
