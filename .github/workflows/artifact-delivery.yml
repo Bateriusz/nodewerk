@@ -34,6 +34,9 @@ jobs:
       source: ${{ inputs.source }}
       delivery: ${{ inputs.profile }}
     if: github.ref == 'refs/heads/main' && inputs.qualified_run == '' && inputs.profile != 'clean-system'
+    permissions:
+      contents: read
+      actions: read
   verified-handoff:
     if: github.ref == 'refs/heads/main' && (inputs.qualified_run != '' || inputs.profile == 'clean-system')
     runs-on: ubuntu-latest
@@ -62,3 +65,11 @@ jobs:
         path: delivery-receipt.json
         if-no-files-found: error
         retention-days: 7
+  reject-untrusted-control:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Reject incorrect control ref
+      shell: bash
+      run: echo "Select trusted main as workflow ref"; exit 1

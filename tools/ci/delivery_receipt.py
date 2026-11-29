@@ -34,21 +34,25 @@ def qualify(repo,run,jobs,commit,source,profile):
         raise ValueError("unqualified revision, source repository or failed run")
     if not jobs or any(j.get("run_id")!=run["id"] or j.get("run_attempt")!=run["run_attempt"] for j in jobs):
         raise ValueError("wrong attempt or incomplete jobs")
+    steps=lambda j:{s["name"] for s in j.get("steps",[]) if s.get("conclusion")=="success"}
     if profile=="clean-system":
-        if not (run["event"]=="workflow_dispatch" and run["head_sha"]==source and run["head_branch"]=="main"
-                and run["path"]==".github/workflows/hardware-validation.yml"
-                and any("physical" in j["name"].lower() and j["conclusion"]=="success" for j in jobs)):
+        if not (run["head_sha"]==source and run["head_branch"]=="main"
+                and (run["path"],run["event"]) in {(".github/workflows/hardware-validation.yml","workflow_dispatch"),
+                    (".github/workflows/ci.yml","workflow_dispatch"),(".github/workflows/ci.yml","push")}
+                and any(j["name"]=="Physical Windows 11 x64 GPU Evidence & CleanSystem Package" and j["conclusion"]=="success"
+                    and {"Run NW-01 Full physical-evidence validation","Upload NW-01 clean-system deployment","Enforce verified Full baseline"}<=steps(j) for j in jobs)):
             raise ValueError("CleanSystem needs the existing exact trusted physical Full run; delivery cannot start a physical campaign")
     else:
         prs=run.get("pull_requests",[])
         if (run["path"]!=".github/workflows/ci.yml" or run["event"]!="pull_request" or len(prs)!=1
                 or prs[0]["base"]["ref"]!="main" or prs[0]["head"]["sha"]!=run["head_sha"]
                 or [p["sha"] for p in commit.get("parents",[])]!=[prs[0]["base"]["sha"],run["head_sha"]]
-                or not any(j["name"]=="ci-verdict" and j["conclusion"]=="success" for j in jobs)):
+                or not any(j["name"]=="ci-verdict" and j["conclusion"]=="success" and f"Qualified {source} tree {commit['tree']['sha']}" in steps(j) for j in jobs)):
             raise ValueError("source must be the verified PR synthetic merge SHA of a successful current-attempt ci-verdict")
     return commit["tree"]["sha"]
 def main():
     p=argparse.ArgumentParser();p.add_argument("--source",required=True);p.add_argument("--profile",required=True);p.add_argument("--run",required=True,type=int);a=p.parse_args()
+    if not re.fullmatch("[0-9a-f]{40}",a.source):raise ValueError("full tested revision required")
     if a.run<1:raise ValueError("supply a successful exact source run ID; no physical job will be started")
     repo=os.environ["GITHUB_REPOSITORY"];token=os.environ["GH_TOKEN"];opener=build_opener(NoCredentialRedirect)
     def open_api(path):

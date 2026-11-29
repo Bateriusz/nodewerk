@@ -102,15 +102,24 @@ def test_premerge_artifact_is_qualified_by_exact_source_run_and_attempt():
     run={"repository":{"full_name":repo},"head_repository":{"full_name":repo},"conclusion":"success","id":33,"run_attempt":2,
          "head_branch":"work","head_sha":head,"path":".github/workflows/ci.yml","event":"pull_request",
          "pull_requests":[{"base":{"sha":base,"ref":"main"},"head":{"sha":head}}]}
-    jobs=[{"name":"ci-verdict","conclusion":"success","run_id":33,"run_attempt":2}]
+    jobs=[{"name":"ci-verdict","conclusion":"success","run_id":33,"run_attempt":2,"steps":[{"name":f"Qualified {sha} tree {tree}","conclusion":"success"}]}]
     commit={"sha":sha,"tree":{"sha":tree},"parents":[{"sha":base},{"sha":head}]}
     assert qualify(repo,run,jobs,commit,sha,"film-native")==tree
     for bad in ({**run,"head_repository":{"full_name":"foreign"}},{**run,"run_attempt":1},{**run,"conclusion":"failure"}):
         with pytest.raises(ValueError):qualify(repo,bad,jobs,commit,sha,"film-native")
     with pytest.raises(ValueError):qualify(repo,run,jobs,{**commit,"parents":[{"sha":base}]},sha,"film-native")
     with pytest.raises(ValueError,match="CleanSystem"):qualify(repo,run,jobs,commit,sha,"clean-system")
+    for replacement in ({**commit,"sha":"e"*40},{**commit,"tree":{"sha":"f"*40}}):
+        with pytest.raises(ValueError,match="synthetic merge"):
+            qualify(repo,run,jobs,replacement,replacement["sha"],"film-native")
     physical={**run,"path":".github/workflows/hardware-validation.yml","head_sha":sha,"head_branch":"main","event":"workflow_dispatch"}
-    assert qualify(repo,physical,[{**jobs[0],"name":"Physical Windows 11 x64 GPU Evidence & CleanSystem Package"}],commit,sha,"clean-system")==tree
+    job={**jobs[0],"name":"Physical Windows 11 x64 GPU Evidence & CleanSystem Package","steps":[{"name":name,"conclusion":"success"} for name in ("Run NW-01 Full physical-evidence validation","Upload NW-01 clean-system deployment","Enforce verified Full baseline")]}
+    assert qualify(repo,physical,[job],commit,sha,"clean-system")==tree
+    for event in ("push","workflow_dispatch"):
+        legacy={**physical,"path":".github/workflows/ci.yml","event":event}
+        assert qualify(repo,legacy,[job],commit,sha,"clean-system")==tree
+        with pytest.raises(ValueError,match="CleanSystem"):
+            qualify(repo,legacy,[{**job,"steps":job["steps"][:2]}],commit,sha,"clean-system")
 
 def test_cpu_reference_rejects_semantically_wrong_or_corrupt_pixels(tmp_path,monkeypatch):
     import cpu_reference as cpu
@@ -134,3 +143,85 @@ def test_reviewed_linux_skip_uses_literal_parameter_id_and_reason():
     audit.skips={row:"Skipped: "+allowed[row]};audit.verify()
     audit.skips={row.replace("fixture0","future-fixture"):"Skipped: "+allowed[row]}
     with pytest.raises(ValueError,match="unexpected skip"):audit.verify()
+
+def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
+    from wait_oracle import choose
+    p="cpu-oracle-2-plan-";hash="a"*64
+    a={"name":p+hash,"expired":False,"workflow_run":{"id":12}}
+    assert choose([a],p,12)==(p+hash,hash)
+    assert choose([a],"cpu-oracle-1-plan-",12) is None
+    for artifacts in ([{**a,"name":p+"missing"}],[{**a,"workflow_run":{"id":13}}],[a,a]):
+        with pytest.raises(ValueError):choose(artifacts,p,12)
+
+def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path):
+    from production_targets import select
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=tmp_path,text=True).strip()
+    def write(name,obj):
+        p=tmp_path/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(obj))
+    def commit():
+        git("add","-A");git("-c","user.name=Test","-c","user.email=test@example.invalid","commit","-m","fixture")
+    git("init","-q")
+    for n in ("old","new"):
+        pre="productions/"+n
+        d={"id":n,"format":"nw13.production","rendering":{"work_profile":"production-v1"},
+           "graph":pre+".nwgraph","song":pre+".song.json","scene":"shared/scene.json","geometry":"shared/geo.json"}
+        write(pre+".production.json",d)
+        for k in ("song","scene","geometry","graph"):write(d[k],{k:"fixture"})
+    registry={"version":1,"current":"old","native":{"old":{"manifest":"productions/old.production.json"}},"reference_sources":["shared/scene.json"]}
+    write("ci/production-targets.v1.json",registry);commit()
+    with pytest.raises(ValueError,match="register new production"):select(["productions/new.nwgraph"],tmp_path)
+    registry["native"]["new"]={"manifest":"productions/new.production.json"};write("ci/production-targets.v1.json",registry);commit()
+    chosen,unique=select(["productions/new.nwgraph"],tmp_path)
+    assert len(chosen)==1;target=chosen[0]
+    assert target["id"]=="new" and target["inputs"]["productions/new.nwgraph"]==git("rev-parse","HEAD:productions/new.nwgraph")
+    assert "shared/scene.json" not in unique and "productions/new.song.json" in unique
+    for event in (["productions/new.nwgraph","productions/old.nwgraph"],["shared/scene.json"],["shared/geo.json"],[]):
+        assert [t["id"] for t in select(event,tmp_path)[0]]==["old","new"]
+    with pytest.raises(ValueError,match="unregistered authored"):select(["productions/unknown.png"],tmp_path)
+
+def test_benchmark_binds_executed_verdict_checkout_not_pull_request_head():
+    import benchmark
+    h,s,t=(c*40 for c in "abc")
+    r={"id":41,"status":"completed","head_sha":h,"conclusion":"success","html_url":"run","run_attempt":1,"name":"Continuous Integration","path":".github/workflows/ci.yml",
+       "created_at":"2026-01-01T10:00:00Z","run_started_at":"2026-01-01T10:00:00Z"}
+    j={"id":1,"run_id":41,"run_attempt":1,"head_sha":h,"name":"ci-verdict","html_url":"job","status":"completed",
+       "started_at":"2026-01-01T10:00:02Z","completed_at":"2026-01-01T10:01:02Z","conclusion":"success","steps":[]}
+    with pytest.raises(ValueError,match="verified tested"):benchmark.measure(r,{"total_count":1,"jobs":[j]})
+    j["steps"]=[{"name":f"Qualified {s} tree {t}","started_at":j["started_at"],"completed_at":j["completed_at"],"conclusion":"success"}]
+    report=benchmark.measure(r,{"total_count":1,"jobs":[j]});assert (report["tested_source"],report["tested_tree"])==(s,t)
+
+def test_partial_rerun_without_current_producer_fails_fast():
+    from wait_oracle import can_wait
+    j={"name":"deliver / cpu-reference","run_attempt":2,"status":"in_progress"}
+    can_wait([j],2,"cpu-reference")
+    for jobs in ([],[{**j,"run_attempt":1}],[{**j,"status":"completed"}],[{**j,"name":"other"}]):
+        with pytest.raises(ValueError,match="Re-run all jobs"):can_wait(jobs,2,"cpu-reference")
+
+def test_only_native_delivery_does_not_compute_small_film_controls():
+    for profile in ("production","film-native"):
+        p=plan([],"workflow_dispatch",profile)
+        assert p["groups"]["native"] and not p["groups"]["cpu"] and not p["groups"]["film"]
+
+def test_all_selected_native_roles_checked_at_download(tmp_path,monkeypatch):
+    import native_production as production
+    targets=[{"id":n,"manifest":"fixtures/"+n+".json","inputs":{}} for n in ("second","first")]
+    p={"revision":"a"*40,"tree":"b"*40,"targets":targets}
+    for t in targets:
+        role=tmp_path/"targets"/t["id"];role.mkdir(parents=True)
+        (role/"nodewerk-player.exe").write_bytes(t["id"].encode());(role/"build.json").write_text("{}")
+    visited=[]
+    monkeypatch.setattr(production,"verify_role",lambda r,t,p:visited.append(t["id"]))
+    production.assemble(p,tmp_path);production.verify_set(p,tmp_path)
+    assert visited==["second","first"]
+    assert (tmp_path/"nodewerk-player.exe").read_bytes()==b"second"
+    with pytest.raises(ValueError,match="role set"):production.verify_set({**p,"targets":targets[:1]},tmp_path)
+    (tmp_path/"targets/first/nodewerk-player.exe").write_bytes(b"another-role")
+    with pytest.raises(ValueError,match="file hash"):production.verify_set(p,tmp_path)
+
+def test_probe_transfer_uses_reproducibility_lane_when_gpu_and_film_selected():
+    ci=(ROOT/".github/workflows/ci.yml").read_text()
+    assert ci.count("cmake --build build/nw13-probe --target nw11_capability_probe")==1
+    assert "groups.gpu == false && (" in ci and "wait_oracle.py capability-probe" in ci
+    assert "Verify film capability probe source, configuration and binary hash" in ci

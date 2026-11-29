@@ -220,7 +220,8 @@ def test_audiovisual_cues_align_within_one_frame_without_duplicate_transport_cue
 
 
 def _compile_native(tmp_path: Path, source: str, name: str) -> Path:
-    compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++") or shutil.which("cl")
+    configured=os.environ.get("CXX")
+    compiler=shutil.which(configured) if configured else (shutil.which("c++") or shutil.which("g++") or shutil.which("clang++") or shutil.which("cl"))
     if compiler is None:
         pytest.skip("shared procedural-audio contract requires a C++20 compiler")
     output = tmp_path / (name + ".exe" if os.name == "nt" else name)

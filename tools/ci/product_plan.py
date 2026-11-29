@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import changed_scope as impact
+import production_targets
 
 SHA = re.compile(r"[0-9a-f]{40}")
 PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
@@ -28,7 +29,11 @@ def digest(value):
 def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     if not SHA.fullmatch(revision) or not SHA.fullmatch(tree) or profile not in PROFILES:
         raise ValueError("invalid checkout identity or profile")
-    result = impact.classify(event, paths, impact.DEFAULT_MAP)
+    targets,native_inputs=production_targets.select(paths)
+    target_inputs=set().union(*(set(t["inputs"]) for t in targets))
+    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=target_inputs)
+    if bad_diff or result.full_regression:
+        targets,_=production_targets.select([])
     scopes = set(result.scopes)
     docs = result.docs_only and not bad_diff
     if bad_diff or not docs and not scopes: scopes = set(impact.SCOPES)
@@ -42,24 +47,26 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     # A content-only iteration on the native production changes neither the historical small
     # graph nor the 320x180 inspection graph. Its own export, independent builds/crops and
     # the full portable suite remain mandatory. A shared song/scene is *not* isolated.
-    native_inputs = {"fixtures/nw14/hotel_corridor.nwgraph","fixtures/nw14/hotel_corridor.production.json"}
     if event == "pull_request" and paths and set(paths) <= native_inputs and not bad_diff and not result.fail_safe and not result.full_regression:
+        groups["native"]=True
         groups.update(cpu=False, film=False, inspection=False, work_graphs=False)
+    # An explicitly registered target outside the old fixture layout still needs its native export.
+    if set(paths)&target_inputs:groups["native"]=True
     if profile != "none":
         if event not in ("workflow_dispatch", "pull_request"):
             raise ValueError("delivery requires explicit dispatch")
         # Delivery shares producers, not the full historical package matrix.
         if event == "workflow_dispatch": groups = {k: False for k in groups}
         groups["portable"] = True
-        for k in {"production":["native","cpu"], "film-small":["film","cpu"], "film-inspection":["inspection"],
-                "film-native":["native","cpu"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
+        for k in {"production":["native"], "film-small":["film","cpu"], "film-inspection":["inspection"],
+                "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
                 "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
             groups[k] = True
     groups["release"] = any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native"))
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu"})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
-              "groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
+              "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "routing_error":bad_diff or result.error}
     record["id"]=digest(record)
     return record
@@ -70,6 +77,8 @@ def check(plan):
         raise ValueError("invalid plan")
     if set(plan["jobs"]) != set(JOBS)|{"gpu-bundles","verify-delivered-gpu"}:
         raise ValueError("unknown/missing owner")
+    recomputed=make(plan["event"],plan["paths"],plan["revision"],plan["tree"],plan["base"],plan["delivery"],bad_diff=plan["routing_error"])
+    if recomputed["targets"]!=plan["targets"]:raise ValueError("selected production inputs disagree with exact checkout")
     if git("rev-parse","HEAD")!=plan["revision"] or git("rev-parse","HEAD^{tree}")!=plan["tree"]:
         raise ValueError("checkout not the planned revision/tree")
 

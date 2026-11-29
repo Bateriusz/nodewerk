@@ -108,11 +108,16 @@ def classify_paths(paths: Iterable[str], mapping: dict) -> Classification:
     }
     return Classification(changed, tuple(sorted(direct)), tuple(scope for scope in SCOPES if scope in impacted), False, False, reasons)
 
-def classify(event_name: str, paths: Iterable[str], mapping_path: Path) -> Classification:
+def classify(event_name: str, paths: Iterable[str], mapping_path: Path, *, production_inputs=()) -> Classification:
     if event_name != "pull_request":
         return all_scopes(f"{event_name} uses full regression", tuple(sorted(paths)))
     try:
-        return classify_paths(paths, load_map(mapping_path))
+        mapping=load_map(mapping_path)
+        # Only already resolved/verified tracked inputs may add exact paths here.
+        # A broken static map still follows its original comprehensive fail-safe.
+        import glob
+        mapping["scopes"]["nw13"]["patterns"].extend(glob.escape(p) for p in production_inputs)
+        return classify_paths(paths, mapping)
     except Exception as exc:
         return all_scopes(
             "impact classifier/map failure; conservative full regression",

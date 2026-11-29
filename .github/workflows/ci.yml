@@ -218,7 +218,7 @@ jobs:
       id: oracle
     - uses: actions/upload-artifact@v4
       with:
-        name: cpu-oracle
+        name: ${{ format('cpu-oracle-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.oracle.outputs.digest) }}
         path: build/cpu-oracle/
         if-no-files-found: error
         retention-days: 7
@@ -244,8 +244,7 @@ jobs:
   windows-production:
     needs:
     - plan
-    - cpu-reference
-    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production'] && (fromJSON(needs.plan.outputs.plan).groups.cpu == false || needs.cpu-reference.result == 'success')
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production']
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -1140,6 +1139,23 @@ jobs:
           build/nw10-windows-pe-ledger-bound.json
         if-no-files-found: error
       if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Locate exact independently compared capability probe
+      run: python tools/ci/wait_oracle.py capability-probe
+      id: probe_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.probe_ready.outputs.name }}
+        path: build/nw13-probe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Verify film capability probe source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify capability-probe build/nw13-probe --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.probe_ready.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
     - name: Configure NW-11 command paths and build the capability probe
       shell: pwsh
       run: |
@@ -1148,17 +1164,23 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
         exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Locate exact same-attempt CPU source receipt
+      run: python tools/ci/wait_oracle.py
+      id: cpu_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
       if: fromJSON(needs.plan.outputs.plan).groups.film
     - uses: actions/download-artifact@v4
       with:
-        name: cpu-oracle
+        name: ${{ steps.cpu_ready.outputs.name }}
         path: build/cpu-oracle
       if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Verify cpu-oracle payload
+    - name: Verify independent CPU payload before comparing pixels
       shell: bash
-      run: python tools/ci/payload.py verify cpu-oracle "build/cpu-oracle" --expected "$EXPECTED"
+      run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ needs.cpu-reference.outputs.oracle }}
+        EXPECTED: ${{ steps.cpu_ready.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).groups.film
     - name: Independently export, smoke-test and measure common/optional artifacts
       shell: pwsh
@@ -1245,15 +1267,6 @@ jobs:
         if-no-files-found: error
         retention-days: 14
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-small'
-    - name: Configure NW-11 command paths and build the capability probe
-      shell: pwsh
-      run: |
-        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
-        exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
     - name: Prepare pinned offline film handoff tools
       shell: pwsh
       run: |
@@ -1302,15 +1315,6 @@ jobs:
         if-no-files-found: error
         retention-days: 14
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
-    - name: Configure NW-11 command paths and build the capability probe
-      shell: pwsh
-      run: |
-        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
-        exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
     - name: Prepare pinned offline film handoff tools
       shell: pwsh
       run: |
@@ -1320,42 +1324,21 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
     - name: Build and seal native-raster handoffs (no hosted renderer)
       shell: pwsh
-      run: |
-        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
-          Select-Object -First 1 -ExpandProperty FullName
-        if (-not $probe) { throw "Capability probe was not built" }
-        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
-        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+      run: |-
+        $probe = Get-ChildItem build/nw13-probe -Recurse -Filter nw11_capability_probe.exe | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "missing verified probe" }
         $runtime = python -c "import sys; print(sys.base_prefix)"
-        foreach ($profile in @("native")) {
-          $source = if ($profile -eq "inspection") { "fixtures/nw13/hotel_corridor.inspection.production.json" } else { "fixtures/nw14/hotel_corridor.production.json" }
-          $out = "build/nw13-physical-film/$profile-physical"
-          python tools/ci/profile_command.py tools/nw13_physical_film.py stage --repo . --emitted "build/film-$profile" --probe $probe `
-            --prepared-inspection `
-            --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
-            --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
-            --revision $env:CI_REVISION --output "$out.zip" --receipt "$out.receipt.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $receipt = Get-Content "$out.receipt.json" -Raw | ConvertFrom-Json
-          @(
-            "### $profile physical handoff (built; physical execution not performed in CI)"
-            "Measured source revision: $($receipt.revision)"
-            "Measured source tree: $($receipt.tree)"
-            "Native raster: $($receipt.render_size -join ' x ')"
-            "Inner $profile-physical.zip SHA-256: $($receipt.archive_sha256)"
-            "film-physical.json SHA-256: $($receipt.index_sha256)"
-            "Packaged arms: $($receipt.arms -join ', ')"
-            "Image reference: $($receipt.image_reference); no hosted performance claim."
-          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-        }
+        python tools/ci/profile_command.py tools/ci/native_production.py stage-native --probe "$probe" --python-root "$runtime" --presentmon build/nw13-physical-film/PresentMon.exe --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
     - name: Upload native Full HD physical bundle
       uses: actions/upload-artifact@v4
       with:
         name: nw14-film-native-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: |
+        path: |-
           build/nw13-physical-film/native-physical.zip
           build/nw13-physical-film/native-physical.receipt.json
+
+          build/nw13-physical-film/native-targets/**
         if-no-files-found: error
         retention-days: 14
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
@@ -1368,6 +1351,11 @@ jobs:
     - name: Build diagnostic capture sibling
       run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player --parallel 2
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - name: Exercise actual Windows C++ geometry and audio contracts
+      run: python -m pytest -v tests/test_nw13_geometry_graph_cpp.py::test_public_geometry_graph_validates_evaluates_and_hashes tests/test_nw13_audio.py::test_shared_cpp_decoder_reaches_v2_instruments_filter_pan_bus_and_automation tests/test_nw13_audio.py::test_shared_cpp_contract_selects_waveforms_pan_envelope_filter_and_automation
+      env:
+        CXX: cl.exe
+      if: fromJSON(needs.plan.outputs.plan).groups.film
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-production
@@ -1378,6 +1366,9 @@ jobs:
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-production
       id: receipt
+    permissions:
+      contents: read
+      actions: read
   windows-native-proofs:
     needs:
     - plan
@@ -1405,6 +1396,152 @@ jobs:
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+    - name: Confirm pinned offline DXC is available
+      shell: pwsh
+      run: |
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        & $dxc.Source --version
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Configure optional-profile experiment tools
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-experiments -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Build capability probe and experiment executables
+      run: cmake --build build/nw11-experiments --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Independently rebuild native artifacts with the pinned toolchain
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-rebuild -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw11-rebuild --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Launch every artifact in self-check mode
+      shell: pwsh
+      run: |
+        $root = "build/nw11-experiments"
+        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
+          $exe = Get-ChildItem -Recurse $root -Filter "$name.exe" | Select-Object -First 1
+          if (-not $exe) { throw "missing $name.exe" }
+          & $exe.FullName --self-check
+          if ($LASTEXITCODE -ne 0) { throw "$name self-check failed" }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Stage same-revision executables
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path build/nw11-artifacts | Out-Null
+        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
+          $exe = Get-ChildItem -Recurse "build/nw11-experiments" -Filter "$name.exe" | Select-Object -First 1
+          if (-not $exe) { throw "missing $name.exe" }
+          Copy-Item $exe.FullName "build/nw11-artifacts/$name.exe"
+        }
+        Copy-Item "build/nw11-experiments/generated/nw11_scene_generated.json" "build/nw11-artifacts/nw11_scene_generated.json"
+        New-Item -ItemType Directory -Force -Path "build/nw11-artifacts/compiled-specializations" | Out-Null
+        foreach ($name in @("nw11_torus_amplification_as_dxil", "nw11_torus_meshlet_ms_dxil", "nw11_scene_rayquery_ps_dxil", "nw11_deform_cs_dxil", "nw11_analytic_reflection_ps_dxil")) {
+          Copy-Item "build/nw11-experiments/shaders/$name.dxil" "build/nw11-artifacts/compiled-specializations/$name.dxil" -ErrorAction Stop
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Record measured toolchain, DXIL payloads, and PE dependencies
+      shell: pwsh
+      run: |
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        $cache = Get-Content "build/nw11-experiments/CMakeCache.txt"
+        $compilerLine = $cache | Where-Object { $_ -like "CMAKE_CXX_COMPILER:*" } | Select-Object -First 1
+        $compiler = $compilerLine.Split("=", 2)[1]
+        if (-not $compiler) { throw "CMake compiler identity missing" }
+        $activeCl = (Get-Command cl.exe -ErrorAction Stop).Source
+        if ((Resolve-Path $compiler).Path -ne (Resolve-Path $activeCl).Path) { throw "CMake did not use pinned active MSVC" }
+        if (-not $env:WindowsSDKVersion) { throw "Pinned SDK environment is missing" }
+        $sdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
+        $pins = Get-Content "benchmarks/toolchain-manifest.v1.json" -Raw | ConvertFrom-Json
+        if ($sdkVersion -ne $pins.pinned_dependencies.windows_sdk_version) { throw "Active SDK does not match pinned SDK" }
+        python tools/nw11_toolchain_identity.py `
+          --dxc $dxc.Source `
+          --cl $compiler `
+          --cmake cmake `
+          --ninja ninja `
+          --windows-sdk-version $sdkVersion `
+          --out "build/nw11-artifacts/nw11-toolchain-identity.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_shader_payloads.py `
+          --directory "build/nw11-experiments/shaders" `
+          --out "build/nw11-artifacts/nw11-shader-payloads.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_pe_dependencies.py `
+          --exe "build/nw11-artifacts/nw11_capability_probe.exe" `
+          --exe "build/nw11-artifacts/nw11_common_baseline.exe" `
+          --exe "build/nw11-artifacts/nw11_common_analytic.exe" `
+          --exe "build/nw11-artifacts/nw11_fallback_common.exe" `
+          --exe "build/nw11-artifacts/nw11_fallback_analytic.exe" `
+          --exe "build/nw11-artifacts/nw11_optional_mesh.exe" `
+          --exe "build/nw11-artifacts/nw11_optional_ray.exe" `
+          --out "build/nw11-artifacts/nw11-pe-dependencies.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Compare and stage independent native rebuild
+      shell: pwsh
+      run: |
+        $primary = "build/nw11-artifacts"
+        $second = Join-Path $primary "independent"
+        New-Item -ItemType Directory -Path $second, "$second/compiled-specializations" | Out-Null
+        foreach ($exe in Get-ChildItem $primary -Filter "*.exe") {
+          $rebuild = Join-Path "build/nw11-rebuild" $exe.Name
+          if ((Get-FileHash $exe.FullName).Hash -ne (Get-FileHash $rebuild).Hash) {
+            throw "Native rebuild changed $($exe.Name)"
+          }
+          Copy-Item $rebuild $second
+        }
+        foreach ($file in Get-ChildItem "build/nw11-experiments/shaders" -Filter "*.dxil") {
+          if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "build/nw11-rebuild/shaders/$($file.Name)").Hash) {
+            throw "Independent shader rebuild changed $($file.Name)"
+          }
+        }
+        foreach ($file in Get-ChildItem "$primary/compiled-specializations") {
+          Copy-Item "build/nw11-rebuild/shaders/$($file.Name)" "$second/compiled-specializations"
+        }
+        Copy-Item "build/nw11-rebuild/generated/nw11_scene_generated.json" $second
+        foreach ($record in @("nw11-toolchain-identity.json", "nw11-shader-payloads.json", "nw11-pe-dependencies.json")) {
+          Copy-Item "$primary/$record" $second
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Stage reproducible capability probe for film consumer
+      shell: pwsh
+      run: |-
+        New-Item -ItemType Directory -Force build/ci-capability-probe | Out-Null
+        Copy-Item build/nw11-artifacts/nw11_capability_probe.exe build/ci-capability-probe/nw11_capability_probe.exe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Seal capability-probe payload
+      run: python tools/ci/payload.py seal capability-probe "build/ci-capability-probe"
+      id: film_probe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('capability-probe-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.film_probe.outputs.digest) }}
+        path: build/ci-capability-probe/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Seal gpu-independent payload
+      run: python tools/ci/payload.py seal gpu-independent "build/nw11-artifacts"
+      id: gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Upload same-revision build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw11-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw11-artifacts/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Parse CleanSystem runner with Windows PowerShell 5.1
       shell: powershell
       run: |
@@ -1584,135 +1721,6 @@ jobs:
         python tools/verify_nw04.py --mode Full --fixture "$env:NW04_FIXTURE" --package "$env:NW04_PACKAGE" --summary-json "$env:RUNNER_TEMP\nw04-full.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Confirm pinned offline DXC is available
-      shell: pwsh
-      run: |
-        $dxc = Get-Command dxc.exe -ErrorAction Stop
-        & $dxc.Source --version
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Configure optional-profile experiment tools
-      shell: pwsh
-      run: |
-        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
-        cmake -S src/nw11 -B build/nw11-experiments -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Build capability probe and experiment executables
-      run: cmake --build build/nw11-experiments --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Independently rebuild native artifacts with the pinned toolchain
-      shell: pwsh
-      run: |
-        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
-        cmake -S src/nw11 -B build/nw11-rebuild -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw11-rebuild --parallel 2 --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Launch every artifact in self-check mode
-      shell: pwsh
-      run: |
-        $root = "build/nw11-experiments"
-        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
-          $exe = Get-ChildItem -Recurse $root -Filter "$name.exe" | Select-Object -First 1
-          if (-not $exe) { throw "missing $name.exe" }
-          & $exe.FullName --self-check
-          if ($LASTEXITCODE -ne 0) { throw "$name self-check failed" }
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Stage same-revision executables
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force -Path build/nw11-artifacts | Out-Null
-        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
-          $exe = Get-ChildItem -Recurse "build/nw11-experiments" -Filter "$name.exe" | Select-Object -First 1
-          if (-not $exe) { throw "missing $name.exe" }
-          Copy-Item $exe.FullName "build/nw11-artifacts/$name.exe"
-        }
-        Copy-Item "build/nw11-experiments/generated/nw11_scene_generated.json" "build/nw11-artifacts/nw11_scene_generated.json"
-        New-Item -ItemType Directory -Force -Path "build/nw11-artifacts/compiled-specializations" | Out-Null
-        foreach ($name in @("nw11_torus_amplification_as_dxil", "nw11_torus_meshlet_ms_dxil", "nw11_scene_rayquery_ps_dxil", "nw11_deform_cs_dxil", "nw11_analytic_reflection_ps_dxil")) {
-          Copy-Item "build/nw11-experiments/shaders/$name.dxil" "build/nw11-artifacts/compiled-specializations/$name.dxil" -ErrorAction Stop
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Record measured toolchain, DXIL payloads, and PE dependencies
-      shell: pwsh
-      run: |
-        $dxc = Get-Command dxc.exe -ErrorAction Stop
-        $cache = Get-Content "build/nw11-experiments/CMakeCache.txt"
-        $compilerLine = $cache | Where-Object { $_ -like "CMAKE_CXX_COMPILER:*" } | Select-Object -First 1
-        $compiler = $compilerLine.Split("=", 2)[1]
-        if (-not $compiler) { throw "CMake compiler identity missing" }
-        $activeCl = (Get-Command cl.exe -ErrorAction Stop).Source
-        if ((Resolve-Path $compiler).Path -ne (Resolve-Path $activeCl).Path) { throw "CMake did not use pinned active MSVC" }
-        if (-not $env:WindowsSDKVersion) { throw "Pinned SDK environment is missing" }
-        $sdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
-        $pins = Get-Content "benchmarks/toolchain-manifest.v1.json" -Raw | ConvertFrom-Json
-        if ($sdkVersion -ne $pins.pinned_dependencies.windows_sdk_version) { throw "Active SDK does not match pinned SDK" }
-        python tools/nw11_toolchain_identity.py `
-          --dxc $dxc.Source `
-          --cl $compiler `
-          --cmake cmake `
-          --ninja ninja `
-          --windows-sdk-version $sdkVersion `
-          --out "build/nw11-artifacts/nw11-toolchain-identity.json"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw11_shader_payloads.py `
-          --directory "build/nw11-experiments/shaders" `
-          --out "build/nw11-artifacts/nw11-shader-payloads.json"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw11_pe_dependencies.py `
-          --exe "build/nw11-artifacts/nw11_capability_probe.exe" `
-          --exe "build/nw11-artifacts/nw11_common_baseline.exe" `
-          --exe "build/nw11-artifacts/nw11_common_analytic.exe" `
-          --exe "build/nw11-artifacts/nw11_fallback_common.exe" `
-          --exe "build/nw11-artifacts/nw11_fallback_analytic.exe" `
-          --exe "build/nw11-artifacts/nw11_optional_mesh.exe" `
-          --exe "build/nw11-artifacts/nw11_optional_ray.exe" `
-          --out "build/nw11-artifacts/nw11-pe-dependencies.json"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Compare and stage independent native rebuild
-      shell: pwsh
-      run: |
-        $primary = "build/nw11-artifacts"
-        $second = Join-Path $primary "independent"
-        New-Item -ItemType Directory -Path $second, "$second/compiled-specializations" | Out-Null
-        foreach ($exe in Get-ChildItem $primary -Filter "*.exe") {
-          $rebuild = Join-Path "build/nw11-rebuild" $exe.Name
-          if ((Get-FileHash $exe.FullName).Hash -ne (Get-FileHash $rebuild).Hash) {
-            throw "Native rebuild changed $($exe.Name)"
-          }
-          Copy-Item $rebuild $second
-        }
-        foreach ($file in Get-ChildItem "build/nw11-experiments/shaders" -Filter "*.dxil") {
-          if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "build/nw11-rebuild/shaders/$($file.Name)").Hash) {
-            throw "Independent shader rebuild changed $($file.Name)"
-          }
-        }
-        foreach ($file in Get-ChildItem "$primary/compiled-specializations") {
-          Copy-Item "build/nw11-rebuild/shaders/$($file.Name)" "$second/compiled-specializations"
-        }
-        Copy-Item "build/nw11-rebuild/generated/nw11_scene_generated.json" $second
-        foreach ($record in @("nw11-toolchain-identity.json", "nw11-shader-payloads.json", "nw11-pe-dependencies.json")) {
-          Copy-Item "$primary/$record" $second
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Seal gpu-independent payload
-      run: python tools/ci/payload.py seal gpu-independent "build/nw11-artifacts"
-      id: gpu
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Upload same-revision build artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: nw11-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: build/nw11-artifacts/**
-        if-no-files-found: error
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Build and run the bounded Work Graphs experiment
       shell: pwsh
       run: |
@@ -2197,7 +2205,12 @@ jobs:
       env:
         EXPECTED: ${{ needs.windows-production.outputs.product }}
       if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Verify every independently selected runnable role, input and hash
+      run: python tools/ci/native_production.py verify-set --root build/delivered
+      if: fromJSON(needs.plan.outputs.plan).groups.native
     - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
       run: python tools/ci/product_plan.py verdict
       env:
         NEEDS: ${{ toJSON(needs) }}
+    - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
+      run: python tools/ci/product_plan.py check

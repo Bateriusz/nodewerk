@@ -6,7 +6,10 @@ import subprocess
 import sys
 
 MARKER = "ci/product-ci-contract.v1.json"
-REQUIRED = (MARKER, "tools/ci/product_plan.py", "tools/ci/payload.py", ".github/actions/windows-build/action.yml")
+REQUIRED = (MARKER, "tools/ci/product_plan.py", "tools/ci/payload.py", ".github/actions/windows-build/action.yml",
+            "ci/production-targets.v1.json", "tools/ci/production_targets.py", "tools/ci/wait_oracle.py",
+            "tools/ci/cpu_reference.py", "tools/ci/native_production.py", "tools/ci/portable_tests.py",
+            "ci/native-harness-nodes.txt", "ci/required-portable-nodes.txt")
 
 def authorize(source, *, run=subprocess.run):
     if not re.fullmatch("[0-9a-f]{40}",source): raise ValueError("delivery requires a full lowercase commit SHA")

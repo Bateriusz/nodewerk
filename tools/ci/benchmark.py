@@ -44,7 +44,13 @@ def measure(run, listing):
     if not rows:raise ValueError("no executed jobs")
     first=min(rows,key=lambda r:moment(r["started"]))["started"]
     end=max(rows,key=lambda r:moment(r["finished"]))["finished"]
-    return {"run":run["html_url"],"head":run["head_sha"],"attempt":run["run_attempt"],"jobs":rows,
+    identity={}
+    if run.get("path")==".github/workflows/ci.yml" and run.get("name")=="Continuous Integration":
+        anchors=[match.groups() for j in rows if j["name"]=="ci-verdict" for s in j["stages"]
+                 if (match:=re.fullmatch(r"Qualified ([a-f0-9]{40}) tree ([a-f0-9]{40})",s["name"]))]
+        if len(anchors)!=1:raise ValueError("missing unique verified tested checkout and tree from successful verdict")
+        identity=dict(zip(("tested_source","tested_tree"),anchors[0]))
+    return {**identity,"run":run["html_url"],"head":run["head_sha"],"attempt":run["run_attempt"],"jobs":rows,
             "skipped_jobs":sorted(j["name"] for j in jobs if j["conclusion"]=="skipped"),
             "first_job_queue_seconds":duration(start,first),"elapsed_seconds":duration(start,end),
             "longest_job_seconds":max(j["seconds"] for j in rows),"runner_minutes":round(sum(j["seconds"] for j in rows)/60,2)}

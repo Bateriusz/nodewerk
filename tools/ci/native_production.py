@@ -1,6 +1,7 @@
 """Export selected actual production, including independent builds and native oracle crops."""
 import argparse
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -63,15 +64,100 @@ def qualify(repo, revision, source, out, dest):
     shutil.copy2(out/handoff.INSPECTION_INPUT,dest/"build.json")
 
 
+def assemble(plan,root):
+    from payload import inventory
+    from product_plan import digest
+    if not root.is_dir() or (root/"production-index.json").exists():raise ValueError("invalid new native role set")
+    roles=[]
+    for target in plan["targets"]:
+        role=root/"targets"/target["id"]
+        roles.append({"target":target,"directory":"targets/"+target["id"],"inventory":digest(inventory(role))})
+    if not roles:raise ValueError("no registered native production")
+    primary=root/roles[0]["directory"]
+    for item in ("nodewerk-player.exe","build.json"):shutil.copy2(primary/item,root/item)
+    handoff.write_json(root/"production-index.json",{"revision":plan["revision"],"tree":plan["tree"],"roles":roles})
+
+def blob_id(raw):
+    return hashlib.sha1(b"blob "+str(len(raw)).encode()+bytes(1)+raw).hexdigest()
+
+def attach_inputs(repo,revision,target,role):
+    for path,oid in target["inputs"].items():
+        raw=handoff.source_bytes(repo,revision,path)
+        if blob_id(raw)!=oid:raise ValueError("wrong selected source Git blob")
+        if not (role/"source"/path).exists():handoff.copy_member(role,"source/"+path,raw)
+
+def verify_role(role,t,plan):
+    report=handoff.json_object((role/"build.json").read_bytes())
+    if (report!=evidence.seal_bundle(report) or report["revision"]!=plan["revision"] or report["tree"]!=plan["tree"]
+            or report.get("image_reference")!=handoff.CROPS or report.get("render_size")!=[1920,1080]
+            or report["measured_sources"]["production"]["path"]!=t["manifest"]
+            or set(report["arms"])!=set(handoff.ARMS)):
+        raise ValueError("wrong selected native role provenance")
+    for path,oid in t["inputs"].items():
+        if blob_id(handoff.member(role,"source/"+path).read_bytes())!=oid:raise ValueError("missing/wrong registered native dependency")
+    for source in report["measured_sources"].values():
+        raw=handoff.member(role,"source/"+source["path"]).read_bytes()
+        if handoff.digest(raw)!=handoff.hash_value(source["sha256"]):raise ValueError("foreign packaged native source")
+        if t["inputs"].get(source["path"])!=blob_id(raw):raise ValueError("source not in selected Git blobs")
+    doc=handoff.json_object(handoff.member(role,"source/"+t["manifest"]).read_bytes())
+    if doc["id"]!=t["id"] or not set(doc["fixed_ticks"])<=set(report["ticks"]):raise ValueError("wrong production ID/ticks")
+    song=handoff.hash_value(report["measured_sources"]["song"]["nwas_sha256"])
+    for arm,obs in report["arms"].items():
+        spec={"link_manifest_sha256":obs["manifest_sha256"],"song_sha256":song}
+        for key,name,hashed in (("executable",handoff.PLAYER,"executable_sha256"),("package","common.nwp","package_sha256"),("manifest","link-manifest.json","manifest_file_sha256")):
+            spec[key]=f"arms/{arm}/{name}";spec[key+"_sha256"]=obs[hashed]
+        handoff.arm_bytes(role,arm,spec,song,[1920,1080],plan["revision"])
+    if handoff.sha(role/"nodewerk-player.exe")!=handoff.hash_value(report["arms"]["common"]["executable_sha256"]):
+        raise ValueError("wrong native runnable executable")
+    for tick in report["ticks"]:
+        for i,(x0,y0,x1,y1) in enumerate(handoff.crop_layout([1920,1080])):
+            handoff.read_frame(handoff.member(role,handoff.crop_name(tick,i)),[x1-x0,y1-y0])
+
+def verify_set(plan,root):
+    from payload import inventory
+    from product_plan import digest
+    index=handoff.json_object((root/"production-index.json").read_bytes())
+    roles=index["roles"]
+    if (index["revision"]!=plan["revision"] or index["tree"]!=plan["tree"]
+            or [r["target"] for r in roles]!=plan["targets"] or not roles
+            or {p.name for p in (root/"targets").iterdir()}!={r["target"]["id"] for r in roles}):
+        raise ValueError("native production role set/source does not match plan")
+    for r in roles:
+        t=r["target"];name="targets/"+t["id"]
+        if r["directory"]!=name:raise ValueError("unexpected native artifact role path")
+        role=root/name
+        if r["inventory"]!=digest(inventory(role)):raise ValueError("wrong per-role file hash")
+        verify_role(role,t,plan)
+    for item in ("nodewerk-player.exe","build.json"):
+        if handoff.sha(root/item)!=handoff.sha(root/roles[0]["directory"]/item):raise ValueError("invalid default runnable role")
+
 def main():
-    p=argparse.ArgumentParser(); p.add_argument("profile",choices=["inspection","native"])
-    p.add_argument("--template",type=Path,required=True);p.add_argument("--dxc",type=Path,required=True); p.add_argument("--revision",required=True)
+    import product_plan
+    p=argparse.ArgumentParser();p.add_argument("profile",choices=["inspection","native","verify-set","stage-native"])
+    p.add_argument("--template",type=Path);p.add_argument("--dxc",type=Path);p.add_argument("--revision")
+    p.add_argument("--root",type=Path);p.add_argument("--probe",type=Path);p.add_argument("--python-root",type=Path)
+    p.add_argument("--presentmon",type=Path);p.add_argument("--presentmon-license",type=Path)
     args=p.parse_args();repo=Path.cwd()
-    source="fixtures/nw14/hotel_corridor.production.json" if args.profile=="native" else "fixtures/nw13/hotel_corridor.inspection.production.json"
-    out=repo/"build"/("film-"+args.profile)
-    inspection.build(repo,Path(source),out,args.template,args.dxc,args.revision)
-    record=handoff.json_object((out/handoff.INSPECTION_INPUT).read_bytes())
-    if not record["arms"] or record["revision"]!=args.revision:raise ValueError("missing exact independent production")
-    if args.profile=="native":
-        qualify(repo,args.revision,source,out,repo/"build/current-production")
+    plan=json.loads(os.environ["PLAN"]);product_plan.check(plan)
+    if args.profile=="verify-set":verify_set(plan,args.root);return
+    if args.profile=="stage-native":
+        destination=repo/"build/nw13-physical-film"
+        for i,t in enumerate(plan["targets"]):
+            output=destination/("native-physical.zip" if i==0 else f"native-targets/{t['id']}/native-physical.zip")
+            rec=handoff.stage(repo=repo,emitted=repo/"build/film-native"/t["id"],probe=args.probe,python_root=args.python_root,
+                output=output,revision=plan["revision"],inspection=True,presentmon=args.presentmon,presentmon_license=args.presentmon_license)
+            handoff.write_json(output.with_suffix(".receipt.json"),rec)
+            print(f"Qualified build-only transfer {t['id']}: {rec['archive_sha256']} / {rec['index_sha256']}")
+        return
+    if plan["revision"]!=args.revision:raise ValueError("selected production from another revision")
+    if args.profile=="inspection":
+        inspection.build(repo,Path("fixtures/nw13/hotel_corridor.inspection.production.json"),repo/"build/film-inspection",args.template,args.dxc,args.revision)
+        return
+    root=repo/"build/current-production";(root/"targets").mkdir(parents=True)
+    for t in plan["targets"]:
+        path=t["manifest"];out=repo/"build/film-native"/t["id"]
+        inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision)
+        role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role)
+        attach_inputs(repo,args.revision,t,role)
+    assemble(plan,root);verify_set(plan,root)
 if __name__=="__main__":main()
