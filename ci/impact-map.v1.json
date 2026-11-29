@@ -94,7 +94,8 @@
         "tools/nw07_*.py",
         "tests/test_nw07_*",
         "benchmarks/nw07/**",
-        "schemas/nw07*"
+        "schemas/nw07*",
+        "tools/canonical_export_reproducibility.py"
       ],
       "propagates_to": [
         "nw08",
@@ -174,7 +175,9 @@
         "fixtures/nw14/**",
         "tests/test_nw14_*",
         "src/nw11/capability*",
-        "tools/nw11_capability.py"
+        "tools/nw11_capability.py",
+        "src/nw11/CMakeLists.txt",
+        "src/nw11/*probe*"
       ],
       "propagates_to": []
     }

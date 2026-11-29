@@ -23,7 +23,7 @@ runs:
     run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json"
   - name: Save verified portable downloads
     uses: actions/cache/save@v4
-    if: steps.restore.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+    if: steps.restore.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     with:
       path: ${{ runner.temp }}\nw01-download-cache
       key: ${{ steps.nw01-portable-cache-key.outputs.key }}

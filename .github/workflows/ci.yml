@@ -3,6 +3,11 @@ name: Continuous Integration
   pull_request:
     branches:
     - main
+    types:
+    - opened
+    - reopened
+    - synchronize
+    - labeled
   push:
     branches:
     - main
@@ -20,7 +25,7 @@ name: Continuous Integration
 permissions:
   contents: read
 concurrency:
-  group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || github.event_name, github.event.pull_request.number || github.run_id) }}
+  group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
@@ -35,10 +40,7 @@ jobs:
         persist-credentials: false
     - name: Authorize explicit delivery source on trusted main
       shell: bash
-      run: |-
-        set -euo pipefail
-        [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]] || exit 1
-        git merge-base --is-ancestor "$SOURCE" refs/remotes/origin/main
+      run: python tools/ci/authorize_source.py "$SOURCE"
       env:
         SOURCE: ${{ inputs.source }}
       if: inputs.delivery != ''
@@ -58,7 +60,7 @@ jobs:
         EXPECTED_SHA: ${{ inputs.source || github.sha }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
-        PROFILE: ${{ inputs.delivery }}
+        PROFILE: ${{ inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || 'none' }}
     - name: Prove docs-only routing and schemas
       run: |-
         python tools/schema_validator.py
@@ -178,6 +180,12 @@ jobs:
         path: build/ci-portable/
         if-no-files-found: error
         retention-days: 7
+    - name: Verify pinned catalog regeneration and clean-room boundary
+      run: |
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
+        git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
+        python tools/operator_catalog.py check --reference-root "$reference"
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt
@@ -191,6 +199,7 @@ jobs:
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      oracle: ${{ steps.oracle.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -202,23 +211,17 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
-    - name: Verify pinned catalog regeneration and clean-room boundary
-      run: |
-        reference="$RUNNER_TEMP/fr-public-nw13"
-        git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
-        git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
-        python tools/operator_catalog.py check --reference-root "$reference"
     - name: Regenerate fixed-tick frames and contact sheet
-      run: |
-        PYTHONPATH=tools python - <<'PY'
-        from pathlib import Path
-        import json
-        import nw13_production as production
-        root = Path('.').resolve()
-        document = production.load_production(root, 'fixtures/nw13/hotel_corridor.production.json')
-        manifest = production.render_evidence(root, document, output_dir='build/nw13-evidence')
-        print(json.dumps(manifest['contact_sheet'], sort_keys=True))
-        PY
+      run: python tools/ci/cpu_reference.py build/cpu-oracle
+    - name: Seal cpu-oracle payload
+      run: python tools/ci/payload.py seal cpu-oracle "build/cpu-oracle"
+      id: oracle
+    - uses: actions/upload-artifact@v4
+      with:
+        name: cpu-oracle
+        path: build/cpu-oracle/
+        if-no-files-found: error
+        retention-days: 7
     - name: Export independent common/optional/fallback artifacts and matched ledger
       run: env PYTHONPATH=tools python tools/ci/profile_command.py tools/nw13_artifact_measure.py --revision "$CI_REVISION" --output-dir build/nw13-evidence
     - name: Upload NW-13 evidence bundle
@@ -241,11 +244,13 @@ jobs:
   windows-production:
     needs:
     - plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production']
+    - cpu-reference
+    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-production'] && (fromJSON(needs.plan.outputs.plan).groups.cpu == false || needs.cpu-reference.result == 'success')
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       canonical: ${{ steps.canonical.outputs.digest }}
@@ -968,7 +973,7 @@ jobs:
           -TargetTier blackwell `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
     - name: Upload Blackwell correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
@@ -987,7 +992,7 @@ jobs:
           -ReusePreparedTransfer "$PWD/build/nw10-correctness-scripted/transfer-blackwell/transfer-package" `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
     - name: Upload Ada correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
@@ -1006,7 +1011,7 @@ jobs:
           -PackagingMode packed `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
     - name: Upload Blackwell packed correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
@@ -1026,7 +1031,7 @@ jobs:
           -ReusePreparedTransfer "$PWD/build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package" `
           -ExpectedBranch ""
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      if: fromJSON(needs.plan.outputs.plan).groups.compact
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery == 'compact')
     - name: Upload Ada packed correctness transfer bundle
       uses: actions/upload-artifact@v4
       with:
@@ -1066,6 +1071,29 @@ jobs:
           --schema "$PWD/schemas/nw10-windows-pe-ledger.schema.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Build two tier-independent diagnostics without constructing four physical transfers
+      shell: pwsh
+      run: |-
+        $modes=@("unpacked","packed")
+        foreach ($mode in $modes) {
+          ./tools/nw10/run-correctness-evidence.ps1 -PrepareTransferBundle -TargetTier blackwell -PackagingMode $mode -SkipLlvm -ExpectedBranch "" -ReferenceEvidence "build/nw10-intro/report.json" -DiagnosticOnlyOutput "build/compact-diagnostics/$mode.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.compact && (fromJSON(needs.plan.outputs.plan).delivery != 'compact')
+    - name: Select exact packed/unpacked diagnostic inputs
+      shell: pwsh
+      run: |-
+        $kind = if ($env:DELIVERY -eq "compact") { "build/nw10-correctness-scripted/transfer-ada/transfer-package/nw10-correctness-diagnostic.exe" } else { "build/compact-diagnostics/unpacked.exe" }
+        "CI_DIAG_ADA_UNPACKED=$(Resolve-Path $kind)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        $kind = if ($env:DELIVERY -eq "compact") { "build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/nw10-correctness-diagnostic.exe" } else { "build/compact-diagnostics/packed.exe" }
+        "CI_DIAG_ADA_PACKED=$(Resolve-Path $kind)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        $kind = if ($env:DELIVERY -eq "compact") { "build/nw10-correctness-scripted/transfer-blackwell/transfer-package/nw10-correctness-diagnostic.exe" } else { "build/compact-diagnostics/unpacked.exe" }
+        "CI_DIAG_BLACKWELL_UNPACKED=$(Resolve-Path $kind)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        $kind = if ($env:DELIVERY -eq "compact") { "build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package/nw10-correctness-diagnostic.exe" } else { "build/compact-diagnostics/packed.exe" }
+        "CI_DIAG_BLACKWELL_PACKED=$(Resolve-Path $kind)" | Out-File -FilePath $env:GITHUB_ENV -Append
+      env:
+        DELIVERY: ${{ fromJSON(needs.plan.outputs.plan).delivery }}
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Bind feasibility record to the uploaded artifact identity
       shell: pwsh
       run: |
@@ -1093,10 +1121,10 @@ jobs:
           --compact-executable "$PWD/build/nw10-intro/compact/nw_common_d3d12_fl12_0_sm6_0_v1.compact.exe" `
           --final-package "$PWD/build/nw10-intro/nw_common_d3d12_fl12_0_sm6_0_v1.nwp" `
           --final-manifest "$PWD/build/nw10-intro/nw_common_d3d12_fl12_0_sm6_0_v1.manifest.json" `
-          --correctness-ada-unpacked-executable "$PWD/build/nw10-correctness-scripted/transfer-ada/transfer-package/nw10-correctness-diagnostic.exe" `
-          --correctness-ada-packed-executable "$PWD/build/nw10-correctness-scripted/transfer-ada-packed/transfer-package/nw10-correctness-diagnostic.exe" `
-          --correctness-blackwell-unpacked-executable "$PWD/build/nw10-correctness-scripted/transfer-blackwell/transfer-package/nw10-correctness-diagnostic.exe" `
-          --correctness-blackwell-packed-executable "$PWD/build/nw10-correctness-scripted/transfer-blackwell-packed/transfer-package/nw10-correctness-diagnostic.exe"
+          --correctness-ada-unpacked-executable "$env:CI_DIAG_ADA_UNPACKED" `
+          --correctness-ada-packed-executable "$env:CI_DIAG_ADA_PACKED" `
+          --correctness-blackwell-unpacked-executable "$env:CI_DIAG_BLACKWELL_UNPACKED" `
+          --correctness-blackwell-packed-executable "$env:CI_DIAG_BLACKWELL_PACKED"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/schema_validator.py `
           --document "$PWD/build/nw10-windows-compact-feasibility-bound.json" `
@@ -1121,6 +1149,17 @@ jobs:
         cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
         exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.film
+    - uses: actions/download-artifact@v4
+      with:
+        name: cpu-oracle
+        path: build/cpu-oracle
+      if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Verify cpu-oracle payload
+      shell: bash
+      run: python tools/ci/payload.py verify cpu-oracle "build/cpu-oracle" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.cpu-reference.outputs.oracle }}
+      if: fromJSON(needs.plan.outputs.plan).groups.film
     - name: Independently export, smoke-test and measure common/optional artifacts
       shell: pwsh
       run: |
@@ -1138,6 +1177,8 @@ jobs:
           --dxc $dxc
         exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.film
+      env:
+        NW_CI_CPU_REFERENCE: build/cpu-oracle
     - name: Export inspection production, verify independent arms
       shell: pwsh
       run: python tools/ci/profile_command.py tools/ci/native_production.py inspection --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
@@ -1345,6 +1386,7 @@ jobs:
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
@@ -1386,7 +1428,9 @@ jobs:
       env:
         NW_HARNESS_BEHAVIOR_TESTS: '1'
       shell: pwsh
-      run: python -m pytest -v tests/test_nw01_windows_harness.py
+      run: |-
+        $nodes = @(Get-Content ci/native-harness-nodes.txt)
+        python -m pytest -v @nodes
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
@@ -1761,6 +1805,7 @@ jobs:
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
     steps:

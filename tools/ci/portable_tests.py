@@ -7,9 +7,11 @@ import sys
 import pytest
 
 ROOT=Path(__file__).resolve().parents[2]
-def check_collection(nodes, rules):
+def check_collection(nodes, rules, required=()):
     if not nodes or len(nodes)!=len(set(nodes)):
         raise ValueError("empty or duplicate pytest collection")
+    missing = set(required) - set(nodes)
+    if missing: raise ValueError(f"missing reviewed test nodes: {sorted(missing)[:8]}")
     owners={}
     for node in nodes:
         names=[r["name"] for r in rules["families"] if any(fnmatch.fnmatchcase(node.split("::")[0],p) for p in r["patterns"])]
@@ -22,7 +24,7 @@ class Audit:
     def __init__(self,allowed):
         self.nodes={};self.skips={};self.allowed=allowed;self.completed=set()
     def pytest_collection_finish(self,session):
-        self.nodes=check_collection([x.nodeid for x in session.items],json.loads((ROOT/'ci/test-ownership.v1.json').read_text()))
+        self.nodes=check_collection([x.nodeid for x in session.items],json.loads((ROOT/'ci/test-ownership.v1.json').read_text()), (ROOT/"ci/required-portable-nodes.txt").read_text().splitlines())
     def pytest_runtest_logreport(self,report):
         if report.when=="teardown":self.completed.add(report.nodeid)
         if report.skipped:
@@ -31,7 +33,7 @@ class Audit:
     def verify(self):
         if set(self.nodes)!=self.completed: raise ValueError("test collection differs from executed nodes")
         for n,reason in self.skips.items():
-            if not any(fnmatch.fnmatchcase(n,k) and reason.removeprefix("Skipped: ")==v for k,v in self.allowed.items()):
+            if self.allowed.get(n) != reason.removeprefix("Skipped: "):
                 raise ValueError(f"unexpected skip: {n}: {reason}")
 def main():
     output=ROOT/'build/ci-portable';output.mkdir(parents=True,exist_ok=True)

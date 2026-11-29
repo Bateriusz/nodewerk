@@ -34,13 +34,16 @@ Edit graph/song/production sources; an ordinary native-only production iteration
 selects one Windows provisioning and exports the actual specialized standalone player.
 Download `current-production-<tested SHA>` after **ci-verdict** succeeds. Verify
 its file hashes against `ci-payload.json`; `build.json` identifies the graph, song,
-render extent and independent arms. Size for this general production is informational.
+render extent and independent arms. The ordinary download retains the independently exported Common, Fallback and DXR PE/package/manifest sets and the full-raster CPU reference crops (not a 320×180 preview). Size for this general production is informational.
 For a different/new production profile, register the tracked graph and its
 dependencies in the planner/export entry point and add routing/identity tests;
 unclassified files run comprehensively, not silently on a narrow plan.
 
 For an offline inspection or hardware package, dispatch **Artifact Delivery** on
 trusted main, choose a profile and an exact reviewed commit reachable from main (40 hex characters).
+The trusted control checkout rejects revisions that predate the product-CI v1 marker or lack its producer files. For pre-migration sources, use their original run and immutable artifact; do not mix old source with an incompatible verifier.
+For a candidate not on main, run normal PR CI with the appropriate `deliver:<profile>` label (for example `deliver:film-native`). All integration gates for the changed source still apply. After its green verdict, dispatch Artifact Delivery **on main** with that run ID, profile, and its **tested synthetic merge SHA** from the plan, not just the topic head. The trusted job executes no candidate code. It binds API run, attempt, same-repository PR parents and exact tested tree, streams/verifies each GitHub artifact archive against its service-issued SHA-256 digest, and links the original immutable download(s) with a receipt.
+The separate `clean-system` profile can only redeliver an existing qualified NW‑01 **Full** physical campaign for that exact main SHA, with its original artifact digest; if no such campaign exists it fails explicitly. It never manufactures a clean-system verdict or starts the hardware job. It is not the NW-10 compact package.
 Keep the artifact ID, separate receipt, revision and tree; check file hashes
 before running. The delivery workflow cannot reach self-hosted jobs. Full film
 handoffs use their existing immutable launcher/receipt. Follow
@@ -63,10 +66,13 @@ workflow may not be dispatchable until GitHub registers it on the default branch
 
 Baseline: final R9 of PR #53, seven green workflows, 28 non-skipped jobs,
 nine bootstrap calls (about 46.3 runner-minutes), total about 114.2 runner-minutes,
-longest individual job 29m32s. This last number is not the full PR elapsed time.
+longest individual job about 29m32s in log timestamps. The comparable GitHub API timestamps include setup/post-job overhead: **115.53 runner-minutes, 29m45s wall clock, longest job 29m36s**, with the attempt-specific job/step inventory in `benchmarks/ci/r9-github-jobs.v1.json`. This last number is not the full PR elapsed time.
 Use `tools/ci/benchmark.py --run run.json --jobs jobs.json` for observed candidates,
-record the exact tested merge SHA/tree, scope, cache state, two-lane vs one-lane
+supply the complete attempt-specific API enumeration (all pages, unfiltered jobs), then record the exact tested merge SHA/tree, scope, cache state, two-lane vs one-lane
 schedule, runner class and artifact counts alongside the API output. Export profiles
 report nested CMake, DXC and WARP durations separately. The normal-production
 10–15 minute target is not a guarantee. A restricted run is not a like-for-like
 comprehensive benchmark. Unmet goals need explicit owner sign-off before closure.
+
+The two-lane layout prioritizes amortized provisioning and downstream runtime isolation.
+Generated runtime needs the immutable core binary and GPU runtime needs canonical plus GPU executables. GitHub job outputs become visible only when their producer job finishes; on comprehensive runs this includes later unrelated selected operations in the same two jobs. This is an explicit remaining coarse dependency, not an early-ready guarantee. Compare each producer’s first completed upload vs job-end and downstream start in the observed stage timings before deciding whether a third provisioning is justified. No synthetic estimates count as the one-vs-two-lane trial.

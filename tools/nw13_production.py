@@ -208,6 +208,7 @@ def render_evidence(
     *,
     output_dir: str | Path,
     ticks: Sequence[int] | None = None,
+    frame_sink=None,
 ) -> dict[str, Any]:
     validation = validate_production(repo_root, production)
     if not validation["ok"]:
@@ -229,6 +230,8 @@ def render_evidence(
         tick = frame_state["tick"]
         action_tick = frame_state["action_tick"]
         image = oracle.render(tick)
+        if frame_sink is not None:
+            frame_sink(graph, tick, (width,height), image)
         frame_path = frames_dir / f"tick-{int(tick):06d}.ppm"
         nw13_render.to_ppm(image, width, height, frame_path)
         images.append(image)

@@ -457,6 +457,23 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
     assert (root / "reference").exists() == native
     assert result["graph_sha256"] == handoff.sha(repo / d["graph"])
 
+    # Ordinary artifact admission is independent of staging a physical campaign.
+    from ci.native_production import qualify
+    expected_source=observed["measured_sources"]["production"]["path"]
+    product=tmp_path/"ordinary"
+    if not native:
+        with pytest.raises(ValueError,match="native Full HD"):
+            qualify(repo,revision,expected_source,emitted,product)
+    else:
+        qualify(repo,revision,expected_source,emitted,product)
+        assert (product/"nodewerk-player.exe").read_bytes()==(product/"arms/common"/handoff.PLAYER).read_bytes()
+        assert {p.name for p in (product/"arms").iterdir()}==set(handoff.ARMS)
+        crop=handoff.crop_name(observed["ticks"][0],0)
+        assert (product/crop).read_bytes()==(emitted/crop).read_bytes()
+        (emitted/crop).write_bytes(b"truncated")
+        with pytest.raises(handoff.HandoffError,match="dimensions"):
+            qualify(repo,revision,expected_source,emitted,tmp_path/"bad-crop")
+
 
 def test_reanalyze_entrypoint_binds_legacy_sidecars_without_rewriting_them(tmp_path, prepared, monkeypatch, capsys):
     root, ids = unpack(tmp_path, prepared)

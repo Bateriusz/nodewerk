@@ -232,7 +232,7 @@ def test_windows_validation_doc_builds_template_before_export() -> None:
     assert template_build < fixture_build < case_export
     assert "creates `build/nw07-release`" in doc
     assert "nw08a-windows-build-checks-record.json" in doc
-    assert "windows-canonical-build-checks" in doc
+    assert "windows-production" in doc and "canonical-proof" in doc
 
 
 def test_frozen_fixture_links_the_specialized_player_implementation() -> None:

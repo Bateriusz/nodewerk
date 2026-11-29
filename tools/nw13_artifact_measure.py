@@ -239,7 +239,7 @@ def _standalone(directory):
     return directory / (nw05_export._profile_file_stem(nwp.COMMON_PROFILE_ID) + ".exe")
 
 
-def _native_frame_set(document, parsed_graph, source, directory, adapter, *, common_frames=None):
+def _native_frame_set(document, parsed_graph, source, directory, adapter, *, common_frames=None, reference_cache=None):
     """Retain real readbacks of all declared key frames, including the exact cut."""
     root = next(node for node in nw03_compiler._reachable_shader_roots(parsed_graph)
                 if node.operator_id == nw13_film.OPERATOR)
@@ -259,7 +259,7 @@ def _native_frame_set(document, parsed_graph, source, directory, adapter, *, com
         capture = directory / observation["capture"]
         _, image = _read_capture(capture, dimensions)
         if common_frames is None:
-            expected = nw13_film.reference_image(parsed_graph, root, tick, width=width, height=height)
+            expected = _reference_pixels(parsed_graph, tick, dimensions, reference_cache)
             reference_kind = "graph_cpu_oracle"
         else:
             _, expected = _read_capture(common_frames / capture.name, dimensions)
@@ -434,7 +434,8 @@ def _steady_receiver_gain(lit, dark, dimensions):
 def _reference_pixels(graph, tick, dimensions, cache=None):
     # The cache lives for one invocation, hence one implementation/source revision.
     # Full authoring bytes include explicit temporal/history/scene/lamp controls.
-    key = (nw08_editor.emit_graph_text(graph), tick, tuple(dimensions))
+    from ci.cpu_reference import key as semantic_key
+    key = semantic_key(graph,tick,dimensions)
     if cache is None or key not in cache:
         image = nw13_film.reference_image(graph, graph.nodes["film"], tick, width=dimensions[0], height=dimensions[1])
         if cache is None:
@@ -656,9 +657,13 @@ def write_evidence(
             common, rebuilds = _independent_observations(
                 graph, output_dir, build / "independent", template, dxc, audio, dimensions, adapter=adapter,
             )
+            if os.environ.get("NW_CI_CPU_REFERENCE"):
+                from ci.cpu_reference import load
+                reference_cache.update(load(Path(os.environ["NW_CI_CPU_REFERENCE"]), parsed_graph,
+                                            document["fixed_ticks"], dimensions, revision))
             common_dir = output_dir / "common-fixed-ticks"
             common_frames = _native_frame_set(document, parsed_graph, output_dir / "independent-a",
-                                              common_dir, adapter)
+                                              common_dir, adapter, reference_cache=reference_cache)
             proof_dir = output_dir / "common-scene-probes"
             common_proofs = _native_controlled_proofs(
                 document, parsed_graph, common_dir, proof_dir, build / "common-scene-probes",

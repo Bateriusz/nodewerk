@@ -43,13 +43,13 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     # graph nor the 320x180 inspection graph. Its own export, independent builds/crops and
     # the full portable suite remain mandatory. A shared song/scene is *not* isolated.
     native_inputs = {"fixtures/nw14/hotel_corridor.nwgraph","fixtures/nw14/hotel_corridor.production.json"}
-    if event == "pull_request" and paths and set(paths) <= native_inputs and not bad_diff:
+    if event == "pull_request" and paths and set(paths) <= native_inputs and not bad_diff and not result.fail_safe and not result.full_regression:
         groups.update(cpu=False, film=False, inspection=False, work_graphs=False)
     if profile != "none":
-        if event != "workflow_dispatch":
+        if event not in ("workflow_dispatch", "pull_request"):
             raise ValueError("delivery requires explicit dispatch")
         # Delivery shares producers, not the full historical package matrix.
-        groups = {k: False for k in groups}
+        if event == "workflow_dispatch": groups = {k: False for k in groups}
         groups["portable"] = True
         for k in {"production":["native","cpu"], "film-small":["film","cpu"], "film-inspection":["inspection"],
                 "film-native":["native","cpu"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
@@ -98,7 +98,13 @@ def main():
                 if base!=git("rev-parse","HEAD^1"): raise ValueError("ambiguous PR merge base")
                 paths=impact.git_changed_paths(base,rev)
             except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc: err=str(exc)
-        plan=make(event,paths,rev,tree,base,os.environ.get("PROFILE") or "none",bad_diff=err)
+        profile=os.environ.get("PROFILE") or "none"
+        if event=="pull_request":
+            # Only the deliberate label event requests extra hosted artifacts. It never
+            # narrows the ordinary exact-source integration groups or runs hardware.
+            profile=profile.removeprefix("deliver:") if profile.startswith("deliver:") else "none"
+            if profile not in PROFILES: profile="none"
+        plan=make(event,paths,rev,tree,base,profile,bad_diff=err)
         with open(os.environ["GITHUB_OUTPUT"],"a") as f:
             print("plan="+json.dumps(plan,separators=(",",":"),ensure_ascii=True),file=f)
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
