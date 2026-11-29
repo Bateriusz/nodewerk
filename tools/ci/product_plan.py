@@ -16,7 +16,8 @@ SHA = re.compile(r"[0-9a-f]{40}")
 PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
 GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "compact", "gpu", "work_graphs", "core", "film", "inspection", "native")
 JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
-        "windows-production": ("release",), "windows-native-proofs": ("core","gpu","work_graphs"),
+        "windows-production": ("release",), "windows-authoring": ("studio","geometry","compact"),
+        "windows-film": ("film",), "windows-native-proofs": ("core","gpu","work_graphs"),
         "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
 DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}

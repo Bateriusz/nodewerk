@@ -287,6 +287,56 @@ jobs:
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" |
           Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Stage shared release template and generated shader headers
+      run: python tools/ci/release_inputs.py stage build/nw07-release build/ci-release-template
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+    - name: Seal release-template payload
+      run: python tools/ci/payload.py seal release-template "build/ci-release-template"
+      id: release_input
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('release-template-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.release_input.outputs.digest) }}
+        path: build/ci-release-template/
+        if-no-files-found: error
+        retention-days: 7
+      id: uploaded_release_input
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+    - name: Ready release-template ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_release_input.outputs.artifact-id }} ${{ steps.release_input.outputs.digest }}
+      run: python tools/ci/product_plan.py check
+      if: (fromJSON(needs.plan.outputs.plan).groups.studio || fromJSON(needs.plan.outputs.plan).groups.geometry || fromJSON(needs.plan.outputs.plan).groups.compact || fromJSON(needs.plan.outputs.plan).groups.film)
+    - name: Configure NW-11 command paths and build the capability probe
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
+        exit $LASTEXITCODE
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Stage shared local capability probe for film consumer
+      shell: pwsh
+      run: |
+        $probes = @(Get-ChildItem build/nw13-probe -Recurse -Filter nw11_capability_probe.exe -File)
+        if ($probes.Count -ne 1) { throw "Expected one local capability probe" }
+        New-Item -ItemType Directory -Force build/ci-local-capability-probe | Out-Null
+        Copy-Item $probes[0].FullName build/ci-local-capability-probe/nw11_capability_probe.exe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Seal local-capability-probe payload
+      run: python tools/ci/payload.py seal local-capability-probe "build/ci-local-capability-probe"
+      id: local_probe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('local-capability-probe-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.local_probe.outputs.digest) }}
+        path: build/ci-local-capability-probe/
+        if-no-files-found: error
+        retention-days: 7
+      id: uploaded_local_probe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Ready local-capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_local_probe.outputs.artifact-id }} ${{ steps.local_probe.outputs.digest }}
+      run: python tools/ci/product_plan.py check
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && fromJSON(needs.plan.outputs.plan).groups.film
     - name: Export both real production artifacts and compare SHA-256 and dependencies
       shell: pwsh
       run: |
@@ -310,6 +360,189 @@ jobs:
     - name: Ready canonical ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_canonical.outputs.artifact-id }} ${{ steps.canonical.outputs.digest }}
       run: python tools/ci/product_plan.py check
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - name: Export native production, verify independent arms
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Seal native-common payload
+      run: python tools/ci/payload.py seal native-common "build/current-production"
+      id: product
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      with:
+        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/current-production/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Export inspection production, verify independent arms
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/ci/native_production.py inspection --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      if: fromJSON(needs.plan.outputs.plan).groups.inspection
+    - name: Locate authenticated capability-probe
+      run: python tools/ci/wait_oracle.py capability-probe
+      id: probe_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/nw13-probe
+        artifact-ids: ${{ steps.probe_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated capability-probe by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Verify capability-probe source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify capability-probe "build/nw13-probe" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.probe_ready.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Prepare pinned offline film handoff tools
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
+        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
+        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Build and seal native-raster handoffs (no hosted renderer)
+      shell: pwsh
+      run: |
+        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
+          Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "Capability probe was not built" }
+        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $runtime = python -c "import sys; print(sys.base_prefix)"
+        foreach ($profile in @("inspection")) {
+          $source = if ($profile -eq "inspection") { "fixtures/nw13/hotel_corridor.inspection.production.json" } else { "fixtures/nw14/hotel_corridor.production.json" }
+          $out = "build/nw13-physical-film/$profile-physical"
+          python tools/ci/profile_command.py tools/nw13_physical_film.py stage --repo . --emitted "build/film-$profile" --probe $probe `
+            --prepared-inspection `
+            --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
+            --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
+            --revision $env:CI_REVISION --output "$out.zip" --receipt "$out.receipt.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $receipt = Get-Content "$out.receipt.json" -Raw | ConvertFrom-Json
+          @(
+            "### $profile physical handoff (built; physical execution not performed in CI)"
+            "Measured source revision: $($receipt.revision)"
+            "Measured source tree: $($receipt.tree)"
+            "Native raster: $($receipt.render_size -join ' x ')"
+            "Inner $profile-physical.zip SHA-256: $($receipt.archive_sha256)"
+            "film-physical.json SHA-256: $($receipt.index_sha256)"
+            "Packaged arms: $($receipt.arms -join ', ')"
+            "Image reference: $($receipt.image_reference); no hosted performance claim."
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+        }
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Upload the sealed physical inspection handoff
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw13-film-inspection-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: |
+          build/nw13-physical-film/inspection-physical.zip
+          build/nw13-physical-film/inspection-physical.receipt.json
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
+    - name: Prepare pinned offline film handoff tools
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
+        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
+        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Build and seal native-raster handoffs (no hosted renderer)
+      shell: pwsh
+      run: |-
+        $probe = Get-ChildItem build/nw13-probe -Recurse -Filter nw11_capability_probe.exe | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $probe) { throw "missing verified probe" }
+        $runtime = python -c "import sys; print(sys.base_prefix)"
+        python tools/ci/profile_command.py tools/ci/native_production.py stage-native --probe "$probe" --python-root "$runtime" --presentmon build/nw13-physical-film/PresentMon.exe --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Upload native Full HD physical bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw14-film-native-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: |-
+          build/nw13-physical-film/native-physical.zip
+          build/nw13-physical-film/native-physical.receipt.json
+
+          build/nw13-physical-film/native-targets/**
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+    - name: Configure NW-07 diagnostic sibling build
+      run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - name: Build diagnostic capture sibling
+      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player --parallel 2
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-production
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job windows-production
+      id: receipt
+    permissions:
+      contents: read
+      actions: read
+  windows-authoring:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-authoring']
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+    - name: Configure NW-07 release build
+      run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Locate authenticated release-template
+      run: python tools/ci/wait_oracle.py release-template
+      id: release_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/ci-release-template
+        artifact-ids: ${{ steps.release_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated release-template by immutable artifact ID
+    - name: Verify release-template source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify release-template "build/ci-release-template" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.release_ready.outputs.digest }}
+    - name: Install authenticated release inputs into locally configured build root
+      run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+    - name: Locate imported release template and exact local DXC
+      shell: pwsh
+      run: |
+        $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
+        "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
     - name: Build the frozen runtime inputs and native authoring host
       shell: pwsh
       run: |
@@ -537,6 +770,25 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.geometry
+    - name: Locate authenticated canonical
+      run: python tools/ci/wait_oracle.py canonical
+      id: canonical_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/nw11-common-proof
+        artifact-ids: ${{ steps.canonical_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated canonical by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
+    - name: Verify canonical source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify canonical "build/nw11-common-proof" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.canonical_ready.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Configure release player template
       run: cmake --preset nw07-release -B build/compact-on -DNW10_COMPACT_PACKAGE=ON -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
       if: fromJSON(needs.plan.outputs.plan).groups.compact
@@ -1147,32 +1399,108 @@ jobs:
           build/nw10-windows-pe-ledger-bound.json
         if-no-files-found: error
       if: fromJSON(needs.plan.outputs.plan).groups.compact
-    - name: Locate exact independently compared capability probe
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-windows-authoring
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job windows-authoring
+      id: receipt
+    permissions:
+      contents: read
+      actions: read
+  windows-film:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+    - name: Configure NW-07 release build
+      run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+    - name: Locate authenticated release-template
+      run: python tools/ci/wait_oracle.py release-template
+      id: release_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/ci-release-template
+        artifact-ids: ${{ steps.release_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated release-template by immutable artifact ID
+    - name: Verify release-template source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify release-template "build/ci-release-template" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.release_ready.outputs.digest }}
+    - name: Install authenticated release inputs into locally configured build root
+      run: python tools/ci/release_inputs.py install build/nw07-release build/ci-release-template
+    - name: Locate imported release template and exact local DXC
+      shell: pwsh
+      run: |
+        $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
+        "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Locate authenticated film capability probe
       run: python tools/ci/wait_oracle.py capability-probe
       id: probe_ready
       env:
         GH_TOKEN: ${{ github.token }}
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
-    - uses: actions/download-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: ${{ steps.probe_ready.outputs.name }}
         path: build/nw13-probe
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+        artifact-ids: ${{ steps.probe_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated film capability probe by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Verify film capability probe source, configuration and binary hash
       shell: bash
-      run: python tools/ci/payload.py verify capability-probe build/nw13-probe --expected "$EXPECTED"
+      run: python tools/ci/payload.py verify capability-probe "build/nw13-probe" --expected "$EXPECTED"
       env:
         EXPECTED: ${{ steps.probe_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
-    - name: Configure NW-11 command paths and build the capability probe
-      shell: pwsh
-      run: |
-        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
-        cmake -S src/nw11 -B build/nw13-probe -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$cl"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build/nw13-probe --target nw11_capability_probe --parallel 2
-        exit $LASTEXITCODE
-      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Locate authenticated local-capability-probe
+      run: python tools/ci/wait_oracle.py local-capability-probe
+      id: local_probe_ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        path: build/nw13-probe
+        artifact-ids: ${{ steps.local_probe_ready.outputs.id }}
+        merge-multiple: true
+      name: Download authenticated local-capability-probe by immutable artifact ID
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
+    - name: Verify local-capability-probe source, configuration and binary hash
+      shell: bash
+      run: python tools/ci/payload.py verify local-capability-probe "build/nw13-probe" --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.local_probe_ready.outputs.digest }}
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
     - name: Locate exact same-attempt CPU source receipt
       run: python tools/ci/wait_oracle.py
       id: cpu_ready
@@ -1209,25 +1537,6 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.film
       env:
         NW_CI_CPU_REFERENCE: build/cpu-oracle
-    - name: Export inspection production, verify independent arms
-      shell: pwsh
-      run: python tools/ci/profile_command.py tools/ci/native_production.py inspection --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
-      if: fromJSON(needs.plan.outputs.plan).groups.inspection
-    - name: Export native production, verify independent arms
-      shell: pwsh
-      run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
-      if: fromJSON(needs.plan.outputs.plan).groups.native
-    - name: Seal native-common payload
-      run: python tools/ci/payload.py seal native-common "build/current-production"
-      id: product
-      if: fromJSON(needs.plan.outputs.plan).groups.native
-    - uses: actions/upload-artifact@v4
-      with:
-        name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: build/current-production/
-        if-no-files-found: error
-        retention-days: 7
-      if: fromJSON(needs.plan.outputs.plan).groups.native
     - uses: actions/upload-artifact@v4
       with:
         name: film-warp-controls
@@ -1275,90 +1584,9 @@ jobs:
         if-no-files-found: error
         retention-days: 14
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-small'
-    - name: Prepare pinned offline film handoff tools
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
-        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
-        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
-    - name: Build and seal native-raster handoffs (no hosted renderer)
-      shell: pwsh
-      run: |
-        $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
-          Select-Object -First 1 -ExpandProperty FullName
-        if (-not $probe) { throw "Capability probe was not built" }
-        $template = Join-Path $PWD "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
-        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        $runtime = python -c "import sys; print(sys.base_prefix)"
-        foreach ($profile in @("inspection")) {
-          $source = if ($profile -eq "inspection") { "fixtures/nw13/hotel_corridor.inspection.production.json" } else { "fixtures/nw14/hotel_corridor.production.json" }
-          $out = "build/nw13-physical-film/$profile-physical"
-          python tools/ci/profile_command.py tools/nw13_physical_film.py stage --repo . --emitted "build/film-$profile" --probe $probe `
-            --prepared-inspection `
-            --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
-            --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt `
-            --revision $env:CI_REVISION --output "$out.zip" --receipt "$out.receipt.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $receipt = Get-Content "$out.receipt.json" -Raw | ConvertFrom-Json
-          @(
-            "### $profile physical handoff (built; physical execution not performed in CI)"
-            "Measured source revision: $($receipt.revision)"
-            "Measured source tree: $($receipt.tree)"
-            "Native raster: $($receipt.render_size -join ' x ')"
-            "Inner $profile-physical.zip SHA-256: $($receipt.archive_sha256)"
-            "film-physical.json SHA-256: $($receipt.index_sha256)"
-            "Packaged arms: $($receipt.arms -join ', ')"
-            "Image reference: $($receipt.image_reference); no hosted performance claim."
-          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
-        }
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
-    - name: Upload the sealed physical inspection handoff
-      uses: actions/upload-artifact@v4
-      with:
-        name: nw13-film-inspection-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: |
-          build/nw13-physical-film/inspection-physical.zip
-          build/nw13-physical-film/inspection-physical.receipt.json
-        if-no-files-found: error
-        retention-days: 14
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection'
-    - name: Prepare pinned offline film handoff tools
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
-        Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
-        Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
-    - name: Build and seal native-raster handoffs (no hosted renderer)
-      shell: pwsh
-      run: |-
-        $probe = Get-ChildItem build/nw13-probe -Recurse -Filter nw11_capability_probe.exe | Select-Object -First 1 -ExpandProperty FullName
-        if (-not $probe) { throw "missing verified probe" }
-        $runtime = python -c "import sys; print(sys.base_prefix)"
-        python tools/ci/profile_command.py tools/ci/native_production.py stage-native --probe "$probe" --python-root "$runtime" --presentmon build/nw13-physical-film/PresentMon.exe --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
-    - name: Upload native Full HD physical bundle
-      uses: actions/upload-artifact@v4
-      with:
-        name: nw14-film-native-physical-${{ fromJSON(needs.plan.outputs.plan).revision }}
-        path: |-
-          build/nw13-physical-film/native-physical.zip
-          build/nw13-physical-film/native-physical.receipt.json
-
-          build/nw13-physical-film/native-targets/**
-        if-no-files-found: error
-        retention-days: 14
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
     - name: Validate release film shader profiles against pinned DXC
       run: python -m pytest -q tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes
       if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Configure NW-07 diagnostic sibling build
-      run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
-      if: fromJSON(needs.plan.outputs.plan).groups.canonical
-    - name: Build diagnostic capture sibling
-      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player --parallel 2
-      if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Exercise actual Windows C++ geometry and audio contracts
       run: python -m pytest -v tests/test_nw13_geometry_graph_cpp.py::test_public_geometry_graph_validates_evaluates_and_hashes tests/test_nw13_audio.py::test_shared_cpp_decoder_reaches_v2_instruments_filter_pan_bus_and_automation tests/test_nw13_audio.py::test_shared_cpp_contract_selects_waveforms_pan_envelope_filter_and_automation
       env:
@@ -1366,13 +1594,13 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.film
     - uses: actions/upload-artifact@v4
       with:
-        name: profile-windows-production
+        name: profile-windows-film
         path: ${{ runner.temp }}/ci-profile/
         if-no-files-found: ignore
         retention-days: 7
       if: always()
     - name: Record exact-source completion
-      run: python tools/ci/product_plan.py receipt --job windows-production
+      run: python tools/ci/product_plan.py receipt --job windows-film
       id: receipt
     permissions:
       contents: read
@@ -2285,6 +2513,8 @@ jobs:
     - portable-contracts
     - cpu-reference
     - windows-production
+    - windows-authoring
+    - windows-film
     - windows-native-proofs
     - generated-runtime
     - gpu-runtime

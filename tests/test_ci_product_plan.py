@@ -385,3 +385,51 @@ def test_readiness_api_conditional_rate_and_network_retries(monkeypatch):
     with pytest.raises(urllib.error.HTTPError):api.get("/forbidden")
     events.append(err(429,{"Retry-After":"1000"}))
     with pytest.raises(ValueError,match="deadline"):api.get("/too-late")
+
+def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
+    import re
+    workflow=(ROOT/".github/workflows/ci.yml").read_text()
+    def block(name):
+        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",workflow.split("\n  "+name+":\n",1)[1],maxsplit=1)[0]
+    primary, authoring, film = map(block, ("windows-production","windows-authoring","windows-film"))
+    assert "nw08_windows_integration.py" not in primary and "nw10_proof.py" not in primary
+    assert "nw13_artifact_measure.py" not in primary and "native_production.py native" in primary
+    assert "nw08_windows_integration.py" in authoring and "nw10_proof.py" in authoring
+    assert "nw13_artifact_measure.py" in film and "native_production.py native" not in film
+    assert workflow.count("cmake --build --preset nw07-release --target nw_procedural_image_player")==1
+    assert "Ready release-template " in primary
+    assert "wait_oracle.py canonical" in authoring
+    for name, lane in (("windows-authoring",authoring),("windows-film",film)):
+        assert "wait_oracle.py release-template" in lane and "release_inputs.py install" in lane
+        assert lane.split("runs-on:")[0].count("    - ")==1
+        assert "    - "+name in block("ci-verdict")
+        assert "receipt --job "+name in lane
+    full=plan(["tools/ci/product_plan.py"])
+    assert full["jobs"]["windows-authoring"] and full["jobs"]["windows-film"]
+    native=plan([],"workflow_dispatch","production")
+    assert native["jobs"]["windows-production"] and not native["jobs"]["windows-authoring"] and not native["jobs"]["windows-film"]
+    for lane in ("windows-authoring","windows-film"):
+        n=states(full);n[lane]["result"]="skipped"
+        with pytest.raises(ValueError):pp.verdict(full,n)
+
+
+def test_release_inputs_transfer_checks_configuration_without_copying_build_tree(tmp_path,monkeypatch):
+    import release_inputs as release
+    producer, consumer, archive = (tmp_path/name for name in ("producer","consumer","payload"))
+    producer.mkdir();consumer.mkdir()
+    signature={"effective":{"NW10_COMPACT_PACKAGE":"OFF"},"tools":{"compiler":"verified"}}
+    monkeypatch.setattr(release,"configuration",lambda root:signature)
+    for name in release.MEMBERS:
+        f=producer/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(name.encode())
+    (producer/"CMakeCache.txt").write_text("producer absolute paths")
+    (consumer/"CMakeCache.txt").write_text("consumer absolute paths")
+    release.stage(producer,archive)
+    assert not (archive/"CMakeCache.txt").exists()
+    monkeypatch.setattr(release,"configuration",lambda root:{"wrong":True})
+    with pytest.raises(ValueError,match="configuration differs"):release.install(consumer,archive)
+    assert not any((consumer/name).exists() for name in release.MEMBERS)
+    monkeypatch.setattr(release,"configuration",lambda root:signature)
+    release.install(consumer,archive)
+    assert all((consumer/name).read_bytes()==(producer/name).read_bytes() for name in release.MEMBERS)
+    assert (consumer/"CMakeCache.txt").read_text()=="consumer absolute paths"
+    with pytest.raises(ValueError,match="pre-existing"):release.install(consumer,archive)

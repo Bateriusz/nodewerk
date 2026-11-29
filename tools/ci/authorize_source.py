@@ -9,6 +9,7 @@ MARKER = "ci/product-ci-contract.v1.json"
 REQUIRED = (MARKER, "tools/ci/product_plan.py", "tools/ci/payload.py", ".github/actions/windows-build/action.yml",
             "ci/production-targets.v1.json", "tools/ci/production_targets.py", "tools/ci/wait_oracle.py",
             "tools/ci/cpu_reference.py", "tools/ci/native_production.py", "tools/ci/portable_tests.py",
+            "tools/ci/release_inputs.py",
             "ci/native-harness-nodes.txt", "ci/required-portable-nodes.txt")
 PROFILE_FILES = {"work-graphs": ("tools/ci/checked_worktree.py",)}
 
@@ -25,6 +26,6 @@ def authorize(source, *, profile=None, run=subprocess.run):
     if listing.returncode or paths!=set(required):
         raise ValueError("revision predates the supported product-CI delivery contract; use the retained immutable artifact from that historical run or select a migrated main revision")
     marker=git("show",source+":"+MARKER)
-    if marker.returncode or json.loads(marker.stdout)!={"format":"nodewerk-product-ci","version":1,"control":"source-bound-early-runtime-v1"}:
+    if marker.returncode or json.loads(marker.stdout)!={"format":"nodewerk-product-ci","version":1,"control":"source-bound-parallel-production-v1"}:
         raise ValueError("incompatible delivery contract; use a supported main revision")
 if __name__=="__main__":authorize(sys.argv[1], profile=sys.argv[2])

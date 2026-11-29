@@ -84,7 +84,7 @@
         "tests/test_nw08_*.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
-      "platform_gate": "windows-production"
+      "platform_gate": "windows-authoring"
     },
     {
       "name": "nw08a",
@@ -92,7 +92,7 @@
         "tests/test_nw08a_*.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
-      "platform_gate": "windows-production"
+      "platform_gate": "windows-authoring"
     },
     {
       "name": "nw09",
@@ -109,7 +109,7 @@
         "tests/test_nw10_*.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
-      "platform_gate": "windows-production"
+      "platform_gate": "windows-authoring"
     },
     {
       "name": "nw11",
@@ -134,7 +134,7 @@
         "tests/test_nw14_*.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
-      "platform_gate": "windows-production"
+      "platform_gate": "windows-film"
     },
     {
       "name": "operator-catalog",
