@@ -222,6 +222,9 @@ jobs:
         path: build/cpu-oracle/
         if-no-files-found: error
         retention-days: 7
+      id: uploaded_oracle
+    - name: Ready cpu-oracle ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_oracle.outputs.artifact-id }} ${{ steps.oracle.outputs.digest }}
+      run: python tools/ci/product_plan.py check
     - name: Export independent common/optional/fallback artifacts and matched ledger
       run: env PYTHONPATH=tools python tools/ci/profile_command.py tools/nw13_artifact_measure.py --revision "$CI_REVISION" --output-dir build/nw13-evidence
     - name: Upload NW-13 evidence bundle
@@ -297,10 +300,14 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - uses: actions/upload-artifact@v4
       with:
-        name: canonical-proof
+        name: ${{ format('canonical-proof-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.canonical.outputs.digest) }}
         path: build/nw11-common-proof
         if-no-files-found: error
         retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+      id: uploaded_canonical
+    - name: Ready canonical ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_canonical.outputs.artifact-id }} ${{ steps.canonical.outputs.digest }}
+      run: python tools/ci/product_plan.py check
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Build the frozen runtime inputs and native authoring host
       shell: pwsh
@@ -1531,6 +1538,10 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+      id: uploaded_film_probe
+    - name: Ready capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_film_probe.outputs.artifact-id }} ${{ steps.film_probe.outputs.digest }}
+      run: python tools/ci/product_plan.py check
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
     - name: Seal gpu-independent payload
       run: python tools/ci/payload.py seal gpu-independent "build/nw11-artifacts"
       id: gpu
@@ -1538,9 +1549,13 @@ jobs:
     - name: Upload same-revision build artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: nw11-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: ${{ format('nw11-executables-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.gpu.outputs.digest) }}
         path: build/nw11-artifacts/**
         if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      id: uploaded_gpu
+    - name: Ready gpu ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_gpu.outputs.artifact-id }} ${{ steps.gpu.outputs.digest }}
+      run: python tools/ci/product_plan.py check
       if: fromJSON(needs.plan.outputs.plan).groups.gpu
     - name: Parse CleanSystem runner with Windows PowerShell 5.1
       shell: powershell
@@ -1628,10 +1643,14 @@ jobs:
     - name: Upload current-head runtime-smoke inputs
       uses: actions/upload-artifact@v4
       with:
-        name: nw01-runtime-smoke-inputs-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        name: ${{ format('nw01-runtime-smoke-inputs-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.generated.outputs.digest) }}
         path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/
         if-no-files-found: error
         retention-days: 1
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+      id: uploaded_generated
+    - name: Ready generated ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_generated.outputs.artifact-id }} ${{ steps.generated.outputs.digest }}
+      run: python tools/ci/product_plan.py check
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Upload NW-01 build-check evidence
       uses: actions/upload-artifact@v4
@@ -1807,8 +1826,8 @@ jobs:
   generated-runtime:
     needs:
     - plan
-    - windows-native-proofs
-    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-runtime'] && needs.windows-native-proofs.result == 'success'
+    - generated-ready
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.generated-ready.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-runtime']
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -1829,16 +1848,17 @@ jobs:
       run: python tools/ci/product_plan.py check
     - name: Install test runner
       run: python -m pip install pytest
-    - name: Download current-head runtime-smoke inputs
-      uses: actions/download-artifact@v4
+    - name: Download authenticated generated by immutable artifact ID
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: nw01-runtime-smoke-inputs-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: ${{ runner.temp }}/nw01-runtime-smoke-inputs
+        artifact-ids: ${{ needs.generated-ready.outputs.generated_id }}
+        merge-multiple: true
     - name: Verify generated payload
       shell: bash
       run: python tools/ci/payload.py verify generated "$RUNNER_TEMP/nw01-runtime-smoke-inputs" --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ needs.windows-native-proofs.outputs.generated }}
+        EXPECTED: ${{ needs.generated-ready.outputs.generated_digest }}
     - name: Verify transferred player and pinned DXC
       shell: pwsh
       run: |
@@ -1896,9 +1916,8 @@ jobs:
   gpu-runtime:
     needs:
     - plan
-    - windows-production
-    - windows-native-proofs
-    if: always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-runtime'] && needs.windows-production.result == 'success' && needs.windows-native-proofs.result == 'success'
+    - gpu-ready
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.gpu-ready.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-runtime']
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -1916,24 +1935,28 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: nw11-executables-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: build/nw11-artifacts
-    - uses: actions/download-artifact@v4
+        artifact-ids: ${{ needs.gpu-ready.outputs.gpu_id }}
+        merge-multiple: true
+      name: Download authenticated gpu by immutable artifact ID
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
-        name: canonical-proof
         path: build/nw11-common-proof
+        artifact-ids: ${{ needs.gpu-ready.outputs.canonical_id }}
+        merge-multiple: true
+      name: Download authenticated canonical-proof by immutable artifact ID
     - name: Verify gpu-independent payload
       shell: bash
       run: python tools/ci/payload.py verify gpu-independent "build/nw11-artifacts" --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ needs.windows-native-proofs.outputs.gpu }}
+        EXPECTED: ${{ needs.gpu-ready.outputs.gpu_digest }}
     - name: Verify canonical payload
       shell: bash
       run: python tools/ci/payload.py verify canonical "build/nw11-common-proof" --expected "$EXPECTED"
       env:
-        EXPECTED: ${{ needs.windows-production.outputs.canonical }}
+        EXPECTED: ${{ needs.gpu-ready.outputs.canonical_digest }}
     - name: Remove verified transport envelopes before packaging
       shell: pwsh
       run: Remove-Item build/nw11-artifacts/ci-payload.json,build/nw11-common-proof/ci-payload.json
@@ -2167,6 +2190,78 @@ jobs:
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
       CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+  generated-ready:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-ready']
+    runs-on: ubuntu-latest
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      generated_id: ${{ steps.ready.outputs.generated_id }}
+      generated_digest: ${{ steps.ready.outputs.generated_digest }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Authenticate early producer uploads without provisioning Windows
+      run: python tools/ci/wait_oracle.py generated
+      id: ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job generated-ready
+      id: receipt
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 48
+  gpu-ready:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-ready']
+    runs-on: ubuntu-latest
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      gpu_id: ${{ steps.ready.outputs.gpu_id }}
+      gpu_digest: ${{ steps.ready.outputs.gpu_digest }}
+      canonical_id: ${{ steps.ready.outputs.canonical_id }}
+      canonical_digest: ${{ steps.ready.outputs.canonical_digest }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Authenticate early producer uploads without provisioning Windows
+      run: python tools/ci/wait_oracle.py gpu canonical
+      id: ready
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job gpu-ready
+      id: receipt
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 48
   ci-verdict:
     name: ci-verdict
     if: always()
@@ -2180,6 +2275,8 @@ jobs:
     - gpu-runtime
     - gpu-bundles
     - verify-delivered-gpu
+    - generated-ready
+    - gpu-ready
     runs-on: ubuntu-latest
     env:
       PLAN: ${{ needs.plan.outputs.plan }}

@@ -86,6 +86,19 @@ def attach_inputs(repo,revision,target,role):
         if blob_id(raw)!=oid:raise ValueError("wrong selected source Git blob")
         if not (role/"source"/path).exists():handoff.copy_member(role,"source/"+path,raw)
 
+def verify_authorship(root,t):
+    sources=root/"source"
+    doc=handoff.json_object(handoff.member(sources,t["manifest"]).read_bytes())
+    if t["graph_authority"]=="imported":
+        import nw13_film
+        geometry=handoff.json_object(handoff.member(sources,doc["geometry"]).read_bytes())
+        scene=handoff.json_object(handoff.member(sources,doc["scene"]).read_bytes())
+        expected=nw13_film.import_graph(geometry,scene,doc,source_name=doc["graph"]).encode()
+        actual=handoff.member(sources,doc["graph"]).read_bytes().replace(b"\r\n",b"\n")
+        if actual!=expected:raise ValueError("tracked graph differs from independent scene/geometry regeneration")
+    elif t["graph_authority"]!="authored-graph-with-reference-only-scene-and-geometry":
+        raise ValueError("unregistered graph authority")
+
 def verify_role(role,t,plan):
     report=handoff.json_object((role/"build.json").read_bytes())
     if (report!=evidence.seal_bundle(report) or report["revision"]!=plan["revision"] or report["tree"]!=plan["tree"]
@@ -95,6 +108,7 @@ def verify_role(role,t,plan):
         raise ValueError("wrong selected native role provenance")
     for path,oid in t["inputs"].items():
         if blob_id(handoff.member(role,"source/"+path).read_bytes())!=oid:raise ValueError("missing/wrong registered native dependency")
+    verify_authorship(role,t)
     for source in report["measured_sources"].values():
         raw=handoff.member(role,"source/"+source["path"]).read_bytes()
         if handoff.digest(raw)!=handoff.hash_value(source["sha256"]):raise ValueError("foreign packaged native source")

@@ -32,9 +32,19 @@ def select(paths, root=ROOT, rev="HEAD"):
         path=rule["manifest"];doc=read(path)
         if doc.get("id")!=identifier or doc.get("format")!="nw13.production" or doc.get("rendering",{}).get("work_profile")!="production-v1":
             raise ValueError(f"invalid registered native production: {path}")
-        inputs={path,*[safe(doc[k]) for k in ("graph","song","geometry","scene")],*[safe(x) for x in rule.get("additional_inputs",[])]}
-        if any(p not in index for p in inputs):raise ValueError(f"missing tracked dependency for {identifier}")
-        native[identifier]={"id":identifier,"manifest":path,"inputs":{p:index[p] for p in sorted(inputs)}}
+        authority=rule.get("graph_authority")
+        if authority not in ("imported","authored-graph-with-reference-only-scene-and-geometry"):
+            raise ValueError("declare whether JSON inputs generate the graph or are reference metadata")
+        roles={path:"production-manifest",safe(doc["graph"]):"runtime-graph",safe(doc["song"]):"runtime-song",
+               safe(doc["geometry"]):"import-geometry" if authority=="imported" else "reference-metadata",
+               safe(doc["scene"]):"import-scene" if authority=="imported" else "reference-metadata"}
+        for extra in rule.get("additional_inputs",[]):
+            if not isinstance(extra,dict) or set(extra)!={"path","role"} or extra["role"]!="reference-metadata" or safe(extra["path"]) in roles:
+                raise ValueError("additional inputs must explicitly be reference-metadata until a runtime adapter consumes them")
+            roles[extra["path"]]=extra["role"]
+        if any(p not in index for p in roles):raise ValueError(f"missing tracked dependency for {identifier}")
+        native[identifier]={"id":identifier,"manifest":path,"inputs":{p:index[p] for p in sorted(roles)},
+                            "graph_authority":authority,"input_roles":roles}
     default=registry["current"]
     if default not in native:raise ValueError("current native target is not registered")
     all_inputs={p for item in native.values() for p in item["inputs"]}

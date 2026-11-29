@@ -298,7 +298,7 @@ unless a physical adapter actually executed the player.
 
    Current CI runs the native geometry checks in `windows-production` on
    `windows-2025`. Download `presentation-geometry` for planner outcomes
-   and `canonical-proof` for the independent A/B release reports, payload
+   and the `canonical-proof-<attempt>-<plan>-<digest>` artifact for the independent A/B release reports, payload
    identities and preserved 262144-byte ceiling. The windowed physical check
    remains separate; hosted geometry is not evidence of physical display.
 
@@ -321,7 +321,7 @@ execution was available, so the real-player rows are deliberately
 | Windows generic planner, 4 cases x 3 window sizes | No Windows host | unexecuted |
 | Windows frozen planner, 4 cases x 3 window sizes | No Windows host | unexecuted |
 | Windowed hardware display, generic and frozen, 4 cases x 3 window sizes | No Windows host or physical display | unexecuted |
-| Windows canonical NW-07 BuildChecks (two clean dirs, 262144-byte gate) | Current target: `windows-production` in `ci.yml`, Windows 2025 | unexecuted in this Linux worktree; the shared `canonical-proof` contains both clean-build reports |
+| Windows canonical NW-07 BuildChecks (two clean dirs, 262144-byte gate) | Current target: `windows-production` in `ci.yml`, Windows 2025 | unexecuted in this Linux worktree; the shared `canonical-proof-<attempt>-<plan>-<digest>` artifact contains both clean-build reports |
 
 Attach the `NW_PLAYER_FROZEN_SPECIALIZATION` and
 `NW_PLAYER_PRESENT_SOURCE_*` output, the windowed `NW_PLAYER_PRESENTS` /

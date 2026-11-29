@@ -23,6 +23,6 @@ def authorize(source, *, run=subprocess.run):
     if listing.returncode or paths!=set(REQUIRED):
         raise ValueError("revision predates the supported product-CI delivery contract; use the retained immutable artifact from that historical run or select a migrated main revision")
     marker=git("show",source+":"+MARKER)
-    if marker.returncode or json.loads(marker.stdout)!={"format":"nodewerk-product-ci","version":1}:
+    if marker.returncode or json.loads(marker.stdout)!={"format":"nodewerk-product-ci","version":1,"control":"source-bound-early-runtime-v1"}:
         raise ValueError("incompatible delivery contract; use a supported main revision")
 if __name__=="__main__":authorize(sys.argv[1])

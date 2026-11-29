@@ -17,8 +17,9 @@ PROFILES = ("none", "production", "film-small", "film-inspection", "film-native"
 GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "compact", "gpu", "work_graphs", "core", "film", "inspection", "native")
 JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
         "windows-production": ("release",), "windows-native-proofs": ("core","gpu","work_graphs"),
-        "generated-runtime": ("core",), "gpu-runtime": ("gpu",)}
-DOC_SUFFIXES = {".md", ".rst", ".txt"}
+        "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
+DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
+EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -27,12 +28,18 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
-    if not SHA.fullmatch(revision) or not SHA.fullmatch(tree) or profile not in PROFILES:
+    if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
+            or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
+            or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
         raise ValueError("invalid checkout identity or profile")
     targets,native_inputs=production_targets.select(paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
     result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=target_inputs)
-    if bad_diff or result.full_regression:
+    outside=[p for p in paths if p not in target_inputs]
+    only_authored_or_docs=not outside or impact.classify(event,outside,impact.DEFAULT_MAP).docs_only
+    # Adding an authored edit must never hide an independently affected program:
+    # shared engine/config + one graph is at least as broad as engine/config alone.
+    if bad_diff or result.full_regression or not only_authored_or_docs:
         targets,_=production_targets.select([])
     scopes = set(result.scopes)
     docs = result.docs_only and not bad_diff
@@ -47,7 +54,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     # A content-only iteration on the native production changes neither the historical small
     # graph nor the 320x180 inspection graph. Its own export, independent builds/crops and
     # the full portable suite remain mandatory. A shared song/scene is *not* isolated.
-    if event == "pull_request" and paths and set(paths) <= native_inputs and not bad_diff and not result.fail_safe and not result.full_regression:
+    if event == "pull_request" and set(paths)&native_inputs and only_authored_or_docs and (set(paths)&target_inputs)<=native_inputs and not bad_diff and not result.fail_safe and not result.full_regression:
         groups["native"]=True
         groups.update(cpu=False, film=False, inspection=False, work_graphs=False)
     # An explicitly registered target outside the old fixture layout still needs its native export.
@@ -67,20 +74,58 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu"})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
-              "routing_error":bad_diff or result.error}
+              "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record
 
+def facts():
+    """Trusted runner trigger, not a caller-provided plan or a job output."""
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        event=os.environ["GITHUB_EVENT_NAME"];expected=os.environ["GITHUB_SHA"]
+        raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        base=head=None;profile="none"
+        if event=="pull_request":
+            pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
+            if raw.get("action")=="labeled":profile=raw.get("label",{}).get("name","none")
+        elif event=="workflow_dispatch":
+            inputs=raw.get("inputs") or {}
+            expected=inputs.get("source") or expected
+            profile=inputs.get("profile") or "none"
+    else:
+        # Reproducible local entry point: explicitly supply the original event.
+        event=os.environ["EVENT"];expected=os.environ["EXPECTED_SHA"];base=os.environ.get("BASE_SHA") or None
+        head=os.environ.get("PR_HEAD_SHA") or None;profile=os.environ.get("PROFILE") or "none"
+    if event not in EVENTS or not SHA.fullmatch(expected):raise ValueError("unsupported trigger or expected source")
+    if event=="pull_request":
+        profile=profile.removeprefix("deliver:") if profile.startswith("deliver:") else "none"
+        if profile not in PROFILES:profile="none"
+    return event,expected,base,head,profile
+
+def observed(context, *, conservative=False):
+    event,expected,base,head,profile=context
+    rev=git("rev-parse","HEAD");tree=git("rev-parse","HEAD^{tree}")
+    if rev!=expected:raise ValueError("checkout does not match the independently requested source")
+    paths=[];err=None
+    if event=="pull_request":
+        try:
+            if conservative or not base or not SHA.fullmatch(base) or base!=git("rev-parse","HEAD^1") or (head and head!=git("rev-parse","HEAD^2")):
+                raise ValueError("merge parent mismatch")
+            paths=impact.git_changed_paths(base,rev)
+        except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
+            err=DIFF_FALLBACK
+    return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,bad_diff=err)
+
 def check(plan):
-    actual=dict(plan); wanted=actual.pop("id")
-    if digest(actual)!=wanted or plan["version"]!=1 or set(plan["groups"])!=set(GROUPS):
-        raise ValueError("invalid plan")
-    if set(plan["jobs"]) != set(JOBS)|{"gpu-bundles","verify-delivered-gpu"}:
-        raise ValueError("unknown/missing owner")
-    recomputed=make(plan["event"],plan["paths"],plan["revision"],plan["tree"],plan["base"],plan["delivery"],bad_diff=plan["routing_error"])
-    if recomputed["targets"]!=plan["targets"]:raise ValueError("selected production inputs disagree with exact checkout")
-    if git("rev-parse","HEAD")!=plan["revision"] or git("rev-parse","HEAD^{tree}")!=plan["tree"]:
-        raise ValueError("checkout not the planned revision/tree")
+    context=facts();expected=observed(context)
+    # A production-time transient Git failure may be gone on the consumer.
+    # The only admissible alternative is the canonical comprehensive envelope,
+    # never a claimed fallback with fewer paths, roles, jobs or checks.
+    if (context[0]=="pull_request" and isinstance(plan,dict) and plan.get("routing_error")==DIFF_FALLBACK
+            and expected["routing_error"]!=DIFF_FALLBACK):
+        expected=observed(context,conservative=True)
+    # Compare the full JSON type & content, including paths, base, reasons, method,
+    # delivery, target set, every boolean, source/tree and the derived plan ID.
+    if digest(plan)!=digest(expected):raise ValueError("plan disagrees with independent event, checkout or required coverage")
 
 def verdict(plan, needs):
     if needs.get("plan",{}).get("result")!="success" or set(needs)!={"plan",*plan["jobs"]}:
@@ -98,22 +143,8 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("command",choices=["plan","check","receipt","verdict"]); p.add_argument("--job")
     args=p.parse_args()
     if args.command=="plan":
-        rev=git("rev-parse","HEAD"); tree=git("rev-parse","HEAD^{tree}")
-        expected=os.environ["EXPECTED_SHA"]; base=os.environ.get("BASE_SHA") or None
-        if not SHA.fullmatch(expected) or rev!=expected: raise ValueError("checkout must equal requested full SHA")
-        event=os.environ["EVENT"]; paths=[]; err=None
-        if event=="pull_request":
-            try:
-                if base!=git("rev-parse","HEAD^1"): raise ValueError("ambiguous PR merge base")
-                paths=impact.git_changed_paths(base,rev)
-            except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc: err=str(exc)
-        profile=os.environ.get("PROFILE") or "none"
-        if event=="pull_request":
-            # Only the deliberate label event requests extra hosted artifacts. It never
-            # narrows the ordinary exact-source integration groups or runs hardware.
-            profile=profile.removeprefix("deliver:") if profile.startswith("deliver:") else "none"
-            if profile not in PROFILES: profile="none"
-        plan=make(event,paths,rev,tree,base,profile,bad_diff=err)
+        plan=observed(facts())
+        rev,tree=plan["revision"],plan["tree"]
         with open(os.environ["GITHUB_OUTPUT"],"a") as f:
             print("plan="+json.dumps(plan,separators=(",",":"),ensure_ascii=True),file=f)
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:

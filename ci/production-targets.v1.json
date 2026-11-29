@@ -4,7 +4,8 @@
   "native": {
     "nw14.hotel_corridor.native": {
       "manifest": "fixtures/nw14/hotel_corridor.production.json",
-      "additional_inputs": []
+      "additional_inputs": [],
+      "graph_authority": "imported"
     }
   },
   "reference_sources": [

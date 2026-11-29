@@ -32,7 +32,10 @@ def test_foreign_receipt_missing_or_unselected_execution():
     p=plan(["unknown"]);n=states(p);n["windows-production"]["outputs"]={}
     with pytest.raises(ValueError):pp.verdict(p,n)
 def test_exact_work_group_manifest_and_revision(monkeypatch):
-    p=plan(["unknown"]);monkeypatch.setattr(pp,"git",lambda *args:"b"*40 if "HEAD^{tree}" in args else "a"*40)
+    p=plan(["unknown"])
+    monkeypatch.setattr(pp,"facts",lambda:("pull_request","a"*40,"c"*40,"d"*40,"none"))
+    monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
     pp.check(p);p["groups"]["gpu"]=False
     with pytest.raises(ValueError):pp.check(p)
     p=plan(["unknown"]);monkeypatch.setattr(pp,"git",lambda *args:"d"*40)
@@ -145,15 +148,22 @@ def test_reviewed_linux_skip_uses_literal_parameter_id_and_reason():
     with pytest.raises(ValueError,match="unexpected skip"):audit.verify()
 
 def test_oracle_rendezvous_never_consumes_foreign_attempt_or_missing_hash():
-    from wait_oracle import choose
-    p="cpu-oracle-2-plan-";hash="a"*64
-    a={"name":p+hash,"expired":False,"workflow_run":{"id":12}}
-    assert choose([a],p,12)==(p+hash,hash)
-    assert choose([a],"cpu-oracle-1-plan-",12) is None
-    for artifacts in ([{**a,"name":p+"missing"}],[{**a,"workflow_run":{"id":13}}],[a,a]):
-        with pytest.raises(ValueError):choose(artifacts,p,12)
+    from wait_oracle import authenticated
+    plan="b"*64;sha="a"*64;role="cpu-oracle"
+    marker=f"Ready {role} {plan} 44 {sha}"
+    j={"name":"cpu-reference","run_id":12,"run_attempt":2,"conclusion":None,"status":"in_progress","steps":[{"name":marker,"conclusion":"success"}]}
+    a={"id":44,"name":f"{role}-2-{plan}-{sha}","expired":False,"digest":"sha256:"+"c"*64,"workflow_run":{"id":12}}
+    def check(jobs,artifacts):return authenticated(role,jobs,artifacts,run_id=12,attempt=2,plan_id=plan)
+    assert check([j],[a])=={"id":"44","name":a["name"],"digest":sha}
+    assert check([{**j,"run_attempt":1}],[a]) is None
+    assert check([{**j,"steps":[]}],[a]) is None
+    assert check([j],[{**a,"id":45}]) is None
+    for bad in ({**a,"expired":True},{**a,"name":"other"},{**a,"digest":"missing"},{**a,"workflow_run":{"id":13}}):
+        with pytest.raises(ValueError):check([j],[bad])
+    for bad in ({**j,"conclusion":"failure"},{**j,"steps":j["steps"]*2},{**j,"steps":[{"name":marker[:-5],"conclusion":"success"}]}):
+        with pytest.raises(ValueError):check([bad],[a])
 
-def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path):
+def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path,monkeypatch):
     from production_targets import select
     import subprocess
     def git(*args):
@@ -169,10 +179,11 @@ def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path):
            "graph":pre+".nwgraph","song":pre+".song.json","scene":"shared/scene.json","geometry":"shared/geo.json"}
         write(pre+".production.json",d)
         for k in ("song","scene","geometry","graph"):write(d[k],{k:"fixture"})
-    registry={"version":1,"current":"old","native":{"old":{"manifest":"productions/old.production.json"}},"reference_sources":["shared/scene.json"]}
+    registry={"version":1,"current":"old","native":{"old":{"manifest":"productions/old.production.json","graph_authority":"imported"}},"reference_sources":["shared/scene.json"]}
     write("ci/production-targets.v1.json",registry);commit()
     with pytest.raises(ValueError,match="register new production"):select(["productions/new.nwgraph"],tmp_path)
-    registry["native"]["new"]={"manifest":"productions/new.production.json"};write("ci/production-targets.v1.json",registry);commit()
+    write("docs/new-input.md",{"owned":True})
+    registry["native"]["new"]={"manifest":"productions/new.production.json","graph_authority":"imported","additional_inputs":[{"path":"docs/new-input.md","role":"reference-metadata"}]};write("ci/production-targets.v1.json",registry);commit()
     chosen,unique=select(["productions/new.nwgraph"],tmp_path)
     assert len(chosen)==1;target=chosen[0]
     assert target["id"]=="new" and target["inputs"]["productions/new.nwgraph"]==git("rev-parse","HEAD:productions/new.nwgraph")
@@ -180,6 +191,18 @@ def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path):
     for event in (["productions/new.nwgraph","productions/old.nwgraph"],["shared/scene.json"],["shared/geo.json"],[]):
         assert [t["id"] for t in select(event,tmp_path)[0]]==["old","new"]
     with pytest.raises(ValueError,match="unregistered authored"):select(["productions/unknown.png"],tmp_path)
+    # Exercise the real Git diff with a second production untouched by the graph edit.
+    base=git("rev-parse","HEAD");write("src/player/shared.cpp",{"change":True});write("productions/new.nwgraph",{"edit":True});commit()
+    monkeypatch.chdir(tmp_path);monkeypatch.setattr(pp.production_targets,"select",lambda paths:select(paths,tmp_path))
+    rev=git("rev-parse","HEAD");paths=pp.impact.git_changed_paths(base,rev)
+    mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
+    assert mixed["groups"]["native"] and [t["id"] for t in mixed["targets"]]==["old","new"]
+    pure=pp.make("pull_request",["productions/new.nwgraph","README.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    assert [t["id"] for t in pure["targets"]]==["new"] and not pure["groups"]["film"]
+    owned=pp.make("pull_request",["docs/new-input.md"],rev,git("rev-parse","HEAD^{tree}"),base)
+    assert not owned["docs_only"] and owned["groups"]["portable"] and owned["groups"]["native"]
+    assert owned["targets"][0]["input_roles"]["docs/new-input.md"]=="reference-metadata"
+
 
 def test_benchmark_binds_executed_verdict_checkout_not_pull_request_head():
     import benchmark
@@ -225,3 +248,105 @@ def test_probe_transfer_uses_reproducibility_lane_when_gpu_and_film_selected():
     assert ci.count("cmake --build build/nw13-probe --target nw11_capability_probe")==1
     assert "groups.gpu == false && (" in ci and "wait_oracle.py capability-probe" in ci
     assert "Verify film capability probe source, configuration and binary hash" in ci
+
+def test_forged_plan_with_resigned_digest_cannot_skip_required_jobs(monkeypatch):
+    import copy
+    p=plan(["unknown"]);context=("pull_request","a"*40,"c"*40,"d"*40,"none")
+    monkeypatch.setattr(pp,"facts",lambda:context)
+    monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
+    pp.check(p)
+    for field,subkey,value in (("jobs","windows-production",False),("groups","portable",False),("groups","cpu",1),
+                               ("base",None,"e"*40),("event",None,"push"),("paths",None,["README.md"]),("delivery",None,"gpu")):
+        forged=copy.deepcopy(p)
+        if subkey:forged[field][subkey]=value
+        else:forged[field]=value
+        forged.pop("id");forged["id"]=pp.digest(forged)
+        with pytest.raises(ValueError,match="independent"):pp.check(forged)
+    fallback=pp.observed(context,conservative=True);pp.check(fallback)
+    fallback["jobs"]["gpu-runtime"]=False;fallback.pop("id");fallback["id"]=pp.digest(fallback)
+    with pytest.raises(ValueError,match="independent"):pp.check(fallback)
+
+def test_event_witness_uses_immutable_github_inputs_not_mutated_job_env(tmp_path,monkeypatch):
+    evt=tmp_path/"event.json";evt.write_text(json.dumps({"action":"labeled","label":{"name":"deliver:film-native"},
+        "pull_request":{"base":{"sha":"c"*40},"head":{"sha":"d"*40}}}))
+    monkeypatch.setenv("GITHUB_ACTIONS","true");monkeypatch.setenv("GITHUB_EVENT_NAME","pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH",str(evt));monkeypatch.setenv("GITHUB_SHA","a"*40)
+    monkeypatch.setenv("EXPECTED_SHA","e"*40);monkeypatch.setenv("PROFILE","gpu")
+    assert pp.facts()==("pull_request","a"*40,"c"*40,"d"*40,"film-native")
+    monkeypatch.setenv("GITHUB_EVENT_NAME","workflow_dispatch");evt.write_text(json.dumps({"inputs":{"source":"b"*40,"profile":"examples"}}))
+    assert pp.facts()==("workflow_dispatch","b"*40,None,None,"examples")
+
+def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
+    text=(ROOT/".github/workflows/ci.yml").read_text()
+    # Slice top-level jobs only, not indented fields.
+    import re
+    def block(name):return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",text.split("\n  "+name+":\n",1)[1],maxsplit=1)[0]
+    for host,short,roles in (("generated-runtime","generated",["generated"]),("gpu-runtime","gpu",["gpu","canonical"])):
+        runtime=block(host);ready=block(short+"-ready")
+        assert "    - "+short+"-ready" in runtime and "    - windows-production" not in runtime and "    - windows-native-proofs" not in runtime
+        assert "runs-on: ubuntu-latest" in ready and "wait_oracle.py "+" ".join(roles) in ready and "permissions:" in ready
+        assert all(short+"-ready.outputs."+r+"_id" in runtime and short+"-ready.outputs."+r+"_digest" in runtime for r in roles)
+        assert "artifact-ids:" in runtime and "Verify planned revision and tree" in runtime
+        assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
+    assert "Ready generated " in block("windows-native-proofs") and "Ready canonical " in block("windows-production")
+    assert block("windows-production").split("runs-on:")[0].count("    - ")==1  # only plan; no all-producer barrier
+
+def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,monkeypatch):
+    import io
+    import wait_oracle as wait
+    a="a"*64;p="b"*64;rid=131;attempt=1
+    roles=[("gpu",31,"windows-native-proofs"),("canonical",32,"windows-production")]
+    jobs=[{"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
+           "steps":[{"name":f"Ready {role} {p} {i} {a}","conclusion":"success"}]} for role,i,job in roles]
+    artifacts=[{"id":i,"name":f"{wait.PREFIX[role]}-{attempt}-{p}-{a}","expired":False,"digest":"sha256:"+"d"*64,"workflow_run":{"id":rid}} for role,i,job in roles]
+    reads=[]
+    def api(req,timeout):
+        reads.append(req.full_url);is_job="/jobs?" in req.full_url
+        assert req.get_header("Authorization")=="Bearer fixture"
+        payload={"total_count":2,"jobs":jobs} if is_job else next(a for a in artifacts if str(a["id"])==req.full_url.split("/")[-1])
+        return io.BytesIO(json.dumps(payload).encode())
+    out=tmp_path/"outputs";monkeypatch.setattr(wait,"urlopen",api);monkeypatch.setattr(sys,"argv",["wait","gpu","canonical"])
+    for k,v in {"GITHUB_OUTPUT":str(out),"GITHUB_REPOSITORY":"repo/nodewerk","GITHUB_RUN_ID":str(rid),"GITHUB_RUN_ATTEMPT":"1",
+                "GH_TOKEN":"fixture","PLAN":json.dumps({"id":p})}.items():monkeypatch.setenv(k,v)
+    wait.main()
+    assert "gpu_id=31" in out.read_text() and "canonical_id=32" in out.read_text() and "gpu_digest="+a in out.read_text()
+    assert len(reads)==3 and "/attempts/1/jobs" in reads[0] and reads[1].endswith("/artifacts/31") and reads[2].endswith("/artifacts/32")
+    out.unlink();jobs[0]["conclusion"]="failure"
+    with pytest.raises(ValueError,match="failed/cancelled"):wait.main()
+    assert not out.exists()
+
+def test_readiness_api_conditional_rate_and_network_retries(monkeypatch):
+    import io, urllib.error
+    from email.message import Message
+    import wait_oracle as wait
+    class Resp(io.BytesIO):
+        headers={"ETag":'"subject"'}
+    def err(status,headers=None,msg=b"busy"):
+        h=Message()
+        for k,v in (headers or {}).items():h[k]=v
+        return urllib.error.HTTPError("fixture",status,"test",h,io.BytesIO(msg))
+    api=wait.Api("owner/repo","fake",900);sleeps=[];requests=[]
+    monkeypatch.setattr(wait.time,"monotonic",lambda:10);monkeypatch.setattr(wait.time,"time",lambda:1000)
+    monkeypatch.setattr(wait.random,"uniform",lambda a,b:0.5);monkeypatch.setattr(wait.time,"sleep",sleeps.append)
+    events=[Resp(b'{"ok":true}'),err(304),err(429,{"Retry-After":"17"}),err(503),
+            urllib.error.URLError("temporary DNS"),err(403,{"X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1050"}),Resp(b'{"ok":true}')]
+    def request(req,timeout):
+        requests.append(req);e=events.pop(0)
+        if isinstance(e,Exception):raise e
+        return e
+    monkeypatch.setattr(wait,"urlopen",request)
+    assert api.get("/first")=={"ok":True}==api.get("/first")
+    assert requests[1].get_header("If-none-match")=='"subject"' and not sleeps
+    assert api.get("/second")=={"ok":True}
+    assert min(sleeps)>=2 and sleeps[0]>=17 and sleeps[-1]>=51
+    # ETag is optional. A fresh 200 without one must invalidate the old body.
+    events.extend([io.BytesIO(b'{"new":true}'),io.BytesIO(b'{"other":true}')])
+    assert api.get("/first")=={"new":True} and api.get("/first")=={"other":True}
+    assert requests[-1].get_header("If-none-match") is None
+    events.append(err(304))
+    with pytest.raises(urllib.error.HTTPError):api.get("/never-cached")
+    events.append(err(403,msg=b"permission denied"))
+    with pytest.raises(urllib.error.HTTPError):api.get("/forbidden")
+    events.append(err(429,{"Retry-After":"1000"}))
+    with pytest.raises(ValueError,match="deadline"):api.get("/too-late")

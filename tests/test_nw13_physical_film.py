@@ -466,9 +466,19 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
             qualify(repo,revision,expected_source,emitted,product)
     else:
         qualify(repo,revision,expected_source,emitted,product)
-        from ci.native_production import verify_role
+        from ci.native_production import verify_role, attach_inputs, verify_authorship
         t={"id":d["id"],"manifest":expected_source,"inputs":{q["path"]:git("rev-parse","HEAD:"+q["path"]) for q in observed["measured_sources"].values()}}
+        # The fixture stages its own real Git tree; carry the exact source-side
+        # geometry/scene blobs for the independent regeneration assertion.
+        t["graph_authority"]="imported"
+        for key in ("geometry","scene"):
+            path=d[key];data=(ROOT/path).read_bytes()
+            handoff.copy_member(product,"source/"+path,data)
         verify_role(product,t,{"revision":revision,"tree":git("rev-parse","HEAD^{tree}")})
+        src=product/"source"/d["graph"];raw=src.read_bytes()
+        src.write_bytes(raw+b"# stale graph\n")
+        with pytest.raises(ValueError,match="regeneration"):verify_authorship(product,t)
+        src.write_bytes(raw)
         assert (product/"nodewerk-player.exe").read_bytes()==(product/"arms/common"/handoff.PLAYER).read_bytes()
         assert {p.name for p in (product/"arms").iterdir()}==set(handoff.ARMS)
         crop=handoff.crop_name(observed["ticks"][0],0)

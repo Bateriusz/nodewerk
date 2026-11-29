@@ -67,11 +67,12 @@ def matches(path: str, patterns: Iterable[str]) -> bool:
 def all_scopes(reason: str, changed: tuple[str, ...], *, fail_safe: bool = False, error: str | None = None) -> Classification:
     return Classification(changed, SCOPES, SCOPES, False, True, {scope: reason for scope in SCOPES}, fail_safe, error)
 
-def classify_paths(paths: Iterable[str], mapping: dict) -> Classification:
+def classify_paths(paths: Iterable[str], mapping: dict, *, executable_paths=()) -> Classification:
     changed = tuple(sorted({normalize_path(str(path)) for path in paths if str(path).strip()}))
     if not changed:
         return all_scopes("empty/unknown diff; conservative full regression", changed, fail_safe=True)
-    if all(matches(path, mapping["docs_patterns"]) for path in changed):
+    is_doc=lambda path: path not in executable_paths and matches(path, mapping["docs_patterns"])
+    if all(is_doc(path) for path in changed):
         return Classification(changed, (), (), True, False, {scope: "docs-only change" for scope in SCOPES})
     if any(matches(path, mapping["ci_infrastructure_patterns"]) for path in changed):
         return all_scopes("CI/routing infrastructure changed", changed)
@@ -80,7 +81,7 @@ def classify_paths(paths: Iterable[str], mapping: dict) -> Classification:
     matched: set[str] = set()
     reason_parts = {scope: [] for scope in SCOPES}
     for path in changed:
-        if matches(path, mapping["docs_patterns"]):
+        if is_doc(path):
             matched.add(path)
             continue
         path_scopes = [scope for scope in SCOPES if matches(path, mapping["scopes"][scope]["patterns"])]
@@ -117,7 +118,7 @@ def classify(event_name: str, paths: Iterable[str], mapping_path: Path, *, produ
         # A broken static map still follows its original comprehensive fail-safe.
         import glob
         mapping["scopes"]["nw13"]["patterns"].extend(glob.escape(p) for p in production_inputs)
-        return classify_paths(paths, mapping)
+        return classify_paths(paths, mapping,executable_paths=set(production_inputs))
     except Exception as exc:
         return all_scopes(
             "impact classifier/map failure; conservative full regression",
