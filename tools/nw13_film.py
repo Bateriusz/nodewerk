@@ -110,14 +110,15 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     tile_slots = group_count * (tx + 2 * radius) * (ty + 2 * radius)
     setup = passes * (group_count if dispatch.profile != "verification-v1" else lanes) * len(scene.objects)
     box_tests = passes * samples * rays_per_sample * len(scene.objects)
-    candidate_tests = passes * samples * (emitter.count if emitter else 0)
-    projections = passes * group_count * (emitter.count if emitter else 0)
-    particles = projections
+    production = dispatch.profile == "production-v1"
+    particle_samples = passes * samples * (emitter.count if emitter else 0)
+    candidate_tests = particle_samples if production else 0
+    particles = passes * group_count * (emitter.count if emitter else 0) if production else particle_samples
     bloom_taps = passes * pixels * (1 + 2 * radius) ** 2
     tonemap_pixels = passes * pixels if "tonemap" in effects else 0
     history_lanes = lanes if feedback else 0
     history_copy_bytes = 2 * pixels * 16 if feedback else 0
-    hierarchy_tests = passes * samples * rays_per_sample * (2 * len(scene.objects) - 1)
+    hierarchy_tests = passes * samples * rays_per_sample * (2 * len(scene.objects) - 1) if production else 0
     units = (field_units + 4 * hierarchy_tests + 32 * setup + 8 * box_tests + 16 * particles + candidate_tests + 4 * bloom_taps
              + 20 * tonemap_pixels + 32 * history_lanes + history_copy_bytes // 4
              + passes * (16 * lanes + 4 * tile_slots))
@@ -526,6 +527,40 @@ def _lights(scene, settings, onsets):
     return "\n".join(lines)
 
 
+def _qualification_particle_code(emitter, scene):
+    if emitter is None:
+        return "float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){return color;}"
+    # The seeded launch data is generated once. The film shader reconstructs
+    # motion directly from the bounded lifetime and its absolute action tick.
+    velocities = [_literal(particles._spawn(emitter, i, 0).velocity) for i in range(emitter.count)]
+    tint = scene.materials[emitter.material].base_color
+    origin = _track(emitter.origin_track, emitter.origin, "spawnTick")
+    return f"""
+static const float3 launchVelocity[{emitter.count}]={{{','.join(velocities)}}};
+float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){{
+    float3 forward=normalize(cam.target-cam.eye), right=normalize(cross(forward,cam.up));
+    float3 up=normalize(cross(right,forward));
+    float tangent=tan(radians(cam.lens.x)*0.5);
+    float alpha=0;
+    uint step=action/400u;
+    for(uint i=0;i<{emitter.count};++i){{
+        uint ageSteps=(step+i)%{emitter.lifetime_steps}u;
+        float age=float(ageSteps)/120.0;
+        uint spawnTick=(step>=ageSteps?step-ageSteps:0)*400u;
+        float3 p={origin}+launchVelocity[i]*age*exp(-{_literal(emitter.drag)}*age)
+                 +0.5*{_literal(emitter.gravity)}*age*age-cam.eye;
+        float z=dot(p,forward);
+        if(z<cam.lens.z || z>cam.lens.w || z>depth+{_literal(emitter.depth_bias)})continue;
+        float2 center=0.5+float2(dot(p,right)/cam.lens.y,-dot(p,up))/(2*tangent*z);
+        float size=lerp({_literal(emitter.size_start)},{_literal(emitter.size_end)},age/({_literal(emitter.lifetime_steps/120)}));
+        float2 delta=(uv-center)*float2(FRAME_WIDTH,FRAME_HEIGHT)/max(0.6,size*FRAME_WIDTH/z);
+        alpha=max(alpha,0.8*saturate(1-dot(delta,delta)));
+    }}
+    return lerp(color,{_literal(tint[:3])},alpha);
+}}
+"""
+
+
 def _particle_code(emitter, scene):
     if emitter is None:
         return ("void prepareDust(uint lane,uint2 group,uint action,Camera cam){}\n"
@@ -582,12 +617,42 @@ float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){{
 """
 
 
+def _film_profile_source(template, *, production):
+    """Choose only the few profile-specific regions of the shared film shader."""
+    # Remove directives and inactive lines before DXC so the reference WARP
+    # and inspection paths retain the exact historically qualified input.
+    selected = []
+    region = None
+    seen_else = False
+    for line in template.splitlines(keepends=True):
+        marker = line.strip()
+        if marker in ("// @film-production-only", "// @film-qualification-only"):
+            if region is not None:
+                raise ValueError("nested film profile template region")
+            region = marker == "// @film-production-only"
+            seen_else = False
+        elif marker == "// @film-profile-else":
+            if region is None or seen_else:
+                raise ValueError("malformed film profile template branch")
+            region, seen_else = not region, True
+        elif marker == "// @film-profile-end":
+            if region is None:
+                raise ValueError("unmatched film profile template directive")
+            region = None
+        elif region is None or region == production:
+            selected.append(line)
+    if region is not None:
+        raise ValueError("unterminated film profile template region")
+    return "".join(selected)
+
+
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None):
     (_, recipes, bounds, scene, settings, emitter), dispatch, _ = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
     )
     feedback = history.read_feedback(document)
     shared = dispatch.profile != "verification-v1"
+    production = dispatch.profile == "production-v1"
     # The recipe library organizes scene geometry. Only object-bound solids
     # and their dependencies enter the shader.
     solid_ids = set()
@@ -618,7 +683,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     bloom = effects.get("bloom", {})
     if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
         raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
-    template = TEMPLATE.read_text(encoding="utf-8")
+    template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
@@ -635,9 +700,11 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "BLOOM_THRESHOLD": _literal(bloom.get("threshold", 1)),
         }.items()
     )).replace("/* FILM_DATA */", "\n".join((
-        solid_functions, timeline, _camera(scene), _broad_phase(scene, bounds, rendering["epsilon"]),
+        solid_functions, timeline, _camera(scene),
+        *([_broad_phase(scene, bounds, rendering["epsilon"])] if production else []),
         _objects(scene, bounds, recipes, names, rendering["epsilon"], shared=shared),
-        _lights(scene, settings, onsets), _particle_code(emitter, scene),
+        _lights(scene, settings, onsets),
+        (_particle_code if production else _qualification_particle_code)(emitter, scene),
     ))).replace("FILM_ENTRY", entry_point)
 
 

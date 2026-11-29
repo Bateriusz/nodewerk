@@ -200,17 +200,27 @@ AUDIO_OBSERVED_UNDERRUNS=0
     assert run(good)["status"]=="unavailable"
 
 
-def test_hierarchy_is_charged_in_small_profile_without_emitter():
-    doc=production.load_production(ROOT,"fixtures/nw13/hotel_corridor.production.json")
+@pytest.mark.parametrize("fixture", ["hotel_corridor", "hotel_corridor.inspection"])
+def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixture):
+    doc=production.load_production(ROOT,f"fixtures/nw13/{fixture}.production.json")
     graph,_=production.film_graph(ROOT,doc)
     root=graph.nodes["film"]
+    hlsl=film.emit(graph,root,entry_point="Main")
+    _,_,work=film.admit_film(graph,root)
+    assert work["max_swept_aabb_tests"]==work["max_particle_coverage_tests"]==0
+    assert work["max_particle_evaluations"]>0
+    assert all(text not in hlsl for text in ("candidateMask", "prepareDust", "dustList", "@film-"))
+    assert "for (uint index=0;index<OBJECT_COUNT;++index)" in hlsl
+
+    # The exact same authored dimensions/content can use the new production
+    # lowering. The extra work is charged only in the path that executes it.
     settings=json.loads(root.params["production"][0])
-    settings.pop("particles",None)
-    settings["rendering"].update(width=37,height=40)
-    graph.settings.update(nw05_output_width="37",nw05_output_height="40")
+    settings["rendering"]["work_profile"]="production-v1"
     root.params["production"]=[json.dumps(settings)]
-    with pytest.raises(ValueError,match="evaluation budget"):
-        film.admit_film(graph,root)
+    _,_,work=film.admit_film(graph,root)
+    hlsl=film.emit(graph,root,entry_point="Main")
+    assert work["max_swept_aabb_tests"]>0 and work["max_particle_coverage_tests"]>work["max_particle_evaluations"]>0
+    assert all(text in hlsl for text in ("candidateMask", "prepareDust", "dustList"))
 
 
 def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
