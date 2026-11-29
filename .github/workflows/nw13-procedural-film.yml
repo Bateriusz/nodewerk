@@ -229,15 +229,20 @@ jobs:
             --probe $probe `
             --dxc $dxc
           exit $LASTEXITCODE
+      - name: Prepare pinned offline film handoff tools
+        id: film-handoff-tools
+        if: ${{ !cancelled() && steps.nw11-warp-toolchain.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
+          Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
+          Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
       - name: Seal the immutable physical film handoff (no physical execution)
         shell: pwsh
         run: |
           $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
             Select-Object -First 1 -ExpandProperty FullName
           if (-not $probe) { throw "Capability probe was not built" }
-          New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
-          Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
-          Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
           $runtime = python -c "import sys; print(sys.base_prefix)"
           python tools/nw13_physical_film.py stage --repo . --emitted build/nw13-evidence --probe $probe `
             --python-root $runtime --presentmon build/nw13-physical-film/PresentMon.exe `
@@ -263,7 +268,11 @@ jobs:
             build/nw13-physical-film/film-physical.receipt.json
           if-no-files-found: error
           retention-days: 14
-      - name: Build and seal the separate native-raster inspection handoff (no hosted renderer)
+      # The exact-revision builds do not consume old WARP smoke output. Keep
+      # the old failure red, but still produce inputs for physical diagnosis.
+      - name: Build and seal native-raster handoffs (no hosted renderer)
+        id: film-raster-handoff
+        if: ${{ !cancelled() && steps.film-handoff-tools.outcome == 'success' }}
         shell: pwsh
         run: |
           $probe = Get-ChildItem -Path build/nw13-probe -Filter nw11_capability_probe.exe -Recurse |
@@ -294,6 +303,7 @@ jobs:
             ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           }
       - name: Upload the sealed physical inspection handoff
+        if: ${{ !cancelled() && steps.film-raster-handoff.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: nw13-film-inspection-physical-${{ github.sha }}
@@ -303,6 +313,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload native Full HD physical bundle
+        if: ${{ !cancelled() && steps.film-raster-handoff.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: nw14-film-native-physical-${{ github.sha }}

@@ -77,7 +77,7 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
         return leaves(child[0])+leaves(child[1])
     assert sorted(leaves(tree)) == list(range(len(scene.objects)))
     hlsl = film.emit(graph, root, entry_point="NativeFilm")
-    assert "firstbitlow(mask)" in hlsl and "query.Abort()" in hlsl
+    assert "firstbitlow(mask)" in hlsl and "found && occlusion" in hlsl
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
     assert "i+=GROUP_X*GROUP_Y" in hlsl
     assert hlsl.index("prepareDust(lane,group.xy,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
@@ -287,3 +287,36 @@ def test_fullhd_graph_validates_via_normal_cli_without_test_digest():
     assert result.returncode==0, result.stdout+result.stderr
     report=json.loads(result.stdout)
     assert report["valid"] and report["semantic_digest"].startswith("sha256:v1:")
+
+
+@pytest.mark.parametrize("fixture", ["nw13/hotel_corridor", "nw14/hotel_corridor"])
+def test_inline_ray_query_is_only_a_candidate_source_for_ordered_solid_hits(fixture):
+    doc = production.load_production(ROOT, f"fixtures/{fixture}.production.json")
+    graph, _ = production.film_graph(ROOT, doc)
+    hlsl = film.emit(graph, graph.nodes["film"], entry_point="Main")
+    query = hlsl.split("while (query.Proceed())", 1)[1].split("#else", 1)[0]
+    collecting, ordered = query.split("for (uint mask=rayCandidates", 1)
+    assert "CandidatePrimitiveIndex" in collecting and "rayCandidates|=1u << index" in collecting
+    assert "CommitProcedural" not in hlsl and "query.Abort" not in hlsl and "traceObject" not in collecting
+    assert "mask &= mask-1u" in ordered and "firstbitlow(mask)" in ordered and "traceObject" in ordered
+
+
+def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_observations(tmp_path, monkeypatch):
+    import nw13_artifact_measure as measure
+    _, graph, _ = source()
+    payload = b"test-audio"
+    def export(graph, output, *args, **kwargs):
+        output.mkdir(parents=True)
+        return output.name[-1]
+    monkeypatch.setattr(measure, "_export", export)
+    monkeypatch.setattr(measure, "_description", lambda result: {
+        "executable_sha256": "a"*64, "package_sha256": "b"*64, "manifest_file_sha256": "c"*64,
+        "dependency_identities": [], "audio_song_sha256": measure._sha256(payload)})
+    monkeypatch.setattr(measure, "_smoke", lambda result, *args, **kwargs: {
+        "status": "pass", "returncode": 0, "capture_sha256": ("d" if result=="a" else "e")*64,
+        "acceleration_structure_bytes": 4096, "error": str(tmp_path/"private")})
+    with pytest.raises(measure.evidence.EvidenceError, match="standalones disagree"):
+        measure._independent_observations(graph, tmp_path/"out", tmp_path/"build", None, None, payload, (48,27))
+    retained = (tmp_path/"out"/"independent-smoke-diagnostics.json").read_text()
+    assert str(tmp_path) not in retained
+    assert json.loads(retained)["b"]["smoke"]["capture_sha256"]=="e"*64

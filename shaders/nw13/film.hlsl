@@ -156,21 +156,24 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     rayDesc.TMax=hit.distance;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_TRIANGLES> query;
     query.TraceRayInline(objectBounds, RAY_FLAG_NONE, 0xff, rayDesc);
+    // Procedural candidates are reported in opaque implementation order;
+    // committing a hit during that traversal also shortens the ray. Collect
+    // against the original bound, then use the same authored tie order as
+    // Common when evaluating the real solid fields and materials.
+    uint rayCandidates=0u;
     [loop]
     while (query.Proceed()) {
         uint index=query.CandidatePrimitiveIndex();
+        if (index<OBJECT_COUNT && index!=ignored) rayCandidates|=1u << index;
+    }
+    [loop]
+    for (uint mask=rayCandidates;mask;mask &= mask-1u) {
+        uint index=firstbitlow(mask);
 // @film-qualification-only
-        if (index!=ignored && index<OBJECT_COUNT &&
-            traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit)) {
-            query.CommitProceduralPrimitiveHit(hit.distance);
+        traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit);
 // @film-profile-else
-        if (index!=ignored && index<OBJECT_COUNT) {
-            if (traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit)) {
-                if (occlusion) { query.Abort(); return true; }
-                query.CommitProceduralPrimitiveHit(hit.distance);
-            }
+        if (traceObject(FILM_OBJECT(index),index,origin,ray,begin,hit) && occlusion) return true;
 // @film-profile-end
-        }
     }
 #else
     [loop]

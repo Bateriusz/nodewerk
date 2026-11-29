@@ -190,6 +190,15 @@ def _independent_observations(graph, output, build, template, dxc, audio_payload
             raise evidence.EvidenceError("standalone package song differs from the compiled film song")
         descriptions.append(description)
     first, second = descriptions
+    # Keep comparable, path-free proof even when a later invariant rejects a
+    # rebuild. Exact readbacks are already retained under each separate arm.
+    fields = ("status", "returncode", "stdout_sha256", "stderr_sha256", "capture_sha256",
+              "image_hash", "acceleration_structure_bytes")
+    (output / "independent-smoke-diagnostics.json").write_text(json.dumps({
+        arm: {**{key: value.get(key) for key in ("executable_sha256", "package_sha256", "manifest_file_sha256")},
+              "smoke": {key: value["smoke"].get(key) for key in fields}}
+        for arm, value in zip(("a","b"), descriptions, strict=True)
+    }, indent=2, sort_keys=True)+"\n", encoding="utf-8")
     identities = ("executable_sha256", "package_sha256", "manifest_file_sha256", "dependency_identities")
     different = [key for key in identities if first[key] != second[key]]
     if different:

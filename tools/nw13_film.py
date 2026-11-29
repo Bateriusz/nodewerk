@@ -470,19 +470,24 @@ def _objects(scene, bounds, recipes, names, epsilon, *, shared=False):
     return "\n".join(lines)
 
 
+def _swept_candidate_bounds(scene, bounds, epsilon):
+    """Shared outward-padded authored-order bounds for both broad phases."""
+    for obj in scene.objects.values():
+        local = bounds[obj.geometry].expanded(8 * epsilon)
+        low, high = scenes.swept_object_bounds(scene, obj, (local.minimum, local.maximum))
+        # Conservative slack also after decimal literal -> DXIL float rounding.
+        slack = max(epsilon, 2e-6 * max(1, *map(abs, low), *map(abs, high)))
+        yield tuple(v - slack for v in low), tuple(v + slack for v in high)
+
+
 def _bounds_tree(scene, bounds, epsilon):
     """A deterministic median-split hierarchy of conservative swept boxes.
 
     Leaves retain their authored index. Traversal emits a bit mask so overlap
     and equal-distance ties are still resolved in the original object order.
     """
-    boxes = []
-    for index, obj in enumerate(scene.objects.values()):
-        local = bounds[obj.geometry].expanded(8 * epsilon)
-        low, high = scenes.swept_object_bounds(scene, obj, (local.minimum, local.maximum))
-        # Conservative slack also after decimal literal -> DXIL float rounding.
-        slack = max(epsilon, 2e-6 * max(1, *map(abs, low), *map(abs, high)))
-        boxes.append((index, tuple(v - slack for v in low), tuple(v + slack for v in high)))
+    boxes = [(index, low, high) for index, (low, high) in
+             enumerate(_swept_candidate_bounds(scene, bounds, epsilon))]
 
     def split(rows):
         low = tuple(min(row[1][a] for row in rows) for a in range(3))
@@ -911,11 +916,8 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
                                       qualified_shader_model="cs_6_5",
                                       allow_unpinned_dxc=allow_unpinned_dxc)
     dxil = dxil_path.read_bytes()
-    tuples = []
-    for obj in scene.objects.values():
-        local = bounds[obj.geometry].expanded(rendering["epsilon"] * 8)
-        low, high = scenes.swept_object_bounds(scene, obj, (local.minimum, local.maximum))
-        tuples.append("{" + ",".join(_literal(value) + "f" for value in (*low, *high)) + "}")
+    tuples = ["{" + ",".join(_literal(value) + "f" for value in (*low, *high)) + "}"
+              for low, high in _swept_candidate_bounds(scene, bounds, rendering["epsilon"])]
     header = output / "nw13_inline_ray_payload.h"
     hex_rows = [",".join(f"0x{value:02x}" for value in dxil[start:start+24])
                 for start in range(0, len(dxil), 24)]
