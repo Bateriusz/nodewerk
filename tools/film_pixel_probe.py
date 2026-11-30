@@ -40,12 +40,20 @@ def _once(source, old, new):
     return source.replace(old, new)
 
 
-def instrument(source, x, y, radius):
-    """Instrument only the emitted stateless production film main pass."""
-    if not all(type(v) is int and v >= 0 for v in (x, y, radius)):
+def _centers(x, y, extra_pixels=()):
+    centers = ((x,y), *(tuple(p) for p in extra_pixels))
+    if any(len(p)!=2 or any(type(v) is not int or v<0 for v in p) for p in centers):
         raise ValueError("invalid native probe coordinates")
-    if radius > 4:
-        raise ValueError("probe neighborhood too large for diagnostic strip")
+    if len(set(centers))!=len(centers):
+        raise ValueError("duplicate diagnostic center")
+    return centers
+
+
+def instrument(source, x, y, radius, *, extra_pixels=()):
+    """Instrument only the emitted stateless production film main pass."""
+    centers = _centers(x,y,extra_pixels)
+    if type(radius) is not int or not 0<=radius<=4:
+        raise ValueError("invalid diagnostic neighborhood")
     if "#define RAY_SAMPLES " not in source or "#define FILM_CAPTURE_DEPTH 0" not in source:
         raise ValueError("probe requires stateless production film")
     def replace(old, new):
@@ -115,12 +123,24 @@ def instrument(source, x, y, radius):
     if source.count(marker) != 1 or not source.rstrip().endswith("}"):
         raise ValueError("film probe entry point changed")
     side = 2 * radius + 1
+    per_center = side*side
+    # Each center occupies a contiguous strip of per-pixel, per-sample rows.
+    # Preserve the original native coordinates rather than changing the lens.
+    if len(centers)==1:
+        address=f"        int2 coord=int2({x},{y})+int2(int(p%{side}u)-{radius},int(p/{side}u)-{radius});\n"
+    else:
+        address=f"        int2 center=int2({x},{y});switch(p/{per_center}u){{\n"
+        for i,(cx,cy) in enumerate(centers[1:],1):
+            address+=f"        case {i}u:center=int2({cx},{cy});break;\n"
+        address+=("        default:break;}\n"
+                  f"        p=p%{per_center}u;\n"
+                  f"        int2 coord=center+int2(int(p%{side}u)-{radius},int(p/{side}u)-{radius});\n")
     return source[:source.index(marker)] + (
         "    if(pixel.x>=FRAME_WIDTH || pixel.y>=FRAME_HEIGHT)return;\n"
         "    float3 diagnostic=float3(-3,-3,-3);\n"
-        f"    if(pixel.x<14u+2u*LIGHT_COUNT && pixel.y<{side*side}u*RAY_SAMPLES){{\n"
+        f"    if(pixel.x<14u+2u*LIGHT_COUNT && pixel.y<{len(centers)*per_center}u*RAY_SAMPLES){{\n"
         "        uint s=pixel.y%RAY_SAMPLES, p=pixel.y/RAY_SAMPLES;\n"
-        f"        int2 coord=int2({x},{y})+int2(int(p%{side}u)-{radius},int(p/{side}u)-{radius});\n"
+        + address +
         "        float2 jitter=RAY_SAMPLES==1?float2(.5,.5):"
         "float2((s+.5)/RAY_SAMPLES,frac(.5+s*.61803398875));\n"
         "        float depth;sceneSample(coord,jitter,cam,t,stateBase,FILM_OBJECT_ARG depth,pixel.x,diagnostic);\n"
@@ -203,17 +223,18 @@ def cpu_probe(oracle, tick, x, y, radius=0):
     return {"tick":tick,"action_tick":action,"rows":rows}
 
 
-def decode_strip(path, width, height, samples, lights, x, y, radius):
+def decode_strip(path, width, height, samples, lights, x, y, radius, *, extra_pixels=()):
     path = Path(path)
     if path.stat().st_size != width*height*16:
         raise ValueError("wrong native diagnostic capture size")
     names = (*FIELDS, *(f"primary_light:{light}" for light in lights),
              *(f"reflection_light:{light}" for light in lights))
+    centers=_centers(x,y,extra_pixels)
     side = 2*radius+1
-    count = side*side*samples
+    count = len(centers)*side*side*samples
     if len(names)>width or count>height or samples<1 or radius<0:
         raise ValueError("diagnostic strip does not fit native raster")
-    if not (radius<=x<width-radius and radius<=y<height-radius):
+    if any(not (radius<=cx<width-radius and radius<=cy<height-radius) for cx,cy in centers):
         raise ValueError("probe neighborhood outside native raster")
     rows = []
     with path.open("rb") as f:
@@ -223,17 +244,21 @@ def decode_strip(path, width, height, samples, lights, x, y, radius):
             if len(values)!=len(names) or any(v[3]!=1.0 or not all(math.isfinite(c) for c in v) for v in values):
                 raise ValueError("nonfinite or incomplete GPU diagnostic record")
             p,s=divmod(i,samples)
-            rows.append({"pixel":[x-radius+p%side,y-radius+p//side],"sample":s,
+            center_index,p=divmod(p,side*side)
+            cx,cy=centers[center_index]
+            rows.append({"center":[cx,cy],"pixel":[cx-radius+p%side,cy-radius+p//side],"sample":s,
                          "fields":{k:list(v[:3]) for k,v in zip(names,values,strict=True)}})
     return rows
 
 
-def build(repo, source, out, template, dxc, revision, x, y, radius, ticks):
+def build(repo, source, out, template, dxc, revision, x, y, radius, ticks, *, extra_pixels=(), dxr=False):
     if revision != subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip():
         raise ValueError("diagnostic revision mismatch")
     _, raw = measure._tracked_source(repo, str(source.relative_to(repo)), revision)
     doc = json.loads(raw)
     name, graph_bytes, inputs = measure._derived_graph_source(repo,doc,revision)
+    song_name,song_bytes=measure._tracked_source(repo,doc["song"],revision)
+    centers=_centers(x,y,extra_pixels)
     out.mkdir(parents=True,exist_ok=False)
     graph_path = out/"source.nwgraph"
     graph_path.write_bytes(graph_bytes)
@@ -250,9 +275,13 @@ def build(repo, source, out, template, dxc, revision, x, y, radius, ticks):
     samples=oracle.renderer.samples
     if len(objects)>=2**24:
         raise ValueError("object ID is not exactly representable in diagnostic float records")
-    if (2*radius+1)**2*samples>h or len(FIELDS)+2*len(lights)>w:
+    if len(centers)*(2*radius+1)**2*samples>h or len(FIELDS)+2*len(lights)>w:
         raise ValueError("diagnostic strip exceeds native output")
-    cpu = [cpu_probe(oracle,t,x,y,radius) for t in ticks]
+    cpu = [{"center":[cx,cy],**cpu_probe(oracle,t,cx,cy,radius)}
+           for t in ticks for cx,cy in centers]
+    import nw13_production as production
+    import nw13_evidence
+    audio=production.playback_song(repo,doc,graph=graph)
     handoff=out/"handoff"
     handoff.mkdir()
     def save(name,data):
@@ -262,27 +291,51 @@ def build(repo, source, out, template, dxc, revision, x, y, radius, ticks):
     generated=set()
     def emit_probe(*args,**kwargs):
         original=emit(*args,**kwargs)
-        modified=instrument(original,x,y,radius)
+        modified=instrument(original,x,y,radius,extra_pixels=extra_pixels)
         generated.add(hashlib.sha256(modified.encode("utf-8")).hexdigest())
         return modified
-    # The normal compiler calls emit during both lowering and integrity
+    selections={"common":None}
+    if dxr:
+        import film_resources
+        selection=nw13_evidence.select_lowering("dxr_inline_ray_query",
+            {"d3d_feature_level":"12_0","highest_shader_model":"6_5","raytracing_tier":1.1})
+        r=oracle.settings["rendering"]
+        selections["dxr"]={**selection,"capability_provenance":"compile_target_only_not_observed",
+            "budgets":{**selection["budgets"],"max_ray_length":r["max_distance"],
+                       "max_samples":r["samples"],"max_bounces":r["reflection_bounces"],
+                       "max_as_boxes":len(objects),"max_as_bytes":film_resources.policy(r)["max_acceleration_bytes"],
+                       "max_memory_bytes":measure.film_memory_budget(graph_path)}}
+    # The ordinary compiler calls emit during both lowering and integrity
     # verification. No source on disk or global product defaults are changed.
-    with patch.object(film,"emit",emit_probe):
-        result=measure._export(graph_path,out/"export",out/"build",template,dxc)
-    a=result.artifacts[nwp.COMMON_PROFILE_ID]
-    exe=out/"export"/a.executable_name
-    if not generated or not exe.is_file():
-        raise ValueError("instrumented native export absent")
-    target=handoff/"probe.exe"
-    shutil.copyfile(exe,target)
+    # Compile DXR offline, exactly as for native delivery; hosted capability
+    # is not asserted and the optional player must be run on the physical GPU.
+    arms={}
+    for arm,selection in selections.items():
+        generated.clear()
+        export_dir=out/("export-"+arm)
+        with patch.object(film,"emit",emit_probe):
+            result=measure._export(graph_path,export_dir,out/("build-"+arm),template,dxc,audio,
+                                   selection=selection,revision=revision)
+        a=result.artifacts[nwp.COMMON_PROFILE_ID]
+        exe=export_dir/a.executable_name
+        if not generated or not exe.is_file():
+            raise ValueError("instrumented native export absent")
+        target=handoff/("probe.exe" if arm=="common" else "probe-dxr.exe")
+        shutil.copyfile(exe,target)
+        arms[arm]={"file":target.name,"executable_sha256":hashlib.sha256(target.read_bytes()).hexdigest(),
+                   "package_sha256":hashlib.sha256(a.package_bytes).hexdigest(),
+                   "manifest_sha256":a.manifest["manifest_sha256"],
+                   "instrumented_source_sha256":sorted(generated),
+                   "execution":"hosted_common_and_physical" if arm=="common" else "physical_required"}
+    target=handoff/arms["common"]["file"]
     save("probe.json",{"format":"film-pixel-probe-v1","diagnostic_only":True,
         "revision":revision,"tree":subprocess.check_output(["git","rev-parse","HEAD^{tree}"],cwd=repo,text=True).strip(),
         "production":doc["id"],"source_sha256":hashlib.sha256(raw).hexdigest(),
         "graph_source":name,"graph_sha256":hashlib.sha256(graph_bytes).hexdigest(),"derivation":inputs,
-        "executable_sha256":hashlib.sha256(target.read_bytes()).hexdigest(),
-        "package_sha256":hashlib.sha256(a.package_bytes).hexdigest(),
-        "instrumented_source_sha256":sorted(generated),"width":w,"height":h,"samples":samples,
-        "pixel":[x,y],"radius":radius,"ticks":ticks,"objects":objects,"lights":lights,"fields":list(FIELDS),
+        "song_source":song_name,"song_source_sha256":hashlib.sha256(song_bytes).hexdigest(),
+        "audio_payload_sha256":hashlib.sha256(audio).hexdigest(),"arms":arms,
+        "width":w,"height":h,"samples":samples,
+        "pixel":[x,y],"centers":centers,"radius":radius,"ticks":ticks,"objects":objects,"lights":lights,"fields":list(FIELDS),
         "interpretation":{"miss_or_unvisited":-3,"light_inactive":-2,"light_backface":-1,
                           "light_unshadowed":0,"light_occluder":"object index plus one",
                           "primary_hit":"object index, distance from eye, view projection",
@@ -299,7 +352,7 @@ def build(repo, source, out, template, dxc, revision, x, y, radius, ticks):
         if obs["status"]!="pass":
             save("hosted.json",{"status":"execution_failed","tick":tick,"observation":obs})
             raise ValueError("hosted diagnostic readback failed")
-        rows=decode_strip(capture,w,h,samples,lights,x,y,radius)
+        rows=decode_strip(capture,w,h,samples,lights,x,y,radius,extra_pixels=extra_pixels)
         gpu.append({"tick":tick,"observation":obs,"rows":rows})
         capture.unlink()
         save("hosted.json",{"status":"diagnostic_only","runs":gpu})
@@ -317,6 +370,8 @@ def main():
     parser.add_argument("--dxc",type=Path,required=True)
     parser.add_argument("--revision",required=True)
     parser.add_argument("--pixel",type=int,nargs=2,required=True)
+    parser.add_argument("--extra-pixel",type=int,nargs=2,action="append",default=[])
+    parser.add_argument("--dxr",action="store_true",help="also compile the physical DXR diagnostic arm")
     parser.add_argument("--radius",type=int,default=1)
     parser.add_argument("--tick",type=int,action="append",required=True)
     a=parser.parse_args()
@@ -324,7 +379,7 @@ def main():
         parser.error("invalid diagnostic neighborhood or duplicate ticks")
     repo=Path(__file__).resolve().parents[1]
     build(repo,(repo/a.production).resolve(),a.out.resolve(),a.template.resolve(),a.dxc.resolve(),
-          a.revision,*a.pixel,a.radius,a.tick)
+          a.revision,*a.pixel,a.radius,a.tick,extra_pixels=a.extra_pixel,dxr=a.dxr)
 
 
 if __name__=="__main__":

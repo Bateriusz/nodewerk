@@ -160,3 +160,33 @@ within a 180-second diagnostic budget. CI uploads path-free diagnostics
 even when the test fails. A later matching result cannot turn the
 original mismatch into a pass. Full same-attempt CI is required; partial
 retries cannot reuse a foreign release-template receipt.
+
+
+### Ada full-frame cross-backend reproduction
+
+The owner retained complete Common and DXR RGBA32F images for the
+same exact revision and tick 192000 on RTX 4060 Ti, driver 610.88.
+Archive SHA-256 `c9e13175aece3a58d7d79163fc4a58c131141adbf6f0399de3766aefb9ed315b`.
+Both capture hashes exactly reproduce the previous fresh-process
+runs. Of 2,073,600 pixels, 47 differ (141 float words); 26 have
+a channel difference above 0.02. Max absolute difference is
+0.2419530004; whole-frame RGBA RMSE is 0.00022272758. All alpha
+values are one and all channels finite. Differences are clustered
+around separate detail surfaces, including the antenna, wing
+assemblies and landing gear. The original radiator pixel and its
+9x9 neighborhood are identical across the two GPU arms. These
+are two different correctness questions; neither the lower aggregate
+RMSE nor a green hosted rerun resolves them.
+
+One diagnostic strip now covers the radiator (1443,543) and three
+cross-backend divergence centers (1192,307), (695,480), (669,484),
+with exact native 3x3 neighborhoods and both samples at each tick.
+The same offline tool compiles Common and optional DXR instruments
+with the actual authored score; the hosted readback is Common only.
+The optional player has compile-target provenance, not claimed hosted
+DXR execution. Both instruments must be compared on the physical
+GPU; the additional diagnostic branches can alter floating-point
+code generation, so their recorded sample colors must also be
+checked against the retained uninstrumented full-frame colors before
+attributing any observed divergence. No production shading, quality
+settings, or image tolerances are changed by these diagnostics.

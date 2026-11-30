@@ -792,6 +792,12 @@ def test_pixel_probe_preserves_native_trace_and_records_actual_cpu_hits(tmp_path
     assert "int2(48,32)+int2(int(p%3u)-1,int(p/3u)-1)" in modified
     assert "outputImage.Store4" in modified
     assert "int2 corner=int2(group.xy)" not in modified
+    multi=probe.instrument(original,48,32,1,extra_pixels=[(10,12)])
+    assert "pixel.y<18u*RAY_SAMPLES" in multi
+    assert "case 1u:center=int2(10,12);break;" in multi
+    assert "p=p%9u;" in multi
+    with pytest.raises(ValueError,match="duplicate diagnostic center"):
+        probe.instrument(original,48,32,1,extra_pixels=[(48,32)])
     assert film.emit(graph,root,entry_point="Main")==original
     with pytest.raises(ValueError,match="anchor"):
         probe.instrument(original.replace("float projection=dot(ray,forward);","float projection=0;"),48,32,1)
@@ -823,6 +829,12 @@ def test_pixel_probe_decode_and_exact_capture_diagnostics(tmp_path):
     with pytest.raises(ValueError,match="outside native raster"):
         probe.decode_strip(path,width,height,2,["key"],7,5,0)
     assert rows[1]["fields"]["reflection_light:key"]==[float(width+slots-1),0,0]
+    multi=probe.decode_strip(path,width,height,2,["key"],7,2,0,extra_pixels=[(5,1)])
+    assert len(multi)==4
+    assert multi[2]["center"]==multi[2]["pixel"]==[5,1]
+    assert multi[2]["sample"]==0 and multi[2]["fields"]["ray"]==[float(2*width),0,0]
+    with pytest.raises(ValueError,match="does not fit"):
+        probe.decode_strip(path,width,height,2,["key"],7,2,0,extra_pixels=[(5,1),(3,2)])
     other=tmp_path/"other.rgba32f"
     data=bytearray(raw)
     struct.pack_into("<f",data,16*3+4,-0.0)
