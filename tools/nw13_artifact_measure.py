@@ -214,10 +214,21 @@ def _capture_difference(first, second, dimensions):
 def _repeat_capture_diagnostics(output, dimensions, descriptions, *, adapter, tick=148800):
     """Re-run the exact same standalone binaries. Always retain original failure."""
     import time
-    original={arm:output/f"independent-{arm}"/d["smoke"]["capture"]
+
+    def retained_capture(directory, smoke):
+        expected = f"tick-{tick:06d}.rgba32f"
+        if smoke.get("capture") != expected:
+            raise evidence.EvidenceError("missing or invalid diagnostic capture filename")
+        return directory / expected
+
+    original={arm:retained_capture(output/f"independent-{arm}",d["smoke"])
               for arm,d in zip(("a","b"),descriptions,strict=True)}
+    difference=_capture_difference(original["a"],original["b"],dimensions)
+    if (difference["first_sha256"]!=descriptions[0]["smoke"]["capture_sha256"]
+            or difference["second_sha256"]!=descriptions[1]["smoke"]["capture_sha256"]):
+        raise evidence.EvidenceError("retained diagnostic capture hash mismatch")
     report={"tick":tick,"dimensions":dimensions,"diagnostic_only":True,
-            "original_difference":_capture_difference(original["a"],original["b"],dimensions),"repeats":[]}
+            "original_difference":difference,"repeats":[]}
     root=output/"determinism-repro"
     root.mkdir(exist_ok=True)
     path=output/"determinism-repro.json"
@@ -241,9 +252,14 @@ def _repeat_capture_diagnostics(output, dimensions, descriptions, *, adapter, ti
             row={"arm":arm,"repeat":i,"status":obs["status"],
                  "capture_sha256":obs.get("capture_sha256"),"image_hash":obs.get("image_hash")}
             if obs["status"]=="pass":
-                capture=directory/obs["capture"]
+                capture=retained_capture(directory,obs)
                 row["against_a"]=_capture_difference(original["a"],capture,dimensions)
                 row["against_b"]=_capture_difference(original["b"],capture,dimensions)
+                if (row["against_a"]["first_sha256"]!=difference["first_sha256"]
+                        or row["against_b"]["first_sha256"]!=difference["second_sha256"]
+                        or any(row[key]["second_sha256"]!=obs.get("capture_sha256")
+                               for key in ("against_a","against_b"))):
+                    raise evidence.EvidenceError("diagnostic capture hash mismatch during repeat")
                 capture.unlink()
             report["repeats"].append(row)
             save()
@@ -284,9 +300,16 @@ def _independent_observations(graph, output, build, template, dxc, audio_payload
         # Preserve the original mismatch even if the bounded investigation fails.
         try:
             _repeat_capture_diagnostics(output,dimensions,descriptions,adapter=adapter)
-        except (OSError,ValueError,evidence.EvidenceError) as error:
-            (output/"determinism-diagnostic-error.json").write_text(json.dumps({
-                "error_type":type(error).__name__})+"\n",encoding="utf-8",newline="\n")
+        except Exception as error:
+            # This investigation is best-effort *only after* the strict
+            # mismatch is established. Missing metadata, a malformed capture,
+            # or even a diagnostic implementation error must not replace it.
+            try:
+                (output/"determinism-diagnostic-error.json").write_text(json.dumps({
+                    "error_type":type(error).__name__})+"\n",encoding="utf-8",newline="\n")
+            except OSError:
+                # A failed report write cannot replace the original failure.
+                pass
         raise evidence.EvidenceError("independently rebuilt standalones disagree at the same tick")
     return first, {"a": first, "b": second}
 

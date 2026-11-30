@@ -398,6 +398,64 @@ def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_obser
     retained = (tmp_path/"out"/"independent-smoke-diagnostics.json").read_text()
     assert str(tmp_path) not in retained
     assert json.loads(retained)["b"]["smoke"]["capture_sha256"]=="e"*64
+    report=tmp_path/"out"/"determinism-diagnostic-error.json"
+    assert json.loads(report.read_text())=={"error_type":"EvidenceError"}
+
+
+def test_independent_readback_diagnostics_keep_original_failure_with_matching_repeats(tmp_path, monkeypatch):
+    import struct
+    import nw13_artifact_measure as measure
+
+    payload=b"test-audio"
+    dimensions=(2,1)
+    first=struct.pack("<8f",.25,.25,.25,1,0,0,0,1)
+    second=struct.pack("<8f",.5,.25,.25,1,0,0,0,1)
+    filename="tick-148800.rgba32f"
+    output=tmp_path/"out"
+
+    def export(graph,directory,*args,**kwargs):
+        directory.mkdir(parents=True)
+        return directory.name[-1]
+
+    def observe(directory,raw):
+        directory.mkdir(parents=True,exist_ok=True)
+        (directory/filename).write_bytes(raw)
+        return {"status":"pass","returncode":0,"capture":filename,
+                "capture_sha256":measure._sha256(raw)}
+
+    def smoke(result,directory,*args,**kwargs):
+        return observe(directory,first if result=="a" else second)
+
+    calls=[]
+    def repeat(executable,directory,dimensions,*,tick,adapter,timeout):
+        assert tick==148800 and 0<timeout<=30
+        calls.append(executable.parent.name)
+        # Even if every repeat from both binaries agrees, the observed
+        # original mismatch is still authoritative.
+        return observe(directory,first)
+
+    monkeypatch.setattr(measure,"_export",export)
+    monkeypatch.setattr(measure,"_description",lambda result:{
+        "executable_sha256":"a"*64,"package_sha256":"b"*64,"manifest_file_sha256":"c"*64,
+        "dependency_identities":[],"audio_song_sha256":measure._sha256(payload)})
+    monkeypatch.setattr(measure,"_smoke",smoke)
+    monkeypatch.setattr(measure,"_capture",repeat)
+    # Use a fixed monotonic clock so the test cannot fail due to machine load.
+    monkeypatch.setattr("time.monotonic",lambda:1.0)
+    with pytest.raises(measure.evidence.EvidenceError,match="standalones disagree"):
+        measure._independent_observations(None,output,tmp_path/"build",None,None,payload,dimensions)
+    report=json.loads((output/"determinism-repro.json").read_text())
+    assert report["original_difference"]["different_pixels"]==1
+    assert report["original_difference"]["different_float_words"]==1
+    assert report["original_difference"]["max_abs"]==.25
+    assert calls==["independent-a","independent-b"]*10
+    assert len(report["repeats"])==20
+    assert all(row["against_a"]["different_pixels"]==0 and
+               row["against_b"]["different_pixels"]==1 for row in report["repeats"])
+    assert (output/"independent-a"/filename).read_bytes()==first
+    assert (output/"independent-b"/filename).read_bytes()==second
+    assert not list((output/"determinism-repro").rglob("*.rgba32f"))
+    assert not (output/"determinism-diagnostic-error.json").exists()
 
 
 def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
