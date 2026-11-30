@@ -23,3 +23,5 @@ docs/scalability/host-observations.md text eol=lf
 tests/test_nw14_native.py text eol=lf
 tools/nw13_film.py text eol=lf
 tools/nw13_render.py text eol=lf
+tools/film_readback.py text eol=lf
+docs/scalability/film.md text eol=lf

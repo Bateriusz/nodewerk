@@ -783,7 +783,7 @@ def test_hero_detail_studies_matched_controls(code, tmp_path):
     assert len(after) >= 8
 
 
-def test_pixel_probe_preserves_native_trace_and_records_actual_cpu_hits(tmp_path):
+def test_pixel_probe_preserves_native_trace_and_records_actual_cpu_hits(tmp_path,monkeypatch):
     import film_pixel_probe as probe
     import nw03_compiler as compiler
     import film_readback
@@ -820,6 +820,25 @@ def test_pixel_probe_preserves_native_trace_and_records_actual_cpu_hits(tmp_path
     assert hits==["detail_right_radiator_heat_sink","detail_right_radiator_base"]
     assert any(e["kind"]=="reflection" for e in row["events"])
     assert any(e["kind"]=="shadow" for e in row["events"])
+    # The observed radiator divergence was reproduced by changing only
+    # the independent renderer's order to Common BVH preorder. The
+    # reference tie key now stays the authored ID under both permutations.
+    def leaves(node):
+        payload=node[2]
+        if isinstance(payload,int):
+            yield payload
+        else:
+            for child in payload:
+                yield from leaves(child)
+    order=list(leaves(oracle.scene.film_tree))
+    original=oracle.renderer._objects_at
+    rect=(1443,543,1444,544)
+    expected=oracle.render_crop(192000,rect)
+    assert expected==row["final_rgba"]
+    for indices in (order,list(reversed(range(len(order))))):
+        with monkeypatch.context() as m:
+            m.setattr(oracle.renderer,"_objects_at",lambda tick:[original(tick)[i] for i in indices])
+            assert oracle.render_crop(192000,rect)==expected
 
 
 def test_pixel_probe_decode_and_exact_capture_diagnostics(tmp_path):
@@ -853,3 +872,79 @@ def test_pixel_probe_decode_and_exact_capture_diagnostics(tmp_path):
     assert diff["max_abs"]==.5
     assert diff["largest"][0]["pixel"]==[5,1]
     assert measure._capture_difference(path,path,(width,height))["different_pixels"]==0
+
+
+def test_stable_hit_order_cpu_and_native_shader_controls(tmp_path,monkeypatch):
+    import film_readback
+    import nw03_compiler as compiler
+    path=tmp_path/"tie.nwgraph"
+    path.write_text(film_readback.make_tie_graph(),encoding="utf-8",newline="\n")
+    graph=compiler.load_graph(path)
+    root=compiler._reachable_shader_roots(graph)[0]
+    oracle=film.FrameOracle(graph,root)
+    renderer=oracle.renderer
+    assert list(oracle.scene.objects)==["first","second"]
+    assert film._field_ids(oracle.scene)=={"sheet":0}
+    original=renderer._objects_at
+    ray=(1.,0.,0.)
+    # Positive same-face hit with nonuniform object scales; t=0 tangent
+    # hit on the shared surface. The actual field evaluations are unchanged.
+    for origin in ((-2.,0.,0.),(0.,1.,0.)):
+        first=renderer.trace(origin,ray)
+        assert first and first.object_id=="first" and first.material=="red"
+        other=renderer.trace(origin,ray,ignore="first")
+        assert other and other.object_id=="second" and other.material=="green"
+        assert first.distance==other.distance
+        if origin[0]==0.:
+            assert first.distance==0.
+        assert renderer.trace(origin,ray,max_distance=first.distance) is None
+        with monkeypatch.context() as m:
+            m.setattr(renderer,"_objects_at",lambda tick:list(reversed(original(tick))))
+            assert renderer.trace(origin,ray)==first
+    hlsl=film.emit(graph,root,entry_point="Main")
+    injected=film_readback.hit_order_source(hlsl)
+    assert "void FilmPrepare(" in injected and "void FilmRefit(" in injected
+    assert "traceObject(a,0u,origin,ray,0,rayEnd,chosen)" in injected
+    assert "traceObject(b,1u,origin,ray,0,rayEnd,chosen)" in injected
+    assert "onlyA.distance==onlyB.distance" in injected
+    assert "materialAt(chosen.objectId).emission" in injected
+    assert "0x3dcdaec5u" in injected and "0x3d4dd5d7u" in injected
+    assert film.emit(graph,root,entry_point="Main")==hlsl
+
+
+def test_binary32_tie_witness_is_order_independent_without_local_best_clipping():
+    # Independent numeric counterexample, including both standard binary32
+    # division and reciprocal/multiply. The hosted shader proof exercises
+    # the real emitted march, not this small independent arithmetic model.
+    def f32(v):
+        return struct.unpack("<f",struct.pack("<f",v))[0]
+    def word(v):
+        return struct.unpack("<I",struct.pack("<f",v))[0]
+    def value(v):
+        return struct.unpack("<f",struct.pack("<I",v))[0]
+    distance,scale,t=(value(v) for v in (0x3f001850,0x3dcdaec5,0x3d4dd5d7))
+    assert f32((f32(scale*scale))**.5)==scale
+    assert f32(scale*f32(1/scale))==1.
+    assert value(word(f32(distance*scale))+1)==t
+    assert f32(t/scale)==f32(t*f32(1/scale))==distance
+    for convert in (lambda t,s:f32(t/s),lambda t,s:f32(t*f32(1/s))):
+        for candidates in (((0,t,scale),(1,distance,1.)),((0,0.,2.),(1,0.,1.))):
+            def select(order,old=False,flush=False):
+                best=(2.,0xffffffff)
+                for index,local,s in order:
+                    if old:
+                        end=f32(best[0]*s)
+                        if best[1]!=0xffffffff:
+                            end=value(word(end)+1)
+                        if flush and end<value(0x00800000):
+                            end=0.
+                        if not local<end:
+                            continue
+                    d=convert(local,s)
+                    if d<2. and (d,index)<best:
+                        best=(d,index)
+                return best
+            expected=(convert(candidates[0][1],candidates[0][2]),0)
+            assert select(candidates)==select(reversed(candidates))==expected
+            assert select(candidates,old=True,flush=True)[1]==0
+            assert select(reversed(candidates),old=True,flush=True)[1]==1

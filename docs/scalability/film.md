@@ -385,3 +385,53 @@ The 60 Hz repeat comprises 144 frames and 1296 timestamp intervals.
 Normal rendering retains exact History semantics. No further raster
 optimization is required for this checkpoint; the final NW-15A growth and
 continuous playback gates remain separate.
+
+
+### Stable nearest-hit selection (NW-15A correctness correction)
+
+The [Astra P1](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293197406)
+and [Sol P2](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293199969)
+reviews independently reproduced traversal-order-dependent hits. The old
+local clipping endpoint was obtained from the current best world distance
+by a rounded multiplication and one next-float step. An exclusive local
+loop could reject a representable equal-distance candidate before the
+stable authored-index comparison; a zero-distance margin was also
+subnormal. Reordering the CPU candidates reproduced the observed Umbra
+radiator color within 1.84e-6 and closely matched two separate
+Common/DXR divergence pixels. Those experiments do not establish the
+cause of every differing pixel or the intermittent historical DXR failure.
+
+The production contract now freezes the absolute ray segment before either
+traversal. The existing swept/refitted BVHs, preparation, cached frames,
+field specialization, scalar evaluators and any-hit shadow early exit
+remain. Common branch filtering and DXR refit leaf filtering use the same
+fixed ray segment. Each candidate intersects its own closed local slab
+interval, checks the exclusive absolute ray end in world distance, and
+marches independently of any previous hit. Selection is the exact minimum
+of (computed world distance, authored object index); no epsilon tie band,
+one-ULP extension, fixed ordering buffer, extra ray samples or new quality
+limit is introduced. The independent CPU reference makes its previously
+implicit authored-index key explicit. The qualification shader remains
+unchanged.
+
+This intentionally removes winner-dependent distance pruning, not spatial
+BVH culling or field specialization. It can cost more on overlapping or
+deeply layered surfaces; measure the corrected physical workload before
+making any performance claim. If a faster cutoff is later introduced,
+it must conservatively preserve the same independent candidate result and
+exact total-order key, including both ends and zero/FTZ cases.
+
+Required portable regressions exercise the real independent CPU renderer
+with reversed and BVH preorder on the Umbra radiator, coincident surfaces
+with distinct materials, a positive binary32 mixed-scale witness and
+zero-distance FTZ. The existing native readback job additionally exports
+one small headless diagnostic proof using the actual generated traceObject
+and specialized field functions, testing both candidate orders, zero and
+positive mixed-scale ties, a closer higher ID, a closed slab endpoint,
+an exclusive ray endpoint and its adjacent lower float. It records
+isolated-candidate validity/equality and selected material as well as ID
+and distance. Its synthetic local slab subintervals are exact boundary
+controls, not an ordinary production image or an Ada performance result.
+Real Common/DXR physical Umbra agreement and independent qualification
+remain mandatory; neither the correction nor an isolated regression proves
+all previous discrepancies resolved.

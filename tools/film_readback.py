@@ -193,6 +193,149 @@ def run_history_cache(root,template,dxc):
             "cases":proof}
 
 
+
+def make_tie_graph():
+    """Two genuinely coincident faces with distinct materials and stable IDs."""
+    width,height=96,64
+    scene={"format":"nw13.scene","version":1,"tick_rate_hz":48000,"duration_ticks":48000,
+           "bounds":{"minimum":[-8,-8,-8],"maximum":[8,8,8]},
+           "objects":[fragments.obj("first","sheet","red",[0,0,0],[1,1,1]),
+                      fragments.obj("second","sheet","green",[0,0,0],[1,1,2])],
+           "materials":[{"id":name,"base_color":[0,0,0,1],"emission":color,
+                         "metallic":0,"roughness":1,"specular":0}
+                        for name,color in (("red",[1,0,0]),("green",[0,1,0]))],
+           "lights":[],"cuts":[],"cues":[],"cameras":[{"id":"main","shots":[
+               {"id":"tie","start_tick":0,"end_tick":48000,"position":[0,0,4],"target":[0,0,0],
+                "projection":{"fov_degrees":58,"near":.01,"far":8,"aspect":width/height}}]}]}
+    geo={"format":"nw13.geometry","schema_version":1,
+         "root":{"id":"sheet","operator":"nw.geom.box","parameters":{"half_extents":[1,1,1]}}}
+    settings={"rendering":{"work_profile":"production-v1","width":width,"height":height,
+                           "max_distance":4,"epsilon":.0004,"max_steps":32,"samples":1,
+                           "reflection_bounces":0,"shadows":False,"miss_radiance":[.025,.027,.042]},
+              "effects":{}}
+    return film.import_graph(geo,scene,settings,source_name="stable-hit-order.nwgraph")
+
+
+# Explicit binary32 constants reproduce a positive tie for correctly rounded
+# division and a reciprocal/multiply implementation of the normalized ray.
+HIT_ORDER_CASES=(
+    ("zero-mixed-scale",0,0.0,7,(1,0,0,1)),
+    ("positive-mixed-scale",0,0.500370979309082,7,(1,0,0,1)),
+    ("nearer-high-id",1,.25,3,(0,1,0,1)),
+    ("exclusive-ray-end",-1,.5,0,(0,0,0,1)),
+    ("closed-object-end",0,.25,7,(1,0,0,1)),
+    ("last-float-before-ray-end",0,0.4999999701976776,1,(1,0,0,1)),
+)
+
+
+def hit_order_source(source):
+    """Use actual emitted field and traceObject, forcing both permutations.
+
+    Synthetic local slab subintervals on the real unit-box face let the
+    test control the first local sample exactly (including a zero-width
+    interval). They are not alternate broad-phase or authored scene data.
+    The ordinary authored coincident faces are checked by the CPU tests;
+    native Common/DXR integration is checked by physical production images.
+    """
+    marker="    int2 corner=int2(group.xy)*int2(GROUP_X,GROUP_Y)-BLOOM_RADIUS;"
+    if (source.count(marker)!=1 or "#define RAY_SAMPLES " not in source
+            or "#define FILM_CAPTURE_DEPTH 0" not in source
+            or "#define OBJECT_COUNT 2u" not in source
+            or source.count("bool traceObject(")!=1):
+        raise ValueError("hit-order proof requires the expected stateless production shader")
+    return source[:source.index(marker)]+r"""
+    if(pixel.x>=FRAME_WIDTH || pixel.y>=FRAME_HEIGHT)return;
+    float3 value=0;
+    if(pixel.x<12u && pixel.y<2u){
+        uint testCase=pixel.x/2u;
+        bool reverse=(pixel.x&1u)!=0u;
+        float scaleA=1.0, startA=.25, startB=.25, rayEnd=2.0;
+        if(testCase==0u){scaleA=2.0;startA=0.0;startB=0.0;}
+        if(testCase==1u){
+            scaleA=asfloat(0x3dcdaec5u);
+            startA=asfloat(0x3d4dd5d7u);
+            startB=asfloat(0x3f001850u);
+        }
+        if(testCase==2u){startA=.75;startB=.25;}
+        if(testCase==3u){startA=.5;startB=.5;rayEnd=.5;}
+        if(testCase==5u){startA=asfloat(0x3effffffu);startB=.5;rayEnd=.5;}
+        // Tangent ray on y=1: all samples inside these explicit
+        // subintervals are on the actual emitted unit-box field.
+        float3 origin=0,ray=float3(1,0,0);
+        ObjectFrame a=(ObjectFrame)0;
+        a.inverse=float4x4(scaleA,0,0,0, 0,1,0,1, 0,0,1,0, 0,0,0,1);
+        a.low=float3(startA,-1,-1);
+        a.high=float3(testCase==4u?startA:1.0,1,1);
+        a.stepScale=.95;a.fieldId=0u;
+        ObjectFrame b=a;
+        b.inverse=float4x4(1,0,0,0, 0,1,0,1, 0,0,1,0, 0,0,0,1);
+        b.low.x=startB;b.high.x=testCase==4u?startB:1.0;
+        Hit initial=(Hit)0;initial.distance=rayEnd;initial.objectId=0xffffffffu;
+        Hit onlyA=initial,onlyB=initial,chosen=initial;
+        bool validA=traceObject(a,0u,origin,ray,0,rayEnd,onlyA);
+        bool validB=traceObject(b,1u,origin,ray,0,rayEnd,onlyB);
+        if(reverse){
+            traceObject(b,1u,origin,ray,0,rayEnd,chosen);
+            traceObject(a,0u,origin,ray,0,rayEnd,chosen);
+        }else{
+            traceObject(a,0u,origin,ray,0,rayEnd,chosen);
+            traceObject(b,1u,origin,ray,0,rayEnd,chosen);
+        }
+        uint flags=(validA?1u:0u)+(validB?2u:0u);
+        if(validA && validB && onlyA.distance==onlyB.distance)flags+=4u;
+        if(pixel.y==0u){
+            value=float3(chosen.objectId==0xffffffffu?-1.0:float(chosen.objectId),chosen.distance,float(flags));
+        }else if(chosen.objectId!=0xffffffffu){
+            value=materialAt(chosen.objectId).emission;
+        }
+    }
+    outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(value,1)));
+}
+"""
+
+
+def run_hit_order(root,template,dxc):
+    """Real native shader proof of exact distance/ID selection, not a timing test."""
+    import struct
+    from unittest.mock import patch
+    root.mkdir()
+    graph=root/"hit-order.nwgraph"
+    graph.write_text(make_tie_graph(),encoding="utf-8",newline="\n")
+    emit=film.emit
+    generated=set()
+    def proof_emit(*args,**kwargs):
+        shader=hit_order_source(emit(*args,**kwargs))
+        generated.add(hashlib.sha256(shader.encode("utf-8")).hexdigest())
+        return shader
+    with patch.object(film,"emit",proof_emit):
+        result=measure._export(graph,root/"export",root/"build",template,dxc)
+    a=result.artifacts[nwp.COMMON_PROFILE_ID]
+    exe=root/"export"/a.executable_name
+    if not generated:
+        raise ValueError("native hit-order proof shader was not emitted")
+    width,height=96,64
+    capture=measure._capture(exe,root,(width,height),tick=0)
+    if capture["status"]!="pass":
+        raise ValueError("native hit-order proof failed execution")
+    raw,_=measure._read_capture(root/capture["capture"],(width,height))
+    observed={}
+    for i,(name,winner,distance,flags,material) in enumerate(HIT_ORDER_CASES):
+        expected=(float(winner),distance,float(flags),1.0)
+        rows=[]
+        for order in range(2):
+            x=2*i+order
+            actual=struct.unpack_from("<4f",raw,x*16)
+            color=struct.unpack_from("<4f",raw,(width+x)*16)
+            if actual!=expected or color!=material:
+                raise ValueError(f"{name} order {order}: {actual}, {color} != {expected}, {material}")
+            rows.append({"order":"reverse" if order else "forward","hit":actual,"material":color})
+        observed[name]=rows
+    return {"execution":"headless_instrumented_common_d3d12","dimensions":[width,height],
+            "executable_sha256":evidence.sha(exe),"package_sha256":hashlib.sha256(a.package_bytes).hexdigest(),
+            "instrumented_source_sha256":sorted(generated),"capture_sha256":hashlib.sha256(raw).hexdigest(),
+            "cases":observed}
+
+
 def run(root,template,dxc,revision):
     if os.name!="nt":raise RuntimeError("requires real Windows D3D12")
     if revision!=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip():raise ValueError("readback revision mismatch")
@@ -241,6 +384,7 @@ def run(root,template,dxc,revision):
               "gpu_stage_profile_schema":"NW_GPU_STAGE_V1","gpu_stage_sequence":expected_sequence,
               "executable_sha256":evidence.sha(root/"export"/a.executable_name),"package_sha256":hashlib.sha256(a.package_bytes).hexdigest()}
     verified["history_sample_reuse"]=run_history_cache(root/"history-cache",template,dxc)
+    verified["stable_hit_order"]=run_hit_order(root/"hit-order",template,dxc)
     (root/"evidence.json").write_text(json.dumps(verified,indent=2)+"\n",encoding="utf-8")
 
 
