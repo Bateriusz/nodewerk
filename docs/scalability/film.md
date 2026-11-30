@@ -137,3 +137,36 @@ The sampled History compose pass independently prices the current and predecesso
 camera lookups and the sorted reset-boundary lookup. Both native and Python NFS1
 readers independently reconcile the optional activity index with per-emitter
 half-open windows at every change tick, including tick zero and the final expiry.
+
+
+## Physical regression follow-up: resource-planned group preparation
+
+The owner-operated Ada baseline/candidate/baseline run of the six-second
+Hotel Corridor reference on 2026-11-30 (driver 610.88, native 1920x1080)
+recorded 362/249/360 actual render samples excluding six ETW guards,
+with PresentMon median GPU Busy approximately 13.06/16.50/12.98 ms.
+This is a material regression of the original NW-15A runtime checkpoint;
+it is not a measurement of the following fix.
+
+The production compiler now plans optional group-local caches for resolved
+object frames, conservative BVH records, camera and tiny light lists, using
+an 8 KiB occupancy-oriented shared working-set target and the actual tile
+storage. The 32 KiB SM6 limit still governs admission. An expensive eager
+hierarchy setup or a working set that does not fit selects streamed NFS1,
+not rejection, truncation or lower quality. The existing per-ray admission
+envelope is retained conservatively and eager group preparation is reported
+separately. Field identity is fetched once with the object frame, not inside
+the SDF or normal-sampling loop. Direct traversal of up to two lights is
+an execution strategy only; all larger light sets use the spatial tree.
+History shares camera/reset state across each group, including padded edge
+lanes. Particle chunks use remaining shared storage to reduce barriers;
+all particles still contribute in authored emitter order.
+
+NFS1, package ABI, authored productions, resolution, ray steps, samples and
+audio are unchanged. Historical proof shader source is retained. The
+optimization does not claim per-frame global preparation: the large-scene
+streamed path still reconstructs candidate transforms; frame-wide prepared
+resources/refit, per-frame particle projection/binning, and stage timestamp
+profiling remain candidates for subsequent work within NW-15A if needed.
+The new code requires fresh Common/DXR compiler and readback results and a
+matched Ada baseline/new/baseline physical benchmark before acceptance.

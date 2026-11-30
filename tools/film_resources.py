@@ -6,7 +6,40 @@ import nwp_package as nwp
 
 # Common SM6 group shared limit (D3D12_CS_TGSM_REGISTER_COUNT*4).
 TGSM = 32768
+# Optional LDS working-set target, not a scene admission ceiling. Leave room
+# for multiple resident groups; actual occupancy depends on registers/device.
+# A scene that does not fit keeps the complete streamed NFS1 path.
+GROUP_CACHE_TARGET = 8192
 MAX_GROUPS = 65535
+
+def group_cache_plan(radius, object_count, light_count, largest_emitter,
+                     frame_setup_work, candidate_work):
+    tile_slots = (8 + 2 * radius) ** 2
+    shared = tile_slots * (20 if largest_emitter else 16)
+    if largest_emitter:
+        shared += 4 + 64 * 16
+    # Conservative aligned record sizes, including optional shared state.
+    plan = {"cache_camera": False, "cache_frames": False, "cache_bvh": False,
+            "direct_lights": light_count <= 2, "cache_lights": False,
+            "particle_chunk": 64, "group_shared_bytes": shared}
+    def reserve(key, size):
+        if plan["group_shared_bytes"] + size <= min(TGSM, GROUP_CACHE_TARGET):
+            plan[key] = True
+            plan["group_shared_bytes"] += size
+    reserve("cache_camera", 64)
+    # Do not eagerly evaluate distant/deep animated hierarchies when the
+    # conservative per-group live candidate work is cheaper.
+    if frame_setup_work <= 64 * candidate_work:
+        reserve("cache_frames", object_count * 128)
+        if plan["cache_frames"]:
+            reserve("cache_bvh", (2 * object_count - 1) * 32)
+    if 0 < light_count <= 2:
+        reserve("cache_lights", light_count * 48)
+    if largest_emitter > 64:
+        extra = min(largest_emitter - 64, max(0, (GROUP_CACHE_TARGET - plan["group_shared_bytes"]) // 16))
+        plan["particle_chunk"] += extra
+        plan["group_shared_bytes"] += extra * 16
+    return plan
 # A bounded worst candidate/pixel watchdog policy, not a device throughput fact.
 # Explicitly configurable per production; the immutable package separately
 # validates buffer dimensions and the native player queries its allocation.
@@ -107,8 +140,6 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     require("RGBA32F raster bytes",dispatch.width*dispatch.height*16,min(policy_["max_surface_bytes"],nwp.MAX_BUFFER_BYTES),
             "reduce the actual raster or select a backend/resource budget that holds the surface")
     radius=effects.get("bloom",{}).get("radius",0)
-    shared=(8+2*radius)**2*(20 if emitter else 16)+(4+64*16 if emitter else 0)
-    require("group shared bytes",shared,TGSM,"reduce bloom halo/active tile particles or split the pass")
     fields={}
     # graph_geometry returns unique definitions in child-before-parent order.
     for key,r in recipes.items():
@@ -138,11 +169,23 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     cost=frame_work(scene)
     frame_cohort=cohort(boxes,(cost[o.id] for o in objects),reach)
     frame_limit=max(cost.values())
-    # Posting a light as inactive doesn't skip its track/window lookup. Only
-    # the spatial influence tree can prune those candidate lanes.
+    cache=group_cache_plan(radius,len(objects),len(scene.lights),
+                           max((e.count for e in emitters),default=0),
+                           sum(cost.values()),frame_cohort)
+    require("group shared bytes",cache["group_shared_bytes"],TGSM,
+            "reduce bloom halo/active tile particles or split the pass")
+    # Keep the existing per-ray work envelope conservative even when frames
+    # are cached. Charge the real eager group setup separately.
+    frame_setup=sum(cost.values()) if cache["cache_frames"] else 0
+    # A direct light scan visits every authored light, including inactive ones.
     from film_scene_table import influence_boxes
-    light_work=cohort(influence_boxes(scene),
-         (track_work(l.position_track)+len(lights.get(l.id,())).bit_length() for l in scene.lights.values()),0)
+    light_costs=[track_work(l.position_track)+len(lights.get(l.id,())).bit_length()
+                 for l in scene.lights.values()]
+    if cache["direct_lights"]:
+        light_nodes=len(scene.lights)
+        light_work=sum(light_costs)
+    else:
+        light_work=cohort(influence_boxes(scene),light_costs,0)
     shot_cost=[track_work(sh.position_track)+track_work(sh.target_track) for sh in scene.shots]
     camera_work=(len(scene.shots)-1).bit_length()+max(
         c+(shot_cost[i-1] if i and scene.shots[i].transition!="cut" and scene.shots[i].transition_ticks else 0)
@@ -178,4 +221,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 candidate_frame_iterations=frame_cohort,max_hit_frame_iterations=frame_limit,camera_lookup_iterations=camera_work,history_lookup_iterations=history_work,light_lookup_iterations=light_work,
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
                 emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,
-                max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,group_shared_bytes=shared,dispatch_shading_samples=samples)
+                max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,
+                cached_frame_setup_iterations_per_group=frame_setup,
+                max_cached_frame_setup_iterations=passes*math.prod(report["dispatch_groups"])*frame_setup,
+                dispatch_shading_samples=samples,**cache)

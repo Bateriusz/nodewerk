@@ -3,8 +3,9 @@
 uint sceneObject(uint i) { return word(28)+140*i; }
 ObjectFrame frameAt(uint index,uint tick) {
     uint obj=sceneObject(index);
-    uint geo=word(32)+28*word(obj+4);
     ObjectFrame frame;
+    frame.fieldId=word(obj+4);
+    uint geo=word(32)+28*frame.fieldId;
     frame.low=vectorAt(geo);frame.high=vectorAt(geo+12);frame.stepScale=asfloat(word(geo+24));
     frame.inverse=float4x4(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);
     [loop] for(uint depth=0;depth<OBJECT_COUNT;++depth) {
@@ -20,10 +21,19 @@ ObjectFrame frameAt(uint index,uint tick) {
                                     trackAt(obj+36,word2(obj+64),tick));
             parent=word(obj);
         }
-        frame.inverse=mul(frame.inverse,local);
+        // Avoid multiplying a cached inverse by identity on every candidate.
+        if(depth==0)frame.inverse=local;
+        else frame.inverse=mul(frame.inverse,local);
         if(parent==0xffffffffu)break;
         obj=sceneObject(parent);
     } return frame;
+}
+struct SceneBranch { float3 low; uint next; float3 high; uint leaf; };
+SceneBranch readBranch(uint address){
+    uint4 a=word4(address), b=word4(address+16);
+    SceneBranch node;
+    node.low=asfloat(a.xyz);node.next=a.w;node.high=asfloat(b.xyz);node.leaf=b.w;
+    return node;
 }
 Material materialAt(uint i){
     uint address=word(36)+36*word(sceneObject(i)+8);

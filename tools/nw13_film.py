@@ -499,7 +499,6 @@ def _packed_functions(scene,names):
         "[noinline] float objectFieldScalar(uint field,float x,float y,float z){float3 p=float3(x,y,z);switch(field){",
         *(f"case {i}u:return {names[name]}(p);" for name,i in fields.items()),
         "default:return 1e20;}}",
-        "float objectField(uint index,float3 p){return objectFieldScalar(word(sceneObject(index)+4),p.x,p.y,p.z);}",
     ))
 
 def _swept_candidate_bounds(scene, bounds, epsilon):
@@ -628,7 +627,7 @@ def _film_profile_source(template, *, production):
 
 
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None):
-    (_, recipes, bounds, scene, settings, emitter), dispatch, _ = admit_film(
+    (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
     )
     feedback = history.read_feedback(document)
@@ -672,7 +671,13 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "GROUP_X": dispatch.thread_group[0], "GROUP_Y": dispatch.thread_group[1],
             "BLOOM_RADIUS": int(bloom.get("radius", 0)),
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
-            **({"RAY_SAMPLES":rendering["samples"]} if production else {}),
+            **({"RAY_SAMPLES":rendering["samples"],
+                "FILM_CACHE_CAMERA":int(usage["cache_camera"]),
+                "FILM_CACHE_FRAMES":int(usage["cache_frames"]),
+                "FILM_CACHE_BVH":int(usage["cache_bvh"]),
+                "FILM_DIRECT_LIGHTS":int(usage["direct_lights"]),
+                "FILM_CACHE_LIGHTS":int(usage["cache_lights"]),
+                "FILM_PARTICLE_CHUNK":usage["particle_chunk"]} if production else {}),
             "SHADOWS": int(rendering["shadows"]), "REFLECTIONS": rendering["reflection_bounces"],
             "MISS_RADIANCE": _literal(rendering["miss_radiance"]), "EXPOSURE": _literal(tone.get("exposure", 1)),
             "GAMMA": _literal(tone.get("gamma", 2.2)), "TONEMAP_ENABLED": int("tonemap" in effects),

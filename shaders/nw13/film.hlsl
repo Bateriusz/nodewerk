@@ -12,7 +12,11 @@ RaytracingAccelerationStructure objectBounds : register(t0);
 #endif
 
 struct Camera { float3 eye, target, up; float4 lens; };
+// @film-production-only
+struct ObjectFrame { float4x4 inverse; float3 low, high; float stepScale; uint fieldId; };
+// @film-profile-else
 struct ObjectFrame { float4x4 inverse; float3 low, high; float stepScale; };
+// @film-profile-end
 struct Material { float3 base, emission, response; };
 struct Light { float3 position, color; float intensity, range; };
 // @film-qualification-only
@@ -86,7 +90,21 @@ bool boundHit(float3 origin,float3 ray,float begin,float end,float3 lo,float3 hi
 // @film-production-only
 #define FILM_OBJECT_PARAM
 #define FILM_OBJECT_ARG
-#define FILM_OBJECT(i) frameAt(i,actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS)))
+#if FILM_CACHE_FRAMES
+groupshared ObjectFrame cachedFrames[OBJECT_COUNT];
+#define FILM_OBJECT(i) cachedFrames[i]
+#else
+#define FILM_OBJECT(i) frameAt(i,action)
+#endif
+#if FILM_CACHE_BVH
+groupshared SceneBranch cachedBranches[2*OBJECT_COUNT-1];
+#endif
+#if FILM_CACHE_CAMERA
+groupshared Camera cachedCamera;
+#endif
+#if FILM_CACHE_LIGHTS
+groupshared Light cachedLights[LIGHT_COUNT];
+#endif
 // @film-profile-else
 #if FILM_SHARED_OBJECTS
 groupshared ObjectFrame sharedObjects[OBJECT_COUNT];
@@ -127,7 +145,11 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
     [loop]
     for (uint step=0;step<TRACE_STEPS && t<end;++step) {
         float3 p=localOrigin+dir*t;
+// @film-production-only
+        float d=abs(objectFieldScalar(pose.fieldId,p.x,p.y,p.z));
+// @film-profile-else
         float d=abs(objectField(i,p));
+// @film-profile-end
         if (d<=EPS) {
 // @film-production-only
             float candidate=t/scale;
@@ -165,7 +187,7 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 // @film-qualification-only
            float begin,float limit,uint ignored,out Hit hit) {
 // @film-profile-else
-           float begin,float limit,uint ignored,bool occlusion,out Hit hit) {
+           float begin,float limit,uint ignored,uint action,bool occlusion,out Hit hit) {
 // @film-profile-end
     hit=(Hit)0;
     hit.distance=min(limit,TRACE_LIMIT);
@@ -188,10 +210,13 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 #else
     uint first=word(40), total=word(20);
     [loop] for(uint node=0;node<total;){
-        uint pos=first+32*node;
-        float3 low=vectorAt(pos),high=vectorAt(pos+16);
-        uint next=word(pos+12), leaf=word(pos+28);
-        if(!boundHit(origin,ray,begin,hit.distance,low,high)){node=next;continue;}
+#if FILM_CACHE_BVH
+        SceneBranch branch=cachedBranches[node];
+#else
+        SceneBranch branch=readBranch(first+32*node);
+#endif
+        uint next=branch.next, leaf=branch.leaf;
+        if(!boundHit(origin,ray,begin,hit.distance,branch.low,branch.high)){node=next;continue;}
         if(leaf!=0xffffffffu && leaf!=ignored &&
            traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,hit) && occlusion)return true;
         ++node;
@@ -229,7 +254,7 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
         float direction=sampleIndex%2==0?1:-1;
         float3 q=p;
         q[axis]+=direction*2*EPS;
-        normal[axis]+=direction*objectField(i,q);
+        normal[axis]+=direction*objectFieldScalar(pose.fieldId,q.x,q.y,q.z);
     }
     hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
     return true;
@@ -239,18 +264,35 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 float3 miss(float3 ray) {
     return MISS_RADIANCE+max(0,ray.y)*float3(0.10,0.14,0.22);
 }
+// @film-production-only
+float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint action) {
+// @film-profile-else
 float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
+// @film-profile-end
     Material m=materialAt(hit.objectId);
     float3 color=0.025+m.base*0.04+m.emission;
 // @film-production-only
-    [loop] for(uint cursor=0;cursor<word(92);){
-        uint addr=word(88)+32*cursor;
-        if(any(hit.position<vectorAt(addr)) || any(hit.position>vectorAt(addr+16))){cursor=word(addr+12);continue;}
-        ++cursor;uint i=word(addr+28);if(i==0xffffffffu)continue;
+#if FILM_DIRECT_LIGHTS
+    [loop] for(uint i=0;i<LIGHT_COUNT;++i){
+#else
+    uint lightBase=word(88), lightTotal=word(92);
+    [loop] for(uint cursor=0;cursor<lightTotal;){
+        SceneBranch branch=readBranch(lightBase+32*cursor);
+        if(any(hit.position<branch.low) || any(hit.position>branch.high)){cursor=branch.next;continue;}
+        ++cursor;uint i=branch.leaf;if(i==0xffffffffu)continue;
+#endif
 // @film-profile-else
     [loop] for(uint i=0;i<LIGHT_COUNT;++i){
 // @film-profile-end
+// @film-production-only
+#if FILM_CACHE_LIGHTS
+        Light light=cachedLights[i];
+#else
         Light light=lightAt(i,t);
+#endif
+// @film-profile-else
+        Light light=lightAt(i,t);
+// @film-profile-end
         float3 delta=light.position-hit.position;
         float d=length(delta);
         if (light.intensity==0 || d>=light.range || d<EPS) continue;
@@ -261,7 +303,7 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
 // @film-qualification-only
         if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,occluder)) continue;
 // @film-profile-else
-        if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,true,occluder)) continue;
+        if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,action,true,occluder)) continue;
 // @film-profile-end
         float falloff=saturate(1-d/light.range);
         float attenuation=light.intensity*falloff*falloff/(1+d*d);
@@ -289,9 +331,13 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
 // @film-qualification-only
     if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,hit)) {
 // @film-profile-else
-    if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,false,hit)) {
+    if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,action,false,hit)) {
 // @film-profile-end
+// @film-production-only
+        color=direct(FILM_OBJECT_ARG hit,ray,t,action);
+// @film-profile-else
         color=direct(FILM_OBJECT_ARG hit,ray,t);
+// @film-profile-end
         depth=hit.distance*projection;
 // @film-production-only
         float3 accumulated=0;
@@ -303,10 +349,10 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
             accumulated+=throughput*(1-weight)*color;throughput*=weight;
             ray=reflect(ray,hit.normal);
             Hit nextHit;
-            if(!trace(FILM_OBJECT_ARG hit.position+ray*6*EPS,ray,0,TRACE_LIMIT,hit.objectId,false,nextHit)){
+            if(!trace(FILM_OBJECT_ARG hit.position+ray*6*EPS,ray,0,TRACE_LIMIT,hit.objectId,action,false,nextHit)){
                 color=miss(ray);break;
             }
-            hit=nextHit;color=direct(FILM_OBJECT_ARG hit,ray,t);
+            hit=nextHit;color=direct(FILM_OBJECT_ARG hit,ray,t,action);
         }
         color=accumulated+throughput*color;
 // @film-profile-else
@@ -352,7 +398,34 @@ groupshared float tileDepth[TILE_WIDTH*TILE_HEIGHT];
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint lane:SV_GroupIndex) {
     uint t=min(presentationTick,(uint)FILM_DURATION_TICKS), action=actionAt(t);
+// @film-production-only
+#if FILM_CACHE_CAMERA
+    if(lane==0)cachedCamera=cameraAt(t);
+#endif
+#if FILM_CACHE_FRAMES
+    [loop] for(uint i=lane;i<OBJECT_COUNT;i+=GROUP_X*GROUP_Y)
+        cachedFrames[i]=frameAt(i,action);
+#endif
+#if FILM_CACHE_BVH
+    uint branchBase=word(40), branchCount=word(20);
+    [loop] for(uint i=lane;i<branchCount;i+=GROUP_X*GROUP_Y)
+        cachedBranches[i]=readBranch(branchBase+32*i);
+#endif
+#if FILM_CACHE_LIGHTS
+    [loop] for(uint i=lane;i<LIGHT_COUNT;i+=GROUP_X*GROUP_Y)
+        cachedLights[i]=lightAt(i,t);
+#endif
+#if FILM_CACHE_CAMERA || FILM_CACHE_FRAMES || FILM_CACHE_BVH || FILM_CACHE_LIGHTS
+    GroupMemoryBarrierWithGroupSync();
+#endif
+#if FILM_CACHE_CAMERA
+    Camera cam=cachedCamera;
+#else
     Camera cam=cameraAt(t);
+#endif
+// @film-profile-else
+    Camera cam=cameraAt(t);
+// @film-profile-end
 // @film-qualification-only
 #if FILM_SHARED_OBJECTS
     if (lane<OBJECT_COUNT) sharedObjects[lane]=frameAt(lane,action);

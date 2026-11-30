@@ -162,7 +162,38 @@ def emit_composite(spec, scene, timing, width, height, *, packed=False):
 
     boundaries = "" if packed else " || ".join(f"(past<{tick}u && tick>={tick}u)" for tick in reset_ticks(scene, timing)) or "false"
     template=TEMPLATE.read_text(encoding="utf-8")
-    if packed:template=template.replace("previousFrame : register(t0)","previousFrame : register(t2)")
+    if packed:
+        template=template.replace("previousFrame : register(t0)","previousFrame : register(t2)")
+        # All lanes, including padded edge lanes, reach the barrier before
+        # any pixel return. Camera and reset state are uniform per group.
+        template=template.replace("[numthreads(8,8,1)]", """groupshared Camera historyNow, historyBefore;
+groupshared uint historyReady;
+[numthreads(8,8,1)]""")
+        template=template.replace("uint3 id : SV_DispatchThreadID)", "uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)")
+        template=template.replace("    if (id.x >= WIDTH || id.y >= HEIGHT) return;", """
+    if(lane==0){
+        historyReady=0;
+        uint tick=min(presentationTick,DURATION);
+        if(tick>=STEP_TICKS && WEIGHT>0){
+            uint past=(tick/STEP_TICKS-1u)*STEP_TICKS;
+            if(!resetBetween(past,tick)){
+                historyNow=cameraAt(tick);
+                historyBefore=cameraAt(past);
+                historyReady=1;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (id.x >= WIDTH || id.y >= HEIGHT) return;""")
+        template=template.replace("""    uint tick = min(presentationTick, DURATION);
+    if (tick >= STEP_TICKS && WEIGHT > 0) {
+        uint past = (tick/STEP_TICKS - 1u)*STEP_TICKS;
+        if (!resetBetween(past, tick)) {
+            Camera now = cameraAt(tick);
+            Camera before = cameraAt(past);""", """    if (historyReady != 0) {
+        {
+            Camera now = historyNow;
+            Camera before = historyBefore;""")
     return template.replace(
         "/* SETTINGS */", "\n".join((
             f"#define WIDTH {width}", f"#define HEIGHT {height}",

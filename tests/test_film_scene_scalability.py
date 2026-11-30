@@ -66,7 +66,14 @@ def test_stackless_scene_against_linear_swept_bounds(count):
         expected=[i for i,(lo,hi) in enumerate(all_bounds) if geometry.ray_interval(geometry.AABB(lo,hi),origin,direction,0,160)]
         assert sorted(branches(blob,origin,direction))==expected
     assert count-1 in branches(blob,(0,0,6),(0,0,-1)) and len(branches(blob,(0,0,6),(0,0,-1)))>=33
-    assert "sharedObjects[OBJECT_COUNT]" not in film.emit(graph,root,entry_point="Main")
+    hlsl=film.emit(graph,root,entry_point="Main")
+    assert "sharedObjects[OBJECT_COUNT]" not in hlsl
+    assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
+    assert "word(sceneObject(index)+4)" not in hlsl
+    if count==1024:
+        assert not model["cache_frames"] and not model["cache_bvh"]
+        assert "#define FILM_CACHE_FRAMES 0" in hlsl
+        assert "#define FILM_CACHE_BVH 0" in hlsl
     if count==1024:
         assert wire.HEADER.unpack_from(blob)[6]>=4097
         assert scenes.object_world_position(scene,"instance_1023",950.5)==pytest.approx((0,0,3.09505))
@@ -324,3 +331,24 @@ def test_transition_camera_and_history_charge_adjacent_key_searches():
     assert report["history_lookup_iterations"]>=2*report["camera_lookup_iterations"]+1
     shots[1]["transition"]="cut";r.params["scene"]=[json.dumps(src)]
     _,_,cut=film.admit_film(g,r);assert cut["camera_lookup_iterations"]==1+2*(2+9)
+
+
+def test_group_cache_policy_is_optional_and_accounts_for_storage():
+    import film_resources as resources
+    p=resources.group_cache_plan(1,17,2,96,24,12)
+    assert p["cache_frames"] and p["cache_bvh"] and p["cache_camera"]
+    assert p["direct_lights"] and p["cache_lights"]
+    assert p["particle_chunk"]==96
+    assert p["group_shared_bytes"]==100*20+4+96*16+64+17*128+33*32+2*48
+    assert p["group_shared_bytes"]<=resources.GROUP_CACHE_TARGET
+    large=resources.group_cache_plan(3,1024,14,1000,1024,65)
+    assert not large["cache_frames"] and not large["cache_bvh"]
+    assert not large["direct_lights"] and not large["cache_lights"]
+    assert large["group_shared_bytes"]<=resources.GROUP_CACHE_TARGET
+    assert 64<=large["particle_chunk"]<1000
+    sparse=resources.group_cache_plan(1,17,2,96,10000,1)
+    assert not sparse["cache_frames"]
+    # Optional caches cannot turn an otherwise valid halo into a rejection.
+    halo=resources.group_cache_plan(15,17,2,96,24,12)
+    assert halo["group_shared_bytes"]==38*38*20+4+64*16
+    assert not halo["cache_frames"] and not halo["cache_camera"]

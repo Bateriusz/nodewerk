@@ -54,6 +54,9 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
                 settings=export.ExportSettings(memory_budget=export.DEFAULT_MEMORY_BUDGET),
                 dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
     assert model["raster"] == [1920, 1080]
+    assert model["cache_frames"] and model["cache_bvh"]
+    assert model["cached_frame_setup_iterations_per_group"]>0
+    assert model["group_shared_bytes"]<=8192
     assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
     assert model["max_particle_evaluations"] < model["max_particle_coverage_tests"] // 90
     assert model["work_units"] <= model["work_limit"]
@@ -80,6 +83,15 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "node=next;continue;" in hlsl and "&& occlusion)return true;" in hlsl and "firstbitlow(mask)" not in hlsl
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
     assert "chunk+=PARTICLE_CHUNK" in hlsl
+    assert "#define FILM_CACHE_FRAMES 1" in hlsl
+    assert "#define FILM_CACHE_BVH 1" in hlsl
+    assert "#define FILM_DIRECT_LIGHTS 1" in hlsl
+    assert "#define FILM_CACHE_LIGHTS 1" in hlsl
+    assert "#define FILM_PARTICLE_CHUNK 96" in hlsl
+    assert hlsl.index("cachedFrames[i]=frameAt(i,action)") < hlsl.index("value=scenePixel")
+    assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
+    assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
+    assert "slot+=PARTICLE_LANES" in hlsl
     assert hlsl.index("applyDust(lane,group.xy,corner,t,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
 
 
