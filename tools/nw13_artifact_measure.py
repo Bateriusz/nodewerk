@@ -608,6 +608,31 @@ def _tracked_source(repo_root, selected, revision):
     return relative, committed
 
 
+def _derived_graph_source(repo_root, document, revision):
+    """Generate an ordinary editable graph from exact tracked JSON inputs.
+
+    The logical graph path belongs to the delivered bundle, not the checkout.
+    No generated worktree file can override the pinned source.
+    """
+    repo_root = repo_root.resolve()
+    name = document["graph"]
+    path = (repo_root / name).resolve()
+    if (path.relative_to(repo_root).as_posix() != name or path.exists()
+            or not name.endswith(".nwgraph")):
+        raise evidence.EvidenceError("invalid or shadowed derived graph path")
+    sources = {}
+    decoded = {}
+    for kind in ("geometry", "scene"):
+        relative, raw = _tracked_source(repo_root, document[kind], revision)
+        sources[kind] = {"path": relative, "sha256": _sha256(raw)}
+        decoded[kind] = json.loads(raw)
+    if len({name, document["geometry"], document["scene"], document["song"]}) != 4:
+        raise evidence.EvidenceError("derived graph source identities collide")
+    graph = nw13_film.import_graph(decoded["geometry"], decoded["scene"], document,
+                                   source_name=name).encode("utf-8")
+    return name, graph, sources
+
+
 def write_evidence(
     *, repo_root: Path, production_path: Path, output_dir: Path,
     template: Path | None = None, dxc: Path | None = None,

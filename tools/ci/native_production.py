@@ -12,7 +12,7 @@ import nw13_physical_inspection as inspection
 import nw13_evidence as evidence
 import subprocess
 
-def qualify(repo, revision, source, out, dest):
+def qualify(repo, revision, source, out, dest, *, derived_graph=False):
     """Admit only the native profile, never a small peer/inspection stand-in."""
     record=handoff.json_object((out/handoff.INSPECTION_INPUT).read_bytes())
     tree=subprocess.check_output(["git","rev-parse",revision+"^{tree}"],cwd=repo,text=True).strip()
@@ -25,11 +25,19 @@ def qualify(repo, revision, source, out, dest):
     if set(sources)!={"production","graph","song"} or sources["production"]["path"]!=source:
         raise ValueError("unexpected native authored source")
     checked={}
+    definition=handoff.json_object(handoff.source_bytes(repo,revision,source))
+    derivation=None
+    if derived_graph:
+        import nw13_artifact_measure as measurement
+        graph_name,graph_bytes,derivation=measurement._derived_graph_source(repo,definition,revision)
+        if sources["graph"]["path"]!=graph_name or record.get("graph_derivation")!=derivation:
+            raise ValueError("foreign generated graph provenance")
+    elif "graph_derivation" in record:
+        raise ValueError("unexpected generated graph provenance")
     for name, item in sources.items():
-        raw=handoff.source_bytes(repo,revision,item["path"])
+        raw=graph_bytes if name=="graph" and derived_graph else handoff.source_bytes(repo,revision,item["path"])
         if handoff.digest(raw)!=handoff.hash_value(item["sha256"]):raise ValueError("foreign native source")
         checked[name]=raw
-    definition=handoff.json_object(checked["production"])
     if (definition["rendering"]["work_profile"]!=handoff.NATIVE_PROFILE
             or [definition["rendering"][k] for k in ("width","height")]!=[1920,1080]
             or any(definition[k]!=sources[k]["path"] for k in ("graph","song"))):
@@ -40,6 +48,10 @@ def qualify(repo, revision, source, out, dest):
         raise ValueError("missing native proof ticks")
     dest.mkdir()
     for name, raw in checked.items():handoff.copy_member(dest,"source/"+sources[name]["path"],raw)
+    for item in (derivation or {}).values():
+        raw=handoff.source_bytes(repo,revision,item["path"])
+        if handoff.digest(raw)!=handoff.hash_value(item["sha256"]):raise ValueError("foreign graph derivation input")
+        handoff.copy_member(dest,"source/"+item["path"],raw)
     song=handoff.hash_value(sources["song"]["nwas_sha256"])
     identity=("executable_sha256","package_sha256","manifest_file_sha256","dependency_identities")
     if any(record["arms"]["common"][k]!=record["arms"]["fallback"][k] for k in identity):
@@ -90,7 +102,7 @@ def attach_inputs(repo,revision,target,role):
 def verify_authorship(root,t):
     sources=root/"source"
     doc=handoff.json_object(handoff.member(sources,t["manifest"]).read_bytes())
-    if t["graph_authority"]=="imported":
+    if t["graph_authority"] in ("imported","derived-from-tracked-json"):
         import nw13_film
         geometry=handoff.json_object(handoff.member(sources,doc["geometry"]).read_bytes())
         scene=handoff.json_object(handoff.member(sources,doc["scene"]).read_bytes())
@@ -110,11 +122,27 @@ def verify_role(role,t,plan):
     for path,oid in t["inputs"].items():
         if blob_id(handoff.member(role,"source/"+path).read_bytes())!=oid:raise ValueError("missing/wrong registered native dependency")
     verify_authorship(role,t)
-    for source in report["measured_sources"].values():
+    doc=handoff.json_object(handoff.member(role,"source/"+t["manifest"]).read_bytes())
+    derived=t["graph_authority"]=="derived-from-tracked-json"
+    sources=report["measured_sources"]
+    if set(sources)!={"production","graph","song"} or any(
+            sources[k]["path"]!=doc[k] for k in ("graph","song")):
+        raise ValueError("wrong native graph/song identity")
+    if derived:
+        expected={}
+        for kind in ("geometry","scene"):
+            path=doc[kind];raw=handoff.member(role,"source/"+path).read_bytes()
+            if t["inputs"].get(path)!=blob_id(raw):raise ValueError("derived input not in selected Git blobs")
+            expected[kind]={"path":path,"sha256":"sha256:"+handoff.digest(raw)}
+        if report.get("graph_derivation")!=expected or doc["graph"] in t["inputs"]:
+            raise ValueError("wrong derived graph provenance")
+    elif "graph_derivation" in report:
+        raise ValueError("unexpected derived graph provenance")
+    for kind,source in sources.items():
         raw=handoff.member(role,"source/"+source["path"]).read_bytes()
         if handoff.digest(raw)!=handoff.hash_value(source["sha256"]):raise ValueError("foreign packaged native source")
-        if t["inputs"].get(source["path"])!=blob_id(raw):raise ValueError("source not in selected Git blobs")
-    doc=handoff.json_object(handoff.member(role,"source/"+t["manifest"]).read_bytes())
+        if not (derived and kind=="graph") and t["inputs"].get(source["path"])!=blob_id(raw):
+            raise ValueError("source not in selected Git blobs")
     if doc["id"]!=t["id"] or not set(doc["fixed_ticks"])<=set(report["ticks"]):raise ValueError("wrong production ID/ticks")
     song=handoff.hash_value(report["measured_sources"]["song"]["nwas_sha256"])
     for arm,obs in report["arms"].items():
@@ -182,8 +210,9 @@ def main():
     root=repo/"build/current-production";(root/"targets").mkdir(parents=True)
     for t in plan["targets"]:
         path=t["manifest"];out=repo/"build/film-native"/t["id"]
-        inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision)
-        role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role)
+        derived=t["graph_authority"]=="derived-from-tracked-json"
+        inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision,derived_graph=derived)
+        role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role,derived_graph=derived)
         attach_inputs(repo,args.revision,t,role)
     assemble(plan,root);verify_set(plan,root)
 if __name__=="__main__":main()

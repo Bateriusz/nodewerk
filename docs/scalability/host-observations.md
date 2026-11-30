@@ -55,3 +55,19 @@ study players or per-study hosted reference crops; that delivery remains open.
 The independent 1440p headless readback uses its own control scene. Run the
 physical protocol before making a claim about RTX 4060 Ti performance or audible
 endpoint behavior.
+
+
+### Native delivery of the two capacity studies
+
+The product registry now declares `scale.latchkey` and `scale.umbra` as
+derived-from-tracked-json native targets. Their geometry, scene, score and
+manifest are exact tracked inputs. The ordinary editable graph is derived
+in a scratch directory using the shared importer, and is delivered with
+its digest and the source hashes; it is not falsely represented as a
+tracked Git blob. The normal native build independently regenerates and
+checks the graph and runs independent Common/Fallback and DXR builds with
+native-coordinate CPU crops, without changing either original production.
+The same shared native artifact verifier and physical handoff apply.
+Both studies are native Full HD, not reduced-raster performance proxies.
+Their delivery is pending successful hosted CI of this change; no
+physical playback or capacity timing result is asserted by registration.

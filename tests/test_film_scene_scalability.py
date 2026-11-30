@@ -243,6 +243,15 @@ def test_short_nw15_studies_are_reproducible_editable_audible_productions(code,c
         rel=f"fixtures/film-scale/{code}.{role}.json"
         assert (tmp_path/rel).read_bytes()==(ROOT/rel).read_bytes()
     data,_,_,score=fragments.documents(code)
+    # The registered delivery derives the exact same editable graph from
+    # tracked JSON, not from an untracked worktree path or a reduced raster.
+    import nw13_artifact_measure as measurement
+    import subprocess
+    revision=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    name,derived,inputs=measurement._derived_graph_source(ROOT,data,revision)
+    assert name==data["graph"] and derived==(tmp_path/name).read_bytes()
+    assert set(inputs)=={"geometry","scene"}
+    assert all(inputs[k]["path"]==data[k] for k in inputs)
     import schema_validator
     schema=json.loads((ROOT/"schemas/nw13-instrument-sequence.v2.json").read_text())
     schema_validator.validate_instance(score,schema)

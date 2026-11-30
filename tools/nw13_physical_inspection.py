@@ -43,7 +43,8 @@ def retain_arm_members(directory: Path, measured: dict) -> None:
 
 
 def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: Path, revision: str, *,
-          windows: bool = os.name == "nt", export=measurement._export, describe=measurement._description) -> None:
+          windows: bool = os.name == "nt", export=measurement._export, describe=measurement._description,
+          derived_graph: bool = False) -> None:
     if not windows:
         raise handoff.HandoffError("the inspection build requires the exact native Windows toolchain")
     repo, output, template, dxc = (path.resolve() for path in (repo, output, template, dxc))
@@ -58,7 +59,13 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
     native = rendering.get("work_profile") == handoff.NATIVE_PROFILE
     if not native and rendering.get("work_profile") != handoff.INSPECTION_PROFILE:
         raise handoff.HandoffError("inspection must name the distinct admitted graph profile")
-    graph_name, graph_bytes = measurement._tracked_source(repo, document["graph"], revision)
+    derivation = None
+    if derived_graph:
+        if not native:
+            raise handoff.HandoffError("derived graph delivery requires the ordinary native production profile")
+        graph_name, graph_bytes, derivation = measurement._derived_graph_source(repo, document, revision)
+    else:
+        graph_name, graph_bytes = measurement._tracked_source(repo, document["graph"], revision)
     song_name, song_bytes = measurement._tracked_source(repo, document["song"], revision)
     output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="nw13-inspect-build-") as directory:
@@ -124,5 +131,6 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
     handoff.write_json(output / handoff.INSPECTION_INPUT, film.seal_bundle({
         "format": "nw13.inspection-build", "revision": revision, "tree": tree,
         "hosted_execution": "not_run", "image_reference": reference, "measured_sources": sources,
+        **({"graph_derivation": derivation} if derived_graph else {}),
         "render_size": [rendering["width"], rendering["height"]], "ticks": ticks, "arms": arms,
     }))

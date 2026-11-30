@@ -333,3 +333,55 @@ samples, so hits are not guaranteed and may be rare. Same-tick repeats,
 behavior controls, not evidence of ordinary 60 Hz playback savings.
 Measure actual hit rates and costs over changing ticks and continuous
 playback; the current stage remains a candidate pending CI and Ada.
+
+
+### Accepted stage VII physical checkpoint
+
+Owner accepted Exact-Tick History Sample Reuse as the fifth architectural
+element, alongside the four previously accepted mechanisms. Head
+`3f6ae19aec31dfde04e1509bccc9f018820fc52c`, tested merge
+`24f048c5d191e2513258260431791b7f47ba32a4`, tree
+`628748939645ab1b2782a00ba7c796abcf46ea9f`.
+[Green hosted CI](https://github.com/Bateriusz/nodewerk/actions/runs/46426539009)
+and [Windows artifact](https://github.com/Bateriusz/nodewerk/actions/runs/46426539009/artifacts/15382472967),
+archive SHA-256 `7c81cc53f6091de882220396dae55117dda2dc572db0b129b8ad45c410a9a791`.
+Owner's profiling ZIP SHA-256 (75 Hz display, owner confirmed)
+`c3755e6535ac318d2861d2f83c6b0028c2940d064b9df1202703f2f2d57aba16`;
+60 Hz repeat ZIP SHA-256
+`3182c2a720a1be3d965aafc634e326e87b419edcaae5bd741e90c1ed839c5114`.
+Recomputed from raw GPU spans. All three stage VI/VII NWP packages are
+byte-identical. Fixed-tick cold diagnostic: discard first repeat, average
+the per-point medians over the same 12 points.
+
+| Production | VI at 60 Hz ms | VII at 75 Hz ms | VII at 60 Hz ms |
+|---|---:|---:|---:|
+| Hotel Corridor | 9.763157 | 10.590549 | 9.763328 |
+| Latchkey Protocol | 5.936469 | 6.853973 | 5.940565 |
+| Umbra Relay | 1.748651 | 2.153813 | 1.747968 |
+
+The owner returned to 60 Hz without changing code; no material fixed-tick
+regression remains at the matched setting. The two display modes were not
+tested in a randomized causal experiment; GPU clocks sampled only before
+and after the repeat do not establish the mechanism of the 75 Hz difference.
+
+Variable-tick sequences in the first VII archive: 720 total diagnostic frames
+(144 fixed and 576 variable), 7626 intervals, all 24 paired final image
+hashes equal. Across six 12-frame sequences per cadence the reuse arm has
+0/72, 6/72, 66/72 and 30/72 exact hits respectively for 60, 74, 120 Hz
+and irregular synthetic spacing. Compare arithmetic means of frame spans
+after dropping the initial frame of each run, not medians across a mixture
+of hits and misses.
+
+| Sequence | Cold ms | Reuse ms |
+|---|---:|---:|
+| 60 Hz | 10.909121 | 10.871668 |
+| 74 Hz | 10.835037 | 10.417819 |
+| 120 Hz | 10.847170 | 6.186031 |
+| Irregular | 10.855176 | 8.688081 |
+
+A measured benefit under the supplied tick sequence is not an ordinary
+playback hit rate, sustained displayed FPS or physical audio qualification.
+The 60 Hz repeat comprises 144 frames and 1296 timestamp intervals.
+Normal rendering retains exact History semantics. No further raster
+optimization is required for this checkpoint; the final NW-15A growth and
+continuous playback gates remain separate.

@@ -465,3 +465,21 @@ def test_release_inputs_transfer_checks_configuration_without_copying_build_tree
     assert all((consumer/name).read_bytes()==(producer/name).read_bytes() for name in release.MEMBERS)
     assert (consumer/"CMakeCache.txt").read_text()=="consumer absolute paths"
     with pytest.raises(ValueError,match="pre-existing"):release.install(consumer,archive)
+
+
+def test_derived_studies_are_native_targets_with_tracked_authority():
+    from production_targets import select
+    targets,_=select([])
+    indexed={t["id"]:t for t in targets}
+    for code in ("latchkey","umbra"):
+        t=indexed["scale."+code]
+        d=json.loads((ROOT/t["manifest"]).read_text())
+        assert t["graph_authority"]=="derived-from-tracked-json"
+        assert d["graph"] not in t["inputs"] and not (ROOT/d["graph"]).exists()
+        assert t["input_roles"][d["scene"]]=="import-scene"
+        assert t["input_roles"][d["geometry"]]=="import-geometry"
+        assert t["input_roles"][d["song"]]=="runtime-song"
+        assert t["manifest"] in t["inputs"]
+        chosen,_=select([d["scene"]])
+        assert [x["id"] for x in chosen]==[t["id"]]
+    assert {"nw14.hotel_corridor.native","nw15.latchkey","nw15.umbra"}<=set(indexed)
