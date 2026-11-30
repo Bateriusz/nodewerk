@@ -696,16 +696,30 @@
                                     ]
                                   },
                                   {
-                                    "id": "hd_node_0004",
-                                    "operator": "nw.geom.box",
+                                    "id": "hd_bib_clip",
+                                    "operator": "nw.geom.translate",
                                     "version": "1.0.0",
                                     "parameters": {
-                                      "half_extents": [
-                                        0.155,
+                                      "offset": [
+                                        0,
                                         0.218,
-                                        0.088
+                                        -0.135
                                       ]
-                                    }
+                                    },
+                                    "children": [
+                                      {
+                                        "id": "hd_node_0004",
+                                        "operator": "nw.geom.box",
+                                        "version": "1.0.0",
+                                        "parameters": {
+                                          "half_extents": [
+                                            0.155,
+                                            0.218,
+                                            0.088
+                                          ]
+                                        }
+                                      }
+                                    ]
                                   }
                                 ]
                               }
@@ -1622,8 +1636,8 @@
                             "parameters": {
                               "scale": [
                                 1,
-                                0.5,
-                                0.55555556
+                                0.43,
+                                0.58
                               ]
                             },
                             "children": [
@@ -1632,7 +1646,7 @@
                                 "operator": "nw.geom.sphere",
                                 "version": "1.0.0",
                                 "parameters": {
-                                  "radius": 0.027
+                                  "radius": 0.025
                                 }
                               }
                             ]
@@ -1648,9 +1662,9 @@
                                 "version": "1.0.0",
                                 "parameters": {
                                   "scale": [
+                                    0.97,
                                     1,
-                                    1,
-                                    0.47619048
+                                    0.48
                                   ]
                                 },
                                 "children": [
@@ -1659,7 +1673,7 @@
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
-                                      "radius": 0.0105
+                                      "radius": 0.009
                                     }
                                   }
                                 ]
@@ -1670,9 +1684,9 @@
                                 "version": "1.0.0",
                                 "parameters": {
                                   "scale": [
-                                    0.78947368,
+                                    0.78,
                                     1,
-                                    0.52631579
+                                    0.55
                                   ]
                                 },
                                 "children": [
@@ -1681,7 +1695,7 @@
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
-                                      "radius": 0.0057
+                                      "radius": 0.0047
                                     }
                                   }
                                 ]
@@ -2421,8 +2435,8 @@
                                 "parameters": {
                                   "scale": [
                                     1,
-                                    0.5,
-                                    0.55555556
+                                    0.43,
+                                    0.58
                                   ]
                                 },
                                 "children": [
@@ -2431,7 +2445,7 @@
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
-                                      "radius": 0.027
+                                      "radius": 0.025
                                     }
                                   }
                                 ]
@@ -2442,9 +2456,9 @@
                                 "version": "1.0.0",
                                 "parameters": {
                                   "scale": [
+                                    0.97,
                                     1,
-                                    1,
-                                    0.47619048
+                                    0.48
                                   ]
                                 },
                                 "children": [
@@ -2453,7 +2467,7 @@
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
-                                      "radius": 0.0105
+                                      "radius": 0.009
                                     }
                                   }
                                 ]
@@ -2471,9 +2485,9 @@
                                 "version": "1.0.0",
                                 "parameters": {
                                   "scale": [
-                                    0.78947368,
+                                    0.78,
                                     1,
-                                    0.52631579
+                                    0.55
                                   ]
                                 },
                                 "children": [
@@ -2482,7 +2496,7 @@
                                     "operator": "nw.geom.sphere",
                                     "version": "1.0.0",
                                     "parameters": {
-                                      "radius": 0.0057
+                                      "radius": 0.0047
                                     }
                                   }
                                 ]

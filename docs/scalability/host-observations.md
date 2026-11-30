@@ -71,3 +71,55 @@ The same shared native artifact verifier and physical handoff apply.
 Both studies are native Full HD, not reduced-raster performance proxies.
 Their delivery is pending successful hosted CI of this change; no
 physical playback or capacity timing result is asserted by registration.
+
+
+### Ada capacity-study result and follow-up hero comparisons
+
+The four-second capacity studies were delivered in green CI run
+[46496050742](https://github.com/Bateriusz/nodewerk/actions/runs/46496050742),
+tested merge `c712de2e376d09933a70299b5045492731491bc1`.
+On the RTX 4060 Ti, 1920x1080 at 60 Hz, both completed the owner-operated
+playback and 144 fixed-tick diagnostic frames, with all 60 CPU/GPU crops
+passing the existing tolerances. The per-point warm GPU medians averaged
+4.998/4.649 ms, respectively. These are diagnostic GPU frame spans, not
+ETW-observed displayed FPS. The owner reported no substantial visible
+improvement in hero detail. See the [physical observation](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7290340461).
+The original capacity studies remain useful for instance, emitter and score
+scaling; their visual-detail criterion is not passed.
+
+Two new eight-second studies, `detail.latchkey` and `detail.umbra`,
+use exactly the same geometry operators, native exporter and player.
+For the first four seconds the original local hero solids are shown
+as a control; the second four seconds repeat the camera paths and
+lighting relative to the newly modeled hero. Two separated scene cells
+prevent cross-cell illumination and finite ray reach. The portrait
+looks toward the actual front of the character (negative local Z);
+the spacecraft has fore- and aft-quarter views. Both arms share the same
+1920x1080 rendering settings, 2 samples, 96 march steps, one reflection
+bounce and native shadows. No reduced raster or disabled detail is used
+for the control. The prior 4-second procedural score repeats exactly,
+with independent note IDs and the same automation; particles are omitted
+in this geometry comparison rather than obscuring the hero (their
+separate physical capacity proof is retained).
+
+| Study | Control objects | Detailed objects | Control / detailed primitive definitions |
+|---|---:|---:|---:|
+| Latchkey | 5 | 96 | 17 / 240 |
+| Umbra | 4 | 83 | 15 / 243 |
+
+Counts exclude the shared portrait backdrop and count the authored leaf
+definitions once per distinct object geometry root; they are descriptive,
+not engine limits or measured GPU instructions. The actual details include
+eye sockets, eyelids, lips, hair forms, cuffs, articulated finger shapes,
+jacket panels and equipment, and layered ship armor, canopy framing,
+radiator fins, recessed engine bells, fuel lines, service hatches and
+landing struts. Native verification uses the ordinary registry and
+independent build/crop path. A portable test checks real admitted graph,
+source equivalence, matched cameras/lights, audio, and distinct visible
+geometry via the CPU ray tracer. The same eight paired native fixed ticks
+are included for subsequent physical measurement and visual inspection.
+
+This is still a stylized procedural modeling experiment, not evidence of
+photorealism. New skinning, shading/material models, texture workflows and
+advanced animation remain potential NW-16 topics; the actual native
+visual/quality result and GPU frame cost remain to be measured.

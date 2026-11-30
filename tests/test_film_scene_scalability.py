@@ -635,3 +635,143 @@ def test_particle_readback_controls_exercise_gate_order_depth_and_last_id(tmp_pa
     assert pixel("two-bounce-red",800)[0]>1
     overlap=pixel("overlap-right",800)
     assert overlap[0]>.1 and overlap[1]>.1
+
+
+@pytest.mark.parametrize("code", ["latchkey", "umbra"])
+def test_hero_detail_studies_matched_controls(code, tmp_path):
+    """Actual authored solids, matched cameras, and real CPU visibility checks."""
+    import math
+    import nw03_compiler as compiler
+    import nw08_editor as studio
+    import nw13_production as production
+    import nw13_audio as audio
+
+    def read(stem, role):
+        return json.loads((ROOT / f"fixtures/film-scale/{stem}.{role}.json").read_text(encoding="utf-8"))
+
+    stem = "detail-" + code
+    manifest, geom, src, score = (read(stem, k) for k in ("study", "geometry", "scene", "score"))
+    previous = read(code, "geometry")
+    old_scene = read(code, "scene")
+    offset = 24 if code == "latchkey" else 48
+    period = 192000
+    assert manifest["id"] == "detail." + code
+    assert src["duration_ticks"] == score["duration_ticks"] == 2 * period
+    assert manifest["rendering"]["width"] == 1920
+    assert manifest["rendering"]["height"] == 1080
+    assert manifest["rendering"]["samples"] == 2
+    assert manifest["rendering"]["reflection_bounces"] == 1
+    assert manifest["rendering"]["shadows"]
+    assert manifest["fixed_ticks"][:4] == [24000, 72000, 120000, 168000]
+    assert manifest["fixed_ticks"][4:] == [v + period for v in manifest["fixed_ticks"][:4]]
+
+    def index(node):
+        result = {node["id"]: node}
+        for child in node.get("children", ()):
+            result.update(index(child))
+        return result
+
+    defs = index(geom["root"])
+    old_defs = index(previous["root"])
+    controls = [o for o in src["objects"] if o["id"].startswith("control_")
+                and not o["id"].endswith("_backdrop")]
+    detailed = [o for o in src["objects"] if o["id"].startswith("detail_")
+                and not o["id"].endswith("_backdrop")]
+    original = {o["id"]: o for o in old_scene["objects"]}
+    for o in controls:
+        old = original[o["id"].removeprefix("control_")]
+        assert o["geometry"] == old["geometry"]
+        assert o["material"] == old["material"]
+        assert o["transform"] == old["transform"]
+        assert defs[o["geometry"]] == old_defs[old["geometry"]]
+
+    def leaves(node):
+        return sum(leaves(c) for c in node.get("children", ())) if node.get("children") else 1
+
+    def primitive_definitions(objects):
+        return sum(leaves(defs[g]) for g in {o["geometry"] for o in objects})
+
+    # These are fixture regressions, not engine admission ceilings.
+    assert len(detailed) > 32
+    assert primitive_definitions(detailed) > 10 * primitive_definitions(controls)
+    assert len({o["geometry"] for o in detailed}) > 32
+    assert len({o["material"] for o in detailed}) > 6
+
+    shots = src["cameras"][0]["shots"]
+    assert len(shots) == 4
+    def relative(p):
+        return (p[0] - offset, p[1], p[2])
+
+    for before, after in zip(shots[:2], shots[2:], strict=True):
+        assert after["start_tick"] - before["start_tick"] == period
+        assert after["end_tick"] - before["end_tick"] == period
+        assert before["projection"] == after["projection"]
+        assert before["up"] == after["up"]
+        for key in ("position", "target"):
+            assert relative(after[key]) == pytest.approx(before[key])
+        for a,b in zip(before["position_track"]["keys"], after["position_track"]["keys"], strict=True):
+            assert b["tick"] - a["tick"] == period
+            assert b["interpolation"] == a["interpolation"]
+            assert relative(b["value"]) == pytest.approx(a["value"])
+
+    controls_lights = [l for l in src["lights"] if l["id"].startswith("control_")]
+    detailed_lights = [l for l in src["lights"] if l["id"].startswith("detail_")]
+    for a,b in zip(controls_lights, detailed_lights, strict=True):
+        assert relative(b["position"]) == pytest.approx(a["position"])
+        assert {k:v for k,v in a.items() if k not in ("id","position")} == {
+            k:v for k,v in b.items() if k not in ("id","position")}
+        # The local ray and light reaches are much smaller than the cell separation.
+        assert offset > 2 * max(a["range"], manifest["rendering"]["max_distance"])
+
+    graph_path = tmp_path / "hero.nwgraph"
+    graph_path.write_text(film.import_graph(geom, src, manifest, source_name=manifest["graph"]),
+                          encoding="utf-8", newline="\n")
+    session = studio.GraphEditorSession.open(graph_path)
+    assert "film" in session.document.nodes
+    graph = compiler.load_graph(graph_path)
+    root = compiler._reachable_shader_roots(graph)[0]
+    (_, _, _, scene, settings, _), dispatch, workload = film.admit_film(graph, root)
+    assert dispatch.extent == (1920,1080)
+    assert workload["work_units"] <= workload["work_limit"]
+    seq = audio.compile_sequence(score)
+    assert len(seq.notes) == 268
+    assert len(seq.automation["glass"]) == 161
+    # Compile through the ordinary audio encoder, including timeline mapping.
+    payload = production.playback_song(ROOT, manifest, graph=graph)
+    assert payload[:4] == b"NWAS" and int.from_bytes(payload[4:6], "little") == 3
+
+    # Independent actual renderer, native-coordinate rays, not a count of
+    # declarations or copies. Cover the two principal views. The deliberately
+    # coarse grid is sufficient to prove several distinct parts are visible;
+    # exact native image comparisons/crops remain a separate physical gate.
+    oracle = film.FrameOracle(graph, root)
+    renderer = oracle.renderer
+    def unit(v):
+        length = math.sqrt(sum(x*x for x in v))
+        return tuple(x/length for x in v)
+    def cross(a,b):
+        return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
+
+    def visible(t):
+        camera = scenes.camera_state(scene,t)
+        forward = camera.forward
+        right = unit(cross(forward, camera.up))
+        up = unit(cross(right,forward))
+        lens = math.tan(math.radians(camera.fov_degrees)/2)
+        renderer.presentation_tick = renderer.action_tick = t
+        hits = set()
+        for fy in (-.70,-.47,-.24,0,.24,.47,.70):
+            for fx in (-.70,-.47,-.24,0,.24,.47,.70):
+                ray = unit(tuple(forward[i]+lens*(fx*camera.aspect*right[i]+fy*up[i])
+                                 for i in range(3)))
+                hit = renderer.trace(camera.position, ray, max_distance=camera.far)
+                if hit and not hit.object_id.endswith("_backdrop"):
+                    hits.add(hit.object_id)
+        return hits
+
+    before = visible(24000) | visible(120000)
+    after = visible(24000+period) | visible(120000+period)
+    assert before and all(name.startswith("control_") for name in before)
+    assert after and all(name.startswith("detail_") for name in after)
+    assert len(after) > len(before)
+    assert len(after) >= 8

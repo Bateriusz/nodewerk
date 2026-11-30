@@ -2550,9 +2550,9 @@
           "start_tick": 0,
           "end_tick": 96000,
           "position": [
-            2.52,
-            1.35,
-            3.55
+            2.0664,
+            1.107,
+            2.911
           ],
           "target": [
             0,
@@ -2565,7 +2565,7 @@
             0
           ],
           "projection": {
-            "fov_degrees": 42,
+            "fov_degrees": 39,
             "near": 0.04,
             "far": 12,
             "aspect": 1.7777777777777777
@@ -2577,18 +2577,18 @@
               {
                 "tick": 0,
                 "value": [
-                  2.52,
-                  1.35,
-                  3.55
+                  2.0664,
+                  1.107,
+                  2.911
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 96000,
                 "value": [
-                  1.65,
-                  1.58,
-                  3.72
+                  1.353,
+                  1.2956,
+                  3.0504
                 ],
                 "interpolation": "smoothstep"
               }
@@ -2600,9 +2600,9 @@
           "start_tick": 96000,
           "end_tick": 192000,
           "position": [
-            -2.25,
-            1.05,
-            -3.35
+            -1.845,
+            0.861,
+            -2.747
           ],
           "target": [
             0,
@@ -2615,7 +2615,7 @@
             0
           ],
           "projection": {
-            "fov_degrees": 42,
+            "fov_degrees": 39,
             "near": 0.04,
             "far": 12,
             "aspect": 1.7777777777777777
@@ -2627,18 +2627,18 @@
               {
                 "tick": 96000,
                 "value": [
-                  -2.25,
-                  1.05,
-                  -3.35
+                  -1.845,
+                  0.861,
+                  -2.747
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 192000,
                 "value": [
-                  -1.5,
-                  1.42,
-                  -3.37
+                  -1.23,
+                  1.1644,
+                  -2.7634
                 ],
                 "interpolation": "smoothstep"
               }
@@ -2650,9 +2650,9 @@
           "start_tick": 192000,
           "end_tick": 288000,
           "position": [
-            50.52,
-            1.35,
-            3.55
+            50.0664,
+            1.107,
+            2.911
           ],
           "target": [
             48,
@@ -2665,7 +2665,7 @@
             0
           ],
           "projection": {
-            "fov_degrees": 42,
+            "fov_degrees": 39,
             "near": 0.04,
             "far": 12,
             "aspect": 1.7777777777777777
@@ -2677,18 +2677,18 @@
               {
                 "tick": 192000,
                 "value": [
-                  50.52,
-                  1.35,
-                  3.55
+                  50.0664,
+                  1.107,
+                  2.911
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 288000,
                 "value": [
-                  49.65,
-                  1.58,
-                  3.72
+                  49.353,
+                  1.2956,
+                  3.0504
                 ],
                 "interpolation": "smoothstep"
               }
@@ -2700,9 +2700,9 @@
           "start_tick": 288000,
           "end_tick": 384000,
           "position": [
-            45.75,
-            1.05,
-            -3.35
+            46.155,
+            0.861,
+            -2.747
           ],
           "target": [
             48,
@@ -2715,7 +2715,7 @@
             0
           ],
           "projection": {
-            "fov_degrees": 42,
+            "fov_degrees": 39,
             "near": 0.04,
             "far": 12,
             "aspect": 1.7777777777777777
@@ -2727,18 +2727,18 @@
               {
                 "tick": 288000,
                 "value": [
-                  45.75,
-                  1.05,
-                  -3.35
+                  46.155,
+                  0.861,
+                  -2.747
                 ],
                 "interpolation": "smoothstep"
               },
               {
                 "tick": 384000,
                 "value": [
-                  46.5,
-                  1.42,
-                  -3.37
+                  46.77,
+                  1.1644,
+                  -2.7634
                 ],
                 "interpolation": "smoothstep"
               }

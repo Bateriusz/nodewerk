@@ -102,6 +102,16 @@
           "role": "reference-metadata"
         }
       ]
+    },
+    "detail.latchkey": {
+      "manifest": "fixtures/film-scale/detail-latchkey.study.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": []
+    },
+    "detail.umbra": {
+      "manifest": "fixtures/film-scale/detail-umbra.study.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": []
     }
   },
   "reference_sources": [
