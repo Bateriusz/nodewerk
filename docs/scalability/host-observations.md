@@ -143,8 +143,10 @@ traversal, field, normal, direct light and reflection implementation. It
 writes a strip of raw per-sample records (not a production image) at
 native pixel coordinates. It retains the actual independent CPU trace,
 source hashes, shader identity, index mappings and a diagnostic-only
-hosted readback. For this investigation CI requests ticks 191999, 192000
-and 192001, with a 3x3 neighborhood around (1443,543). Run the diagnostic
+hosted readback. For this investigation the PR-native CI step requests ticks 191999, 192000
+and 192001, with a 3x3 neighborhood around (1443,543), when the diagnostic
+tool or the corresponding authored fixture changes against the PR base.
+Unrelated builds do not run this additional export. Run the diagnostic
 player on Ada before drawing conclusions about the NVIDIA path.
 Diagnostic source substitution is scoped to the offline tool; existing
 production exports, thresholds, authored content and player ABI remain

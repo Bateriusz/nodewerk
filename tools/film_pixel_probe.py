@@ -211,8 +211,10 @@ def decode_strip(path, width, height, samples, lights, x, y, radius):
              *(f"reflection_light:{light}" for light in lights))
     side = 2*radius+1
     count = side*side*samples
-    if len(names)>width or count>height:
+    if len(names)>width or count>height or samples<1 or radius<0:
         raise ValueError("diagnostic strip does not fit native raster")
+    if not (radius<=x<width-radius and radius<=y<height-radius):
+        raise ValueError("probe neighborhood outside native raster")
     rows = []
     with path.open("rb") as f:
         for i in range(count):
@@ -246,6 +248,8 @@ def build(repo, source, out, template, dxc, revision, x, y, radius, ticks):
     objects=list(oracle.scene.objects)
     w,h=oracle.width,oracle.height
     samples=oracle.renderer.samples
+    if len(objects)>=2**24:
+        raise ValueError("object ID is not exactly representable in diagnostic float records")
     if (2*radius+1)**2*samples>h or len(FIELDS)+2*len(lights)>w:
         raise ValueError("diagnostic strip exceeds native output")
     cpu = [cpu_probe(oracle,t,x,y,radius) for t in ticks]
@@ -296,11 +300,13 @@ def build(repo, source, out, template, dxc, revision, x, y, radius, ticks):
             save("hosted.json",{"status":"execution_failed","tick":tick,"observation":obs})
             raise ValueError("hosted diagnostic readback failed")
         rows=decode_strip(capture,w,h,samples,lights,x,y,radius)
-        if not any(row["fields"]["primary_hit"][0]>=0 for row in rows):
-            raise ValueError("diagnostic did not observe an actual surface")
         gpu.append({"tick":tick,"observation":obs,"rows":rows})
         capture.unlink()
         save("hosted.json",{"status":"diagnostic_only","runs":gpu})
+    # An intentional sky ray is valid, including the frame just before a
+    # cut. Require a real surface somewhere in this diagnostic session.
+    if not any(row["fields"]["primary_hit"][0]>=0 for run in gpu for row in run["rows"]):
+        raise ValueError("diagnostic did not observe an actual surface")
 
 
 def main():

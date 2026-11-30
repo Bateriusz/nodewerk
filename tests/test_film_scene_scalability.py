@@ -780,7 +780,11 @@ def test_hero_detail_studies_matched_controls(code, tmp_path):
 def test_pixel_probe_preserves_native_trace_and_records_actual_cpu_hits(tmp_path):
     import film_pixel_probe as probe
     import nw03_compiler as compiler
-    graph,root=scaled(33,size=(96,64))
+    import film_readback
+    small=tmp_path/"stateless.nwgraph"
+    small.write_text(film_readback.make_graph(96,64),encoding="utf-8",newline="\n")
+    graph=compiler.load_graph(small)
+    root=compiler._reachable_shader_roots(graph)[0]
     original=film.emit(graph,root,entry_point="Main")
     modified=probe.instrument(original,48,32,1)
     assert "traceObject(ObjectFrame" in modified
@@ -814,8 +818,10 @@ def test_pixel_probe_decode_and_exact_capture_diagnostics(tmp_path):
     raw=b"".join(struct.pack("<4f",float(i),0,0,1) for i in range(width*height))
     path=tmp_path/"probe.rgba32f"
     path.write_bytes(raw)
-    rows=probe.decode_strip(path,width,height,2,["key"],7,5,0)
-    assert rows[1]["pixel"]==[7,5] and rows[1]["sample"]==1
+    rows=probe.decode_strip(path,width,height,2,["key"],7,2,0)
+    assert rows[1]["pixel"]==[7,2] and rows[1]["sample"]==1
+    with pytest.raises(ValueError,match="outside native raster"):
+        probe.decode_strip(path,width,height,2,["key"],7,5,0)
     assert rows[1]["fields"]["reflection_light:key"]==[float(width+slots-1),0,0]
     other=tmp_path/"other.rgba32f"
     data=bytearray(raw)

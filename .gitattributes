@@ -18,3 +18,5 @@ tools/film_pixel_probe.py text eol=lf
 tools/nw13_artifact_measure.py text eol=lf
 tests/test_film_scene_scalability.py text eol=lf
 .github/workflows/ci.yml text eol=lf
+.gitattributes text eol=lf
+docs/scalability/host-observations.md text eol=lf
