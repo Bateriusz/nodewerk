@@ -263,6 +263,12 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     _,_,work=film.admit_film(graph,root)
     assert work["max_swept_aabb_tests"]==work["max_particle_coverage_tests"]==0
     assert work["max_particle_evaluations"]>0
+    production_particle_markers = (
+        "void FilmParticles(", "gatherParticleMask",
+        "applyDust(lane,group.xy,corner,t,stateBase,cam)",
+        "particleTileMask(stateBase,chunk", "firstbitlow(bits)",
+    )
+    assert all(text not in hlsl for text in production_particle_markers)
     assert all(text not in hlsl for text in ("candidateMask", "prepareDust", "dustList", "@film-"))
     assert "for (uint index=0;index<OBJECT_COUNT;++index)" in hlsl
 
@@ -274,8 +280,13 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     _,_,work=film.admit_film(graph,root)
     hlsl=film.emit(graph,root,entry_point="Main")
     assert work["max_swept_aabb_tests"]>0 and work["max_particle_coverage_tests"]>work["max_particle_evaluations"]>0
-    assert all(text in hlsl for text in ("word(40)", "applyDust", "dustList"))
-    assert "candidateMask" not in hlsl
+    # Require the actual global projection/binning path, not the removed
+    # shared append list. Keep the qualified reference path independent.
+    assert "word(40)" in hlsl
+    assert all(text in hlsl for text in production_particle_markers)
+    assert all(text not in hlsl for text in ("candidateMask", "dustList", "dustCount"))
+    assert work["max_particle_bin_atomic_ops"] == 0
+    assert work["max_particle_bin_membership_tests"] > 0
 
 
 def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
