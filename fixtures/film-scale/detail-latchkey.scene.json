@@ -1,0 +1,3352 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 384000,
+  "bounds": {
+    "minimum": [
+      -16,
+      -12,
+      -16
+    ],
+    "maximum": [
+      40,
+      12,
+      16
+    ]
+  },
+  "materials": [
+    {
+      "id": "ceramic-hull",
+      "base_color": [
+        0.29,
+        0.39,
+        0.43,
+        1
+      ],
+      "roughness": 0.29,
+      "metallic": 0.7,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "rib-alloy",
+      "base_color": [
+        0.58,
+        0.37,
+        0.17,
+        1
+      ],
+      "roughness": 0.32,
+      "metallic": 0.67,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "vented-carbon",
+      "base_color": [
+        0.063,
+        0.083,
+        0.097,
+        1
+      ],
+      "roughness": 0.4,
+      "metallic": 0.29,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "orbital-emission",
+      "base_color": [
+        0.3,
+        0.49,
+        0.68,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.4,
+        0.64,
+        0.96
+      ]
+    },
+    {
+      "id": "bone-plaster",
+      "base_color": [
+        0.54,
+        0.46,
+        0.36,
+        1
+      ],
+      "roughness": 0.85,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "sienna-carpet",
+      "base_color": [
+        0.25,
+        0.066,
+        0.039,
+        1
+      ],
+      "roughness": 0.96,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "smoked-walnut",
+      "base_color": [
+        0.19,
+        0.087,
+        0.043,
+        1
+      ],
+      "roughness": 0.66,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "aged-bronze",
+      "base_color": [
+        0.68,
+        0.37,
+        0.12,
+        1
+      ],
+      "roughness": 0.33,
+      "metallic": 0.61,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "ivory-linen",
+      "base_color": [
+        0.74,
+        0.69,
+        0.56,
+        1
+      ],
+      "roughness": 0.96,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "cyan-velvet",
+      "base_color": [
+        0.018,
+        0.25,
+        0.26,
+        1
+      ],
+      "roughness": 0.89,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "teal-suit",
+      "base_color": [
+        0.025,
+        0.33,
+        0.39,
+        1
+      ],
+      "roughness": 0.57,
+      "metallic": 0.1,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "jade-trim",
+      "base_color": [
+        0.28,
+        0.75,
+        0.73,
+        1
+      ],
+      "roughness": 0.4,
+      "metallic": 0.35,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "slate-overcoat",
+      "base_color": [
+        0.14,
+        0.21,
+        0.29,
+        1
+      ],
+      "roughness": 0.71,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "oxblood-jacket",
+      "base_color": [
+        0.35,
+        0.092,
+        0.071,
+        1
+      ],
+      "roughness": 0.67,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "warm-ochre-skin",
+      "base_color": [
+        0.57,
+        0.34,
+        0.24,
+        1
+      ],
+      "roughness": 0.79,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "olive-skin",
+      "base_color": [
+        0.51,
+        0.37,
+        0.25,
+        1
+      ],
+      "roughness": 0.77,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "sepia-skin",
+      "base_color": [
+        0.36,
+        0.22,
+        0.157,
+        1
+      ],
+      "roughness": 0.81,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "lamp-milkglass",
+      "base_color": [
+        0.93,
+        0.57,
+        0.19,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.98,
+        0.64,
+        0.22
+      ]
+    },
+    {
+      "id": "ion-teal",
+      "base_color": [
+        0.11,
+        0.6,
+        0.67,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.34,
+        1.12,
+        1.45
+      ]
+    },
+    {
+      "id": "copper-lettering",
+      "base_color": [
+        0.77,
+        0.52,
+        0.25,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.3,
+        0.26,
+        0.14
+      ]
+    },
+    {
+      "id": "detail-jacket",
+      "base_color": [
+        0.035,
+        0.13,
+        0.16,
+        1
+      ],
+      "roughness": 0.82,
+      "metallic": 0.02,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-jacket-inset",
+      "base_color": [
+        0.095,
+        0.27,
+        0.25,
+        1
+      ],
+      "roughness": 0.78,
+      "metallic": 0.05,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-leather",
+      "base_color": [
+        0.055,
+        0.047,
+        0.034,
+        1
+      ],
+      "roughness": 0.7,
+      "metallic": 0.03,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-aged-brass",
+      "base_color": [
+        0.61,
+        0.39,
+        0.17,
+        1
+      ],
+      "roughness": 0.35,
+      "metallic": 0.72,
+      "specular": 0.48,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-steel",
+      "base_color": [
+        0.38,
+        0.43,
+        0.45,
+        1
+      ],
+      "roughness": 0.3,
+      "metallic": 0.76,
+      "specular": 0.5,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-skin",
+      "base_color": [
+        0.67,
+        0.43,
+        0.31,
+        1
+      ],
+      "roughness": 0.73,
+      "metallic": 0,
+      "specular": 0.29,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-skin-fold",
+      "base_color": [
+        0.45,
+        0.24,
+        0.18,
+        1
+      ],
+      "roughness": 0.78,
+      "metallic": 0,
+      "specular": 0.24,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-lips",
+      "base_color": [
+        0.37,
+        0.115,
+        0.115,
+        1
+      ],
+      "roughness": 0.67,
+      "metallic": 0,
+      "specular": 0.3,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-hair",
+      "base_color": [
+        0.075,
+        0.044,
+        0.026,
+        1
+      ],
+      "roughness": 0.7,
+      "metallic": 0,
+      "specular": 0.28,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-hair-highlight",
+      "base_color": [
+        0.13,
+        0.079,
+        0.047,
+        1
+      ],
+      "roughness": 0.65,
+      "metallic": 0,
+      "specular": 0.3,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-sclera",
+      "base_color": [
+        0.77,
+        0.73,
+        0.6,
+        1
+      ],
+      "roughness": 0.38,
+      "metallic": 0,
+      "specular": 0.43,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-iris",
+      "base_color": [
+        0.09,
+        0.24,
+        0.23,
+        1
+      ],
+      "roughness": 0.35,
+      "metallic": 0,
+      "specular": 0.5,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-pupil",
+      "base_color": [
+        0.018,
+        0.017,
+        0.016,
+        1
+      ],
+      "roughness": 0.24,
+      "metallic": 0,
+      "specular": 0.45,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-enamel",
+      "base_color": [
+        0.64,
+        0.15,
+        0.07,
+        1
+      ],
+      "roughness": 0.42,
+      "metallic": 0.15,
+      "specular": 0.36,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-nails",
+      "base_color": [
+        0.75,
+        0.48,
+        0.39,
+        1
+      ],
+      "roughness": 0.52,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-eye-shadow",
+      "base_color": [
+        0.23,
+        0.12,
+        0.08,
+        1
+      ],
+      "roughness": 0.82,
+      "metallic": 0,
+      "specular": 0.18,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-radio-display",
+      "base_color": [
+        0.1,
+        0.48,
+        0.39,
+        1
+      ],
+      "roughness": 0.48,
+      "metallic": 0.2,
+      "specular": 0.4,
+      "emission": [
+        0.025,
+        0.09,
+        0.065
+      ]
+    },
+    {
+      "id": "detail-backdrop",
+      "base_color": [
+        0.075,
+        0.085,
+        0.091,
+        1
+      ],
+      "roughness": 0.92,
+      "metallic": 0,
+      "specular": 0.15,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "id": "control_key",
+      "type": "point",
+      "position": [
+        -0.65,
+        0.88,
+        -0.8
+      ],
+      "color": [
+        1,
+        0.88,
+        0.74
+      ],
+      "intensity": 4.6,
+      "range": 3.2
+    },
+    {
+      "id": "control_fill",
+      "type": "point",
+      "position": [
+        0.62,
+        0.49,
+        -0.61
+      ],
+      "color": [
+        0.64,
+        0.82,
+        1
+      ],
+      "intensity": 2.35,
+      "range": 2.8
+    },
+    {
+      "id": "control_rim",
+      "type": "point",
+      "position": [
+        0.22,
+        0.85,
+        0.58
+      ],
+      "color": [
+        1,
+        0.62,
+        0.3
+      ],
+      "intensity": 4.8,
+      "range": 2.8
+    },
+    {
+      "id": "detail_key",
+      "type": "point",
+      "position": [
+        23.35,
+        0.88,
+        -0.8
+      ],
+      "color": [
+        1,
+        0.88,
+        0.74
+      ],
+      "intensity": 4.6,
+      "range": 3.2
+    },
+    {
+      "id": "detail_fill",
+      "type": "point",
+      "position": [
+        24.62,
+        0.49,
+        -0.61
+      ],
+      "color": [
+        0.64,
+        0.82,
+        1
+      ],
+      "intensity": 2.35,
+      "range": 2.8
+    },
+    {
+      "id": "detail_rim",
+      "type": "point",
+      "position": [
+        24.22,
+        0.85,
+        0.58
+      ],
+      "color": [
+        1,
+        0.62,
+        0.3
+      ],
+      "intensity": 4.8,
+      "range": 2.8
+    }
+  ],
+  "objects": [
+    {
+      "id": "control_protagonist_root",
+      "parent": null,
+      "material": "teal-suit",
+      "geometry": "protagonist_root",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_protagonist_head",
+      "parent": "control_protagonist_root",
+      "material": "warm-ochre-skin",
+      "geometry": "protagonist_head",
+      "transform": {
+        "position": [
+          0,
+          0.63,
+          -0.032
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_hair_halo_and_brow",
+      "parent": "control_protagonist_root",
+      "material": "vented-carbon",
+      "geometry": "hair_halo_and_brow",
+      "transform": {
+        "position": [
+          0,
+          0.678,
+          -0.014
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_left_sleeve_and_hand",
+      "parent": "control_protagonist_root",
+      "material": "jade-trim",
+      "geometry": "left_sleeve_and_hand",
+      "transform": {
+        "position": [
+          -0.215,
+          0.356,
+          -0.01
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_right_sleeve_and_hand",
+      "parent": "control_protagonist_root",
+      "material": "teal-suit",
+      "geometry": "right_sleeve_and_hand",
+      "transform": {
+        "position": [
+          0.214,
+          0.355,
+          -0.01
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_torso",
+      "geometry": "protagonist_root",
+      "material": "detail-jacket",
+      "parent": null,
+      "transform": {
+        "position": [
+          24,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_jacket_bib",
+      "geometry": "geo_detail_jacket_bib",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_neck",
+      "geometry": "geo_detail_neck",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_collar",
+      "geometry": "geo_detail_collar",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_collar_clasp",
+      "geometry": "geo_detail_collar_clasp",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_head",
+      "geometry": "geo_detail_head",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0.63,
+          -0.032
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_nose",
+      "geometry": "geo_detail_nose",
+      "material": "detail-skin",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_socket",
+      "geometry": "geo_detail_left_socket",
+      "material": "detail-eye-shadow",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.048,
+          0.017,
+          -0.078
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_eye",
+      "geometry": "geo_detail_left_eye",
+      "material": "detail-sclera",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.048,
+          0.017,
+          -0.094
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_iris",
+      "geometry": "geo_detail_left_iris",
+      "material": "detail-iris",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.048,
+          0.017,
+          -0.108
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_pupil",
+      "geometry": "geo_detail_left_pupil",
+      "material": "detail-pupil",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.048,
+          0.017,
+          -0.113
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_eyelids",
+      "geometry": "geo_detail_left_eyelids",
+      "material": "detail-skin-fold",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.048,
+          0.016,
+          -0.099
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_brow",
+      "geometry": "geo_detail_left_brow",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.048,
+          0.046,
+          -0.092
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_ear",
+      "geometry": "geo_detail_left_ear",
+      "material": "detail-skin",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.103,
+          -0.012,
+          0.002
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_ear_fold",
+      "geometry": "geo_detail_left_ear_fold",
+      "material": "detail-skin-fold",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.106,
+          -0.011,
+          -0.013
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_earring",
+      "geometry": "geo_detail_left_earring",
+      "material": "detail-aged-brass",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          -0.111,
+          -0.037,
+          -0.013
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_socket",
+      "geometry": "geo_detail_right_socket",
+      "material": "detail-eye-shadow",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.048,
+          0.017,
+          -0.078
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_eye",
+      "geometry": "geo_detail_right_eye",
+      "material": "detail-sclera",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.048,
+          0.017,
+          -0.094
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_iris",
+      "geometry": "geo_detail_right_iris",
+      "material": "detail-iris",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.048,
+          0.017,
+          -0.108
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_pupil",
+      "geometry": "geo_detail_right_pupil",
+      "material": "detail-pupil",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.048,
+          0.017,
+          -0.113
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_eyelids",
+      "geometry": "geo_detail_right_eyelids",
+      "material": "detail-skin-fold",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.048,
+          0.016,
+          -0.099
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_brow",
+      "geometry": "geo_detail_right_brow",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.048,
+          0.046,
+          -0.092
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_ear",
+      "geometry": "geo_detail_right_ear",
+      "material": "detail-skin",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.103,
+          -0.012,
+          0.002
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_ear_fold",
+      "geometry": "geo_detail_right_ear_fold",
+      "material": "detail-skin-fold",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.106,
+          -0.011,
+          -0.013
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_earring",
+      "geometry": "geo_detail_right_earring",
+      "material": "detail-aged-brass",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0.111,
+          -0.037,
+          -0.013
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_mouth_line",
+      "geometry": "geo_detail_mouth_line",
+      "material": "detail-skin-fold",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          -0.071,
+          -0.087
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_upper_lip",
+      "geometry": "geo_detail_upper_lip",
+      "material": "detail-lips",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          -0.064,
+          -0.093
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_lower_lip",
+      "geometry": "geo_detail_lower_lip",
+      "material": "detail-lips",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          -0.079,
+          -0.09
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_hair_cap",
+      "geometry": "geo_detail_hair_cap",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_0",
+      "geometry": "geo_detail_swept_hair_0",
+      "material": "detail-hair-highlight",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_1",
+      "geometry": "geo_detail_swept_hair_1",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_2",
+      "geometry": "geo_detail_swept_hair_2",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_3",
+      "geometry": "geo_detail_swept_hair_3",
+      "material": "detail-hair-highlight",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_4",
+      "geometry": "geo_detail_swept_hair_4",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_5",
+      "geometry": "geo_detail_swept_hair_5",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_6",
+      "geometry": "geo_detail_swept_hair_6",
+      "material": "detail-hair-highlight",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_7",
+      "geometry": "geo_detail_swept_hair_7",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_swept_hair_8",
+      "geometry": "geo_detail_swept_hair_8",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_sideburn",
+      "geometry": "geo_detail_left_sideburn",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_lapel",
+      "geometry": "geo_detail_left_lapel",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_lapel_edge",
+      "geometry": "geo_detail_left_lapel_edge",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_shoulder_shell",
+      "geometry": "geo_detail_left_shoulder_shell",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.209,
+          0.365,
+          -0.012
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_shoulder_binding",
+      "geometry": "geo_detail_left_shoulder_binding",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_sleeve",
+      "geometry": "geo_detail_left_sleeve",
+      "material": "detail-jacket",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.225,
+          0.324,
+          -0.01
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_elbow_patch",
+      "geometry": "geo_detail_left_elbow_patch",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.253,
+          0.124,
+          -0.054
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_cuff",
+      "geometry": "geo_detail_left_cuff",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.023,
+          -0.082
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_cuff_clasp",
+      "geometry": "geo_detail_left_cuff_clasp",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.022,
+          -0.132
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_palm",
+      "geometry": "geo_detail_left_palm",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_finger_0",
+      "geometry": "geo_detail_left_finger_0",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_nail_0",
+      "geometry": "geo_detail_left_nail_0",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.2085,
+          -0.171,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_finger_1",
+      "geometry": "geo_detail_left_finger_1",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_nail_1",
+      "geometry": "geo_detail_left_nail_1",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.2275,
+          -0.183,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_finger_2",
+      "geometry": "geo_detail_left_finger_2",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_nail_2",
+      "geometry": "geo_detail_left_nail_2",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.2465,
+          -0.186,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_finger_3",
+      "geometry": "geo_detail_left_finger_3",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_nail_3",
+      "geometry": "geo_detail_left_nail_3",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.2655,
+          -0.173,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_thumb",
+      "geometry": "geo_detail_left_thumb",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_cargo_pocket",
+      "geometry": "geo_detail_left_cargo_pocket",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.108,
+          0.105,
+          -0.137
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_pocket_flap",
+      "geometry": "geo_detail_left_pocket_flap",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.108,
+          0.156,
+          -0.147
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_pocket_clasp",
+      "geometry": "geo_detail_left_pocket_clasp",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.108,
+          0.153,
+          -0.169
+        ],
+        "rotation": [
+          90,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_seam",
+      "geometry": "geo_detail_left_seam",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_sideburn",
+      "geometry": "geo_detail_right_sideburn",
+      "material": "detail-hair",
+      "parent": "detail_head",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_lapel",
+      "geometry": "geo_detail_right_lapel",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_lapel_edge",
+      "geometry": "geo_detail_right_lapel_edge",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_shoulder_shell",
+      "geometry": "geo_detail_right_shoulder_shell",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.209,
+          0.365,
+          -0.012
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_shoulder_binding",
+      "geometry": "geo_detail_right_shoulder_binding",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_sleeve",
+      "geometry": "geo_detail_right_sleeve",
+      "material": "detail-jacket",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.225,
+          0.324,
+          -0.01
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_elbow_patch",
+      "geometry": "geo_detail_right_elbow_patch",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.253,
+          0.124,
+          -0.054
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_cuff",
+      "geometry": "geo_detail_right_cuff",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.023,
+          -0.082
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_cuff_clasp",
+      "geometry": "geo_detail_right_cuff_clasp",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.022,
+          -0.132
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_palm",
+      "geometry": "geo_detail_right_palm",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_finger_0",
+      "geometry": "geo_detail_right_finger_0",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_nail_0",
+      "geometry": "geo_detail_right_nail_0",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.2085,
+          -0.171,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_finger_1",
+      "geometry": "geo_detail_right_finger_1",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_nail_1",
+      "geometry": "geo_detail_right_nail_1",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.2275,
+          -0.183,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_finger_2",
+      "geometry": "geo_detail_right_finger_2",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_nail_2",
+      "geometry": "geo_detail_right_nail_2",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.2465,
+          -0.186,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_finger_3",
+      "geometry": "geo_detail_right_finger_3",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_nail_3",
+      "geometry": "geo_detail_right_nail_3",
+      "material": "detail-nails",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.2655,
+          -0.173,
+          -0.125
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_thumb",
+      "geometry": "geo_detail_right_thumb",
+      "material": "detail-skin",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.236,
+          -0.098,
+          -0.091
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_cargo_pocket",
+      "geometry": "geo_detail_right_cargo_pocket",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.108,
+          0.105,
+          -0.137
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_pocket_flap",
+      "geometry": "geo_detail_right_pocket_flap",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.108,
+          0.156,
+          -0.147
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_pocket_clasp",
+      "geometry": "geo_detail_right_pocket_clasp",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.108,
+          0.153,
+          -0.169
+        ],
+        "rotation": [
+          90,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_seam",
+      "geometry": "geo_detail_right_seam",
+      "material": "detail-jacket-inset",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_zipper_tape",
+      "geometry": "geo_detail_zipper_tape",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_zipper_teeth",
+      "geometry": "geo_detail_zipper_teeth",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_zipper_pull",
+      "geometry": "geo_detail_zipper_pull",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_harness_belt",
+      "geometry": "geo_detail_harness_belt",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_belt_buckle",
+      "geometry": "geo_detail_belt_buckle",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          -0.026,
+          -0.165
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_radio_body",
+      "geometry": "geo_detail_radio_body",
+      "material": "detail-leather",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.15,
+          0.275,
+          -0.139
+        ],
+        "rotation": [
+          0,
+          0,
+          -9
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_radio_display",
+      "geometry": "geo_detail_radio_display",
+      "material": "detail-radio-display",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.144,
+          0.31,
+          -0.169
+        ],
+        "rotation": [
+          0,
+          0,
+          -9
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_radio_antenna",
+      "geometry": "geo_detail_radio_antenna",
+      "material": "detail-steel",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_radio_buttons",
+      "geometry": "geo_detail_radio_buttons",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          -0.153,
+          0.248,
+          -0.173
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_insignia_frame",
+      "geometry": "geo_detail_insignia_frame",
+      "material": "detail-aged-brass",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.136,
+          0.302,
+          -0.161
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_insignia_enamel",
+      "geometry": "geo_detail_insignia_enamel",
+      "material": "detail-enamel",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.136,
+          0.302,
+          -0.164
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_insignia_mark",
+      "geometry": "geo_detail_insignia_mark",
+      "material": "detail-steel",
+      "parent": "detail_torso",
+      "transform": {
+        "position": [
+          0.136,
+          0.302,
+          -0.172
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_backdrop",
+      "geometry": "geo_neutral_backdrop",
+      "material": "detail-backdrop",
+      "parent": null,
+      "transform": {
+        "position": [
+          0,
+          0.3,
+          0.76
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_backdrop",
+      "geometry": "geo_neutral_backdrop",
+      "material": "detail-backdrop",
+      "parent": null,
+      "transform": {
+        "position": [
+          24,
+          0.3,
+          0.76
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "comparison",
+      "shots": [
+        {
+          "id": "control_medium",
+          "start_tick": 0,
+          "end_tick": 96000,
+          "position": [
+            -0.36,
+            0.36,
+            -1.42
+          ],
+          "target": [
+            0,
+            0.295,
+            -0.025
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 43,
+            "near": 0.025,
+            "far": 5,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  -0.36,
+                  0.36,
+                  -1.42
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 96000,
+                "value": [
+                  0.3,
+                  0.39,
+                  -1.39
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "control_face",
+          "start_tick": 96000,
+          "end_tick": 192000,
+          "position": [
+            -0.16,
+            0.681,
+            -0.67
+          ],
+          "target": [
+            0,
+            0.638,
+            -0.038
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 40,
+            "near": 0.025,
+            "far": 5,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 96000,
+                "value": [
+                  -0.16,
+                  0.681,
+                  -0.67
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 192000,
+                "value": [
+                  0.15,
+                  0.657,
+                  -0.65
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "detail_medium",
+          "start_tick": 192000,
+          "end_tick": 288000,
+          "position": [
+            23.64,
+            0.36,
+            -1.42
+          ],
+          "target": [
+            24,
+            0.295,
+            -0.025
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 43,
+            "near": 0.025,
+            "far": 5,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 192000,
+                "value": [
+                  23.64,
+                  0.36,
+                  -1.42
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 288000,
+                "value": [
+                  24.3,
+                  0.39,
+                  -1.39
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "detail_face",
+          "start_tick": 288000,
+          "end_tick": 384000,
+          "position": [
+            23.84,
+            0.681,
+            -0.67
+          ],
+          "target": [
+            24,
+            0.638,
+            -0.038
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 40,
+            "near": 0.025,
+            "far": 5,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 288000,
+                "value": [
+                  23.84,
+                  0.681,
+                  -0.67
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 384000,
+                "value": [
+                  24.15,
+                  0.657,
+                  -0.65
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "cuts": [
+    96000,
+    192000,
+    288000
+  ],
+  "cues": [],
+  "provenance": {
+    "authored": "Hero detail comparison for latchkey",
+    "clean_room": "Original editable procedural modeling, using the existing nodewerk geometry operators and the prior study control."
+  }
+}
