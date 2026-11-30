@@ -317,6 +317,29 @@ def test_short_nw15_studies_are_reproducible_editable_audible_productions(code,c
             with pytest.raises(audio.AudioError):audio.compile_sequence(amended)
     session=studio.GraphEditorSession.open(tmp_path/data["graph"])
     assert "film" in session.document.nodes
+    # Studio uses the ordinary preflight and undoable graph mutation, not
+    # a parallel budget model. A failed edit leaves the accepted graph intact.
+    from nw08_studio import StudioApplication
+    app=StudioApplication.create(tmp_path/data["graph"],allow_test_payloads=True,
+        export_settings={"audio_song_path":str(tmp_path/data["score"])})
+    current=app.film_budgets("film")
+    digest=app.session.semantic_digest
+    with pytest.raises(studio.EditorError,match="requires"):
+        app.set_film_budgets("film",current["geometry"],{**current["rendering"],"max_scene_bytes":1})
+    assert app.session.semantic_digest==digest
+    changed={**current["rendering"],"max_scene_bytes":nwp.MAX_BLOB_BYTES}
+    assert app.set_film_budgets("film",current["geometry"],changed).valid
+    assert app.film_budgets("film")["rendering"]==changed
+    original=(tmp_path/data["score"]).read_bytes()
+    copy_path=tmp_path/"score-budget-copy.json"
+    with pytest.raises(studio.EditorError,match="voice overflow"):
+        app.save_audio_score_budget_as(copy_path,{"max_voices":1})
+    assert not copy_path.exists()
+    score_budget={**app.audio_score_budget(),"max_voices":128}
+    app.save_audio_score_budget_as(copy_path,score_budget)
+    assert app.export_settings["audio_song_path"]==str(copy_path)
+    assert json.loads(copy_path.read_text())["budget"]==score_budget
+    assert (tmp_path/data["score"]).read_bytes()==original
     g,(_,_,_,scene,settings,batch)=production.film_graph(tmp_path,data)
     assert len(scene.objects)==count and len(scene.lights)==10 and batch.count>512
     payload=production.playback_song(tmp_path,data,graph=g)

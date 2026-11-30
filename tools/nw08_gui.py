@@ -349,6 +349,8 @@ class StudioWindow:
         edit_menu = tk.Menu(menubar, tearoff=False)
         edit_menu.add_command(label="Undo", command=self.undo)
         edit_menu.add_command(label="Redo", command=self.redo)
+        edit_menu.add_command(label="Film resource budgets…", command=self.edit_film_budgets)
+        edit_menu.add_command(label="Audio score budgets…", command=self.edit_score_budget)
         menubar.add_cascade(label="Edit", menu=edit_menu)
         self.root.config(menu=menubar)
 
@@ -1096,6 +1098,52 @@ class StudioWindow:
             return
         self.status.configure(text=f"saved {path}")
 
+    def edit_film_budgets(self) -> None:
+        from tkinter import simpledialog
+        import film_resources
+        import nw13_geometry
+
+        node_id = self._selected_node()
+        if not node_id:
+            self.status.configure(text="select a production film node")
+            return
+        try:
+            current = self.application.film_budgets(node_id)
+            geo = simpledialog.askstring("Geometry budgets",
+                "JSON overrides ({} uses defaults): " + ", ".join(nw13_geometry.Budget().to_dict()),
+                initialvalue=json.dumps(current["geometry"]), parent=self.root)
+            if geo is None:
+                return
+            render = simpledialog.askstring("Rendering budgets",
+                "JSON overrides ({} uses defaults): " + ", ".join(film_resources.DEFAULT),
+                initialvalue=json.dumps(current["rendering"]), parent=self.root)
+            if render is None:
+                return
+            self.stop_audio()
+            self._after_edit(self.application.set_film_budgets(node_id, json.loads(geo), json.loads(render)))
+        except (EditorError, ValueError, TypeError) as exc:
+            self.status.configure(text=f"budget edit rejected: {exc}")
+
+    def edit_score_budget(self) -> None:
+        from tkinter import filedialog, simpledialog
+
+        try:
+            budget = simpledialog.askstring("Audio score budgets",
+                "JSON overrides: max_memory_bytes (default 16777216), max_voices (default 64)",
+                initialvalue=json.dumps(self.application.audio_score_budget()), parent=self.root)
+            if budget is None:
+                return
+            path = filedialog.asksaveasfilename(title="Save new score copy", defaultextension=".json",
+                                                filetypes=[("JSON", "*.json")])
+            if not path:
+                return
+            self.stop_audio()
+            self.application.save_audio_score_budget_as(path, json.loads(budget))
+            self.status.configure(text="validated score copy selected for preview/export")
+            self.refresh_state()
+        except (EditorError, ValueError, TypeError) as exc:
+            self.status.configure(text=f"score budget edit rejected: {exc}")
+
     def edit_export_settings(self) -> None:
         from tkinter import simpledialog
 
@@ -1107,6 +1155,8 @@ class StudioWindow:
             ("cache_dir", "Compiler cache directory", self.application.cache_dir),
             ("optimization", "Optimization (O0..O3)", self.application.optimization),
             ("audio_song", "Procedural song JSON (empty for silent)", self.application.export_settings.get("audio_song_path", "")),
+            ("memory", "Export memory budget in bytes (empty for profile default)",
+             str(self.application.export_settings.get("memory_budget") or "")),
         )
         for key, label, current in prompts:
             value = simpledialog.askstring(
@@ -1116,14 +1166,18 @@ class StudioWindow:
                 return
             values[key] = value
         try:
+            memory = int(values["memory"]) if values["memory"].strip() else None
+            if memory is not None and not 1 <= memory <= 2**63 - 1:
+                raise EditorError("export memory budget must be positive signed-64-bit bytes")
             self.application.configure_export(
                 dxc_executable=values["dxc"],
                 player_template=values["player_template"],
                 cache_dir=values["cache_dir"],
                 optimization=values["optimization"],
-                settings={**self.application.export_settings, "audio_song_path": values["audio_song"]},
+                settings={**self.application.export_settings, "audio_song_path": values["audio_song"],
+                          "memory_budget": memory},
             )
-        except EditorError as exc:
+        except (EditorError, ValueError) as exc:
             self.status.configure(text=str(exc))
             return
         self.status.configure(text="export settings updated")

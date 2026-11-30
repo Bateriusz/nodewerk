@@ -457,8 +457,8 @@ def test_extended_nwas_clips_curves_and_native_playback(tmp_path):
         audio_song.decode_song(bytes(bad))
     payload.write_bytes(bad)
     assert subprocess.run([str(exe),str(payload),str(wav),str(tmp_path/"bad.csv")],timeout=5).returncode != 0
-    # Real authored budget -> exported package -> Studio authorization.
-    # This is portable export/PCM coverage, not a physical WASAPI claim.
+    # Real authored score and production manifest builder -> Studio authorization.
+    # The artifact wrapper is synthetic; this is not physical WASAPI coverage.
     from types import SimpleNamespace
     import nw05_export
     import nw08_preview
