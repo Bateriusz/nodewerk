@@ -117,7 +117,7 @@ def _read_capture(path, dimensions):
     return first, pixels
 
 
-def _capture(executable, directory, dimensions, *, tick, adapter=None):
+def _capture(executable, directory, dimensions, *, tick, adapter=None, timeout=180.0):
     directory.mkdir(parents=True, exist_ok=True)
     frame = directory / f"tick-{tick:06d}.rgba32f"
     frame.unlink(missing_ok=True)
@@ -125,7 +125,7 @@ def _capture(executable, directory, dimensions, *, tick, adapter=None):
     observation = evidence.smoke_observation(
         str(executable.resolve()),
         ["--tick", str(tick), "--headless", "--allow-software-adapter", "--film-capture", str(frame.resolve())],
-        environment=environment,
+        environment=environment, timeout=timeout,
     )
     if observation["status"] == "pass":
         try:
@@ -175,6 +175,80 @@ def _export(graph, directory, build, template, dxc, audio_payload=None, *, selec
     )
 
 
+def _capture_difference(first, second, dimensions):
+    """Explain a strict byte mismatch without relaxing the acceptance gate."""
+    a, _ = _read_capture(first, dimensions)
+    b, _ = _read_capture(second, dimensions)
+    width, height = dimensions
+    changed = channels = 0
+    maximum = squares = 0.0
+    box = [width,height,-1,-1]
+    examples = []
+    import heapq
+    for i, (va,vb) in enumerate(zip(struct.iter_unpack("<4f",a),struct.iter_unpack("<4f",b),strict=True)):
+        start = i*16
+        aa,bb = a[start:start+16],b[start:start+16]
+        if aa==bb:
+            continue
+        x,y=i%width,i//width
+        changed+=1
+        box=[min(box[0],x),min(box[1],y),max(box[2],x),max(box[3],y)]
+        channels+=sum(aa[j:j+4]!=bb[j:j+4] for j in range(0,16,4))
+        delta=[abs(p-q) for p,q in zip(va,vb,strict=True)]
+        err=max(delta)
+        maximum=max(maximum,err)
+        squares+=sum(d*d for d in delta)
+        item=(err,i,va,vb)
+        if len(examples)<16:
+            heapq.heappush(examples,item)
+        elif item>examples[0]:
+            heapq.heapreplace(examples,item)
+    return {"first_sha256":_sha256(a),"second_sha256":_sha256(b),
+            "different_pixels":changed,"different_float_words":channels,
+            "pixel_bounds_inclusive":box if changed else None,"max_abs":maximum,
+            "rmse":math.sqrt(squares/(width*height*4)),
+            "largest":[{"pixel":[i%width,i//width],"first":va,"second":vb,"max_abs":err}
+                       for err,i,va,vb in sorted(examples,reverse=True)]}
+
+
+def _repeat_capture_diagnostics(output, dimensions, descriptions, *, adapter, tick=148800):
+    """Re-run the exact same standalone binaries. Always retain original failure."""
+    import time
+    original={arm:output/f"independent-{arm}"/d["smoke"]["capture"]
+              for arm,d in zip(("a","b"),descriptions,strict=True)}
+    report={"tick":tick,"dimensions":dimensions,"diagnostic_only":True,
+            "original_difference":_capture_difference(original["a"],original["b"],dimensions),"repeats":[]}
+    root=output/"determinism-repro"
+    root.mkdir(exist_ok=True)
+    path=output/"determinism-repro.json"
+    def save():
+        path.write_text(json.dumps(report,indent=2,sort_keys=True,allow_nan=False)+"\n",
+                        encoding="utf-8",newline="\n")
+    save()
+    # Bounded investigation only on a strict mismatch; a timeout or a later
+    # matching capture can never convert the original failure into a pass.
+    end=time.monotonic()+180
+    for i in range(10):
+        for arm in ("a","b"):
+            remaining=end-time.monotonic()
+            if remaining<=1:
+                report["repeat_budget_exhausted"]=True
+                save()
+                return
+            directory=root/f"{i:02d}-{arm}"
+            obs=_capture(_standalone(output/f"independent-{arm}"),directory,dimensions,
+                         tick=tick,adapter=adapter,timeout=min(30.,remaining))
+            row={"arm":arm,"repeat":i,"status":obs["status"],
+                 "capture_sha256":obs.get("capture_sha256"),"image_hash":obs.get("image_hash")}
+            if obs["status"]=="pass":
+                capture=directory/obs["capture"]
+                row["against_a"]=_capture_difference(original["a"],capture,dimensions)
+                row["against_b"]=_capture_difference(original["b"],capture,dimensions)
+                capture.unlink()
+            report["repeats"].append(row)
+            save()
+
+
 def _independent_observations(graph, output, build, template, dxc, audio_payload, dimensions, *,
                               selection=None, adapter=None, revision=None):
     descriptions = []
@@ -207,6 +281,12 @@ def _independent_observations(graph, output, build, template, dxc, audio_payload
         if item["smoke"]["status"] != "pass":
             raise evidence.EvidenceError(f"independently rebuilt standalone failed smoke: {item['smoke']}")
     if first["smoke"]["capture_sha256"] != second["smoke"]["capture_sha256"]:
+        # Preserve the original mismatch even if the bounded investigation fails.
+        try:
+            _repeat_capture_diagnostics(output,dimensions,descriptions,adapter=adapter)
+        except (OSError,ValueError,evidence.EvidenceError) as error:
+            (output/"determinism-diagnostic-error.json").write_text(json.dumps({
+                "error_type":type(error).__name__})+"\n",encoding="utf-8",newline="\n")
         raise evidence.EvidenceError("independently rebuilt standalones disagree at the same tick")
     return first, {"a": first, "b": second}
 

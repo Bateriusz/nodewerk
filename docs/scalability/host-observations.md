@@ -123,3 +123,38 @@ This is still a stylized procedural modeling experiment, not evidence of
 photorealism. New skinning, shading/material models, texture workflows and
 advanced animation remain potential NW-16 topics; the actual native
 visual/quality result and GPU frame cost remain to be measured.
+
+
+### Open native hero-detail diagnostics
+
+See the [exact Ada observation](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7292032222).
+The Common hero Umbra discrepancy at tick 192000, pixel (1443,543), is
+localized to the right radiator assembly. An independent double-precision
+calculation reproduced the CPU RGB (0.33774095,0.28138513,0.24140666);
+a simple FP32 arithmetic simulation retained the same hits and colors.
+That simulation is not DXIL execution and does not establish a GPU root
+cause. Both primary rays and reflected rays interact with the closely
+spaced radiator base/heat sink. The first different operation on actual
+GPU remains to be isolated. Do not relax the existing 0.02/0.01 gate.
+
+The offline diagnostic tool `tools/film_pixel_probe.py` emits a separate
+native stateless production player using the same prepared scene,
+traversal, field, normal, direct light and reflection implementation. It
+writes a strip of raw per-sample records (not a production image) at
+native pixel coordinates. It retains the actual independent CPU trace,
+source hashes, shader identity, index mappings and a diagnostic-only
+hosted readback. For this investigation CI requests ticks 191999, 192000
+and 192001, with a 3x3 neighborhood around (1443,543). Run the diagnostic
+player on Ada before drawing conclusions about the NVIDIA path.
+Diagnostic source substitution is scoped to the offline tool; existing
+production exports, thresholds, authored content and player ABI remain
+unchanged.
+
+If independently built standalones differ in capture bytes, the original
+failure remains a hard failure. The evidence tool now records affected
+pixel/word counts, bounds, maximum/RMSE and the largest differences,
+then alternates the same two executables for up to 20 additional captures
+within a 180-second diagnostic budget. CI uploads path-free diagnostics
+even when the test fails. A later matching result cannot turn the
+original mismatch into a pass. Full same-attempt CI is required; partial
+retries cannot reuse a foreign release-template receipt.

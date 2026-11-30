@@ -12,3 +12,9 @@ productions/nw15/*.json text eol=lf
 fixtures/film-scale/*.json text eol=lf
 # Native comparisons check working recipe bytes against published Git blobs.
 tools/nw15/*.py text eol=lf
+
+# Ray diagnostics and CI evidence code are compared against generated source.
+tools/film_pixel_probe.py text eol=lf
+tools/nw13_artifact_measure.py text eol=lf
+tests/test_film_scene_scalability.py text eol=lf
+.github/workflows/ci.yml text eol=lf

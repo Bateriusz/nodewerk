@@ -775,3 +775,57 @@ def test_hero_detail_studies_matched_controls(code, tmp_path):
     assert after and all(name.startswith("detail_") for name in after)
     assert len(after) > len(before)
     assert len(after) >= 8
+
+
+def test_pixel_probe_preserves_native_trace_and_records_actual_cpu_hits(tmp_path):
+    import film_pixel_probe as probe
+    import nw03_compiler as compiler
+    graph,root=scaled(33,size=(96,64))
+    original=film.emit(graph,root,entry_point="Main")
+    modified=probe.instrument(original,48,32,1)
+    assert "traceObject(ObjectFrame" in modified
+    assert "void FilmPrepare(" in modified and "void FilmRefit(" in modified
+    assert "int2(48,32)+int2(int(p%3u)-1,int(p/3u)-1)" in modified
+    assert "outputImage.Store4" in modified
+    assert "int2 corner=int2(group.xy)" not in modified
+    assert film.emit(graph,root,entry_point="Main")==original
+    with pytest.raises(ValueError,match="anchor"):
+        probe.instrument(original.replace("float projection=dot(ray,forward);","float projection=0;"),48,32,1)
+    # Use the real imported hero scene, not a separately coded ray tracer.
+    stem=ROOT/"fixtures/film-scale/detail-umbra"
+    docs=[json.loads(stem.with_suffix("."+k+".json").read_text(encoding="utf-8")) for k in ("geometry","scene","study")]
+    graph_path=tmp_path/"hero.nwgraph"
+    graph_path.write_text(film.import_graph(*docs,source_name=docs[-1]["graph"]),encoding="utf-8",newline="\n")
+    graph=compiler.load_graph(graph_path)
+    oracle=film.FrameOracle(graph,compiler._reachable_shader_roots(graph)[0])
+    row=probe.cpu_probe(oracle,192000,1443,543)["rows"][0]
+    assert row["final_rgba"]==pytest.approx([.3377409577,.2813851237,.2414066643,1],abs=2e-6)
+    hits=[e["hit"]["object_id"] for e in row["events"] if e["kind"]=="primary"]
+    assert hits==["detail_right_radiator_heat_sink","detail_right_radiator_base"]
+    assert any(e["kind"]=="reflection" for e in row["events"])
+    assert any(e["kind"]=="shadow" for e in row["events"])
+
+
+def test_pixel_probe_decode_and_exact_capture_diagnostics(tmp_path):
+    import film_pixel_probe as probe
+    import nw13_artifact_measure as measure
+    width,height=32,4
+    slots=len(probe.FIELDS)+2
+    raw=b"".join(struct.pack("<4f",float(i),0,0,1) for i in range(width*height))
+    path=tmp_path/"probe.rgba32f"
+    path.write_bytes(raw)
+    rows=probe.decode_strip(path,width,height,2,["key"],7,5,0)
+    assert rows[1]["pixel"]==[7,5] and rows[1]["sample"]==1
+    assert rows[1]["fields"]["reflection_light:key"]==[float(width+slots-1),0,0]
+    other=tmp_path/"other.rgba32f"
+    data=bytearray(raw)
+    struct.pack_into("<f",data,16*3+4,-0.0)
+    struct.pack_into("<f",data,16*(width+5),float(width+5)+.5)
+    other.write_bytes(data)
+    diff=measure._capture_difference(path,other,(width,height))
+    assert diff["different_pixels"]==2
+    assert diff["different_float_words"]==2
+    assert diff["pixel_bounds_inclusive"]==[3,0,5,1]
+    assert diff["max_abs"]==.5
+    assert diff["largest"][0]["pixel"]==[5,1]
+    assert measure._capture_difference(path,path,(width,height))["different_pixels"]==0
