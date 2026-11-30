@@ -48,6 +48,8 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
         assert fragment in generated
     assert '--gpu-stage-profile' in generated
+    assert '--gpu-stage-tick' in generated and '--gpu-stage-cold-history' in generated
+    assert 'config.profile_history_reuse = !cold_history' in generated
     assert 'NW_GPU_STAGE_REQUIRES_FIXED_TICK' in generated
     assert 'config.profile_gpu_stages && audio_evidence' in generated
     model = artifact.manifest["film_workload"]
@@ -464,6 +466,28 @@ def test_gpu_stage_profile_requires_complete_ordered_counter_intervals(monkeypat
     ):
         with pytest.raises(evidence.EvidenceError):
             evidence.parse_gpu_stage_profile("\n".join(damaged))
+    # Explicit variable-tick diagnostics have a fixed non-History plan and
+    # can replace only the sampled step with a matching cache operation.
+    def at_tick(tick,frame,mode):
+        out=[f"NW_GPU_STAGE_V1={frame},{tick},frame,4294967295,0,{tick},{100+1000*frame},{1000+1000*frame},100000"]
+        past=max(0,tick//400-1)*400
+        shader=1 if mode=="history_sample" else 0
+        out.append(f"NW_GPU_STAGE_V1={frame},{tick},{mode},3,{shader},{past},{110+1000*frame},{400+1000*frame},100000")
+        if mode!="history_reuse_previous":
+            out.append(f"NW_GPU_STAGE_V1={frame},{tick},history_copy,3,0,{past},{410+1000*frame},{420+1000*frame},100000")
+        for instruction,shader,start,end in ((5,1,430,700),(8,2,720,950)):
+            out.append(f"NW_GPU_STAGE_V1={frame},{tick},dispatch,{instruction},{shader},{tick},{start+1000*frame},{end+1000*frame},100000")
+        return out
+    seq=[800,1200,1201]
+    variable=at_tick(800,0,"history_sample")+at_tick(1200,1,"history_reuse_current")+at_tick(1201,2,"history_reuse_previous")
+    assert len(evidence.parse_gpu_stage_profile("\n".join(variable),expected_ticks=seq))==3
+    for damaged in (variable[:-1],variable[:6]+variable[7:],at_tick(800,0,"history_reuse_previous")+variable[5:]):
+        with pytest.raises(evidence.EvidenceError):
+            evidence.parse_gpu_stage_profile("\n".join(damaged),expected_ticks=seq)
+    with pytest.raises(evidence.EvidenceError):
+        evidence.parse_gpu_stage_profile("\n".join(variable),expected_ticks=[800,1200,1202])
+    with pytest.raises(evidence.EvidenceError):
+        evidence.parse_gpu_stage_profile("\n".join(variable))
     from types import SimpleNamespace
     completed=SimpleNamespace(returncode=3221225477,stdout="",
         stderr="NW_GPU_STAGE_TRACE=pso_begin,4\nprivate path C:/users/example\n"

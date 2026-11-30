@@ -258,3 +258,78 @@ claim a measured speedup. Divergent field cases, compiled shader size,
 register pressure and instruction cache effects are possible tradeoffs.
 Actual pinned DXC, native independent readback and repeat matched Ada
 profiling against stage V are required before adopting this specialization.
+
+
+### Accepted stage VI physical checkpoint
+
+Owner accepted Field-Specialized Ray Marching as the fourth production
+architecture element, alongside Global Frame Preparation, Dynamic BVH
+Refit and Global Particle Projection & Binning. Stage VI head
+`5f5cceb4a047c9fc72d279fa05417d1fc6077ed9`, tested revision
+`444ed72a9b874f732b4daf949b19e8d8206bc946`, tree
+`9ec0af34cede167a01a4f03d5f8ef81f562d1d8d`.
+[Green hosted CI](https://github.com/Bateriusz/nodewerk/actions/runs/46420566471)
+and [immutable Windows artifact](https://github.com/Bateriusz/nodewerk/actions/runs/46420566471/artifacts/15379802262),
+archive SHA-256 `ec692f4466d088f2947d7e2e7c969837eb7370113f121173f6b95456c741f526`.
+Owner's stage-VI profiling ZIP SHA-256
+`516e481c80508eaa23a94af769cd3c2d0364117bf10cf0a85bf51bd760d0b5d5`.
+Rechecked both V and VI archives: same source/compiled score identities,
+package and link-manifest hashes match recorded builds, RTX 4060 Ti/610.88,
+borderless native 1920x1080 Common, 12 points, 144 frames and 1296
+intervals per stage, window activation recorded at every point. Discard
+the first repeat, average the per-point medians.
+
+| Production | Stage V GPU ms | Stage VI GPU ms | Stage VI main raster ms | Stage VI History sample ms |
+|---|---:|---:|---:|---:|
+| Hotel Corridor | 10.322261 | 9.763157 | 4.349099 | 4.350293 |
+| Latchkey Protocol | 6.125227 | 5.936469 | 5.805056 | — |
+| Umbra Relay | 1.765376 | 1.748651 | 1.616213 | — |
+
+All 12 median intervals improved; the small Umbra difference is within
+potential measurement variation. Not a continuous playback qualification,
+a physical DXR benchmark or a measured occupancy/large-unique-field claim.
+
+### Stage VII candidate: exact-tick History sample reuse
+
+The validated sampled-scene schedule already owns persistent producer
+(current raw RGB+positive view depth) and predecessor buffers. After the
+ordinary frame completes, the producer retains the uncomposited sample
+for that exact presentation tick, and the predecessor retains the sample
+for max(0,floor(clamped_tick/400)-1)*400. Reuse an equal predecessor
+directly, or promote an equal producer to the predecessor via the existing
+copy. Otherwise execute the original sample dispatch and copy. Previous
+wins if both match. Neither the displayed/composited image nor a nearby
+tick is a valid substitute. Both persistent resource placements must be
+unique and outside alias activation; only the validated prepared film
+schedule is eligible. Recursive and legacy qualification History remain
+unchanged. No shader/format/command ABI changes or extra GPU allocation.
+The single direct queue orders buffer transitions across submissions; tags
+publish only after successful frame execution and retirement signaling,
+and are invalidated during recording, on failure, resize, or resource
+release/initialization. Cut/reset eligibility and exact reprojected depth
+tests still run in the ordinary feedback shader on every frame. Reusing
+an exact raw sample does not bypass a cut, seek or reverse rule.
+
+The existing `--gpu-stage-profile --tick T --frames N` diagnostic retains
+its full-render workload (no sample reuse), so its historical comparisons
+are not inflated by repeated identical ticks. To measure cache behavior
+explicitly, use `--gpu-stage-profile --gpu-stage-tick T1 --gpu-stage-tick T2 ...`;
+`--gpu-stage-cold-history` on that same sequence disables reuse for a
+matched diagnostic baseline. No implicit cache-disable for normal
+playback. Query spans distinguish `history_sample`,
+`history_reuse_previous`, `history_reuse_current` and actual
+`history_copy`; new sequence admission checks the requested tick list,
+ordered intervals, and invariant non-History stage identities. Native
+CI must compare cached and cold final images byte-for-byte across
+promotion, retained predecessor, cut, seek, zero-boundary and authored
+freeze/resume/reverse/forward sequences on the small ordinary exported
+scene with an independent, visibly blended flash/depth control. Every
+non-History stage is checked against the exact package frame plan.
+Existing 1440p native correctness remains required.
+
+At typical 60 Hz a 120 Hz predecessor often falls between presented
+samples, so hits are not guaranteed and may be rare. Same-tick repeats,
+120 Hz aligned presentation and explicit tick sequences are cache
+behavior controls, not evidence of ordinary 60 Hz playback savings.
+Measure actual hit rates and costs over changing ticks and continuous
+playback; the current stage remains a candidate pending CI and Ada.

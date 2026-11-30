@@ -454,7 +454,7 @@ bool UsesSampledSceneHistory(const package::Package& pkg) noexcept {
            pkg.history.front().state_type == package::kSampledSceneHistoryType;
 }
 
-std::uint64_t SceneHistoryTargetStep(const package::Package& pkg, std::uint64_t tick) noexcept {
+std::uint64_t SceneHistoryRenderTick(const package::Package& pkg, std::uint64_t tick) noexcept {
     std::uint32_t limit = 0u;
     for (const auto& parameter : pkg.parameters) {
         if (parameter.name == "nw13.film.duration_ticks" && parameter.type == "uint" &&
@@ -463,8 +463,32 @@ std::uint64_t SceneHistoryTargetStep(const package::Package& pkg, std::uint64_t 
             break;
         }
     }
-    return (std::min)(tick, static_cast<std::uint64_t>(limit)) /
-           package::kTimelineTicksPerSimulationTick;
+    return (std::min)(tick, static_cast<std::uint64_t>(limit));
+}
+
+std::uint64_t SceneHistoryTargetStep(const package::Package& pkg, std::uint64_t tick) noexcept {
+    return SceneHistoryRenderTick(pkg, tick) / package::kTimelineTicksPerSimulationTick;
+}
+
+// The validated sampled schedule writes the raw current sample to its
+// producer after copying the predecessor. Both are persistent History
+// resources. Never cache a transient/aliased or unprepared legacy sample.
+bool CanReuseSampledHistory(const package::Package& pkg, const ResourcePlan& plan) {
+    if (!UsesSampledSceneHistory(pkg) ||
+        std::none_of(pkg.resources.begin(), pkg.resources.end(),
+            [](const auto& r) { return r.name == "film_prepared"; }))
+        return false;
+    const auto& history = pkg.history.front();
+    for (const auto id : {history.current_resource_id, history.previous_resource_id}) {
+        const auto* placement = plan.Find(id);
+        if (!placement || placement->aliased ||
+            std::count_if(plan.placements.begin(), plan.placements.end(),
+                [id](const auto& p) { return p.descriptor.resource_id == id; }) != 1 ||
+            std::any_of(plan.alias_barriers.begin(), plan.alias_barriers.end(),
+                [id](const auto& b) { return b.resource_id == id || b.before_resource_id == id; }))
+            return false;
+    }
+    return true;
 }
 #endif
 
@@ -1243,6 +1267,8 @@ ExitCode PackagePlayer::Fail(ExitCode code,
     last_exit_ = code;
     return code;
 #else
+    // Never trust a cached sample after any failed operation.
+    sampled_history_cache_ = {};
     PlayerDiagnostic diagnostic{};
     (void)category;
     diagnostic.category = ExitCodeCategory(code);
@@ -3334,7 +3360,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
 
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     if (config_.profile_gpu_stages) {
-        // Sampled History executes exactly one predecessor step. Recursive
+        // Sampled History executes at most one predecessor step. Recursive
         // catch-up has an unbounded number of dispatches per submitted frame
         // and is deliberately not admitted by this fixed-tick diagnostic.
         if (!package_.history.empty() && !UsesSampledSceneHistory(package_))
@@ -5013,6 +5039,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
     // preview's tick makes the next render execute zero steps and present the
     // new package's initial state.
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
     history_simulation_tick_ = 0u;
     history_pending_ticks_ = 0u;
     history_steps_executed_ = 0u;
@@ -5034,6 +5061,15 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     // no graph traversal, reflection, readback, or engine-owned heap allocation.
 #if defined(_WIN32)
     const std::uint64_t frame_tick = EffectiveTimelineTick(tick);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    // Previous successful submission owns both tags. Clear the published
+    // state while recording; only a successfully retired/submitted frame
+    // publishes new tags. GPU commands use the same ordered direct queue.
+    const auto cached_samples = sampled_history_cache_;
+    sampled_history_cache_ = {};
+    std::uint64_t sample_tick = SampledHistoryCache::invalid;
+    std::uint64_t predecessor_tick_to_publish = SampledHistoryCache::invalid;
+#endif
     PlatformState* state = platform_.get();
     if (state == nullptr || state->queue == nullptr) {
         return Fail(ExitCode::CommandListRecordingFailed, "command_list",
@@ -5137,8 +5173,16 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     auto record_history_schedule = [&]() -> ExitCode {
         if (package_.history.empty()) return ExitCode::Success;
         const bool sampled = UsesSampledSceneHistory(package_);
-        const std::uint64_t target_sim = sampled ? SceneHistoryTargetStep(package_, frame_tick)
+        const std::uint64_t render_sample_tick = sampled
+            ? SceneHistoryRenderTick(package_, frame_tick) : 0u;
+        const std::uint64_t target_sim = sampled
+            ? render_sample_tick / package::kTimelineTicksPerSimulationTick
             : tick / package::kTimelineTicksPerSimulationTick;
+        if (sampled && sampled_history_reuse_enabled_) {
+            sample_tick = render_sample_tick;
+            predecessor_tick_to_publish = (target_sim ? target_sim - 1u : 0u) *
+                package::kTimelineTicksPerSimulationTick;
+        }
         if (!sampled && target_sim < history_simulation_tick_) {
             return Fail(ExitCode::InvalidArguments, "history",
                         "history_backward_seek_requires_reinitialization",
@@ -5305,108 +5349,130 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     ++history_loop_resets_;
                     continue;
                 }
-                if (!transition(current,
-                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS) ||
-                    !transition(previous,
-                                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) {
-                    return Fail(ExitCode::ResourceAllocationFailed, "resource",
-                                "history_transition_failed", "resources",
-                                "available", "missing", "renderAtTick",
-                                "History state transition failed");
-                }
-                if (package_root_signature != nullptr) {
-                    list->SetComputeRootSignature(package_root_signature);
-                    if (sampled) {
-                        // Preserve immutable scene and globally prepared UAV
-                        // bindings when restoring the sample root. The current
-                        // output is then explicitly rebound below.
-                        for (std::size_t root_parameter=0;root_parameter<package_tables.size();++root_parameter)
-                            if (package_table_valid[root_parameter])
-                                list->SetComputeRootDescriptorTable(static_cast<UINT>(root_parameter),package_tables[root_parameter]);
-                    }
-                }
-#if NW06_COMPILE_COMBINED_BINDINGS
-                const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
-                    previous->has_srv_descriptor
-                        ? previous->srv_gpu_handle
-                        : previous->gpu_handle;
-#else
-                const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
-                    previous->gpu_handle;
-#endif
-                if (!sampled) list->SetComputeRootDescriptorTable(2u, previous_handle);
-#if defined(NW13_INLINE_RAY)
-                if (sampled) bind_sample_tlas();
-#endif
-                list->SetComputeRootDescriptorTable(1u, current->gpu_handle);
-                if (package_has_constants &&
-                    package_constant_count > 0u) {
-                    std::array<std::uint32_t,
-                               package::kMaxRootSignatureDwordCost>
-                        tick_values = package_constant_values;
-                    const std::uint64_t simulation_tick = next_tick;
-                    bool updated = false;
-                    if (package_time_byte_offset >= 0 &&
-                        static_cast<std::uint32_t>(
-                            package_time_byte_offset) + 4u <=
-                            package_constant_count * 4u) {
-                        WriteTimelineTick(
-                            tick_values.data(),
-                            static_cast<std::uint32_t>(package_time_byte_offset),
-                            4u, package_time_tick_kind,
-                            simulation_tick * package::kTimelineTicksPerSimulationTick);
-                        updated = true;
-                    }
-                    if (package_simulation_tick_byte_offset >= 0 &&
-                        static_cast<std::uint32_t>(
-                            package_simulation_tick_byte_offset) + 4u <=
-                            package_constant_count * 4u) {
-                        // Publish the exact integer tick as raw 32-bit bits.
-                        // Consumers must read it with asuint instead of
-                        // dividing a float32 timeline value (which loses
-                        // low bits above 2^24).
-                        const std::uint32_t simulation_tick_bits =
-                            static_cast<std::uint32_t>(simulation_tick);
-                        std::memcpy(
-                            reinterpret_cast<std::uint8_t*>(
-                                tick_values.data()) +
-                                package_simulation_tick_byte_offset,
-                            &simulation_tick_bits,
-                            sizeof(simulation_tick_bits));
-                        updated = true;
-                    }
-                    if (updated) {
-                        list->SetComputeRoot32BitConstants(
-                            package_constant_root, package_constant_count,
-                            tick_values.data(), 0u);
-                    }
-                }
-                ID3D12PipelineState* pipeline = nullptr;
-                for (const auto& candidate : state->pipelines) {
-                    if (candidate.shader_id == step->shader_id) {
-                        pipeline = candidate.pipeline_state;
-                        break;
-                    }
-                }
-                if (pipeline == nullptr) {
-                    return Fail(ExitCode::PipelineStateCreationFailed,
-                                "pipeline", "history_pipeline_missing",
-                                "shader_id", std::to_string(step->shader_id),
-                                "missing", "renderAtTick",
-                                "History simulation pipeline was not created");
-                }
-                list->SetPipelineState(pipeline);
                 const auto predecessor_tick = next_tick * package::kTimelineTicksPerSimulationTick;
-                const auto sample_query = stage_profile.Begin(list, "history_sample",
-                    step->instruction_index, step->shader_id, predecessor_tick);
-                list->Dispatch(step->group_x, step->group_y, step->group_z);
-                stage_profile.End(list, sample_query);
-                ++history_steps_executed_;
-                D3D12_RESOURCE_BARRIER uav{};
-                uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-                uav.UAV.pResource = current->resource;
-                list->ResourceBarrier(1u, &uav);
-                ++stats_.uav_barrier_count;
+                using Reuse = SampledHistoryCache::Reuse;
+                const Reuse reuse = sampled && sampled_history_reuse_enabled_
+                    ? cached_samples.Select(predecessor_tick) : Reuse::Rebuild;
+                if (reuse == Reuse::Previous) {
+                    if (!transition(previous, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+                        return Fail(ExitCode::ResourceAllocationFailed, "resource",
+                            "history_reuse_transition_failed", "previous", "available",
+                            "missing", "renderAtTick", "cached predecessor unavailable");
+                    const auto query = stage_profile.Begin(list, "history_reuse_previous",
+                        step->instruction_index, 0u, predecessor_tick);
+                    stage_profile.End(list, query);
+                    continue;
+                }
+                if (reuse == Reuse::Rebuild) {
+                    if (!transition(current,
+                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS) ||
+                        !transition(previous,
+                                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) {
+                        return Fail(ExitCode::ResourceAllocationFailed, "resource",
+                                    "history_transition_failed", "resources",
+                                    "available", "missing", "renderAtTick",
+                                    "History state transition failed");
+                    }
+                    if (package_root_signature != nullptr) {
+                        list->SetComputeRootSignature(package_root_signature);
+                        if (sampled) {
+                            // Preserve immutable scene and globally prepared UAV
+                            // bindings when restoring the sample root. The current
+                            // output is then explicitly rebound below.
+                            for (std::size_t root_parameter=0;root_parameter<package_tables.size();++root_parameter)
+                                if (package_table_valid[root_parameter])
+                                    list->SetComputeRootDescriptorTable(static_cast<UINT>(root_parameter),package_tables[root_parameter]);
+                        }
+                    }
+#if NW06_COMPILE_COMBINED_BINDINGS
+                    const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
+                        previous->has_srv_descriptor
+                            ? previous->srv_gpu_handle
+                            : previous->gpu_handle;
+#else
+                    const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =
+                        previous->gpu_handle;
+#endif
+                    if (!sampled) list->SetComputeRootDescriptorTable(2u, previous_handle);
+#if defined(NW13_INLINE_RAY)
+                    if (sampled) bind_sample_tlas();
+#endif
+                    list->SetComputeRootDescriptorTable(1u, current->gpu_handle);
+                    if (package_has_constants &&
+                        package_constant_count > 0u) {
+                        std::array<std::uint32_t,
+                                   package::kMaxRootSignatureDwordCost>
+                            tick_values = package_constant_values;
+                        const std::uint64_t simulation_tick = next_tick;
+                        bool updated = false;
+                        if (package_time_byte_offset >= 0 &&
+                            static_cast<std::uint32_t>(
+                                package_time_byte_offset) + 4u <=
+                                package_constant_count * 4u) {
+                            WriteTimelineTick(
+                                tick_values.data(),
+                                static_cast<std::uint32_t>(package_time_byte_offset),
+                                4u, package_time_tick_kind,
+                                simulation_tick * package::kTimelineTicksPerSimulationTick);
+                            updated = true;
+                        }
+                        if (package_simulation_tick_byte_offset >= 0 &&
+                            static_cast<std::uint32_t>(
+                                package_simulation_tick_byte_offset) + 4u <=
+                                package_constant_count * 4u) {
+                            // Publish the exact integer tick as raw 32-bit bits.
+                            // Consumers must read it with asuint instead of
+                            // dividing a float32 timeline value (which loses
+                            // low bits above 2^24).
+                            const std::uint32_t simulation_tick_bits =
+                                static_cast<std::uint32_t>(simulation_tick);
+                            std::memcpy(
+                                reinterpret_cast<std::uint8_t*>(
+                                    tick_values.data()) +
+                                    package_simulation_tick_byte_offset,
+                                &simulation_tick_bits,
+                                sizeof(simulation_tick_bits));
+                            updated = true;
+                        }
+                        if (updated) {
+                            list->SetComputeRoot32BitConstants(
+                                package_constant_root, package_constant_count,
+                                tick_values.data(), 0u);
+                        }
+                    }
+                    ID3D12PipelineState* pipeline = nullptr;
+                    for (const auto& candidate : state->pipelines) {
+                        if (candidate.shader_id == step->shader_id) {
+                            pipeline = candidate.pipeline_state;
+                            break;
+                        }
+                    }
+                    if (pipeline == nullptr) {
+                        return Fail(ExitCode::PipelineStateCreationFailed,
+                                    "pipeline", "history_pipeline_missing",
+                                    "shader_id", std::to_string(step->shader_id),
+                                    "missing", "renderAtTick",
+                                    "History simulation pipeline was not created");
+                    }
+                    list->SetPipelineState(pipeline);
+                    const auto sample_query = stage_profile.Begin(list, "history_sample",
+                        step->instruction_index, step->shader_id, predecessor_tick);
+                    list->Dispatch(step->group_x, step->group_y, step->group_z);
+                    stage_profile.End(list, sample_query);
+                    ++history_steps_executed_;
+                    D3D12_RESOURCE_BARRIER uav{};
+                    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                    uav.UAV.pResource = current->resource;
+                    list->ResourceBarrier(1u, &uav);
+                    ++stats_.uav_barrier_count;
+                } else {
+                    // The preceding frame left its raw current sample in
+                    // this persistent producer, before feedback. The copy
+                    // below promotes it without another raster dispatch.
+                    const auto query = stage_profile.Begin(list, "history_reuse_current",
+                        step->instruction_index, 0u, predecessor_tick);
+                    stage_profile.End(list, query);
+                }
                 if (!transition(current, D3D12_RESOURCE_STATE_COPY_SOURCE) ||
                     !transition(previous, D3D12_RESOURCE_STATE_COPY_DEST)) {
                     return Fail(ExitCode::ResourceAllocationFailed, "resource",
@@ -6561,6 +6627,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     if (CheckD3D12Validation("renderAtTick_present")) {
         return last_exit_;
     }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (history_schedule_done && sample_tick != SampledHistoryCache::invalid)
+        sampled_history_cache_.Commit(predecessor_tick_to_publish, sample_tick);
+#endif
 #else
     // Host simulation executes the same ordered frame contract without a GPU.
 #if NW_PLAYER_DIAGNOSTICS
@@ -7256,6 +7326,12 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
+    sampled_history_reuse_enabled_ =
+        (!config_.profile_gpu_stages || config_.profile_history_reuse) &&
+        CanReuseSampledHistory(package_, plan_);
+#endif
 
     code = CreateSwapChainAndFrames();
     if (code != ExitCode::Success) {
@@ -7462,6 +7538,9 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
 }
 
 ExitCode PackagePlayer::resize(std::uint32_t width, std::uint32_t height) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
+#endif
     if (!initialized_) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
                     "resize_before_initialize", "initialized", "true", "false",
@@ -7618,6 +7697,10 @@ ExitCode PackagePlayer::shutdown() {
 }
 
 void PackagePlayer::ReleasePlatform() noexcept {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    sampled_history_cache_ = {};
+    sampled_history_reuse_enabled_ = false;
+#endif
     if (platform_ == nullptr) {
         return;
     }

@@ -466,12 +466,14 @@ def unavailable_smoke() -> dict[str, Any]:
     return {"executed": False, "status": "unavailable", "headless": None}
 
 
-def parse_gpu_stage_profile(stdout: str) -> list[dict[str, Any]]:
-    """Parse exact GPU counter intervals, never CPU or display timings."""
+def parse_gpu_stage_profile(stdout: str, *, expected_ticks: Sequence[int] | None = None) -> list[dict[str, Any]]:
+    """Parse exact GPU intervals. A changing tick sequence must be explicitly supplied."""
     prefix = "NW_GPU_STAGE_V1="
     groups: list[dict[str, Any]] = []
     kinds = {"frame", "history_sample", "history_copy", "dispatch",
              "copy_buffer", "display_dispatch", "display_copy"}
+    if expected_ticks is not None:
+        kinds |= {"history_reuse_previous", "history_reuse_current"}
     for line in stdout.splitlines():
         if not line.startswith(prefix):
             continue
@@ -490,9 +492,12 @@ def parse_gpu_stage_profile(stdout: str) -> list[dict[str, Any]]:
         if kind == "frame":
             if frame != len(groups) or instruction != 2**32-1 or shader != 0 or stage_tick != tick or end <= begin:
                 raise EvidenceError("invalid GPU frame interval")
+            if expected_ticks is not None and (frame >= len(expected_ticks) or tick != expected_ticks[frame]):
+                raise EvidenceError("GPU frame tick differs from requested sequence")
             if groups and (groups[0]["frequency"] != frequency or
-                           groups[0]["render_tick"] != tick or begin < groups[-1]["total"]["end"]):
-                raise EvidenceError("fixed-tick GPU frames changed clock/tick or overlap")
+                           (expected_ticks is None and groups[0]["render_tick"] != tick) or
+                           begin < groups[-1]["total"]["end"]):
+                raise EvidenceError("GPU frames changed clock/fixed tick or overlap")
             groups.append(dict(frame=frame, render_tick=tick, frequency=frequency, total=row, stages=[]))
             continue
         if not groups:
@@ -509,9 +514,40 @@ def parse_gpu_stage_profile(stdout: str) -> list[dict[str, Any]]:
     if not groups or any(not g["stages"] for g in groups):
         raise EvidenceError("missing GPU stage profile")
     def signature(g):
-        return [(r["kind"],r["instruction"],r["shader"],r["stage_tick"]) for r in g["stages"]]
-    if any(signature(g)!=signature(groups[0]) for g in groups[1:]):
-        raise EvidenceError("GPU stage sequence changed between fixed-tick repeats")
+        if expected_ticks is None:
+            return [(r["kind"],r["instruction"],r["shader"],r["stage_tick"]) for r in g["stages"]]
+        # Exactly one logical sampled step, with a copy iff a fresh/current
+        # producer is promoted. Do not silently drop any non-History stage.
+        rows = g["stages"]
+        result = []
+        i = 0
+        saw_history = False
+        while i < len(rows):
+            r = rows[i]
+            kind = r["kind"]
+            if kind in {"history_sample", "history_reuse_previous", "history_reuse_current"}:
+                if saw_history or (kind == "history_sample" and r["shader"] != 1):
+                    raise EvidenceError("invalid sampled History stage")
+                if kind != "history_sample" and g["frame"] == 0:
+                    raise EvidenceError("first submitted frame cannot reuse History")
+                saw_history = True
+                result.append(("sampled_history", r["instruction"], 1))
+                if kind != "history_reuse_previous":
+                    i += 1
+                    if i >= len(rows) or (rows[i]["kind"], rows[i]["instruction"], rows[i]["stage_tick"]) != (
+                            "history_copy", r["instruction"], r["stage_tick"]):
+                        raise EvidenceError("sampled History copy missing or mismatched")
+            elif kind == "history_copy":
+                raise EvidenceError("unpaired sampled History copy")
+            else:
+                result.append((kind,r["instruction"],r["shader"]))
+            i += 1
+        return result
+    if expected_ticks is not None and len(groups) != len(expected_ticks):
+        raise EvidenceError("incomplete requested GPU tick sequence")
+    initial = signature(groups[0])
+    if any(signature(g)!=initial for g in groups[1:]):
+        raise EvidenceError("GPU stage sequence changed outside sampled History reuse")
     return groups
 
 
@@ -545,8 +581,10 @@ def smoke_observation(executable: str, arguments: Sequence[str] = ("--frames", "
 
     if "--gpu-stage-profile" in arguments and completed.returncode == 0:
         try:
-            observation["gpu_stage_profile"] = parse_gpu_stage_profile(completed.stdout)
-        except EvidenceError as exc:
+            sequence = [int(arguments[i+1]) for i, arg in enumerate(arguments) if arg == "--gpu-stage-tick"]
+            observation["gpu_stage_profile"] = parse_gpu_stage_profile(
+                completed.stdout, expected_ticks=sequence or None)
+        except (EvidenceError, ValueError, IndexError) as exc:
             observation["status"] = "fail"
             observation["error"] = str(exc)
     for line in completed.stdout.splitlines():

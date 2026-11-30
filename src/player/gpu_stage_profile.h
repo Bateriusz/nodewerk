@@ -1,6 +1,6 @@
 #pragma once
 
-// Explicit fixed-tick diagnostic. One query/readback allocation at init;
+// Explicit fixed-tick or supplied tick-sequence diagnostic. One query/readback allocation at init;
 // the caller waits for the existing retirement fence before reading or
 // reusing the slots. Never used by normal playback or ETW qualification.
 #include <d3d12.h>

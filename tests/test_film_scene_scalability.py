@@ -311,6 +311,16 @@ def test_high_index_camera_line_occlusion_and_two_real_reflections(tmp_path):
     oracle.renderer.reflection_bounces=1
     assert pixels()["two-bounce-red"][0]<.25
     assert pixels()["foreground-green"]==native["foreground-green"]
+    # Independent reference proves this History test is not a cache-neutral
+    # static image. The same geometry/depth receives a timed flash.
+    h=tmp_path/"history-control.nwgraph"
+    h.write_text(film_readback.make_graph(96,64,particles=True,history=True))
+    g=nw03_compiler.load_graph(h);r=nw03_compiler._reachable_shader_roots(g)[0]
+    history=film.FrameOracle(g,r)
+    x,y=film_readback.history_pixel(96,64);rect=(x,y,x+1,y+1)
+    raw=history.sample(1200,rect)[0];blended=history.render_crop(1200,rect)
+    assert max(abs(a-b) for a,b in zip(raw[:3],blended[:3]))>=.03
+    assert history.render_crop(2400,rect)==history.sample(2400,rect)[0]
 
 
 def test_scene_wire_rejects_malformed_forward_links_curves_and_nonfinite_payloads():

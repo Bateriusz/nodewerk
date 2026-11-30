@@ -19,6 +19,48 @@ struct RootRecorder {
 
 int main(int argc, char** argv) {
     if (argc != 2) return 1;
+    using Cache = nw::player::SampledHistoryCache;
+    using Reuse = Cache::Reuse;
+    Cache cache;
+    if (cache.Select(0u) != Reuse::Rebuild ||
+        cache.Select(Cache::invalid) != Reuse::Rebuild) return 7;
+    // Simulate the tag publication rule for raw samples on seek, same
+    // predecessor, aligned and non-aligned render ticks, and tick zero.
+    constexpr std::uint64_t samples[] = {0,399,400,800,1200,1201,2000,2400,800,1200};
+    constexpr Reuse expected[] = {Reuse::Rebuild,Reuse::Previous,Reuse::Previous,
+        Reuse::Current,Reuse::Current,Reuse::Previous,Reuse::Rebuild,
+        Reuse::Current,Reuse::Rebuild,Reuse::Current};
+    for (std::size_t i=0;i<sizeof(samples)/sizeof(samples[0]);++i) {
+        const auto step=samples[i]/400u;
+        const auto past=(step ? step-1u : 0u)*400u;
+        if (cache.Select(past)!=expected[i]) return 8;
+        cache.Commit(past,samples[i]);
+    }
+    // Previous is preferred when both buffers contain tick zero; failure
+    // or reinitialization invalidates both tags rather than publishing.
+    cache.Commit(0,0);
+    if (cache.Select(0)!=Reuse::Previous) return 9;
+    cache={};
+    if (cache.Select(0)!=Reuse::Rebuild || cache.Select(1200)!=Reuse::Rebuild) return 10;
+    // Independently model both persistent surfaces over arbitrary jumps,
+    // quantized ticks, repeated zero and invalidation events.
+    std::uint64_t seed=0x9e3779b97f4a7c15ULL, current=Cache::invalid,previous=Cache::invalid;
+    for (unsigned i=0;i<100000;++i) {
+        seed=seed*6364136223846793005ULL+1;
+        auto t=(seed>>32)%100000;
+        if(i%9==0)t=(t/400)*400;
+        if(i%5==0)t=0;
+        if(i%13==0){cache={};current=previous=Cache::invalid;}
+        const auto step=t/400, past=(step?step-1:0)*400;
+        switch(cache.Select(past)){
+            case Reuse::Previous: if(previous!=past)return 11;break;
+            case Reuse::Current: if(current!=past)return 12;previous=current;break;
+            case Reuse::Rebuild: previous=past;break;
+        }
+        current=t;
+        if(previous!=past)return 13;
+        cache.Commit(past,t);
+    }
     RootRecorder restore;
     nw::film::BindSampleRootTlas(&restore, 1u, 100u);
     // The player switches from sample root 1 to feedback root 2, temporarily

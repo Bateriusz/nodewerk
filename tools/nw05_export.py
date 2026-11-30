@@ -1285,6 +1285,8 @@ def generate_player_source(
            "    bool audio_evidence = false;\n#endif\n" if manifest.get("audio") else "") +
         "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
         + ("    const char* film_capture = nullptr;\n" if film_controls else "") +
+        ("    std::vector<std::uint64_t> stage_ticks;\n"
+         "    bool cold_history = false;\n" if gpu_stage_controls else "") +
         "    bool emit_image_hash = false;\n"
         "#if NW07_CAPTURE_CONTROLS\n"
         "    std::string capture_directory;\n"
@@ -1313,7 +1315,15 @@ def generate_player_source(
            "            film_capture = argv[++index];\n"
            "            emit_image_hash = true;\n" if film_controls else "")
         + ("        } else if (std::strcmp(argv[index], \"--gpu-stage-profile\") == 0) {\n"
-           "            config.profile_gpu_stages = true;\n" if gpu_stage_controls else "")
+           "            config.profile_gpu_stages = true;\n"
+           "        } else if (std::strcmp(argv[index], \"--gpu-stage-tick\") == 0) {\n"
+           "            if (index + 1 >= argc) return 10;\n"
+           "            const char* value = argv[++index]; char* end = nullptr;\n"
+           "            const auto tick = std::strtoull(value, &end, 10);\n"
+           "            if (*value < '0' || *value > '9' || *end != 0 || tick > 0xffffffffULL) return 10;\n"
+           "            stage_ticks.push_back(tick);\n"
+           "        } else if (std::strcmp(argv[index], \"--gpu-stage-cold-history\") == 0) {\n"
+           "            cold_history = true;\n" if gpu_stage_controls else "")
         +
         "        } else if (std::string(argv[index]) == \"--force-non-aliased-plan\") {\n"
         "            config.force_non_aliased_plan = true;\n"
@@ -1352,6 +1362,11 @@ def generate_player_source(
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
            "    config.record_present_qpc = audio_evidence;\n#endif\n" if manifest.get("audio") and native_benchmark else "")
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "    if (!stage_ticks.empty()) {\n"
+           "        if (!config.profile_gpu_stages || has_explicit_tick || max_frames != 0) return 10;\n"
+           "        has_explicit_tick = true;\n"
+           "        config.profile_history_reuse = !cold_history;\n"
+           "    } else if (cold_history) return 10;\n"
            "    if (config.profile_gpu_stages && !has_explicit_tick) {\n"
            "        std::fprintf(stderr, \"NW_GPU_STAGE_REQUIRES_FIXED_TICK\\n\");\n"
            "        return 10;\n"
@@ -1393,8 +1408,10 @@ def generate_player_source(
         "#endif\n"
         "    if (has_explicit_tick) {\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
-           "        const auto repeats = config.profile_gpu_stages && max_frames != 0 ? max_frames : 1ULL;\n"
+           "        const auto repeats = !stage_ticks.empty() ? static_cast<unsigned long long>(stage_ticks.size()) :\n"
+           "            (config.profile_gpu_stages && max_frames != 0 ? max_frames : 1ULL);\n"
            "        for (unsigned long long repeat = 0; repeat < repeats; ++repeat) {\n"
+           "            if (!stage_ticks.empty()) explicit_tick = stage_ticks[static_cast<std::size_t>(repeat)];\n"
            "#endif\n" if gpu_stage_controls else "")
         +
         "        const auto frame = player.renderAtTick(static_cast<std::uint64_t>(explicit_tick));\n"
