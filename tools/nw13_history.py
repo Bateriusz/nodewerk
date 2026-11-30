@@ -164,36 +164,17 @@ def emit_composite(spec, scene, timing, width, height, *, packed=False):
     template=TEMPLATE.read_text(encoding="utf-8")
     if packed:
         template=template.replace("previousFrame : register(t0)","previousFrame : register(t2)")
-        # All lanes, including padded edge lanes, reach the barrier before
-        # any pixel return. Camera and reset state are uniform per group.
-        template=template.replace("[numthreads(8,8,1)]", """groupshared Camera historyNow, historyBefore;
-groupshared uint historyReady;
-[numthreads(8,8,1)]""")
-        template=template.replace("uint3 id : SV_DispatchThreadID)", "uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)")
-        template=template.replace("    if (id.x >= WIDTH || id.y >= HEIGHT) return;", """
-    if(lane==0){
-        historyReady=0;
-        uint tick=min(presentationTick,DURATION);
-        if(tick>=STEP_TICKS && WEIGHT>0){
-            uint past=(tick/STEP_TICKS-1u)*STEP_TICKS;
-            if(!resetBetween(past,tick)){
-                historyNow=cameraAt(tick);
-                historyBefore=cameraAt(past);
-                historyReady=1;
-            }
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (id.x >= WIDTH || id.y >= HEIGHT) return;""")
+        # Reuse the two camera records and compatibility decision from the
+        # globally prepared sample states. Keep the same depth/reprojection.
         template=template.replace("""    uint tick = min(presentationTick, DURATION);
     if (tick >= STEP_TICKS && WEIGHT > 0) {
         uint past = (tick/STEP_TICKS - 1u)*STEP_TICKS;
         if (!resetBetween(past, tick)) {
             Camera now = cameraAt(tick);
-            Camera before = cameraAt(past);""", """    if (historyReady != 0) {
+            Camera before = cameraAt(past);""", """    if (WEIGHT > 0 && preparedScene.Load(60u) != 0) {
         {
-            Camera now = historyNow;
-            Camera before = historyBefore;""")
+            Camera now = readPreparedCamera(0u);
+            Camera before = readPreparedCamera(preparedStride());""")
     return template.replace(
         "/* SETTINGS */", "\n".join((
             f"#define WIDTH {width}", f"#define HEIGHT {height}",
@@ -202,24 +183,24 @@ groupshared uint historyReady;
             f"#define DEPTH_TOLERANCE {nw13_film._literal(spec.depth_tolerance)}",
             f"bool resetBetween(uint past, uint tick) {{ return {boundaries}; }}" if not packed else "",
         )),
-    ).replace("/* CAMERA */", TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8")+"""
-bool resetBetween(uint past,uint tick){uint base=word(96),n=word(100),lo=0,hi=n;
-    while(lo<hi){uint mid=lo+(hi-lo)/2;if(word(base+4*mid)<=past)lo=mid+1;else hi=mid;}
-    return lo<n && word(base+4*lo)<=tick;}
-""" if packed else nw13_film._camera(scene))
+    ).replace("/* CAMERA */", TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8")+"\n"+
+              TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if packed else nw13_film._camera(scene))
 
 
 def sampled_shader_sources(document, root, spec, scene, timing, dispatch):
     """Versioned sample and composition sources for the same admitted raster."""
     import nw13_film
 
-    return {
+    sources = {
         ("nw13.0.sample." + root.node_id, "FilmSample"): nw13_film.emit(
             document, root, entry_point="FilmSample", thread_group=dispatch.thread_group,
             dispatch_groups=dispatch.groups, width=dispatch.width, height=dispatch.height,
         ),
         ("nw13.1.compose." + spec.node_id, "FilmFeedback"): emit_composite(spec, scene, timing, *dispatch.extent,packed=dispatch.profile=="production-v1"),
     }
+    if dispatch.profile=="production-v1":
+        sources[("nw13.2.prepare."+root.node_id,"FilmPrepare")]=sources[("nw13.0.sample."+root.node_id,"FilmSample")]
+    return sources
 
 
 def build_stateful_package(document, *, optimized, allow_test_payloads, frames_in_flight,
@@ -259,6 +240,9 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
                 source_map=(), root_expression="", root_node_ids=(spec.node_id,), thread_group=group,
             ),
         ]
+        if dispatch.profile=="production-v1":
+            generated.append(replace(generated[0],specialization_id="nw13.2.prepare."+spec.film_id,
+                                     entry_point="FilmPrepare"))
         with tempfile.TemporaryDirectory(prefix="nw13-history-base-") as scratch:
             path = Path(scratch) / "base.nwp"
             dxc = nw09_export.resolve_history_dxc(path, dxc_executable, allow_test_payloads=allow_test_payloads)
@@ -289,17 +273,20 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
         nwp.RootBinding("film_current", "srv", 1, 0, 3),
     )
     has_table = dispatch.profile=="production-v1"
-    if has_table:feedback_bindings+=(nwp.RootBinding("film_previous","srv",2,0,4),)
-    feedback_root = replace(base_root, root_signature_id=2, dword_cost=7+int(has_table), bindings=feedback_bindings,
+    if has_table:
+        feedback_bindings+=(nwp.RootBinding("film_previous","srv",2,0,4),
+                            nwp.RootBinding("film_prepared","uav",1,0,5))
+    feedback_root = replace(base_root, root_signature_id=2, dword_cost=7+2*int(has_table), bindings=feedback_bindings,
                             blob=nwp.make_root_signature_blob(base_root.family, feedback_bindings))
     has_table = dispatch.profile=="production-v1"
     if has_table:
         import film_scene_table as fst
         scene_bytes=nw13_film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
-        sample_bindings=base_root.bindings+(nwp.RootBinding("input","srv",0,0,2),)
-        base_root=replace(base_root,dword_cost=6,bindings=sample_bindings,
+        sample_bindings=base_root.bindings+(nwp.RootBinding("input","srv",0,0,2),
+                                           nwp.RootBinding("film_prepared","uav",1,0,3))
+        base_root=replace(base_root,dword_cost=7,bindings=sample_bindings,
                           blob=nwp.make_root_signature_blob(base_root.family,sample_bindings))
-    shaders = tuple(replace(shader, root_signature_id=1 if shader.shader_id == sample_id else 2)
+    shaders = tuple(replace(shader, root_signature_id=2 if shader.shader_id == feedback_id else 1)
                     for shader in package.shaders)
     roots = (base_root, feedback_root)
     state_bytes = width * height * 16
@@ -329,7 +316,9 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
     ]
 
     if has_table:
-        resources += (buffer(fst.RESOURCE_ID, "input", "srv",len(scene_bytes)),)
+        prepared_bytes,prepared_groups=fst.prepared_layout_from_blob(scene_bytes,True)
+        resources += (buffer(fst.RESOURCE_ID, "input", "srv",len(scene_bytes)),
+                      buffer(fst.PREPARED_RESOURCE_ID,fst.PREPARED_NAME,"uav",prepared_bytes,binding=1))
         parameters.append(nwp.ParameterRecord(6,fst.PARAMETER,"film_scene_v1","initialization",len(scene_bytes)//4,scene_bytes))
 
     def ins(opcode, *operands):
@@ -344,7 +333,8 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
     )
     if has_table:
         initialization += (ins("init.upload_resource",("resource_ref",fst.RESOURCE_ID)),)
-    frame = nwp.sampled_scene_frame(width, height, parameters[0].parameter_id, 1, scene_table=has_table)
+    frame = nwp.sampled_scene_frame(width, height, parameters[0].parameter_id, 1, scene_table=has_table,
+                                    prepared_groups=prepared_groups if has_table else None)
     declared_history = document.nodes[spec.node_id].history
     state = nwp.HistoryRecord(
         1, spec.node_id, OPERATOR, STATE_TYPE, INITIAL, "on-seek", 120,

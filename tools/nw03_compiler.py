@@ -3132,18 +3132,21 @@ def _build_package(
         RootBinding("output", "uav", 0, 0, 1),
     )
     scene_bytes = None
+    prepared_layout = None
     if film_dispatch and film_dispatch.profile == "production-v1":
         import nw13_film as film
         film_root = next(n for n in _reachable_shader_roots(document) if n.operator_id == film.OPERATOR)
         _, recipes, bounds, scene, film_settings, _ = film.read_film(document, film_root)
         scene_bytes = film.packed_scene(scene, recipes, bounds, film_settings["rendering"]["epsilon"])
-        bindings += (RootBinding("input","srv",0,0,2),)
+        prepared_layout = film.scene_table.prepared_layout_from_blob(scene_bytes,False)
+        bindings += (RootBinding("input","srv",0,0,2),
+                     RootBinding("film_prepared","uav",1,0,3))
     root_blob = nwp_package.make_root_signature_blob(PASS_FAMILY, bindings)
     root_signature = RootSignatureRecord(
         root_signature_id=1,
         family=PASS_FAMILY,
         convention=ROOT_SIGNATURE_CONVENTION,
-        dword_cost=5 + int(scene_bytes is not None),
+        dword_cost=5 + 2*int(scene_bytes is not None),
         blob=root_blob,
         bindings=bindings,
     )
@@ -3173,8 +3176,8 @@ def _build_package(
     ]
     film_shaders = [
         shader for shader in generated
-        if shader.specialization_id in document.nodes
-        and document.nodes[shader.specialization_id].operator_id == "nw.shader.film"
+        if (shader.execution_root or shader.specialization_id) in document.nodes
+        and document.nodes[shader.execution_root or shader.specialization_id].operator_id == "nw.shader.film"
     ]
     film_clock = bool(film_shaders)
     if film_clock and len(generated) != len(film_shaders):
@@ -3260,6 +3263,14 @@ def _build_package(
         initialization.extend((Instruction("init.create_resource",(ref,)), Instruction("init.upload_resource",(ref,))))
         frame.append(Instruction("frame.set_descriptor_table",(InstructionOperand("u32",2),
                     InstructionOperand("string","cbv_srv_uav"),ref)))
+        from film_scene_table import PREPARED_RESOURCE_ID,PREPARED_NAME
+        prepared_bytes,prepared_groups=prepared_layout
+        resources.append(ResourceDescriptor(resource_id=PREPARED_RESOURCE_ID,name=PREPARED_NAME,
+            kind="buffer",format="DXGI_FORMAT_R32_UINT",usage="uav",pass_family=PASS_FAMILY,
+            binding_slot=1,binding_space=0,size_bytes=prepared_bytes))
+        initialization.append(Instruction("init.create_resource",(InstructionOperand("resource_ref",PREPARED_RESOURCE_ID),)))
+        prepare_id=next(shader.shader_id for shader in shaders if shader.entry_point=="FilmPrepare")
+        frame.extend(nwp_package.prepared_scene_commands(prepared_groups,prepare_id))
     if film_clock:
         frame.insert(0, Instruction("frame.set_timeline", (InstructionOperand("u32", 1), InstructionOperand("u64", 0))))
     for shader in shaders:
@@ -3272,6 +3283,8 @@ def _build_package(
                 ),
             )
         )
+        if prepared_layout is not None and shader.entry_point=="FilmPrepare":
+            continue # already scheduled once, before the actual raster passes
         frame.append(
             Instruction(
                 "frame.dispatch",
@@ -3468,6 +3481,14 @@ def compile_package(
         raise CompilerError("failed to lower graph", diagnostics)
     if not generated:
         raise CompilerError("graph produced no shader specializations")
+    if film_dispatch and film_dispatch.profile=="production-v1":
+        # The render entry and preparation entry come from the same admitted
+        # source. Keep the render shader at ID 1 (also the DXR replacement).
+        if len(generated)!=1 or generated[0].entry_point=="FilmPrepare":
+            raise CompilerError("production film requires one raster shader before preparation lowering")
+        sample=replace(generated[0],execution_order=1)
+        generated=[sample,replace(sample,specialization_id=sample.specialization_id+".prepare",
+                                  entry_point="FilmPrepare",execution_order=0)]
     if semantic_digest_override is not None:
         semantic_digest = semantic_digest_override
         test_semantic_digest = (

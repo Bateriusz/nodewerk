@@ -2624,6 +2624,9 @@ def _build_graph_derived_package(
             next_parameter_id += 1
 
     table_parameter=next((p for p in compiled_package.parameters if p.type=="film_scene_v1"),None)
+    prepared_resource=next((r for r in compiled_package.resources if r.name=="film_prepared"),None)
+    prepare_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmPrepare"),None)
+    prepared_groups=None
     if table_parameter is not None:
         from film_scene_table import RESOURCE_ID
         if any(r.resource_id==RESOURCE_ID for r in resources) or texture_by_render:
@@ -2631,6 +2634,12 @@ def _build_graph_derived_package(
         resources.append(next(r for r in compiled_package.resources if r.resource_id==RESOURCE_ID))
         uploaded_resources.append(RESOURCE_ID)
         parameters.append(nwp.replace(table_parameter,parameter_id=next_parameter_id))
+        if prepared_resource is not None:
+            from film_scene_table import prepared_layout_from_blob
+            if prepare_id is None or any(r.resource_id==prepared_resource.resource_id for r in resources):
+                raise ExportError("prepared film state cannot alias another graph resource")
+            resources.append(prepared_resource)
+            _,prepared_groups=prepared_layout_from_blob(table_parameter.value,False)
     root_signatures = list(compiled_package.root_signatures)
     if not root_signatures:
         raise ExportError(
@@ -2760,6 +2769,7 @@ def _build_graph_derived_package(
         )
 
     last_dispatch_output_id: int | None = None
+    prepared_done=False
     for render_node_id, spec in dispatch_passes:
         output_id = (
             resource_by_output.get((render_node_id, "image"))
@@ -2809,7 +2819,12 @@ def _build_graph_derived_package(
                     ),
                 )
             )
+        if prepared_resource is not None and not prepared_done:
+            frame.extend(nwp.prepared_scene_commands(prepared_groups,prepare_id))
+            prepared_done=True
         for execution in executions:
+            if prepare_id is not None and int(execution["shader_id"])==prepare_id:
+                continue
             frame.extend(
                 [
                     nwp.Instruction(
@@ -2873,7 +2888,10 @@ def _build_graph_derived_package(
         ]
     )
 
-    shaders = [
+    # Production film dispatches use the exact admitted 8x8 shader groups,
+    # including the one-dimensional preparation grid. Legacy graph lowering
+    # still uses its existing row-oriented thread-group convention.
+    shaders = shader_records if prepared_resource is not None else [
         nwp.replace(
             shader,
             thread_group_x=max(1, min(1024, width)),

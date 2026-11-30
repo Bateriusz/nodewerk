@@ -170,3 +170,10 @@ resources/refit, per-frame particle projection/binning, and stage timestamp
 profiling remain candidates for subsequent work within NW-15A if needed.
 The new code requires fresh Common/DXR compiler and readback results and a
 matched Ada baseline/new/baseline physical benchmark before acceptance.
+
+
+### Global frame preparation (NW-15A, stage III)
+
+Production film exports schedule a single `FilmPrepare` compute dispatch before their raster work. The immutable NFS1 scene remains the source of truth. A separate raw UAV (`film_prepared`, u1) holds resolved camera/action/reset state, object inverse transforms/local bounds/field identifiers and evaluated lights. Each state takes 64 + 96*N + 32*L bytes for N instances and L lights. Dispatch dimensions are ceil(max(1,N,L)/64) by 1 by the number of states (1 for stateless films, 2 for sampled History). The latter holds both the requested presentation tick and the exact 120 Hz predecessor; no previous frame's buffer contents are required. The History compositor consumes the two prepared cameras and reset decision, including on seeks, cuts and tick zero.
+
+The existing frame command ABI supplies UAV barriers before preparation and before consumers. Python and C++ package validators check size, shape, preparation ordering and descriptor bindings. No new NWP opcode, NFS1 revision or quality setting is introduced; the binding/schedule extension requires the matching player. Small scenes retain the optional group-local cache of prepared records, while large scenes read the same global records without the shared-memory array. Transform reconstruction happens once per object per prepared state, not once per tile/ray. The static swept BVH and existing particle projection/coverage paths remain in place. The former traversal work envelope is retained conservatively pending physical profiling; no performance claim follows from the initialization-count reduction alone.

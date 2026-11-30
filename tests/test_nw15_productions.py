@@ -68,6 +68,14 @@ def test_shared_export_embeds_full_original_soundtrack_and_the_bound_sample_cloc
     assert artifact.package.audio_song==actual
     assert artifact.manifest["audio"]["song_sha256"]==hashlib.sha256(actual).hexdigest()
     assert artifact.manifest["film_workload"]["raster"]==[1920,1080]
+    from film_scene_table import prepared_layout
+    size,groups=prepared_layout(len(scene.objects),len(scene.lights),False)
+    assert artifact.manifest["film_workload"]["prepared_scene_bytes"]==size
+    assert artifact.manifest["film_workload"]["max_object_frame_initializations"]==len(scene.objects)
+    assert next(r for r in artifact.package.resources if r.name=="film_prepared").size_bytes==size
+    assert next(s for s in artifact.package.shaders if s.entry_point=="FilmPrepare").shader_id==2
+    calls=[tuple(o.value for o in op.operands) for op in artifact.package.frame if op.opcode=="frame.dispatch"]
+    assert calls==[(*groups,2),(240,135,1,1)]
     from test_dependency_closure_and_accounting import build_synthetic_pe64
     import evidence
     import nw13_physical_film as handoff

@@ -58,7 +58,11 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
                 dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
     assert model["raster"] == [1920, 1080]
     assert model["cache_frames"] and model["cache_bvh"]
-    assert model["cached_frame_setup_iterations_per_group"]>0
+    assert model["cached_frame_setup_iterations_per_group"]==0
+    assert model["max_object_frame_initializations"]==34
+    assert model["prepared_scene_bytes"]==3520
+    assert model["prepared_dispatch_groups"]==[1,1,2]
+    assert model["group_cache_frame_loads_per_group"]==17
     assert model["group_shared_bytes"]<=8192
     assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
     assert model["max_particle_evaluations"] < model["max_particle_coverage_tests"] // 90
@@ -66,8 +70,12 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     assert artifact.package.history[0].state_bytes == 1920 * 1080 * 16
     assert artifact.package.audio_song == production.playback_song(ROOT, doc, graph=graph)
     assert not nwp.validate_package_model(artifact.package)
+    prepare=next(s for s in artifact.package.shaders if s.entry_point=="FilmPrepare")
+    assert prepare.shader_id==3
+    assert [tuple(o.value for o in cmd.operands) for cmd in artifact.package.frame
+            if cmd.opcode=="frame.dispatch" and cmd.operands[3].value==prepare.shader_id]==[(1,1,2,3)]
     assert all(tuple(o.value for o in cmd.operands[:3]) == (240, 135, 1) for cmd in artifact.package.frame
-               if cmd.opcode in ("frame.dispatch", "frame.simulation_step"))
+               if cmd.opcode in ("frame.dispatch", "frame.simulation_step") and cmd.operands[3].value!=prepare.shader_id)
 
 
 def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
@@ -91,7 +99,10 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "#define FILM_DIRECT_LIGHTS 1" in hlsl
     assert "#define FILM_CACHE_LIGHTS 1" in hlsl
     assert "#define FILM_PARTICLE_CHUNK 96" in hlsl
-    assert hlsl.index("cachedFrames[i]=frameAt(i,action)") < hlsl.index("value=scenePixel")
+    assert hlsl.index("cachedFrames[i]=readPreparedFrame(stateBase,i)") < hlsl.index("value=scenePixel")
+    assert "void FilmPrepare(" in hlsl
+    assert "ObjectFrame f=frameAt(i,action)" in hlsl
+    assert hlsl.count("frameAt(i,action)")==1
     assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
     assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "slot+=PARTICLE_LANES" in hlsl

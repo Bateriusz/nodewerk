@@ -113,3 +113,8 @@ the existing pixel oracle. WARP timing is not physical performance evidence.
 Future Frame Preparation, refit and particle dispatches should appear as
 ordinary shader-ID/instruction-index spans without profiler-specific
 content logic. No new package opcode or format is required for profiling.
+
+
+### Stage III comparison
+
+Use the same twelve fixed-tick points as stage II: Hotel Corridor 24000,72000,120000,168000,216000,264000; Latchkey 626400,1304648,2668328; Umbra 480000,1506248,2131208. Use 12 repeats per point, discard the first and compare the complete GPU span and sample/feedback spans at the same native raster and quality. FilmPrepare is shader 3 for sampled History and shader 2 for stateless production; count its time in the total, not just the savings in FilmSample. Repeat the uninstrumented matched baseline/candidate/baseline qualification separately. Native CI/WARP capture parity establishes functional correctness only, never Ada timing.

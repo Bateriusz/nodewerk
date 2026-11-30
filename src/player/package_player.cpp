@@ -5304,6 +5304,14 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 }
                 if (package_root_signature != nullptr) {
                     list->SetComputeRootSignature(package_root_signature);
+                    if (sampled) {
+                        // Preserve immutable scene and globally prepared UAV
+                        // bindings when restoring the sample root. The current
+                        // output is then explicitly rebound below.
+                        for (std::size_t root_parameter=0;root_parameter<package_tables.size();++root_parameter)
+                            if (package_table_valid[root_parameter])
+                                list->SetComputeRootDescriptorTable(static_cast<UINT>(root_parameter),package_tables[root_parameter]);
+                    }
                 }
 #if NW06_COMPILE_COMBINED_BINDINGS
                 const D3D12_GPU_DESCRIPTOR_HANDLE previous_handle =

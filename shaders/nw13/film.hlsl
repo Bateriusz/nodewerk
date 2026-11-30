@@ -88,13 +88,14 @@ bool boundHit(float3 origin,float3 ray,float begin,float end,float3 lo,float3 hi
 /* FILM_DATA */
 
 // @film-production-only
+/* FILM_PREPARATION */
 #define FILM_OBJECT_PARAM
 #define FILM_OBJECT_ARG
 #if FILM_CACHE_FRAMES
 groupshared ObjectFrame cachedFrames[OBJECT_COUNT];
 #define FILM_OBJECT(i) cachedFrames[i]
 #else
-#define FILM_OBJECT(i) frameAt(i,action)
+#define FILM_OBJECT(i) readPreparedFrame(stateBase,i)
 #endif
 #if FILM_CACHE_BVH
 groupshared SceneBranch cachedBranches[2*OBJECT_COUNT-1];
@@ -187,7 +188,7 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 // @film-qualification-only
            float begin,float limit,uint ignored,out Hit hit) {
 // @film-profile-else
-           float begin,float limit,uint ignored,uint action,bool occlusion,out Hit hit) {
+           float begin,float limit,uint ignored,uint stateBase,bool occlusion,out Hit hit) {
 // @film-profile-end
     hit=(Hit)0;
     hit.distance=min(limit,TRACE_LIMIT);
@@ -265,7 +266,7 @@ float3 miss(float3 ray) {
     return MISS_RADIANCE+max(0,ray.y)*float3(0.10,0.14,0.22);
 }
 // @film-production-only
-float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint action) {
+float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
 // @film-profile-else
 float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
 // @film-profile-end
@@ -288,7 +289,7 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
 #if FILM_CACHE_LIGHTS
         Light light=cachedLights[i];
 #else
-        Light light=lightAt(i,t);
+        Light light=readPreparedLight(stateBase,i);
 #endif
 // @film-profile-else
         Light light=lightAt(i,t);
@@ -303,7 +304,7 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
 // @film-qualification-only
         if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,occluder)) continue;
 // @film-profile-else
-        if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,action,true,occluder)) continue;
+        if (SHADOWS && trace(FILM_OBJECT_ARG hit.position+toward*4*EPS,toward,0,d-2*EPS,hit.objectId,stateBase,true,occluder)) continue;
 // @film-profile-end
         float falloff=saturate(1-d/light.range);
         float attenuation=light.intensity*falloff*falloff/(1+d*d);
@@ -314,7 +315,7 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
     return color;
 }
 // @film-production-only
-float3 sceneSample(int2 pixel,float2 jitter,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out float depth) {
+float3 sceneSample(int2 pixel,float2 jitter,Camera cam,uint t,uint stateBase,FILM_OBJECT_PARAM out float depth) {
     float2 uv=(float2(pixel)+jitter)/float2(FRAME_WIDTH,FRAME_HEIGHT);
 // @film-profile-else
 float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out float depth) {
@@ -331,10 +332,10 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
 // @film-qualification-only
     if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,hit)) {
 // @film-profile-else
-    if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,action,false,hit)) {
+    if (trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,stateBase,false,hit)) {
 // @film-profile-end
 // @film-production-only
-        color=direct(FILM_OBJECT_ARG hit,ray,t,action);
+        color=direct(FILM_OBJECT_ARG hit,ray,t,stateBase);
 // @film-profile-else
         color=direct(FILM_OBJECT_ARG hit,ray,t);
 // @film-profile-end
@@ -349,10 +350,10 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
             accumulated+=throughput*(1-weight)*color;throughput*=weight;
             ray=reflect(ray,hit.normal);
             Hit nextHit;
-            if(!trace(FILM_OBJECT_ARG hit.position+ray*6*EPS,ray,0,TRACE_LIMIT,hit.objectId,action,false,nextHit)){
+            if(!trace(FILM_OBJECT_ARG hit.position+ray*6*EPS,ray,0,TRACE_LIMIT,hit.objectId,stateBase,false,nextHit)){
                 color=miss(ray);break;
             }
-            hit=nextHit;color=direct(FILM_OBJECT_ARG hit,ray,t,action);
+            hit=nextHit;color=direct(FILM_OBJECT_ARG hit,ray,t,stateBase);
         }
         color=accumulated+throughput*color;
 // @film-profile-else
@@ -370,13 +371,13 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
 // @film-production-only
     return color;
 }
-float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out float depth) {
+float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,FILM_OBJECT_PARAM out float depth) {
     float3 color=0; depth=1e20;
     [loop] for(uint s=0;s<RAY_SAMPLES;++s){
         // Centred low-discrepancy points; one sample is exactly pixel centre.
         float2 jitter=RAY_SAMPLES==1 ? float2(.5,.5) :
             float2((s+.5)/RAY_SAMPLES,frac(.5+s*.61803398875));
-        float d;color+=sceneSample(pixel,jitter,cam,t,action,FILM_OBJECT_ARG d);depth=min(depth,d);
+        float d;color+=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);depth=min(depth,d);
     }
     return color/RAY_SAMPLES;
 // @film-profile-else
@@ -397,14 +398,15 @@ groupshared float tileDepth[TILE_WIDTH*TILE_HEIGHT];
 
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint lane:SV_GroupIndex) {
-    uint t=min(presentationTick,(uint)FILM_DURATION_TICKS), action=actionAt(t);
+    uint t=min(presentationTick,(uint)FILM_DURATION_TICKS);
 // @film-production-only
+    uint stateBase=preparedBase(t), action=preparedScene.Load(stateBase+56);
 #if FILM_CACHE_CAMERA
-    if(lane==0)cachedCamera=cameraAt(t);
+    if(lane==0)cachedCamera=readPreparedCamera(stateBase);
 #endif
 #if FILM_CACHE_FRAMES
     [loop] for(uint i=lane;i<OBJECT_COUNT;i+=GROUP_X*GROUP_Y)
-        cachedFrames[i]=frameAt(i,action);
+        cachedFrames[i]=readPreparedFrame(stateBase,i);
 #endif
 #if FILM_CACHE_BVH
     uint branchBase=word(40), branchCount=word(20);
@@ -413,7 +415,7 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
 #endif
 #if FILM_CACHE_LIGHTS
     [loop] for(uint i=lane;i<LIGHT_COUNT;i+=GROUP_X*GROUP_Y)
-        cachedLights[i]=lightAt(i,t);
+        cachedLights[i]=readPreparedLight(stateBase,i);
 #endif
 #if FILM_CACHE_CAMERA || FILM_CACHE_FRAMES || FILM_CACHE_BVH || FILM_CACHE_LIGHTS
     GroupMemoryBarrierWithGroupSync();
@@ -421,9 +423,10 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
 #if FILM_CACHE_CAMERA
     Camera cam=cachedCamera;
 #else
-    Camera cam=cameraAt(t);
+    Camera cam=readPreparedCamera(stateBase);
 #endif
 // @film-profile-else
+    uint action=actionAt(t);
     Camera cam=cameraAt(t);
 // @film-profile-end
 // @film-qualification-only
@@ -441,7 +444,11 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
         float3 value=0;
         float depth=1e20;
         if (all(pixelCoord>=0) && pixelCoord.x<FRAME_WIDTH && pixelCoord.y<FRAME_HEIGHT)
+// @film-production-only
+            value=scenePixel(pixelCoord,cam,t,stateBase,FILM_OBJECT_ARG depth);
+// @film-profile-else
             value=scenePixel(pixelCoord,cam,t,action,FILM_OBJECT_ARG depth);
+// @film-profile-end
         tile[slot]=value;
 #if FILM_CAPTURE_DEPTH || defined(RAY_SAMPLES)
         tileDepth[slot]=depth;

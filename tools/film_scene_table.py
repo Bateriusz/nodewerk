@@ -26,6 +26,28 @@ ACTIVITY = struct.Struct("<3I")
 HEADER = struct.Struct("<30I")
 RESOURCE_ID = 6
 PARAMETER = "nw.buffer.init.6"
+PREPARED_RESOURCE_ID = 7
+PREPARED_NAME = "film_prepared"
+PREPARED_CAMERA_BYTES = 64
+PREPARED_OBJECT_BYTES = 96
+PREPARED_LIGHT_BYTES = 32
+PREPARED_LANES = 64
+
+
+def prepared_layout(objects, lights, history):
+    """GPU working set and dispatch shape, matching film_prepare.hlsl."""
+    states = 2 if history else 1
+    stride = PREPARED_CAMERA_BYTES + objects*PREPARED_OBJECT_BYTES + lights*PREPARED_LIGHT_BYTES
+    return stride*states, ((max(1,objects,lights)+PREPARED_LANES-1)//PREPARED_LANES,1,states)
+
+
+def prepared_layout_from_blob(blob, history):
+    # The independent NFS1 validator verifies the physical table. Read only
+    # after checking the complete fixed header span; no allocations from counts.
+    if len(blob)<HEADER.size:
+        raise ValueError("truncated NFS1 prepared layout")
+    header=HEADER.unpack_from(blob)
+    return prepared_layout(header[2],header[13],history)
 
 
 def flatten(tree):

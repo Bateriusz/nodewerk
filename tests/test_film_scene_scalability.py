@@ -60,6 +60,9 @@ def test_stackless_scene_against_linear_swept_bounds(count):
     blob=film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
     assert wire.validate(blob) and len(blob)==model["scene_table_bytes"]
     assert model["work_units"]<=model["work_limit"]
+    assert model["max_object_frame_initializations"]==2*count
+    assert (model["prepared_scene_bytes"],tuple(model["prepared_dispatch_groups"]))==wire.prepared_layout_from_blob(blob,True)
+    assert model["prepared_dispatch_groups"]==[(max(count,len(scene.lights))+63)//64,1,2]
     all_bounds=list(film._swept_candidate_bounds(scene,bounds,settings["rendering"]["epsilon"]))
     for origin in ((0,0,6),(200,600,6)):
         direction=(0,0,-1)
@@ -94,6 +97,21 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
     blob=next(p.value for p in package.parameters if p.type=="film_scene_v1")
     assert wire.validate(blob) and wire.HEADER.unpack_from(blob)[2]==65
     assert package.history[0].state_bytes==2560*1440*16
+    from dataclasses import replace
+    size,groups=wire.prepared_layout_from_blob(blob,True)
+    prepared=next(r for r in package.resources if r.name==wire.PREPARED_NAME)
+    shader=next(s for s in package.shaders if s.entry_point=="FilmPrepare")
+    assert prepared.size_bytes==size and groups==(2,1,2) and shader.shader_id==3
+    seq=nwp.prepared_scene_commands(groups,shader.shader_id)
+    index=tuple(package.frame).index(seq[0])
+    assert tuple(package.frame[index:index+4])==seq
+    assert package.frame[index+4].opcode=="frame.simulation_step"
+    wrong_size=replace(package,resources=tuple(replace(r,size_bytes=size-4) if r==prepared else r for r in package.resources))
+    wrong_order=replace(package,frame=tuple(package.frame[:index+3])+tuple(package.frame[index+4:]))
+    wrong_groups=replace(package,frame=tuple(package.frame[:index+2])+(
+        replace(seq[2],operands=(seq[2].operands[0],seq[2].operands[1],replace(seq[2].operands[2],value=1),seq[2].operands[3])),)+tuple(package.frame[index+3:]))
+    for malformed in (wrong_size,wrong_order,wrong_groups):
+        assert any(d["code"]=="package_film_prepared_scene" for d in nwp.validate_package_model(malformed))
     assert any(i.opcode=="frame.dispatch" and tuple(a.value for a in i.operands[:3])==(320,180,1) for i in package.frame)
     assert artifact.manifest["film_workload"]["historical_whole_frame_units"]>225_000_000_000
     for name in ("max_surface_bytes","max_pixel_iterations","max_scene_bytes","max_dispatch_samples"):

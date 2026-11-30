@@ -164,8 +164,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     rays=(1+rendering["reflection_bounces"])*(1+(active_lights if rendering["shadows"] else 0))
     nodes=tested_nodes(scene.film_tree,reach)
     light_nodes=tested_nodes(scene.film_light_tree,0)
-    # Every candidate reconstructs a frame; shading reconstructs the winning
-    # frame once more for its normal. Candidate and final-hit costs are distinct.
+    # Keep the former candidate/normal reconstruction envelope conservative;
+    # the production renderer now reads prepared records instead.
     cost=frame_work(scene)
     frame_cohort=cohort(boxes,(cost[o.id] for o in objects),reach)
     frame_limit=max(cost.values())
@@ -176,7 +176,15 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
             "reduce bloom halo/active tile particles or split the pass")
     # Keep the existing per-ray work envelope conservative even when frames
     # are cached. Charge the real eager group setup separately.
-    frame_setup=sum(cost.values()) if cache["cache_frames"] else 0
+    # The cache now contains loads of already resolved records. All world
+    # transforms are evaluated once per prepared tick, never per tile/ray.
+    frame_setup=0
+    from film_scene_table import prepared_layout
+    prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history))
+    require("prepared scene bytes",prepared_bytes,nwp.MAX_BUFFER_BYTES,
+            "partition scene working sets or select a backend with larger buffers")
+    require("prepared dispatch groups",max(prepared_groups),MAX_GROUPS,
+            "partition scene working sets across dispatches")
     # A direct light scan visits every authored light, including inactive ones.
     from film_scene_table import influence_boxes
     light_costs=[track_work(l.position_track)+len(lights.get(l.id,())).bit_length()
@@ -222,6 +230,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
                 emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,
                 max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,
+                max_object_frame_initializations=passes*len(objects),
+                prepared_scene_bytes=prepared_bytes,prepared_dispatch_groups=list(prepared_groups),
+                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work)+len(scene.film_resets).bit_length(),
+                group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
-                max_cached_frame_setup_iterations=passes*math.prod(report["dispatch_groups"])*frame_setup,
+                max_cached_frame_setup_iterations=0,
                 dispatch_shading_samples=samples,**cache)

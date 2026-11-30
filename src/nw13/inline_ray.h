@@ -45,6 +45,12 @@ inline HRESULT Root(ID3D12Device* device, ID3D12RootSignature** root) {
     parameters[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;parameters[2].DescriptorTable={1,&input};
     parameters[kSampleTlasRootParameter].Descriptor.ShaderRegister=1;
 #endif
+#if defined(NW_FILM_PREPARED_TABLE) && NW_FILM_PREPARED_TABLE
+    D3D12_DESCRIPTOR_RANGE prepared{};prepared.RangeType=D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+    prepared.NumDescriptors=1;prepared.BaseShaderRegister=1;
+    parameters[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[3].DescriptorTable={1,&prepared};
+#endif
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = static_cast<UINT>(std::size(parameters));
     desc.pParameters = parameters;

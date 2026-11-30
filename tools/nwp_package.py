@@ -2512,6 +2512,8 @@ def _validate_resources(
         allowed = tuple(family_contract.values())
         if resource.pass_family == "compute.math_noise" and resource.name in ("film_current","film_previous"):
             allowed = (("srv", 1 if resource.name=="film_current" else 2, 0),)
+        elif resource.pass_family=="compute.math_noise" and resource.name=="film_prepared":
+            allowed=(("uav",1,0),)
         satisfied = False
         for usage, slot, space in allowed:
             usage_matches = resource.usage == usage or (
@@ -3388,6 +3390,8 @@ def _validate_root_signatures(
             expected = contract.get(binding.name)
             if record.family == "compute.math_noise" and binding.name in ("film_current","film_previous"):
                 expected = ("srv", 1 if binding.name=="film_current" else 2, 0)
+            elif record.family=="compute.math_noise" and binding.name=="film_prepared":
+                expected=("uav",1,0)
             if expected is not None:
                 if (binding.usage, binding.slot, binding.space) != expected:
                     error(
@@ -3712,6 +3716,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     if scene_tables and (len(scene_tables)!=1 or not any(r.resource_id==6 and r.kind=="buffer" and
             r.usage=="srv" and r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
         diagnostics.append(package_diagnostic("package_film_scene_table","scene SRV allocation must match its immutable payload",section=SECTION_PARAMETERS))
+    _validate_prepared_scene(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)
     _check_decoded_blob_budget(
@@ -3762,7 +3767,80 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     return diagnostics
 
 
-def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_id: int, *, scene_table=False) -> tuple[Instruction, ...]:
+def prepared_scene_commands(groups, shader_id):
+    """One explicit frame preparation pass with read/write UAV ordering."""
+    def ins(opcode,*operands):
+        return Instruction(opcode,tuple(InstructionOperand(k,v) for k,v in operands))
+    return (
+        ins("frame.set_descriptor_table",("u32",3),("string","cbv_srv_uav"),("resource_ref",7)),
+        ins("frame.barrier",("u32",4),("resource_ref",7)),
+        ins("frame.dispatch",*(("u32",g) for g in groups),("shader_ref",shader_id)),
+        ins("frame.barrier",("u32",4),("resource_ref",7)),
+    )
+
+
+def _validate_prepared_scene(package,scene_tables,diagnostics):
+    from film_scene_table import prepared_layout_from_blob,PREPARED_NAME
+    resources=[r for r in package.resources if r.name==PREPARED_NAME]
+    shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
+    if not resources and not (scene_tables and shaders):
+        return # existing NWP packages and internal compile-only History stage
+    def error():
+        diagnostics.append(package_diagnostic("package_film_prepared_scene",
+            "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",
+            section=SECTION_FRAME))
+    if len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1:
+        error();return
+    try:
+        size,groups=prepared_layout_from_blob(scene_tables[0].value,bool(package.history))
+    except ValueError:
+        error();return
+    r,s=resources[0],shaders[0]
+    if (r.resource_id!=7 or r.kind!="buffer" or r.format!="DXGI_FORMAT_R32_UINT" or
+        r.pass_family!="compute.math_noise" or r.usage!="uav" or r.binding_slot!=1 or
+        r.binding_space!=0 or r.size_bytes!=size or not 0<size<=MAX_BUFFER_BYTES or
+        max(groups)>65535 or s.shader_id!=(3 if package.history else 2) or
+        s.root_signature_id!=1 or (s.thread_group_x,s.thread_group_y,s.thread_group_z)!=(8,8,1)):
+        error();return
+    sequence=prepared_scene_commands(groups,s.shader_id)
+    frame=tuple(package.frame)
+    starts=[i for i in range(len(frame)) if frame[i:i+len(sequence)]==sequence]
+    dispatches=[i for i,op in enumerate(frame) if op.opcode in {"frame.dispatch","frame.simulation_step"}]
+    prepare_calls=[i for i in dispatches if len(frame[i].operands)>3 and
+                   frame[i].operands[3].type=="shader_ref" and frame[i].operands[3].value==s.shader_id]
+    if (len(starts)!=1 or not dispatches or dispatches[0]!=starts[0]+2 or
+        prepare_calls!=[starts[0]+2] or len(dispatches)<2):
+        error();return
+    root_id=0
+    bound=scene_bound=constants_bound=False
+    for i,op in enumerate(frame):
+        after_prepare=i>prepare_calls[0]
+        if op.opcode=="frame.set_root_signature" and len(op.operands)==1:
+            next_root=op.operands[0].value
+            if next_root!=root_id:
+                bound=scene_bound=constants_bound=False
+                if after_prepare and not package.history:
+                    error();return
+            root_id=next_root
+        if op.opcode=="frame.set_descriptor_table" and len(op.operands)==3:
+            if op.operands[0].value==(5 if root_id==2 else 3):
+                bound=tuple((a.type,a.value) for a in op.operands)==(("u32",5 if root_id==2 else 3),("string","cbv_srv_uav"),("resource_ref",7))
+            if op.operands[0].value==2:
+                scene_bound=tuple((a.type,a.value) for a in op.operands)==(("u32",2),("string","cbv_srv_uav"),("resource_ref",6))
+        if op.opcode=="frame.set_root_constants":
+            constants_bound=tuple((a.type,a.value) for a in op.operands)==(("u32",0),("resource_ref",1),("u32",4))
+            if after_prepare and not package.history:
+                error();return
+        if op.opcode=="frame.set_timeline" and after_prepare and not package.history:
+            error();return
+        if op.opcode in {"frame.dispatch","frame.simulation_step"} and (
+                not (bound and scene_bound and constants_bound) or
+                not (root_id==1 or (package.history and root_id==2))):
+            error();return
+
+
+def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_id: int, *, scene_table=False,
+                        prepared_groups=None) -> tuple[Instruction, ...]:
     """The v1 sampled History command ABI shared by emission and admission."""
     def ins(opcode, *operands):
         return Instruction(opcode, tuple(InstructionOperand(kind, value) for kind, value in operands))
@@ -3780,12 +3858,14 @@ def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_
         ins("frame.set_timeline", ("u32", timeline_parameter), ("u64", 0)),
         ins("frame.set_root_signature", ("root_signature_ref", 1)), constants, table(1, producer),
         *((table(2,6),) if scene_table else ()),
+        *(prepared_scene_commands(prepared_groups,3) if prepared_groups is not None else ()),
         ins("frame.simulation_step", *shape, ("shader_ref", 1), ("u32", state_id)),
         constants, ins("frame.dispatch", *shape, ("shader_ref", 1)), barrier(producer),
         ins("frame.copy_buffer", ("resource_ref", producer), ("resource_ref", current), ("u64", width*height*16)),
         ins("frame.set_root_signature", ("root_signature_ref", 2)), constants,
         table(1, present), table(2, 6 if scene_table else previous), table(3, current),
         *((table(4,previous),) if scene_table else ()),
+        *((table(5,7),) if prepared_groups is not None else ()),
         ins("frame.dispatch", *shape, ("shader_ref", 2)), barrier(present),
         ins("frame.present", ("resource_ref", present)),
     )
@@ -3816,6 +3896,13 @@ def _validate_stateful_extension(
             "package_history_sampled_schedule", "sampled scene History cannot share recursive state or checkpoints",
             section=SECTION_HISTORY))
     table_scene=any(p.type=="film_scene_v1" for p in package.parameters)
+    prepared_groups=None
+    if table_scene and any(r.name=="film_prepared" for r in package.resources):
+        from film_scene_table import prepared_layout_from_blob
+        try:
+            _,prepared_groups=prepared_layout_from_blob(next(p.value for p in package.parameters if p.type=="film_scene_v1"),True)
+        except ValueError:
+            pass # prepared-resource validation reports the malformed header
     sampled_dimensions = {}
     if sampled_records:
         for name in ("nw05.present.width", "nw05.present.height", "nw13.film.duration_ticks"):
@@ -3902,7 +3989,8 @@ def _validate_stateful_extension(
             or not package.parameters
             or tuple(package.frame) != sampled_scene_frame(
                 sampled_dimensions.get("nw05.present.width", 0), sampled_dimensions.get("nw05.present.height", 0),
-                package.parameters[0].parameter_id, record.state_id, scene_table=any(p.type=="film_scene_v1" for p in package.parameters))
+                package.parameters[0].parameter_id, record.state_id, scene_table=table_scene,
+                prepared_groups=prepared_groups)
         ):
             diagnostics.append(package_diagnostic(
                 "package_history_sampled_schedule", "sampled scene History has an invalid bounded predecessor contract",

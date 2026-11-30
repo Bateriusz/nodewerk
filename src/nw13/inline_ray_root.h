@@ -6,7 +6,9 @@ namespace nw::film {
 
 inline constexpr std::uint32_t kSampleRootId = 1u;
 inline constexpr std::uint32_t kSampleShaderId = 1u;
-#if defined(NW_FILM_SCENE_TABLE) && NW_FILM_SCENE_TABLE
+#if defined(NW_FILM_PREPARED_TABLE) && NW_FILM_PREPARED_TABLE
+inline constexpr std::uint32_t kSampleTlasRootParameter = 4u;
+#elif defined(NW_FILM_SCENE_TABLE) && NW_FILM_SCENE_TABLE
 inline constexpr std::uint32_t kSampleTlasRootParameter = 3u;
 #else
 inline constexpr std::uint32_t kSampleTlasRootParameter = 2u;

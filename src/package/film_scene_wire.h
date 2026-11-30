@@ -5,6 +5,19 @@
 #include <cmath>
 #include <vector>
 namespace nw::package::filmwire {
+struct PreparedLayout {
+    std::uint64_t bytes = 0;
+    std::uint32_t groups_x = 0, states = 0;
+};
+inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history) noexcept {
+    if(d.size()<120u)return {};
+    auto u=[&](std::size_t p){return std::uint32_t(d[p])|(std::uint32_t(d[p+1])<<8)|
+        (std::uint32_t(d[p+2])<<16)|(std::uint32_t(d[p+3])<<24);};
+    const std::uint64_t objects=u(8),lights=u(52);
+    const std::uint32_t states=history?2u:1u;
+    return {(64u+96u*objects+32u*lights)*states,
+            static_cast<std::uint32_t>((std::max<std::uint64_t>({1u,objects,lights})+63u)/64u),states};
+}
 // Never allocate from untrusted counts until the exact physical span is known.
 inline bool Valid(const std::vector<std::uint8_t>& d) {
     if(d.size()<120u)return false;

@@ -672,6 +672,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "BLOOM_RADIUS": int(bloom.get("radius", 0)),
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
+                "FILM_STEP_TICKS":history.STEP_TICKS,
                 "FILM_CACHE_CAMERA":int(usage["cache_camera"]),
                 "FILM_CACHE_FRAMES":int(usage["cache_frames"]),
                 "FILM_CACHE_BVH":int(usage["cache_bvh"]),
@@ -689,7 +690,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         _packed_functions(scene,names) if production else _objects(scene,bounds,recipes,names,rendering["epsilon"],shared=shared),
         f"#define LIGHT_COUNT {len(scene.lights)}u" if production else _lights(scene,settings,onsets),
         "" if production else _qualification_particle_code(emitter,scene),
-    ))).replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
+    ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint action,Camera cam){}").replace("FILM_ENTRY", entry_point)
 
 
@@ -919,7 +920,7 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
                 for start in range(0, len(dxil), 24)]
     as_budget=film_resources.policy(rendering)["max_acceleration_bytes"]
     header.write_text(
-        f"#pragma once\n#define NW_FILM_AS_BUDGET {as_budget}ull\n#define NW_FILM_SCENE_TABLE {int(dispatch.profile=='production-v1')}\n#include <d3d12.h>\n"
+        f"#pragma once\n#define NW_FILM_AS_BUDGET {as_budget}ull\n#define NW_FILM_SCENE_TABLE {int(dispatch.profile=='production-v1')}\n#define NW_FILM_PREPARED_TABLE {int(dispatch.profile=='production-v1')}\n#include <d3d12.h>\n"
         "inline constexpr D3D12_RAYTRACING_AABB kFilmRayBounds[]={\n" + ",\n".join(tuples) + "\n};\n"
         "inline constexpr unsigned char kFilmRayDxil[]={\n" + ",\n".join(hex_rows) + "\n};\n",
         encoding="utf-8", newline="\n",
