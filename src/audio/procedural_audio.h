@@ -108,6 +108,9 @@ struct AudioResources {
 bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song,
                 AudioResources resources = {}) noexcept;
 bool ValidateSong(const Song& song) noexcept;
+// Exact peak of half-open authored intervals at the native 48 kHz rate.
+// Used by authoring admission before starting the endpoint; no callback work.
+bool RequiredActiveVoices(const Song& song, std::size_t& peak) noexcept;
 // Floor: playback sample -> absolute tick. Ceil: first sample at or after event.
 bool SampleToTick(std::uint64_t sample, std::uint32_t rate,
                   std::uint64_t& tick) noexcept;

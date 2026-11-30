@@ -399,6 +399,23 @@ bool ValidateSong(const Song& song) noexcept {
     }
     return true;
 }
+bool RequiredActiveVoices(const Song& song, std::size_t& peak) noexcept {
+    peak = 0;
+    if (!ValidateSong(song)) return false;
+    try {
+        std::priority_queue<std::uint64_t, std::vector<std::uint64_t>, std::greater<>> ends;
+        for (const auto& event : song.events) {
+            while (!ends.empty() && ends.top() <= event.tick) ends.pop();
+            ends.push(event.tick + event.duration);
+            peak = (std::max)(peak, ends.size());
+        }
+        return true;
+    } catch (...) {
+        peak = 0;
+        return false;
+    }
+}
+
 bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song, AudioResources resources) noexcept {
     if (!bytes || size > resources.payload_bytes || size < 20 || Read32(bytes) != 0x5341574eu) return false;
     const std::uint32_t version = Read32(bytes + 4);

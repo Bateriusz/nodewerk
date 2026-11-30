@@ -457,6 +457,30 @@ def test_extended_nwas_clips_curves_and_native_playback(tmp_path):
         audio_song.decode_song(bytes(bad))
     payload.write_bytes(bad)
     assert subprocess.run([str(exe),str(payload),str(wav),str(tmp_path/"bad.csv")],timeout=5).returncode != 0
+    # Real authored budget -> exported package -> Studio authorization.
+    # This is portable export/PCM coverage, not a physical WASAPI claim.
+    from types import SimpleNamespace
+    import nw05_export
+    import nw08_preview
+    import hashlib
+    dense=_sequence([_instrument("voice","triangle")],[
+        _note(f"voice{i}","voice",duration=1000,velocity=.01) for i in range(65)])
+    dense["budget"]={"max_voices":64}
+    with pytest.raises(audio.AudioError,match="voice overflow"):
+        audio.compile_to_nwas(dense)
+    dense["budget"]["max_voices"]=65
+    dense_payload=audio.compile_to_nwas(dense)
+    manifest={"timeline":{},"retained":{}}
+    nw05_export._attach_audio_manifest(manifest,dense_payload)
+    artifact=SimpleNamespace(package=SimpleNamespace(audio_song=dense_payload),manifest=manifest)
+    assert nw08_preview._preview_voice_budget(artifact)==65
+    manifest["audio"]["active_voice_budget"]=64
+    with pytest.raises(nw08_preview.PreviewError,match="voice authorization"):
+        nw08_preview._preview_voice_budget(artifact)
+    manifest["audio"]["active_voice_budget"]=65
+    manifest["audio"]["song_sha256"]=hashlib.sha256(raw).hexdigest()
+    with pytest.raises(nw08_preview.PreviewError,match="voice authorization"):
+        nw08_preview._preview_voice_budget(artifact)
     d["tracks"][0]["clips"][0]["repeat"]=1000000000
     d["duration_ticks"]=16000000000
     with pytest.raises(audio.AudioError,match="memory overflow"):

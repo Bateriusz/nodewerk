@@ -125,6 +125,21 @@ int main() {
     dense.active_voice_budget = 63;
     CHECK(!stream.Start(dense, channels, 0));
 
+    // The Studio package-bound authorization must admit the actual 65
+    // simultaneous voices, not apply the historical default of 64.
+    Song preview = MakeSong(0);
+    preview.version = 3; preview.count = 65;
+    preview.events.resize(65, {0, 4800, 440000, 15, 0, 0});
+    std::size_t required = 0;
+    CHECK(RequiredActiveVoices(preview, required) && required == 65);
+    CHECK(!stream.Start(preview, channels, 0));
+    preview.active_voice_budget = required;
+    CHECK(stream.Start(preview, channels, 0));
+    CHECK(stream.Render(sought.data(), sought.size()/2));
+    CHECK(Rms(std::vector<std::int16_t>(sought.begin(), sought.end()), 2, 0) > 0.0);
+    preview.events.back().tick = 4800;
+    CHECK(RequiredActiveVoices(preview, required) && required == 64);
+
     // Preserve NWAS v1 decode and mono rendering.
     Song v1{};
     v1.duration_ticks = 2000;

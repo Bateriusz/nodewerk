@@ -1081,6 +1081,22 @@ def test_authoring_session_recreates_device_when_resolution_changes() -> None:
     assert session.prepare(bundle, width=1280, height=720) == 1
     assert started == [(1280, 720)]
 
+    # Authorization follows the exact prepared bundle, including the same-
+    # package reuse path; ordinary legacy requests stay unchanged.
+    from dataclasses import replace
+    requests=[]
+    session._write=requests.append
+    session._read_response=lambda **kw: {"event":"audio-start","ok":True,"tick":7}
+    assert session.audio_command("audio-start 7")["ok"]
+    assert requests[-1]=="audio-start 7"
+    authorized=replace(bundle,audio_voice_budget=65)
+    session.prepare(authorized,width=1280,height=720)
+    assert session.audio_command("audio-start 7")["ok"]
+    assert requests[-1]=="audio-start 7 same-package 65"
+    session.prepare(bundle,width=1280,height=720)
+    assert session.audio_command("audio-start 7")["ok"]
+    assert requests[-1]=="audio-start 7"
+
 
 def test_toolchain_change_during_render_rejects_completion() -> None:
     import nw08_cache
