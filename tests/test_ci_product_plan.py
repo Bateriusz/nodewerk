@@ -468,6 +468,7 @@ def test_release_inputs_transfer_checks_configuration_without_copying_build_tree
 
 
 def test_derived_studies_are_native_targets_with_tracked_authority():
+    import subprocess
     from production_targets import select
     targets,_=select([])
     indexed={t["id"]:t for t in targets}
@@ -480,6 +481,17 @@ def test_derived_studies_are_native_targets_with_tracked_authority():
         assert t["input_roles"][d["geometry"]]=="import-geometry"
         assert t["input_roles"][d["song"]]=="runtime-song"
         assert t["manifest"] in t["inputs"]
+        # The native builder compares working-tree bytes to Git blobs.
+        # Require explicit LF checkout policy even when the portable job
+        # runs on Linux without core.autocrlf=true.
+        sources=[t["manifest"],d["scene"],d["geometry"],d["song"]]
+        attrs=subprocess.check_output(
+            ["git","check-attr","--cached","eol","--",*sources],
+            cwd=ROOT,text=True).splitlines()
+        assert attrs==[f"{path}: eol: lf" for path in sources]
+        for path in sources:
+            raw=subprocess.check_output(["git","show",f"HEAD:{path}"],cwd=ROOT)
+            assert (ROOT/path).read_bytes()==raw
         chosen,_=select([d["scene"]])
         assert [x["id"] for x in chosen]==[t["id"]]
     assert {"nw14.hotel_corridor.native","nw15.latchkey","nw15.umbra"}<=set(indexed)
