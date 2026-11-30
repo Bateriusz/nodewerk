@@ -616,8 +616,11 @@ def _derived_graph_source(repo_root, document, revision):
     """
     repo_root = repo_root.resolve()
     name = document["graph"]
-    path = (repo_root / name).resolve()
-    if (path.relative_to(repo_root).as_posix() != name or path.exists()
+    lexical = repo_root / name
+    path = lexical.resolve()
+    if (not path.is_relative_to(repo_root)
+            or path.relative_to(repo_root).as_posix() != name
+            or lexical.is_symlink() or path.exists()
             or not name.endswith(".nwgraph")):
         raise evidence.EvidenceError("invalid or shadowed derived graph path")
     sources = {}

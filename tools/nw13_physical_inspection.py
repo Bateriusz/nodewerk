@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import struct
 import tempfile
+import time
 
 import nw03_compiler
 import nw13_artifact_measure as measurement
@@ -97,6 +98,7 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                     pixels = oracle.render_crop(tick, rect)
                     handoff.copy_member(output, handoff.crop_name(tick, i), struct.pack(f"<{len(pixels)}f", *pixels))
         arms = {}
+        export_seconds = {}
         for name, path in handoff.ARMS.items():
             selection = dxr if name == "dxr" else None
             if native and selection:
@@ -106,7 +108,9 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                              "max_samples":r["samples"],"max_bounces":r["reflection_bounces"],"max_as_boxes":len(scene.objects),
                              "max_as_bytes":film_resources.policy(r)["max_acceleration_bytes"],
                              "max_memory_bytes":measurement.film_memory_budget(graph)}}
+            started = time.perf_counter()
             result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
+            export_seconds[name] = time.perf_counter() - started
             observed = describe(result)
             retain_arm_members(output / path, observed)
             if native:
@@ -116,8 +120,10 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                 if name == "fallback":
                     other = arms["common"]
                 elif name == "dxr":
+                    started = time.perf_counter()
                     other = describe(export(graph, root / "dxr-copy", root / "dxr-copy-build", template, dxc, audio,
                                             selection=selection, revision=revision))
+                    export_seconds["dxr-copy"] = time.perf_counter() - started
                 else:
                     other = None
                 if other is not None and any(other[k] != observed[k] for k in keys):
@@ -131,6 +137,6 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
     handoff.write_json(output / handoff.INSPECTION_INPUT, film.seal_bundle({
         "format": "nw13.inspection-build", "revision": revision, "tree": tree,
         "hosted_execution": "not_run", "image_reference": reference, "measured_sources": sources,
-        **({"graph_derivation": derivation} if derived_graph else {}),
+        **({"graph_derivation": derivation, "hosted_export_seconds": export_seconds} if derived_graph else {}),
         "render_size": [rendering["width"], rendering["height"]], "ticks": ticks, "arms": arms,
     }))

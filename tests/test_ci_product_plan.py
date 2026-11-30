@@ -483,3 +483,30 @@ def test_derived_studies_are_native_targets_with_tracked_authority():
         chosen,_=select([d["scene"]])
         assert [x["id"] for x in chosen]==[t["id"]]
     assert {"nw14.hotel_corridor.native","nw15.latchkey","nw15.umbra"}<=set(indexed)
+
+
+def test_derived_target_rejects_tracked_graph_shadow(tmp_path):
+    import subprocess
+    from production_targets import select
+    def write(name,obj):
+        p=tmp_path/name;p.parent.mkdir(parents=True,exist_ok=True)
+        p.write_text(json.dumps(obj),encoding="utf-8")
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=tmp_path,text=True)
+    git("init","-q")
+    git("config","user.name","Derived target fixture")
+    git("config","user.email","fixture@example.invalid")
+    d={"id":"study","format":"nw13.production","rendering":{"work_profile":"production-v1"},
+       "graph":"study.nwgraph","scene":"scene.json","geometry":"geometry.json","song":"score.json"}
+    write("study.study.json",d)
+    for k in ("scene","geometry","song"):write(d[k],{})
+    write("ci/production-targets.v1.json",{"version":1,"current":"study","native":{
+        "study":{"manifest":"study.study.json","graph_authority":"derived-from-tracked-json"}},
+        "reference_sources":[]})
+    git("add",".");git("commit","-qm","derived target")
+    targets,_=select([],tmp_path)
+    assert d["graph"] not in targets[0]["inputs"]
+    write(d["graph"],{})
+    git("add",".");git("commit","-qm","shadow derived graph")
+    with pytest.raises(ValueError,match="derived graph"):
+        select([],tmp_path)
