@@ -14,7 +14,8 @@ a CSG operation, and every hierarchy is cycle-checked before evaluation.
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left,bisect_right
+from functools import cached_property
 from operator import attrgetter
 import math
 from dataclasses import dataclass, field
@@ -218,6 +219,7 @@ class Light:
     color: Vec3
     intensity: float
     range: float
+    position_track: TypedTrack | None = None
 
 
 @dataclass(frozen=True)
@@ -265,6 +267,19 @@ class Scene:
     bounds_min: Vec3
     bounds_max: Vec3
     source: dict[str, Any]
+    film_lanes: tuple | None = None
+    film_resets: tuple[int,...] = ()
+    film_emitter_schedule: tuple = ((), ())
+    film_tree: tuple | None = None
+    film_light_tree: tuple | None = None
+
+    @cached_property
+    def contiguous_shots(self):
+        return self.shots[0].start_tick==0 and all(a.end_tick==b.start_tick for a,b in zip(self.shots,self.shots[1:]))
+
+    @cached_property
+    def cue_ids(self):
+        return frozenset(c["id"] for c in self.cues)
 
     def contains_point(self, point: Vec3) -> bool:
         return all(self.bounds_min[i] <= point[i] <= self.bounds_max[i] for i in range(3))
@@ -322,7 +337,7 @@ def compile_scene(
             [_diagnostic("scene_schema_version", "scene must use nw13.scene version 1")],
         )
     duration = document.get("duration_ticks")
-    if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= TICK_RATE_HZ * 3600:
+    if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 0xfffffffe:
         raise SceneError(
             "scene duration_ticks is outside the bounded timeline",
             [_diagnostic("scene_invalid_duration", "scene duration_ticks is outside the bounded timeline")],
@@ -381,6 +396,7 @@ def compile_scene(
             color=_vec3(entry.get("color", [1, 1, 1]), f"light {identifier}.color"),
             intensity=intensity,
             range=light_range,
+            position_track=_parse_track("transform.position",entry["position_track"],duration) if "position_track" in entry else None,
         )
 
     objects_doc = document.get("objects", [])
@@ -673,7 +689,7 @@ def _check_scene_bounds(
                 [_diagnostic("scene_bounds_exceeded", "object world-space extents exceed scene bounds", object_id=obj.id, minimum=bounds[0], maximum=bounds[1])],
             )
     for light in scene.lights.values():
-        if not scene.contains_point(light.position):
+        if not scene.contains_point(light.position) or (light.position_track and any(not scene.contains_point(k.value) for k in light.position_track.keys)):
             raise SceneError(
                 f"light {light.id} position exceeds scene bounds",
                 [_diagnostic("scene_bounds_exceeded", "light position exceeds scene bounds", light_id=light.id)],
@@ -769,21 +785,19 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
     """
     if tick < 0:
         tick = 0.0
-    active = None
-    for shot in scene.shots:
-        if shot.start_tick <= tick < shot.end_tick:
-            active = shot
-            break
-    if active is None:
-        active = scene.shots[-1]
+    if scene.contiguous_shots:
+        i=bisect_right(scene.shots,tick,key=attrgetter("start_tick"))-1
+        active=scene.shots[i]
+        previous=scene.shots[i-1] if i else None
+    else:
+        # Generic scene documents may expose overlapping parallel cameras.
+        # Retain their historical first-matching selection outside the film ABI.
+        active=next((s for s in scene.shots if s.start_tick<=tick<s.end_tick),scene.shots[-1])
+        previous=next((s for s in reversed(scene.shots) if s.end_tick==active.start_tick),None)
     cut = active.start_tick in scene.cuts and tick < active.start_tick + 1
     current = _pose_state(active, tick, 0.0, cut)
     # Transition into this shot is evaluated at the shot start.
     if active.transition != "cut" and active.transition_ticks > 0:
-        previous = None
-        for shot in scene.shots:
-            if shot.end_tick == active.start_tick:
-                previous = shot
         if previous is not None and active.start_tick <= tick < active.start_tick + active.transition_ticks:
             alpha = (tick - active.start_tick) / active.transition_ticks
             if active.transition == "smoothstep":
@@ -917,14 +931,21 @@ class FilmTimeline:
     events: tuple[dict[str, Any], ...]
 
     def at(self, presentation: int) -> dict[str, Any]:
-        span = next((item for item in self.spans if presentation < item.end), self.end_state)
+        i=bisect_right(self.spans,presentation,key=attrgetter("end"))
+        span=self.spans[i] if i<len(self.spans) else self.end_state
         offset = max(0, presentation - span.start) if span is not self.end_state else 0
         return {"action_tick": span.action + offset * span.speed,
                 "direction": span.direction, "frozen": span.frozen, "generation": 0}
 
-    def cue_onsets(self, cue_id: str) -> tuple[int, ...]:
-        return tuple(event["presentation_tick"] for event in self.events
-                     if event["kind"] == "cue" and event["cue_id"] == cue_id)
+    @cached_property
+    def onsets(self):
+        by_id={}
+        for e in self.events:
+            if e["kind"]=="cue":by_id.setdefault(e["cue_id"],[]).append(e["presentation_tick"])
+        return {k:tuple(v) for k,v in by_id.items()}
+
+    def cue_onsets(self,cue_id:str)->tuple[int,...]:
+        return self.onsets.get(cue_id,())
 
 
 def compile_film_timeline(scene: Scene, commands: Mapping[str, int]) -> FilmTimeline:

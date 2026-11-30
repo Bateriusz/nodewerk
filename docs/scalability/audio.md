@@ -27,9 +27,9 @@ and 64 *simultaneous* voices, not 64 events in a song. The estimate accounts for
 expanded events, instruments, keys, and active voices. A specialized player is
 bound to a checksummed score and embeds its verified actual peak. Generic native
 hosts can pass `AudioResources` into `DecodeSong` to select their own admission
-budget. The Studio package host reads its independently selected native preview
-CPU budget from `NODEWERK_AUDIO_MAX_ACTIVE_VOICES` (positive integer; default
-64), including across package reloads. Offline RIFF output is separately bound
+budget. The unchanged Studio preview host uses the 64 simultaneous voice
+default. Studio preview above that budget is not part of this checkpoint.
+Offline RIFF output is separately bound
 by that file format’s 32-bit chunk length, not by playback duration. The NWP package retains its independent section/input memory limits.
 Physical CPU budget and endpoint qualification still need actual measurements.
 

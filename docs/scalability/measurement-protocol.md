@@ -63,3 +63,6 @@ the sample and disclose the raw observations. No percentage waiver or blanket
   `tests/nw13_audio_contract.cpp` checks chunk and seek PCM. Hotel Corridor's
   legacy native WAV SHA-256 remains `af9240e45dd482acccff553ca154c7b930c8cf5f5c3a847066a40ba631b9d258`.
   No Windows/physical endpoint timing can be inferred from portable tests.
+
+Implementation disposition and reproducible controls: [limit register v1](limit-register-v1.md).
+The above baseline register is a historical inventory of the start point, not a list of still-open code changes.

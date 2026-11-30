@@ -12,6 +12,10 @@ MAX_GROUPS = 65535
 # validates buffer dimensions and the native player queries its allocation.
 DEFAULT = {"max_surface_bytes": nwp.MAX_BUFFER_BYTES,
            "max_scene_bytes": nwp.MAX_BLOB_BYTES,
+           "max_acceleration_bytes": 64*1024**2,
+           "max_particle_projections": 512*1024**2,
+           "max_particle_coverage_tests": 8*1024**3,
+           "max_emitter_schedule_tests": 64*1024**2,
            "max_pixel_iterations": 4*1024*1024,
            "max_dispatch_samples": 64*1024*1024}
 
@@ -33,42 +37,145 @@ def cohort(leaf_boxes,weights,distance):
     For boxes of side <= D, centers of any two intersected boxes differ
     by <= 2D in each axis. Larger boxes always count. No O(N^2) pair scan.
     """
+    boxes=list(leaf_boxes);weights=list(weights)
+    # For any hit, the midpoint of the finite ray segment lies inside the
+    # expanded leaf interval on each axis. Each 1D maximum overlap is an
+    # independent conservative upper bound, including very large boxes.
+    axial=sum(weights)
+    for axis in range(3):
+        events=[]
+        for (lo,hi),w in zip(boxes,weights,strict=True):
+            events.extend(((lo[axis]-distance/2,0,w),(hi[axis]+distance/2,1,-w)))
+        peak=now=0
+        for _,_,delta in sorted(events):
+            now+=delta;peak=max(peak,now)
+        axial=min(axial,peak)
+    if not distance:return axial
     cells=defaultdict(int)
     always=0
-    for (lo,hi),weight in zip(leaf_boxes,weights,strict=True):
+    for (lo,hi),weight in zip(boxes,weights,strict=True):
         if any(b-a>distance for a,b in zip(lo,hi)):
             always+=weight
         else:
             cells[tuple(math.floor((a+b)*.5/distance) for a,b in zip(lo,hi))]+=weight
-    if len(cells)<2:return always+sum(cells.values())
+    if len(cells)<2:return axial
     offsets=list(product(range(-2,3),repeat=3))
-    return always+max(sum(cells.get((x+a,y+b,z+c),0) for a,b,c in offsets) for x,y,z in cells)
+    return min(axial,always+max(sum(cells.get((x+a,y+b,z+c),0) for a,b,c in offsets) for x,y,z in cells))
+
+def tested_nodes(tree,distance):
+    if tree is None:return 0
+    # A ray tests the root and both children of each INTERSECTED internal
+    # node. Counting only a conservative spatial cohort of the internals is
+    # tighter than charging two tests per authored instance for every pixel.
+    boxes=[];stack=[tree]
+    while stack:
+        lo,hi,children=stack.pop()
+        if not isinstance(children,int):
+            boxes.append((lo,hi));stack.extend(children)
+    return 1+2*cohort(boxes,(1 for _ in boxes),distance)
+
+def track_work(track):
+    # Endpoint tests plus a conservative ceil(log2(N)) lower-bound search.
+    return 2+(len(track.keys)-1).bit_length() if track else 0
+
+
+def frame_work(scene):
+    """Exact contracted frame counts + upper-bound authored key probes.
+
+    Matches NFS1 offline static-run compression and frameAt's immediate-parent
+    jump for animated objects. Evaluate every logical parent once, in O(N).
+    """
+    costs={}; after_static={}
+    for obj in scene.objects.values():
+        chain=[]; current=obj
+        while current is not None and current.id not in costs:
+            chain.append(current);current=scene.objects.get(current.parent)
+        for current in reversed(chain):
+            parent=scene.objects.get(current.parent)
+            if current.tracks:
+                upstream=costs.get(current.parent,0)
+                costs[current.id]=1+sum(track_work(t) for t in current.tracks.values())+upstream
+            else:
+                ancestor=after_static[parent.id] if parent and not parent.tracks else current.parent
+                after_static[current.id]=ancestor
+                costs[current.id]=1+costs.get(ancestor,0)
+    return costs
+
 
 def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report,box_generator):
     policy_=policy(rendering)
     require("RGBA32F raster bytes",dispatch.width*dispatch.height*16,min(policy_["max_surface_bytes"],nwp.MAX_BUFFER_BYTES),
             "reduce the actual raster or select a backend/resource budget that holds the surface")
     radius=effects.get("bloom",{}).get("radius",0)
-    shared=(8+2*radius)**2*(16 if history else 12)+(4+emitter.count*16 if emitter else 0)
+    shared=(8+2*radius)**2*(20 if emitter else 16)+(4+64*16 if emitter else 0)
     require("group shared bytes",shared,TGSM,"reduce bloom halo/active tile particles or split the pass")
     fields={}
     # graph_geometry returns unique definitions in child-before-parent order.
     for key,r in recipes.items():
         factor=math.prod(r["parameters"]["counts"]) if r["operator"]=="nw.geom.repeat" else 1
+        if r["operator"]=="nw.geom.repeat" and r["children"][0]["operator"] in {"nw.geom.box","nw.geom.sphere"}:factor=1
         fields[key]=(32 if r["operator"]=="nw.geom.displace" else 1)+factor*sum(fields[c["id"]] for c in r["children"])
     objects=list(scene.objects.values())
     boxes=list(box_generator(scene,bounds,rendering["epsilon"]))
-    field_weight=cohort(boxes,(fields[o.geometry] for o in objects),rendering["max_distance"])
-    rays=(1+rendering["reflection_bounces"])*(1+(len(scene.lights) if rendering["shadows"] else 0))
-    steps=rendering["samples"]*rays*(field_weight*(rendering["max_steps"]+6)+2*len(objects)-1)
+    # A shadow ray can be longer than a primary ray. Charge its real finite light range.
+    reach=max([rendering["max_distance"],*([l.range for l in scene.lights.values()] if rendering["shadows"] else [])])
+    field_weight=cohort(boxes,(fields[o.geometry] for o in objects),reach)
+    import film_effects
+    batch,enabled,lights=scene.film_lanes
+    emitters=film_effects.lanes(batch)
+    active_lights=film_effects.peak((1,lights.get(key)) for key in scene.lights)
+    active_particles=film_effects.peak((e.count,enabled[e.id]) for e in emitters)
+    passes=report["max_scene_passes"]
+    projections=passes*math.prod(report["dispatch_groups"])*active_particles
+    coverage=passes*report["tile_slots_per_pass"]*active_particles
+    require("particle projections",projections,policy_["max_particle_projections"],"stagger cue lanes, split emitters, or select a measured projection budget")
+    require("particle coverage candidates",coverage,policy_["max_particle_coverage_tests"],"reduce active sprite overlap, tile halo, or select a measured coverage budget")
+    rays=(1+rendering["reflection_bounces"])*(1+(active_lights if rendering["shadows"] else 0))
+    nodes=tested_nodes(scene.film_tree,reach)
+    light_nodes=tested_nodes(scene.film_light_tree,0)
+    # Every candidate reconstructs a frame; shading reconstructs the winning
+    # frame once more for its normal. Candidate and final-hit costs are distinct.
+    cost=frame_work(scene)
+    frame_cohort=cohort(boxes,(cost[o.id] for o in objects),reach)
+    frame_limit=max(cost.values())
+    # Posting a light as inactive doesn't skip its track/window lookup. Only
+    # the spatial influence tree can prune those candidate lanes.
+    from film_scene_table import influence_boxes
+    light_work=cohort(influence_boxes(scene),
+         (track_work(l.position_track)+len(lights.get(l.id,())).bit_length() for l in scene.lights.values()),0)
+    shot_cost=[track_work(sh.position_track)+track_work(sh.target_track) for sh in scene.shots]
+    camera_work=(len(scene.shots)-1).bit_length()+max(
+        c+(shot_cost[i-1] if i and scene.shots[i].transition!="cut" and scene.shots[i].transition_ticks else 0)
+        for i,c in enumerate(shot_cost))
+    history_work=(2*camera_work+len(scene.film_resets).bit_length()+1) if history and history.weight>0 else 0
+
+    steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
+                               +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
+    # Admission is per output pixel per pass. The dispatched compositor is a
+    # separate pass and reads the camera at both current and predecessor time.
+    steps=max(steps,history_work)
     require("worst pixel traversal iterations",steps,policy_["max_pixel_iterations"],
             "partition distant geometry, reduce active ray work, or select a measured max_pixel_iterations")
     samples=report["scene_samples_per_pass"]*rendering["samples"]*report["max_scene_passes"]
     require("dispatch shading samples",samples,policy_["max_dispatch_samples"],"reduce halo/samples or raise max_dispatch_samples after profiling")
     from film_scene_table import OBJECT,FIELD,MATERIAL,KEY,BRANCH,HEADER
     unique_tracks={track.keys for obj in objects for track in obj.tracks.values()}
-    size=HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
+    from film_scene_table import LIGHT,EMITTER,VELOCITY,WINDOW,SHOT
+    unique_tracks.update(t.keys for t in [*(l.position_track for l in scene.lights.values()),*(e.origin_track for e in emitters)] if t)
+    unique_tracks.update(t.keys for shot in scene.shots for t in (shot.position_track,shot.target_track) if t)
+    extra=4*len(scene.film_resets)+BRANCH.size*max(0,2*len(scene.lights)-1)+SHOT.size*len(scene.shots)+LIGHT.size*len(scene.lights)+EMITTER.size*len(emitters)+VELOCITY.size*sum(e.count for e in emitters)+WINDOW.size*sum(len(w) for w in [*enabled.values(),*lights.values()] if w)
+    size=extra+HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
+    available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
+    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
+    scene.film_emitter_schedule=schedule,indices
+    size+=12*len(schedule)+4*len(indices)
+    emitter_tests=passes*math.prod(report["dispatch_groups"])*tests
+    require("emitter schedule lookups",emitter_tests,policy_["max_emitter_schedule_tests"],
+            "stagger cues, allow storage for indexed activity, or select a measured dispatch schedule budget")
     require("immutable scene table bytes",size,min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES),"reuse curves/materials or split the scene")
     return dict(report, historical_whole_frame_units=report["work_units"],work_units=steps,work_limit=policy_["max_pixel_iterations"],
-                units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,
-                scene_table_bytes=size,group_shared_bytes=shared,dispatch_shading_samples=samples)
+                units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
+                candidate_frame_iterations=frame_cohort,max_hit_frame_iterations=frame_limit,camera_lookup_iterations=camera_work,history_lookup_iterations=history_work,light_lookup_iterations=light_work,
+                max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
+                emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,
+                max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,group_shared_bytes=shared,dispatch_shading_samples=samples)

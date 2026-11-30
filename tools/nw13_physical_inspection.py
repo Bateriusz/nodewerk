@@ -93,7 +93,12 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
         for name, path in handoff.ARMS.items():
             selection = dxr if name == "dxr" else None
             if native and selection:
-                selection = {**selection, "budgets": {**selection["budgets"], "max_memory_bytes": measurement.film_memory_budget(graph)}}
+                import film_resources
+                r=settings["rendering"]
+                selection = {**selection, "budgets": {**selection["budgets"],"max_ray_length":r["max_distance"],
+                             "max_samples":r["samples"],"max_bounces":r["reflection_bounces"],"max_as_boxes":len(scene.objects),
+                             "max_as_bytes":film_resources.policy(r)["max_acceleration_bytes"],
+                             "max_memory_bytes":measurement.film_memory_budget(graph)}}
             result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
             observed = describe(result)
             retain_arm_members(output / path, observed)

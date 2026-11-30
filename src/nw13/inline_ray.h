@@ -16,7 +16,10 @@ using Microsoft::WRL::ComPtr;
 inline constexpr D3D12_SHADER_BYTECODE kShader{kFilmRayDxil, sizeof(kFilmRayDxil)};
 inline constexpr UINT kBoxCount = static_cast<UINT>(std::size(kFilmRayBounds));
 static_assert(kBoxCount > 0 && std::size(kFilmRayBounds) <= UINT32_MAX);
-inline constexpr UINT64 kAccelerationBudget = 16ull * 1024 * 1024;
+#ifndef NW_FILM_AS_BUDGET
+#define NW_FILM_AS_BUDGET (16ull * 1024 * 1024) // historical qualification payload
+#endif
+inline constexpr UINT64 kAccelerationBudget = NW_FILM_AS_BUDGET;
 
 inline bool Supported(ID3D12Device* device) {
     D3D12_FEATURE_DATA_SHADER_MODEL shader{D3D_SHADER_MODEL_6_5};

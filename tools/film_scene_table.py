@@ -16,7 +16,14 @@ FIELD = struct.Struct("<7f")
 MATERIAL = struct.Struct("<9f")
 BRANCH = struct.Struct("<3fI3fI")
 KEY = struct.Struct("<I3fI")
-HEADER = struct.Struct("<12I")
+LIGHT=struct.Struct("<8f4I")
+EMITTER=struct.Struct("<4I3f2I3f4f3f2I4f")
+VELOCITY=struct.Struct("<3f")
+WINDOW=struct.Struct("<2I")
+SHOT=struct.Struct("<4I13f4I")
+RESET=struct.Struct("<I")
+ACTIVITY = struct.Struct("<3I")
+HEADER = struct.Struct("<30I")
 RESOURCE_ID = 6
 PARAMETER = "nw.buffer.init.6"
 
@@ -35,6 +42,34 @@ def flatten(tree):
         rows[index] = (*lo, len(rows), *hi, leaf)
     visit(tree)
     return rows
+
+
+def swept_emitter(e):
+    positions=[e.origin]+([k.value for k in e.origin_track.keys] if e.origin_track else [])
+    low=tuple(min(p[i] for p in positions) for i in range(3))
+    high=tuple(max(p[i] for p in positions) for i in range(3))
+    center=tuple((a+b)*.5 for a,b in zip(low,high))
+    life=(e.lifetime_steps-1)/120
+    radius=math.dist(low,high)*.5+e.speed_max*life+.5*math.sqrt(sum(g*g for g in e.gravity))*life**2
+    return (*center,radius+max(1e-5,3e-6*max(radius,*map(abs,center))))
+
+def influence_boxes(scene):
+    for light in scene.lights.values():
+        positions=[light.position]+([k.value for k in light.position_track.keys] if light.position_track else [])
+        # Interpolants stay between endpoints. Outward slack protects float32 quantization.
+        slop=max(1e-5,max(light.range,*[abs(x) for pos in positions for x in pos])*3e-6)
+        yield (tuple(min(p[k] for p in positions)-light.range-slop for k in range(3)),
+               tuple(max(p[k] for p in positions)+light.range+slop for k in range(3)))
+
+def ordered_tree(boxes):
+    """Contiguous preorder subtrees preserve the original order of all light additions."""
+    def visit(a,b):
+        if b==a+1:return (*boxes[a],a)
+        mid=(a+b)//2;l=visit(a,mid);r=visit(mid,b)
+        low=tuple(min(x,y) for x,y in zip(l[0],r[0]))
+        high=tuple(max(x,y) for x,y in zip(l[1],r[1]))
+        return (low,high,(l,r))
+    return visit(0,len(boxes)) if boxes else None
 
 
 def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
@@ -62,19 +97,16 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
             cached[cur.id]=jump,local
     curves = bytearray()
     indexed = {}
-    rows = bytearray()
+    def curve(track):
+        if not track:return 0,0
+        if track.keys not in indexed:
+            indexed[track.keys]=len(curves)//KEY.size
+            for key in track.keys:
+                curves.extend(KEY.pack(key.tick,*key.value,("linear","step","smoothstep").index(key.interpolation)))
+        return indexed[track.keys],len(track.keys)
+    rows=bytearray()
     for obj in objects:
-        spans = []
-        for channel in ("position","rotation","scale"):
-            track = obj.tracks.get(f"transform.{channel}")
-            if not track:
-                spans.extend((0,0))
-                continue
-            if track.keys not in indexed:
-                indexed[track.keys] = len(curves)//KEY.size
-                for key in track.keys:
-                    curves.extend(KEY.pack(key.tick,*key.value,("linear","step","smoothstep").index(key.interpolation)))
-            spans.extend((indexed[track.keys],len(track.keys)))
+        spans=[v for channel in ("position","rotation","scale") for v in curve(obj.tracks.get("transform."+channel))]
         rows.extend(OBJECT.pack(object_ids.get(obj.parent,NONE),geometry_ids[obj.geometry],material_ids[obj.material],
                                 *obj.position,*obj.rotation,*obj.scale,*spans,cached[obj.id][0],
                                 *(v for row in cached[obj.id][1] for v in row)))
@@ -86,7 +118,33 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
     materials = b"".join(MATERIAL.pack(*m.base_color[:3],*m.emission,m.roughness,m.metallic,m.specular)
                          for m in scene.materials.values())
     branches = b"".join(BRANCH.pack(*row) for row in flatten(tree))
-    tables = (rows, fields, materials, branches, curves)
+    import film_effects,nw13_particles
+    ems,enabled,gated=scene.film_lanes or (None,{}, {})
+    lights=bytearray();emitters=bytearray();velocities=bytearray();windows=bytearray()
+    def wins(spans):
+        if spans is None:return 0,NONE
+        at=len(windows)//WINDOW.size
+        for a,b in spans:windows.extend(WINDOW.pack(a,b))
+        return at,len(spans)
+    for light in scene.lights.values():
+        lights.extend(LIGHT.pack(*light.position,*light.color,light.intensity,light.range,*curve(light.position_track),*wins(gated.get(light.id))))
+    for e in film_effects.lanes(ems):
+        start=len(velocities)//VELOCITY.size
+        emitters.extend(EMITTER.pack(start,e.count,e.lifetime_steps,0,*e.origin,*curve(e.origin_track),*e.gravity,
+                                    e.drag,e.size_start,e.size_end,e.depth_bias,*scene.materials[e.material].base_color[:3],*wins(enabled[e.id]),*swept_emitter(e)))
+        for i in range(e.count):velocities.extend(VELOCITY.pack(*nw13_particles._spawn(e,i,0).velocity))
+    shots=bytearray()
+    for shot in scene.shots:
+        shots.extend(SHOT.pack(shot.start_tick,shot.end_tick,shot.transition_ticks,
+                     ("cut","linear","smoothstep").index(shot.transition),*shot.position,*shot.target,*shot.up,
+                     shot.fov_degrees,shot.aspect,shot.near,shot.far,*curve(shot.position_track),*curve(shot.target_track)))
+    lighting_tree=scene.film_light_tree
+    lighting=b"".join(BRANCH.pack(*row) for row in flatten(lighting_tree)) if lighting_tree else b""
+    resets=b"".join(RESET.pack(t) for t in scene.film_resets)
+    schedule,refs=scene.film_emitter_schedule
+    activity=b"".join(ACTIVITY.pack(*row) for row in schedule)
+    active_ids=b"".join(RESET.pack(index) for index in refs)
+    tables = (rows,fields,materials,branches,curves,lights,emitters,velocities,windows,shots,lighting,resets,activity,active_ids)
     offsets = []
     offset = HEADER.size
     for table in tables:
@@ -95,38 +153,116 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
     if offset > 0xffffffff:
         raise ValueError(f"film scene table requires {offset} bytes; addressable 4294967295. Split the scene.")
     return HEADER.pack(0x3153464e,1,len(objects),len(fields)//FIELD.size,len(material_ids),
-                       len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets)+b"".join(tables)
+                       len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets[:5],
+                       *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)
 
 
 def validate(data):
     """Independent wire checks before a scene table is uploaded to the GPU."""
     if len(data)<HEADER.size:
         return False
-    magic,ver,n,g,m,b,k,*starts=HEADER.unpack_from(data)
+    magic,ver,n,g,m,b,k,*sections=HEADER.unpack_from(data)
+    starts=sections[:5]+sections[5::2]; extra=sections[6::2]
     if (magic,ver)!=(0x3153464e,1) or not n or not g or not m or b!=2*n-1:
         return False
-    sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k)
+    sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k,*(fmt.size*c for fmt,c in zip((LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET),extra)))
     at=HEADER.size
     for start,size in zip(starts,sizes,strict=True):
         if start!=at: return False
         at+=size
     if at!=len(data): return False
-    parents=[]
-    for i in range(n):
-        parent,field,material,*rest=OBJECT.unpack_from(data,starts[0]+i*OBJECT.size)
+    from array import array
+    def rows(fmt,section):
+        return fmt.iter_unpack(memoryview(data)[starts[section]:starts[section]+sizes[section]])
+    # Prefix inversions make validation linear even for adversarial shared
+    # curve spans: never re-scan the full key table for each object.
+    bad_key=array("I",[0]);prior=0
+    for t,x,y,z,mode in rows(KEY,4):
+        if mode>2 or not all(math.isfinite(v) for v in (x,y,z)):return False
+        bad_key.append(bad_key[-1]+int(t<prior));prior=t
+    bad_win=array("I",[0]);prior=0
+    for a,end in rows(WINDOW,8):
+        if a>=end:return False
+        bad_win.append(bad_win[-1]+int(a<prior));prior=end
+    def valid_span(start,count,prefix):
+        return start+count<len(prefix) and (count<2 or prefix[start+count]==prefix[start+1])
+    def gated(start,count):return (count==NONE and start==0) or valid_span(start,count,bad_win)
+    for row in rows(FIELD,1):
+        if not all(math.isfinite(v) for v in row) or any(a>b for a,b in zip(row[:3],row[3:6])) or not row[6]>0:return False
+    if any(not math.isfinite(v) for fmt,section in ((MATERIAL,2),(VELOCITY,7)) for row in rows(fmt,section) for v in row):return False
+    parents=[];jumps=[]
+    for parent,field,material,*rest in rows(OBJECT,0):
         if (parent!=NONE and parent>=n) or field>=g or material>=m or not all(math.isfinite(v) for v in rest[:9]): return False
-        parents.append(parent)
-        if (rest[15]!=NONE and rest[15]>=n) or not all(math.isfinite(v) for v in rest[16:]):return False
-        for start,count in zip(rest[9:15:2],rest[10:15:2],strict=True):
-            if start+count>k: return False
-    done=set()
-    for i in range(n):
-        path=set()
-        while i!=NONE and i not in done:
-            if i in path:return False
-            path.add(i);i=parents[i]
-        done.update(path)
-    for i in range(b):
-        *_,end, x,y,z,leaf=BRANCH.unpack_from(data,starts[3]+i*BRANCH.size)
-        if end<=i or end>b or (leaf!=NONE and (leaf>=n or end!=i+1)):return False
+        jump=rest[15]
+        if (jump!=NONE and jump>=n) or not all(math.isfinite(v) for v in rest[16:]):return False
+        spans=list(zip(rest[9:15:2],rest[10:15:2],strict=True))
+        if any(not valid_span(a,c,bad_key) for a,c in spans):return False
+        parents.append(parent);jumps.append(parent if any(c for _,c in spans) else jump)
+    for chain in (parents,jumps):
+        done=set()
+        for i in range(n):
+            path=set()
+            while i!=NONE and i not in done:
+                if i in path:return False
+                path.add(i);i=chain[i]
+            done.update(path)
+    def tree(section,count):
+        total=max(0,2*count-1)
+        if sizes[section]!=BRANCH.size*total:return False
+        leaves=bytearray(count);base=starts[section]
+        for i,row in enumerate(rows(BRANCH,section)):
+            lo=row[:3];hi=row[4:7];end=row[3];leaf=row[7]
+            if not all(math.isfinite(v) for v in (*lo,*hi)) or any(a>b for a,b in zip(lo,hi)):return False
+            if end<=i or end>total or (i==0 and end!=total):return False
+            if leaf!=NONE:
+                if leaf>=count or end!=i+1 or leaves[leaf]:return False
+                leaves[leaf]=1
+            else:
+                if i+1>=end:return False
+                split=struct.unpack_from("<I",data,base+BRANCH.size*(i+1)+12)[0]
+                if split<=i+1 or split>=end or struct.unpack_from("<I",data,base+BRANCH.size*split+12)[0]!=end:return False
+        return all(leaves)
+    if not tree(3,n) or not tree(10,extra[0]):return False
+    for row in rows(LIGHT,5):
+        if not all(math.isfinite(x) for x in row[:8]) or not valid_span(*row[8:10],bad_key) or not gated(*row[-2:]):return False
+    for row in rows(EMITTER,6):
+        if (row[1]==0 or not row[2] or row[0]+row[1]>extra[2] or row[3]!=0 or not valid_span(row[7],row[8],bad_key)
+                or not gated(*row[19:21]) or row[24]<0 or not all(math.isfinite(v) for v in (*row[4:7],*row[9:19],*row[21:]))):return False
+    if not extra[4]:return False
+    previous=0
+    for a,end,duration,mode,*r in rows(SHOT,9):
+        if a!=previous or end<=a or mode>2 or duration>end-a or not all(math.isfinite(v) for v in r[:13]) or not valid_span(*r[-4:-2],bad_key) or not valid_span(*r[-2:],bad_key):return False
+        previous=end
+    prev=-1
+    for (tick,) in rows(RESET,11):
+        if tick<=prev or tick>previous:return False
+        prev=tick
+    if not extra[7]:return extra[8]==0  # direct path uses authoritative windows
+    # Independent sweep. Each declared interval must contribute an ID to its
+    # start row. Bound even shared spans by real reference bytes before expansion.
+    needed=sum(1 if v[20]==NONE else v[20] for v in rows(EMITTER,6))
+    if needed>extra[8]:return False
+    changes={0:[]}
+    for i,v in enumerate(rows(EMITTER,6)):
+        first,count=v[19:21]
+        if count==NONE:
+            changes[0].append((i,1))
+        else:
+            for j in range(first,first+count):
+                a,b=WINDOW.unpack_from(data,starts[8]+8*j)
+                if b>previous+1:return False
+                changes.setdefault(a,[]).append((i,1));changes.setdefault(b,[]).append((i,-1))
+    if len(changes)!=extra[7]:return False
+    live=bytearray(extra[1]);active=0;at=0
+    for expected,(tick,first,count) in zip(sorted(changes),rows(ACTIVITY,12),strict=True):
+        if tick!=expected or first!=at or first+count>extra[8]:return False
+        for i,delta in changes[tick]:
+            live[i]+=delta;active+=delta
+        if count!=active:return False
+        at+=count;prev_id=-1
+        for i in range(first,at):
+            index=RESET.unpack_from(data,starts[13]+4*i)[0]
+            if not prev_id<index<extra[1] or not live[index]:return False
+            prev_id=index
+    if at!=extra[8]:return False
     return True

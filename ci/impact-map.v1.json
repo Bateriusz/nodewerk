@@ -59,7 +59,11 @@
         "src/graph/**",
         "src/common/**",
         "shaders/fixture*",
-        "fixtures/graphs/**"
+        "fixtures/graphs/**",
+        "src/audio/**",
+        "fixtures/audio/**",
+        "src/package/**",
+        "tools/nwp_package.py"
       ],
       "propagates_to": [
         "nw01",
@@ -180,7 +184,12 @@
         "src/nw11/*probe*",
         "tools/nw15/**",
         "productions/nw15/**",
-        "tests/test_nw15_*.py"
+        "tests/test_nw15_*.py",
+        "tools/film_*.py",
+        "tools/geometry_dag.py",
+        "tests/test_film_scene_scalability.py",
+        "tests/test_geometry_dag_scale.py",
+        "fixtures/film-scale/**"
       ],
       "propagates_to": []
     }

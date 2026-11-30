@@ -93,5 +93,234 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
         options=json.loads(root.params["production"][0]);options["rendering"]["resource_budget"]={name:1}
         root.params["production"]=[json.dumps(options)]
         with pytest.raises(ValueError,match="requires.*available"):film.admit_film(graph,root)
-    damaged=bytearray(blob);struct.pack_into("<I",damaged,48,0)
+    damaged=bytearray(blob);struct.pack_into("<I",damaged,wire.HEADER.size,0)
     assert not wire.validate(damaged)
+
+
+def effect_crowd():
+    graph,root=scaled(65)
+    scene=json.loads(root.params["scene"][0]);settings=json.loads(root.params["production"][0])
+    base=settings["particles"].pop("emitter");settings.pop("flash")
+    settings["particles"]["emitters"]=[];settings["flashes"]=[]
+    for i in range(4):
+        cue="spark"+str(i)
+        scene["cues"].append({"id":cue,"kind":"flash","policy":"one-shot","tick":800+400*i})
+        keys=[{"tick":j*960,"value":[i*.1+j*.001,1.5,2],"interpolation":"linear"} for j in range(32)]
+        settings["particles"]["emitters"].append(dict(base,id=f"burst{i}",count=180+i,seed=22+i,
+                    lifetime_ticks=120000,origin_track={"keys":keys},active_cue={"cue":cue,"duration_ticks":4000}))
+        settings["flashes"].append({"cue":cue,"duration_ticks":4000,"light":f"extra{i}"})
+        light=next(l for l in scene["lights"] if l["id"]==f"extra{i}")
+        light["position_track"]={"keys":keys}
+    shot=scene["cameras"][0]["shots"][0].copy();shot.pop("position_track")
+    scene["cameras"][0]["shots"]=[dict(shot,id="shot"+str(k),start_tick=k*24000,end_tick=(k+1)*24000,
+                                    position=[k*.05,1.6,5.2],transition="smoothstep",transition_ticks=800) for k in range(12)]
+    root.params["scene"]=[json.dumps(scene)];root.params["production"]=[json.dumps(settings)]
+    return graph,root
+
+
+def test_moving_overlapping_effects_shared_storage_freeze_seek_and_last_sprite(tmp_path,monkeypatch):
+    import film_effects
+    import nw13_particles as particles
+    graph,root=effect_crowd()
+    (_,recipes,bounds,scene,settings,emitters),dispatch,report=film.admit_film(graph,root)
+    oracle=film.FrameOracle(graph,root)
+    assert report["peak_particles"]==726
+    assert report["max_particle_evaluations"]==2*12*8*726
+    assert report["group_shared_bytes"] < 32768
+    assert len(scene.shots)==12
+    assert scenes.camera_state(scene,240000+400).position[0]==pytest.approx(.475)
+    assert sum(oracle.light_gains(1600).values())==3
+    assert sum(oracle.light_gains(2000).values())==4
+    assert sum(oracle.light_gains(6000).values())==0
+    blob=film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
+    header=wire.HEADER.unpack_from(blob)
+    assert wire.validate(blob) and len(blob)==report["scene_table_bytes"]
+    assert header[15]==4 and header[17]==726 and header[21]==12
+    assert len({e.origin_track.keys for e in emitters.items})==4
+    assert all(len(e.origin_track.keys)==32 and e.lifetime_steps==300 for e in emitters.items)
+    assert len(blob)<32*1024
+    for i,e in enumerate(emitters.items):
+        row=wire.EMITTER.unpack_from(blob,header[14]+i*wire.EMITTER.size)
+        velocity=wire.VELOCITY.unpack_from(blob,header[16]+(row[0]+row[1]-1)*wire.VELOCITY.size)
+        assert velocity==pytest.approx(particles._spawn(e,e.count-1,0).velocity)
+        assert film_effects.active(scene.film_lanes[1][e.id],2000)
+        assert not film_effects.active(scene.film_lanes[1][e.id],6000)
+        def last(t):
+            return particles.film_particles(e,oracle.timing.at(t)["action_tick"]//400)[-1]
+        assert last(120000)==last(123600)
+        assert last(239600)==last(240400)
+    path=tmp_path/"cue-lanes.nwgraph";path.write_text(emit_graph_text(graph))
+    monkeypatch.setenv("NODEWERK_NW03_TEST_DIGEST","1")
+    out=export.export_graph(path,tmp_path/"out",allow_test_payloads=True,
+        dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
+    package=nwp.decode_package(out.artifacts[nwp.COMMON_PROFILE_ID].package_bytes)
+    assert next(p.value for p in package.parameters if p.type=="film_scene_v1")==blob
+    for key in ["max_particle_projections","max_particle_coverage_tests"]:
+        settings["rendering"]["resource_budget"]={key:1};root.params["production"]=[json.dumps(settings)]
+        with pytest.raises(ValueError,match="requires.*available"):film.admit_film(graph,root)
+    # Structural limits validated *before* any huge host allocation.
+    with pytest.raises(particles.ParticleError,match="requires.*available"):
+        particles.ParticleHistory(particles.compile_emitter({"id":"huge","count":2**30}),max_memory_bytes=1024)
+
+
+@pytest.mark.parametrize("code,count",[("latchkey",87),("umbra",113)])
+def test_short_nw15_studies_are_reproducible_editable_audible_productions(code,count,tmp_path,monkeypatch):
+    import film_fragments as fragments
+    import nw08_editor as studio
+    import nw13_production as production
+    import nw13_audio as audio
+    import audio_song
+    fragments.write(code,tmp_path)
+    for role in ("geometry", "scene", "score", "study"):
+        rel=f"fixtures/film-scale/{code}.{role}.json"
+        assert (tmp_path/rel).read_bytes()==(ROOT/rel).read_bytes()
+    data,_,_,score=fragments.documents(code)
+    import schema_validator
+    schema=json.loads((ROOT/"schemas/nw13-instrument-sequence.v2.json").read_text())
+    schema_validator.validate_instance(score,schema)
+    import copy
+    for kind in ("mixed","empty"):
+        amended=copy.deepcopy(score)
+        if kind=="mixed":
+            amended["tracks"][0]["notes"]=[]
+            schema_validator.validate_instance(amended,schema)
+            assert audio.compile_sequence(amended).notes==audio.compile_sequence(score).notes
+        else:
+            amended["tracks"][0].pop("clips")
+            with pytest.raises(schema_validator.SchemaValidationError):schema_validator.validate_instance(amended,schema)
+            with pytest.raises(audio.AudioError):audio.compile_sequence(amended)
+    session=studio.GraphEditorSession.open(tmp_path/data["graph"])
+    assert "film" in session.document.nodes
+    g,(_,_,_,scene,settings,batch)=production.film_graph(tmp_path,data)
+    assert len(scene.objects)==count and len(scene.lights)==10 and batch.count>512
+    payload=production.playback_song(tmp_path,data,graph=g)
+    assert payload[:4]==b"NWAS" and int.from_bytes(payload[4:6],"little")==3
+    seq=audio.compile_sequence(score)
+    assert len(seq.notes)==134 and len(seq.automation["glass"])==81
+    # Direct, exact sample cue onsets; these notes use the same clock as GPU flash.
+    timing,_=film.film_timing(scene,settings)
+    assert [timing.cue_onsets(f"foil_{i}")[0] for i in range(4)]==[n.tick for n in seq.notes if n.bus=="effect"]
+    # Same audio-bearing exporter used by the Windows qualification chain.
+    monkeypatch.setenv("NODEWERK_NW03_TEST_DIGEST","1")
+    exported=export.export_graph(tmp_path/data["graph"],tmp_path/"out",allow_test_payloads=True,
+        dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"),audio_song_payload=payload)
+    expected=[(f"foil_{i}",48000+i*4800) for i in range(4)]
+    for artifact in exported.artifacts.values():
+        sched=artifact.manifest["audio"]["presentation_cues"]
+        assert [(c["cue_id"],c["presentation_tick"]) for c in sched["cues"]]==expected
+        song=audio_song.decode_song(payload)
+        for cue in sched["cues"]:
+            note=song["notes"][cue["effect_note_index"]]
+            assert (note["bus"],note["tick"])==("effect",cue["presentation_tick"])
+
+    # Legacy and new lanes have the same identity rules. Repeated lights on one
+    # cue collapse; coincident distinct cues are not evidence of A/V sync.
+    import audio_presentation_cues
+    import nw03_compiler
+    r=nw03_compiler._reachable_shader_roots(g)[0]
+    cfg=json.loads(r.params["production"][0])
+    cfg["flash"]=cfg["flashes"].pop(0)
+    cfg["flashes"].append(dict(cfg["flash"],light="practical_9"))
+    r.params["production"]=[json.dumps(cfg)]
+    assert [(c["cue_id"],c["presentation_tick"]) for c in audio_presentation_cues.from_film(g,payload)["cues"]]==expected
+    source=json.loads(r.params["scene"][0])
+    source["cues"][1]["tick"]=source["cues"][0]["tick"]
+    r.params["scene"]=[json.dumps(source)]
+    assert audio_presentation_cues.from_film(g,payload) is None
+
+
+
+def test_high_index_camera_line_occlusion_and_two_real_reflections(tmp_path):
+    import film_readback
+    import nw03_compiler
+    p=tmp_path/"proof.nwgraph";p.write_text(film_readback.make_graph())
+    g=nw03_compiler.load_graph(p);r=nw03_compiler._reachable_shader_roots(g)[0]
+    oracle=film.FrameOracle(g,r)
+    def pixels():
+        return {label:oracle.render_crop(800,(x,y,x+1,y+1)) for label,(x,y) in film_readback.controls().items()}
+    native=pixels()
+    assert native["two-bounce-red"][0]>1 and native["foreground-green"][1]>.8
+    oracle.renderer.reflection_bounces=1
+    assert pixels()["two-bounce-red"][0]<.25
+    assert pixels()["foreground-green"]==native["foreground-green"]
+
+
+def test_scene_wire_rejects_malformed_forward_links_curves_and_nonfinite_payloads():
+    graph,root=effect_crowd()
+    (_,recipes,bounds,s,p,_),_,_=film.admit_film(graph,root)
+    blob=film.packed_scene(s,recipes,bounds,p["rendering"]["epsilon"]);head=wire.HEADER.unpack_from(blob)
+    # Valid addresses alone do not imply complete BVHs, safe hierarchy or finite interpolation.
+    for offset,value in [(head[10]+12,1),(head[22]+12,1),(head[11]+16,99),
+                         (head[8]+24,0),(head[16],0x7fc00000),(head[7]+72,0)]:
+        bad=bytearray(blob);struct.pack_into("<I",bad,offset,value)
+        assert not wire.validate(bad)
+
+
+def test_all_tracks_and_shared_history_clock_beyond_historical_one_hour(tmp_path):
+    g,r=scaled(33)
+    scene=json.loads(r.params["scene"][0]);p=json.loads(r.params["production"][0])
+    dur=48_000*3661;scene["duration_ticks"]=dur;scene["cameras"][0]["shots"][-1]["end_tick"]=dur
+    r.params["scene"]=[json.dumps(scene)];(_,recipes,bounds,s,opt,_),_,_=film.admit_film(g,r)
+    b=film.packed_scene(s,recipes,bounds,opt["rendering"]["epsilon"]);head=wire.HEADER.unpack_from(b)
+    assert wire.validate(b) and wire.SHOT.unpack_from(b,head[20]+wire.SHOT.size)[1]==dur
+    assert scenes.camera_state(s,dur-8).shot_id==s.shots[-1].id
+
+def test_sparse_emitter_gpu_schedule_visits_only_active_authored_ids(tmp_path):
+    import bisect, shutil, subprocess
+    g,r=scaled(33)
+    src=json.loads(r.params["scene"][0]);cfg=json.loads(r.params["production"][0])
+    base=cfg["particles"].pop("emitter");cfg["particles"]["emitters"]=[];cfg["transport_script"]={}
+    for i in range(512):
+        cue="lane"+str(i)
+        src["cues"].append({"id":cue,"kind":"flash","policy":"one-shot","tick":100+i*128})
+        cfg["particles"]["emitters"].append(dict(base,id=cue,count=1,active_cue={"cue":cue,"duration_ticks":32}))
+    r.params["scene"]=[json.dumps(src)];r.params["production"]=[json.dumps(cfg)]
+    (_,recipes,bounds,scene,opt,_),_,rep=film.admit_film(g,r)
+    assert rep["emitter_schedule_mode"]=="indexed"
+    tiles=rep["max_scene_passes"]*rep["dispatch_groups"][0]*rep["dispatch_groups"][1]
+    assert rep["max_emitter_schedule_tests"]==tiles*(11+1+1) < tiles*512
+    blob=film.packed_scene(scene,recipes,bounds,opt["rendering"]["epsilon"]);assert wire.validate(blob)
+    h=wire.HEADER.unpack_from(blob);rows=list(wire.ACTIVITY.iter_unpack(blob[h[26]:h[28]]))
+    ids=[v for v, in struct.iter_unpack("<I",blob[h[28]:])]
+    def active(t):
+        stamp,first,n=rows[bisect.bisect_right(rows,t,key=lambda r:r[0])-1]
+        return ids[first:first+n]
+    assert all(active(100+i*128)==[i] and active(132+i*128)==[] for i in range(512))
+    # Exercise the independent native decoder against the index itself.
+    bad=[]
+    for offset,value in ((h[28],513),(h[28],1),(h[26],1),(h[26]+24,133),
+                         (h[26]+12*(len(rows)-1),rows[-1][0]+1)):
+        invalid=bytearray(blob);struct.pack_into("<I",invalid,offset,value);bad.append(invalid)
+        assert not wire.validate(invalid)
+    # Deleting the final empty sentinel leaves a structurally valid full
+    # layout but would keep the previous lane playing until the end of time.
+    missing=bytearray(blob[:h[28]-12]+blob[h[28]:])
+    struct.pack_into("<II",missing,108,h[27]-1,h[28]-12)
+    assert not wire.validate(missing);bad.append(missing)
+    if shutil.which("c++"):
+        cpp=tmp_path/"scene-codec.cpp"
+        cpp.write_text('#include "package/film_scene_wire.h"\n#include <fstream>\n#include <iterator>\nint main(int argc,char**v){std::ifstream f(v[1],std::ios::binary);std::vector<uint8_t>d(std::istreambuf_iterator<char>(f),{});return nw::package::filmwire::Valid(d)?0:1;}')
+        exe=tmp_path/"decode";subprocess.run(["c++","-std=c++20","-I"+str(ROOT/"src"),str(cpp),"-o",str(exe)],check=True)
+        for raw,code in ((blob,0),*((invalid,1) for invalid in bad)):
+            path=tmp_path/"scene.bin";path.write_bytes(raw);assert subprocess.run([str(exe),str(path)]).returncode==code
+    # Not enough room for expanded lists: don't silently accept a full scan
+    # as if it had the sparse cost. Report its real eligibility bound.
+    cfg["rendering"]["resource_budget"]={"max_scene_bytes":len(blob)-4,"max_emitter_schedule_tests":rep["max_emitter_schedule_tests"]}
+    r.params["production"]=[json.dumps(cfg)]
+    with pytest.raises(ValueError,match="emitter schedule lookups: requires .* available"):film.admit_film(g,r)
+
+def test_transition_camera_and_history_charge_adjacent_key_searches():
+    g,r=scaled(33);src=json.loads(r.params["scene"][0])
+    shots=src["cameras"][0]["shots"]
+    assert len(shots)==2
+    for shot in shots:
+        for name,pos in (("position","position"),("target","target")):
+            shot[name+"_track"]={"channel":"transform."+name,"value_type":"vec3","keys":[
+                {"tick":i*900,"value":shot[pos],"interpolation":"linear"} for i in range(257)]}
+    shots[1].update(transition="smoothstep",transition_ticks=800)
+    r.params["scene"]=[json.dumps(src)];_,_,report=film.admit_film(g,r)
+    # One shot lookup, then two 257-key tracks on both sides of the blend.
+    assert report["camera_lookup_iterations"]==1+4*(2+9)
+    assert report["history_lookup_iterations"]>=2*report["camera_lookup_iterations"]+1
+    shots[1]["transition"]="cut";r.params["scene"]=[json.dumps(src)]
+    _,_,cut=film.admit_film(g,r);assert cut["camera_lookup_iterations"]==1+2*(2+9)

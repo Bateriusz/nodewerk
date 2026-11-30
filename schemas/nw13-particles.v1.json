@@ -16,7 +16,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
-        "count": { "type": "integer", "minimum": 1, "maximum": 65536 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 4294967294 },
         "origin": { "$ref": "#/$defs/vec3" },
         "origin_track": {
           "type": "object",
@@ -25,7 +25,6 @@
             "keys": {
               "type": "array",
               "minItems": 2,
-              "maxItems": 4096,
               "items": {
                 "type": "object",
                 "required": ["tick", "value"],
@@ -46,7 +45,7 @@
         "spread_degrees": { "type": "number", "minimum": 0, "maximum": 180 },
         "gravity": { "$ref": "#/$defs/vec3" },
         "drag": { "type": "number", "minimum": 0, "maximum": 1 },
-        "lifetime_ticks": { "type": "integer", "minimum": 1, "maximum": 34560000 },
+        "lifetime_ticks": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
         "size_start": { "type": "number", "minimum": 0 },
         "size_end": { "type": "number", "minimum": 0 },
         "material": { "type": "string" },

@@ -101,7 +101,9 @@
     },
     "track": {
       "type": "object",
-      "required": ["id", "bus", "notes"],
+      "required": ["id", "bus"],
+      "if": { "required": ["notes"] },
+      "else": { "required": ["clips"] },
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "bus": { "type": "string", "minLength": 1 },

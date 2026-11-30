@@ -244,3 +244,17 @@ def test_nw10_transfer_workflow_reuses_same_mode_build_for_second_tier():
     assert "ReusePreparedTransfer" in runner
     assert "reused transfer file hash" in runner
     assert workflow.count("-ReusePreparedTransfer") >= 2
+
+
+def test_shared_audio_and_scene_wire_are_known_transitive_core_or_film_inputs():
+    import json
+    from pathlib import Path
+    import fnmatch
+    policy=json.loads((Path(__file__).parents[1]/"ci/impact-map.v1.json").read_text())["scopes"]
+    for path,scope in [
+        ("src/audio/wasapi_output.cpp","core"),("fixtures/audio/offline.cpp","core"),
+        ("src/package/film_scene_wire.h","core"),("tools/nwp_package.py","core"),
+        ("tools/film_scene_table.py","nw13"),("tools/geometry_dag.py","nw13"),
+        ("tests/test_film_scene_scalability.py","nw13"),("tests/test_geometry_dag_scale.py","nw13")
+    ]:
+        assert any(fnmatch.fnmatchcase(path,pattern) for pattern in policy[scope]["patterns"]),path

@@ -79,8 +79,8 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     hlsl = film.emit(graph, root, entry_point="NativeFilm")
     assert "node=next;continue;" in hlsl and "&& occlusion)return true;" in hlsl and "firstbitlow(mask)" not in hlsl
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
-    assert "i+=GROUP_X*GROUP_Y" in hlsl
-    assert hlsl.index("prepareDust(lane,group.xy,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
+    assert "chunk+=PARTICLE_CHUNK" in hlsl
+    assert hlsl.index("applyDust(lane,group.xy,corner,t,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
 
 
 def test_sparse_oracle_equals_full_pixels_including_edges_and_history():
@@ -220,7 +220,7 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     _,_,work=film.admit_film(graph,root)
     hlsl=film.emit(graph,root,entry_point="Main")
     assert work["max_swept_aabb_tests"]>0 and work["max_particle_coverage_tests"]>work["max_particle_evaluations"]>0
-    assert all(text in hlsl for text in ("sceneData.Load(40)", "prepareDust", "dustList"))
+    assert all(text in hlsl for text in ("word(40)", "applyDust", "dustList"))
     assert "candidateMask" not in hlsl
 
 

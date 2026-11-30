@@ -27,6 +27,12 @@ real-time speed. A conservative spatial cohort bounds which solid boxes may
 coexist along *any* finite ray of the selected length; large boxes always count.
 The historical 225-billion estimate is reported as `historical_whole_frame_units`
 for comparison only. Overlapping/co-located geometry still costs real work.
+For every candidate and the final hit, admission charges a static run as one
+matrix lookup or an animated frame as one parent step plus keyed-channel
+endpoint tests and a conservative binary search. These costs accumulate over
+all dynamic ancestors; a 64-deep chain of 17-key channels accounts for 2,080
+total ancestor frames rather than the 64 frames of unrelated roots. Camera
+and spatially eligible light/window lookups are charged separately.
 SM6 group's 32 KiB shared-memory constraint and actual buffer extents are checked
 independently of selected policy. No automatic quality or resolution fallback.
 
@@ -47,3 +53,87 @@ The bounds/curve tests compare against an independent exhaustive walk and the
 shared CPU solid oracle. Native readback, WARP and matched Ada are separate gates.
 Group-level particle processing and standalone geometry admission are not certified
 by this scene checkpoint.
+
+## Geometry composition
+
+Production validates and counts the child-before-parent definition DAG in
+`geometry_dag.py`; repeated references don't duplicate authored allocations.
+An independently selected geometry policy can bound definitions, ancestry,
+theoretical primitives/instances, executable field work, and estimated memory.
+Legacy proof profiles keep their historical policies. Monotone, axis-symmetric
+sphere/box fields on a finite translated Cartesian lattice need only the nearest
+clamped cell: their distance is monotone in each absolute local coordinate,
+including the interior of a box. General offset/deformed shapes still evaluate
+each translated instance and are charged accordingly. A lattice count per axis
+must remain exactly representable in single-precision shader coordinates
+(2²⁴); malformed/wrapped dimensions and overflowing counts cannot bypass costs.
+A 700×701 lattice shared by two paths represents 981,400 primitive occurrences
+using 603 definitions including a depth-600 composition. The boundary, centre,
+cycle, explicit memory exhaustion and deep logical-parent controls run portably.
+
+### Shared effects, lighting, shots and History
+
+Production may author ordered `particles.emitters` and `flashes`. A legacy
+singular emitter/flash remains valid. An emitter's optional
+`active_cue: {cue, duration_ticks}` is on the presentation clock, whereas the
+seed velocity, sampled moving origin and closed-form particle age use action
+time. Overlapping cues union per light/lane with half-open intervals. Point
+lights support position tracks. The shared typed GPU buffer stores tracks,
+lights, camera shots, emitter/velocity records and activation intervals. Both
+History shaders read the same camera data at the current and predecessor ticks,
+including transitions. No camera- or light-specific shader source is generated.
+The CPU/GPU buffer contract is explicitly R32_UINT, not a raw SRV.
+
+One 8×8 group projects an emitter in 64-sprite slices, spatially admits only
+overlapping discs for that tile, and folds coverage without overflowing/drop
+semantics. Worst-case projections, candidate coverage tests, cue-overlap peak,
+and actual shared tile/halo bytes are reported separately. Configurable
+`max_particle_projections`, `max_particle_coverage_tests` and
+`max_acceleration_bytes` are admission policies, not GPU timing promises. AS
+allocation is checked using device prebuild requirements and committed sizes.
+Standalone historical ParticleHistory rejects oversized initial storage before
+constructing a particle. A 65-object case with 12 camera shots, 14 lights,
+four independently tracked flash/particle lanes and 726 simultaneous sprites
+uses a 27,048-byte immutable scene and 4,948 bytes groupshared. At 96×64 with
+two scene samples per frame: at most 139,392 projections, 27,320,832 coverage
+tests, with no per-lane total-sized arrays. Linux DXC 1.8.2407 compiled the
+same workload as Common CS6 (49,036 bytes), optional CS6.5 (47,464 bytes)
+and History feedback (14,084 bytes). No physical execution or FPS implied.
+
+### NFS1 table layout (revision 1 of the production contract)
+
+Little-endian, 4-byte aligned; serialized as one `film_scene_v1` PARM and a
+typed `R32_UINT` GPU resource. The 120-byte header starts with magic/version,
+object/field/material/object-BVH/key counts, then those five byte offsets.
+The remaining nine offset/count pairs describe light, emitter, seed velocity,
+cue window, shot, lighting BVH, History-reset, emitter activity and active ID records, in that order.
+Strides respectively: 140/28/36/32/20/48/100/12/8/84/32/4/12/4 bytes. No native
+pointers, per-instance descriptors or implementation-dependent struct packing.
+A validated logical parent and independently terminating compressed ancestor
+path are retained. BVHs have complete binary preorder, forward escape indices
+and unique leaves. Tracks preserve monotone ticks and reference checked spans;
+the reader validates every float and finite field bound, both trees, every
+control/window span and ordered reset cuts before GPU upload. In the production
+History command schedule the sample reads the table at t0; the composition
+reads the same table at t0, current typed pixels at t1, previous at t2.
+Previous formats without NFS1 retain their original bindings.
+
+The effects measurements above describe the first camera/effects checkpoint;
+the integrated version adds swept emitter spheres, lighting BVH and indexed
+History resets. Their bytes are included in `scene_table_bytes`. Long light
+runs outside a shaded point now skip complete subtrees; widely separated
+instances are additionally bounded by maximum per-axis interval overlap.
+
+The normal tile shader resolves sparse emitters by binary-searching the presentation
+tick, then visiting only active IDs in authored order. Persistent or dense patterns
+can be cheaper as a direct lane scan. Before allocating the expanded index the
+compiler counts its bytes, compares the worst per-tile lookups and selects an
+admissible mode; both paths report and bound their actual schedule test envelope
+using `max_emitter_schedule_tests`. Freeze/reverse affects trajectories, not the
+monotonic presentation clock driving cue windows.
+
+Camera admission charges both pose tracks on each side of an authored transition.
+The sampled History compose pass independently prices the current and predecessor
+camera lookups and the sorted reset-boundary lookup. Both native and Python NFS1
+readers independently reconcile the optional activity index with per-emitter
+half-open windows at every change tick, including tick zero and the final expiry.

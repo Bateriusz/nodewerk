@@ -233,7 +233,7 @@ def expanded_tracks(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     plans = []
     total = 0
     for track in tracks:
-        if not isinstance(track, Mapping) or not isinstance(track.get("notes",[]),list) or not isinstance(track.get("clips",[]),list):
+        if not isinstance(track, Mapping) or not ({"notes","clips"} & track.keys()) or not isinstance(track.get("notes",[]),list) or not isinstance(track.get("clips",[]),list):
             raise AudioError("track notes/clips must be arrays")
         total += len(track.get("notes", []))
         clips = []

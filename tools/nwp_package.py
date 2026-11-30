@@ -2510,8 +2510,8 @@ def _validate_resources(
             )
             continue
         allowed = tuple(family_contract.values())
-        if resource.pass_family == "compute.math_noise" and resource.name == "film_current":
-            allowed = (("srv", 1, 0),)
+        if resource.pass_family == "compute.math_noise" and resource.name in ("film_current","film_previous"):
+            allowed = (("srv", 1 if resource.name=="film_current" else 2, 0),)
         satisfied = False
         for usage, slot, space in allowed:
             usage_matches = resource.usage == usage or (
@@ -3386,8 +3386,8 @@ def _validate_root_signatures(
                 )
             root_parameters.add(binding.root_parameter)
             expected = contract.get(binding.name)
-            if record.family == "compute.math_noise" and binding.name == "film_current":
-                expected = ("srv", 1, 0)
+            if record.family == "compute.math_noise" and binding.name in ("film_current","film_previous"):
+                expected = ("srv", 1 if binding.name=="film_current" else 2, 0)
             if expected is not None:
                 if (binding.usage, binding.slot, binding.space) != expected:
                     error(
@@ -3784,7 +3784,8 @@ def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_
         constants, ins("frame.dispatch", *shape, ("shader_ref", 1)), barrier(producer),
         ins("frame.copy_buffer", ("resource_ref", producer), ("resource_ref", current), ("u64", width*height*16)),
         ins("frame.set_root_signature", ("root_signature_ref", 2)), constants,
-        table(1, present), table(2, previous), table(3, current),
+        table(1, present), table(2, 6 if scene_table else previous), table(3, current),
+        *((table(4,previous),) if scene_table else ()),
         ins("frame.dispatch", *shape, ("shader_ref", 2)), barrier(present),
         ins("frame.present", ("resource_ref", present)),
     )
@@ -3823,7 +3824,7 @@ def _validate_stateful_extension(
                 sampled_dimensions[name] = struct.unpack("<I", matching[0].value)[0]
         if (not 1 <= sampled_dimensions.get("nw05.present.width", 0) <= (MAX_TEXTURE_2D_DIMENSION if table_scene else 1920)
                 or not 1 <= sampled_dimensions.get("nw05.present.height", 0) <= (MAX_TEXTURE_2D_DIMENSION if table_scene else 1080)
-                or not 1 <= sampled_dimensions.get("nw13.film.duration_ticks", 0) <= 48_000 * 3_600
+                or not 1 <= sampled_dimensions.get("nw13.film.duration_ticks", 0) <= (0xfffffffe if table_scene else 48_000 * 3_600)
                 or not package.parameters or package.parameters[0].name != "time"
                 or package.parameters[0].type != "uint"):
             diagnostics.append(package_diagnostic(

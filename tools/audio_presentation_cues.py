@@ -73,6 +73,8 @@ def from_film(document: Any, song_bytes: bytes) -> dict[str, Any] | None:
     import nw03_compiler
     import nw13_film
     import nw13_history
+    import film_effects
+    import nw13_scene
 
     active = {node.node_id for node in nw13_history.active_nodes(document)}
     roots = [node for node in nw03_compiler._reachable_shader_roots(document)
@@ -80,20 +82,30 @@ def from_film(document: Any, song_bytes: bytes) -> dict[str, Any] | None:
     if len(roots) != 1 or not document.source_text:
         return None
     _, _, _, scene, settings, _ = nw13_film.read_film(document, roots[0])
-    _timeline, onsets = nw13_film.film_timing(scene, settings)
-    flash = settings.get("flash")
+    timeline = nw13_scene.compile_film_timeline(scene, settings.get("transport_script", {}))
     bindings = settings.get("audio_cue_bindings")
-    if (not onsets or not isinstance(bindings, dict) or flash["cue"] not in bindings.values()
-            or scene.duration_ticks != song["duration_ticks"]
-            or scene.lights[flash["light"]].intensity <= 0):
+    if not isinstance(bindings, dict) or scene.duration_ticks != song["duration_ticks"]:
         return None
-    cues = []
-    effects = _indexed_effects(song)
-    for tick in onsets:
-        indices = effects.get(tick, [])
-        if len(indices) != 1:
+    bound = set(bindings.values())
+    by_tick: dict[int, set[str]] = {}
+    for light, cue, spans in film_effects.flash_lanes(scene, settings, timeline):
+        if not spans:
+            continue
+        if scene.lights[light].intensity <= 0 or cue not in bound:
             return None
-        cues.append({"cue_id": flash["cue"], "presentation_tick": tick,
+        for tick, _ in spans:
+            by_tick.setdefault(tick, set()).add(cue)
+    if not by_tick:
+        return None
+    effects = _indexed_effects(song)
+    cues = []
+    for tick, identities in sorted(by_tick.items()):
+        indices = effects.get(tick, [])
+        # Several lights can manifest the same cue; distinct simultaneous cues
+        # (or effect notes) cannot be disambiguated by the measured impulse.
+        if len(identities) != 1 or len(indices) != 1:
+            return None
+        cues.append({"cue_id": next(iter(identities)), "presentation_tick": tick,
                      "effect_note_index": indices[0]})
     schedule = {
         "format": FORMAT, "version": VERSION,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from bisect import bisect_right
 from pathlib import Path
 
 import nw03_compiler as compiler
@@ -97,7 +98,7 @@ def reset_ticks(scene, timing):
 
 def compatible_tick(tick: int, boundaries) -> int | None:
     previous = predecessor(tick)
-    if previous is None or any(previous < boundary <= tick for boundary in boundaries):
+    if previous is None or bisect_right(boundaries,previous)<bisect_right(boundaries,tick):
         return None
     return previous
 
@@ -156,19 +157,25 @@ def composite(current, previous, *, width, height, weight, depth_tolerance):
     return result
 
 
-def emit_composite(spec, scene, timing, width, height):
+def emit_composite(spec, scene, timing, width, height, *, packed=False):
     import nw13_film
 
-    boundaries = " || ".join(f"(past<{tick}u && tick>={tick}u)" for tick in reset_ticks(scene, timing)) or "false"
-    return TEMPLATE.read_text(encoding="utf-8").replace(
+    boundaries = "" if packed else " || ".join(f"(past<{tick}u && tick>={tick}u)" for tick in reset_ticks(scene, timing)) or "false"
+    template=TEMPLATE.read_text(encoding="utf-8")
+    if packed:template=template.replace("previousFrame : register(t0)","previousFrame : register(t2)")
+    return template.replace(
         "/* SETTINGS */", "\n".join((
             f"#define WIDTH {width}", f"#define HEIGHT {height}",
             f"#define DURATION {scene.duration_ticks}u", f"#define STEP_TICKS {STEP_TICKS}u",
             f"#define WEIGHT {nw13_film._literal(spec.weight)}",
             f"#define DEPTH_TOLERANCE {nw13_film._literal(spec.depth_tolerance)}",
-            f"bool resetBetween(uint past, uint tick) {{ return {boundaries}; }}",
+            f"bool resetBetween(uint past, uint tick) {{ return {boundaries}; }}" if not packed else "",
         )),
-    ).replace("/* CAMERA */", nw13_film._camera(scene))
+    ).replace("/* CAMERA */", TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8")+"""
+bool resetBetween(uint past,uint tick){uint base=word(96),n=word(100),lo=0,hi=n;
+    while(lo<hi){uint mid=lo+(hi-lo)/2;if(word(base+4*mid)<=past)lo=mid+1;else hi=mid;}
+    return lo<n && word(base+4*lo)<=tick;}
+""" if packed else nw13_film._camera(scene))
 
 
 def sampled_shader_sources(document, root, spec, scene, timing, dispatch):
@@ -180,7 +187,7 @@ def sampled_shader_sources(document, root, spec, scene, timing, dispatch):
             document, root, entry_point="FilmSample", thread_group=dispatch.thread_group,
             dispatch_groups=dispatch.groups, width=dispatch.width, height=dispatch.height,
         ),
-        ("nw13.1.compose." + spec.node_id, "FilmFeedback"): emit_composite(spec, scene, timing, *dispatch.extent),
+        ("nw13.1.compose." + spec.node_id, "FilmFeedback"): emit_composite(spec, scene, timing, *dispatch.extent,packed=dispatch.profile=="production-v1"),
     }
 
 
@@ -250,7 +257,9 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
         nwp.RootBinding("input", "srv", 0, 0, 2),
         nwp.RootBinding("film_current", "srv", 1, 0, 3),
     )
-    feedback_root = replace(base_root, root_signature_id=2, dword_cost=7, bindings=feedback_bindings,
+    has_table = dispatch.profile=="production-v1"
+    if has_table:feedback_bindings+=(nwp.RootBinding("film_previous","srv",2,0,4),)
+    feedback_root = replace(base_root, root_signature_id=2, dword_cost=7+int(has_table), bindings=feedback_bindings,
                             blob=nwp.make_root_signature_blob(base_root.family, feedback_bindings))
     has_table = dispatch.profile=="production-v1"
     if has_table:
@@ -276,7 +285,7 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
     resources = (
         buffer(params, "params", "cbv", compiler.PARAMETER_BUFFER_BYTES, format="DXGI_FORMAT_R32G32B32A32_FLOAT"),
         buffer(state_uav, "output", "uav", state_bytes),
-        buffer(previous_srv, "input", "srv", state_bytes),
+        buffer(previous_srv, "film_previous" if has_table else "input", "srv", state_bytes,binding=2 if has_table else 0),
         buffer(current_srv, "film_current", "srv", state_bytes, binding=1),
         buffer(present_uav, "output", "uav", state_bytes, format="DXGI_FORMAT_R32G32B32A32_FLOAT"),
     )

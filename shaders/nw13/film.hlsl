@@ -186,11 +186,11 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
            traceObject(FILM_OBJECT(i),i,origin,ray,begin,hit) && occlusion)return true;
     }
 #else
-    uint first=sceneData.Load(40), total=sceneData.Load(20);
+    uint first=word(40), total=word(20);
     [loop] for(uint node=0;node<total;){
         uint pos=first+32*node;
         float3 low=vectorAt(pos),high=vectorAt(pos+16);
-        uint next=sceneData.Load(pos+12), leaf=sceneData.Load(pos+28);
+        uint next=word(pos+12), leaf=word(pos+28);
         if(!boundHit(origin,ray,begin,hit.distance,low,high)){node=next;continue;}
         if(leaf!=0xffffffffu && leaf!=ignored &&
            traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,hit) && occlusion)return true;
@@ -242,8 +242,14 @@ float3 miss(float3 ray) {
 float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
     Material m=materialAt(hit.objectId);
     float3 color=0.025+m.base*0.04+m.emission;
-    [loop]
-    for (uint i=0;i<LIGHT_COUNT;++i) {
+// @film-production-only
+    [loop] for(uint cursor=0;cursor<word(92);){
+        uint addr=word(88)+32*cursor;
+        if(any(hit.position<vectorAt(addr)) || any(hit.position>vectorAt(addr+16))){cursor=word(addr+12);continue;}
+        ++cursor;uint i=word(addr+28);if(i==0xffffffffu)continue;
+// @film-profile-else
+    [loop] for(uint i=0;i<LIGHT_COUNT;++i){
+// @film-profile-end
         Light light=lightAt(i,t);
         float3 delta=light.position-hit.position;
         float d=length(delta);
@@ -326,7 +332,7 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
             float2((s+.5)/RAY_SAMPLES,frac(.5+s*.61803398875));
         float d;color+=sceneSample(pixel,jitter,cam,t,action,FILM_OBJECT_ARG d);depth=min(depth,d);
     }
-    return dust(color/RAY_SAMPLES,(float2(pixel)+.5)/float2(FRAME_WIDTH,FRAME_HEIGHT),depth,action,cam);
+    return color/RAY_SAMPLES;
 // @film-profile-else
     return dust(color,uv,depth,action,cam);
 // @film-profile-end
@@ -335,9 +341,13 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint action,FILM_OBJECT_PARAM out
 #define TILE_WIDTH (GROUP_X+2*BLOOM_RADIUS)
 #define TILE_HEIGHT (GROUP_Y+2*BLOOM_RADIUS)
 groupshared float3 tile[TILE_WIDTH*TILE_HEIGHT];
-#if FILM_CAPTURE_DEPTH
+#if FILM_CAPTURE_DEPTH || defined(RAY_SAMPLES)
 groupshared float tileDepth[TILE_WIDTH*TILE_HEIGHT];
 #endif
+
+// @film-production-only
+/* TILE_PARTICLES */
+// @film-profile-end
 
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint lane:SV_GroupIndex) {
@@ -352,9 +362,6 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     setupObjects(action,objects);
 #endif
 // @film-profile-end
-// @film-production-only
-    prepareDust(lane,group.xy,action,cam);
-// @film-profile-end
     int2 corner=int2(group.xy)*int2(GROUP_X,GROUP_Y)-BLOOM_RADIUS;
     for (uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=GROUP_X*GROUP_Y) {
         int2 pixelCoord=corner+int2(slot%TILE_WIDTH,slot/TILE_WIDTH);
@@ -363,11 +370,14 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
         if (all(pixelCoord>=0) && pixelCoord.x<FRAME_WIDTH && pixelCoord.y<FRAME_HEIGHT)
             value=scenePixel(pixelCoord,cam,t,action,FILM_OBJECT_ARG depth);
         tile[slot]=value;
-#if FILM_CAPTURE_DEPTH
+#if FILM_CAPTURE_DEPTH || defined(RAY_SAMPLES)
         tileDepth[slot]=depth;
 #endif
     }
     GroupMemoryBarrierWithGroupSync();
+// @film-production-only
+    applyDust(lane,group.xy,corner,t,action,cam);
+// @film-profile-end
     if (pixel.x>=FRAME_WIDTH || pixel.y>=FRAME_HEIGHT) return;
     int2 local=int2(pixel.xy)-corner;
     float3 color=tile[local.x+local.y*TILE_WIDTH];

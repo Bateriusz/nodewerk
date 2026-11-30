@@ -1565,7 +1565,7 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
                                 resource.binding_slot == 0u &&
                                 resource.binding_space == 0u;
             const bool input = resource.usage == "srv" &&
-                resource.binding_slot == (resource.name == "film_current" ? 1u : 0u) &&
+                resource.binding_slot == (resource.name == "film_current" ? 1u : resource.name == "film_previous" ? 2u : 0u) &&
                 resource.binding_space == 0u;
             const bool sampler = resource.usage == "sampler" &&
                                  resource.binding_slot == 0u &&
@@ -2194,8 +2194,8 @@ bool MatchesFixedFamilyBinding(std::string_view family,
         return binding.usage == "srv" && binding.slot == 0u &&
                binding.space == 0u;
     }
-    if (binding.name == "film_current") {
-        return binding.usage == "srv" && binding.slot == 1u &&
+    if (binding.name == "film_current" || binding.name == "film_previous") {
+        return binding.usage == "srv" && binding.slot == (binding.name=="film_current"?1u:2u) &&
                binding.space == 0u;
     }
     if (binding.name == "sampler") {
@@ -3296,7 +3296,7 @@ bool ValidatePackage(const Package& package,
             }
             const bool table_scene=std::any_of(package.parameters.begin(),package.parameters.end(),[](const ParameterRecord& p){return p.type=="film_scene_v1";});
             const auto has_sampled_schedule = [&] {
-                if (package.frame.size() != (table_scene?18u:17u) || package.parameters.empty()) return false;
+                if (package.frame.size() != (table_scene?19u:17u) || package.parameters.empty()) return false;
                 // Keep in sync with nwp_package.sampled_scene_frame. A valid
                 // predecessor must run before the current UAV is written,
                 // and each SRV must bind its own immutable sample.
@@ -3304,7 +3304,7 @@ bool ValidatePackage(const Package& package,
                 struct Arg { Type type; std::uint64_t number; std::string_view text = {}; };
                 auto op = [&](std::size_t index, std::string_view opcode,
                               std::initializer_list<Arg> expected) {
-                    const auto& instruction = package.frame[index==17u ? 4u : index+(table_scene && index>=4u ? 1u : 0u)];
+                    const auto& instruction = package.frame[index==17u ? 4u : index==18u ? 15u : index+(table_scene && index>=4u ? 1u : 0u)+(table_scene && index>=14u ? 1u : 0u)];
                     if (instruction.opcode != opcode || instruction.operands.size() != expected.size()) return false;
                     std::size_t i = 0;
                     for (const auto& want : expected) {
@@ -3334,13 +3334,13 @@ bool ValidatePackage(const Package& package,
                        op(8, "frame.copy_buffer", {{Type::ResourceRef, 2u}, {Type::ResourceRef, 4u},
                             {Type::U64, static_cast<std::uint64_t>(sampled_width) * sampled_height * 16u}}) &&
                        op(9, "frame.set_root_signature", {{Type::RootSignatureRef, 2u}}) && constants(10) &&
-                       table(11, 1u, 5u) && table(12, 2u, 3u) && table(13, 3u, 4u) &&
+                       table(11, 1u, 5u) && table(12, 2u, table_scene?6u:3u) && table(13, 3u, 4u) && (!table_scene || table(18u,4u,3u)) &&
                        op(14, "frame.dispatch", {x, y, z, feedback}) && barrier(15, 5u) &&
                        op(16, "frame.present", {{Type::ResourceRef, 5u}});
             };
             if (sampled && (package.history.size() != 1u ||
                 !sampled_width || sampled_width > (table_scene?kMaxTexture2dDimension:1920u) || !sampled_height || sampled_height > (table_scene?kMaxTexture2dDimension:1080u) ||
-                !sampled_duration || sampled_duration > 48'000u * 3'600u ||
+                !sampled_duration || sampled_duration > (table_scene?0xfffffffeu:48'000u * 3'600u) ||
                 package.parameters.empty() || package.parameters.front().name != "time" ||
                 package.parameters.front().type != "uint" ||
                 !package.release_checkpoints.empty() || !history.initial_state.empty() ||

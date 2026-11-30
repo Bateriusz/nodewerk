@@ -1297,13 +1297,6 @@ class AuthoringRuntimeSession:
             command.extend(["--stats-json", str(self._stats_path)])
         if memory_budget_bytes:
             command.extend(["--memory-budget", str(int(memory_budget_bytes))])
-        # Host resource policy is not borrowed from a possibly untrusted
-        # reloaded package. This setting is shared by the ordinary Studio GUI.
-        voice_limit = os.environ.get("NODEWERK_AUDIO_MAX_ACTIVE_VOICES")
-        if voice_limit is not None:
-            if not voice_limit.isascii() or not voice_limit.isdecimal() or not 0 < int(voice_limit) < 2**64:
-                raise RuntimeSessionError("NODEWERK_AUDIO_MAX_ACTIVE_VOICES must be a positive uint64")
-            command.extend(["--audio-max-active-voices", voice_limit])
         if self.allow_software_adapter:
             command.append("--allow-software-adapter")
         return command
