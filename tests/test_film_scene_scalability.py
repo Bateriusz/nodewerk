@@ -81,7 +81,8 @@ def test_stackless_scene_against_linear_swept_bounds(count):
     assert hlsl.count("[noinline] float packedField")==len(field_ids)
     kernel=hlsl.split("[noinline] float marchFieldScalar(",1)[1].split("default:return -1.0;}}",1)[0]
     assert kernel.count("switch(field)")==1
-    assert kernel.count("step<TRACE_STEPS && t<end")==len(field_ids)
+    assert kernel.count("step<TRACE_STEPS && t<=end")==len(field_ids)
+    assert kernel.count("if(worldRayDistance(t,scale)>=rayEnd)break;")==len(field_ids)
     assert "objectFieldScalar(" not in kernel
     for i in field_ids.values():
         case=kernel.split(f"case {i}u:{{",1)[1].split("return -1.0;}",1)[0]
@@ -92,6 +93,11 @@ def test_stackless_scene_against_linear_swept_bounds(count):
     caller=hlsl.split("bool traceObject(",1)[1].split("bool trace(",1)[0]
     assert caller.count("marchFieldScalar(")==1 and "TRACE_STEPS" not in caller
     assert "candidate==hit.distance && i>=hit.objectId" in caller
+    assert "if(!(candidate<rayEnd))return false;" in caller
+    assert "hit.distance" not in caller.split("float candidate=",1)[0]
+    traversal=hlsl.split("bool trace(",1)[1].split("float3 miss(",1)[0]
+    assert traversal.count("boundHit(origin,ray,begin,rayEnd,")==2
+    assert "boundHit(origin,ray,begin,hit.distance," not in traversal
     assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "word(sceneObject(index)+4)" not in hlsl
     if count==1024:

@@ -499,7 +499,8 @@ def _packed_functions(scene,names):
     for i in fields.values():
         cases.append(
             f"case {i}u:{{\n"
-            "    [loop] for(uint step=0;step<TRACE_STEPS && t<end;++step){\n"
+            "    [loop] for(uint step=0;step<TRACE_STEPS && t<=end;++step){\n"
+            "        if(worldRayDistance(t,scale)>=rayEnd)break;\n"
             "        float3 p=localOrigin+dir*t;\n"
             f"        float d=abs(packedField{i}(p.x,p.y,p.z));\n"
             "        if(d<=EPS)return t;\n"
@@ -521,7 +522,7 @@ def _packed_functions(scene,names):
         # The static field call remains shared and no instance-specific code
         # or new resource/quality limit is introduced.
         "[noinline] float marchFieldScalar(uint field,float ox,float oy,float oz,"
-        "float dx,float dy,float dz,float t,float end,float stepScale){",
+        "float dx,float dy,float dz,float t,float end,float stepScale,float scale,float rayEnd){",
         "float3 localOrigin=float3(ox,oy,oz),dir=float3(dx,dy,dz);switch(field){",
         *cases,
         "default:return -1.0;}}",

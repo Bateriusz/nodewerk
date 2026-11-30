@@ -70,6 +70,13 @@ float noise3(float3 p,uint seed) {
 }
 
 // @film-production-only
+// Use the same world-distance conversion for the ray endpoint and hit key.
+// A rounded world distance need not round-trip to the original local t.
+float worldRayDistance(float localDistance,float scale) {
+    precise float distance=localDistance/scale;
+    return distance;
+}
+
 // Segment/AABB test. Avoid the 0*infinity NaN on a slab boundary.
 bool boundHit(float3 origin,float3 ray,float begin,float end,float3 lo,float3 hi) {
     [unroll] for(uint axis=0;axis<3;++axis) {
@@ -120,15 +127,21 @@ groupshared ObjectFrame sharedObjects[OBJECT_COUNT];
 
 // @film-profile-end
 
+// @film-production-only
+bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit) {
+// @film-profile-else
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,inout Hit hit) {
+// @film-profile-end
     float3 localOrigin=mul(pose.inverse,float4(origin,1)).xyz;
     float3 raw=mul(pose.inverse,float4(ray,0)).xyz;
     float scale=length(raw);
     float3 dir=raw/scale;
 // @film-production-only
-    // Allow the same representable world distance to compete in any traversal
-    // order. traceObject still rejects farther candidates against the exact hit.
-    float t=begin*scale, end=hit.objectId==0xffffffffu?hit.distance*scale:asfloat(asuint(hit.distance*scale)+1u);
+    // March the same closed object interval for every visitation order.
+    // The absolute (exclusive) ray end is checked in world space, rather
+    // than rounding a previously found world distance back into local space.
+    // Max finite float is only the initial slab-intersection accumulator.
+    float t=begin*scale, end=asfloat(0x7f7fffffu);
 // @film-profile-else
     float t=begin*scale, end=hit.distance*scale;
 // @film-profile-end
@@ -147,9 +160,12 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
     // The local interval starts at a nonnegative ray distance. The selected
     // geometry is invariant during the march; only the sample point changes.
     t=marchFieldScalar(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z,
-                       dir.x,dir.y,dir.z,t,end,pose.stepScale);
+                       dir.x,dir.y,dir.z,t,end,pose.stepScale,scale,rayEnd);
     if(t<0.0)return false;
-    float candidate=t/scale;
+    float candidate=worldRayDistance(t,scale);
+    if(!(candidate<rayEnd))return false;
+    // Exact lexicographic minimum of (computed world distance, authored ID).
+    // Only the result comparison, never the candidate's interval, uses hit.
     if(candidate>hit.distance || (candidate==hit.distance && i>=hit.objectId))return false;
     hit.distance=candidate;
     hit.position=origin+ray*hit.distance;
@@ -197,6 +213,10 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     hit.objectId=0xffffffffu;
     if (begin>=hit.distance) return false;
 // @film-production-only
+    // Freeze candidate admission for the lifetime of the ray. Both the
+    // refitted Common BVH and DXR leaf filtering use this absolute segment.
+    // A shadow query may still terminate at its first valid blocker.
+    float rayEnd=hit.distance;
     bool refitEligible=refitRayEligible(origin,ray);
 // @film-profile-end
 #ifdef INLINE_RAY
@@ -213,9 +233,9 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
         if(i<OBJECT_COUNT && i!=ignored){
             if(refitEligible){
                 SceneBranch leaf=readPreparedBranch(stateBase,preparedLeafIndex(stateBase,i));
-                if(!boundHit(origin,ray,begin,hit.distance,leaf.low,leaf.high))continue;
+                if(!boundHit(origin,ray,begin,rayEnd,leaf.low,leaf.high))continue;
             }
-            if(traceObject(FILM_OBJECT(i),i,origin,ray,begin,hit) && occlusion)return true;
+            if(traceObject(FILM_OBJECT(i),i,origin,ray,begin,rayEnd,hit) && occlusion)return true;
         }
     }
 #else
@@ -230,9 +250,9 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 #endif
         }else branch=readBranch(first+32*node);
         uint next=branch.next, leaf=branch.leaf;
-        if(!boundHit(origin,ray,begin,hit.distance,branch.low,branch.high)){node=next;continue;}
+        if(!boundHit(origin,ray,begin,rayEnd,branch.low,branch.high)){node=next;continue;}
         if(leaf!=0xffffffffu && leaf!=ignored &&
-           traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,hit) && occlusion)return true;
+           traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,rayEnd,hit) && occlusion)return true;
         ++node;
     }
 #endif

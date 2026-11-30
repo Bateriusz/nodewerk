@@ -139,6 +139,9 @@ class Renderer:
         if backend != "common":
             raise RenderError("optional film rendering requires the native GPU artifact")
         self.scene = scene
+        # The packed scene indexes objects in authored insertion order.
+        # Keep that key explicit even if the candidate enumeration changes.
+        self.object_indices = {identifier: index for index, identifier in enumerate(scene.objects)}
         self.geometry_index: dict[str, Mapping[str, Any]] = {}
         prepared = geometry_document if isinstance(geometry_document,geometry.PreparedGeometry) else geometry.prepare(geometry_document)
         import geometry_dag
@@ -239,6 +242,7 @@ class Renderer:
             return None
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
         best: Hit | None = None
+        best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
                 continue
@@ -257,7 +261,8 @@ class Renderer:
                 continue
             local_distance, local_point = march
             world_distance = local_distance / scale
-            if world_distance >= limit or (best is not None and world_distance >= best.distance):
+            key = (world_distance, self.object_indices[obj.object_id])
+            if not world_distance < limit or key >= best_key:
                 continue
             normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
@@ -268,6 +273,7 @@ class Renderer:
                 origin[2] + ray[2] * world_distance,
             )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
+            best_key = key
         return best
 
     def _local_normal(self, node: Mapping[str, Any], point: Sequence[float]) -> tuple[float, float, float]:
