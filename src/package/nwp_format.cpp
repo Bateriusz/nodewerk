@@ -3143,8 +3143,9 @@ bool ValidatePackage(const Package& package,
     const ParameterRecord* scene_table=nullptr;
     for(const auto& p:package.parameters) if(p.type=="film_scene_v1"){
         if(has_scene_table || !std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& r){
-            return r.resource_id==6u && r.kind=="buffer" && r.usage=="srv" && r.size_bytes==p.value.size();
-        })) AddDiagnostic(diagnostics,"package_film_scene_table","scene SRV allocation must match its immutable payload",std::string(kSectionParameters));
+            return r.resource_id==6u && r.kind=="buffer" && r.usage=="srv" &&
+                   r.format=="DXGI_FORMAT_R32_UINT" && r.size_bytes==p.value.size();
+        })) AddDiagnostic(diagnostics,"package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",std::string(kSectionParameters));
         has_scene_table=true;
         scene_table=&p;
     }

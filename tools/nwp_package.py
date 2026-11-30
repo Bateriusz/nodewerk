@@ -3714,8 +3714,9 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     _validate_parameters(package.parameters, diagnostics)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     if scene_tables and (len(scene_tables)!=1 or not any(r.resource_id==6 and r.kind=="buffer" and
-            r.usage=="srv" and r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
-        diagnostics.append(package_diagnostic("package_film_scene_table","scene SRV allocation must match its immutable payload",section=SECTION_PARAMETERS))
+            r.usage=="srv" and r.format=="DXGI_FORMAT_R32_UINT" and
+            r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
+        diagnostics.append(package_diagnostic("package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",section=SECTION_PARAMETERS))
     _validate_prepared_scene(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)

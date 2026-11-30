@@ -296,7 +296,7 @@ def project_inspection_rasters(document, root, dimensions):
     return output
 
 
-def _sdf(recipe, names):
+def _sdf(recipe, names, *, production=False):
     p = recipe["parameters"]
     c = [names[x["id"]] for x in recipe["children"]]
     call = lambda i, v="p": f"{c[i]}({v})"
@@ -330,6 +330,14 @@ def _sdf(recipe, names):
         x, y, z = p["counts"]
         center = f"float3({x//2},{y//2},{z//2})"
         if recipe["children"][0]["operator"] in {"nw.geom.sphere","nw.geom.box"}:
+            if production:
+                low=n([-(dim//2) for dim in (x,y,z)])
+                high=n([dim-1-dim//2 for dim in (x,y,z)])
+                spacing=n(p["spacing"])
+                return (f"precise float3 q=clamp(p/{spacing},{low},{high});"
+                        "precise float3 cell=floor(q);"
+                        "cell+=step(0.5,q-cell);"
+                        f"precise float3 local=p-cell*{spacing};return {call(0,'local')};")
             nearest=[f"clamp(floor(p.{axis}/{n(step)}+{dim//2}+.5),0,{dim-1})" if step else str(dim//2)
                      for axis,dim,step in zip("xyz",(x,y,z),p["spacing"])]
             local="p-(float3("+",".join(nearest)+")-"+center+")*"+n(p["spacing"])
@@ -670,7 +678,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         solid_ids.add(identifier);todo.extend(c["id"] for c in recipes[identifier]["children"])
     names = {key: f"field{i}" for i, key in enumerate(sorted(solid_ids))}
     solid_functions = "\n".join(
-        f"float {names[key]}(float3 p){{{_sdf(recipe,names)}}}"
+        f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
     timing, onsets = film_timing(scene, settings)

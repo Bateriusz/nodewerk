@@ -12,7 +12,7 @@ def node(i,op,params,children=()):
 
 def test_deep_shared_dag_and_huge_lattice_are_not_expanded():
     sphere=node(0,"sphere",{"radius":.25})
-    repeated=node(1,"repeat",{"counts":[700,701,1],"spacing":[1,-2,0]},[sphere])
+    repeated=node(1,"repeat",{"counts":[700,701,1],"spacing":[1,2,1]},[sphere])
     last=repeated
     for i in range(600):
         last=node(i+2,"translate",{"offset":[.001,0,0]},[last])
@@ -31,6 +31,33 @@ def test_deep_shared_dag_and_huge_lattice_are_not_expanded():
     last["children"]=[tree]
     with pytest.raises(geom.GeometryError,match="cycle"):
         dag.postorder(tree,lambda n:n["children"],id)
+
+    for spacing in ([0,1,1],[-1,1,1],[1,1,0],[1e-7,1,1],[1,1e7,1]):
+        malformed=node("bad","repeat",{"counts":[2,1,1],"spacing":spacing},[sphere])
+        for operation in (lambda:dag.prepare(malformed,[sphere,malformed],{}),
+                          lambda:geom.evaluate_node(malformed,(0,0,0)),
+                          lambda:geom.bounds_node(malformed)):
+            with pytest.raises(geom.GeometryError,match="repeat spacing"):
+                operation()
+
+    import struct,math
+    import nw13_film as film
+    f32=lambda v:struct.unpack("<f",struct.pack("<f",v))[0]
+    assert math.floor(f32(f32(1+2**23)+.5))-2**23==2
+    for count in (1,2,3,2**24-1,2**24):
+        wide=node("wide","repeat",{"counts":[count,1,1],"spacing":[1,1,1]},[sphere])
+        assert dag.prepare(wide,[sphere,wide],{}).stats["generated_primitives"]==count
+        code=film._sdf(wide,{"0":"sphere"},production=True)
+        assert "precise float3 q=clamp(p/" in code and "cell+=step(0.5,q-cell)" in code
+        assert "floor(p.x/" not in code
+        lo,hi=-(count//2),count-1-count//2
+        for position in (lo-1,lo,lo+.5,-1.5,-1,-.5,0,.5,1,1.5,hi-.5,hi,hi+1):
+            q=f32(min(hi,max(lo,f32(position))))
+            lower=math.floor(q)
+            cell=f32(lower+int(f32(q-lower)>=.5))
+            assert geom.evaluate_node(wide,(position,0,0))==pytest.approx(
+                abs(f32(f32(position)-cell))-.25)
+    assert geom.evaluate_node(wide,(1,0,0))==-.25
 
 
 def test_iterative_logical_parent_chain_and_cycle():

@@ -65,6 +65,16 @@ def _vec(value: Any, width: int, name: str) -> tuple[float, ...]:
     return tuple(components)
 
 
+def _repeat_spacing(params: Mapping[str, Any]) -> tuple[float, ...]:
+    spacing = _vec(params.get("spacing"), 3, "spacing")
+    for axis, value in zip("xyz", spacing):
+        if not 1.0e-6 <= value <= 1.0e6:
+            message = f"repeat spacing.{axis}={value} is outside [1e-6, 1e6]"
+            raise GeometryError(message, [_diagnostic(
+                "geometry_invalid_parameter", message, parameter="spacing", axis=axis)])
+    return spacing
+
+
 def _number(params: Mapping[str, Any], name: str, *, minimum: float | None = None, maximum: float | None = None) -> float:
     value = params.get(name)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
@@ -485,7 +495,7 @@ def _field_one(node: Mapping[str, Any], point: Sequence[float], recurse=None) ->
             result = _lerp(b, result, h) - k * h * (1.0 - h)
         return result
     if op == "nw.geom.repeat":
-        spacing = _vec(params.get("spacing"), 3, "spacing")
+        spacing = _repeat_spacing(params)
         counts_raw = params.get("counts")
         if not isinstance(counts_raw, (list, tuple)) or len(counts_raw) != 3:
             raise GeometryError(
@@ -495,9 +505,14 @@ def _field_one(node: Mapping[str, Any], point: Sequence[float], recurse=None) ->
         counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=2**24) for value in counts_raw)
         child = _require_children(node)[0]
         if child["operator"] in {"nw.geom.box","nw.geom.sphere"}:
-            index=tuple(min(n-1,max(0,math.floor(coord/step+n//2+.5))) if step else n//2
-                        for n,coord,step in zip(counts,p,spacing))
-            return recurse(child,tuple(p[i]-spacing[i]*(index[i]-counts[i]//2) for i in range(3)))
+            # Clamp signed cells before rounding; a large index bias loses
+            # adjacent-cell information in binary32.
+            def signed_cell(n, coord, step):
+                q = min(n - 1 - n//2, max(-(n//2), coord/step))
+                lower = math.floor(q)
+                return lower + int(q - lower >= .5)
+            cells=tuple(signed_cell(n,coord,step) for n,coord,step in zip(counts,p,spacing))
+            return recurse(child,tuple(p[i]-spacing[i]*cells[i] for i in range(3)))
         return min(
             recurse(child, tuple(p[i] - spacing[i] * (index[i] - counts[i] // 2)
                                        for i in range(3)))
@@ -674,7 +689,7 @@ def bounds_node(node: Mapping[str, Any], level: float = 0.0) -> AABB:
             result = result.union(bounds_node(child, child_level))
         return result
     if op == "nw.geom.repeat":
-        spacing = _vec(params.get("spacing"), 3, "spacing")
+        spacing = _repeat_spacing(params)
         counts_raw = params.get("counts")
         if not isinstance(counts_raw, (list, tuple)) or len(counts_raw) != 3:
             raise GeometryError(
@@ -751,7 +766,7 @@ def field_lipschitz(node: Mapping[str, Any], domain: AABB) -> float:
         return field_lipschitz(children[0], AABB(tuple(x - radius for x in center),
                                                   tuple(x + radius for x in center)))
     if op == "nw.geom.repeat":
-        spacing = _vec(params["spacing"], 3, "spacing")
+        spacing = _repeat_spacing(params)
         counts = params["counts"]
         return field_lipschitz(children[0], AABB(
             tuple(x - (n - 1 - n // 2) * k for x, n, k in zip(domain.minimum, counts, spacing)),
@@ -851,7 +866,7 @@ def _prepare_node(
     elif op == "nw.geom.smooth_union":
         _number(params, "k", minimum=0.0, maximum=1.0e6)
     elif op == "nw.geom.repeat":
-        _vec(params.get("spacing"), 3, "spacing")
+        _repeat_spacing(params)
         counts_raw = params.get("counts")
         if not isinstance(counts_raw, (list, tuple)) or len(counts_raw) != 3:
             raise GeometryError(

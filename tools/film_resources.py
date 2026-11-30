@@ -45,6 +45,7 @@ DEFAULT = {"max_surface_bytes": nwp.MAX_BUFFER_BYTES,
            "max_acceleration_bytes": 64*1024**2,
            "max_particle_projections": 512*1024**2,
            "max_particle_coverage_tests": 8*1024**3,
+           "max_particle_binning_tests": 512*1024**2,
            "max_emitter_schedule_tests": 64*1024**2,
            "max_pixel_iterations": 4*1024*1024,
            "max_dispatch_samples": 64*1024*1024}
@@ -163,6 +164,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # per state. Only active slots evaluate trajectories and write bin bits.
     eligibility=passes*sum(e.count*(1+len(emitters).bit_length()+len(enabled[e.id] or ()).bit_length())
                            for e in emitters)
+    # Every dispatched block gathers 128 words from 32 lanes, even if
+    # all authored slots are inactive. Account for eligibility and writes.
+    membership_tests=passes*((total_particles+63)//64)*128*32
+    bin_writes=passes*((total_particles+63)//64)*128
+    binning_work=eligibility+membership_tests+bin_writes+passes*total_particles
+    require("particle global binning work",binning_work,policy_["max_particle_binning_tests"],
+            "reduce authored particle slots or select a measured max_particle_binning_tests budget")
     # A bin block can straddle two emitters; charge both boundary blocks.
     at=0;block_weights=[]
     for e in emitters:
@@ -260,7 +268,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_particle_projection_slots=passes*total_particles,
                 max_particle_eligibility_tests=eligibility,
                 max_particle_bin_atomic_ops=0,
-                max_particle_bin_membership_tests=passes*((total_particles+63)//64)*128*32,
+                max_particle_bin_membership_tests=membership_tests,
+                max_particle_bin_mask_writes=bin_writes,max_particle_binning_work=binning_work,
+                particle_binning_work_limit=policy_["max_particle_binning_tests"],
                 particle_projection_group_shared_bytes=512 if total_particles else 0,
                 max_particle_bin_mask_reads=64*bin_reads,particle_bin_axis_count=PARTICLE_AXIS_BINS,
                 max_particle_disc_lane_loads=passes*math.prod(report["dispatch_groups"])*active_particles*64,

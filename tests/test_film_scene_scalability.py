@@ -157,6 +157,32 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
         assert any(d["code"]=="package_film_prepared_scene" for d in nwp.validate_package_model(malformed))
     assert any(i.opcode=="frame.dispatch" and tuple(a.value for a in i.operands[:3])==(320,180,1) for i in package.frame)
     assert artifact.manifest["film_workload"]["historical_whole_frame_units"]>225_000_000_000
+    table=next(r for r in package.resources if r.resource_id==6)
+    assert table.format=="DXGI_FORMAT_R32_UINT"
+    malformed=replace(package,resources=tuple(
+        replace(r,format="DXGI_FORMAT_R8G8B8A8_UNORM") if r==table else r
+        for r in package.resources))
+    assert any(d["code"]=="package_film_scene_table" for d in nwp.validate_package_model(malformed))
+    import shutil,subprocess
+    compiler=shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+    if compiler:
+        src=tmp_path/"scene-srv.cpp";exe=tmp_path/"scene-srv"
+        src.write_text(
+            '#include "nwp_format.h"\n'
+            '#include <fstream>\n#include <iterator>\n#include <algorithm>\n'
+            'int main(int argc,char**argv){if(argc!=2)return 2;'
+            'std::ifstream f(argv[1],std::ios::binary);'
+            'std::vector<uint8_t>d(std::istreambuf_iterator<char>(f),{});'
+            'nw::package::Package p;std::vector<nw::package::Diagnostic> diag;'
+            'if(!nw::package::DecodePackage(d.data(),d.size(),p,diag))return 3;'
+            'for(auto& r:p.resources)if(r.resource_id==6u)r.format="DXGI_FORMAT_R8G8B8A8_UNORM";'
+            'diag.clear();if(nw::package::ValidatePackage(p,diag,true))return 4;'
+            'return std::any_of(diag.begin(),diag.end(),[](const auto& x){'
+            'return x.code=="package_film_scene_table";})?0:5;}')
+        package_path=tmp_path/"scene-srv.nwp";package_path.write_bytes(artifact.package_bytes)
+        subprocess.run([compiler,"-std=c++20","-O1","-I"+str(ROOT/"src/package"),str(src),
+                        str(ROOT/"src/package/nwp_format.cpp"),"-o",str(exe)],check=True)
+        subprocess.run([str(exe),str(package_path)],check=True)
     for name in ("max_surface_bytes","max_pixel_iterations","max_scene_bytes","max_dispatch_samples"):
         options=json.loads(root.params["production"][0]);options["rendering"]["resource_budget"]={name:1}
         root.params["production"]=[json.dumps(options)]
@@ -199,6 +225,9 @@ def test_moving_overlapping_effects_shared_storage_freeze_seek_and_last_sprite(t
     assert report["particle_prepared_bytes"]==2*wire.particle_bytes(726)
     assert report["max_particle_bin_atomic_ops"]==0
     assert report["max_particle_bin_membership_tests"]==2*12*128*32
+    assert report["max_particle_binning_work"]==(
+        report["max_particle_eligibility_tests"]+report["max_particle_bin_membership_tests"]+
+        report["max_particle_bin_mask_writes"]+report["max_particle_projection_slots"])
     assert report["particle_projection_group_shared_bytes"]==512
     assert report["group_shared_bytes"] < 32768
     assert len(scene.shots)==12
@@ -229,9 +258,23 @@ def test_moving_overlapping_effects_shared_storage_freeze_seek_and_last_sprite(t
         dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
     package=nwp.decode_package(out.artifacts[nwp.COMMON_PROFILE_ID].package_bytes)
     assert next(p.value for p in package.parameters if p.type=="film_scene_v1")==blob
-    for key in ["max_particle_projections","max_particle_coverage_tests"]:
+    for key in ["max_particle_projections","max_particle_coverage_tests","max_particle_binning_tests"]:
         settings["rendering"]["resource_budget"]={key:1};root.params["production"]=[json.dumps(settings)]
         with pytest.raises(ValueError,match="requires.*available"):film.admit_film(graph,root)
+    # All-inactive slots still dispatch mask construction.
+    inactive_graph,inactive_root=effect_crowd()
+    inactive_options=json.loads(inactive_root.params["production"][0])
+    inactive_options["rendering"]["resource_budget"]={
+        "max_particle_projections":1,"max_particle_coverage_tests":1,
+        "max_particle_binning_tests":1}
+    inactive_root.params["production"]=[json.dumps(inactive_options)]
+    original_read=film_effects.read
+    def inactive_read(*args):
+        batch,enabled,lights=original_read(*args)
+        return batch,{key:() for key in enabled},lights
+    monkeypatch.setattr(film_effects,"read",inactive_read)
+    with pytest.raises(ValueError,match="particle global binning work: requires .* available 1"):
+        film.admit_film(inactive_graph,inactive_root)
     # Structural limits validated *before* any huge host allocation.
     with pytest.raises(particles.ParticleError,match="requires.*available"):
         particles.ParticleHistory(particles.compile_emitter({"id":"huge","count":2**30}),max_memory_bytes=1024)
