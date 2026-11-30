@@ -143,24 +143,28 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
             end=min(end,max(a,b));
         }
     }
+// @film-production-only
+    // The local interval starts at a nonnegative ray distance. The selected
+    // geometry is invariant during the march; only the sample point changes.
+    t=marchFieldScalar(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z,
+                       dir.x,dir.y,dir.z,t,end,pose.stepScale);
+    if(t<0.0)return false;
+    float candidate=t/scale;
+    if(candidate>hit.distance || (candidate==hit.distance && i>=hit.objectId))return false;
+    hit.distance=candidate;
+    hit.position=origin+ray*hit.distance;
+    float3 p=localOrigin+dir*t;
+    hit.localHit=p;
+    hit.objectId=i;
+    return true;
+// @film-profile-else
     [loop]
     for (uint step=0;step<TRACE_STEPS && t<end;++step) {
         float3 p=localOrigin+dir*t;
-// @film-production-only
-        float d=abs(objectFieldScalar(pose.fieldId,p.x,p.y,p.z));
-// @film-profile-else
         float d=abs(objectField(i,p));
-// @film-profile-end
         if (d<=EPS) {
-// @film-production-only
-            float candidate=t/scale;
-            if(candidate>hit.distance || (candidate==hit.distance && i>=hit.objectId))return false;
-            hit.distance=candidate;
-// @film-profile-else
             hit.distance=t/scale;
-// @film-profile-end
             hit.position=origin+ray*hit.distance;
-// @film-qualification-only
             float3 normal=0;
             [loop]
             for (uint sampleIndex=0;sampleIndex<6;++sampleIndex) {
@@ -171,9 +175,6 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
                 normal[axis]+=direction*objectField(i,q);
             }
             hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
-// @film-profile-else
-            hit.localHit=p;
-// @film-profile-end
             hit.objectId=i;
             return true;
         }
@@ -182,6 +183,7 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
         t=following;
     }
     return false;
+// @film-profile-end
 }
 
 bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,

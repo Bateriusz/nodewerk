@@ -131,7 +131,9 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "storePreparedBranch(base,i,branch)" in hlsl
     assert "cachedBranches[i]=readPreparedBranch(stateBase,i)" in hlsl
     assert "preparedLeafIndex(stateBase,i)" in hlsl
-    assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
+    assert "marchFieldScalar(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z," in hlsl
+    march_caller = hlsl.split("bool traceObject(",1)[1].split("bool trace(",1)[0]
+    assert "TRACE_STEPS" not in march_caller and "objectFieldScalar(" not in march_caller
     assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "slot+=PARTICLE_LANES" in hlsl
     assert hlsl.index("applyDust(lane,group.xy,corner,t,stateBase,cam);\n    GroupMemoryBarrierWithGroupSync();") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
@@ -269,6 +271,7 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
         "particleTileMask(stateBase,chunk", "firstbitlow(bits)",
     )
     assert all(text not in hlsl for text in production_particle_markers)
+    assert "marchFieldScalar" not in hlsl and "packedField" not in hlsl
     assert all(text not in hlsl for text in ("candidateMask", "prepareDust", "dustList", "@film-"))
     assert "for (uint index=0;index<OBJECT_COUNT;++index)" in hlsl
 
@@ -284,6 +287,7 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     # shared append list. Keep the qualified reference path independent.
     assert "word(40)" in hlsl
     assert all(text in hlsl for text in production_particle_markers)
+    assert "marchFieldScalar(pose.fieldId," in hlsl and "[noinline] float packedField" in hlsl
     assert all(text not in hlsl for text in ("candidateMask", "dustList", "dustCount"))
     assert work["max_particle_bin_atomic_ops"] == 0
     assert work["max_particle_bin_membership_tests"] > 0

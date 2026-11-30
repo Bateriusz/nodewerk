@@ -74,7 +74,25 @@ def test_stackless_scene_against_linear_swept_bounds(count):
     assert count-1 in branches(blob,(0,0,6),(0,0,-1)) and len(branches(blob,(0,0,6),(0,0,-1)))>=33
     hlsl=film.emit(graph,root,entry_point="Main")
     assert "sharedObjects[OBJECT_COUNT]" not in hlsl
-    assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
+    # Each unique field has one shared evaluator and one specialized marching
+    # case, regardless of instance count; normals still sample the same field.
+    field_ids=film._field_ids(scene)
+    assert len(field_ids)==2
+    assert hlsl.count("[noinline] float packedField")==len(field_ids)
+    kernel=hlsl.split("[noinline] float marchFieldScalar(",1)[1].split("default:return -1.0;}}",1)[0]
+    assert kernel.count("switch(field)")==1
+    assert kernel.count("step<TRACE_STEPS && t<end")==len(field_ids)
+    assert "objectFieldScalar(" not in kernel
+    for i in field_ids.values():
+        case=kernel.split(f"case {i}u:{{",1)[1].split("return -1.0;}",1)[0]
+        assert f"float d=abs(packedField{i}(p.x,p.y,p.z));" in case
+        assert "if(d<=EPS)return t;" in case and "float following=t+d*stepScale;" in case
+        assert "if(following<=t)break;" in case
+        assert f"case {i}u:return packedField{i}(x,y,z);" in hlsl
+    caller=hlsl.split("bool traceObject(",1)[1].split("bool trace(",1)[0]
+    assert caller.count("marchFieldScalar(")==1 and "TRACE_STEPS" not in caller
+    assert "candidate==hit.distance && i>=hit.objectId" in caller
+    assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "word(sceneObject(index)+4)" not in hlsl
     if count==1024:
         assert not model["cache_frames"] and not model["cache_bvh"]

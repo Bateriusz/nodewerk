@@ -492,13 +492,39 @@ def packed_scene(scene, recipes, bounds, epsilon):
 
 def _packed_functions(scene,names):
     fields=_field_ids(scene)
+    # Share a scalar entry per unique geometry root. Both the normal sampler
+    # and the marcher call that entry, not copies of its expanded CSG body.
+    # All out-of-line DXIL interfaces are scalar.
+    cases=[]
+    for i in fields.values():
+        cases.append(
+            f"case {i}u:{{\n"
+            "    [loop] for(uint step=0;step<TRACE_STEPS && t<end;++step){\n"
+            "        float3 p=localOrigin+dir*t;\n"
+            f"        float d=abs(packedField{i}(p.x,p.y,p.z));\n"
+            "        if(d<=EPS)return t;\n"
+            "        float following=t+d*stepScale;\n"
+            "        if(following<=t)break;\n"
+            "        t=following;\n"
+            "    }\n"
+            "    return -1.0;}")  # Nonnegative local ray interval; -1 is miss.
     return "\n".join((
         f"#define OBJECT_COUNT {len(scene.objects)}u",
         TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
         TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
-        "[noinline] float objectFieldScalar(uint field,float x,float y,float z){float3 p=float3(x,y,z);switch(field){",
-        *(f"case {i}u:return {names[name]}(p);" for name,i in fields.items()),
+        *(f"[noinline] float packedField{i}(float x,float y,float z)"
+          f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
+        "float objectFieldScalar(uint field,float x,float y,float z){switch(field){",
+        *(f"case {i}u:return packedField{i}(x,y,z);" for i in fields.values()),
         "default:return 1e20;}}",
+        # Resolve the geometry once per candidate, before its marching loop.
+        # The static field call remains shared and no instance-specific code
+        # or new resource/quality limit is introduced.
+        "[noinline] float marchFieldScalar(uint field,float ox,float oy,float oz,"
+        "float dx,float dy,float dz,float t,float end,float stepScale){",
+        "float3 localOrigin=float3(ox,oy,oz),dir=float3(dx,dy,dz);switch(field){",
+        *cases,
+        "default:return -1.0;}}",
     ))
 
 def _swept_candidate_bounds(scene, bounds, epsilon):

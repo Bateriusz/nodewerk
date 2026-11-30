@@ -42,6 +42,7 @@ def measure(out,dxc):
         t=time.perf_counter();oracle=nw13_film.FrameOracle(d,r);rgb={k:oracle.render_crop(800,(x,y,x+1,y+1)) for k,(x,y) in film_readback.controls(128,72).items()};cpu=time.perf_counter()-t
         rows.append({"instances":count,"scene_B":usage["scene_table_bytes"],"preflight_s":pre,"dxc_s":code_s,
             "dxil_B":dxil.stat().st_size,"dxil_sha256":hashlib.sha256(dxil.read_bytes()).hexdigest(),**package,
+            "unique_march_fields":len(nw13_film._field_ids(data[3])),
             "auxiliary_dxil":stage_dxil,"prepared_scene_B":usage["prepared_scene_bytes"],
             "refit_branch_visits":usage["max_bvh_refit_branch_visits"],
             "ray_nodes_bound":usage["ray_bvh_tests"],"live_field_weight":usage["live_field_weight"],"actual_reference_pixels":rgb,

@@ -197,3 +197,64 @@ When the NFS1 scene has particle velocities, the schedule adds FilmParticles aft
 Each prepared state appends 16*V bytes of projected float4 discs and 512*ceil(V/64) bytes of screen bin masks. Each 64-ID block has 32 X and 32 Y bins, represented by two uint masks per bin. Projection lanes publish packed inclusive ranges with an adjacent-bin roundoff guard; a deterministic gather owns each mask word and constructs it without atomics. The complete mask is overwritten on every dispatch, including empty and partial blocks. Tiles intersect the unions of the X and Y masks for their actual padded region, mask out IDs belonging to other emitters, then apply the established exact tile, depth and coverage tests. Compositing remains in authored emitter order with a maximum per-emitter coverage. There is no bounded list of bin members, global append overflow, particle drop, or quality reduction. The 64-ID block and 32-bin axis are indexing granularities, not authored-scene caps. The former emitter-level swept rejection is retained.
 
 Admission checks actual prepared-buffer and dispatch dimensions, reports active projection work (rather than tile count times active particles), authored eligibility work, bin membership tests, mask reads and the unchanged conservative upper bound for coverage. GPU scratch for each projection group is 512 bytes of packed ranges. Raster lanes own disjoint tile/coverage slots, read projected discs directly via the set bits, and rendezvous only once after the particle pass before bloom. There are no atomic append counters or barriers inside data-dependent particle loops. Python and C++ independently validate the contiguous velocity ownership, size, shader ID, exact grid and UAV ordering. Existing packages without FilmParticles retain their older prepared-state layout. No NFS1/NWP version or opcode changes. Native pixel-oracle coverage includes moving geometry, overlapping differently tinted particles spanning blocks, cue gating, the last partial block, a depth-rejected sprite and tile boundaries. The small reference and bin tests cover bloom halos without increasing the expensive full-raster WARP proof's ray-sample count. Physical performance and complete playback still require validation.
+
+
+### Accepted stage V physical checkpoint
+
+The owner selected Global Frame Preparation, Dynamic BVH Refit and Global
+Particle Projection & Binning as the production architecture after matched
+fixed-tick profiling. All three are retained independently of subsequent
+raster optimization experiments.
+
+Stage V head `fa9d9caa66eeddcd1dc8365864df3812d2d23b9e`, tested revision
+`3ffbd559a3aa994921eca473016d0c1fc484091a`, tree
+`86838f5d89d37a8b8d61489abd55274fcfaa0922`.
+[Green hosted CI](https://github.com/Bateriusz/nodewerk/actions/runs/46413548883)
+includes the independent native 1440p readback; the prior access violation
+did not recur. [Immutable Windows artifact](https://github.com/Bateriusz/nodewerk/actions/runs/46413548883/artifacts/15376780573),
+archive SHA-256 `b78b3963794cbffc3736000f031fad7f68be3fb6f1d5d91118cef689dcad9d88`.
+Owner's profiling ZIP SHA-256
+`9f1a6c074f9c09d7f10b11459896fb161e118c8f3b235df65c9b02b311c569ee`.
+RTX 4060 Ti, NVIDIA driver 610.88, Common, 1920x1080, borderless fixed-tick
+synchronous GPU timestamp profiling. All twelve points completed with twelve
+frames/Present calls each and window activation recorded, for 144 frames and
+1,296 timestamp intervals. Drop the first repeat per point, take per-point
+medians, then their arithmetic mean. Verified recorded build revision/tree
+and packaged NWP/link-manifest hashes against the evidence. The executable
+is not part of this evidence ZIP; its hash was checked by the owner script
+before launch.
+
+| Production | Fixed presentation ticks | GPU frame ms | FilmPrepare µs | FilmRefit µs | FilmParticles µs | Main raster ms | History sample ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Hotel Corridor | 24000,72000,120000,168000,216000,264000 | 10.322261 | 11.264 | 2.048 | 4.096 | 4.626432 | 4.628992 |
+| Latchkey Protocol | 626400,1304648,2668328 | 6.125227 | 13.995 | 2.048 | 5.120 | 5.993813 | — |
+| Umbra Relay | 480000,1506248,2131208 | 1.765376 | 15.019 | 2.048 | 5.120 | 1.632256 | — |
+
+The frame intervals are synchronous diagnostic GPU durations, not measured
+display pacing or continuous audio playback. They are the reference for
+stage VI; further full NW-15A qualification and actual large-production
+capacity studies remain open.
+
+### Stage VI candidate: field-specialized ray marching
+
+The production path used to call a dynamic field switch on every distance
+sample. The field ID is invariant within a candidate march. Generate one
+shared scalar field entry and one bounded specialized marching case per
+unique object-bound geometry root, not per instance. The scalar march
+dispatcher selects that case once per candidate and the loop directly calls
+its shared field entry. Normal sampling uses that same entry, through its
+own dispatcher. The qualification shaders remain unchanged. Both Common
+and DXR call the same production traceObject; their acceleration structures,
+traversal order, tie policy, local intervals, maximum steps, epsilon,
+step scale, stagnation and reflection/shadow semantics are unchanged.
+A negative local-distance sentinel denotes a miss; the input interval is
+nonnegative, and an accepted hit reconstructs its local point with the same
+expression as before.
+
+No wire/layout/dispatch changes, added caps or quality adjustments. The
+existing conservative resource envelope is retained. The candidate removes
+repeated field selection from the source-level marching loop; it does not
+claim a measured speedup. Divergent field cases, compiled shader size,
+register pressure and instruction cache effects are possible tradeoffs.
+Actual pinned DXC, native independent readback and repeat matched Ada
+profiling against stage V are required before adopting this specialization.
