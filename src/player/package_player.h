@@ -55,6 +55,8 @@ struct PlayerConfig {
     bool simulate_presentation_failure = false;
     bool emit_benchmark_metrics = false;
     bool record_present_qpc = false; // Opt-in bracket of the real DXGI call, for process-bound ETW joins.
+    // Separate synchronous GPU diagnostic; never used for normal playback.
+    bool profile_gpu_stages = false;
     bool emit_readback_values = false;
     // Diagnostic/qualification seam: force the established non-aliased
     // committed realization even when the package has a proven alias plan.

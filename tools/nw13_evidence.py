@@ -466,6 +466,55 @@ def unavailable_smoke() -> dict[str, Any]:
     return {"executed": False, "status": "unavailable", "headless": None}
 
 
+def parse_gpu_stage_profile(stdout: str) -> list[dict[str, Any]]:
+    """Parse exact GPU counter intervals, never CPU or display timings."""
+    prefix = "NW_GPU_STAGE_V1="
+    groups: list[dict[str, Any]] = []
+    kinds = {"frame", "history_sample", "history_copy", "dispatch",
+             "copy_buffer", "display_dispatch", "display_copy"}
+    for line in stdout.splitlines():
+        if not line.startswith(prefix):
+            continue
+        fields = line.removeprefix(prefix).split(",")
+        if len(fields) != 9 or fields[2] not in kinds or any(
+                len(v)>20 or not v.isascii() or not v.isdecimal() for i, v in enumerate(fields) if i != 2):
+            raise EvidenceError("malformed GPU stage sample")
+        frame, tick, instruction, shader, stage_tick, begin, end, frequency = (
+            int(v) for i, v in enumerate(fields) if i != 2)
+        kind = fields[2]
+        if end < begin or frequency <= 0 or any(v > 2**64-1 for v in
+                (frame, tick, stage_tick, begin, end, frequency)) or max(instruction,shader)>2**32-1:
+            raise EvidenceError("invalid GPU stage interval")
+        row = dict(kind=kind, instruction=instruction, shader=shader, stage_tick=stage_tick,
+                   begin=begin, end=end, ms=(end-begin)*1000/frequency)
+        if kind == "frame":
+            if frame != len(groups) or instruction != 2**32-1 or shader != 0 or stage_tick != tick or end <= begin:
+                raise EvidenceError("invalid GPU frame interval")
+            if groups and (groups[0]["frequency"] != frequency or
+                           groups[0]["render_tick"] != tick or begin < groups[-1]["total"]["end"]):
+                raise EvidenceError("fixed-tick GPU frames changed clock/tick or overlap")
+            groups.append(dict(frame=frame, render_tick=tick, frequency=frequency, total=row, stages=[]))
+            continue
+        if not groups:
+            raise EvidenceError("missing GPU frame interval")
+        g = groups[-1]
+        previous = g["stages"][-1]["end"] if g["stages"] else g["total"]["begin"]
+        if (frame != g["frame"] or tick != g["render_tick"] or frequency != g["frequency"]
+                or instruction == 2**32-1 or begin < previous or end > g["total"]["end"]
+                or (shader == 0) != (kind not in {"dispatch", "history_sample"})
+                or (stage_tick > tick if kind.startswith("history_") else stage_tick != tick)
+                or any((r["kind"],r["instruction"]) == (kind,instruction) for r in g["stages"])):
+            raise EvidenceError("unbound, duplicated or out-of-order GPU stage")
+        g["stages"].append(row)
+    if not groups or any(not g["stages"] for g in groups):
+        raise EvidenceError("missing GPU stage profile")
+    def signature(g):
+        return [(r["kind"],r["instruction"],r["shader"],r["stage_tick"]) for r in g["stages"]]
+    if any(signature(g)!=signature(groups[0]) for g in groups[1:]):
+        raise EvidenceError("GPU stage sequence changed between fixed-tick repeats")
+    return groups
+
+
 def smoke_observation(executable: str, arguments: Sequence[str] = ("--frames", "1"), *, timeout: float = 180.0, environment: Mapping[str, str] | None = None) -> dict[str, Any]:
     """Run a real artifact smoke and record the observation, including failure."""
     try:
@@ -494,6 +543,12 @@ def smoke_observation(executable: str, arguments: Sequence[str] = ("--frames", "
         "stderr_sha256": sha256_text(completed.stderr),
     }
 
+    if "--gpu-stage-profile" in arguments and completed.returncode == 0:
+        try:
+            observation["gpu_stage_profile"] = parse_gpu_stage_profile(completed.stdout)
+        except EvidenceError as exc:
+            observation["status"] = "fail"
+            observation["error"] = str(exc)
     for line in completed.stdout.splitlines():
         if line.startswith("NW13_STARTUP_US="):
             micros = line.removeprefix("NW13_STARTUP_US=")

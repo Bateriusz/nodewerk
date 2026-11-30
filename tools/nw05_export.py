@@ -1030,6 +1030,7 @@ def generate_player_source(
     implementation_mask = _specialized_implementation_mask(manifest)
     retained = manifest.get("retained", {})
     film_controls = "nw.shader.film" in retained.get("code", ())
+    gpu_stage_controls = film_controls and manifest.get("film_workload", {}).get("profile") == "production-v1"
     runtime_implementations = {
         str(item) for item in retained.get("runtime_implementations", [])
     }
@@ -1311,6 +1312,8 @@ def generate_player_source(
            "        } else if (std::strcmp(argv[index], \"--film-capture\") == 0 && index + 1 < argc) {\n"
            "            film_capture = argv[++index];\n"
            "            emit_image_hash = true;\n" if film_controls else "")
+        + ("        } else if (std::strcmp(argv[index], \"--gpu-stage-profile\") == 0) {\n"
+           "            config.profile_gpu_stages = true;\n" if gpu_stage_controls else "")
         +
         "        } else if (std::string(argv[index]) == \"--force-non-aliased-plan\") {\n"
         "            config.force_non_aliased_plan = true;\n"
@@ -1348,6 +1351,18 @@ def generate_player_source(
         "#endif\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
            "    config.record_present_qpc = audio_evidence;\n#endif\n" if manifest.get("audio") and native_benchmark else "")
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "    if (config.profile_gpu_stages && !has_explicit_tick) {\n"
+           "        std::fprintf(stderr, \"NW_GPU_STAGE_REQUIRES_FIXED_TICK\\n\");\n"
+           "        return 10;\n"
+           "    }\n"
+           "#if NW07_CAPTURE_CONTROLS\n"
+           "    if (config.profile_gpu_stages && !capture_ticks.empty()) return 10;\n"
+           "#endif\n"
+           + ("#if !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
+              "    if (config.profile_gpu_stages && audio_evidence) return 10;\n"
+              "#endif\n" if manifest.get("audio") else "")
+           + "#endif\n" if gpu_stage_controls else "")
         + "    nw::player::PackagePlayer player(config);\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
            "    const auto startup_begin = std::chrono::steady_clock::now();\n"
@@ -1377,6 +1392,11 @@ def generate_player_source(
         "    }\n"
         "#endif\n"
         "    if (has_explicit_tick) {\n"
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "        const auto repeats = config.profile_gpu_stages && max_frames != 0 ? max_frames : 1ULL;\n"
+           "        for (unsigned long long repeat = 0; repeat < repeats; ++repeat) {\n"
+           "#endif\n" if gpu_stage_controls else "")
+        +
         "        const auto frame = player.renderAtTick(static_cast<std::uint64_t>(explicit_tick));\n"
         "        if (frame != nw::player::ExitCode::Success) {\n"
         "#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
@@ -1385,6 +1405,14 @@ def generate_player_source(
         "            return player.Report(true);\n"
         "#endif\n"
         "        }\n"
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "        }\n"
+           "        if (config.profile_gpu_stages && player.frames_rendered() != repeats) {\n"
+           "            std::fprintf(stderr, \"NW_GPU_STAGE_INCOMPLETE_FRAMES\\n\");\n"
+           "            return 60;\n"
+           "        }\n"
+           "#endif\n" if gpu_stage_controls else "")
+        +
         "        std::printf(\"NW05_EXPLICIT_TICK=%llu\\n\", static_cast<unsigned long long>(explicit_tick));\n"
         "#ifdef _WIN32\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"

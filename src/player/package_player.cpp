@@ -107,6 +107,9 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#include "gpu_stage_profile.h"
+#endif
 #if defined(NW13_INLINE_RAY)
 #include "nw13/inline_ray.h"
 #endif
@@ -785,6 +788,9 @@ struct PlatformState {
     ID3D12InfoQueue* info_queue = nullptr;
     ID3D12InfoQueue1* info_queue1 = nullptr;
     DWORD info_queue_callback_cookie = 0u;
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    GpuStageProfile stage_profile;
 #endif
     ID3D12QueryHeap* timestamp_heap = nullptr;
     ID3D12Resource* timestamp_readback = nullptr;
@@ -3326,6 +3332,40 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         }
     }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages) {
+        // Sampled History executes exactly one predecessor step. Recursive
+        // catch-up has an unbounded number of dispatches per submitted frame
+        // and is deliberately not admitted by this fixed-tick diagnostic.
+        if (!package_.history.empty() && !UsesSampledSceneHistory(package_))
+            return Fail(ExitCode::InvalidArguments, "profiling",
+                        "recursive_history_profile_unsupported", "history",
+                        "sampled or none", "recursive", "frame_ring",
+                        "GPU stage profiling requires a sampled or stateless film");
+        std::uint64_t spans = 1u;
+        for (const auto& op : frame_ops_) {
+            switch (op.type) {
+                case FrameOp::Type::SimulationStep: spans += 2u; break;
+                case FrameOp::Type::Dispatch:
+                case FrameOp::Type::CopyBuffer: ++spans; break;
+                case FrameOp::Type::Present: spans += 2u; break;
+                case FrameOp::Type::Draw:
+                case FrameOp::Type::ExecuteIndirect:
+                    return Fail(ExitCode::InvalidArguments, "profiling",
+                                "graphics_stage_profile_unsupported", "frame_op",
+                                "compute film", op.opcode, "frame_ring",
+                                "GPU stage profiling supports compute film schedules");
+                default: break;
+            }
+        }
+        if (!state->stage_profile.Initialize(state->device, state->queue, spans))
+            return Fail(ExitCode::ResourceAllocationFailed, "profiling",
+                        "gpu_stage_queries_unavailable", "timestamp",
+                        "query heap and readback", "unavailable", "frame_ring",
+                        "could not initialize GPU stage timestamp queries");
+        NoteEngineAllocation(state->stage_profile.allocation_bytes(), 0u, false, false, false);
+    }
+#endif
 #if NW_PLAYER_DIAGNOSTICS
     D3D12_QUERY_HEAP_DESC query_heap_desc{};
     query_heap_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
@@ -5045,6 +5085,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         list->EndQuery(state->timestamp_heap, D3D12_QUERY_TYPE_TIMESTAMP, 0u);
     }
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    auto& stage_profile = state->stage_profile;
+    stage_profile.Start(list, frames_rendered_, frame_tick);
+#endif
     bool present_requested = false;
     // frame.set_timeline updates this bounded state in emitted instruction
     // order.  The supplied render tick advances the selected parameter without
@@ -5332,7 +5376,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "History simulation pipeline was not created");
                 }
                 list->SetPipelineState(pipeline);
+                const auto predecessor_tick = next_tick * package::kTimelineTicksPerSimulationTick;
+                const auto sample_query = stage_profile.Begin(list, "history_sample",
+                    step->instruction_index, step->shader_id, predecessor_tick);
                 list->Dispatch(step->group_x, step->group_y, step->group_z);
+                stage_profile.End(list, sample_query);
                 ++history_steps_executed_;
                 D3D12_RESOURCE_BARRIER uav{};
                 uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -5349,7 +5397,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 const auto history_bytes = sampled
                     ? static_cast<std::uint64_t>(history->values_per_element) * history->element_count * sizeof(float)
                     : history->initial_state.size();
+                const auto history_copy_query = stage_profile.Begin(list, "history_copy",
+                    step->instruction_index, 0u, predecessor_tick);
                 list->CopyBufferRegion(previous->resource, 0u, current->resource, 0u, history_bytes);
+                stage_profile.End(list, history_copy_query);
                 if (!transition(previous,
                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) ||
                     !transition(current,
@@ -5946,7 +5997,14 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     }
                 }
                 list->SetPipelineState(pipeline);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto dispatch_query = stage_profile.Begin(list, "dispatch",
+                    op.instruction_index, op.shader_id, frame_tick);
+#endif
                 list->Dispatch(op.group_x, op.group_y, op.group_z);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, dispatch_query);
+#endif
                 break;
             }
             case FrameOp::Type::CopyBuffer: {
@@ -5999,8 +6057,15 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 if (barrier_count > 0u) {
                     list->ResourceBarrier(barrier_count, barriers);
                 }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto copy_query = stage_profile.Begin(list, "copy_buffer",
+                    op.instruction_index, 0u, frame_tick);
+#endif
                 list->CopyBufferRegion(destination->resource, 0u,
                                        source->resource, 0u, op.byte_count);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, copy_query);
+#endif
                 break;
             }
             case FrameOp::Type::SetTimeline:
@@ -6131,7 +6196,14 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.dispatch.before");
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto display_query = stage_profile.Begin(list, "display_dispatch",
+                    op.instruction_index, 0u, frame_tick);
+#endif
                 list->Dispatch((width_ + 7u) / 8u, (height_ + 7u) / 8u, 1u);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, display_query);
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.dispatch.after");
@@ -6181,8 +6253,15 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.copy.before");
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const auto display_copy_query = stage_profile.Begin(list, "display_copy",
+                    op.instruction_index, 0u, frame_tick);
+#endif
                 list->CopyResource(state->backbuffers[backbuffer_index],
                                    state->display_texture);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                stage_profile.End(list, display_copy_query);
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.copy.after");
@@ -6240,6 +6319,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             state->backbuffer_states[index] = D3D12_RESOURCE_STATE_PRESENT;
         }
     }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (!stage_profile.Resolve(list))
+        return Fail(ExitCode::CommandListRecordingFailed, "profiling",
+                    "gpu_stage_query_recording_failed", "queries",
+                    "complete spans", "invalid", "renderAtTick",
+                    "GPU stage query recording exceeded or contradicted the frame plan");
+#endif
 #if NW_PLAYER_DIAGNOSTICS
     if (timestamping) {
         list->EndQuery(state->timestamp_heap, D3D12_QUERY_TYPE_TIMESTAMP, 1u);
@@ -6389,7 +6475,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     if (retirement != ExitCode::Success) return retirement;
     const std::uint64_t fence_value = frame.fence_value;
 
-    if (config_.wait_for_gpu_each_frame) {
+    if (config_.wait_for_gpu_each_frame || config_.profile_gpu_stages) {
         const ExitCode wait = WaitForFenceValue(
             state->fence, fence_value, state->fence_event, kFenceTimeoutMs);
         if (wait != ExitCode::Success) {
@@ -6398,6 +6484,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                         "frame fence wait failed");
         }
         frame.fence_value = 0u;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (!stage_profile.Report())
+            return Fail(ExitCode::ComputeVerificationFailed, "profiling",
+                        "gpu_stage_readback_invalid", "timestamp",
+                        "ordered completed spans", "unavailable_or_invalid", "renderAtTick",
+                        "GPU timestamp readback failed or returned invalid intervals");
+#endif
 #if NW_PLAYER_DIAGNOSTICS
         if (timestamping) {
             void* timestamps = nullptr;
@@ -6926,6 +7019,13 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                     "not enabled", "package_contract",
                     "audio packages require an audio transport or offline capture");
     }
+#endif
+#if !defined(_WIN32) || NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages)
+        return Fail(ExitCode::InvalidArguments, "profiling",
+                    "gpu_stage_profile_requires_native_full_player", "device",
+                    "native D3D12 full player", "unavailable", "initialize",
+                    "GPU stage profiling cannot run in the portable or frozen player");
 #endif
     if ((package_.flags & 1u) == 0u) {
         return Fail(ExitCode::PackageValidationFailed, "package_validation",
@@ -7540,6 +7640,10 @@ void PackagePlayer::ReleasePlatform() noexcept {
         state->display_root_signature->Release();
         state->display_root_signature = nullptr;
     }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    RemoveEngineResourceAllocation(state->stage_profile.allocation_bytes());
+    state->stage_profile.Reset();
+#endif
     if (state->timestamp_readback != nullptr) {
         state->timestamp_readback->Release();
     }

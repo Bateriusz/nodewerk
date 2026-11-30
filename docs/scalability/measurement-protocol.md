@@ -66,3 +66,50 @@ the sample and disclose the raw observations. No percentage waiver or blanket
 
 Implementation disposition and reproducible controls: [limit register v1](limit-register-v1.md).
 The above baseline register is a historical inventory of the start point, not a list of still-open code changes.
+
+
+## Stage II: fixed-tick GPU diagnostics (not playback qualification)
+
+The accepted regression reference is the cached renderer at PR #60
+`966fa2e8412cdcdb9925fdff0d81ab191bcc214c`. Keep its uninstrumented,
+matched Ada measurements separate from stage profiles.
+
+Production film players accept `--gpu-stage-profile --tick T`, optionally
+`--frames N` to repeat the identical tick N times. With this flag only,
+the full native player allocates a D3D12 timestamp heap and readback resource
+at initialization, sized from the validated frame plan. It waits on the
+existing post-Present retirement fence before reading or reusing the queries.
+The synchronous diagnostic does not drive the WASAPI clock and rejects
+`--audio-evidence`, recursive History and indirect/graphics frame schedules.
+Normal playback does not allocate or issue these queries and does not add
+a GPU wait. Never use profiling runs to claim FPS, startup or audio acceptance.
+
+Each `NW_GPU_STAGE_V1` line carries nine comma-separated values:
+
+    frame_index,render_tick,kind,instruction_index,shader_id,stage_tick,begin_counter,end_counter,queue_frequency_hz
+
+The frame span includes the recorded compute/copy schedule and resource
+barriers, but not DXGI Present, CPU time or physical display time. Separate
+spans identify sampled predecessor dispatch and copy, each ordinary dispatch
+and package copy, and (windowed only) display conversion and back-buffer
+copy. Shader IDs refer to the linked package; frame uses instruction
+4294967295 and non-shader operations use shader 0. The sample tick is
+the authoritative predecessor tick for sampled History and the requested
+effective frame tick otherwise. Convert counter deltas to ms with the
+queue frequency; discard the first repeat for warm-stage comparisons.
+Timestamp instructions themselves can perturb execution. Barriers and
+other unbracketed commands account for part of the residual between the
+whole-frame interval and individual spans; do not treat that residual as
+a distinct shader duration. Particle shading is still fused into the
+sample shader and cannot yet be isolated by command-level queries.
+
+Example (same native raster, no audio, no ETW):
+
+    player.exe --borderless --gpu-stage-profile --tick 120000 --frames 12
+
+The independent 1440p headless CI readback additionally checks the real
+timestamp sequence against its emitted compute frame plan and retains
+the existing pixel oracle. WARP timing is not physical performance evidence.
+Future Frame Preparation, refit and particle dispatches should appear as
+ordinary shader-ID/instruction-index spans without profiler-specific
+content logic. No new package opcode or format is required for profiling.

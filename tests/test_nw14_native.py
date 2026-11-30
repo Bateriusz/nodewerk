@@ -47,6 +47,9 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     generated = (tmp_path/"export"/"common.player.cpp").read_text()
     for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
         assert fragment in generated
+    assert '--gpu-stage-profile' in generated
+    assert 'NW_GPU_STAGE_REQUIRES_FIXED_TICK' in generated
+    assert 'config.profile_gpu_stages && audio_evidence' in generated
     model = artifact.manifest["film_workload"]
     assert artifact.size_report["stateful"]["memory_budget_bytes"] == measure.film_memory_budget(path)
     with pytest.raises(export.ExportError, match="budget"):
@@ -371,3 +374,39 @@ def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
     assert (tmp_path / control).read_bytes() == b"{}\r\n"
     for name in sources:
         assert measure._tracked_source(tmp_path, name, revision) == (name, payloads[name])
+
+
+
+def test_gpu_stage_profile_requires_complete_ordered_counter_intervals():
+    import nw13_evidence as evidence
+    rows = [
+        "NW_GPU_STAGE_V1=0,800,frame,4294967295,0,800,100,1000,100000",
+        "NW_GPU_STAGE_V1=0,800,history_sample,3,1,400,110,400,100000",
+        "NW_GPU_STAGE_V1=0,800,history_copy,3,0,400,410,420,100000",
+        "NW_GPU_STAGE_V1=0,800,dispatch,5,1,800,430,700,100000",
+        "NW_GPU_STAGE_V1=0,800,dispatch,8,2,800,720,950,100000",
+    ]
+    parsed = evidence.parse_gpu_stage_profile("\n".join(rows))
+    assert parsed[0]["total"]["ms"] == 9
+    assert parsed[0]["stages"][0]["stage_tick"] == 400
+    assert parsed[0]["stages"][0]["ms"] == 2.9
+    # A repeat must preserve the stage identities and have a new queue interval.
+    repeat = []
+    for row in rows:
+        fields = row.split(",")
+        fields[0] = "NW_GPU_STAGE_V1=1"
+        fields[6] = str(int(fields[6])+1000)
+        fields[7] = str(int(fields[7])+1000)
+        repeat.append(",".join(fields))
+    assert len(evidence.parse_gpu_stage_profile("\n".join(rows+repeat))) == 2
+    for damaged in (
+        rows[1:], rows[:1], rows+[rows[-1]],
+        rows[:-1]+[rows[-1].replace(",720,950,",",690,950,")],
+        rows[:-1]+[rows[-1].replace(",720,950,",",720,1001,")],
+        rows[:-1]+[rows[-1].replace(",100000",",0")],
+        rows[:-1]+[rows[-1].replace("=0,800", "=1,800")],
+        rows+repeat[:-1],
+        rows[:-1]+[rows[-1].replace(",8,2,",",8,0,")],
+    ):
+        with pytest.raises(evidence.EvidenceError):
+            evidence.parse_gpu_stage_profile("\n".join(damaged))

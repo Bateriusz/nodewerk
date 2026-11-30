@@ -61,9 +61,20 @@ def run(root,template,dxc,revision):
     output=root/"frame.rgba32f"
     import nw13_evidence
     obs=nw13_evidence.smoke_observation(str((root/"export"/a.executable_name).resolve()),
-        ["--tick","800","--headless","--allow-software-adapter","--film-capture",str(output.resolve())],timeout=240)
+        ["--tick","800","--headless","--allow-software-adapter","--gpu-stage-profile",
+         "--film-capture",str(output.resolve())],timeout=240)
     if obs["status"]!="pass" or not output.is_file() or output.stat().st_size!=width*height*16:
         raise ValueError(f"missing or failed exact-size headless readback: {obs}")
+    # Exercise the actual native query heap/readback while preserving the
+    # independent pixel oracle. WARP stage timings are never Ada evidence.
+    profile=obs["gpu_stage_profile"]
+    expected=[("dispatch" if op.opcode=="frame.dispatch" else "copy_buffer",index,
+               op.operands[3].value if op.opcode=="frame.dispatch" else 0)
+              for index,op in enumerate(a.package.frame)
+              if op.opcode in ("frame.dispatch","frame.copy_buffer")]
+    if (len(profile)!=1 or profile[0]["render_tick"]!=800 or
+            [(r["kind"],r["instruction"],r["shader"]) for r in profile[0]["stages"]]!=expected):
+        raise ValueError("native GPU stage profile does not match the emitted frame plan")
     import struct
     observations={}
     with output.open("rb") as f:
@@ -76,6 +87,7 @@ def run(root,template,dxc,revision):
     verified={"revision":revision,"tree":subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip(),
               "dimensions":[width,height],"execution":"headless_common_d3d12_with_software_allowed","export_wall_s":elapsed,
               "manifest_sha256":a.manifest["manifest_sha256"],"capture_sha256":evidence.sha(output),"observed":observations,
+              "gpu_stage_profile_schema":"NW_GPU_STAGE_V1","gpu_stage_sequence":expected,
               "executable_sha256":evidence.sha(root/"export"/a.executable_name),"package_sha256":hashlib.sha256(a.package_bytes).hexdigest()}
     (root/"evidence.json").write_text(json.dumps(verified,indent=2)+"\n",encoding="utf-8")
 
