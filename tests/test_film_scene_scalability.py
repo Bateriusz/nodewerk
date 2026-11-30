@@ -62,7 +62,10 @@ def test_stackless_scene_against_linear_swept_bounds(count):
     assert model["work_units"]<=model["work_limit"]
     assert model["max_object_frame_initializations"]==2*count
     assert (model["prepared_scene_bytes"],tuple(model["prepared_dispatch_groups"]))==wire.prepared_layout_from_blob(blob,True)
-    assert model["prepared_dispatch_groups"]==[(max(count,len(scene.lights))+63)//64,1,2]
+    assert model["prepared_dispatch_groups"]==[(max(2*count-1,len(scene.lights))+63)//64,1,2]
+    assert model["refit_dispatch_groups"]==list(wire.refit_groups(count,True))
+    assert model["max_bvh_refit_leaf_updates"]==2*count
+    assert model["max_bvh_refit_branch_visits"]<=2*(2*count-1)*(count-1).bit_length()
     all_bounds=list(film._swept_candidate_bounds(scene,bounds,settings["rendering"]["epsilon"]))
     for origin in ((0,0,6),(200,600,6)):
         direction=(0,0,-1)
@@ -101,16 +104,24 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
     size,groups=wire.prepared_layout_from_blob(blob,True)
     prepared=next(r for r in package.resources if r.name==wire.PREPARED_NAME)
     shader=next(s for s in package.shaders if s.entry_point=="FilmPrepare")
-    assert prepared.size_bytes==size and groups==(2,1,2) and shader.shader_id==3
-    seq=nwp.prepared_scene_commands(groups,shader.shader_id)
+    assert prepared.size_bytes==size and groups==(3,1,2) and shader.shader_id==3
+    refit=next(s for s in package.shaders if s.entry_point=="FilmRefit")
+    assert refit.shader_id==4
+    refit_grid=wire.refit_groups_from_blob(blob,True)
+    assert refit_grid==(129,1,2)
+    seq=nwp.prepared_scene_commands(groups,shader.shader_id,refit_groups=refit_grid)
     index=tuple(package.frame).index(seq[0])
-    assert tuple(package.frame[index:index+4])==seq
-    assert package.frame[index+4].opcode=="frame.simulation_step"
+    assert tuple(package.frame[index:index+6])==seq
+    assert package.frame[index+6].opcode=="frame.simulation_step"
     wrong_size=replace(package,resources=tuple(replace(r,size_bytes=size-4) if r==prepared else r for r in package.resources))
     wrong_order=replace(package,frame=tuple(package.frame[:index+3])+tuple(package.frame[index+4:]))
     wrong_groups=replace(package,frame=tuple(package.frame[:index+2])+(
         replace(seq[2],operands=(seq[2].operands[0],seq[2].operands[1],replace(seq[2].operands[2],value=1),seq[2].operands[3])),)+tuple(package.frame[index+3:]))
-    for malformed in (wrong_size,wrong_order,wrong_groups):
+    missing_refit=replace(package,frame=tuple(package.frame[:index+4])+tuple(package.frame[index+5:]))
+    missing_refit_barrier=replace(package,frame=tuple(package.frame[:index+5])+tuple(package.frame[index+6:]))
+    wrong_refit_grid=replace(package,frame=tuple(package.frame[:index+4])+(
+        replace(seq[4],operands=(replace(seq[4].operands[0],value=128),*seq[4].operands[1:])),)+tuple(package.frame[index+5:]))
+    for malformed in (wrong_size,wrong_order,wrong_groups,missing_refit,missing_refit_barrier,wrong_refit_grid):
         assert any(d["code"]=="package_film_prepared_scene" for d in nwp.validate_package_model(malformed))
     assert any(i.opcode=="frame.dispatch" and tuple(a.value for a in i.operands[:3])==(320,180,1) for i in package.frame)
     assert artifact.manifest["film_workload"]["historical_whole_frame_units"]>225_000_000_000
@@ -370,3 +381,80 @@ def test_group_cache_policy_is_optional_and_accounts_for_storage():
     halo=resources.group_cache_plan(15,17,2,96,24,12)
     assert halo["group_shared_bytes"]==38*38*20+4+64*16
     assert not halo["cache_frames"] and not halo["cache_camera"]
+
+
+
+def test_refit_layout_python_cpp_parity_and_dispatch_spill(tmp_path):
+    """Check sizing independently from the full NFS1 codec, including >65535 branches."""
+    import shutil
+    import subprocess
+
+    def layout_blob(count, lights, *, skew=False):
+        rows=[]
+        def build(first,n):
+            i=len(rows)
+            rows.append(None)
+            leaf=first if n==1 else wire.NONE
+            if n>1:
+                split=1 if skew else n//2
+                build(first,split)
+                build(first+split,n-split)
+            rows[i]=wire.BRANCH.pack(0,0,0,len(rows),1,1,1,leaf)
+        build(0,count)
+        # Layout-only header and tree span. Full codec tests independently
+        # validate the other NFS1 sections, fields, topology and indices.
+        header=[0]*30
+        header[2]=count;header[5]=len(rows);header[10]=wire.HEADER.size
+        header[13]=lights
+        return wire.HEADER.pack(*header)+b"".join(rows)
+
+    compiler=shutil.which("c++")
+    exe=tmp_path/"refit-layout"
+    if compiler:
+        src=tmp_path/"refit-layout.cpp"
+        src.write_text(
+            '#include "package/film_scene_wire.h"\n'
+            '#include <fstream>\n#include <iterator>\n#include <iostream>\n'
+            'int main(int argc,char**argv){if(argc!=4)return 2;'
+            'std::ifstream f(argv[1],std::ios::binary);'
+            'std::vector<uint8_t>d(std::istreambuf_iterator<char>(f),{});'
+            'auto p=nw::package::filmwire::Prepared(d,argv[2][0]==\'1\',argv[3][0]==\'1\');'
+            'std::cout<<p.bytes<<" "<<p.groups_x<<" "<<p.states<<" "<<p.refit_x<<" "<<p.refit_y;}'
+        )
+        subprocess.run([compiler,"-std=c++20","-O2","-I"+str(ROOT/"src"),
+                        str(src),"-o",str(exe)],check=True)
+
+    path=tmp_path/"layout.bin"
+    for count in (1,2,17,32,33,65,70,1024,32768,32769,41000):
+        for lights in (0,2,130):
+            blob=layout_blob(count,lights)
+            path.write_bytes(blob)
+            for history in (False,True):
+                states=2 if history else 1
+                for refit in (False,True):
+                    size,grid=wire.prepared_layout_from_blob(blob,history,refit=refit)
+                    lanes=2*count-1 if refit else count
+                    expected_stride=64+96*count+32*lights
+                    if refit:
+                        expected_stride+=32*(2*count-1)+16*((4*count+15)//16)
+                    assert size==expected_stride*states
+                    assert grid==((max(1,lanes,lights)+63)//64,1,states)
+                    refit_grid=wire.refit_groups_from_blob(blob,history) if refit else (0,0,states)
+                    if refit:
+                        assert refit_grid[0]*refit_grid[1]>=2*count-1
+                        assert 1<=refit_grid[0]<=65535 and 1<=refit_grid[1]<=65535
+                        assert refit_grid[2]==states
+                        if count==32769:assert refit_grid==(65535,2,states)
+                    if compiler:
+                        values=tuple(map(int,subprocess.check_output(
+                            [str(exe),str(path),str(int(history)),str(int(refit))],text=True).split()))
+                        assert values==(size,grid[0],states,refit_grid[0],refit_grid[1])
+
+    # The refit schedule depends on the compiler's balanced binary topology;
+    # reject a skewed tree or truncated tree, not a large authored count.
+    for blob in (layout_blob(8,2,skew=True),layout_blob(17,2)[:-1]):
+        with pytest.raises(ValueError):
+            wire.prepared_layout_from_blob(blob,True)
+        path.write_bytes(blob)
+        if compiler:
+            assert subprocess.check_output([str(exe),str(path),"1","1"],text=True)=="0 0 0 0 0"

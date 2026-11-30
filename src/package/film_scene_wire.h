@@ -7,16 +7,39 @@
 namespace nw::package::filmwire {
 struct PreparedLayout {
     std::uint64_t bytes = 0;
-    std::uint32_t groups_x = 0, states = 0;
+    std::uint32_t groups_x = 0, states = 0, refit_x = 0, refit_y = 0;
 };
-inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history) noexcept {
+inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history,bool refit=false) noexcept {
     if(d.size()<120u)return {};
     auto u=[&](std::size_t p){return std::uint32_t(d[p])|(std::uint32_t(d[p+1])<<8)|
         (std::uint32_t(d[p+2])<<16)|(std::uint32_t(d[p+3])<<24);};
     const std::uint64_t objects=u(8),lights=u(52);
     const std::uint32_t states=history?2u:1u;
-    return {(64u+96u*objects+32u*lights)*states,
-            static_cast<std::uint32_t>((std::max<std::uint64_t>({1u,objects,lights})+63u)/64u),states};
+    std::uint64_t stride=64u+96u*objects+32u*lights, lanes=objects;
+    std::uint32_t refit_x=0,refit_y=0;
+    if(refit){
+        const std::uint64_t total=u(20), start=u(40);
+        if(!objects || total!=2u*objects-1u || start+32u*total>d.size())return {};
+        // Check the balanced preorder invariant used to bound the independent
+        // subtree scans. No fixed authored-count or hierarchy-depth quota.
+        for(std::uint64_t i=0;i<total;++i){
+            const auto p=static_cast<std::size_t>(start+32u*i);
+            const std::uint64_t end=u(p+12);
+            if(u(p+28)==0xffffffffu){
+                if(end<=i+2 || end>total)return {};
+                const std::uint64_t split=u(p+32+12);
+                if(split<=i+1 || split>=end)return {};
+                const auto left=split-i-1,right=end-split;
+                if(left>right+2 || right>left+2)return {};
+            }
+        }
+        lanes=total;
+        stride+=32u*total+((4u*objects+15u)&~std::uint64_t(15u));
+        refit_x=static_cast<std::uint32_t>(std::min<std::uint64_t>(total,65535u));
+        refit_y=static_cast<std::uint32_t>((total+refit_x-1u)/refit_x);
+    }
+    return {stride*states,
+            static_cast<std::uint32_t>((std::max<std::uint64_t>({1u,lanes,lights})+63u)/64u),states,refit_x,refit_y};
 }
 // Never allocate from untrusted counts until the exact physical span is known.
 inline bool Valid(const std::vector<std::uint8_t>& d) {

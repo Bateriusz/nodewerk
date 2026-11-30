@@ -179,8 +179,15 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # The cache now contains loads of already resolved records. All world
     # transforms are evaluated once per prepared tick, never per tile/ray.
     frame_setup=0
-    from film_scene_table import prepared_layout
+    from film_scene_table import prepared_layout,refit_groups
     prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history))
+    refit_grid=refit_groups(len(objects),bool(history))
+    # Count actual internal subtree scans, including original leaf slots.
+    # The authored median-split tree bounds this sum by O(N log N).
+    from film_scene_table import flatten,NONE
+    refit_visits=sum(row[3]-index-1 for index,row in enumerate(flatten(scene.film_tree)) if row[7]==NONE)
+    require("refit dispatch groups",max(refit_grid),MAX_GROUPS,
+            "partition scene working sets across dispatches")
     require("prepared scene bytes",prepared_bytes,nwp.MAX_BUFFER_BYTES,
             "partition scene working sets or select a backend with larger buffers")
     require("prepared dispatch groups",max(prepared_groups),MAX_GROUPS,
@@ -232,6 +239,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,
                 max_object_frame_initializations=passes*len(objects),
                 prepared_scene_bytes=prepared_bytes,prepared_dispatch_groups=list(prepared_groups),
+                refit_dispatch_groups=list(refit_grid),max_bvh_refit_leaf_updates=passes*len(objects),
+                max_bvh_refit_branch_visits=passes*refit_visits,
+                max_bvh_refit_reduction_pairs=passes*(len(objects)-1)*63,
+                refit_group_shared_bytes=2*64*12,
                 max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work)+len(scene.film_resets).bit_length(),
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,

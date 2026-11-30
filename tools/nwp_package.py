@@ -3767,8 +3767,8 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     return diagnostics
 
 
-def prepared_scene_commands(groups, shader_id):
-    """One explicit frame preparation pass with read/write UAV ordering."""
+def prepared_scene_commands(groups, shader_id, *, refit_groups=None):
+    """Explicit preparation/refit passes with read/write UAV ordering."""
     def ins(opcode,*operands):
         return Instruction(opcode,tuple(InstructionOperand(k,v) for k,v in operands))
     return (
@@ -3776,23 +3776,29 @@ def prepared_scene_commands(groups, shader_id):
         ins("frame.barrier",("u32",4),("resource_ref",7)),
         ins("frame.dispatch",*(("u32",g) for g in groups),("shader_ref",shader_id)),
         ins("frame.barrier",("u32",4),("resource_ref",7)),
+        *((ins("frame.dispatch",*(("u32",g) for g in refit_groups),("shader_ref",shader_id+1)),
+           ins("frame.barrier",("u32",4),("resource_ref",7))) if refit_groups is not None else ()),
     )
 
 
 def _validate_prepared_scene(package,scene_tables,diagnostics):
-    from film_scene_table import prepared_layout_from_blob,PREPARED_NAME
+    from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,PREPARED_NAME
     resources=[r for r in package.resources if r.name==PREPARED_NAME]
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
-    if not resources and not (scene_tables and shaders):
+    refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
+    refit=bool(refit_shaders)
+    if not resources and not (scene_tables and (shaders or refit_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
             "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",
             section=SECTION_FRAME))
-    if len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1:
+    if len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1 or len(refit_shaders)>1:
         error();return
     try:
-        size,groups=prepared_layout_from_blob(scene_tables[0].value,bool(package.history))
+        blob=scene_tables[0].value
+        size,groups=prepared_layout_from_blob(blob,bool(package.history),refit=refit)
+        refit_grid=refit_groups_from_blob(blob,bool(package.history)) if refit else None
     except ValueError:
         error();return
     r,s=resources[0],shaders[0]
@@ -3802,15 +3808,26 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         max(groups)>65535 or s.shader_id!=(3 if package.history else 2) or
         s.root_signature_id!=1 or (s.thread_group_x,s.thread_group_y,s.thread_group_z)!=(8,8,1)):
         error();return
-    sequence=prepared_scene_commands(groups,s.shader_id)
+    if refit:
+        rs=refit_shaders[0]
+        if (rs.shader_id!=s.shader_id+1 or rs.root_signature_id!=1 or
+                (rs.thread_group_x,rs.thread_group_y,rs.thread_group_z)!=(8,8,1) or
+                not all(1<=g<=65535 for g in refit_grid)):
+            error();return
+    sequence=prepared_scene_commands(groups,s.shader_id,refit_groups=refit_grid)
     frame=tuple(package.frame)
     starts=[i for i in range(len(frame)) if frame[i:i+len(sequence)]==sequence]
     dispatches=[i for i,op in enumerate(frame) if op.opcode in {"frame.dispatch","frame.simulation_step"}]
     prepare_calls=[i for i in dispatches if len(frame[i].operands)>3 and
                    frame[i].operands[3].type=="shader_ref" and frame[i].operands[3].value==s.shader_id]
     if (len(starts)!=1 or not dispatches or dispatches[0]!=starts[0]+2 or
-        prepare_calls!=[starts[0]+2] or len(dispatches)<2):
+        prepare_calls!=[starts[0]+2] or len(dispatches)<2+int(refit)):
         error();return
+    if refit:
+        refit_calls=[i for i in dispatches if len(frame[i].operands)>3 and
+                     frame[i].operands[3].type=="shader_ref" and frame[i].operands[3].value==rs.shader_id]
+        if refit_calls!=[starts[0]+4] or dispatches[1]!=starts[0]+4:
+            error();return
     root_id=0
     bound=scene_bound=constants_bound=False
     for i,op in enumerate(frame):
@@ -3840,7 +3857,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
 
 
 def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_id: int, *, scene_table=False,
-                        prepared_groups=None) -> tuple[Instruction, ...]:
+                        prepared_groups=None, refit_groups=None) -> tuple[Instruction, ...]:
     """The v1 sampled History command ABI shared by emission and admission."""
     def ins(opcode, *operands):
         return Instruction(opcode, tuple(InstructionOperand(kind, value) for kind, value in operands))
@@ -3858,7 +3875,7 @@ def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_
         ins("frame.set_timeline", ("u32", timeline_parameter), ("u64", 0)),
         ins("frame.set_root_signature", ("root_signature_ref", 1)), constants, table(1, producer),
         *((table(2,6),) if scene_table else ()),
-        *(prepared_scene_commands(prepared_groups,3) if prepared_groups is not None else ()),
+        *(prepared_scene_commands(prepared_groups,3,refit_groups=refit_groups) if prepared_groups is not None else ()),
         ins("frame.simulation_step", *shape, ("shader_ref", 1), ("u32", state_id)),
         constants, ins("frame.dispatch", *shape, ("shader_ref", 1)), barrier(producer),
         ins("frame.copy_buffer", ("resource_ref", producer), ("resource_ref", current), ("u64", width*height*16)),
@@ -3896,11 +3913,14 @@ def _validate_stateful_extension(
             "package_history_sampled_schedule", "sampled scene History cannot share recursive state or checkpoints",
             section=SECTION_HISTORY))
     table_scene=any(p.type=="film_scene_v1" for p in package.parameters)
-    prepared_groups=None
+    prepared_groups=refit_grid=None
     if table_scene and any(r.name=="film_prepared" for r in package.resources):
-        from film_scene_table import prepared_layout_from_blob
+        from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob
         try:
-            _,prepared_groups=prepared_layout_from_blob(next(p.value for p in package.parameters if p.type=="film_scene_v1"),True)
+            blob=next(p.value for p in package.parameters if p.type=="film_scene_v1")
+            refit=any(s.entry_point=="FilmRefit" for s in package.shaders)
+            _,prepared_groups=prepared_layout_from_blob(blob,True,refit=refit)
+            if refit:refit_grid=refit_groups_from_blob(blob,True)
         except ValueError:
             pass # prepared-resource validation reports the malformed header
     sampled_dimensions = {}
@@ -3990,7 +4010,7 @@ def _validate_stateful_extension(
             or tuple(package.frame) != sampled_scene_frame(
                 sampled_dimensions.get("nw05.present.width", 0), sampled_dimensions.get("nw05.present.height", 0),
                 package.parameters[0].parameter_id, record.state_id, scene_table=table_scene,
-                prepared_groups=prepared_groups)
+                prepared_groups=prepared_groups,refit_groups=refit_grid)
         ):
             diagnostics.append(package_diagnostic(
                 "package_history_sampled_schedule", "sampled scene History has an invalid bounded predecessor contract",

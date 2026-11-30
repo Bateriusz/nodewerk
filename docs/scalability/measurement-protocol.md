@@ -118,3 +118,8 @@ content logic. No new package opcode or format is required for profiling.
 ### Stage III comparison
 
 Use the same twelve fixed-tick points as stage II: Hotel Corridor 24000,72000,120000,168000,216000,264000; Latchkey 626400,1304648,2668328; Umbra 480000,1506248,2131208. Use 12 repeats per point, discard the first and compare the complete GPU span and sample/feedback spans at the same native raster and quality. FilmPrepare is shader 3 for sampled History and shader 2 for stateless production; count its time in the total, not just the savings in FilmSample. Repeat the uninstrumented matched baseline/candidate/baseline qualification separately. Native CI/WARP capture parity establishes functional correctness only, never Ada timing.
+
+
+### Stage IV comparison
+
+Treat stage III (`e4e8fbe8f12e3efb61d06fd1c89ac8bb9a46342f`, tested merge revision `ac153573cfd799d06ea6157ed3970faaada994d3`) as the refit comparison. Repeat the same 12 fixed-tick points/12 frames on Ada. FilmRefit is shader 4 for sampled History and shader 3 for stateless production. Compare full frame spans, FilmPrepare + FilmRefit cost, current and predecessor sample spans, and the same output controls. The hardware DXR broad phase still has swept bounds; the refit optimization must not be reported as a hardware acceleration-structure update. Keep uninstrumented playback qualification separate.

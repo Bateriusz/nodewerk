@@ -34,20 +34,53 @@ PREPARED_LIGHT_BYTES = 32
 PREPARED_LANES = 64
 
 
-def prepared_layout(objects, lights, history):
-    """GPU working set and dispatch shape, matching film_prepare.hlsl."""
+def prepared_layout(objects, lights, history, *, refit=True):
+    """Exact prepared UAV working set and dispatch shape; v1 remains readable."""
     states = 2 if history else 1
     stride = PREPARED_CAMERA_BYTES + objects*PREPARED_OBJECT_BYTES + lights*PREPARED_LIGHT_BYTES
-    return stride*states, ((max(1,objects,lights)+PREPARED_LANES-1)//PREPARED_LANES,1,states)
+    lanes=objects
+    if refit:
+        lanes=2*objects-1
+        stride+=BRANCH.size*lanes+((4*objects+15)&~15)
+    return stride*states, ((max(1,lanes,lights)+PREPARED_LANES-1)//PREPARED_LANES,1,states)
 
 
-def prepared_layout_from_blob(blob, history):
+def refit_groups(objects,history):
+    total=2*objects-1
+    x=min(total,65535)
+    if x<=0:
+        raise ValueError("empty refit tree")
+    return (x,(total+x-1)//x,2 if history else 1)
+
+
+def prepared_layout_from_blob(blob, history, *, refit=True):
     # The independent NFS1 validator verifies the physical table. Read only
     # after checking the complete fixed header span; no allocations from counts.
     if len(blob)<HEADER.size:
         raise ValueError("truncated NFS1 prepared layout")
     header=HEADER.unpack_from(blob)
-    return prepared_layout(header[2],header[13],history)
+    if refit:
+        # The generated median-split topology bounds independent subtree
+        # reductions by O(N log N). Check that invariant in addition to the
+        # ordinary full binary tree validation. Older packages are unchanged.
+        total=header[5];start=header[10]
+        if not header[2] or total!=2*header[2]-1 or start+total*BRANCH.size>len(blob):
+            raise ValueError("invalid refit tree span")
+        for i in range(total):
+            end,leaf=struct.unpack_from("<I",blob,start+i*BRANCH.size+12)[0],struct.unpack_from("<I",blob,start+i*BRANCH.size+28)[0]
+            if leaf==NONE:
+                if not i+2<end<=total:
+                    raise ValueError("invalid refit internal node")
+                split=struct.unpack_from("<I",blob,start+(i+1)*BRANCH.size+12)[0]
+                if not i+1<split<end or abs((split-i-1)-(end-split))>2:
+                    raise ValueError("refit tree is not median split")
+    return prepared_layout(header[2],header[13],history,refit=refit)
+
+
+def refit_groups_from_blob(blob,history):
+    if len(blob)<HEADER.size:
+        raise ValueError("truncated NFS1 refit layout")
+    return refit_groups(HEADER.unpack_from(blob)[2],history)
 
 
 def flatten(tree):

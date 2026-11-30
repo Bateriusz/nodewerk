@@ -28,6 +28,19 @@ def make_graph(width=2560,height=1440):
                 object_("ember_67","orb","ember",[2,0,1.27],[.31]*3),
                 object_("occluded_68","orb","night",[-.9,0,-1],[.38]*3),
                 object_("in_front_69","orb","lagoon",[-.68,0,.46],[.22]*3)]
+    # The native 1440p oracle at tick 800 now exercises dynamic leaves:
+    # moving foreground occluder and nonuniformly scaled rotating mirror.
+    # Their target poses (and the independent expected pixels) are unchanged.
+    green=next(o for o in objects if o["id"]=="in_front_69")
+    green["tracks"]=[{"channel":"transform.position","value_type":"vec3","keys":[
+        {"tick":0,"value":[-80,0,.46],"interpolation":"linear"},
+        {"tick":800,"value":[-.68,0,.46],"interpolation":"linear"},
+        {"tick":48000,"value":[80,0,.46],"interpolation":"linear"}]}]
+    mirror=next(o for o in objects if o["id"]=="mirror_65")
+    mirror["tracks"]=[{"channel":"transform.rotation","value_type":"vec3","keys":[
+        {"tick":0,"value":[0,0,0],"interpolation":"linear"},
+        {"tick":800,"value":[0,45,0],"interpolation":"linear"},
+        {"tick":48000,"value":[0,-45,0],"interpolation":"linear"}]}]
     scene={"format":"nw13.scene","version":1,"tick_rate_hz":48000,"duration_ticks":48000,
        "bounds":{"minimum":[-700,-20,-20],"maximum":[700,20,20]},"lights":[],"materials":materials,"objects":objects,
        "cues":[],"cuts":[],"cameras":[{"id":"main","shots":[{"id":"mirrors","start_tick":0,"end_tick":48000,"position":[0,0,4],"target":[0,0,0],

@@ -60,8 +60,11 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     assert model["cache_frames"] and model["cache_bvh"]
     assert model["cached_frame_setup_iterations_per_group"]==0
     assert model["max_object_frame_initializations"]==34
-    assert model["prepared_scene_bytes"]==3520
+    assert model["prepared_scene_bytes"]==5792
     assert model["prepared_dispatch_groups"]==[1,1,2]
+    assert model["refit_dispatch_groups"]==[33,1,2]
+    assert model["max_bvh_refit_leaf_updates"]==34
+    assert model["refit_group_shared_bytes"]==1536
     assert model["group_cache_frame_loads_per_group"]==17
     assert model["group_shared_bytes"]<=8192
     assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
@@ -71,11 +74,12 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     assert artifact.package.audio_song == production.playback_song(ROOT, doc, graph=graph)
     assert not nwp.validate_package_model(artifact.package)
     prepare=next(s for s in artifact.package.shaders if s.entry_point=="FilmPrepare")
-    assert prepare.shader_id==3
+    refit=next(s for s in artifact.package.shaders if s.entry_point=="FilmRefit")
+    assert (prepare.shader_id,refit.shader_id)==(3,4)
     assert [tuple(o.value for o in cmd.operands) for cmd in artifact.package.frame
-            if cmd.opcode=="frame.dispatch" and cmd.operands[3].value==prepare.shader_id]==[(1,1,2,3)]
+            if cmd.opcode=="frame.dispatch" and cmd.operands[3].value in (3,4)]==[(1,1,2,3),(33,1,2,4)]
     assert all(tuple(o.value for o in cmd.operands[:3]) == (240, 135, 1) for cmd in artifact.package.frame
-               if cmd.opcode in ("frame.dispatch", "frame.simulation_step") and cmd.operands[3].value!=prepare.shader_id)
+               if cmd.opcode in ("frame.dispatch", "frame.simulation_step") and cmd.operands[3].value not in (3,4))
 
 
 def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
@@ -101,8 +105,14 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "#define FILM_PARTICLE_CHUNK 96" in hlsl
     assert hlsl.index("cachedFrames[i]=readPreparedFrame(stateBase,i)") < hlsl.index("value=scenePixel")
     assert "void FilmPrepare(" in hlsl
-    assert "ObjectFrame f=frameAt(i,action)" in hlsl
-    assert hlsl.count("frameAt(i,action)")==1
+    assert "ObjectFrame f=frameAt(objectIndex,action)" in hlsl
+    assert hlsl.count("frameAt(objectIndex,action)")==1
+    assert "void FilmRefit(" in hlsl
+    assert "branch=refitLeaf(f,branch)" in hlsl
+    assert "word(objectAddress+72)!=0xffffffffu" in hlsl
+    assert "storePreparedBranch(base,i,branch)" in hlsl
+    assert "cachedBranches[i]=readPreparedBranch(stateBase,i)" in hlsl
+    assert "preparedLeafIndex(stateBase,i)" in hlsl
     assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
     assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "slot+=PARTICLE_LANES" in hlsl

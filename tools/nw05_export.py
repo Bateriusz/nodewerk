@@ -2626,7 +2626,8 @@ def _build_graph_derived_package(
     table_parameter=next((p for p in compiled_package.parameters if p.type=="film_scene_v1"),None)
     prepared_resource=next((r for r in compiled_package.resources if r.name=="film_prepared"),None)
     prepare_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmPrepare"),None)
-    prepared_groups=None
+    refit_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmRefit"),None)
+    prepared_groups=refit_grid=None
     if table_parameter is not None:
         from film_scene_table import RESOURCE_ID
         if any(r.resource_id==RESOURCE_ID for r in resources) or texture_by_render:
@@ -2635,11 +2636,15 @@ def _build_graph_derived_package(
         uploaded_resources.append(RESOURCE_ID)
         parameters.append(nwp.replace(table_parameter,parameter_id=next_parameter_id))
         if prepared_resource is not None:
-            from film_scene_table import prepared_layout_from_blob
+            from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob
             if prepare_id is None or any(r.resource_id==prepared_resource.resource_id for r in resources):
                 raise ExportError("prepared film state cannot alias another graph resource")
             resources.append(prepared_resource)
-            _,prepared_groups=prepared_layout_from_blob(table_parameter.value,False)
+            _,prepared_groups=prepared_layout_from_blob(table_parameter.value,False,refit=refit_id is not None)
+            if refit_id is not None:
+                if refit_id!=prepare_id+1:
+                    raise ExportError("refit shader must follow prepared shader identity")
+                refit_grid=refit_groups_from_blob(table_parameter.value,False)
     root_signatures = list(compiled_package.root_signatures)
     if not root_signatures:
         raise ExportError(
@@ -2820,10 +2825,10 @@ def _build_graph_derived_package(
                 )
             )
         if prepared_resource is not None and not prepared_done:
-            frame.extend(nwp.prepared_scene_commands(prepared_groups,prepare_id))
+            frame.extend(nwp.prepared_scene_commands(prepared_groups,prepare_id,refit_groups=refit_grid))
             prepared_done=True
         for execution in executions:
-            if prepare_id is not None and int(execution["shader_id"])==prepare_id:
+            if int(execution["shader_id"]) in (prepare_id,refit_id):
                 continue
             frame.extend(
                 [

@@ -3270,7 +3270,8 @@ def _build_package(
             binding_slot=1,binding_space=0,size_bytes=prepared_bytes))
         initialization.append(Instruction("init.create_resource",(InstructionOperand("resource_ref",PREPARED_RESOURCE_ID),)))
         prepare_id=next(shader.shader_id for shader in shaders if shader.entry_point=="FilmPrepare")
-        frame.extend(nwp_package.prepared_scene_commands(prepared_groups,prepare_id))
+        refit_grid=film.scene_table.refit_groups_from_blob(scene_bytes,False)
+        frame.extend(nwp_package.prepared_scene_commands(prepared_groups,prepare_id,refit_groups=refit_grid))
     if film_clock:
         frame.insert(0, Instruction("frame.set_timeline", (InstructionOperand("u32", 1), InstructionOperand("u64", 0))))
     for shader in shaders:
@@ -3283,7 +3284,7 @@ def _build_package(
                 ),
             )
         )
-        if prepared_layout is not None and shader.entry_point=="FilmPrepare":
+        if prepared_layout is not None and shader.entry_point in {"FilmPrepare","FilmRefit"}:
             continue # already scheduled once, before the actual raster passes
         frame.append(
             Instruction(
@@ -3484,11 +3485,13 @@ def compile_package(
     if film_dispatch and film_dispatch.profile=="production-v1":
         # The render entry and preparation entry come from the same admitted
         # source. Keep the render shader at ID 1 (also the DXR replacement).
-        if len(generated)!=1 or generated[0].entry_point=="FilmPrepare":
+        if len(generated)!=1 or generated[0].entry_point in {"FilmPrepare","FilmRefit"}:
             raise CompilerError("production film requires one raster shader before preparation lowering")
-        sample=replace(generated[0],execution_order=1)
+        sample=replace(generated[0],execution_order=2)
         generated=[sample,replace(sample,specialization_id=sample.specialization_id+".prepare",
-                                  entry_point="FilmPrepare",execution_order=0)]
+                                  entry_point="FilmPrepare",execution_order=0),
+                   replace(sample,specialization_id=sample.specialization_id+".refit",
+                                  entry_point="FilmRefit",execution_order=1)]
     if semantic_digest_override is not None:
         semantic_digest = semantic_digest_override
         test_semantic_digest = (

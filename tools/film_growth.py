@@ -25,6 +25,13 @@ def measure(out,dxc):
         shader=directory/"scene.hlsl";shader.write_text(nw13_film.emit(d,r,entry_point="Main"))
         t=time.perf_counter();dxil=directory/"scene.dxil";subprocess.run([str(dxc),"-T","cs_6_0","-E","Main","-O2",str(shader),"-Fo",str(dxil)],check=True)
         code_s=time.perf_counter()-t
+        stage_dxil={}
+        for entry in ("FilmPrepare","FilmRefit"):
+            out_stage=directory/(entry+".dxil")
+            t=time.perf_counter()
+            subprocess.run([str(dxc),"-T","cs_6_0","-E",entry,"-O2",str(shader),"-Fo",str(out_stage)],check=True)
+            stage_dxil[entry]={"bytes":out_stage.stat().st_size,"compile_s":time.perf_counter()-t,
+                               "sha256":hashlib.sha256(out_stage.read_bytes()).hexdigest()}
         import os
         package={}
         if os.name=="nt":
@@ -35,6 +42,8 @@ def measure(out,dxc):
         t=time.perf_counter();oracle=nw13_film.FrameOracle(d,r);rgb={k:oracle.render_crop(800,(x,y,x+1,y+1)) for k,(x,y) in film_readback.controls(128,72).items()};cpu=time.perf_counter()-t
         rows.append({"instances":count,"scene_B":usage["scene_table_bytes"],"preflight_s":pre,"dxc_s":code_s,
             "dxil_B":dxil.stat().st_size,"dxil_sha256":hashlib.sha256(dxil.read_bytes()).hexdigest(),**package,
+            "auxiliary_dxil":stage_dxil,"prepared_scene_B":usage["prepared_scene_bytes"],
+            "refit_branch_visits":usage["max_bvh_refit_branch_visits"],
             "ray_nodes_bound":usage["ray_bvh_tests"],"live_field_weight":usage["live_field_weight"],"actual_reference_pixels":rgb,
             "cpu_oracle_with_setup_s":cpu})
         print(json.dumps(rows[-1]),flush=True)

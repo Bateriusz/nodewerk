@@ -194,6 +194,9 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     hit.distance=min(limit,TRACE_LIMIT);
     hit.objectId=0xffffffffu;
     if (begin>=hit.distance) return false;
+// @film-production-only
+    bool refitEligible=refitRayEligible(origin,ray);
+// @film-profile-end
 #ifdef INLINE_RAY
     RayDesc rayDesc;
     rayDesc.Origin=origin;
@@ -205,17 +208,25 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 // @film-production-only
     [loop] while(query.Proceed()){
         uint i=query.CandidatePrimitiveIndex();
-        if(i<OBJECT_COUNT && i!=ignored &&
-           traceObject(FILM_OBJECT(i),i,origin,ray,begin,hit) && occlusion)return true;
+        if(i<OBJECT_COUNT && i!=ignored){
+            if(refitEligible){
+                SceneBranch leaf=readPreparedBranch(stateBase,preparedLeafIndex(stateBase,i));
+                if(!boundHit(origin,ray,begin,hit.distance,leaf.low,leaf.high))continue;
+            }
+            if(traceObject(FILM_OBJECT(i),i,origin,ray,begin,hit) && occlusion)return true;
+        }
     }
 #else
     uint first=word(40), total=word(20);
     [loop] for(uint node=0;node<total;){
+        SceneBranch branch;
+        if(refitEligible){
 #if FILM_CACHE_BVH
-        SceneBranch branch=cachedBranches[node];
+            branch=cachedBranches[node];
 #else
-        SceneBranch branch=readBranch(first+32*node);
+            branch=readPreparedBranch(stateBase,node);
 #endif
+        }else branch=readBranch(first+32*node);
         uint next=branch.next, leaf=branch.leaf;
         if(!boundHit(origin,ray,begin,hit.distance,branch.low,branch.high)){node=next;continue;}
         if(leaf!=0xffffffffu && leaf!=ignored &&
@@ -409,9 +420,9 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
         cachedFrames[i]=readPreparedFrame(stateBase,i);
 #endif
 #if FILM_CACHE_BVH
-    uint branchBase=word(40), branchCount=word(20);
+    uint branchCount=word(20);
     [loop] for(uint i=lane;i<branchCount;i+=GROUP_X*GROUP_Y)
-        cachedBranches[i]=readBranch(branchBase+32*i);
+        cachedBranches[i]=readPreparedBranch(stateBase,i);
 #endif
 #if FILM_CACHE_LIGHTS
     [loop] for(uint i=lane;i<LIGHT_COUNT;i+=GROUP_X*GROUP_Y)

@@ -661,6 +661,19 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     bloom = effects.get("bloom", {})
     if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
         raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
+    # Bound world ray origins/points from the actual swept tree, authored
+    # camera eyes (including transitions) and all finite reflection travel.
+    # Large numerical ranges retain the old swept broad phase, not a limit.
+    refit_coord_limit = 0.0
+    if production:
+        eye=max(abs(v) for shot in scene.shots for p in
+                ([shot.position]+([k.value for k in shot.position_track.keys] if shot.position_track else []))
+                for v in p)
+        root_low,root_high,_=scene.film_tree
+        extent=max(1.0,eye,*map(abs,root_low),*map(abs,root_high))
+        envelope=4*(extent+(rendering["reflection_bounces"]+2)*(rendering["max_distance"]+16*rendering["epsilon"]))
+        if math.isfinite(envelope) and envelope<=1048576:
+            refit_coord_limit=envelope
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
@@ -673,6 +686,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
                 "FILM_STEP_TICKS":history.STEP_TICKS,
+                "REFIT_COORD_LIMIT":_literal(refit_coord_limit),
                 "FILM_CACHE_CAMERA":int(usage["cache_camera"]),
                 "FILM_CACHE_FRAMES":int(usage["cache_frames"]),
                 "FILM_CACHE_BVH":int(usage["cache_bvh"]),
