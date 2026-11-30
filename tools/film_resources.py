@@ -8,7 +8,7 @@ import nwp_package as nwp
 TGSM = 32768
 # Optional LDS working-set target, not a scene admission ceiling. Leave room
 # for multiple resident groups; actual occupancy depends on registers/device.
-# A scene that does not fit keeps the complete streamed NFS1 path.
+# A scene that does not fit reads the complete globally prepared records.
 GROUP_CACHE_TARGET = 8192
 MAX_GROUPS = 65535
 
@@ -35,10 +35,8 @@ def group_cache_plan(radius, object_count, light_count, largest_emitter,
             reserve("cache_bvh", (2 * object_count - 1) * 32)
     if 0 < light_count <= 2:
         reserve("cache_lights", light_count * 48)
-    if largest_emitter > 64:
-        extra = min(largest_emitter - 64, max(0, (GROUP_CACHE_TARGET - plan["group_shared_bytes"]) // 16))
-        plan["particle_chunk"] += extra
-        plan["group_shared_bytes"] += extra * 16
+    # The globally indexed renderer consumes exactly one 64-ID block at a
+    # time. This is scratch storage, not a total or per-bin capacity limit.
     return plan
 # A bounded worst candidate/pixel watchdog policy, not a device throughput fact.
 # Explicitly configurable per production; the immutable package separately
@@ -157,8 +155,27 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     active_lights=film_effects.peak((1,lights.get(key)) for key in scene.lights)
     active_particles=film_effects.peak((e.count,enabled[e.id]) for e in emitters)
     passes=report["max_scene_passes"]
-    projections=passes*math.prod(report["dispatch_groups"])*active_particles
+    from film_scene_table import particle_groups,particle_bytes,PARTICLE_AXIS_BINS
+    total_particles=sum(e.count for e in emitters)
+    particle_grid=particle_groups(total_particles,bool(history))
+    projections=passes*active_particles
     coverage=passes*report["tile_slots_per_pass"]*active_particles
+    # Each authored velocity slot performs eligibility/ownership lookup once
+    # per state. Only active slots evaluate trajectories and write bin bits.
+    eligibility=passes*sum(e.count*(1+len(emitters).bit_length()+len(enabled[e.id] or ()).bit_length())
+                           for e in emitters)
+    # A bin block can straddle two emitters; charge both boundary blocks.
+    at=0;block_weights=[]
+    for e in emitters:
+        blocks=(at+e.count-1)//64-at//64+1
+        block_weights.append((blocks,enabled[e.id]));at+=e.count
+    live_blocks=film_effects.peak(block_weights)
+    max_axis_reads=sum(min(PARTICLE_AXIS_BINS,2+math.ceil((8+2*radius+2)*PARTICLE_AXIS_BINS/n))
+                       for n in (dispatch.width,dispatch.height))
+    bin_reads=passes*math.prod(report["dispatch_groups"])*live_blocks*max_axis_reads
+    if particle_grid:
+        require("particle dispatch groups",max(particle_grid),MAX_GROUPS,
+                "partition particle working sets across dispatches")
     require("particle projections",projections,policy_["max_particle_projections"],"stagger cue lanes, split emitters, or select a measured projection budget")
     require("particle coverage candidates",coverage,policy_["max_particle_coverage_tests"],"reduce active sprite overlap, tile halo, or select a measured coverage budget")
     rays=(1+rendering["reflection_bounces"])*(1+(active_lights if rendering["shadows"] else 0))
@@ -180,7 +197,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # transforms are evaluated once per prepared tick, never per tile/ray.
     frame_setup=0
     from film_scene_table import prepared_layout,refit_groups
-    prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history))
+    prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history),
+                                                   particle_count=total_particles)
     refit_grid=refit_groups(len(objects),bool(history))
     # Count actual internal subtree scans, including original leaf slots.
     # The authored median-split tree bounds this sum by O(N log N).
@@ -237,6 +255,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
                 emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,
                 max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,
+                particle_projection_mode="global-axis-bins" if total_particles else "none",
+                particle_dispatch_groups=list(particle_grid) if particle_grid else [],
+                particle_prepared_bytes=passes*particle_bytes(total_particles),
+                max_particle_projection_slots=passes*total_particles,
+                max_particle_eligibility_tests=eligibility,
+                max_particle_bin_atomic_ops=passes*2*PARTICLE_AXIS_BINS*active_particles,
+                max_particle_bin_mask_reads=bin_reads,particle_bin_axis_count=PARTICLE_AXIS_BINS,
                 max_object_frame_initializations=passes*len(objects),
                 prepared_scene_bytes=prepared_bytes,prepared_dispatch_groups=list(prepared_groups),
                 refit_dispatch_groups=list(refit_grid),max_bvh_refit_leaf_updates=passes*len(objects),

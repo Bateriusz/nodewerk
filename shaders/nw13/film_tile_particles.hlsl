@@ -1,14 +1,104 @@
-// A group holds one resource-planned chunk and per-pixel coverage,
-// not an array sized by the total particles/emitters. No overflow/drop mode.
+// Global projected discs and factorized screen bins. A block always owns
+// exactly 64 consecutive velocity IDs, with a guarded partial final block.
+// The 32 bins per axis are an acceleration granularity, not a capacity:
+// two uint masks per bin encode every ID in the block. X/Y intersection
+// yields a conservative candidate set; exact disc and depth tests follow.
 #define PARTICLE_LANES (GROUP_X*GROUP_Y)
 #define PARTICLE_CHUNK FILM_PARTICLE_CHUNK
+#define PARTICLE_BINS 32u
+uint screenBin(float coordinate,float extent){
+    precise float scaled=clamp(coordinate,0.0,extent)*(float(PARTICLE_BINS)/extent);
+    return min(PARTICLE_BINS-1u,(uint)scaled);
+}
+uint2 screenBins(float2 coordinate){
+    return uint2(screenBin(coordinate.x,FRAME_WIDTH),screenBin(coordinate.y,FRAME_HEIGHT));
+}
+uint projectedEmitter(uint particle){
+    // NFS1 ownership is contiguous, complete and ordered for this schedule.
+    uint lo=0,hi=word(60)-1u,start=word(56);
+    [loop] while(lo<hi){
+        uint mid=lo+(hi-lo+1u)/2u;
+        if(word(start+100u*mid)<=particle)lo=mid;else hi=mid-1u;
+    }
+    return start+100u*lo;
+}
+groupshared uint particleBins[128];
+[numthreads(GROUP_X,GROUP_Y,1)]
+void FilmParticles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
+    uint base=group.z*preparedStride();
+    uint particle=group.x*PARTICLE_LANES+lane;
+    uint particleCount=word(68);
+    particleBins[lane]=0;
+    particleBins[lane+PARTICLE_LANES]=0;
+    GroupMemoryBarrierWithGroupSync();
+    if(particle<particleCount){
+        uint a=projectedEmitter(particle);
+        uint t=preparedScene.Load(base+52);
+        uint action=preparedScene.Load(base+56);
+        float4 disc=0;
+        if(inWindow(word2(a+76),t)){
+            uint3 layout=word3(a);
+            uint i=particle-layout.x;
+            Camera cam=readPreparedCamera(base);
+            float3 f=normalize(cam.target-cam.eye),right=normalize(cross(f,cam.up)),up=normalize(cross(right,f));
+            float tangent=tan(radians(cam.lens.x)*0.5);
+            uint step=action/400u;
+            uint ageSteps=(step+i)%layout.z;float age=float(ageSteps)/120;
+            uint spawn=(step>=ageSteps?step-ageSteps:0)*400u;
+            float3 origin=trackAt(a+16,word2(a+28),spawn);
+            float3 velocity=vectorAt(word(64)+12u*particle);
+            float drag=asfloat(word(a+48));float3 gravity=vectorAt(a+36);
+            float3 p=origin+velocity*age*exp(-drag*age)+.5*gravity*age*age-cam.eye;
+            float z=dot(p,f);
+            if(z>=cam.lens.z && z<=cam.lens.w){
+                float2 center=(.5+float2(dot(p,right)/cam.lens.y,-dot(p,up))/(2*tangent*z))*float2(FRAME_WIDTH,FRAME_HEIGHT);
+                float2 sizes=asfloat(word2(a+52));
+                float radius=max(.6,lerp(sizes.x,sizes.y,float(ageSteps)/layout.z)*FRAME_WIDTH/z);
+                precise float2 low=center-radius,high=center+radius;
+                // NaN endpoints fail the original exact tile-overlap test.
+                // Infinite endpoints clamp to an edge or span all bins.
+                if(all(low<=high)){
+                    disc=float4(center,radius,z);
+                    uint2 first=screenBins(low),last=screenBins(high);
+                    // An adjacent-bin guard covers rounding at boundaries
+                    // across independently compiled producer/consumer shaders.
+                    first-=min(first,1u);last=min(last+1u,PARTICLE_BINS-1u);
+                    uint wordIndex=lane>>5,bit=1u<<(lane&31u);
+                    [loop] for(uint b=first.x;b<=last.x;++b)InterlockedOr(particleBins[2u*b+wordIndex],bit);
+                    [loop] for(uint b=first.y;b<=last.y;++b)InterlockedOr(particleBins[64u+2u*b+wordIndex],bit);
+                }
+            }
+        }
+        preparedScene.Store4(base+preparedParticleOffset()+16u*particle,asuint(disc));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint binBase=base+preparedParticleBinOffset()+512u*group.x;
+    // Every bin is overwritten, even for an entirely inactive block.
+    preparedScene.Store(binBase+4u*lane,particleBins[lane]);
+    preparedScene.Store(binBase+4u*(lane+PARTICLE_LANES),particleBins[lane+PARTICLE_LANES]);
+}
+
+uint2 particleTileMask(uint base,uint chunk,uint2 first,uint2 last){
+    uint a=base+preparedParticleBinOffset()+512u*chunk;
+    uint2 x=0,y=0;
+    [loop] for(uint b=first.x;b<=last.x;++b)x|=preparedScene.Load2(a+8u*b);
+    [loop] for(uint b=first.y;b<=last.y;++b)y|=preparedScene.Load2(a+256u+8u*b);
+    return x&y;
+}
+uint rangeMask(uint first,uint end,uint base){
+    if(end<=base || first>=base+32u)return 0u;
+    uint lo=max(first,base)-base,hi=min(end,base+32u)-base;
+    uint upper=0xffffffffu>>(32u-hi);
+    return upper&(0xffffffffu<<lo);
+}
 groupshared float4 dustList[PARTICLE_CHUNK];
 groupshared uint dustCount;
 groupshared float maxCoverage[TILE_WIDTH*TILE_HEIGHT];
-void applyDust(uint lane,uint2 group,int2 corner,uint t,uint action,Camera cam){
+void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){
+    uint2 tileFirst=screenBins(float2(corner-1));
+    uint2 tileLast=screenBins(float2(corner+int2(TILE_WIDTH,TILE_HEIGHT)+1));
     float3 f=normalize(cam.target-cam.eye),right=normalize(cross(f,cam.up)),up=normalize(cross(right,f));
     float tangent=tan(radians(cam.lens.x)*0.5);float2 raster=float2(FRAME_WIDTH,FRAME_HEIGHT);
-    uint step=action/400u;
     uint changes=word(108),entries=word(60),firstRef=0;
     if(changes){
         uint records=word(104),lo=0,hi=changes-1;
@@ -19,8 +109,8 @@ void applyDust(uint lane,uint2 group,int2 corner,uint t,uint action,Camera cam){
         uint e=changes?word(word(112)+4*(firstRef+j)):j;
         uint a=word(56)+100*e;
         if(!changes && !inWindow(word2(a+76),t))continue;
-        // Reject entire emitters against the group's screen tile before loading
-        // any seed/trajectory. A bound intersecting the near plane stays live.
+        // Preserve the established emitter broad phase and authored order.
+        // Bins only narrow the subsequent exact per-disc overlap test.
         float4 bound=asfloat(word4(a+84));float3 offset=bound.xyz-cam.eye;float z=dot(offset,f);
         if(z+bound.w<cam.lens.z || z-bound.w>cam.lens.w)continue;
         if(z-bound.w>cam.lens.z){
@@ -32,35 +122,26 @@ void applyDust(uint lane,uint2 group,int2 corner,uint t,uint action,Camera cam){
             float pad=max(1,max(asfloat(word(a+52)),asfloat(word(a+56)))*FRAME_WIDTH/(z-bound.w))+2;
             if(any(hi+pad<corner) || any(lo-pad>corner+int2(TILE_WIDTH,TILE_HEIGHT)))continue;
         }
+
         uint3 layout=word3(a);
         float depthBias=asfloat(word(a+60));
         float3 tint=vectorAt(a+64);
-        float drag=asfloat(word(a+48));
-        float3 gravity=vectorAt(a+36);
-        float2 sizes=asfloat(word2(a+52));
-        uint2 originSpan=word2(a+28);
-        uint velocityBase=word(64)+12*layout.x;
+        uint firstParticle=layout.x,endParticle=layout.x+layout.y;
+        uint firstChunk=firstParticle/PARTICLE_LANES,lastChunk=(endParticle-1u)/PARTICLE_LANES;
         [loop] for(uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=PARTICLE_LANES)maxCoverage[slot]=0;
         GroupMemoryBarrierWithGroupSync();
-        [loop] for(uint chunk=0;chunk<layout.y;chunk+=PARTICLE_CHUNK){
+        [loop] for(uint chunk=firstChunk;chunk<=lastChunk;++chunk){
+            uint first=chunk*PARTICLE_LANES;
+            // Uniform global reads; no group barrier for an empty bin/block.
+            uint2 mask=particleTileMask(stateBase,chunk,tileFirst,tileLast);
+            mask &= uint2(rangeMask(firstParticle,endParticle,first),rangeMask(firstParticle,endParticle,first+32u));
+            if(all(mask==0u))continue;
             if(lane==0)dustCount=0;
             GroupMemoryBarrierWithGroupSync();
-            uint end=chunk+min(layout.y-chunk,(uint)PARTICLE_CHUNK);
-            [loop] for(uint i=chunk+lane;i<end;i+=PARTICLE_LANES){
-                uint ageSteps=(step+i)%layout.z; float age=float(ageSteps)/120;
-                uint spawn=(step>=ageSteps?step-ageSteps:0)*400u;
-                float3 origin=trackAt(a+16,originSpan,spawn);
-                float3 velocity=vectorAt(velocityBase+12*i);
-                float3 p=origin+velocity*age*exp(-drag*age)
-                         +.5*gravity*age*age-cam.eye;
-                float z=dot(p,f);
-                if(z>=cam.lens.z && z<=cam.lens.w){
-                    float2 center=(.5+float2(dot(p,right)/cam.lens.y,-dot(p,up))/(2*tangent*z))*raster;
-                    float radius=max(.6,lerp(sizes.x,sizes.y,
-                                           float(ageSteps)/layout.z)*FRAME_WIDTH/z);
-                    if(all(center+radius>=corner-1) && all(center-radius<=corner+int2(TILE_WIDTH,TILE_HEIGHT)+1)){
-                        uint index;InterlockedAdd(dustCount,1,index);dustList[index]=float4(center,radius,z);
-                    }
+            if((mask[lane>>5]&(1u<<(lane&31u)))!=0u){
+                float4 disc=asfloat(preparedScene.Load4(stateBase+preparedParticleOffset()+16u*(first+lane)));
+                if(all(disc.xy+disc.z>=corner-1) && all(disc.xy-disc.z<=corner+int2(TILE_WIDTH,TILE_HEIGHT)+1)){
+                    uint index;InterlockedAdd(dustCount,1,index);dustList[index]=disc;
                 }
             }
             GroupMemoryBarrierWithGroupSync();

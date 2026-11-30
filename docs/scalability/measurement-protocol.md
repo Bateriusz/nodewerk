@@ -123,3 +123,8 @@ Use the same twelve fixed-tick points as stage II: Hotel Corridor 24000,72000,12
 ### Stage IV comparison
 
 Treat stage III (`e4e8fbe8f12e3efb61d06fd1c89ac8bb9a46342f`, tested merge revision `ac153573cfd799d06ea6157ed3970faaada994d3`) as the refit comparison. Repeat the same 12 fixed-tick points/12 frames on Ada. FilmRefit is shader 4 for sampled History and shader 3 for stateless production. Compare full frame spans, FilmPrepare + FilmRefit cost, current and predecessor sample spans, and the same output controls. The hardware DXR broad phase still has swept bounds; the refit optimization must not be reported as a hardware acceleration-structure update. Keep uninstrumented playback qualification separate.
+
+
+### Stage V comparison
+
+Compare to the accepted stage IV HEAD `75adfba1095dcf17c95487982324989891ba427c` (tested merge `57ad83fe3474bd93c749c2b5ac8cdc983b0f9e12`). Repeat the same twelve ticks and twelve repeats per point, including the first-repeat warmup exclusion. FilmParticles is shader 5 in sampled History and shader 4 in stateless production, only when the scene has particles. Charge its entire span and the added barrier in the full GPU frame, not only the reduction of FilmSample / History Sample. Record particle working-set bytes and exact image readbacks separately from the profiling runs. Keep uninstrumented PresentMon/audio qualification separate. WARP results are correctness evidence, not Ada timing.

@@ -32,9 +32,44 @@ PREPARED_CAMERA_BYTES = 64
 PREPARED_OBJECT_BYTES = 96
 PREPARED_LIGHT_BYTES = 32
 PREPARED_LANES = 64
+PARTICLE_LANES = 64
+PARTICLE_AXIS_BINS = 32
+PARTICLE_DISC_BYTES = 16
+PARTICLE_BLOCK_BIN_BYTES = 2*PARTICLE_AXIS_BINS*2*4
 
 
-def prepared_layout(objects, lights, history, *, refit=True):
+def particle_groups(count,history):
+    return ((count+PARTICLE_LANES-1)//PARTICLE_LANES,1,2 if history else 1) if count else None
+
+
+def particle_bytes(count):
+    return PARTICLE_DISC_BYTES*count+PARTICLE_BLOCK_BIN_BYTES*((count+PARTICLE_LANES-1)//PARTICLE_LANES)
+
+
+def particle_count_from_blob(blob):
+    """Check exact ownership for binary search of velocity IDs in FilmParticles."""
+    if len(blob)<HEADER.size:
+        raise ValueError("truncated NFS1 particle layout")
+    h=HEADER.unpack_from(blob)
+    start,emitters,velocities,count=h[14:18]
+    if start+emitters*EMITTER.size>len(blob) or velocities+count*VELOCITY.size>len(blob):
+        raise ValueError("invalid particle span")
+    at=0
+    for i in range(emitters):
+        first,n=struct.unpack_from("<II",blob,start+i*EMITTER.size)
+        if first!=at or not n or at+n>count:
+            raise ValueError("particle velocity ownership must be contiguous")
+        at+=n
+    if at!=count:
+        raise ValueError("particle velocity ownership must cover all velocities")
+    return count
+
+
+def particle_groups_from_blob(blob,history):
+    return particle_groups(particle_count_from_blob(blob),history)
+
+
+def prepared_layout(objects, lights, history, *, refit=True, particle_count=0):
     """Exact prepared UAV working set and dispatch shape; v1 remains readable."""
     states = 2 if history else 1
     stride = PREPARED_CAMERA_BYTES + objects*PREPARED_OBJECT_BYTES + lights*PREPARED_LIGHT_BYTES
@@ -42,6 +77,10 @@ def prepared_layout(objects, lights, history, *, refit=True):
     if refit:
         lanes=2*objects-1
         stride+=BRANCH.size*lanes+((4*objects+15)&~15)
+    if particle_count:
+        if not refit:
+            raise ValueError("particle preparation requires refit layout")
+        stride+=particle_bytes(particle_count)
     return stride*states, ((max(1,lanes,lights)+PREPARED_LANES-1)//PREPARED_LANES,1,states)
 
 
@@ -53,7 +92,7 @@ def refit_groups(objects,history):
     return (x,(total+x-1)//x,2 if history else 1)
 
 
-def prepared_layout_from_blob(blob, history, *, refit=True):
+def prepared_layout_from_blob(blob, history, *, refit=True, particles=True):
     # The independent NFS1 validator verifies the physical table. Read only
     # after checking the complete fixed header span; no allocations from counts.
     if len(blob)<HEADER.size:
@@ -74,7 +113,8 @@ def prepared_layout_from_blob(blob, history, *, refit=True):
                 split=struct.unpack_from("<I",blob,start+(i+1)*BRANCH.size+12)[0]
                 if not i+1<split<end or abs((split-i-1)-(end-split))>2:
                     raise ValueError("refit tree is not median split")
-    return prepared_layout(header[2],header[13],history,refit=refit)
+    count=particle_count_from_blob(blob) if particles else 0
+    return prepared_layout(header[2],header[13],history,refit=refit,particle_count=count)
 
 
 def refit_groups_from_blob(blob,history):

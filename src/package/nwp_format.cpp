@@ -3156,13 +3156,16 @@ bool ValidatePackage(const Package& package,
     const auto refit_shader_count=std::count_if(package.shaders.begin(),package.shaders.end(),
         [](const ShaderRecord& s){return s.entry_point=="FilmRefit";});
     const bool refit=refit_shader_count!=0;
+    const auto particle_shader_count=std::count_if(package.shaders.begin(),package.shaders.end(),
+        [](const ShaderRecord& s){return s.entry_point=="FilmParticles";});
+    const bool particles=particle_shader_count!=0;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     const bool prepared_history=!package.history.empty();
 #else
     const bool prepared_history=false;
 #endif
-    const auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit):filmwire::PreparedLayout{};
-    if(prepared || (has_scene_table && (prepared_shader_count || refit_shader_count))){
+    const auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
+    if(prepared || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count))){
         const auto r=std::find_if(package.resources.begin(),package.resources.end(),
             [](const ResourceDescriptor& v){return v.name=="film_prepared";});
         const auto s=std::find_if(package.shaders.begin(),package.shaders.end(),
@@ -3185,6 +3188,14 @@ bool ValidatePackage(const Package& package,
                 prepared_layout.refit_x && prepared_layout.refit_x<=65535u &&
                 prepared_layout.refit_y && prepared_layout.refit_y<=65535u;
         }
+        if(particles){
+            const auto ps=std::find_if(package.shaders.begin(),package.shaders.end(),
+                [](const ShaderRecord& v){return v.entry_point=="FilmParticles";});
+            valid=valid && refit && particle_shader_count==1 && ps->shader_id==shader_id+2u &&
+                ps->root_signature_id==1u && ps->thread_group_x==8u &&
+                ps->thread_group_y==8u && ps->thread_group_z==1u &&
+                prepared_layout.particle_x && prepared_layout.particle_x<=65535u;
+        }
         using Type=OperandType;
         struct Arg {Type type;std::uint64_t number;std::string_view text={};};
         auto matches=[&](std::size_t i,std::string_view code,std::initializer_list<Arg> args){
@@ -3200,7 +3211,7 @@ bool ValidatePackage(const Package& package,
             }
             return true;
         };
-        std::size_t dispatches=0,preparations=0,refits=0;
+        std::size_t dispatches=0,preparations=0,refits=0,particle_calls=0;
         std::uint32_t root_id=0;
         bool bound=false,scene_bound=false,constants_bound=false;
         for(std::size_t i=0;i<package.frame.size();++i){
@@ -3238,14 +3249,24 @@ bool ValidatePackage(const Package& package,
                         matches(i+2,"frame.dispatch",{{Type::U32,prepared_layout.refit_x},{Type::U32,prepared_layout.refit_y},
                             {Type::U32,prepared_layout.states},{Type::ShaderRef,shader_id+1u}}) &&
                         matches(i+3,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,7u}});
+                if(particles)
+                    valid=valid &&
+                        matches(i+4,"frame.dispatch",{{Type::U32,prepared_layout.particle_x},{Type::U32,1u},
+                            {Type::U32,prepared_layout.states},{Type::ShaderRef,shader_id+2u}}) &&
+                        matches(i+5,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,7u}});
             }else if(refit && op.operands.size()>3 && op.operands[3].type==Type::ShaderRef &&
                      op.operands[3].u32==shader_id+1u){
                 ++refits;
                 valid=valid && dispatches==1u && preparations==1u && root_id==1u;
+            }else if(particles && op.operands.size()>3 && op.operands[3].type==Type::ShaderRef &&
+                     op.operands[3].u32==shader_id+2u){
+                ++particle_calls;
+                valid=valid && dispatches==2u && preparations==1u && refits==1u && root_id==1u;
             }
             ++dispatches;
         }
-        if(!valid || preparations!=1u || refits!=(refit?1u:0u) || dispatches<(refit?3u:2u))
+        if(!valid || preparations!=1u || refits!=(refit?1u:0u) || particle_calls!=(particles?1u:0u) ||
+           dispatches<2u+static_cast<unsigned>(refit)+static_cast<unsigned>(particles))
             AddDiagnostic(diagnostics,"package_film_prepared_scene",
                 "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",std::string(kSectionFrame));
     }
@@ -3403,7 +3424,7 @@ bool ValidatePackage(const Package& package,
             }
             const bool table_scene=std::any_of(package.parameters.begin(),package.parameters.end(),[](const ParameterRecord& p){return p.type=="film_scene_v1";});
             const auto has_sampled_schedule = [&] {
-                if (package.frame.size() != (table_scene?19u:17u)+(prepared?5u:0u)+(refit?2u:0u) ||
+                if (package.frame.size() != (table_scene?19u:17u)+(prepared?5u:0u)+(refit?2u:0u)+(particles?2u:0u) ||
                     package.parameters.empty() || (prepared && !table_scene)) return false;
                 // Keep in sync with nwp_package.sampled_scene_frame, including
                 // the one preparation pass before either sample consumes it.
@@ -3442,7 +3463,9 @@ bool ValidatePackage(const Package& package,
                            op("frame.dispatch",{{Type::U32,prepared_layout.groups_x}, {Type::U32,1u},
                                                 {Type::U32,2u},{Type::ShaderRef,3u}}) && barrier(7u) &&
                            (!refit || (op("frame.dispatch",{{Type::U32,prepared_layout.refit_x},
-                               {Type::U32,prepared_layout.refit_y},{Type::U32,2u},{Type::ShaderRef,4u}}) && barrier(7u))))) &&
+                               {Type::U32,prepared_layout.refit_y},{Type::U32,2u},{Type::ShaderRef,4u}}) && barrier(7u))) &&
+                           (!particles || (op("frame.dispatch",{{Type::U32,prepared_layout.particle_x},
+                               {Type::U32,1u},{Type::U32,2u},{Type::ShaderRef,5u}}) && barrier(7u))))) &&
                        op("frame.simulation_step", {x, y, z, sample, {Type::U32, history.state_id}}) && constants() &&
                        op("frame.dispatch", {x, y, z, sample}) && barrier(2u) &&
                        op("frame.copy_buffer", {{Type::ResourceRef, 2u}, {Type::ResourceRef, 4u},

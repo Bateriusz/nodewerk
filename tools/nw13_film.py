@@ -705,7 +705,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         f"#define LIGHT_COUNT {len(scene.lights)}u" if production else _lights(scene,settings,onsets),
         "" if production else _qualification_particle_code(emitter,scene),
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
-                 if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint action,Camera cam){}").replace("FILM_ENTRY", entry_point)
+                 if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
 
 
 class FrameOracle:

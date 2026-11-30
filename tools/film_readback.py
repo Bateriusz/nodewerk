@@ -16,7 +16,7 @@ import nw13_physical_film as evidence
 import nwp_package as nwp
 
 
-def make_graph(width=2560,height=1440):
+def make_graph(width=2560,height=1440,*,particles=False,particle_halo=0):
     object_=fragments.obj
     materials=[{"id":k,"base_color":[.01,.01,.01,1],"emission":emission,
                 "metallic":1 if k=="silver" else 0,"roughness":0,"specular":0}
@@ -51,21 +51,50 @@ def make_graph(width=2560,height=1440):
     settings={"rendering":{"work_profile":"production-v1","width":width,"height":height,"max_distance":180,"epsilon":.0004,
                           "samples":2,"max_steps":160,"reflection_bounces":2,"shadows":False,"miss_radiance":[.025,.027,.042]},
               "effects":{}}
+    if particles:
+        # Distinct coverage, authored blend order, a partial block shared by
+        # emitters, a depth-rejected sprite and a visible final velocity ID.
+        for name,color in (("red_dust",[1,0,0,1]),("green_dust",[0,1,0,1]),
+                           ("blue_dust",[0,0,1,1]),("hidden_dust",[1,0,1,1])):
+            scene["materials"].append({"id":name,"base_color":color,"emission":[0,0,0],
+                                       "metallic":0,"roughness":1,"specular":0})
+        scene["cues"].append({"id":"dust_gate","kind":"flash","policy":"one-shot","tick":800})
+        def dust(name,count,origin,**extra):
+            return {"id":name,"material":name,"count":count,"seed":5,"origin":origin,
+                    "direction":[0,1,0],"speed_min":0,"speed_max":0,"gravity":[0,0,0],
+                    "lifetime_ticks":4800,"size_start":.04,"size_end":.04,**extra}
+        settings["particles"]={"emitters":[
+            dust("red_dust",65,[-.06,.65,2]),
+            dust("green_dust",67,[.06,.65,2],active_cue={"cue":"dust_gate","duration_ticks":800}),
+            dust("hidden_dust",1,[0,0,-1]),
+            dust("blue_dust",1,[0,-.65,2])]}
+        # Keep the expensive full-raster WARP proof at its existing shading
+        # sample count; the small oracle and bin tests exercise padded halos.
+        if particle_halo:
+            settings["effects"]["bloom"]={"radius":particle_halo,"intensity":.1,"threshold":.5}
     return film.import_graph(geo,scene,settings,source_name="shard-reflection.nwgraph")
 
 
-def controls(width=2560,height=1440):
+def controls(width=2560,height=1440,*,particles=False):
     # Native centre reaches two different mirrors then emissive object 67;
     # to its left ID 69 occludes a darker overlapping sphere (ID 68).
     v=width/2 - .68*height/(2*math.tan(math.radians(29))*(4-.46))
-    return {"two-bounce-red":(width//2,height//2),"foreground-green":(round(v),height//2),"miss":(0,0)}
+    result={"two-bounce-red":(width//2,height//2),"foreground-green":(round(v),height//2),"miss":(0,0)}
+    if particles:
+        factor=height/(4*math.tan(math.radians(29)))
+        y=round(height/2-.65*factor)
+        result.update({"red-bin":(round(width/2-.06*factor),y),
+                       "green-bin":(round(width/2+.06*factor),y),
+                       "overlap-left":(width//2-1,y),"overlap-right":(width//2,y),
+                       "final-sprite":(width//2,round(height/2+.65*factor))})
+    return result
 
 
 def run(root,template,dxc,revision):
     if os.name!="nt":raise RuntimeError("requires real Windows D3D12")
     if revision!=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip():raise ValueError("readback revision mismatch")
     width,height=2560,1440;root.mkdir(parents=True,exist_ok=False)
-    graph=root/"shard-reflection.nwgraph";graph.write_text(make_graph(width,height),encoding="utf-8")
+    graph=root/"shard-reflection.nwgraph";graph.write_text(make_graph(width,height,particles=True),encoding="utf-8")
     t=time.perf_counter();result=measure._export(graph,root/"export",root/"build",template,dxc)
     elapsed=time.perf_counter()-t;a=result.artifacts[nwp.COMMON_PROFILE_ID]
     parsed=nw03_compiler.load_graph(graph);oracle=film.FrameOracle(parsed,nw03_compiler._reachable_shader_roots(parsed)[0])
@@ -91,12 +120,18 @@ def run(root,template,dxc,revision):
     import struct
     observations={}
     with output.open("rb") as f:
-        for label,(x,y) in controls().items():
+        for label,(x,y) in controls(particles=True).items():
             rect=(x,y,x+1,y+1);expected=oracle.render_crop(800,rect)
             f.seek((width*y+x)*16);actual=struct.unpack("<4f",f.read(16))
             if not all(math.isfinite(c) for c in actual) or max(abs(a-b) for a,b in zip(actual,expected))>.02:
                 raise ValueError(f"{label} native readback disagrees at {(x,y)}: {actual} vs {expected}")
             observations[label]={"pixel":[x,y],"reference":expected,"actual":actual}
+    # The independent oracle must actually exercise the particle controls.
+    if not (observations["red-bin"]["actual"][0]>.7 and
+            observations["green-bin"]["actual"][1]>.7 and
+            observations["final-sprite"]["actual"][2]>.7 and
+            observations["two-bounce-red"]["actual"][0]>1):
+        raise ValueError("native particle control is not visible or depth rejection changed")
     verified={"revision":revision,"tree":subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip(),
               "dimensions":[width,height],"execution":"headless_common_d3d12_with_software_allowed","export_wall_s":elapsed,
               "manifest_sha256":a.manifest["manifest_sha256"],"capture_sha256":evidence.sha(output),"observed":observations,

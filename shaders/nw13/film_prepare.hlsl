@@ -1,11 +1,14 @@
 // Per-render-tick GPU state. No authoring payload and no raster dependence.
 // Shared ABI: 64-byte camera/header, 96-byte object records, 32-byte lights,
-// 32-byte refitted preorder branches, then aligned uint object-to-leaf map.
+// 32-byte refitted preorder branches, then aligned uint object-to-leaf map,
+// projected float4 discs and factorized screen bin masks (64 IDs/block).
 // History uses two full slices: current first, exact sampled predecessor second.
 RWByteAddressBuffer preparedScene : register(u1);
 uint preparedBranchOffset(){return 64u+96u*word(8)+32u*word(52);}
 uint preparedMapOffset(){return preparedBranchOffset()+32u*word(20);}
-uint preparedStride(){return preparedMapOffset()+((4u*word(8)+15u)&~15u);}
+uint preparedParticleOffset(){return preparedMapOffset()+((4u*word(8)+15u)&~15u);}
+uint preparedParticleBinOffset(){return preparedParticleOffset()+16u*word(68);}
+uint preparedStride(){return preparedParticleBinOffset()+512u*((word(68)+63u)/64u);}
 Camera readPreparedCamera(uint base){
     Camera c;
     c.eye=asfloat(preparedScene.Load3(base));

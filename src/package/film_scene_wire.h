@@ -7,9 +7,10 @@
 namespace nw::package::filmwire {
 struct PreparedLayout {
     std::uint64_t bytes = 0;
-    std::uint32_t groups_x = 0, states = 0, refit_x = 0, refit_y = 0;
+    std::uint32_t groups_x = 0, states = 0, refit_x = 0, refit_y = 0, particle_x = 0;
 };
-inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history,bool refit=false) noexcept {
+inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history,bool refit=false,
+                               bool particles=false) noexcept {
     if(d.size()<120u)return {};
     auto u=[&](std::size_t p){return std::uint32_t(d[p])|(std::uint32_t(d[p+1])<<8)|
         (std::uint32_t(d[p+2])<<16)|(std::uint32_t(d[p+3])<<24);};
@@ -38,8 +39,26 @@ inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history,b
         refit_x=static_cast<std::uint32_t>(std::min<std::uint64_t>(total,65535u));
         refit_y=static_cast<std::uint32_t>((total+refit_x-1u)/refit_x);
     }
+    std::uint32_t particle_x=0;
+    if(particles){
+        const std::uint64_t start=u(56),emitters=u(60),velocities=u(64),count=u(68);
+        if(!refit || !count || start+100u*emitters>d.size() || velocities+12u*count>d.size())return {};
+        // The global projection binary-searches the owning emitter for a
+        // velocity ID. Validate the complete contiguous partition before GPU use.
+        std::uint64_t at=0;
+        for(std::uint64_t i=0;i<emitters;++i){
+            const auto p=static_cast<std::size_t>(start+100u*i);
+            const std::uint64_t first=u(p),n=u(p+4);
+            if(first!=at || !n || at+n>count)return {};
+            at+=n;
+        }
+        if(at!=count)return {};
+        particle_x=static_cast<std::uint32_t>((count+63u)/64u);
+        stride+=16u*count+512ull*particle_x;
+    }
     return {stride*states,
-            static_cast<std::uint32_t>((std::max<std::uint64_t>({1u,lanes,lights})+63u)/64u),states,refit_x,refit_y};
+            static_cast<std::uint32_t>((std::max<std::uint64_t>({1u,lanes,lights})+63u)/64u),
+            states,refit_x,refit_y,particle_x};
 }
 // Never allocate from untrusted counts until the exact physical span is known.
 inline bool Valid(const std::vector<std::uint8_t>& d) {

@@ -201,6 +201,8 @@ def sampled_shader_sources(document, root, spec, scene, timing, dispatch):
     if dispatch.profile=="production-v1":
         sources[("nw13.2.prepare."+root.node_id,"FilmPrepare")]=sources[("nw13.0.sample."+root.node_id,"FilmSample")]
         sources[("nw13.3.refit."+root.node_id,"FilmRefit")]=sources[("nw13.0.sample."+root.node_id,"FilmSample")]
+        if scene.film_lanes[0] is not None:
+            sources[("nw13.4.particles."+root.node_id,"FilmParticles")]=sources[("nw13.0.sample."+root.node_id,"FilmSample")]
     return sources
 
 
@@ -246,6 +248,9 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
                                      entry_point="FilmPrepare"))
             generated.append(replace(generated[0],specialization_id="nw13.3.refit."+spec.film_id,
                                      entry_point="FilmRefit"))
+            if scene.film_lanes[0] is not None:
+                generated.append(replace(generated[0],specialization_id="nw13.4.particles."+spec.film_id,
+                                         entry_point="FilmParticles"))
         with tempfile.TemporaryDirectory(prefix="nw13-history-base-") as scratch:
             path = Path(scratch) / "base.nwp"
             dxc = nw09_export.resolve_history_dxc(path, dxc_executable, allow_test_payloads=allow_test_payloads)
@@ -321,6 +326,7 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
     if has_table:
         prepared_bytes,prepared_groups=fst.prepared_layout_from_blob(scene_bytes,True)
         refit_grid=fst.refit_groups_from_blob(scene_bytes,True)
+        particle_grid=fst.particle_groups_from_blob(scene_bytes,True)
         resources += (buffer(fst.RESOURCE_ID, "input", "srv",len(scene_bytes)),
                       buffer(fst.PREPARED_RESOURCE_ID,fst.PREPARED_NAME,"uav",prepared_bytes,binding=1))
         parameters.append(nwp.ParameterRecord(6,fst.PARAMETER,"film_scene_v1","initialization",len(scene_bytes)//4,scene_bytes))
@@ -339,7 +345,8 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
         initialization += (ins("init.upload_resource",("resource_ref",fst.RESOURCE_ID)),)
     frame = nwp.sampled_scene_frame(width, height, parameters[0].parameter_id, 1, scene_table=has_table,
                                     prepared_groups=prepared_groups if has_table else None,
-                                    refit_groups=refit_grid if has_table else None)
+                                    refit_groups=refit_grid if has_table else None,
+                                    particle_groups=particle_grid if has_table else None)
     declared_history = document.nodes[spec.node_id].history
     state = nwp.HistoryRecord(
         1, spec.node_id, OPERATOR, STATE_TYPE, INITIAL, "on-seek", 120,

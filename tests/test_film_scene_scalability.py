@@ -109,10 +109,13 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
     assert refit.shader_id==4
     refit_grid=wire.refit_groups_from_blob(blob,True)
     assert refit_grid==(129,1,2)
-    seq=nwp.prepared_scene_commands(groups,shader.shader_id,refit_groups=refit_grid)
+    particle=next(s for s in package.shaders if s.entry_point=="FilmParticles")
+    particle_grid=wire.particle_groups_from_blob(blob,True)
+    assert particle.shader_id==5 and particle_grid is not None
+    seq=nwp.prepared_scene_commands(groups,shader.shader_id,refit_groups=refit_grid,particle_groups=particle_grid)
     index=tuple(package.frame).index(seq[0])
-    assert tuple(package.frame[index:index+6])==seq
-    assert package.frame[index+6].opcode=="frame.simulation_step"
+    assert tuple(package.frame[index:index+8])==seq
+    assert package.frame[index+8].opcode=="frame.simulation_step"
     wrong_size=replace(package,resources=tuple(replace(r,size_bytes=size-4) if r==prepared else r for r in package.resources))
     wrong_order=replace(package,frame=tuple(package.frame[:index+3])+tuple(package.frame[index+4:]))
     wrong_groups=replace(package,frame=tuple(package.frame[:index+2])+(
@@ -121,7 +124,12 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
     missing_refit_barrier=replace(package,frame=tuple(package.frame[:index+5])+tuple(package.frame[index+6:]))
     wrong_refit_grid=replace(package,frame=tuple(package.frame[:index+4])+(
         replace(seq[4],operands=(replace(seq[4].operands[0],value=128),*seq[4].operands[1:])),)+tuple(package.frame[index+5:]))
-    for malformed in (wrong_size,wrong_order,wrong_groups,missing_refit,missing_refit_barrier,wrong_refit_grid):
+    missing_particles=replace(package,frame=tuple(package.frame[:index+6])+tuple(package.frame[index+7:]))
+    missing_particle_barrier=replace(package,frame=tuple(package.frame[:index+7])+tuple(package.frame[index+8:]))
+    wrong_particle_grid=replace(package,frame=tuple(package.frame[:index+6])+(
+        replace(seq[6],operands=(replace(seq[6].operands[0],value=particle_grid[0]+1),*seq[6].operands[1:])),)+tuple(package.frame[index+7:]))
+    for malformed in (wrong_size,wrong_order,wrong_groups,missing_refit,missing_refit_barrier,wrong_refit_grid,
+                      missing_particles,missing_particle_barrier,wrong_particle_grid):
         assert any(d["code"]=="package_film_prepared_scene" for d in nwp.validate_package_model(malformed))
     assert any(i.opcode=="frame.dispatch" and tuple(a.value for a in i.operands[:3])==(320,180,1) for i in package.frame)
     assert artifact.manifest["film_workload"]["historical_whole_frame_units"]>225_000_000_000
@@ -161,7 +169,11 @@ def test_moving_overlapping_effects_shared_storage_freeze_seek_and_last_sprite(t
     (_,recipes,bounds,scene,settings,emitters),dispatch,report=film.admit_film(graph,root)
     oracle=film.FrameOracle(graph,root)
     assert report["peak_particles"]==726
-    assert report["max_particle_evaluations"]==2*12*8*726
+    assert report["max_particle_evaluations"]==2*726
+    assert report["max_particle_projection_slots"]==2*726
+    assert report["particle_dispatch_groups"]==[12,1,2]
+    assert report["particle_prepared_bytes"]==2*wire.particle_bytes(726)
+    assert report["max_particle_bin_atomic_ops"]==2*64*726
     assert report["group_shared_bytes"] < 32768
     assert len(scene.shots)==12
     assert scenes.camera_state(scene,240000+400).position[0]==pytest.approx(.475)
@@ -367,14 +379,14 @@ def test_group_cache_policy_is_optional_and_accounts_for_storage():
     p=resources.group_cache_plan(1,17,2,96,24,12)
     assert p["cache_frames"] and p["cache_bvh"] and p["cache_camera"]
     assert p["direct_lights"] and p["cache_lights"]
-    assert p["particle_chunk"]==96
-    assert p["group_shared_bytes"]==100*20+4+96*16+64+17*128+33*32+2*48
+    assert p["particle_chunk"]==64
+    assert p["group_shared_bytes"]==100*20+4+64*16+64+17*128+33*32+2*48
     assert p["group_shared_bytes"]<=resources.GROUP_CACHE_TARGET
     large=resources.group_cache_plan(3,1024,14,1000,1024,65)
     assert not large["cache_frames"] and not large["cache_bvh"]
     assert not large["direct_lights"] and not large["cache_lights"]
     assert large["group_shared_bytes"]<=resources.GROUP_CACHE_TARGET
-    assert 64<=large["particle_chunk"]<1000
+    assert large["particle_chunk"]==64
     sparse=resources.group_cache_plan(1,17,2,96,10000,1)
     assert not sparse["cache_frames"]
     # Optional caches cannot turn an otherwise valid halo into a rejection.
@@ -458,3 +470,107 @@ def test_refit_layout_python_cpp_parity_and_dispatch_spill(tmp_path):
         path.write_bytes(blob)
         if compiler:
             assert subprocess.check_output([str(exe),str(path),"1","1"],text=True)=="0 0 0 0 0"
+
+
+def test_particle_bin_membership_and_independent_layout(tmp_path):
+    """No false negatives, lost high bits, cross-emitter leakage or stale blocks."""
+    import math,random,shutil,subprocess
+    rng=random.Random(75)
+    def bin_index(v,extent):
+        # Same inclusive clamped intervals, independent arbitrary precision
+        # masks for the complete 64-ID chunk. Exact disc tests are the oracle.
+        return min(31,int(max(0,min(extent,v))*32/extent))
+    for width,height in ((17,9),(1920,1080),(2561,1441)):
+        discs=[(rng.uniform(-width,width*2),rng.uniform(-height,height*2),
+                rng.choice((.6,8,64,max(width,height)*2))) for _ in range(134)]
+        discs[31]=(width/2,height/2,.6)
+        discs[32]=(width/2,height/2,1.0)
+        discs[63]=(width/2,height/2,2.0)
+        discs[64]=(width/2,height/2,3.0)
+        discs[-1]=(width/2,height/2,4.0)
+        for live in (set(range(len(discs))),set(range(65,132)),{133},set()):
+            masks=[[[0]*32 for _ in range(2)] for _ in range((len(discs)+63)//64)]
+            for i,(x,y,r) in enumerate(discs):
+                if i not in live:continue
+                for axis,(c,extent) in enumerate(((x,width),(y,height))):
+                    low=max(0,bin_index(c-r,extent)-1)
+                    high=min(31,bin_index(c+r,extent)+1)
+                    for b in range(low,high+1):masks[i//64][axis][b]|=1<<(i%64)
+            tiles=[(-3,-3),(width-8,height-8),(width//2-3,height//2-3)]
+            tiles += [(rng.randrange(-3,width),rng.randrange(-3,height)) for _ in range(80)]
+            for x,y in tiles:
+                lo=(x-1,y-1);hi=(x+15,y+15) # includes a 3-pixel bloom halo
+                for first,end in ((0,65),(65,132),(132,133),(133,134)):
+                    actual=set()
+                    for block in range(first//64,(end-1)//64+1):
+                        axes=[]
+                        for axis,extent in enumerate((width,height)):
+                            m=0
+                            for b in range(bin_index(lo[axis],extent),bin_index(hi[axis],extent)+1):
+                                m|=masks[block][axis][b]
+                            axes.append(m)
+                        for half in (0,1):
+                            base=block*64+half*32
+                            if end<=base or first>=base+32:
+                                valid=0
+                            else:
+                                lo_bit=max(first,base)-base
+                                hi_bit=min(end,base+32)-base
+                                valid=(0xffffffff>>(32-hi_bit))&((0xffffffff<<lo_bit)&0xffffffff)
+                            word=((axes[0]&axes[1])>>(half*32))&valid
+                            for bit in range(32):
+                                if word&(1<<bit):actual.add(base+bit)
+                    expected={i for i in live if first<=i<end and
+                              discs[i][0]+discs[i][2]>=lo[0] and discs[i][1]+discs[i][2]>=lo[1] and
+                              discs[i][0]-discs[i][2]<=hi[0] and discs[i][1]-discs[i][2]<=hi[1]}
+                    assert expected<=actual<=live
+                    assert all(first<=i<end for i in actual)
+                    if not live:assert not actual
+    g,r=effect_crowd()
+    (_,recipes,bounds,scene,opt,_),_,report=film.admit_film(g,r)
+    blob=film.packed_scene(scene,recipes,bounds,opt["rendering"]["epsilon"])
+    assert wire.particle_count_from_blob(blob)==726
+    assert wire.particle_groups_from_blob(blob,True)==(12,1,2)
+    old_size,groups=wire.prepared_layout_from_blob(blob,True,particles=False)
+    new_size,new_groups=wire.prepared_layout_from_blob(blob,True)
+    assert new_size-old_size==2*(16*726+512*12) and groups==new_groups
+    assert new_size==report["prepared_scene_bytes"]
+    h=wire.HEADER.unpack_from(blob)
+    bad=[]
+    for offset,value in ((h[14],1),(h[14]+wire.EMITTER.size,0),
+                         (h[14]+4,0),(68,h[17]+1)):
+        damaged=bytearray(blob);struct.pack_into("<I",damaged,offset,value)
+        with pytest.raises(ValueError):wire.particle_count_from_blob(damaged)
+        bad.append(damaged)
+    if shutil.which("c++"):
+        src=tmp_path/"particles-layout.cpp";exe=tmp_path/"particles-layout"
+        src.write_text(
+            '#include "package/film_scene_wire.h"\n'
+            '#include <fstream>\n#include <iterator>\n#include <iostream>\n'
+            'int main(int argc,char**argv){if(argc!=2)return 2;'
+            'std::ifstream f(argv[1],std::ios::binary);'
+            'std::vector<uint8_t>d(std::istreambuf_iterator<char>(f),{});'
+            'auto p=nw::package::filmwire::Prepared(d,true,true,true);'
+            'std::cout<<p.bytes<<" "<<p.particle_x;}')
+        subprocess.run(["c++","-std=c++20","-O2","-I"+str(ROOT/"src"),str(src),"-o",str(exe)],check=True)
+        for data,expected in [(blob,f"{new_size} 12"),*((d,"0 0") for d in bad)]:
+            p=tmp_path/"particles.bin";p.write_bytes(data)
+            assert subprocess.check_output([str(exe),str(p)],text=True)==expected
+
+
+def test_particle_readback_controls_exercise_gate_order_depth_and_last_id(tmp_path):
+    import film_readback
+    import nw03_compiler
+    p=tmp_path/"particles.nwgraph";p.write_text(film_readback.make_graph(256,144,particles=True,particle_halo=1))
+    g=nw03_compiler.load_graph(p);r=nw03_compiler._reachable_shader_roots(g)[0]
+    oracle=film.FrameOracle(g,r)
+    controls=film_readback.controls(256,144,particles=True)
+    def pixel(label,t):
+        x,y=controls[label];return oracle.render_crop(t,(x,y,x+1,y+1))
+    assert pixel("red-bin",800)[0]>.7
+    assert pixel("green-bin",800)[1]>.7
+    assert pixel("green-bin",0)[1]<.2 and pixel("green-bin",1600)[1]<.2
+    assert pixel("final-sprite",800)[2]>.7
+    assert pixel("two-bounce-red",800)[0]>1
+    overlap=pixel("overlap-right",800)
+    assert overlap[0]>.1 and overlap[1]>.1

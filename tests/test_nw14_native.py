@@ -60,14 +60,20 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     assert model["cache_frames"] and model["cache_bvh"]
     assert model["cached_frame_setup_iterations_per_group"]==0
     assert model["max_object_frame_initializations"]==34
-    assert model["prepared_scene_bytes"]==5792
+    from film_scene_table import particle_bytes,particle_groups
+    particle_count=doc["particles"]["emitter"]["count"]
+    assert model["particle_prepared_bytes"]==2*particle_bytes(particle_count)
+    assert model["prepared_scene_bytes"]==5792+model["particle_prepared_bytes"]
+    assert model["particle_dispatch_groups"]==list(particle_groups(particle_count,True))
+    assert model["particle_projection_mode"]=="global-axis-bins"
     assert model["prepared_dispatch_groups"]==[1,1,2]
     assert model["refit_dispatch_groups"]==[33,1,2]
     assert model["max_bvh_refit_leaf_updates"]==34
     assert model["refit_group_shared_bytes"]==1536
     assert model["group_cache_frame_loads_per_group"]==17
     assert model["group_shared_bytes"]<=8192
-    assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
+    assert model["max_particle_evaluations"] == 2 * particle_count
+    assert model["max_particle_projection_slots"] == 2 * particle_count
     assert model["max_particle_evaluations"] < model["max_particle_coverage_tests"] // 90
     assert model["work_units"] <= model["work_limit"]
     assert artifact.package.history[0].state_bytes == 1920 * 1080 * 16
@@ -75,11 +81,13 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     assert not nwp.validate_package_model(artifact.package)
     prepare=next(s for s in artifact.package.shaders if s.entry_point=="FilmPrepare")
     refit=next(s for s in artifact.package.shaders if s.entry_point=="FilmRefit")
-    assert (prepare.shader_id,refit.shader_id)==(3,4)
+    particle=next(s for s in artifact.package.shaders if s.entry_point=="FilmParticles")
+    assert (prepare.shader_id,refit.shader_id,particle.shader_id)==(3,4,5)
     assert [tuple(o.value for o in cmd.operands) for cmd in artifact.package.frame
-            if cmd.opcode=="frame.dispatch" and cmd.operands[3].value in (3,4)]==[(1,1,2,3),(33,1,2,4)]
+            if cmd.opcode=="frame.dispatch" and cmd.operands[3].value in (3,4,5)]==[
+                (1,1,2,3),(33,1,2,4),(*particle_groups(particle_count,True),5)]
     assert all(tuple(o.value for o in cmd.operands[:3]) == (240, 135, 1) for cmd in artifact.package.frame
-               if cmd.opcode in ("frame.dispatch", "frame.simulation_step") and cmd.operands[3].value not in (3,4))
+               if cmd.opcode in ("frame.dispatch", "frame.simulation_step") and cmd.operands[3].value not in (3,4,5))
 
 
 def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
@@ -97,12 +105,17 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     hlsl = film.emit(graph, root, entry_point="NativeFilm")
     assert "node=next;continue;" in hlsl and "&& occlusion)return true;" in hlsl and "firstbitlow(mask)" not in hlsl
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
-    assert "chunk+=PARTICLE_CHUNK" in hlsl
+    assert "chunk<=lastChunk;++chunk" in hlsl
+    assert "void FilmParticles(" in hlsl
+    raster=hlsl.split("void applyDust(",1)[1]
+    assert "trackAt(" not in raster and "exp(" not in raster
+    assert "particleTileMask(stateBase,chunk" in raster
+    assert "rangeMask(firstParticle,endParticle,first)" in raster
     assert "#define FILM_CACHE_FRAMES 1" in hlsl
     assert "#define FILM_CACHE_BVH 1" in hlsl
     assert "#define FILM_DIRECT_LIGHTS 1" in hlsl
     assert "#define FILM_CACHE_LIGHTS 1" in hlsl
-    assert "#define FILM_PARTICLE_CHUNK 96" in hlsl
+    assert "#define FILM_PARTICLE_CHUNK 64" in hlsl
     assert hlsl.index("cachedFrames[i]=readPreparedFrame(stateBase,i)") < hlsl.index("value=scenePixel")
     assert "void FilmPrepare(" in hlsl
     assert "ObjectFrame f=frameAt(objectIndex,action)" in hlsl
@@ -116,7 +129,7 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
     assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "slot+=PARTICLE_LANES" in hlsl
-    assert hlsl.index("applyDust(lane,group.xy,corner,t,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
+    assert hlsl.index("applyDust(lane,group.xy,corner,t,stateBase,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
 
 
 def test_sparse_oracle_equals_full_pixels_including_edges_and_history():
