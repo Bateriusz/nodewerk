@@ -128,3 +128,17 @@ Treat stage III (`e4e8fbe8f12e3efb61d06fd1c89ac8bb9a46342f`, tested merge revisi
 ### Stage V comparison
 
 Compare to the accepted stage IV HEAD `75adfba1095dcf17c95487982324989891ba427c` (tested merge `57ad83fe3474bd93c749c2b5ac8cdc983b0f9e12`). Repeat the same twelve ticks and twelve repeats per point, including the first-repeat warmup exclusion. FilmParticles is shader 5 in sampled History and shader 4 in stateless production, only when the scene has particles. Charge its entire span and the added barrier in the full GPU frame, not only the reduction of FilmSample / History Sample. Record particle working-set bytes and exact image readbacks separately from the profiling runs. Keep uninstrumented PresentMon/audio qualification separate. WARP results are correctness evidence, not Ada timing.
+
+## Historical matched baseline bracket and review disposition
+
+The earlier owner-operated Hotel Corridor matched bracket recorded baseline /
+first scaled candidate / baseline render-progress counts of 362 / 249 / 360,
+and approximate median GPU Busy of 13.06 / 16.50 / 12.98 ms. The two baseline
+observations give an observed range of 12.98–13.06 ms for that metric and
+360–362 for the render-progress count, not a universal noise allowance or a
+statistical confidence interval. The first candidate was materially worse
+outside that bracket; the later optimization stages were motivated by that
+regression. These rounded historical observations do not replace raw ETW
+samples, matched measurements of the new review correction, physical DXR
+readback or audio endpoint qualification. Reapply the same protocol to the
+exact final artifact; mark missing measurements as unavailable.

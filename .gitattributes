@@ -25,3 +25,23 @@ tools/nw13_film.py text eol=lf
 tools/nw13_render.py text eol=lf
 tools/film_readback.py text eol=lf
 docs/scalability/film.md text eol=lf
+
+# NW-15A review corrections: preserve exact source blobs on every host.
+tools/nwp_package.py text eol=lf
+src/package/nwp_format.cpp text eol=lf
+tools/nw13_geometry.py text eol=lf
+tools/film_resources.py text eol=lf
+tests/test_geometry_dag_scale.py text eol=lf
+src/audio/procedural_audio.h text eol=lf
+src/audio/procedural_audio.cpp text eol=lf
+src/studio/nw_studio_preview_host.cpp text eol=lf
+tools/nw08_preview.py text eol=lf
+tests/nw13_audio_contract.cpp text eol=lf
+tests/test_nw08_preview.py text eol=lf
+tests/test_nw13_audio.py text eol=lf
+tools/nw08_studio.py text eol=lf
+tools/nw08_gui.py text eol=lf
+docs/scalability/limit-register-v1.md text eol=lf
+docs/scalability/audio.md text eol=lf
+docs/architecture/0012-production-scale.md text eol=lf
+docs/scalability/measurement-protocol.md text eol=lf

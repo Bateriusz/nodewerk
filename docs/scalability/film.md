@@ -435,3 +435,22 @@ controls, not an ordinary production image or an Ada performance result.
 Real Common/DXR physical Umbra agreement and independent qualification
 remain mandatory; neither the correction nor an isolated regression proves
 all previous discrepancies resolved.
+
+## Review corrections: representable inputs and bounded bin work
+
+Both package validators require the immutable NFS1 scene resource 6 to be
+R32_UINT, not just a buffer of the same byte size. Repeat spacing uses the
+published positive 1e-6–1e6 domain on every axis. Production regular primitive
+lattices round the signed clamped cell coordinate by splitting integral and
+fractional parts, avoiding a large positive index bias in binary32. The
+legacy proof lowering is unchanged. Global particle binning charges every
+authored slot's eligibility and writes plus the gather tests and writes of
+every dispatched 64-slot block (including all-inactive blocks). The independent
+`max_particle_binning_tests` default is 512 Mi operations per dispatch sequence;
+this is configurable watchdog work, not an FPS estimate or an emitter count cap.
+
+Studio Edit > Film resource budgets exposes geometry and rendering overrides
+on a selected production-v1 film node. Edits preflight the actual shared
+compiler and use the normal undoable graph mutation; invalid edits are rejected.
+Export Settings exposes the export memory budget, with blank selecting the
+profile default. Audio score budgets are described in [audio.md](audio.md).

@@ -174,7 +174,7 @@ def test_real_export_above_full_hd_with_history_and_checked_resource_failures(tm
             'std::ifstream f(argv[1],std::ios::binary);'
             'std::vector<uint8_t>d(std::istreambuf_iterator<char>(f),{});'
             'nw::package::Package p;std::vector<nw::package::Diagnostic> diag;'
-            'if(!nw::package::DecodePackage(d.data(),d.size(),p,diag))return 3;'
+            'if(!nw::package::DecodePackage(d.data(),d.size(),p,diag,true))return 3;'
             'for(auto& r:p.resources)if(r.resource_id==6u)r.format="DXGI_FORMAT_R8G8B8A8_UNORM";'
             'diag.clear();if(nw::package::ValidatePackage(p,diag,true))return 4;'
             'return std::any_of(diag.begin(),diag.end(),[](const auto& x){'
@@ -321,7 +321,7 @@ def test_short_nw15_studies_are_reproducible_editable_audible_productions(code,c
     # a parallel budget model. A failed edit leaves the accepted graph intact.
     from nw08_studio import StudioApplication
     app=StudioApplication.create(tmp_path/data["graph"],allow_test_payloads=True,
-        export_settings={"audio_song_path":str(tmp_path/data["score"])})
+        export_settings={"audio_song_path":str(tmp_path/data["song"])})
     current=app.film_budgets("film")
     digest=app.session.semantic_digest
     with pytest.raises(studio.EditorError,match="requires"):
@@ -330,7 +330,7 @@ def test_short_nw15_studies_are_reproducible_editable_audible_productions(code,c
     changed={**current["rendering"],"max_scene_bytes":nwp.MAX_BLOB_BYTES}
     assert app.set_film_budgets("film",current["geometry"],changed).valid
     assert app.film_budgets("film")["rendering"]==changed
-    original=(tmp_path/data["score"]).read_bytes()
+    original=(tmp_path/data["song"]).read_bytes()
     copy_path=tmp_path/"score-budget-copy.json"
     with pytest.raises(studio.EditorError,match="voice overflow"):
         app.save_audio_score_budget_as(copy_path,{"max_voices":1})
@@ -339,7 +339,7 @@ def test_short_nw15_studies_are_reproducible_editable_audible_productions(code,c
     app.save_audio_score_budget_as(copy_path,score_budget)
     assert app.export_settings["audio_song_path"]==str(copy_path)
     assert json.loads(copy_path.read_text())["budget"]==score_budget
-    assert (tmp_path/data["score"]).read_bytes()==original
+    assert (tmp_path/data["song"]).read_bytes()==original
     g,(_,_,_,scene,settings,batch)=production.film_graph(tmp_path,data)
     assert len(scene.objects)==count and len(scene.lights)==10 and batch.count>512
     payload=production.playback_song(tmp_path,data,graph=g)

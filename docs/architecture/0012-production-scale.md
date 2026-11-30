@@ -12,7 +12,9 @@ The score is immutable, variable-size data. A load-time onset/interval index
 and preallocated active voice pool isolate callback cost from score length.
 Source composition, release compatibility and WASAPI are distinct from the
 offline reference. Generated exports bind measured polyphony to a specific
-score. Dedicated Studio authoring budget controls are not part of this checkpoint.
+score. Studio exposes validated film/geometry/score and export memory budgets; its
+native preview uses the same package-bound actual voice peak with independent
+native verification. Physical Studio and delivery acceptance remain separate.
 
 Use the [limit register](../scalability/limit-register-v1.md),
 [NFS1, rendering and effects](../scalability/film.md) and

@@ -27,8 +27,14 @@ and 64 *simultaneous* voices, not 64 events in a song. The estimate accounts for
 expanded events, instruments, keys, and active voices. A specialized player is
 bound to a checksummed score and embeds its verified actual peak. Generic native
 hosts can pass `AudioResources` into `DecodeSong` to select their own admission
-budget. The unchanged Studio preview host uses the 64 simultaneous voice
-default. Studio preview above that budget is not part of this checkpoint.
+budget. Studio's package-host preview now obtains the verified actual v3 peak
+from the export manifest, checks the score bytes and digest, and binds the peak
+to the loaded package SHA-256. The native host independently sweeps the decoded
+half-open note intervals, checks the declared peak and rejects missing/stale
+or insufficient authorization rather than silently dropping notes. Legacy
+preview commands retain the default budget. Edit > Audio score budgets validates
+a new score copy through the shared compiler and selects it for preview/export;
+the original is not overwritten. Physical WASAPI verification remains separate.
 Offline RIFF output is separately bound
 by that file format’s 32-bit chunk length, not by playback duration. The NWP package retains its independent section/input memory limits.
 Physical CPU budget and endpoint qualification still need actual measurements.
