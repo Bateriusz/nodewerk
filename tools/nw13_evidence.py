@@ -515,7 +515,7 @@ def parse_gpu_stage_profile(stdout: str) -> list[dict[str, Any]]:
     return groups
 
 
-def smoke_observation(executable: str, arguments: Sequence[str] = ("--frames", "1"), *, timeout: float = 180.0, environment: Mapping[str, str] | None = None) -> dict[str, Any]:
+def smoke_observation(executable: str, arguments: Sequence[str] = ("--frames", "1"), *, timeout: float = 180.0, environment: Mapping[str, str] | None = None, failure_trace: bool = False) -> dict[str, Any]:
     """Run a real artifact smoke and record the observation, including failure."""
     try:
         completed = subprocess.run(
@@ -564,6 +564,12 @@ def smoke_observation(executable: str, arguments: Sequence[str] = ("--frames", "
                 observation["acceleration_structure_bytes"] = int(value)
         elif line.startswith("NW07_IMAGE_FNV64=") or line.startswith("NW05_IMAGE_FNV64="):
             observation["image_hash"] = line.split("=", 1)[1]
+    if failure_trace and observation["status"]!="pass":
+        # Only structured path-free diagnostic markers; never expose raw
+        # subprocess output, local paths or host identifiers.
+        import re
+        pattern=re.compile(r"NW_GPU_STAGE_TRACE=(?:pso_(?:begin|end),[0-9]+|dispatch,[0-9]+,[0-9]+,[0-9]+,[0-9]+|submit_(?:begin|end)|retire_(?:begin|end))")
+        observation["failure_trace"]=[line for line in completed.stderr.splitlines() if pattern.fullmatch(line)][-64:]
     return observation
 
 

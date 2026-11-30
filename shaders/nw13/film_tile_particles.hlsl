@@ -22,15 +22,29 @@ uint projectedEmitter(uint particle){
     }
     return start+100u*lo;
 }
-groupshared uint particleBins[128];
+// Each lane owns its own packed X/Y intervals. Each output mask word
+// has one writer. No divergent LDS atomics or append counters.
+groupshared uint2 particleIntervals[64];
+uint gatherParticleMask(uint wordIndex){
+    uint axis=wordIndex>>6u;
+    uint bin=(wordIndex>>1u)&31u;
+    uint firstLane=(wordIndex&1u)*32u;
+    uint mask=0u;
+    [loop] for(uint bit=0;bit<32u;++bit){
+        uint2 ranges=particleIntervals[firstLane+bit];
+        uint span=axis==0u?ranges.x:ranges.y;
+        uint lo=span&63u,hi=span>>6u;
+        if(lo<=bin && bin<=hi)mask|=1u<<bit;
+    }
+    return mask;
+}
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FilmParticles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint base=group.z*preparedStride();
     uint particle=group.x*PARTICLE_LANES+lane;
     uint particleCount=word(68);
-    particleBins[lane]=0;
-    particleBins[lane+PARTICLE_LANES]=0;
-    GroupMemoryBarrierWithGroupSync();
+    // Empty interval: lo=32, hi=0. Includes inactive and padded lanes.
+    uint2 intervals=uint2(32u,32u);
     if(particle<particleCount){
         uint a=projectedEmitter(particle);
         uint t=preparedScene.Load(base+52);
@@ -63,19 +77,18 @@ void FilmParticles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                     // An adjacent-bin guard covers rounding at boundaries
                     // across independently compiled producer/consumer shaders.
                     first-=min(first,1u);last=min(last+1u,PARTICLE_BINS-1u);
-                    uint wordIndex=lane>>5,bit=1u<<(lane&31u);
-                    [loop] for(uint b=first.x;b<=last.x;++b)InterlockedOr(particleBins[2u*b+wordIndex],bit);
-                    [loop] for(uint b=first.y;b<=last.y;++b)InterlockedOr(particleBins[64u+2u*b+wordIndex],bit);
+                    intervals=first|(last<<6u);
                 }
             }
         }
         preparedScene.Store4(base+preparedParticleOffset()+16u*particle,asuint(disc));
     }
+    particleIntervals[lane]=intervals;
     GroupMemoryBarrierWithGroupSync();
     uint binBase=base+preparedParticleBinOffset()+512u*group.x;
     // Every bin is overwritten, even for an entirely inactive block.
-    preparedScene.Store(binBase+4u*lane,particleBins[lane]);
-    preparedScene.Store(binBase+4u*(lane+PARTICLE_LANES),particleBins[lane+PARTICLE_LANES]);
+    preparedScene.Store(binBase+4u*lane,gatherParticleMask(lane));
+    preparedScene.Store(binBase+4u*(lane+PARTICLE_LANES),gatherParticleMask(lane+PARTICLE_LANES));
 }
 
 uint2 particleTileMask(uint base,uint chunk,uint2 first,uint2 last){
@@ -88,11 +101,13 @@ uint2 particleTileMask(uint base,uint chunk,uint2 first,uint2 last){
 uint rangeMask(uint first,uint end,uint base){
     if(end<=base || first>=base+32u)return 0u;
     uint lo=max(first,base)-base,hi=min(end,base+32u)-base;
-    uint upper=0xffffffffu>>(32u-hi);
-    return upper&(0xffffffffu<<lo);
+    // Mask the shift counts even if the backend speculates the guarded path.
+    uint upper=0xffffffffu>>((32u-hi)&31u);
+    return upper&(0xffffffffu<<(lo&31u));
 }
-groupshared float4 dustList[PARTICLE_CHUNK];
-groupshared uint dustCount;
+// Raster lanes own disjoint tile slots until the unconditional post-dust
+// barrier in the entry point. Identical read-only mask/disc addresses can
+// be broadcast by the hardware. No data-dependent group rendezvous.
 groupshared float maxCoverage[TILE_WIDTH*TILE_HEIGHT];
 void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){
     uint2 tileFirst=screenBins(float2(corner-1));
@@ -129,36 +144,33 @@ void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera ca
         uint firstParticle=layout.x,endParticle=layout.x+layout.y;
         uint firstChunk=firstParticle/PARTICLE_LANES,lastChunk=(endParticle-1u)/PARTICLE_LANES;
         [loop] for(uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=PARTICLE_LANES)maxCoverage[slot]=0;
-        GroupMemoryBarrierWithGroupSync();
         [loop] for(uint chunk=firstChunk;chunk<=lastChunk;++chunk){
             uint first=chunk*PARTICLE_LANES;
-            // Uniform global reads; no group barrier for an empty bin/block.
             uint2 mask=particleTileMask(stateBase,chunk,tileFirst,tileLast);
             mask &= uint2(rangeMask(firstParticle,endParticle,first),rangeMask(firstParticle,endParticle,first+32u));
-            if(all(mask==0u))continue;
-            if(lane==0)dustCount=0;
-            GroupMemoryBarrierWithGroupSync();
-            if((mask[lane>>5]&(1u<<(lane&31u)))!=0u){
-                float4 disc=asfloat(preparedScene.Load4(stateBase+preparedParticleOffset()+16u*(first+lane)));
-                if(all(disc.xy+disc.z>=corner-1) && all(disc.xy-disc.z<=corner+int2(TILE_WIDTH,TILE_HEIGHT)+1)){
-                    uint index;InterlockedAdd(dustCount,1,index);dustList[index]=disc;
+            // Iterate only set bits. The explicit ownership check also guards
+            // the final partial block before any UAV load.
+            [loop] for(uint wordIndex=0;wordIndex<2u;++wordIndex){
+                uint bits=wordIndex==0u?mask.x:mask.y;
+                [loop] while(bits!=0u){
+                    uint i=first+32u*wordIndex+firstbitlow(bits);
+                    bits&=bits-1u;
+                    if(i<firstParticle || i>=endParticle || i>=word(68))continue;
+                    float4 disc=asfloat(preparedScene.Load4(stateBase+preparedParticleOffset()+16u*i));
+                    if(disc.z<=0 || !all(disc.xy+disc.z>=corner-1) ||
+                       !all(disc.xy-disc.z<=corner+int2(TILE_WIDTH,TILE_HEIGHT)+1))continue;
+                    [loop] for(uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=PARTICLE_LANES){
+                        float depth=tileDepth[slot]+depthBias;
+                        if(disc.w<=depth){
+                            float2 pixel=float2(corner+int2(slot%TILE_WIDTH,slot/TILE_WIDTH))+.5;
+                            float2 delta=(pixel-disc.xy)/disc.z;
+                            maxCoverage[slot]=max(maxCoverage[slot],.8*saturate(1-dot(delta,delta)));
+                        }
+                    }
                 }
             }
-            GroupMemoryBarrierWithGroupSync();
-            [loop] for(uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=PARTICLE_LANES){
-                float2 pixel=float2(corner+int2(slot%TILE_WIDTH,slot/TILE_WIDTH))+.5;
-                float coverage=maxCoverage[slot],depth=tileDepth[slot]+depthBias;
-                [loop] for(uint item=0;item<dustCount;++item){
-                    float4 disc=dustList[item];
-                    if(disc.w<=depth){float2 delta=(pixel-disc.xy)/disc.z;
-                        coverage=max(coverage,.8*saturate(1-dot(delta,delta)));}
-                }
-                maxCoverage[slot]=coverage;
-            }
-            GroupMemoryBarrierWithGroupSync();
         }
         [loop] for(uint slot=lane;slot<TILE_WIDTH*TILE_HEIGHT;slot+=PARTICLE_LANES)
             tile[slot]=lerp(tile[slot],tint,maxCoverage[slot]);
-        GroupMemoryBarrierWithGroupSync();
     }
 }

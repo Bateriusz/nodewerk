@@ -173,7 +173,9 @@ def test_moving_overlapping_effects_shared_storage_freeze_seek_and_last_sprite(t
     assert report["max_particle_projection_slots"]==2*726
     assert report["particle_dispatch_groups"]==[12,1,2]
     assert report["particle_prepared_bytes"]==2*wire.particle_bytes(726)
-    assert report["max_particle_bin_atomic_ops"]==2*64*726
+    assert report["max_particle_bin_atomic_ops"]==0
+    assert report["max_particle_bin_membership_tests"]==2*12*128*32
+    assert report["particle_projection_group_shared_bytes"]==512
     assert report["group_shared_bytes"] < 32768
     assert len(scene.shots)==12
     assert scenes.camera_state(scene,240000+400).position[0]==pytest.approx(.475)
@@ -380,7 +382,7 @@ def test_group_cache_policy_is_optional_and_accounts_for_storage():
     assert p["cache_frames"] and p["cache_bvh"] and p["cache_camera"]
     assert p["direct_lights"] and p["cache_lights"]
     assert p["particle_chunk"]==64
-    assert p["group_shared_bytes"]==100*20+4+64*16+64+17*128+33*32+2*48
+    assert p["group_shared_bytes"]==100*20+64+17*128+33*32+2*48
     assert p["group_shared_bytes"]<=resources.GROUP_CACHE_TARGET
     large=resources.group_cache_plan(3,1024,14,1000,1024,65)
     assert not large["cache_frames"] and not large["cache_bvh"]
@@ -391,7 +393,7 @@ def test_group_cache_policy_is_optional_and_accounts_for_storage():
     assert not sparse["cache_frames"]
     # Optional caches cannot turn an otherwise valid halo into a rejection.
     halo=resources.group_cache_plan(15,17,2,96,24,12)
-    assert halo["group_shared_bytes"]==38*38*20+4+64*16
+    assert halo["group_shared_bytes"]==38*38*20
     assert not halo["cache_frames"] and not halo["cache_camera"]
 
 
@@ -496,6 +498,28 @@ def test_particle_bin_membership_and_independent_layout(tmp_path):
                     low=max(0,bin_index(c-r,extent)-1)
                     high=min(31,bin_index(c+r,extent)+1)
                     for b in range(low,high+1):masks[i//64][axis][b]|=1<<(i%64)
+            # Independent mask writer: one lane gathers 32 packed ranges
+            # per axis/bin/half. Include inactive and padded final lanes.
+            for block in range(len(masks)):
+                intervals=[(32,32) for _ in range(64)]
+                for lane in range(64):
+                    i=block*64+lane
+                    if i>=len(discs) or i not in live:continue
+                    x,y,r=discs[i]
+                    intervals[lane]=tuple(max(0,bin_index(c-r,extent)-1)|
+                                          (min(31,bin_index(c+r,extent)+1)<<6)
+                                          for c,extent in ((x,width),(y,height)))
+                gathered=[[0]*32 for _ in range(2)]
+                for word_index in range(128):
+                    axis=word_index>>6
+                    b=(word_index>>1)&31
+                    half=word_index&1
+                    mask=0
+                    for bit in range(32):
+                        span=intervals[half*32+bit][axis]
+                        if (span&63)<=b<=(span>>6):mask|=1<<bit
+                    gathered[axis][b]|=mask<<(32*half)
+                assert gathered==masks[block]
             tiles=[(-3,-3),(width-8,height-8),(width//2-3,height//2-3)]
             tiles += [(rng.randrange(-3,width),rng.randrange(-3,height)) for _ in range(80)]
             for x,y in tiles:

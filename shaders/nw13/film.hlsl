@@ -468,6 +468,7 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     GroupMemoryBarrierWithGroupSync();
 // @film-production-only
     applyDust(lane,group.xy,corner,t,stateBase,cam);
+    GroupMemoryBarrierWithGroupSync();
 // @film-profile-end
     if (pixel.x>=FRAME_WIDTH || pixel.y>=FRAME_HEIGHT) return;
     int2 local=int2(pixel.xy)-corner;

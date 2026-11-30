@@ -111,6 +111,11 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "trackAt(" not in raster and "exp(" not in raster
     assert "particleTileMask(stateBase,chunk" in raster
     assert "rangeMask(firstParticle,endParticle,first)" in raster
+    particle_code=hlsl.split("groupshared uint2 particleIntervals[64]",1)[1].split("void NativeFilm(",1)[0]
+    assert "gatherParticleMask" in particle_code and "Interlocked" not in particle_code
+    dust_code=particle_code.split("void applyDust(",1)[1]
+    assert "GroupMemoryBarrierWithGroupSync" not in dust_code
+    assert "i>=word(68)" in dust_code
     assert "#define FILM_CACHE_FRAMES 1" in hlsl
     assert "#define FILM_CACHE_BVH 1" in hlsl
     assert "#define FILM_DIRECT_LIGHTS 1" in hlsl
@@ -129,7 +134,7 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
     assert "objectFieldScalar(pose.fieldId,p.x,p.y,p.z)" in hlsl
     assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
     assert "slot+=PARTICLE_LANES" in hlsl
-    assert hlsl.index("applyDust(lane,group.xy,corner,t,stateBase,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
+    assert hlsl.index("applyDust(lane,group.xy,corner,t,stateBase,cam);\n    GroupMemoryBarrierWithGroupSync();") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
 
 
 def test_sparse_oracle_equals_full_pixels_including_edges_and_history():
@@ -411,7 +416,7 @@ def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
 
 
 
-def test_gpu_stage_profile_requires_complete_ordered_counter_intervals():
+def test_gpu_stage_profile_requires_complete_ordered_counter_intervals(monkeypatch):
     import nw13_evidence as evidence
     rows = [
         "NW_GPU_STAGE_V1=0,800,frame,4294967295,0,800,100,1000,100000",
@@ -444,3 +449,14 @@ def test_gpu_stage_profile_requires_complete_ordered_counter_intervals():
     ):
         with pytest.raises(evidence.EvidenceError):
             evidence.parse_gpu_stage_profile("\n".join(damaged))
+    from types import SimpleNamespace
+    completed=SimpleNamespace(returncode=3221225477,stdout="",
+        stderr="NW_GPU_STAGE_TRACE=pso_begin,4\nprivate path C:/users/example\n"
+               "NW_GPU_STAGE_TRACE=dispatch,4,3,1,1\nNW_GPU_STAGE_TRACE=submit_begin\n"
+               "NW_GPU_STAGE_TRACE=pso_end,1/path\n")
+    monkeypatch.setattr(evidence.subprocess,"run",lambda *a,**k:completed)
+    fail=evidence.smoke_observation("test.exe",["--headless","--gpu-stage-profile"],failure_trace=True)
+    assert fail["status"]=="fail" and fail["returncode"]==3221225477
+    assert fail["failure_trace"]==["NW_GPU_STAGE_TRACE=pso_begin,4",
+          "NW_GPU_STAGE_TRACE=dispatch,4,3,1,1","NW_GPU_STAGE_TRACE=submit_begin"]
+    assert "failure_trace" not in evidence.smoke_observation("test.exe")

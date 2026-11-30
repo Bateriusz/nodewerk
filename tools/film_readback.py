@@ -104,7 +104,7 @@ def run(root,template,dxc,revision):
     import nw13_evidence
     obs=nw13_evidence.smoke_observation(str((root/"export"/a.executable_name).resolve()),
         ["--tick","800","--headless","--allow-software-adapter","--gpu-stage-profile",
-         "--film-capture",str(output.resolve())],timeout=240)
+         "--film-capture",str(output.resolve())],timeout=240,failure_trace=True)
     if obs["status"]!="pass" or not output.is_file() or output.stat().st_size!=width*height*16:
         raise ValueError(f"missing or failed exact-size headless readback: {obs}")
     # Exercise the actual native query heap/readback while preserving the

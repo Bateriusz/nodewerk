@@ -4042,6 +4042,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #endif
             PlatformState::PipelineSlot pipeline{};
             pipeline.shader_id = shader_id;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            if (config_.profile_gpu_stages && config_.headless) {
+                std::fprintf(stderr,"NW_GPU_STAGE_TRACE=pso_begin,%u\n",shader_id);
+                std::fflush(stderr);
+            }
+#endif
             if (FAILED(state->device->CreateComputePipelineState(
                     &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state))) ||
                 pipeline.pipeline_state == nullptr) {
@@ -4051,6 +4057,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "init.create_pipeline",
                             "CreateComputePipelineState failed for offline DXIL");
             }
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            if (config_.profile_gpu_stages && config_.headless) {
+                std::fprintf(stderr,"NW_GPU_STAGE_TRACE=pso_end,%u\n",shader_id);
+                std::fflush(stderr);
+            }
+#endif
             state->pipelines.push_back(pipeline);
         } else if (NW06_IF_RASTER(instruction.opcode == "init.create_graphics_pipeline")) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -6006,6 +6018,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 }
                 list->SetPipelineState(pipeline);
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                if (config_.profile_gpu_stages && config_.headless) {
+                    std::fprintf(stderr,"NW_GPU_STAGE_TRACE=dispatch,%u,%u,%u,%u\n",
+                        op.shader_id,op.group_x,op.group_y,op.group_z);
+                    std::fflush(stderr);
+                }
                 const auto dispatch_query = stage_profile.Begin(list, "dispatch",
                     op.instruction_index, op.shader_id, frame_tick);
 #endif
@@ -6367,7 +6384,19 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     TraceD3D12ValidationStage(config_.enable_validation,
                               "frame.queue.execute.before");
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages && config_.headless) {
+        std::fprintf(stderr,"NW_GPU_STAGE_TRACE=submit_begin\n");
+        std::fflush(stderr);
+    }
+#endif
     state->queue->ExecuteCommandLists(1u, lists);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.profile_gpu_stages && config_.headless) {
+        std::fprintf(stderr,"NW_GPU_STAGE_TRACE=submit_end\n");
+        std::fflush(stderr);
+    }
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     TraceD3D12ValidationStage(config_.enable_validation,
                               "frame.queue.execute.after");
@@ -6484,6 +6513,12 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     const std::uint64_t fence_value = frame.fence_value;
 
     if (config_.wait_for_gpu_each_frame || config_.profile_gpu_stages) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (config_.profile_gpu_stages && config_.headless) {
+            std::fprintf(stderr,"NW_GPU_STAGE_TRACE=retire_begin\n");
+            std::fflush(stderr);
+        }
+#endif
         const ExitCode wait = WaitForFenceValue(
             state->fence, fence_value, state->fence_event, kFenceTimeoutMs);
         if (wait != ExitCode::Success) {
@@ -6493,6 +6528,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         }
         frame.fence_value = 0u;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (config_.profile_gpu_stages && config_.headless) {
+            std::fprintf(stderr,"NW_GPU_STAGE_TRACE=retire_end\n");
+            std::fflush(stderr);
+        }
         if (!stage_profile.Report())
             return Fail(ExitCode::ComputeVerificationFailed, "profiling",
                         "gpu_stage_readback_invalid", "timestamp",

@@ -43,7 +43,10 @@ bool inWindow(uint2 span,uint t){
     if(span.y==0xffffffffu)return true;
     uint lo=0, hi=span.y,base=word(72)+8*span.x;
     [loop] while(lo<hi){uint mid=lo+(hi-lo)/2;if(word(base+mid*8)<=t)lo=mid+1;else hi=mid;}
-    return lo!=0 && t<word(base+8*(lo-1)+4);
+    // HLSL scalar logical operators need not short-circuit. Never form
+    // an out-of-span predecessor address for an empty/before-first window.
+    if(lo==0)return false;
+    return t<word(base+8*(lo-1)+4);
 }
 Light lightAt(uint index,uint t){
     uint a=word(48)+48*index;

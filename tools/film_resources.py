@@ -16,8 +16,7 @@ def group_cache_plan(radius, object_count, light_count, largest_emitter,
                      frame_setup_work, candidate_work):
     tile_slots = (8 + 2 * radius) ** 2
     shared = tile_slots * (20 if largest_emitter else 16)
-    if largest_emitter:
-        shared += 4 + 64 * 16
+    # Each lane owns its tile and coverage slots; no shared append list.
     # Conservative aligned record sizes, including optional shared state.
     plan = {"cache_camera": False, "cache_frames": False, "cache_bvh": False,
             "direct_lights": light_count <= 2, "cache_lights": False,
@@ -35,8 +34,8 @@ def group_cache_plan(radius, object_count, light_count, largest_emitter,
             reserve("cache_bvh", (2 * object_count - 1) * 32)
     if 0 < light_count <= 2:
         reserve("cache_lights", light_count * 48)
-    # The globally indexed renderer consumes exactly one 64-ID block at a
-    # time. This is scratch storage, not a total or per-bin capacity limit.
+    # The globally indexed renderer iterates 64-ID mask blocks. The block
+    # granularity is not a total or per-bin capacity limit.
     return plan
 # A bounded worst candidate/pixel watchdog policy, not a device throughput fact.
 # Explicitly configurable per production; the immutable package separately
@@ -260,8 +259,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 particle_prepared_bytes=passes*particle_bytes(total_particles),
                 max_particle_projection_slots=passes*total_particles,
                 max_particle_eligibility_tests=eligibility,
-                max_particle_bin_atomic_ops=passes*2*PARTICLE_AXIS_BINS*active_particles,
-                max_particle_bin_mask_reads=bin_reads,particle_bin_axis_count=PARTICLE_AXIS_BINS,
+                max_particle_bin_atomic_ops=0,
+                max_particle_bin_membership_tests=passes*((total_particles+63)//64)*128*32,
+                particle_projection_group_shared_bytes=512 if total_particles else 0,
+                max_particle_bin_mask_reads=64*bin_reads,particle_bin_axis_count=PARTICLE_AXIS_BINS,
+                max_particle_disc_lane_loads=passes*math.prod(report["dispatch_groups"])*active_particles*64,
                 max_object_frame_initializations=passes*len(objects),
                 prepared_scene_bytes=prepared_bytes,prepared_dispatch_groups=list(prepared_groups),
                 refit_dispatch_groups=list(refit_grid),max_bvh_refit_leaf_updates=passes*len(objects),
