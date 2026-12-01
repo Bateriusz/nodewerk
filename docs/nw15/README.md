@@ -2,6 +2,10 @@
 
 Two original real-time films, each complete on its own. No recordings, lyrics, imported models, putative franchise vehicles or Farbrausch assets/code were used. All visible content is authored in nodewerk's editable schema; the same player synthesizes the soundtrack offline. The source licenses are the repository's. The NW-12A music/asset work is separate. **Hosted/physical/owner evidence is a separate qualification from source and portable tests.** Follow the per-film checklist below rather than treating a successful build as artistic or performance acceptance.
 
+The current native targets use the [visual reauthoring](visual-reauthoring.md).
+The original build and measurements described below are historical evidence;
+do not infer the new films' performance from them.
+
 ## Download and launch
 
 After **ci-verdict** succeeds, use the `current-production-<tested-merge-SHA>` artifact from the associated Windows production job. Keep the exact run, archive hash and receipt. Each title is separately launchable:

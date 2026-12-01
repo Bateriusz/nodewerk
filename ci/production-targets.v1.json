@@ -20,6 +20,10 @@
           "role": "reference-metadata"
         },
         {
+          "path": "docs/nw15/visual-reauthoring.md",
+          "role": "reference-metadata"
+        },
+        {
           "path": "docs/nw15/production-gap-report.md",
           "role": "reference-metadata"
         },
@@ -55,6 +59,10 @@
         },
         {
           "path": "docs/nw15/README.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/visual-reauthoring.md",
           "role": "reference-metadata"
         },
         {
