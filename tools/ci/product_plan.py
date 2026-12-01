@@ -24,9 +24,10 @@ DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
 RECONSTRUCTION_INPUTS = (
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "shaders/nw13/**", "shaders/nw17/**",
-    "src/player/**", "src/package/**", "src/studio/**", "tools/nw03_compiler.py", "tools/nw05_export.py",
+    "src/player/**", "src/package/**", "src/studio/**", "src/audio/**", "src/platform/**",
+    "shaders/display_fixture.hlsl", "tools/audio_*.py", "tools/nw03_compiler.py", "tools/nw05_export.py",
     "tools/nodewerkc.py", "tools/nwp_package.py", "tools/nw08_authoring_runtime_overlay.py",
-    "tools/nw08_preview.py", "tools/nw13_*.py", "tools/nw17_*.py", "tools/film_*.py",
+    "tools/nw08_preview.py", "tools/nw08_studio.py", "tools/nw08_gui.py", "tools/nw13_*.py", "tools/nw17_*.py", "tools/film_*.py",
     "productions/nw15/**", "tests/nw17_*", "tests/test_nw17_*.py",
 )
 
