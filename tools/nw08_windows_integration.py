@@ -34,6 +34,7 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from ci.profiling import call as profile_call  # noqa: E402
 import nw08_cache as cache  # noqa: E402
 import nw08_editor as editor  # noqa: E402
 import nw08_gui as gui  # noqa: E402
@@ -1171,12 +1172,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         return _write_report(report, Path(args.report), 1)
 
-    checks.append(_nw01_provisioning_contract())
+    checks.append(profile_call("studio.provisioning-contract", _nw01_provisioning_contract))
     with tempfile.TemporaryDirectory(prefix="nw08-integration-") as raw:
         work = Path(raw)
         if args.player_template and args.dxc:
             checks.append(
-                _export_equivalence(
+                profile_call("studio.gui-cli-export-equivalence", _export_equivalence,
                     work,
                     args.player_template,
                     args.dxc,
@@ -1191,11 +1192,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     {"reason": "player template and pinned DXC are required"},
                 )
             )
-        checks.append(_shader_recovery(work))
-        checks.append(_device_recreation())
-        checks.append(_fence_safe_cache())
+        checks.append(profile_call("studio.shader-recovery", _shader_recovery, work))
+        checks.append(profile_call("studio.device-recreation", _device_recreation))
+        checks.append(profile_call("studio.fence-safe-cache", _fence_safe_cache))
         checks.append(
-            _gui_window_interaction(
+            profile_call("studio.gui-window-interaction", _gui_window_interaction,
                 work,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
@@ -1206,7 +1207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _runtime_shader_recovery(
+            profile_call("studio.runtime-shader-recovery", _runtime_shader_recovery,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
                 dxc=args.dxc,
@@ -1216,7 +1217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _runtime_device_recreation(
+            profile_call("studio.runtime-device-recreation", _runtime_device_recreation,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
                 dxc=args.dxc,
@@ -1226,7 +1227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _runtime_fence_safe_cache(
+            profile_call("studio.runtime-fence-safe-cache", _runtime_fence_safe_cache,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
                 dxc=args.dxc,
@@ -1237,7 +1238,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         ticks = args.capture_tick or [0, 240_000, 480_000, 720_000, 959_999]
         checks.append(
-            _real_preview(
+            profile_call("studio.real-preview", _real_preview,
                 args.preview_executable,
                 execution_kind=args.execution_kind,
                 capture_controls=args.capture_controls,
@@ -1250,7 +1251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _embedded_preview_compatibility(
+            profile_call("studio.embedded-preview-compatibility", _embedded_preview_compatibility,
                 player_template=args.player_template,
                 dxc=args.dxc,
                 cache_dir=args.cache_dir,

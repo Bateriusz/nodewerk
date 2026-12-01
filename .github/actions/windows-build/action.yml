@@ -20,7 +20,7 @@ runs:
       "NW01_DOWNLOAD_CACHE=$cache" | Out-File -FilePath $env:GITHUB_ENV -Append
   - name: Bootstrap exact NW-01 Windows toolchain
     shell: pwsh
-    run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json"
+    run: python tools/ci/profile_command.py --exec toolchain.bootstrap pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProfileTimings -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-provenance.json"
   - name: Save verified portable downloads
     uses: actions/cache/save@v4
     if: steps.restore.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -29,7 +29,7 @@ runs:
       key: ${{ steps.nw01-portable-cache-key.outputs.key }}
   - name: Export exact MSVC/SDK build environment
     shell: pwsh
-    run: pwsh ./tools/nw01/enter-build-env.ps1 -ExportGitHubEnv
+    run: python tools/ci/profile_command.py --exec toolchain.activate pwsh ./tools/nw01/enter-build-env.ps1 -ExportGitHubEnv
   - name: Verify exact pinned toolchain
     shell: pwsh
-    run: pwsh ./tools/nw01/doctor.ps1
+    run: python tools/ci/profile_command.py --exec toolchain.doctor pwsh ./tools/nw01/doctor.ps1

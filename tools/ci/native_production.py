@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from ci.profiling import stage
 import nw13_physical_film as handoff
 import nw13_physical_inspection as inspection
 import nw13_evidence as evidence
@@ -211,8 +212,11 @@ def main():
     for t in plan["targets"]:
         path=t["manifest"];out=repo/"build/film-native"/t["id"]
         derived=t["graph_authority"]=="derived-from-tracked-json"
-        inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision,derived_graph=derived)
-        role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role,derived_graph=derived)
-        attach_inputs(repo,args.revision,t,role)
-    assemble(plan,root);verify_set(plan,root)
+        with stage(f"production.target.{t['id']}"):
+            inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision,derived_graph=derived)
+            with stage("production.qualify-and-attach"):
+                role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role,derived_graph=derived)
+                attach_inputs(repo,args.revision,t,role)
+    with stage("production.assemble-and-verify"):
+        assemble(plan,root);verify_set(plan,root)
 if __name__=="__main__":main()

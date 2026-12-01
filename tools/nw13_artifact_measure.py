@@ -14,6 +14,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
+from ci.profiling import call as profile_call
+
 import dependency_check
 import nw03_compiler
 import nw05_export
@@ -785,7 +787,8 @@ def write_evidence(
                 "song": {"path": song_name, "sha256": _sha256(song_bytes), "nwas_sha256": _sha256(audio)},
             }
             dimensions = tuple(document["rendering"][axis] for axis in ("width", "height"))
-            common, rebuilds = _independent_observations(
+            common, rebuilds = profile_call(
+                "film.common.independent-observations", _independent_observations,
                 graph, output_dir, build / "independent", template, dxc, audio, dimensions, adapter=adapter,
             )
             if os.environ.get("NW_CI_CPU_REFERENCE"):
@@ -793,20 +796,28 @@ def write_evidence(
                 reference_cache.update(load(Path(os.environ["NW_CI_CPU_REFERENCE"]), parsed_graph,
                                             document["fixed_ticks"], dimensions, revision))
             common_dir = output_dir / "common-fixed-ticks"
-            common_frames = _native_frame_set(document, parsed_graph, output_dir / "independent-a",
-                                              common_dir, adapter, reference_cache=reference_cache)
+            common_frames = profile_call(
+                "film.common.fixed-ticks", _native_frame_set, document, parsed_graph,
+                output_dir / "independent-a", common_dir, adapter, reference_cache=reference_cache,
+            )
             proof_dir = output_dir / "common-scene-probes"
-            common_proofs = _native_controlled_proofs(
+            common_proofs = profile_call(
+                "film.common.scene-controls", _native_controlled_proofs,
                 document, parsed_graph, common_dir, proof_dir, build / "common-scene-probes",
                 template, dxc, audio, adapter, reference_cache=reference_cache,
             )
-            common_history = _native_history_proof(
+            common_history = profile_call(
+                "film.common.history", _native_history_proof,
                 document, parsed_graph, common_dir, output_dir / "common-history-control",
                 build / "common-history-control", template, dxc, audio, adapter,
             )
-            unreachable = _unreachable_observations(repo_root, graph, output_dir, build / "unreachable", template, dxc)
-            edit_proof = _native_edit_proof(document, graph, output_dir, build / "edit-proof",
-                                            template, dxc, audio, adapter)
+            unreachable = profile_call(
+                "film.unreachable", _unreachable_observations, repo_root, graph, output_dir, build / "unreachable", template, dxc,
+            )
+            edit_proof = profile_call(
+                "film.studio-edit", _native_edit_proof, document, graph, output_dir, build / "edit-proof",
+                template, dxc, audio, adapter,
+            )
 
             for feature in requests:
                 try:
@@ -816,22 +827,24 @@ def write_evidence(
                     if feature != "dxr_inline_ray_query":
                         raise evidence.EvidenceError(f"no admitted film executable for {feature}")
                     optional_dir = output_dir / "inline-ray"
-                    observation, builds = _independent_observations(
+                    observation, builds = profile_call(
+                        "film.dxr.independent-observations", _independent_observations,
                         graph, optional_dir, build / "inline-ray", template, dxc, audio, dimensions,
                         selection=selection, adapter=adapter, revision=revision,
                     )
-                    optional_frames[feature] = _native_frame_set(
-                        document, parsed_graph, optional_dir / "independent-a",
+                    optional_frames[feature] = profile_call(
+                        "film.dxr.fixed-ticks", _native_frame_set, document, parsed_graph, optional_dir / "independent-a",
                         optional_dir / "fixed-ticks", adapter, common_frames=common_dir,
                     )
                     observation.update(_summary(optional_frames[feature]["frames"]))
-                    optional_proofs[feature] = _native_controlled_proofs(
-                        document, parsed_graph, optional_dir / "fixed-ticks", optional_dir / "scene-probes",
+                    optional_proofs[feature] = profile_call(
+                        "film.dxr.scene-controls", _native_controlled_proofs, document, parsed_graph,
+                        optional_dir / "fixed-ticks", optional_dir / "scene-probes",
                         build / "optional-scene-probes", template, dxc, audio, adapter,
                         selection=selection, revision=revision, common_proofs=proof_dir, reference_cache=reference_cache,
                     )
-                    optional_history[feature] = _native_history_proof(
-                        document, parsed_graph, optional_dir / "fixed-ticks",
+                    optional_history[feature] = profile_call(
+                        "film.dxr.history", _native_history_proof, document, parsed_graph, optional_dir / "fixed-ticks",
                         optional_dir / "history-control", build / "optional-history-control",
                         template, dxc, audio, adapter, selection=selection, revision=revision,
                     )
@@ -847,9 +860,13 @@ def write_evidence(
                         })
             # The fallback is its own clean build and command execution.
             fallback_dir = output_dir / "fallback"
-            fallback_result = _export(graph, fallback_dir, build / "fallback", template, dxc, audio)
+            fallback_result = profile_call(
+                "film.fallback.export", _export, graph, fallback_dir, build / "fallback", template, dxc, audio,
+            )
             fallback = _description(fallback_result)
-            fallback["smoke"] = _smoke(fallback_result, fallback_dir, dimensions, adapter=adapter)
+            fallback["smoke"] = profile_call(
+                "film.fallback.smoke", _smoke, fallback_result, fallback_dir, dimensions, adapter=adapter,
+            )
             for metric in ("startup_ms", "committed_memory_bytes"):
                 fallback[metric] = fallback["smoke"].get(metric)
     bundle = evidence.export_artifacts(

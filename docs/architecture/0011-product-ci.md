@@ -83,3 +83,90 @@ Native-only dispatches omit unrelated small-film CPU controls. When film and GPU
 Readiness checks use one conditional, ETag-aware attempt job-list request per polling cycle, jitter/backoff while producer state is unchanged, and one direct artifact-ID lookup after its successful marker rather than repeatedly listing archives. Transient network/server failures are retried within the original deadline; GitHub rate-limit reset and Retry-After are respected, while permission/identity errors fail closed. See [GitHub REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api).
 
 The parallel-production control contract requires the tracked release-input helper and updated plan. Use a retained immutable artifact for a pre-split revision rather than executing an old planner against new job names.
+
+## NW-18: measurement and earliest safe work
+
+The pre-change source for NW-18 is main `35f051e9834ad62c67a01ba289131bb1e113bb6d`,
+tree `016ee446c866d03a5a9f9fdec39fb2d1a5684650`. The [same-tree comprehensive PR
+run](https://github.com/Bateriusz/nodewerk/actions/runs/46628524770), attempt 1,
+took 22m08s including 31s before the first job and consumed 117.47 aggregate
+runner-minutes. This is not a bill. It selected all seven registered productions
+and the added reconstruction/Studio obligations. The reconstruction lane
+linked both optional modes, exercised missing-runtime rejection and compared
+song/cue identity, then captured Native on WARP. It did not exercise NVIDIA
+inference or certify hardware. The historical [NW-14A R10
+run](https://github.com/Bateriusz/nodewerk/actions/runs/46311449528) used
+17m38s and 87.48 runner-minutes with less work. Do not treat the difference as
+a slowdown for identical work. The exact [main push
+run](https://github.com/Bateriusz/nodewerk/actions/runs/46632284896) is a separate
+cohort: the trigger and tested SHA differ, and at least the PR-only diagnostic
+step has different routing. Baseline records and scope are in
+[`product-ci.v1.json`](../../benchmarks/ci/product-ci.v1.json).
+
+- Keep the GPU waiter. In the pre-change PR sample, its Windows consumer
+  started 22s after the last required marker and 685s before native proofs
+  finished. Do not replace that overlap with a full producer barrier.
+- The generated producer now configures the same clang-cl release preset in a
+  fresh, separate runner-temp binary tree, after the GPU/capability marker and
+  before the independent harness and BuildChecks. It builds, seals, uploads
+  and checks its own exact generated receipt before announcing readiness.
+  BuildChecks still uses its own independent build trees, after the generated
+  upload, and must pass for the native-proofs receipt and final verdict. A
+  post-upload producer failure may occur while the generated consumer is
+  running, but it still fails the integration verdict. Retain the authenticated
+  early waiter until the new marker/producer-end gap is measured for both
+  comprehensive and core-only scopes; the old late marker cannot establish
+  that a direct `needs` barrier is non-regressive. Supported pre-NW-18
+  delivery revisions still use their own toolchain and proof code. The current
+  workflow executes their proof commands directly if the exact checkout has
+  no NW-18 profiler; it does not retry if a profiled command fails.
+- The film job performs its pinned offline shader and standalone C++ contract
+  checks before waiting for the probe and CPU receipts. All real WARP
+  comparisons still require both verified inputs. This overlaps independent
+  work with producer progress without removing checks or launching parallel
+  WARP renderers.
+
+For a qualified comparison, fetch the run record and **all** pages of the
+**same attempt's** jobs from the GitHub REST API, then run:
+
+```sh
+python tools/ci/benchmark.py --run run.json --jobs attempt-jobs.json
+```
+
+Record the tested verdict SHA/tree, trigger, actual runner image/version from
+job setup logs, cache restore state and selected scope, not just the runner
+label or PR head. `readiness` measures successful marker completion to
+Windows consumer start, separately from any archive download/verify and from
+producer finish. A positive producer-end-minus-consumer-start means useful
+producer/consumer overlap. Compare warm PR to warm PR and warm push to warm
+push; record cold downloads and native-only/isolated-feature measurements
+separately. Vary one optimization at a time where possible. Do not treat file
+sizes, setup minutes or Linux wait minutes as billed usage or qualified savings.
+
+Download `profile-windows-{production,authoring,film,native-proofs}` for the
+same run/attempt. Inspect `version: 1` JSONL rows by logical scope and stage:
+subprocesses have a parent span, and timings overlap their enclosing
+operation. Do not sum parent and child as separate time. The bootstrap's
+MSVC/SDK, CMake, Ninja, LLVM and DXC spans are separate from activation,
+doctor, and cache-restore log times. Studio timings identify logical proof
+calls, not verified pass/fail; the underlying report and job exits remain
+authoritative. The Studio scope includes work done by its ordinary background
+threads. Their subprocesses pass through without separate spans when no active
+recorder context was inherited. The profile does not include paths, raw arguments, or
+subprocess output. Missing diagnostic telemetry does not replace a failed
+proof or qualify a run. Microsoft BuildTools and LLVM still require
+installation on the observed warm-cache image; a verified portable download
+hit does not imply a preinstalled toolchain.
+
+Next, measure the actual authoring per-check costs and prototype bounded
+parallelization of independent clean **build preparation**, not mutable
+Studio work or WARP execution. The pre-change film proof spent 447.33s in
+36 build/link commands versus 55.42s across 49 WARP readbacks. Native
+production alone spent 548.05s in 56 links: seven targets, four genuinely
+separate exports each, and a preliminary and final link per export. Keep the
+preliminary PE import measurement and check the final PE against it; never
+share binary/object state across independent exports. Before introducing
+workers, isolate the first-use NW-02 C++ digest helper's shared temporary
+build and cap both worker count and Ninja jobs. Report all proof and operation
+counts, hashes/semantics, route-specific waits and remaining bottlenecks before
+claiming the 15-minute/70-runner-minute targets.
