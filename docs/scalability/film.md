@@ -455,6 +455,16 @@ The BLAS/TLAS barriers, ray queries and byte-exact capture gate are
 unchanged. If the discrepancy recurs, retain the original capture pair
 and inspect per-ray DXR candidates and field hits before changing rendering
 or acceptance; a later matching capture never overrides the original.
+The failure-only `film-failure-diagnostics` artifact carries a separate,
+immutable `determinism-original-captures.json` per mismatching pair before
+any existing diagnostic replays. It gives the exact tick and raster plus
+base64-encoded little-endian RGBA32F bytes, decoded size and SHA-256 for each
+original arm. The two decoded images are capped at 256 KiB combined so large
+renders still get the normal diagnostic comparison but are not attached.
+Decode each `captures.a.data` or `captures.b.data` and check its `sha256`
+against the independent smoke report before any analysis. This does not add
+a GPU command, instrument the original shader, or allow a later pass to
+override the first failure.
 
 ## Review corrections: representable inputs and bounded bin work
 

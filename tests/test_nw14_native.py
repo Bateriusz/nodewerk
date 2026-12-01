@@ -408,6 +408,7 @@ def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_obser
 
 
 def test_independent_readback_diagnostics_keep_original_failure_with_matching_repeats(tmp_path, monkeypatch):
+    import base64
     import struct
     import nw13_artifact_measure as measure
 
@@ -434,6 +435,7 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     calls=[]
     def repeat(executable,directory,dimensions,*,tick,adapter,timeout):
         assert tick==148800 and 0<timeout<=30
+        assert (output/"determinism-original-captures.json").is_file()
         calls.append(executable.parent.name)
         # Even if every repeat from both binaries agrees, the observed
         # original mismatch is still authoritative.
@@ -450,6 +452,15 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     with pytest.raises(measure.evidence.EvidenceError,match="standalones disagree"):
         measure._independent_observations(None,output,tmp_path/"build",None,None,payload,dimensions)
     report=json.loads((output/"determinism-repro.json").read_text())
+    assert report["original_capture_retention"]=="retained"
+    original=json.loads((output/"determinism-original-captures.json").read_text())
+    assert original["diagnostic_only"] and original["tick"]==148800 and original["dimensions"]==[2,1]
+    assert original["format"]=="rgba32f-le" and original["encoding"]=="base64"
+    for arm,raw,key in (("a",first,"first_sha256"),("b",second,"second_sha256")):
+        entry=original["captures"][arm]
+        assert base64.b64decode(entry["data"],validate=True)==raw
+        assert entry["size_bytes"]==len(raw)
+        assert entry["sha256"]==report["original_difference"][key]==measure._sha256(raw)
     assert report["original_difference"]["different_pixels"]==1
     assert report["original_difference"]["different_float_words"]==1
     assert report["original_difference"]["max_abs"]==.25
@@ -461,6 +472,40 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     assert (output/"independent-b"/filename).read_bytes()==second
     assert not list((output/"determinism-repro").rglob("*.rgba32f"))
     assert not (output/"determinism-diagnostic-error.json").exists()
+
+    # Matching initial observations neither attach a diagnostic nor replay.
+    matching=tmp_path/"matching"
+    monkeypatch.setattr(measure,"_smoke",lambda result,directory,*args,**kwargs:observe(directory,first))
+    measure._independent_observations(None,matching,tmp_path/"matched-build",None,None,payload,dimensions)
+    assert not list(matching.glob("determinism-*"))
+    assert len(calls)==20
+
+
+def test_original_mismatch_capture_retention_is_bounded_and_hash_bound(tmp_path,monkeypatch):
+    import struct
+    import nw13_artifact_measure as measure
+
+    dimensions=(2,1)
+    tick=148800
+    paths={arm:tmp_path/f"independent-{arm}"/"tick-148800.rgba32f" for arm in ("a","b")}
+    for i,path in enumerate(paths.values()):
+        path.parent.mkdir()
+        path.write_bytes(struct.pack("<8f",i,.25,.25,1,0,0,0,1))
+    diagnostic=tmp_path/"determinism-original-captures.json"
+    difference=measure._capture_difference(paths["a"],paths["b"],dimensions)
+
+    with monkeypatch.context() as bounds:
+        bounds.setattr(measure,"_ORIGINAL_CAPTURE_PAIR_MAX_BYTES",63)
+        assert measure._retain_original_capture_pair(tmp_path,paths,dimensions,tick,difference)=="over_diagnostic_budget"
+    assert not diagnostic.exists()
+
+    external=tmp_path/"not-an-independent-capture.rgba32f"
+    external.write_bytes(paths["a"].read_bytes())
+    with pytest.raises(measure.evidence.EvidenceError,match="invalid original diagnostic capture path"):
+        measure._retain_original_capture_pair(tmp_path,{**paths,"a":external},dimensions,tick,difference)
+    with pytest.raises(measure.evidence.EvidenceError,match="size or hash changed"):
+        measure._retain_original_capture_pair(tmp_path,paths,dimensions,tick,{**difference,"first_sha256":"sha256:"+"0"*64})
+    assert not diagnostic.exists()
 
 
 @pytest.mark.parametrize(

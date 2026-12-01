@@ -1735,6 +1735,7 @@ jobs:
         name: film-failure-diagnostics-${{ github.run_attempt }}
         path: |
           build/nw13-evidence/**/independent-smoke-diagnostics.json
+          build/nw13-evidence/**/determinism-original-captures.json
           build/nw13-evidence/**/determinism-repro.json
           build/nw13-evidence/**/determinism-diagnostic-error.json
         if-no-files-found: ignore
