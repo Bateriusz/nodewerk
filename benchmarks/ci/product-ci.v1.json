@@ -84,6 +84,7 @@
         "inspection",
         "native",
         "work_graphs",
+        "reconstruction",
         "release"
       ],
       "provisioned_windows_lanes": 4,
@@ -129,6 +130,7 @@
         "inspection",
         "native",
         "work_graphs",
+        "reconstruction",
         "release"
       ],
       "provisioned_windows_lanes": 4,
