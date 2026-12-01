@@ -21,6 +21,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -1755,6 +1757,19 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
     return values
 
 
+_CI_BUILD_PARALLELISM = ContextVar("ci-native-export-build-parallelism", default=None)
+
+
+@contextmanager
+def bounded_ci_native_build():
+    """Cap Ninja subprocesses for one of at most two independent CI target workers."""
+    token = _CI_BUILD_PARALLELISM.set(2)
+    try:
+        yield
+    finally:
+        _CI_BUILD_PARALLELISM.reset(token)
+
+
 def _build_specialized_player(
     template_path: Path,
     source_text: str,
@@ -1780,6 +1795,9 @@ def _build_specialized_player(
         if build_root_override is not None
         else template_root
     )
+    parallelism = _CI_BUILD_PARALLELISM.get()
+    if parallelism is not None and (build_root_override is None or build_root.resolve() == template_root.resolve()):
+        raise ExportError("bounded native export requires a private specialized build root")
     build_root.mkdir(parents=True, exist_ok=True)
     inherited = (
         _template_build_configuration(template_path)
@@ -1845,10 +1863,10 @@ def _build_specialized_player(
     configure.append("-DNW_ENABLE_DLSS:BOOL=" + ("ON" if streamline_include_dir else "OFF"))
     if streamline_include_dir:
         configure.append(f"-DNW_STREAMLINE_INCLUDE_DIR:PATH={Path(streamline_include_dir).resolve()}")
-    for command in (
-        configure,
-        ["cmake", "--build", str(build_root), "--target", "nw05_generated_player"],
-    ):
+    build = ["cmake", "--build", str(build_root), "--target", "nw05_generated_player"]
+    if parallelism is not None:
+        build.extend(("--parallel", str(parallelism)))
+    for command in (configure, build):
         completed = subprocess.run(
             command,
             cwd=str(REPO_ROOT),

@@ -5,6 +5,7 @@ import itertools
 import json
 import re
 import sys
+from threading import Lock
 import time
 
 
@@ -26,17 +27,23 @@ class Recorder:
         self.origin = time.monotonic()
         self.ids = itertools.count(1)
         self.warned = False
+        self.lock = Lock()
+
+    def next_id(self):
+        with self.lock:
+            return next(self.ids)
 
     def write(self, row):
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8", newline="\n") as out:
-                out.write(json.dumps(row, separators=(",", ":")) + "\n")
-        except OSError:
-            # Telemetry cannot replace the original proof error/exit status.
-            if not self.warned:
-                print("[CI-PROFILE] timings unavailable", file=sys.stderr)
-                self.warned = True
+        with self.lock:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8", newline="\n") as out:
+                    out.write(json.dumps(row, separators=(",", ":")) + "\n")
+            except OSError:
+                # Telemetry cannot replace the original proof error/exit status.
+                if not self.warned:
+                    print("[CI-PROFILE] timings unavailable", file=sys.stderr)
+                    self.warned = True
 
 
 @contextmanager
@@ -59,7 +66,7 @@ def stage(name, *, kind="scope"):
         yield
         return
     name = label(name)
-    span_id = next(recorder.ids)
+    span_id = recorder.next_id()
     parent = _parent.get()
     token = _parent.set(span_id)
     started = time.monotonic()

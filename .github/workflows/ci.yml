@@ -13,7 +13,13 @@ name: Continuous Integration
     - main
   schedule:
   - cron: 17 3 * * 1
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      native_production_workers:
+        description: Offline native export worker count for matched comprehensive benchmarks
+        type: choice
+        options: ['1', '2']
+        default: '2'
   workflow_call:
     inputs:
       source:
@@ -364,6 +370,9 @@ jobs:
       shell: pwsh
       run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
       if: fromJSON(needs.plan.outputs.plan).groups.native
+      env:
+        # Runner-side opt-in; previously admitted source revisions ignore it.
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || '2' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION

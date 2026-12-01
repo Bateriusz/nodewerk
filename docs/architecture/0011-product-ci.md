@@ -170,3 +170,49 @@ workers, isolate the first-use NW-02 C++ digest helper's shared temporary
 build and cap both worker count and Ninja jobs. Report all proof and operation
 counts, hashes/semantics, route-specific waits and remaining bottlenecks before
 claiming the 15-minute/70-runner-minute targets.
+
+### Bounded offline export trial
+
+The exact main push baseline qualified at 23m36s and 109.00 aggregate
+runner-minutes. Its production lane was the critical path at 1393s,
+including 804s for independent native exports. The same-tree PR's production
+lane was shorter, and authoring was the last finisher. The different trigger,
+queue and stage distributions make these distinct comparisons, not a measured
+speedup.
+
+Normal hosted CI opts into two production target workers when at least two
+were selected. The native CLI remains serial by default; single-target and
+explicit delivery plans retain serial behavior. Only offline build/proof work
+runs in the pool. Each worker uses the same checked release template as a
+read-only input, distinct target/arm CMake and DXC roots, and at most two Ninja
+jobs in each generated-player build. No shader/PE/runtime object produced by
+one arm is passed to another. The preliminary and final PE links and import
+comparison are unchanged; fallback and the second DXR proof still build
+independently. The private NW-02 helper is the real `nw_graph_cli` CMake
+target, built with the verified release preset and absolute pinned Windows
+tools. Its effective release/tool fingerprints and golden field digests
+must match before any workers start. They use it read-only until they finish,
+without consulting an ambient digest executable, compiler, cache or test
+fallback. The selected roles are assembled and validated
+in plan order only after all workers succeed. A failed/interrupted pool does
+not assemble or upload any current production.
+
+For a hosted serial/parallel pair, manually run **Continuous Integration**
+twice against the **same reviewed ref/SHA**, once with input
+`native_production_workers: '1'` and once with `'2'`. Use the direct
+comprehensive CI workflow, not the separate Artifact Delivery workflow. The
+validated choice controls only this native export step; both runs retain the
+same exact-source plan and final verdict. Verify each job's actual worker
+count in the `[NW18]` log line and `production.serial-worker` or
+`production.bounded-workers` performance span. Match runner image and cache
+state, and keep the dispatch cohort separate from push/PR. The offline CLI
+defaults to `NW18_NATIVE_PRODUCTION_WORKERS=1`. Compare
+per-target arm/phase counts (seven full-plan targets × four distinct exports
+× two real links), source/package/manifest/PE hashes, every full-raster crop,
+and final role inventories. Exclude only documented timing and timing-derived
+seal fields when comparing the existing derived-target reports semantically;
+each original receipt and archive must independently qualify. Report
+production-stage/job wall time, total runner-minutes and peak memory/disk where
+available. Two CMake builds cap Ninja scheduling, not internal LTCG threads;
+retain the serial route if resource pressure erases the measured benefit.
+There is no change to WARP, Studio, dependency pinning, or physical validation.

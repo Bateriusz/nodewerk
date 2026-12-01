@@ -485,17 +485,172 @@
           "ubuntu-latest"
         ]
       }
+    },
+    {
+      "key": "nw18-pre-change-comprehensive-main-push",
+      "purpose": "Qualified exact-main push baseline. Separate cohort from the same-tree synthetic PR run.",
+      "cache": "portable-download-hit-all-four-provisioned-lanes",
+      "runner_image": "windows-2025-vs2026",
+      "image_version": "20261123.321.1",
+      "selected_groups": "comprehensive",
+      "production_targets": [
+        "nw14.hotel_corridor.native",
+        "detail.latchkey",
+        "detail.umbra",
+        "nw15.latchkey",
+        "nw15.umbra",
+        "scale.latchkey",
+        "scale.umbra"
+      ],
+      "key_stages_seconds": {
+        "windows_authoring": {
+          "provisioning": 284,
+          "reconstruction_build": 100,
+          "studio_real_integration": 315,
+          "geometry_exports": 106
+        },
+        "windows_production": {
+          "provisioning": 284,
+          "native_independent_productions": 804
+        },
+        "windows_film": {
+          "provisioning": 297,
+          "film_warp_proof": 744
+        },
+        "windows_native_proofs": {
+          "provisioning": 267,
+          "concrete_build_checks": 160,
+          "generated_runtime_input_build": 241
+        },
+        "portable": {
+          "full_pytest": 372
+        }
+      },
+      "tested_source": "35f051e9834ad62c67a01ba289131bb1e113bb6d",
+      "tested_tree": "016ee446c866d03a5a9f9fdec39fb2d1a5684650",
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46632284896",
+      "run_id": 46632284896,
+      "trigger": "push",
+      "head": "35f051e9834ad62c67a01ba289131bb1e113bb6d",
+      "attempt": 1,
+      "readiness": {
+        "gpu": {
+          "consumer": "gpu-runtime",
+          "consumer_started": "2026-12-01T11:08:36Z",
+          "consumer_finished": "2026-12-01T11:09:26Z",
+          "last_marker_to_consumer_start_seconds": 31.0,
+          "required_roles": {
+            "gpu": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T11:07:29Z",
+              "producer_finished": "2026-12-01T11:16:06Z",
+              "marker_to_consumer_start_seconds": 67.0,
+              "producer_end_minus_consumer_start_seconds": 450.0
+            },
+            "canonical": {
+              "producer": "windows-production",
+              "marker_finished": "2026-12-01T11:08:05Z",
+              "producer_finished": "2026-12-01T11:24:20Z",
+              "marker_to_consumer_start_seconds": 31.0,
+              "producer_end_minus_consumer_start_seconds": 944.0
+            }
+          }
+        },
+        "generated": {
+          "consumer": "generated-runtime",
+          "consumer_started": "2026-12-01T11:16:30Z",
+          "consumer_finished": "2026-12-01T11:17:15Z",
+          "last_marker_to_consumer_start_seconds": 59.0,
+          "required_roles": {
+            "generated": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T11:15:31Z",
+              "producer_finished": "2026-12-01T11:16:06Z",
+              "marker_to_consumer_start_seconds": 59.0,
+              "producer_end_minus_consumer_start_seconds": -24.0
+            }
+          }
+        }
+      },
+      "skipped_jobs": [
+        "Build immutable validation bundle (${{ matrix.experiment }})",
+        "Exercise downloaded CI validation artifacts (${{ matrix.slug }})"
+      ],
+      "first_job_queue_seconds": 2.0,
+      "elapsed_seconds": 1416.0,
+      "longest_job_seconds": 1393.0,
+      "runner_minutes": 109.0,
+      "created_at": "2026-12-01T11:00:54Z",
+      "first_job_started": "2026-12-01T11:00:56Z",
+      "last_job_finished": "2026-12-01T11:24:30Z",
+      "job_seconds": {
+        "plan": 9.0,
+        "portable-contracts": 421.0,
+        "windows-authoring": 1131.0,
+        "windows-production": 1393.0,
+        "windows-film": 1178.0,
+        "windows-native-proofs": 899.0,
+        "cpu-reference": 40.0,
+        "gpu-ready": 446.0,
+        "generated-ready": 920.0,
+        "gpu-runtime": 50.0,
+        "generated-runtime": 45.0,
+        "ci-verdict": 8.0
+      },
+      "successful_step_counts": {
+        "plan": 7,
+        "portable-contracts": 27,
+        "windows-authoring": 47,
+        "windows-production": 29,
+        "windows-film": 27,
+        "windows-native-proofs": 42,
+        "cpu-reference": 15,
+        "gpu-ready": 9,
+        "generated-ready": 9,
+        "gpu-runtime": 17,
+        "generated-runtime": 13,
+        "ci-verdict": 12
+      },
+      "job_labels": {
+        "plan": [
+          "ubuntu-latest"
+        ],
+        "portable-contracts": [
+          "ubuntu-latest"
+        ],
+        "windows-authoring": [
+          "windows-2025"
+        ],
+        "windows-production": [
+          "windows-2025"
+        ],
+        "windows-film": [
+          "windows-2025"
+        ],
+        "windows-native-proofs": [
+          "windows-2025"
+        ],
+        "cpu-reference": [
+          "ubuntu-latest"
+        ],
+        "gpu-ready": [
+          "ubuntu-latest"
+        ],
+        "generated-ready": [
+          "ubuntu-latest"
+        ],
+        "gpu-runtime": [
+          "windows-2025"
+        ],
+        "generated-runtime": [
+          "windows-2025"
+        ],
+        "ci-verdict": [
+          "ubuntu-latest"
+        ]
+      }
     }
   ],
-  "nw18_exact_main_push_reference": {
-    "run_id": 46632284896,
-    "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46632284896",
-    "attempt": 1,
-    "trigger": "push",
-    "head": "35f051e9834ad62c67a01ba289131bb1e113bb6d",
-    "expected_tree": "016ee446c866d03a5a9f9fdec39fb2d1a5684650",
-    "status_at_r1_authoring": "Qualification pending at preparation; record its actual result in the push cohort, not as the same PR event."
-  },
   "warning": "Planned setup counts and arithmetic estimates are not hosted observations. Compare successfully qualified like-for-like runs, preserve exact source/attempt and record cache and queue state.",
   "historical_incomplete_experiments": [
     {
