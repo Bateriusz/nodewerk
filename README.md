@@ -257,3 +257,7 @@ build-only hardware packages, and separately authorized physical execution.
 See [Latchkey Protocol and Umbra Relay](docs/nw15/README.md) for editable scene/score
 sources, separate Windows artifact roles, capture instructions and the NW-16
 production gap report.
+
+Native production scalability: [architecture decision](docs/architecture/0012-production-scale.md),
+[resource and compatibility register](docs/scalability/limit-register-v1.md),
+[short NW-15 studies and host measurements](docs/scalability/host-observations.md).

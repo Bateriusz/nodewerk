@@ -497,6 +497,27 @@ class PreviewExportBundle:
     binding_identity: str = ""
     node_shader_identities: Mapping[str, str] = field(default_factory=dict)
     export_report: Mapping[str, Any] = field(default_factory=dict)
+    audio_voice_budget: int | None = None
+
+
+def _preview_voice_budget(artifact: Any) -> int | None:
+    """Bind the standalone export's admitted peak to the exact package."""
+    payload = getattr(artifact.package, "audio_song", None)
+    if payload is None:
+        return None
+    import audio_song
+    decoded = audio_song.decode_song(payload)
+    if decoded["version"] != 3:
+        return None
+    declared = artifact.manifest.get("audio", {})
+    peak = audio_song.peak_voices(decoded)
+    if (declared.get("version") != 3 or
+            declared.get("song_sha256") != hashlib.sha256(payload).hexdigest() or
+            declared.get("song_bytes") != len(payload) or
+            type(declared.get("active_voice_budget")) is not int or
+            declared["active_voice_budget"] != peak or not 1 <= peak <= len(payload)//28):
+        raise PreviewError("invalid package-bound preview audio voice authorization")
+    return peak
 
 
 def _export_preview_identities(
@@ -772,6 +793,7 @@ class RuntimePackageExporter:
             return PreviewExportBundle(
                 package_sha256=package_sha,
                 package_path=package_path,
+                audio_voice_budget=_preview_voice_budget(artifact),
                 capture_width=capture_width,
                 capture_height=capture_height,
                 shader_identity=shader_identity,
@@ -838,6 +860,7 @@ class AuthoringRuntimeSession:
         self._stderr_lines: list[str] = []
         self._epoch = -1
         self._package_sha = ""
+        self._audio_voice_budget: int | None = None
         self._width = 0
         self._height = 0
         self._identity = HostDeviceIdentity.unavailable(
@@ -953,6 +976,7 @@ class AuthoringRuntimeSession:
                     self._device_running = False
                     alive = False
                 if alive and self._package_sha == bundle.package_sha256:
+                    self._audio_voice_budget = bundle.audio_voice_budget
                     self._capture_dir = capture_dir
                     self._stats_path = stats_path
                     return self.device_epoch
@@ -996,6 +1020,7 @@ class AuthoringRuntimeSession:
                         # PackagePlayer/device.  Device epoch deliberately does
                         # not change: unchanged physical realizations remain live.
                         self._package_sha = bundle.package_sha256
+                        self._audio_voice_budget = bundle.audio_voice_budget
                         self._hot_reloads += 1
                         # A hot reload reruns initialization (including the
                         # initial History upload and simulation-counter
@@ -1033,6 +1058,7 @@ class AuthoringRuntimeSession:
                     height=height,
                     memory_budget_bytes=memory_budget_bytes,
                 )
+                self._audio_voice_budget = bundle.audio_voice_budget
                 self._device_running = True
                 self._just_reinitialized = False
                 return self.device_epoch
@@ -1113,7 +1139,13 @@ class AuthoringRuntimeSession:
             if not self._persistent or self._lost or not self._device_running:
                 raise RuntimeSessionError("audio requires a prepared native package-host session")
             try:
-                self._write(command)
+                request = command
+                if command.startswith("audio-start "):
+                    if len(command.split()) != 2:
+                        raise RuntimeSessionError("audio-start requires exactly one tick")
+                    if self._audio_voice_budget is not None:
+                        request += f" {self._package_sha} {self._audio_voice_budget}"
+                self._write(request)
                 response = self._read_response(timeout=30.0)
                 if response.get("event") != command.split()[0]:
                     raise RuntimeSessionError("unexpected audio transport response")
@@ -1423,6 +1455,7 @@ class AuthoringRuntimeSession:
         process = self._process
         self._process = None
         self._device_running = False
+        self._audio_voice_budget = None
         if process is None:
             return
         try:
@@ -1625,7 +1658,10 @@ class WindowsRuntimePreviewBackend:
             song = (self._exporter.selected_audio_payload(document)
                     if isinstance(self._exporter, RuntimePackageExporter) else None)
         except (OSError, ValueError) as exc:
-            raise PreviewError(f"invalid audio song: {exc}") from exc
+            diagnostics = getattr(exc, "diagnostics", [])
+            detail = "; ".join(str(item) for item in diagnostics)
+            raise PreviewError(f"invalid audio song: {exc}" + (f": {detail}" if detail else ""),
+                               diagnostics) from exc
         key = self._document_key(document, width=width, height=height,
                                  audio_song_payload=song)
         existing = self._bundles.get(key)

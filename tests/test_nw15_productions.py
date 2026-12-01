@@ -68,6 +68,24 @@ def test_shared_export_embeds_full_original_soundtrack_and_the_bound_sample_cloc
     assert artifact.package.audio_song==actual
     assert artifact.manifest["audio"]["song_sha256"]==hashlib.sha256(actual).hexdigest()
     assert artifact.manifest["film_workload"]["raster"]==[1920,1080]
+    from film_scene_table import prepared_layout,particle_count_from_blob,particle_groups
+    blob=next(p.value for p in artifact.package.parameters if p.type=="film_scene_v1")
+    count=particle_count_from_blob(blob)
+    size,groups=prepared_layout(len(scene.objects),len(scene.lights),False,particle_count=count)
+    assert artifact.manifest["film_workload"]["prepared_scene_bytes"]==size
+    assert artifact.manifest["film_workload"]["max_object_frame_initializations"]==len(scene.objects)
+    assert next(r for r in artifact.package.resources if r.name=="film_prepared").size_bytes==size
+    from film_scene_table import refit_groups
+    assert next(s for s in artifact.package.shaders if s.entry_point=="FilmPrepare").shader_id==2
+    assert next(s for s in artifact.package.shaders if s.entry_point=="FilmRefit").shader_id==3
+    calls=[tuple(o.value for o in op.operands) for op in artifact.package.frame if op.opcode=="frame.dispatch"]
+    expected=[(*groups,2),(*refit_groups(len(scene.objects),False),3)]
+    if count:
+        assert next(s for s in artifact.package.shaders if s.entry_point=="FilmParticles").shader_id==4
+        expected.append((*particle_groups(count,False),4))
+    else:
+        assert not any(s.entry_point=="FilmParticles" for s in artifact.package.shaders)
+    assert calls==[*expected,(240,135,1,1)]
     from test_dependency_closure_and_accounting import build_synthetic_pe64
     import evidence
     import nw13_physical_film as handoff

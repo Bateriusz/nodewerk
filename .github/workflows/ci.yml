@@ -364,6 +364,16 @@ jobs:
       shell: pwsh
       run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
       if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Prove native 1440p headless readback against independent ray controls
+      shell: pwsh
+      run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      if: fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native
+      with:
+        name: scalable-readback
+        path: build/scalable-readback/evidence.json
+        if-no-files-found: error
     - name: Seal native-common payload
       run: python tools/ci/payload.py seal native-common "build/current-production"
       id: product
@@ -375,6 +385,26 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Export targeted native ray diagnostic (not a production qualification)
+      shell: pwsh
+      id: ray_diagnostic
+      env:
+        DIAGNOSTIC_BASE: ${{ fromJSON(needs.plan.outputs.plan).base }}
+      run: |
+        $paths = @(git diff --name-only $env:DIAGNOSTIC_BASE $env:CI_REVISION -- tools/film_pixel_probe.py fixtures/film-scale/detail-umbra.study.json fixtures/film-scale/detail-umbra.geometry.json fixtures/film-scale/detail-umbra.scene.json)
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($paths.Count -eq 0) { exit 0 }
+        "selected=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        python tools/film_pixel_probe.py --production fixtures/film-scale/detail-umbra.study.json --out build/film-pixel-probe --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION --pixel 1443 543 --extra-pixel 1192 307 --extra-pixel 695 480 --extra-pixel 669 484 --radius 1 --tick 191999 --tick 192000 --tick 192001 --dxr
+        exit $LASTEXITCODE
+      if: github.event_name == 'pull_request' && fromJSON(needs.plan.outputs.plan).groups.film && fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/upload-artifact@v4
+      if: always() && steps.ray_diagnostic.outputs.selected == 'true'
+      with:
+        name: film-pixel-probe-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/film-pixel-probe/handoff/
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Export inspection production, verify independent arms
       shell: pwsh
       run: python tools/ci/profile_command.py tools/ci/native_production.py inspection --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
@@ -1544,6 +1574,16 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.film
+    - uses: actions/upload-artifact@v4
+      if: failure() && fromJSON(needs.plan.outputs.plan).groups.film
+      with:
+        name: film-failure-diagnostics-${{ github.run_attempt }}
+        path: |
+          build/nw13-evidence/**/independent-smoke-diagnostics.json
+          build/nw13-evidence/**/determinism-repro.json
+          build/nw13-evidence/**/determinism-diagnostic-error.json
+        if-no-files-found: ignore
+        retention-days: 7
     - name: Prepare pinned offline film handoff tools
       shell: pwsh
       run: |

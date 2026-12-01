@@ -65,6 +65,16 @@ def _vec(value: Any, width: int, name: str) -> tuple[float, ...]:
     return tuple(components)
 
 
+def _repeat_spacing(params: Mapping[str, Any]) -> tuple[float, ...]:
+    spacing = _vec(params.get("spacing"), 3, "spacing")
+    for axis, value in zip("xyz", spacing):
+        if not 1.0e-6 <= value <= 1.0e6:
+            message = f"repeat spacing.{axis}={value} is outside [1e-6, 1e6]"
+            raise GeometryError(message, [_diagnostic(
+                "geometry_invalid_parameter", message, parameter="spacing", axis=axis)])
+    return spacing
+
+
 def _number(params: Mapping[str, Any], name: str, *, minimum: float | None = None, maximum: float | None = None) -> float:
     value = params.get(name)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
@@ -122,9 +132,9 @@ def _operation(node: Mapping[str, Any]) -> str:
     return op
 
 
-def _children(node: Mapping[str, Any], count_min: int, count_max: int) -> list[Mapping[str, Any]]:
+def _children(node: Mapping[str, Any], count_min: int, count_max: int | None) -> list[Mapping[str, Any]]:
     children = node.get("children", [])
-    if not isinstance(children, list) or not count_min <= len(children) <= count_max:
+    if not isinstance(children, list) or len(children)<count_min or (count_max is not None and len(children)>count_max):
         raise GeometryError(
             f"operator '{node.get('operator')}' requires {count_min}..{count_max} children",
             [_diagnostic("geometry_invalid_child_count", "child count is outside the declared range", operator=str(node.get("operator")))],
@@ -292,19 +302,19 @@ OPERATOR_CONTRACTS: dict[str, dict[str, Any]] = {
         "parameters": {"scale": {"type": "vec3", "minimum": 1.0e-6, "maximum": 1.0e6}},
         "children": [1, 1],
     },
-    "nw.geom.union": {"kind": "csg", "children": [2, 8]},
-    "nw.geom.intersection": {"kind": "csg", "children": [2, 8]},
+    "nw.geom.union": {"kind": "csg", "children": [2, None]},
+    "nw.geom.intersection": {"kind": "csg", "children": [2, None]},
     "nw.geom.subtract": {"kind": "csg", "children": [2, 2]},
     "nw.geom.smooth_union": {
         "kind": "csg",
         "parameters": {"k": {"type": "float", "minimum": 0.0, "maximum": 1.0e6}},
-        "children": [2, 8],
+        "children": [2, None],
     },
     "nw.geom.repeat": {
         "kind": "finite",
         "parameters": {
             "spacing": {"type": "vec3", "minimum": 1.0e-6, "maximum": 1.0e6},
-            "counts": {"type": "ivec3", "minimum": 1, "maximum": 64},
+            "counts": {"type": "ivec3", "minimum": 1, "maximum": 2**24},
         },
         "children": [1, 1],
     },
@@ -410,13 +420,14 @@ def _rotate_point(point: Vec3, axis: str, degrees: float) -> Vec3:
     return (c * x - s * y, s * x + c * y, z)
 
 
-def evaluate_node(node: Mapping[str, Any], point: Sequence[float]) -> float:
+def _field_one(node: Mapping[str, Any], point: Sequence[float], recurse=None) -> float:
     """Evaluate one bounded signed-distance node at a point."""
     if len(point) != 3 or not all(math.isfinite(float(c)) for c in point):
         raise GeometryError(
             "evaluation point must be a finite vec3",
             [_diagnostic("geometry_invalid_point", "evaluation point must be a finite vec3")],
         )
+    if recurse is None: recurse=_field_one
     p: Vec3 = (float(point[0]), float(point[1]), float(point[2]))
     op = _operation(node)
     params = _params(node)
@@ -446,7 +457,7 @@ def evaluate_node(node: Mapping[str, Any], point: Sequence[float]) -> float:
         return _length(q) - minor
     if op == "nw.geom.translate":
         offset = _vec(params.get("offset"), 3, "offset")
-        return evaluate_node(_require_children(node)[0], tuple(p[i] - offset[i] for i in range(3)))
+        return recurse(_require_children(node)[0], tuple(p[i] - offset[i] for i in range(3)))
     if op == "nw.geom.rotate":
         axis = params.get("axis", "y")
         if axis not in {"x", "y", "z"}:
@@ -455,7 +466,7 @@ def evaluate_node(node: Mapping[str, Any], point: Sequence[float]) -> float:
                 [_diagnostic("geometry_invalid_parameter", "rotation axis must be x, y or z", parameter="axis")],
             )
         degrees = _number(params, "degrees", minimum=-3600.0, maximum=3600.0)
-        return evaluate_node(_require_children(node)[0], _rotate_point(p, axis, -degrees))
+        return recurse(_require_children(node)[0], _rotate_point(p, axis, -degrees))
     if op == "nw.geom.scale":
         scale = _vec(params.get("scale"), 3, "scale")
         if any(value <= 0.0 for value in scale):
@@ -464,37 +475,46 @@ def evaluate_node(node: Mapping[str, Any], point: Sequence[float]) -> float:
                 [_diagnostic("geometry_invalid_parameter", "scale components must be positive", parameter="scale")],
             )
         local = tuple(p[i] / scale[i] for i in range(3))
-        return evaluate_node(_require_children(node)[0], local) * min(scale)
+        return recurse(_require_children(node)[0], local) * min(scale)
     if op == "nw.geom.union":
-        return min(evaluate_node(child, p) for child in _require_children(node))
+        return min(recurse(child, p) for child in _require_children(node))
     if op == "nw.geom.intersection":
-        return max(evaluate_node(child, p) for child in _require_children(node))
+        return max(recurse(child, p) for child in _require_children(node))
     if op == "nw.geom.subtract":
         a, b = _require_children(node)
-        return max(evaluate_node(a, p), -evaluate_node(b, p))
+        return max(recurse(a, p), -recurse(b, p))
     if op == "nw.geom.smooth_union":
         k = _number(params, "k", minimum=0.0, maximum=1.0e6)
         children = _require_children(node)
         if k == 0.0:
-            return min(evaluate_node(child, p) for child in children)
-        result = evaluate_node(children[0], p)
+            return min(recurse(child, p) for child in children)
+        result = recurse(children[0], p)
         for child in children[1:]:
-            b = evaluate_node(child, p)
+            b = recurse(child, p)
             h = max(0.0, min(1.0, 0.5 + 0.5 * (b - result) / k))
             result = _lerp(b, result, h) - k * h * (1.0 - h)
         return result
     if op == "nw.geom.repeat":
-        spacing = _vec(params.get("spacing"), 3, "spacing")
+        spacing = _repeat_spacing(params)
         counts_raw = params.get("counts")
         if not isinstance(counts_raw, (list, tuple)) or len(counts_raw) != 3:
             raise GeometryError(
                 "counts must be an integer vec3",
                 [_diagnostic("geometry_invalid_parameter", "counts must be an integer vec3", parameter="counts")],
             )
-        counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=64) for value in counts_raw)
+        counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=2**24) for value in counts_raw)
         child = _require_children(node)[0]
+        if child["operator"] in {"nw.geom.box","nw.geom.sphere"}:
+            # Clamp signed cells before rounding; a large index bias loses
+            # adjacent-cell information in binary32.
+            def signed_cell(n, coord, step):
+                q = min(n - 1 - n//2, max(-(n//2), coord/step))
+                lower = math.floor(q)
+                return lower + int(q - lower >= .5)
+            cells=tuple(signed_cell(n,coord,step) for n,coord,step in zip(counts,p,spacing))
+            return recurse(child,tuple(p[i]-spacing[i]*cells[i] for i in range(3)))
         return min(
-            evaluate_node(child, tuple(p[i] - spacing[i] * (index[i] - counts[i] // 2)
+            recurse(child, tuple(p[i] - spacing[i] * (index[i] - counts[i] // 2)
                                        for i in range(3)))
             for index in itertools.product(*(range(count) for count in counts))
         )
@@ -503,25 +523,91 @@ def evaluate_node(node: Mapping[str, Any], point: Sequence[float]) -> float:
         max_degrees = _number(params, "max_degrees", minimum=-3600.0, maximum=3600.0)
         clamped_y = max(-half_height, min(half_height, p[1]))
         angle = -max_degrees * clamped_y / half_height
-        return evaluate_node(_require_children(node)[0], _rotate_point(p, "y", angle))
+        return recurse(_require_children(node)[0], _rotate_point(p, "y", angle))
     if op == "nw.geom.bend":
         half_width = _number(params, "half_width", minimum=1.0e-6, maximum=1.0e6)
         max_degrees = _number(params, "max_degrees", minimum=-180.0, maximum=180.0)
         clamped_x = max(-half_width, min(half_width, p[0]))
         angle = -max_degrees * clamped_x / half_width
-        return evaluate_node(_require_children(node)[0], _rotate_point(p, "z", angle))
+        return recurse(_require_children(node)[0], _rotate_point(p, "z", angle))
     if op == "nw.geom.displace":
         seed = _integer(params, "seed", minimum=0, maximum=4294967295)
         amplitude = _number(params, "amplitude", minimum=0.0, maximum=1.0e6)
         frequency = _number(params, "frequency", minimum=1.0e-6, maximum=1.0e6)
         noise = value_noise3(p[0] * frequency, p[1] * frequency, p[2] * frequency, seed)
-        return evaluate_node(_require_children(node)[0], p) + amplitude * (2.0 * noise - 1.0)
+        return recurse(_require_children(node)[0], p) + amplitude * (2.0 * noise - 1.0)
     raise GeometryError(
         f"unknown geometry operator '{op}'",
         [_diagnostic("geometry_unknown_operator", f"unknown geometry operator '{op}'", operator=op)],
     )
 
 
+def _fold_query(func):
+    # Non-recursive memoized query over a DAG. Its context is private to this
+    # invocation, so edited Studio graphs never reuse stale bounds. Child
+    # requests retain their exact transformed level/domain as part of the key.
+    from contextvars import ContextVar
+    from functools import wraps
+    context=ContextVar(func.__name__,default=None)
+    class Need(Exception):
+        def __init__(self, node, arg):
+            self.node=node;self.arg=arg
+    @wraps(func)
+    def run(node,arg=None):
+        if arg is None: arg=0.0
+        cache=context.get()
+        if cache is not None:
+            try: return cache[id(node),arg]
+            except KeyError: raise Need(node,arg) from None
+        cache={}; handle=context.set(cache);todo=[(node,arg,False)];pending=set()
+        try:
+            while todo:
+                n,a,resume=todo.pop()
+                key=id(n),a
+                if key in cache: continue
+                if not resume:
+                    if key in pending: raise GeometryError("cyclic geometry query")
+                    pending.add(key)
+                    op=_operation(n)
+                    if op in ("nw.geom.union","nw.geom.smooth_union","nw.geom.intersection","nw.geom.subtract"):
+                        # Stage every fan-in query before evaluating the ordered
+                        # fold, including smooth sublevel expansion. Re-entering
+                        # the parent after every unresolved leaf replays its prefix.
+                        children=_require_children(n)
+                        child_arg=a
+                        if func.__name__=="bounds_node":
+                            if op=="nw.geom.subtract": children=children[:1]
+                            if op=="nw.geom.smooth_union":
+                                k=_number(_params(n),"k",minimum=0.0,maximum=1.0e6)
+                                child_arg=a+(len(children)-1)*k*.25
+                        todo.append((n,a,True))
+                        todo.extend((c,child_arg,False) for c in reversed(children))
+                        continue
+                try: res=func(n,a)
+                except Need as dep:
+                    todo.extend(((n,a,True),(dep.node,dep.arg,False)))
+                    continue
+                cache[key]=res;pending.remove(key)
+            return cache[id(node),arg]
+        finally: context.reset(handle)
+    return run
+
+
+@_fold_query
+def _deep_field(node,point):
+    return _field_one(node,point,_deep_field)
+
+def evaluate_node(node: Mapping[str,Any],point: Sequence[float]) -> float:
+    # Keep the fast scalar path for ordinary shallow solids; interpreter stack
+    # depth is not part of the geometry contract. On deep composition, resume
+    # by dependency order with a checked explicit stack and coordinate key.
+    try:return _field_one(node,point)
+    except RecursionError:
+        import geometry_dag
+        geometry_dag.postorder(node,lambda n:n.get("children",()),id)
+        return _deep_field(node,tuple(point))
+
+@_fold_query
 def bounds_node(node: Mapping[str, Any], level: float = 0.0) -> AABB:
     """Enclose the field's sublevel set, including positive displacement margins."""
     op = _operation(node)
@@ -603,14 +689,14 @@ def bounds_node(node: Mapping[str, Any], level: float = 0.0) -> AABB:
             result = result.union(bounds_node(child, child_level))
         return result
     if op == "nw.geom.repeat":
-        spacing = _vec(params.get("spacing"), 3, "spacing")
+        spacing = _repeat_spacing(params)
         counts_raw = params.get("counts")
         if not isinstance(counts_raw, (list, tuple)) or len(counts_raw) != 3:
             raise GeometryError(
                 "counts must be an integer vec3",
                 [_diagnostic("geometry_invalid_parameter", "counts must be an integer vec3", parameter="counts")],
             )
-        counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=64) for value in counts_raw)
+        counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=2**24) for value in counts_raw)
         child = bounds_node(_require_children(node)[0], level)
         offsets = [(-(counts[i] // 2) * spacing[i], ((counts[i] - 1) // 2) * spacing[i])
                    for i in range(3)]
@@ -654,6 +740,7 @@ def bounds_node(node: Mapping[str, Any], level: float = 0.0) -> AABB:
 
 
 
+@_fold_query
 def field_lipschitz(node: Mapping[str, Any], domain: AABB) -> float:
     """Conservative gradient bound throughout the ray's local clipping box."""
     op = _operation(node)
@@ -679,7 +766,7 @@ def field_lipschitz(node: Mapping[str, Any], domain: AABB) -> float:
         return field_lipschitz(children[0], AABB(tuple(x - radius for x in center),
                                                   tuple(x + radius for x in center)))
     if op == "nw.geom.repeat":
-        spacing = _vec(params["spacing"], 3, "spacing")
+        spacing = _repeat_spacing(params)
         counts = params["counts"]
         return field_lipschitz(children[0], AABB(
             tuple(x - (n - 1 - n // 2) * k for x, n, k in zip(domain.minimum, counts, spacing)),
@@ -727,7 +814,7 @@ def _prepare_node(
     budget: Budget,
     depth: int,
     stats: dict[str, int],
-    multiplicity: int = 1,
+    multiplicity: int = 1, *, descend: bool = True,
 ) -> None:
     if depth > budget.max_depth:
         raise GeometryError(
@@ -779,14 +866,14 @@ def _prepare_node(
     elif op == "nw.geom.smooth_union":
         _number(params, "k", minimum=0.0, maximum=1.0e6)
     elif op == "nw.geom.repeat":
-        _vec(params.get("spacing"), 3, "spacing")
+        _repeat_spacing(params)
         counts_raw = params.get("counts")
         if not isinstance(counts_raw, (list, tuple)) or len(counts_raw) != 3:
             raise GeometryError(
                 "counts must be an integer vec3",
                 [_diagnostic("geometry_invalid_parameter", "counts must be an integer vec3", parameter="counts")],
             )
-        counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=64) for value in counts_raw)
+        counts = tuple(_integer({"counts": value}, "counts", minimum=1, maximum=2**24) for value in counts_raw)
         instances = counts[0] * counts[1] * counts[2]
         multiplicity *= instances
         stats["repetition_instances"] = max(stats["repetition_instances"], multiplicity)
@@ -813,11 +900,12 @@ def _prepare_node(
                 "generated geometry bound exceeded",
                 [_diagnostic("geometry_generated_geometry_budget_exceeded", "generated geometry bound exceeded", primitives=stats["generated_primitives"])],
             )
-    for child in children:
-        _prepare_node(child, budget, depth + 1, stats, multiplicity)
+    if descend:
+        for child in children:
+            _prepare_node(child, budget, depth + 1, stats, multiplicity)
 
 
-def prepare(document: Mapping[str, Any], budget: Budget | None = None) -> PreparedGeometry:
+def prepare(document: Mapping[str, Any], budget: Budget | None = None, *, historical: bool = False) -> PreparedGeometry:
     """Validate a document, count its work and return a prepared tree."""
     if not isinstance(document, Mapping):
         raise GeometryError("geometry document must be an object")
@@ -842,6 +930,13 @@ def prepare(document: Mapping[str, Any], budget: Budget | None = None) -> Prepar
             "geometry document root must be an object",
             [_diagnostic("geometry_invalid_node", "geometry document root must be an object")],
         )
+    if not historical:
+        import geometry_dag
+        requested=document.get("budget",{})
+        if not isinstance(requested,Mapping):raise GeometryError("geometry budget must be an object")
+        if budget is not None:
+            requested={k:min(requested.get(k,v),v) for k,v in budget.to_dict().items()}
+        return geometry_dag.from_document(document,requested,local_labels=True)
     active_budget = budget or Budget()
     if isinstance(document.get("budget"), Mapping):
         values = document["budget"]

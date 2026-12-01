@@ -33,11 +33,19 @@ def select(paths, root=ROOT, rev="HEAD"):
         if doc.get("id")!=identifier or doc.get("format")!="nw13.production" or doc.get("rendering",{}).get("work_profile")!="production-v1":
             raise ValueError(f"invalid registered native production: {path}")
         authority=rule.get("graph_authority")
-        if authority not in ("imported","authored-graph-with-reference-only-scene-and-geometry"):
+        derived = authority == "derived-from-tracked-json"
+        if authority not in ("imported","authored-graph-with-reference-only-scene-and-geometry",
+                             "derived-from-tracked-json"):
             raise ValueError("declare whether JSON inputs generate the graph or are reference metadata")
-        roles={path:"production-manifest",safe(doc["graph"]):"runtime-graph",safe(doc["song"]):"runtime-song",
-               safe(doc["geometry"]):"import-geometry" if authority=="imported" else "reference-metadata",
-               safe(doc["scene"]):"import-scene" if authority=="imported" else "reference-metadata"}
+        graph=safe(doc["graph"])
+        if derived and (graph in index or not graph.endswith(".nwgraph")):
+            raise ValueError("a derived graph must have a distinct, untracked logical .nwgraph path")
+        imported = authority == "imported" or derived
+        roles={path:"production-manifest",safe(doc["song"]):"runtime-song",
+               safe(doc["geometry"]):"import-geometry" if imported else "reference-metadata",
+               safe(doc["scene"]):"import-scene" if imported else "reference-metadata"}
+        if not derived:roles[graph]="runtime-graph"
+        elif graph in roles:raise ValueError("derived graph collides with tracked source")
         for extra in rule.get("additional_inputs",[]):
             if not isinstance(extra,dict) or set(extra)!={"path","role"} or extra["role"]!="reference-metadata" or safe(extra["path"]) in roles:
                 raise ValueError("additional inputs must explicitly be reference-metadata until a runtime adapter consumes them")

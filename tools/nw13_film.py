@@ -7,10 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import geometry_dag
+import film_effects
+import film_resources
+import film_scene_table as scene_table
 import nw13_geometry as geometry
 import nw13_history as history
 import nw13_particles as particles
 import nw13_scene as scenes
+import nwp_package as nwp
 
 OPERATOR = "nw.shader.film"
 LIBRARY = "nw.geom.library"
@@ -23,7 +28,7 @@ WORK_PROFILES = {
     # independent player allocation budget. A larger raster needs a new proof.
     "inspection-v1": (512, 288, 6_500_000_000),
     # A separate bounded allocation/work envelope, never a throughput claim.
-    "production-v1": (1920, 1080, 225_000_000_000),
+    "production-v1": (min(65535*THREAD_GROUP[0],nwp.MAX_TEXTURE_2D_DIMENSION),min(65535*THREAD_GROUP[1],nwp.MAX_TEXTURE_2D_DIMENSION),None),
 }
 
 
@@ -80,10 +85,11 @@ def resolve_dispatch(document, root, *, rendering=None, thread_group=None,
 
 
 def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
-    def field_cost(recipe):
-        factor = math.prod(recipe["parameters"]["counts"]) if recipe["operator"] == "nw.geom.repeat" else 1
-        weight = 32 if recipe["operator"] == "nw.geom.displace" else 1
-        return weight + factor * sum(field_cost(child) for child in recipe["children"])
+    field_costs={}
+    for key,recipe in recipes.items():
+        factor=math.prod(recipe["parameters"]["counts"]) if recipe["operator"]=="nw.geom.repeat" else 1
+        weight=32 if recipe["operator"]=="nw.geom.displace" else 1
+        field_costs[key]=weight+factor*sum(field_costs[child["id"]] for child in recipe["children"])
 
     # HLSL shades a clipped tile including the bloom halo. Count every
     # in-bounds sample, including samples shared by adjacent groups. All
@@ -102,7 +108,7 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     passes = 2 if feedback else 1
     rays_per_sample = (1 + rendering["reflection_bounces"]) * (1 + (len(scene.lights) if rendering["shadows"] else 0))
     steps = rendering["max_steps"]
-    fields_per_step = sum(field_cost(recipes[obj.geometry]) for obj in scene.objects.values())
+    fields_per_step = sum(field_costs[obj.geometry] for obj in scene.objects.values())
     # A hit may evaluate six additional field samples for its gradient.
     field_units = passes * samples * rays_per_sample * (steps + 6) * fields_per_step
     # Keep other repeated shader work explicitly bounded and visible. Units
@@ -149,16 +155,9 @@ def _literal(value: Any) -> str:
 def graph_geometry(document, root) -> tuple[dict, dict]:
     """Resolve the geometry library through actual graph edges."""
     recipes: dict[str, dict] = {}
-    visiting: set[str] = set()
-
-    def visit(identifier: str, depth: int) -> dict:
-        if depth > geometry.Budget().max_depth:
-            raise ValueError(f"{identifier}: film geometry recursion limit exceeded")
-        if identifier in visiting:
-            raise ValueError(f"{identifier}: film geometry cycle")
-        if identifier in recipes:
-            return recipes[identifier]
-        visiting.add(identifier)
+    start=root.inputs["geometry"][0]
+    dependencies=lambda name:(s for _,(s,_) in sorted(document.nodes[name].inputs.items()))
+    for identifier in geometry_dag.postorder(start,dependencies,lambda s:s):
         node = document.nodes[identifier]
         if not node.operator_id.startswith("nw.geom."):
             raise ValueError(f"{identifier}: expected a film geometry operator")
@@ -177,14 +176,9 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
                 parameters[name] = int(float(tokens[0]))
             else:
                 parameters[name] = float(tokens[0])
-        children = [visit(source, depth + 1) for _, (source, _) in sorted(node.inputs.items())]
-        recipe = {"id": identifier, "operator": node.operator_id, "version": node.version,
-                  "parameters": parameters, "children": children}
-        visiting.remove(identifier)
-        recipes[identifier] = recipe
-        return recipe
-
-    tree = visit(root.inputs["geometry"][0], 0)
+        children=[recipes[source] for source in dependencies(identifier)]
+        recipes[identifier]={"id":identifier,"operator":node.operator_id,"version":node.version,"parameters":parameters,"children":children}
+    tree=recipes[start]
     return tree, recipes
 
 
@@ -206,9 +200,11 @@ def admit_film(document, root, **dispatch_options):
 
     # The aggregate budget accounts for the whole library, including repeated
     # references. The library itself has no field evaluation in the shader.
-    prepared = geometry.prepare({"schema_version": 1, "root": counted_tree(tree), "budget": budget})
-    bounds = {key: geometry.bounds_node(value) for key, value in recipes.items()
-              if value["operator"] != LIBRARY}
+    production=settings["rendering"].get("work_profile")=="production-v1"
+    prepared=(geometry_dag.prepare(tree, recipes.values(), budget) if production else
+              geometry.prepare({"schema_version": 1, "root": counted_tree(tree), "budget": budget},historical=True))
+    needed={obj.get("geometry") for obj in scene_doc.get("objects",()) if isinstance(obj,dict)}
+    bounds={key:geometry.bounds_node(value) for key,value in recipes.items() if key in needed and value["operator"]!=LIBRARY}
     scene = scenes.compile_scene(scene_doc, geometry_bounds={
         key: (value.minimum, value.maximum) for key, value in bounds.items()
     })
@@ -220,22 +216,37 @@ def admit_film(document, root, **dispatch_options):
     steps = rendering["max_steps"]
     ray_length = float(rendering["max_distance"])
     epsilon = float(rendering["epsilon"])
-    if not (type(steps) is int and 1 <= steps <= 128
-            and 0 < ray_length <= 128 and 1e-5 <= epsilon <= 0.05):
-        raise ValueError("film ray steps, length or epsilon exceed the common limits")
-    if (type(rendering["samples"]) is not int or rendering["samples"] != 1
-            or type(rendering["shadows"]) is not bool or type(rendering["reflection_bounces"]) is not int
-            or rendering["reflection_bounces"] not in (0, 1)):
-        raise ValueError("film common pass supports one sample and zero or one reflection bounce")
-    if not (1 <= len(scene.objects) <= 32 and len(scene.lights) <= 8):
+    production = dispatch.profile=="production-v1"
+    if production:
+        if (type(steps) is not int or not 1<=steps<=0xfffffffe or not math.isfinite(ray_length)
+                or not 0<ray_length<=1e12 or not max(1e-5,ray_length*2**-24)<=epsilon<=0.05):
+            raise ValueError("film finite ray steps/distance/epsilon do not ensure float32 forward progress")
+        if (type(rendering["samples"]) is not int or not 1<=rendering["samples"]<=0xfffffffe or
+            type(rendering["reflection_bounces"]) is not int or not 0<=rendering["reflection_bounces"]<=0xfffffffe or
+            type(rendering["shadows"]) is not bool):
+            raise ValueError("film samples and reflection_bounces must be finite uint loop counts")
+    else:
+        if not (type(steps) is int and 1 <= steps <= 128
+                and 0 < ray_length <= 128 and 1e-5 <= epsilon <= 0.05):
+            raise ValueError("film ray steps, length or epsilon exceed the common limits")
+        if (type(rendering["samples"]) is not int or rendering["samples"] != 1
+                or type(rendering["shadows"]) is not bool or type(rendering["reflection_bounces"]) is not int
+                or rendering["reflection_bounces"] not in (0, 1)):
+            raise ValueError("film common pass supports one sample and zero or one reflection bounce")
+    if not scene.objects or (dispatch.profile != "production-v1" and (len(scene.objects) > 32 or len(scene.lights) > 8)):
         raise ValueError("film common pass supports 1..32 objects and at most 8 lights")
-    if any(geometry.field_lipschitz(recipes[obj.geometry], bounds[obj.geometry].expanded(4 * epsilon)) > MAX_FIELD_GRADIENT
+    if not production and any(geometry.field_lipschitz(recipes[obj.geometry], bounds[obj.geometry].expanded(4 * epsilon)) > MAX_FIELD_GRADIENT
            for obj in scene.objects.values()):
         raise ValueError("film solid gradient bound exceeds the supported trace budget")
-    if sum(len(t.keys) for obj in scene.objects.values() for t in obj.tracks.values()) > 128:
+    if dispatch.profile != "production-v1" and sum(len(t.keys) for obj in scene.objects.values() for t in obj.tracks.values()) > 128:
         raise ValueError("film common pass animation supports at most 128 object keys")
     emitter = None
-    if "emitter" in settings.get("particles", {}):
+    if production:
+        timing=scenes.compile_film_timeline(scene,settings.get("transport_script",{}))
+        emitter,enabled,lights=film_effects.read(scene,settings,timing)
+        scene.film_resets=history.reset_ticks(scene,timing)
+        scene.film_lanes=(emitter,enabled,lights)
+    elif "emitter" in settings.get("particles", {}):
         emitter = particles.compile_emitter(settings["particles"]["emitter"])
         if emitter.count > 128 or emitter.lifetime_steps > 240 or emitter.material not in scene.materials:
             raise ValueError("film particle count, reconstruction window or material exceeds the common contract")
@@ -245,13 +256,23 @@ def admit_film(document, root, **dispatch_options):
             raise ValueError("film emitter exceeds its animation key or scene bounds")
     effects = settings.get("effects", {})
     radius = effects.get("bloom", {}).get("radius", 0)
-    if type(radius) is not int or not 0 <= radius <= 2:
+    if type(radius) is not int or radius<0 or (not production and radius>2):
         raise ValueError("film common pass requires a bloom radius in 0..2")
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
-    if workload["work_units"] > workload["work_limit"]:
+    if production:
+        scene.film_tree=_bounds_tree(scene,bounds,epsilon)
+        scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
+        workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
+        import film_numeric
+        # The configured scene-table envelope also bounds the offline camera
+        # proof's record-sized work units; not a limit on authored shot count.
+        visits=min(film_resources.policy(rendering)["max_scene_bytes"], nwp.MAX_BLOB_BYTES)//scene_table.KEY.size
+        cpu_check=film_numeric.validate_scene(scene,camera_visit_budget=max(1,visits))
+        scene_table.validate_authored_transforms(scene,cpu_check)
+    elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
     return (prepared, recipes, bounds, scene, settings, emitter), dispatch, workload
@@ -281,7 +302,7 @@ def project_inspection_rasters(document, root, dimensions):
     return output
 
 
-def _sdf(recipe, names):
+def _sdf(recipe, names, *, production=False):
     p = recipe["parameters"]
     c = [names[x["id"]] for x in recipe["children"]]
     call = lambda i, v="p": f"{c[i]}({v})"
@@ -314,6 +335,19 @@ def _sdf(recipe, names):
     if op == "repeat":
         x, y, z = p["counts"]
         center = f"float3({x//2},{y//2},{z//2})"
+        if recipe["children"][0]["operator"] in {"nw.geom.sphere","nw.geom.box"}:
+            if production:
+                low=n([-(dim//2) for dim in (x,y,z)])
+                high=n([dim-1-dim//2 for dim in (x,y,z)])
+                spacing=n(p["spacing"])
+                return (f"precise float3 q=clamp(p/{spacing},{low},{high});"
+                        "precise float3 cell=floor(q);"
+                        "cell+=step(0.5,q-cell);"
+                        f"precise float3 local=p-cell*{spacing};return {call(0,'local')};")
+            nearest=[f"clamp(floor(p.{axis}/{n(step)}+{dim//2}+.5),0,{dim-1})" if step else str(dim//2)
+                     for axis,dim,step in zip("xyz",(x,y,z),p["spacing"])]
+            local="p-(float3("+",".join(nearest)+")-"+center+")*"+n(p["spacing"])
+            return f"return {call(0,local)};"
         return (f"float d=1e20; for(uint z=0;z<{z};++z)for(uint y=0;y<{y};++y)for(uint x=0;x<{x};++x){{"
                 f"d=min(d,{call(0, f'p-(float3(x,y,z)-{center})*{n(p["spacing"])}')});}}return d;")
     if op in {"twist", "bend"}:
@@ -345,14 +379,8 @@ def _track(track, default, tick):
 
 def film_timing(scene, settings):
     timeline = scenes.compile_film_timeline(scene, settings.get("transport_script", {}))
-    flash = settings.get("flash")
-    if not flash:
-        return timeline, ()
-    if (not isinstance(flash, dict) or flash.get("light") not in scene.lights
-            or type(flash.get("duration_ticks")) is not int or flash["duration_ticks"] <= 0
-            or not any(cue["id"] == flash.get("cue") for cue in scene.cues)):
-        raise ValueError("film flash requires a scene cue, light and positive duration")
-    return timeline, timeline.cue_onsets(flash["cue"])
+    _,onsets=film_effects.flashes(scene,settings,timeline)
+    return timeline,onsets
 
 
 def compile_film_song(song, document):
@@ -379,7 +407,7 @@ def compile_film_song(song, document):
     nw13_audio.compile_sequence(song)
     seen = set()
     tracks = []
-    for track in song["tracks"]:
+    for track in nw13_audio.expanded_tracks(song):
         notes = []
         for note in track["notes"]:
             note_id = note.get("id")
@@ -398,7 +426,7 @@ def compile_film_song(song, document):
         tracks.append({**track, "notes": notes})
     if bindings.keys() - seen:
         raise ValueError(f"film audio bindings reference missing notes: {sorted(bindings.keys() - seen)}")
-    return nw13_audio.compile_to_nwas({**song, "tracks": tracks})
+    return nw13_audio.compile_to_nwas({**song, "patterns": [], "tracks": tracks})
 
 
 def _camera(scene):
@@ -470,6 +498,50 @@ def _objects(scene, bounds, recipes, names, epsilon, *, shared=False):
     return "\n".join(lines)
 
 
+def _field_ids(scene):
+    return {name:i for i,name in enumerate(sorted({obj.geometry for obj in scene.objects.values()}))}
+
+def packed_scene(scene, recipes, bounds, epsilon):
+    return scene_table.pack(scene,recipes,bounds,_field_ids(scene),scene.film_tree,epsilon)
+
+def _packed_functions(scene,names):
+    fields=_field_ids(scene)
+    # Share a scalar entry per unique geometry root. Both the normal sampler
+    # and the marcher call that entry, not copies of its expanded CSG body.
+    # All out-of-line DXIL interfaces are scalar.
+    cases=[]
+    for i in fields.values():
+        cases.append(
+            f"case {i}u:{{\n"
+            "    [loop] for(uint step=0;step<TRACE_STEPS && t<=end;++step){\n"
+            "        if(worldRayDistance(t,scale)>=rayEnd)break;\n"
+            "        float3 p=localOrigin+dir*t;\n"
+            f"        float d=abs(packedField{i}(p.x,p.y,p.z));\n"
+            "        if(d<=EPS)return t;\n"
+            "        float following=t+d*stepScale;\n"
+            "        if(following<=t)break;\n"
+            "        t=following;\n"
+            "    }\n"
+            "    return -1.0;}")  # Nonnegative local ray interval; -1 is miss.
+    return "\n".join((
+        f"#define OBJECT_COUNT {len(scene.objects)}u",
+        TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
+        TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
+        *(f"[noinline] float packedField{i}(float x,float y,float z)"
+          f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
+        "float objectFieldScalar(uint field,float x,float y,float z){switch(field){",
+        *(f"case {i}u:return packedField{i}(x,y,z);" for i in fields.values()),
+        "default:return 1e20;}}",
+        # Resolve the geometry once per candidate, before its marching loop.
+        # The static field call remains shared and no instance-specific code
+        # or new resource/quality limit is introduced.
+        "[noinline] float marchFieldScalar(uint field,float ox,float oy,float oz,"
+        "float dx,float dy,float dz,float t,float end,float stepScale,float scale,float rayEnd){",
+        "float3 localOrigin=float3(ox,oy,oz),dir=float3(dx,dy,dz);switch(field){",
+        *cases,
+        "default:return -1.0;}}",
+    ))
+
 def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
     for obj in scene.objects.values():
@@ -483,8 +555,8 @@ def _swept_candidate_bounds(scene, bounds, epsilon):
 def _bounds_tree(scene, bounds, epsilon):
     """A deterministic median-split hierarchy of conservative swept boxes.
 
-    Leaves retain their authored index. Traversal emits a bit mask so overlap
-    and equal-distance ties are still resolved in the original object order.
+    Leaves retain their authored index. The historical path emits a mask;
+    production emits stackless skip links and resolves closest ties by index.
     """
     boxes = [(index, low, high) for index, (low, high) in
              enumerate(_swept_candidate_bounds(scene, bounds, epsilon))]
@@ -566,62 +638,6 @@ float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){{
 """
 
 
-def _particle_code(emitter, scene):
-    if emitter is None:
-        return ("void prepareDust(uint lane,uint2 group,uint action,Camera cam){}\n"
-                "float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){return color;}")
-    # Each workgroup owns exactly one bounded particle list. Count <= 128,
-    # compaction order is immaterial: contributions are combined by max.
-    velocities = [_literal(particles._spawn(emitter, i, 0).velocity) for i in range(emitter.count)]
-    tint = scene.materials[emitter.material].base_color
-    origin = _track(emitter.origin_track, emitter.origin, "spawnTick")
-    return f"""
-static const float3 launchVelocity[{emitter.count}]={{{','.join(velocities)}}};
-groupshared uint dustCount;
-groupshared float4 dustList[{emitter.count}];
-void prepareDust(uint lane,uint2 group,uint action,Camera cam){{
-    if(lane==0)dustCount=0;
-    GroupMemoryBarrierWithGroupSync();
-    float3 forward=normalize(cam.target-cam.eye), right=normalize(cross(forward,cam.up));
-    float3 up=normalize(cross(right,forward));
-    float tangent=tan(radians(cam.lens.x)*0.5);
-    float2 raster=float2(FRAME_WIDTH,FRAME_HEIGHT);
-    // Inclusive broad phase includes the halo's pixel centres and a full
-    // extra pixel on each side so rounding cannot clip a contributing disc.
-    float2 lo=float2(group*uint2(GROUP_X,GROUP_Y))-BLOOM_RADIUS-1;
-    float2 hi=float2((group+1u)*uint2(GROUP_X,GROUP_Y))+BLOOM_RADIUS+1;
-    uint step=action/400u;
-    for(uint i=lane;i<{emitter.count};i+=GROUP_X*GROUP_Y){{
-        uint ageSteps=(step+i)%{emitter.lifetime_steps}u;
-        float age=float(ageSteps)/120.0;
-        uint spawnTick=(step>=ageSteps?step-ageSteps:0)*400u;
-        float3 p={origin}+launchVelocity[i]*age*exp(-{_literal(emitter.drag)}*age)
-                 +0.5*{_literal(emitter.gravity)}*age*age-cam.eye;
-        float z=dot(p,forward);
-        if(z<cam.lens.z || z>cam.lens.w)continue;
-        float2 center=0.5+float2(dot(p,right)/cam.lens.y,-dot(p,up))/(2*tangent*z);
-        float size=lerp({_literal(emitter.size_start)},{_literal(emitter.size_end)},age/({_literal(emitter.lifetime_steps/120)}));
-        float radius=max(0.6,size*FRAME_WIDTH/z);
-        if(any(center*raster+radius<lo) || any(center*raster-radius>hi))continue;
-        uint slot;
-        InterlockedAdd(dustCount,1,slot);
-        dustList[slot]=float4(center,radius,z);
-    }}
-    GroupMemoryBarrierWithGroupSync();
-}}
-float3 dust(float3 color,float2 uv,float depth,uint action,Camera cam){{
-    float alpha=0;
-    for(uint i=0;i<dustCount;++i){{
-        float4 particle=dustList[i];
-        if(particle.w>depth+{_literal(emitter.depth_bias)})continue;
-        float2 delta=(uv-particle.xy)*float2(FRAME_WIDTH,FRAME_HEIGHT)/particle.z;
-        alpha=max(alpha,0.8*saturate(1-dot(delta,delta)));
-    }}
-    return lerp(color,{_literal(tint[:3])},alpha);
-}}
-"""
-
-
 def _film_profile_source(template, *, production):
     """Choose only the few profile-specific regions of the shared film shader."""
     # Remove directives and inactive lines before DXC so the reference WARP
@@ -652,7 +668,7 @@ def _film_profile_source(template, *, production):
 
 
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None):
-    (_, recipes, bounds, scene, settings, emitter), dispatch, _ = admit_film(
+    (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
     )
     feedback = history.read_feedback(document)
@@ -660,17 +676,15 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     production = dispatch.profile == "production-v1"
     # The recipe library organizes scene geometry. Only object-bound solids
     # and their dependencies enter the shader.
-    solid_ids = set()
-    def mark(recipe):
-        if recipe["id"] not in solid_ids:
-            solid_ids.add(recipe["id"])
-            for child in recipe["children"]:
-                mark(child)
-    for obj in scene.objects.values():
-        mark(recipes[obj.geometry])
+    solid_ids=set()
+    todo=[obj.geometry for obj in scene.objects.values()]
+    while todo:
+        identifier=todo.pop()
+        if identifier in solid_ids:continue
+        solid_ids.add(identifier);todo.extend(c["id"] for c in recipes[identifier]["children"])
     names = {key: f"field{i}" for i, key in enumerate(sorted(solid_ids))}
     solid_functions = "\n".join(
-        f"float {names[key]}(float3 p){{{_sdf(recipe,names)}}}"
+        f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
     timing, onsets = film_timing(scene, settings)
@@ -688,6 +702,19 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     bloom = effects.get("bloom", {})
     if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
         raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
+    # Bound world ray origins/points from the actual swept tree, authored
+    # camera eyes (including transitions) and all finite reflection travel.
+    # Large numerical ranges retain the old swept broad phase, not a limit.
+    refit_coord_limit = 0.0
+    if production:
+        eye=max(abs(v) for shot in scene.shots for p in
+                ([shot.position]+([k.value for k in shot.position_track.keys] if shot.position_track else []))
+                for v in p)
+        root_low,root_high,_=scene.film_tree
+        extent=max(1.0,eye,*map(abs,root_low),*map(abs,root_high))
+        envelope=4*(extent+(rendering["reflection_bounces"]+2)*(rendering["max_distance"]+16*rendering["epsilon"]))
+        if math.isfinite(envelope) and envelope<=1048576:
+            refit_coord_limit=envelope
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
@@ -698,6 +725,15 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "GROUP_X": dispatch.thread_group[0], "GROUP_Y": dispatch.thread_group[1],
             "BLOOM_RADIUS": int(bloom.get("radius", 0)),
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
+            **({"RAY_SAMPLES":rendering["samples"],
+                "FILM_STEP_TICKS":history.STEP_TICKS,
+                "REFIT_COORD_LIMIT":_literal(refit_coord_limit),
+                "FILM_CACHE_CAMERA":int(usage["cache_camera"]),
+                "FILM_CACHE_FRAMES":int(usage["cache_frames"]),
+                "FILM_CACHE_BVH":int(usage["cache_bvh"]),
+                "FILM_DIRECT_LIGHTS":int(usage["direct_lights"]),
+                "FILM_CACHE_LIGHTS":int(usage["cache_lights"]),
+                "FILM_PARTICLE_CHUNK":usage["particle_chunk"]} if production else {}),
             "SHADOWS": int(rendering["shadows"]), "REFLECTIONS": rendering["reflection_bounces"],
             "MISS_RADIANCE": _literal(rendering["miss_radiance"]), "EXPOSURE": _literal(tone.get("exposure", 1)),
             "GAMMA": _literal(tone.get("gamma", 2.2)), "TONEMAP_ENABLED": int("tonemap" in effects),
@@ -705,12 +741,12 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "BLOOM_THRESHOLD": _literal(bloom.get("threshold", 1)),
         }.items()
     )).replace("/* FILM_DATA */", "\n".join((
-        solid_functions, timeline, _camera(scene),
-        *([_broad_phase(scene, bounds, rendering["epsilon"])] if production else []),
-        _objects(scene, bounds, recipes, names, rendering["epsilon"], shared=shared),
-        _lights(scene, settings, onsets),
-        (_particle_code if production else _qualification_particle_code)(emitter, scene),
-    ))).replace("FILM_ENTRY", entry_point)
+        solid_functions, timeline, "" if production else _camera(scene),
+        _packed_functions(scene,names) if production else _objects(scene,bounds,recipes,names,rendering["epsilon"],shared=shared),
+        f"#define LIGHT_COUNT {len(scene.lights)}u" if production else _lights(scene,settings,onsets),
+        "" if production else _qualification_particle_code(emitter,scene),
+    ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
+                 if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
 
 
 class FrameOracle:
@@ -725,12 +761,15 @@ class FrameOracle:
         self.feedback = history.read_feedback(document)
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
-        self.renderer = nw13_render.Renderer(self.scene, prepared.document, width=self.width, height=self.height, **{
+        self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
+                                             production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
                                             "shadows", "reflection_bounces", "miss_radiance")
         })
 
     def light_gains(self, tick):
+        if self.scene.film_lanes:
+            return {key:float(film_effects.active(spans,tick)) for key,spans in self.scene.film_lanes[2].items()}
         flash = self.settings.get("flash")
         if flash:
             return {flash["light"]: float(any(onset <= tick < onset + flash["duration_ticks"] for onset in self.onsets))}
@@ -750,8 +789,9 @@ class FrameOracle:
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
         image, depth = self.renderer.render_region(tick, expanded, action_tick=action, light_gain=self.light_gains(tick))
-        if self.emitter is not None:
-            image = self.renderer.render_particles(image, depth, self.emitter.to_dict(), tick, action_tick=action,
+        for emitter in film_effects.lanes(self.emitter):
+            if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
+            image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
         image = nw13_production._tone_image(self.settings, image, w, h)
         if expanded != (x0,y0,x1,y1):
@@ -817,7 +857,10 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     import nw08_editor as editor
     import nwp_package as nwp
 
-    geometry.prepare(geometry_document)
+    if production["rendering"].get("work_profile")=="production-v1":
+        geometry_dag.from_document(geometry_document)
+    else:
+        geometry.prepare(geometry_document,historical=True)
     camera_scene = scenes.compile_scene(scene_document)
     visible = {obj.geometry for obj in camera_scene.objects.values()}
     nodes = {}
@@ -832,10 +875,9 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
         )
         return identifier
 
-    def visit(recipe, depth=0, solid=False):
-        identifier = recipe["id"]
-        solid = solid or identifier in visible
-        children = [visit(child, depth + 1, solid) for child in recipe.get("children", [])]
+    def materialize(recipe,depth,solid):
+        identifier=recipe["id"]
+        children=[c["id"] for c in recipe.get("children",())]
         operator = recipe["operator"]
         if operator == "nw.geom.union" and not solid:
             operator = LIBRARY
@@ -856,8 +898,18 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
         return {name: [str(value) for value in values] if isinstance(values, list) else [str(values)]
                 for name, values in params.items()}
 
-    root = visit(geometry_document["root"])
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "audio_cue_bindings")
+    raw=geometry_document["root"]
+    entries={};todo=[(raw,0,False)]
+    while todo:
+        node,depth,solid=todo.pop();solid=solid or node["id"] in visible
+        prior=entries.get(id(node))
+        if prior and (prior[1] or not solid):continue
+        entries[id(node)]=(depth,solid)
+        todo.extend((c,depth+1,solid) for c in node.get("children",()))
+    for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
+        materialize(recipe,*entries[id(recipe)])
+    root=raw["id"]
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings")
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:
@@ -901,7 +953,7 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
     rendering = settings["rendering"]
-    if rendering["max_distance"] > 64.0:
+    if dispatch.profile != "production-v1" and rendering["max_distance"] > 64.0:
         raise ValueError("inline ray lowering admits rays of at most 64 units")
     shaders, diagnostics = compiler.lower_to_fused_hlsl(
         document, target="cs_6_5", thread_group=dispatch.thread_group,
@@ -921,8 +973,9 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
     header = output / "nw13_inline_ray_payload.h"
     hex_rows = [",".join(f"0x{value:02x}" for value in dxil[start:start+24])
                 for start in range(0, len(dxil), 24)]
+    as_budget=film_resources.policy(rendering)["max_acceleration_bytes"]
     header.write_text(
-        "#pragma once\n#include <d3d12.h>\n"
+        f"#pragma once\n#define NW_FILM_AS_BUDGET {as_budget}ull\n#define NW_FILM_SCENE_TABLE {int(dispatch.profile=='production-v1')}\n#define NW_FILM_PREPARED_TABLE {int(dispatch.profile=='production-v1')}\n#include <d3d12.h>\n"
         "inline constexpr D3D12_RAYTRACING_AABB kFilmRayBounds[]={\n" + ",\n".join(tuples) + "\n};\n"
         "inline constexpr unsigned char kFilmRayDxil[]={\n" + ",\n".join(hex_rows) + "\n};\n",
         encoding="utf-8", newline="\n",

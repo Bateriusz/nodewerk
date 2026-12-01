@@ -320,7 +320,7 @@ def emitted_requirements(package: nwp.NwpPackage) -> dict[str, Any]:
     }
     if package.audio_song is not None:
         payload["audio_capability"] = {
-            "format": "NWAS", "version": 1, "clock": "wasapi_endpoint",
+            "format": "NWAS", "version": int.from_bytes(package.audio_song[4:8], "little"), "clock": "wasapi_endpoint",
             "song_sha256": hashlib.sha256(package.audio_song).hexdigest(),
         }
     return payload
@@ -893,12 +893,17 @@ def _attach_audio_manifest(manifest: dict[str, Any], song: bytes,
     manifest["audio"] = {
         "format": "NWAS", "version": int(decoded["version"]),
         "duration_ticks": duration,
-        "sample_rate": 48000, "channels": 2 if decoded["version"] == 2 else 1,
+        "sample_rate": 48000, "channels": 1 if decoded["version"] == 1 else 2,
         "bits_per_sample": 16,
         "clock": "wasapi_endpoint", "initialization_failure": "fail",
         "song_sha256": hashlib.sha256(song).hexdigest(),
         "song_bytes": len(song), "package_section": "AUDI",
     }
+    if decoded["version"] == 3:
+        # The generated specialized player binds this exact immutable payload;
+        # its pool can use the actual admitted peak rather than the default host
+        # budget. An unrelated score cannot borrow it: the digest is checked.
+        manifest["audio"]["active_voice_budget"] = audio_song.peak_voices(decoded)
     if presentation_cues is not None:
         manifest["audio"]["presentation_cues"] = dict(presentation_cues)
     retained = manifest["retained"]
@@ -913,11 +918,17 @@ def _audio_playback_source(audio: Mapping[str, Any], *, benchmark=False) -> str:
     expected = audio["song_sha256"]
     if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
         raise ExportError("invalid audio manifest digest")
+    resources = ""
+    if audio.get("version") == 3:
+        active = audio.get("active_voice_budget")
+        if type(active) is not int or not 1 <= active <= int(audio["song_bytes"]) // 28:
+            raise ExportError("invalid specialized active voice budget")
+        resources = f", nw::audio::AudioResources{{{int(audio['song_bytes'])}u, {active}u}}"
     return f"""    const auto& song_bytes = player.package().audio_song;
     nw::audio::Song song{{}};
     if (!song_bytes || song_bytes->size() != {int(audio["song_bytes"])}u ||
         nw::package::Sha256Hex(*song_bytes) != "{expected}" ||
-        !nw::audio::DecodeSong(song_bytes->data(), song_bytes->size(), song)) return 70;
+        !nw::audio::DecodeSong(song_bytes->data(), song_bytes->size(), song{resources})) return 70;
 #if NW_AUDIO_MEASURE_SYNTHESIS_ONLY
     // Nonshipping attribution probe: retain the real decoder/synthesis path
     // with the identical input, without linking the Windows output layer.
@@ -1019,6 +1030,7 @@ def generate_player_source(
     implementation_mask = _specialized_implementation_mask(manifest)
     retained = manifest.get("retained", {})
     film_controls = "nw.shader.film" in retained.get("code", ())
+    gpu_stage_controls = film_controls and manifest.get("film_workload", {}).get("profile") == "production-v1"
     runtime_implementations = {
         str(item) for item in retained.get("runtime_implementations", [])
     }
@@ -1273,6 +1285,8 @@ def generate_player_source(
            "    bool audio_evidence = false;\n#endif\n" if manifest.get("audio") else "") +
         "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
         + ("    const char* film_capture = nullptr;\n" if film_controls else "") +
+        ("    std::vector<std::uint64_t> stage_ticks;\n"
+         "    bool cold_history = false;\n" if gpu_stage_controls else "") +
         "    bool emit_image_hash = false;\n"
         "#if NW07_CAPTURE_CONTROLS\n"
         "    std::string capture_directory;\n"
@@ -1300,6 +1314,16 @@ def generate_player_source(
            "        } else if (std::strcmp(argv[index], \"--film-capture\") == 0 && index + 1 < argc) {\n"
            "            film_capture = argv[++index];\n"
            "            emit_image_hash = true;\n" if film_controls else "")
+        + ("        } else if (std::strcmp(argv[index], \"--gpu-stage-profile\") == 0) {\n"
+           "            config.profile_gpu_stages = true;\n"
+           "        } else if (std::strcmp(argv[index], \"--gpu-stage-tick\") == 0) {\n"
+           "            if (index + 1 >= argc) return 10;\n"
+           "            const char* value = argv[++index]; char* end = nullptr;\n"
+           "            const auto tick = std::strtoull(value, &end, 10);\n"
+           "            if (*value < '0' || *value > '9' || *end != 0 || tick > 0xffffffffULL) return 10;\n"
+           "            stage_ticks.push_back(tick);\n"
+           "        } else if (std::strcmp(argv[index], \"--gpu-stage-cold-history\") == 0) {\n"
+           "            cold_history = true;\n" if gpu_stage_controls else "")
         +
         "        } else if (std::string(argv[index]) == \"--force-non-aliased-plan\") {\n"
         "            config.force_non_aliased_plan = true;\n"
@@ -1337,6 +1361,23 @@ def generate_player_source(
         "#endif\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
            "    config.record_present_qpc = audio_evidence;\n#endif\n" if manifest.get("audio") and native_benchmark else "")
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "    if (!stage_ticks.empty()) {\n"
+           "        if (!config.profile_gpu_stages || has_explicit_tick || max_frames != 0) return 10;\n"
+           "        has_explicit_tick = true;\n"
+           "        config.profile_history_reuse = !cold_history;\n"
+           "    } else if (cold_history) return 10;\n"
+           "    if (config.profile_gpu_stages && !has_explicit_tick) {\n"
+           "        std::fprintf(stderr, \"NW_GPU_STAGE_REQUIRES_FIXED_TICK\\n\");\n"
+           "        return 10;\n"
+           "    }\n"
+           "#if NW07_CAPTURE_CONTROLS\n"
+           "    if (config.profile_gpu_stages && !capture_ticks.empty()) return 10;\n"
+           "#endif\n"
+           + ("#if !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
+              "    if (config.profile_gpu_stages && audio_evidence) return 10;\n"
+              "#endif\n" if manifest.get("audio") else "")
+           + "#endif\n" if gpu_stage_controls else "")
         + "    nw::player::PackagePlayer player(config);\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
            "    const auto startup_begin = std::chrono::steady_clock::now();\n"
@@ -1366,6 +1407,13 @@ def generate_player_source(
         "    }\n"
         "#endif\n"
         "    if (has_explicit_tick) {\n"
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "        const auto repeats = !stage_ticks.empty() ? static_cast<unsigned long long>(stage_ticks.size()) :\n"
+           "            (config.profile_gpu_stages && max_frames != 0 ? max_frames : 1ULL);\n"
+           "        for (unsigned long long repeat = 0; repeat < repeats; ++repeat) {\n"
+           "            if (!stage_ticks.empty()) explicit_tick = stage_ticks[static_cast<std::size_t>(repeat)];\n"
+           "#endif\n" if gpu_stage_controls else "")
+        +
         "        const auto frame = player.renderAtTick(static_cast<std::uint64_t>(explicit_tick));\n"
         "        if (frame != nw::player::ExitCode::Success) {\n"
         "#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
@@ -1374,6 +1422,14 @@ def generate_player_source(
         "            return player.Report(true);\n"
         "#endif\n"
         "        }\n"
+        + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+           "        }\n"
+           "        if (config.profile_gpu_stages && player.frames_rendered() != repeats) {\n"
+           "            std::fprintf(stderr, \"NW_GPU_STAGE_INCOMPLETE_FRAMES\\n\");\n"
+           "            return 60;\n"
+           "        }\n"
+           "#endif\n" if gpu_stage_controls else "")
+        +
         "        std::printf(\"NW05_EXPLICIT_TICK=%llu\\n\", static_cast<unsigned long long>(explicit_tick));\n"
         "#ifdef _WIN32\n"
         + ("#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
@@ -2584,6 +2640,36 @@ def _build_graph_derived_package(
             )
             next_parameter_id += 1
 
+    table_parameter=next((p for p in compiled_package.parameters if p.type=="film_scene_v1"),None)
+    prepared_resource=next((r for r in compiled_package.resources if r.name=="film_prepared"),None)
+    prepare_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmPrepare"),None)
+    refit_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmRefit"),None)
+    particle_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmParticles"),None)
+    prepared_groups=refit_grid=particle_grid=None
+    if table_parameter is not None:
+        from film_scene_table import RESOURCE_ID
+        if any(r.resource_id==RESOURCE_ID for r in resources) or texture_by_render:
+            raise ExportError("film scene input cannot alias another graph input")
+        resources.append(next(r for r in compiled_package.resources if r.resource_id==RESOURCE_ID))
+        uploaded_resources.append(RESOURCE_ID)
+        parameters.append(nwp.replace(table_parameter,parameter_id=next_parameter_id))
+        if prepared_resource is not None:
+            from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,particle_groups_from_blob
+            if prepare_id is None or any(r.resource_id==prepared_resource.resource_id for r in resources):
+                raise ExportError("prepared film state cannot alias another graph resource")
+            resources.append(prepared_resource)
+            _,prepared_groups=prepared_layout_from_blob(table_parameter.value,False,refit=refit_id is not None,
+                                                       particles=particle_id is not None)
+            if refit_id is not None:
+                if refit_id!=prepare_id+1:
+                    raise ExportError("refit shader must follow prepared shader identity")
+                refit_grid=refit_groups_from_blob(table_parameter.value,False)
+            if particle_id is not None:
+                if refit_id is None or particle_id!=refit_id+1:
+                    raise ExportError("particle shader must follow refit shader identity")
+                particle_grid=particle_groups_from_blob(table_parameter.value,False)
+                if particle_grid is None:
+                    raise ExportError("particle projection requires a nonempty velocity table")
     root_signatures = list(compiled_package.root_signatures)
     if not root_signatures:
         raise ExportError(
@@ -2713,6 +2799,7 @@ def _build_graph_derived_package(
         )
 
     last_dispatch_output_id: int | None = None
+    prepared_done=False
     for render_node_id, spec in dispatch_passes:
         output_id = (
             resource_by_output.get((render_node_id, "image"))
@@ -2749,6 +2836,8 @@ def _build_graph_derived_package(
             if render_node_id is not None
             else None
         )
+        if table_parameter is not None:
+            texture_id=RESOURCE_ID
         if texture_id is not None:
             frame.append(
                 nwp.Instruction(
@@ -2760,7 +2849,13 @@ def _build_graph_derived_package(
                     ),
                 )
             )
+        if prepared_resource is not None and not prepared_done:
+            frame.extend(nwp.prepared_scene_commands(prepared_groups,prepare_id,refit_groups=refit_grid,
+                                                      particle_groups=particle_grid))
+            prepared_done=True
         for execution in executions:
+            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
+                continue
             frame.extend(
                 [
                     nwp.Instruction(
@@ -2824,7 +2919,10 @@ def _build_graph_derived_package(
         ]
     )
 
-    shaders = [
+    # Production film dispatches use the exact admitted 8x8 shader groups,
+    # including the one-dimensional preparation grid. Legacy graph lowering
+    # still uses its existing row-oriented thread-group convention.
+    shaders = shader_records if prepared_resource is not None else [
         nwp.replace(
             shader,
             thread_group_x=max(1, min(1024, width)),
@@ -3983,6 +4081,13 @@ def export_graph(
                 )
             except nw03.CompilerError:
                 raise
+            if settings.frozen_embedded_specialization and any(
+                parameter.type == "film_scene_v1" for parameter in package.parameters
+            ):
+                raise ExportError(
+                    "NFS1 film scene tables require the full package player",
+                    dependency_path=["film_scene_v1", "frozen_embedded_specialization"],
+                )
             if audio_payload:
                 package = replace(package, audio_song=audio_payload, flags=package.flags | nwp.AUDIO_EXTENSION_FLAG)
                 package_bytes = nwp.encode_package(package)

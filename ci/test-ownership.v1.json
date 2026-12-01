@@ -132,7 +132,9 @@
       "patterns": [
         "tests/test_nw13_*.py",
         "tests/test_nw14_*.py",
-        "tests/test_nw15_*.py"
+        "tests/test_nw15_*.py",
+        "tests/test_film_scene_scalability.py",
+        "tests/test_geometry_dag_scale.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
       "platform_gate": "windows-film"

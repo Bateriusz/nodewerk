@@ -165,13 +165,13 @@ def compile_emitter(document: Mapping[str, Any]) -> Emitter:
         try:
             origin_track = nw13_scene._parse_track("transform.position", {
                 **raw_track, "value_type": "vec3",
-            }, 48_000 * 60 * 60)
+            }, 0xfffffffe)
         except nw13_scene.SceneError as error:
             raise ParticleError(f"invalid emitter origin track: {error}", error.diagnostics) from error
     return Emitter(
         id=identifier,
         seed=_integer(document.get("seed", 0), "seed", minimum=0, maximum=4294967295),
-        count=_integer(document.get("count", 64), "count", minimum=1, maximum=65536),
+        count=_integer(document.get("count", 64), "count", minimum=1, maximum=0xfffffffe),
         origin=_vec3(document.get("origin", [0, 0, 0]), "origin"),
         direction=_normalize(_vec3(document.get("direction", [0, 1, 0]), "direction")),
         speed_min=speed_min,
@@ -179,7 +179,7 @@ def compile_emitter(document: Mapping[str, Any]) -> Emitter:
         spread_degrees=_number(document.get("spread_degrees", 15.0), "spread_degrees", minimum=0.0, maximum=180.0),
         gravity=_vec3(document.get("gravity", [0, -9.81, 0]), "gravity"),
         drag=_number(document.get("drag", 0.0), "drag", minimum=0.0, maximum=1.0),
-        lifetime_ticks=_integer(document.get("lifetime_ticks", 4800), "lifetime_ticks", minimum=1, maximum=34560000),
+        lifetime_ticks=_integer(document.get("lifetime_ticks", 4800), "lifetime_ticks", minimum=1, maximum=0xffffffff),
         size_start=_number(document.get("size_start", 0.05), "size_start", minimum=0.0, maximum=1.0e6),
         size_end=_number(document.get("size_end", 0.01), "size_end", minimum=0.0, maximum=1.0e6),
         material=str(document.get("material", "default")),
@@ -277,6 +277,9 @@ class ParticleHistory:
         return len(self.checkpoints) * self.emitter.count * 80 + len(self.particles) * 80
 
     def reset(self) -> None:
+        if self.emitter.count * 160 > self.max_memory_bytes:
+            message=f"particle history requires {self.emitter.count * 160} bytes, available {self.max_memory_bytes}; reduce active particles or increase max_memory_bytes"
+            raise ParticleError(message,[_diagnostic("particles_memory_budget_exceeded",message)])
         self.step = 0
         self.particles = tuple(_spawn(self.emitter, index, 0) for index in range(self.emitter.count))
         self.checkpoints = {0: self.particles}

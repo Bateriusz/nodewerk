@@ -47,6 +47,11 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     generated = (tmp_path/"export"/"common.player.cpp").read_text()
     for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
         assert fragment in generated
+    assert '--gpu-stage-profile' in generated
+    assert '--gpu-stage-tick' in generated and '--gpu-stage-cold-history' in generated
+    assert 'config.profile_history_reuse = !cold_history' in generated
+    assert 'NW_GPU_STAGE_REQUIRES_FIXED_TICK' in generated
+    assert 'config.profile_gpu_stages && audio_evidence' in generated
     model = artifact.manifest["film_workload"]
     assert artifact.size_report["stateful"]["memory_budget_bytes"] == measure.film_memory_budget(path)
     with pytest.raises(export.ExportError, match="budget"):
@@ -54,14 +59,37 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
                 settings=export.ExportSettings(memory_budget=export.DEFAULT_MEMORY_BUDGET),
                 dxc_executable=nw09_export._test_dxc(tmp_path/"dxc"))
     assert model["raster"] == [1920, 1080]
-    assert model["max_particle_evaluations"] == 2 * 240 * 135 * doc["particles"]["emitter"]["count"]
+    assert model["cache_frames"] and model["cache_bvh"]
+    assert model["cached_frame_setup_iterations_per_group"]==0
+    assert model["max_object_frame_initializations"]==34
+    from film_scene_table import particle_bytes,particle_groups
+    particle_count=doc["particles"]["emitter"]["count"]
+    assert model["particle_prepared_bytes"]==2*particle_bytes(particle_count)
+    assert model["prepared_scene_bytes"]==5792+model["particle_prepared_bytes"]
+    assert model["particle_dispatch_groups"]==list(particle_groups(particle_count,True))
+    assert model["particle_projection_mode"]=="global-axis-bins"
+    assert model["prepared_dispatch_groups"]==[1,1,2]
+    assert model["refit_dispatch_groups"]==[33,1,2]
+    assert model["max_bvh_refit_leaf_updates"]==34
+    assert model["refit_group_shared_bytes"]==1536
+    assert model["group_cache_frame_loads_per_group"]==17
+    assert model["group_shared_bytes"]<=8192
+    assert model["max_particle_evaluations"] == 2 * particle_count
+    assert model["max_particle_projection_slots"] == 2 * particle_count
     assert model["max_particle_evaluations"] < model["max_particle_coverage_tests"] // 90
     assert model["work_units"] <= model["work_limit"]
     assert artifact.package.history[0].state_bytes == 1920 * 1080 * 16
     assert artifact.package.audio_song == production.playback_song(ROOT, doc, graph=graph)
     assert not nwp.validate_package_model(artifact.package)
+    prepare=next(s for s in artifact.package.shaders if s.entry_point=="FilmPrepare")
+    refit=next(s for s in artifact.package.shaders if s.entry_point=="FilmRefit")
+    particle=next(s for s in artifact.package.shaders if s.entry_point=="FilmParticles")
+    assert (prepare.shader_id,refit.shader_id,particle.shader_id)==(3,4,5)
+    assert [tuple(o.value for o in cmd.operands) for cmd in artifact.package.frame
+            if cmd.opcode=="frame.dispatch" and cmd.operands[3].value in (3,4,5)]==[
+                (1,1,2,3),(33,1,2,4),(*particle_groups(particle_count,True),5)]
     assert all(tuple(o.value for o in cmd.operands[:3]) == (240, 135, 1) for cmd in artifact.package.frame
-               if cmd.opcode in ("frame.dispatch", "frame.simulation_step"))
+               if cmd.opcode in ("frame.dispatch", "frame.simulation_step") and cmd.operands[3].value not in (3,4,5))
 
 
 def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
@@ -77,10 +105,40 @@ def test_swept_broad_phase_covers_all_objects_and_respects_hierarchy():
         return leaves(child[0])+leaves(child[1])
     assert sorted(leaves(tree)) == list(range(len(scene.objects)))
     hlsl = film.emit(graph, root, entry_point="NativeFilm")
-    assert "firstbitlow(mask)" in hlsl and "found && occlusion" in hlsl
+    assert "node=next;continue;" in hlsl and "&& occlusion)return true;" in hlsl and "firstbitlow(mask)" not in hlsl
     assert hlsl.index("hit.localHit=p;") < hlsl.index("uint i=hit.objectId;") < hlsl.index("normal[axis]+=")
-    assert "i+=GROUP_X*GROUP_Y" in hlsl
-    assert hlsl.index("prepareDust(lane,group.xy,action,cam)") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
+    assert "chunk<=lastChunk;++chunk" in hlsl
+    assert "void FilmParticles(" in hlsl
+    raster=hlsl.split("void applyDust(",1)[1]
+    assert "trackAt(" not in raster and "exp(" not in raster
+    assert "particleTileMask(stateBase,chunk" in raster
+    assert "rangeMask(firstParticle,endParticle,first)" in raster
+    particle_code=hlsl.split("groupshared uint2 particleIntervals[64]",1)[1].split("void NativeFilm(",1)[0]
+    assert "gatherParticleMask" in particle_code and "Interlocked" not in particle_code
+    dust_code=particle_code.split("void applyDust(",1)[1]
+    assert "GroupMemoryBarrierWithGroupSync" not in dust_code
+    assert "i>=word(68)" in dust_code
+    assert "#define FILM_CACHE_FRAMES 1" in hlsl
+    assert "#define FILM_CACHE_BVH 1" in hlsl
+    assert "#define FILM_DIRECT_LIGHTS 1" in hlsl
+    assert "#define FILM_CACHE_LIGHTS 1" in hlsl
+    assert "#define FILM_PARTICLE_CHUNK 64" in hlsl
+    assert hlsl.index("cachedFrames[i]=readPreparedFrame(stateBase,i)") < hlsl.index("value=scenePixel")
+    assert "void FilmPrepare(" in hlsl
+    assert "ObjectFrame f=frameAt(objectIndex,action)" in hlsl
+    assert hlsl.count("frameAt(objectIndex,action)")==1
+    assert "void FilmRefit(" in hlsl
+    assert "branch=refitLeaf(f,branch)" in hlsl
+    assert "word(objectAddress+72)!=0xffffffffu" in hlsl
+    assert "storePreparedBranch(base,i,branch)" in hlsl
+    assert "cachedBranches[i]=readPreparedBranch(stateBase,i)" in hlsl
+    assert "preparedLeafIndex(stateBase,i)" in hlsl
+    assert "marchFieldScalar(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z," in hlsl
+    march_caller = hlsl.split("bool traceObject(",1)[1].split("bool trace(",1)[0]
+    assert "TRACE_STEPS" not in march_caller and "objectFieldScalar(" not in march_caller
+    assert "objectFieldScalar(pose.fieldId,q.x,q.y,q.z)" in hlsl
+    assert "slot+=PARTICLE_LANES" in hlsl
+    assert hlsl.index("applyDust(lane,group.xy,corner,t,stateBase,cam);\n    GroupMemoryBarrierWithGroupSync();") < hlsl.index("if (pixel.x>=FRAME_WIDTH")
 
 
 def test_sparse_oracle_equals_full_pixels_including_edges_and_history():
@@ -209,6 +267,13 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     _,_,work=film.admit_film(graph,root)
     assert work["max_swept_aabb_tests"]==work["max_particle_coverage_tests"]==0
     assert work["max_particle_evaluations"]>0
+    production_particle_markers = (
+        "void FilmParticles(", "gatherParticleMask",
+        "applyDust(lane,group.xy,corner,t,stateBase,cam)",
+        "particleTileMask(stateBase,chunk", "firstbitlow(bits)",
+    )
+    assert all(text not in hlsl for text in production_particle_markers)
+    assert "marchFieldScalar" not in hlsl and "packedField" not in hlsl
     assert all(text not in hlsl for text in ("candidateMask", "prepareDust", "dustList", "@film-"))
     assert "for (uint index=0;index<OBJECT_COUNT;++index)" in hlsl
 
@@ -220,7 +285,14 @@ def test_qualified_reference_profiles_do_not_enable_production_acceleration(fixt
     _,_,work=film.admit_film(graph,root)
     hlsl=film.emit(graph,root,entry_point="Main")
     assert work["max_swept_aabb_tests"]>0 and work["max_particle_coverage_tests"]>work["max_particle_evaluations"]>0
-    assert all(text in hlsl for text in ("candidateMask", "prepareDust", "dustList"))
+    # Require the actual global projection/binning path, not the removed
+    # shared append list. Keep the qualified reference path independent.
+    assert "word(40)" in hlsl
+    assert all(text in hlsl for text in production_particle_markers)
+    assert "marchFieldScalar(pose.fieldId," in hlsl and "[noinline] float packedField" in hlsl
+    assert all(text not in hlsl for text in ("candidateMask", "dustList", "dustCount"))
+    assert work["max_particle_bin_atomic_ops"] == 0
+    assert work["max_particle_bin_membership_tests"] > 0
 
 
 def test_exact_sixty_rounded_microseconds_and_first_display_event(tmp_path, monkeypatch):
@@ -294,6 +366,12 @@ def test_inline_ray_query_is_only_a_candidate_source_for_ordered_solid_hits(fixt
     doc = production.load_production(ROOT, f"fixtures/{fixture}.production.json")
     graph, _ = production.film_graph(ROOT, doc)
     hlsl = film.emit(graph, graph.nodes["film"], entry_point="Main")
+    if fixture.startswith("nw14/"):
+        query=hlsl.split("while(query.Proceed())",1)[1].split("#else",1)[0]
+        assert "CandidatePrimitiveIndex" in query and "traceObject(" in query
+        assert "CommitProcedural" not in hlsl and "query.Abort" not in hlsl and "rayCandidates" not in hlsl
+        assert "candidate==hit.distance && i>=hit.objectId" in hlsl
+        return
     query = hlsl.split("while (query.Proceed())", 1)[1].split("#else", 1)[0]
     collecting, ordered = query.split("for (uint mask=rayCandidates", 1)
     assert "CandidatePrimitiveIndex" in collecting and "rayCandidates|=1u << index" in collecting
@@ -320,6 +398,64 @@ def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_obser
     retained = (tmp_path/"out"/"independent-smoke-diagnostics.json").read_text()
     assert str(tmp_path) not in retained
     assert json.loads(retained)["b"]["smoke"]["capture_sha256"]=="e"*64
+    report=tmp_path/"out"/"determinism-diagnostic-error.json"
+    assert json.loads(report.read_text())=={"error_type":"EvidenceError"}
+
+
+def test_independent_readback_diagnostics_keep_original_failure_with_matching_repeats(tmp_path, monkeypatch):
+    import struct
+    import nw13_artifact_measure as measure
+
+    payload=b"test-audio"
+    dimensions=(2,1)
+    first=struct.pack("<8f",.25,.25,.25,1,0,0,0,1)
+    second=struct.pack("<8f",.5,.25,.25,1,0,0,0,1)
+    filename="tick-148800.rgba32f"
+    output=tmp_path/"out"
+
+    def export(graph,directory,*args,**kwargs):
+        directory.mkdir(parents=True)
+        return directory.name[-1]
+
+    def observe(directory,raw):
+        directory.mkdir(parents=True,exist_ok=True)
+        (directory/filename).write_bytes(raw)
+        return {"status":"pass","returncode":0,"capture":filename,
+                "capture_sha256":measure._sha256(raw)}
+
+    def smoke(result,directory,*args,**kwargs):
+        return observe(directory,first if result=="a" else second)
+
+    calls=[]
+    def repeat(executable,directory,dimensions,*,tick,adapter,timeout):
+        assert tick==148800 and 0<timeout<=30
+        calls.append(executable.parent.name)
+        # Even if every repeat from both binaries agrees, the observed
+        # original mismatch is still authoritative.
+        return observe(directory,first)
+
+    monkeypatch.setattr(measure,"_export",export)
+    monkeypatch.setattr(measure,"_description",lambda result:{
+        "executable_sha256":"a"*64,"package_sha256":"b"*64,"manifest_file_sha256":"c"*64,
+        "dependency_identities":[],"audio_song_sha256":measure._sha256(payload)})
+    monkeypatch.setattr(measure,"_smoke",smoke)
+    monkeypatch.setattr(measure,"_capture",repeat)
+    # Use a fixed monotonic clock so the test cannot fail due to machine load.
+    monkeypatch.setattr("time.monotonic",lambda:1.0)
+    with pytest.raises(measure.evidence.EvidenceError,match="standalones disagree"):
+        measure._independent_observations(None,output,tmp_path/"build",None,None,payload,dimensions)
+    report=json.loads((output/"determinism-repro.json").read_text())
+    assert report["original_difference"]["different_pixels"]==1
+    assert report["original_difference"]["different_float_words"]==1
+    assert report["original_difference"]["max_abs"]==.25
+    assert calls==["independent-a","independent-b"]*10
+    assert len(report["repeats"])==20
+    assert all(row["against_a"]["different_pixels"]==0 and
+               row["against_b"]["different_pixels"]==1 for row in report["repeats"])
+    assert (output/"independent-a"/filename).read_bytes()==first
+    assert (output/"independent-b"/filename).read_bytes()==second
+    assert not list((output/"determinism-repro").rglob("*.rgba32f"))
+    assert not (output/"determinism-diagnostic-error.json").exists()
 
 
 def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
@@ -352,3 +488,72 @@ def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
     assert (tmp_path / control).read_bytes() == b"{}\r\n"
     for name in sources:
         assert measure._tracked_source(tmp_path, name, revision) == (name, payloads[name])
+
+
+
+def test_gpu_stage_profile_requires_complete_ordered_counter_intervals(monkeypatch):
+    import nw13_evidence as evidence
+    rows = [
+        "NW_GPU_STAGE_V1=0,800,frame,4294967295,0,800,100,1000,100000",
+        "NW_GPU_STAGE_V1=0,800,history_sample,3,1,400,110,400,100000",
+        "NW_GPU_STAGE_V1=0,800,history_copy,3,0,400,410,420,100000",
+        "NW_GPU_STAGE_V1=0,800,dispatch,5,1,800,430,700,100000",
+        "NW_GPU_STAGE_V1=0,800,dispatch,8,2,800,720,950,100000",
+    ]
+    parsed = evidence.parse_gpu_stage_profile("\n".join(rows))
+    assert parsed[0]["total"]["ms"] == 9
+    assert parsed[0]["stages"][0]["stage_tick"] == 400
+    assert parsed[0]["stages"][0]["ms"] == 2.9
+    # A repeat must preserve the stage identities and have a new queue interval.
+    repeat = []
+    for row in rows:
+        fields = row.split(",")
+        fields[0] = "NW_GPU_STAGE_V1=1"
+        fields[6] = str(int(fields[6])+1000)
+        fields[7] = str(int(fields[7])+1000)
+        repeat.append(",".join(fields))
+    assert len(evidence.parse_gpu_stage_profile("\n".join(rows+repeat))) == 2
+    for damaged in (
+        rows[1:], rows[:1], rows+[rows[-1]],
+        rows[:-1]+[rows[-1].replace(",720,950,",",690,950,")],
+        rows[:-1]+[rows[-1].replace(",720,950,",",720,1001,")],
+        rows[:-1]+[rows[-1].replace(",100000",",0")],
+        rows[:-1]+[rows[-1].replace("=0,800", "=1,800")],
+        rows+repeat[:-1],
+        rows[:-1]+[rows[-1].replace(",8,2,",",8,0,")],
+    ):
+        with pytest.raises(evidence.EvidenceError):
+            evidence.parse_gpu_stage_profile("\n".join(damaged))
+    # Explicit variable-tick diagnostics have a fixed non-History plan and
+    # can replace only the sampled step with a matching cache operation.
+    def at_tick(tick,frame,mode):
+        out=[f"NW_GPU_STAGE_V1={frame},{tick},frame,4294967295,0,{tick},{100+1000*frame},{1000+1000*frame},100000"]
+        past=max(0,tick//400-1)*400
+        shader=1 if mode=="history_sample" else 0
+        out.append(f"NW_GPU_STAGE_V1={frame},{tick},{mode},3,{shader},{past},{110+1000*frame},{400+1000*frame},100000")
+        if mode!="history_reuse_previous":
+            out.append(f"NW_GPU_STAGE_V1={frame},{tick},history_copy,3,0,{past},{410+1000*frame},{420+1000*frame},100000")
+        for instruction,shader,start,end in ((5,1,430,700),(8,2,720,950)):
+            out.append(f"NW_GPU_STAGE_V1={frame},{tick},dispatch,{instruction},{shader},{tick},{start+1000*frame},{end+1000*frame},100000")
+        return out
+    seq=[800,1200,1201]
+    variable=at_tick(800,0,"history_sample")+at_tick(1200,1,"history_reuse_current")+at_tick(1201,2,"history_reuse_previous")
+    assert len(evidence.parse_gpu_stage_profile("\n".join(variable),expected_ticks=seq))==3
+    for damaged in (variable[:-1],variable[:6]+variable[7:],at_tick(800,0,"history_reuse_previous")+variable[5:]):
+        with pytest.raises(evidence.EvidenceError):
+            evidence.parse_gpu_stage_profile("\n".join(damaged),expected_ticks=seq)
+    with pytest.raises(evidence.EvidenceError):
+        evidence.parse_gpu_stage_profile("\n".join(variable),expected_ticks=[800,1200,1202])
+    with pytest.raises(evidence.EvidenceError):
+        evidence.parse_gpu_stage_profile("\n".join(variable))
+    from types import SimpleNamespace
+    completed=SimpleNamespace(returncode=3221225477,stdout="",
+        stderr="NW_GPU_STAGE_TRACE=pso_begin,4\nprivate path C:/users/example\n"
+               "NW_GPU_STAGE_TRACE=dispatch,4,3,1,1\nNW_GPU_STAGE_TRACE=submit_begin\n"
+               "NW_GPU_STAGE_TRACE=pso_end,1/path\n")
+    monkeypatch.setattr(evidence.subprocess,"run",lambda *a,**k:completed)
+    fail=evidence.smoke_observation("test.exe",["--headless","--gpu-stage-profile"],failure_trace=True)
+    assert fail["status"]=="fail" and fail["returncode"]==3221225477
+    assert fail["failure_trace"]==["NW_GPU_STAGE_TRACE=pso_begin,4",
+          "NW_GPU_STAGE_TRACE=dispatch,4,3,1,1","NW_GPU_STAGE_TRACE=submit_begin"]
+    assert "failure_trace" not in evidence.smoke_observation("test.exe")

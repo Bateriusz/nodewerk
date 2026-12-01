@@ -13,6 +13,7 @@ second graph model, package format, or release player.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -206,6 +207,69 @@ class StudioApplication:
         return self.pipeline.apply_edit(
             self.session.set_parameter(node_id, name, value)
         )
+
+    def film_budgets(self, node_id: str) -> dict[str, dict[str, int]]:
+        node = self.session.node(node_id)
+        if node.operator_id != "nw.shader.film":
+            raise EditorError("select a production film node")
+        settings = json.loads(node.params["production"][0])
+        if settings["rendering"].get("work_profile") != "production-v1":
+            raise EditorError("resource budget editing requires production-v1")
+        return {"geometry": dict(settings.get("geometry_budget", {})),
+                "rendering": dict(settings["rendering"].get("resource_budget", {}))}
+
+    def set_film_budgets(self, node_id: str, geometry: Mapping[str, int],
+                         rendering: Mapping[str, int]) -> EditResult:
+        """Preflight the ordinary production compiler before committing an edit."""
+        import nw13_film
+        self.film_budgets(node_id)
+        if not isinstance(geometry, Mapping) or not isinstance(rendering, Mapping):
+            raise EditorError("budgets must be JSON objects")
+        candidate = copy.deepcopy(self.session.document)
+        root = candidate.nodes[node_id]
+        settings = json.loads(root.params["production"][0])
+        settings["geometry_budget"] = dict(geometry)
+        settings["rendering"]["resource_budget"] = dict(rendering)
+        token = json.dumps(settings, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        root.params["production"] = [token]
+        try:
+            nw13_film.admit_film(candidate, root)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise EditorError(str(exc)) from exc
+        return self.set_parameter(node_id, "production", [token])
+
+    def audio_score_budget(self) -> dict[str, int]:
+        return dict(self._selected_score().get("budget", {}))
+
+    def _selected_score(self) -> dict[str, Any]:
+        from nw13_audio import FORMAT, VERSION
+        path = self.export_settings.get("audio_song_path")
+        if not path:
+            raise EditorError("select a procedural song in Export Settings")
+        try:
+            score = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(score, dict) or score.get("format") != FORMAT or score.get("version") != VERSION:
+                raise EditorError("score budget editing requires a versioned instrument sequence")
+            return score
+        except (OSError, ValueError) as exc:
+            raise EditorError(str(exc)) from exc
+
+    def save_audio_score_budget_as(self, path: str | os.PathLike[str],
+                                   budget: Mapping[str, int]) -> None:
+        """Validate the authored score and select a new, non-overwriting copy."""
+        import nw13_film
+        score = self._selected_score()
+        if (not isinstance(budget, Mapping) or set(budget) - {"max_memory_bytes", "max_voices"}
+                or any(type(v) is not int or v <= 0 for v in budget.values())):
+            raise EditorError("score budget requires positive integer max_memory_bytes/max_voices")
+        score["budget"] = dict(budget)
+        try:
+            nw13_film.compile_film_song(score, self.session.document)
+            with Path(path).open("x", encoding="utf-8", newline="\n") as out:
+                out.write(json.dumps(score, indent=2, allow_nan=False) + "\n")
+        except (OSError, ValueError) as exc:
+            raise EditorError(str(exc)) from exc
+        self.configure_export(settings={**self.export_settings, "audio_song_path": str(path)})
 
     def connect(
         self, target_node: str, target_port: str, source_node: str, source_port: str

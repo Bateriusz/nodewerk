@@ -319,7 +319,8 @@ def transport_trace(production: Mapping[str, Any], repo_root: Path, *,
         scene, settings = timing_source
     timeline, onsets = nw13_film.film_timing(scene, settings)
     active = list(ticks if ticks is not None else production.get("fixed_ticks", [0, 96000, 144000, 192000]))
-    flash = settings.get("flash")
+    import film_effects
+    light_windows,_=film_effects.flashes(scene,settings,timeline)
     previous = -1
     result = []
     for tick in active:
@@ -328,7 +329,7 @@ def transport_trace(production: Mapping[str, Any], repo_root: Path, *,
         result.append({
             "tick": tick,
             **timeline.at(tick),
-            "flash_active": bool(flash and any(onset <= tick < onset + flash["duration_ticks"] for onset in onsets)),
+            "flash_active": any(film_effects.active(spans,tick) for spans in light_windows.values()),
             "events": [event for event in timeline.events if previous < event["presentation_tick"] <= tick],
         })
         previous = tick
@@ -338,8 +339,8 @@ def transport_trace(production: Mapping[str, Any], repo_root: Path, *,
 def write_native_variant(repo_root, production, extent, destination):
     """An editable production graph at a chosen internal raster, not a resized window."""
     from nw08_editor import emit_graph_text
-    if extent not in {(640,360), (1280,720), (1920,1080)}:
-        raise ProductionError("native preset must be 640x360, 1280x720, or 1920x1080")
+    if len(extent)!=2 or any(type(v) is not int or v<=0 for v in extent):
+        raise ProductionError("native raster must have two positive integer dimensions")
     graph, _ = film_graph(repo_root, production)
     root, = nw03_compiler._reachable_shader_roots(graph)
     settings = json.loads(root.params["production"][0])

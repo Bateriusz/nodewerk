@@ -368,11 +368,20 @@ def test_package_player_dispatch_transitions_only_bound_descriptors() -> None:
     assert "descriptor_index < op.descriptor_resource_count" in source
     assert "after->state = D3D12_RESOURCE_STATE_COMMON" not in source
     assert "dispatch_bound_resource_missing" in source
-    dispatch_start = source.index("case FrameOp::Type::Dispatch:")
-    dispatch_end = source.index(
+    # The timestamp profiler also switches on FrameOp while sizing its
+    # query heap. Inspect the actual execution loop, not that planning switch.
+    execution_start = source.index("ExitCode PackagePlayer::ExecuteFrameInstructions(")
+    execution_end = source.index(
+        "ExitCode PackagePlayer::readbackPresentedOutput(", execution_start
+    )
+    execution = source[execution_start:execution_end]
+    assert execution.count("case FrameOp::Type::Dispatch:") == 1
+    assert execution.count("case FrameOp::Type::CopyBuffer:") == 1
+    dispatch_start = execution.index("case FrameOp::Type::Dispatch:")
+    dispatch_end = execution.index(
         "case FrameOp::Type::CopyBuffer:", dispatch_start
     )
-    dispatch = source[dispatch_start:dispatch_end]
+    dispatch = execution[dispatch_start:dispatch_end]
     sampler_branch = dispatch.index('descriptor->usage == "sampler"')
     missing_resource = dispatch.index("candidate->resource == nullptr")
     assert sampler_branch < missing_resource

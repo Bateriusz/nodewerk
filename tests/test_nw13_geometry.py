@@ -223,8 +223,11 @@ def test_nested_repetition_admission_and_analytic_march() -> None:
                   "parameters": {"spacing": [2, 1, 1], "counts": [32, 1, 1]}, "children": [nested]}
     doc = _document(nested)
     doc.pop("budget")
-    with pytest.raises(geometry.GeometryError, match="repetition"):
-        geometry.prepare(doc)
+    assert geometry.prepare(doc).stats["repetition_instances"]==32**3
+    with pytest.raises(geometry.GeometryError,match="repetition"):
+        geometry.prepare(doc,historical=True)
+    with pytest.raises(geometry.GeometryError,match="repetition"):
+        geometry.prepare(doc,budget=geometry.Budget(max_repetition_instances=1024))
 
 
 def test_displacement_bounds_after_nonuniform_scaling() -> None:

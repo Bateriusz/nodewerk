@@ -225,3 +225,12 @@ def test_composed_transforms_and_animated_geometry_extents_are_admitted() -> Non
     geometry_bounds["handle"] = ((-10, 0, 0), (10, 0, 0))
     with pytest.raises(scene_module.SceneError, match="handle world-space extents"):
         scene_module.compile_scene(document, geometry_bounds=geometry_bounds)
+
+
+def test_indexed_track_retains_duplicate_tick_and_reverse_seek_semantics():
+    track = scene_module.TypedTrack("transform.position", "vec3", tuple(
+        scene_module.TrackKey(t, (x, 0., 0.), mode) for t, x, mode in (
+            (0, 0., "linear"), (8, 8., "linear"), (8, 80., "step"),
+            (10, 100., "linear"), (20, 200., "step"))))
+    for tick, expected in ((20, 200), (19, 100), (9, 90), (8, 8), (7, 7), (0, 0)):
+        assert track.value_at(tick)[0] == pytest.approx(expected)

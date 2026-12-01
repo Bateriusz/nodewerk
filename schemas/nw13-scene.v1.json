@@ -19,7 +19,7 @@
     "format": { "const": "nw13.scene" },
     "version": { "const": 1 },
     "tick_rate_hz": { "const": 48000 },
-    "duration_ticks": { "type": "integer", "minimum": 1, "maximum": 172800000 },
+    "duration_ticks": { "type": "integer", "minimum": 1, "maximum": 4294967294 },
     "bounds": {
       "type": "object",
       "required": ["minimum", "maximum"],
@@ -94,6 +94,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "type": { "enum": ["point", "spot", "directional"] },
+        "position_track": { "$ref": "#/$defs/track" },
         "position": { "$ref": "#/$defs/vec3" },
         "color": { "$ref": "#/$defs/vec3" },
         "intensity": { "type": "number", "minimum": 0 },
@@ -126,7 +127,6 @@
         "keys": {
           "type": "array",
           "minItems": 2,
-          "maxItems": 4096,
           "items": { "$ref": "#/$defs/key" }
         }
       },

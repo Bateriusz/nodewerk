@@ -465,3 +465,60 @@ def test_release_inputs_transfer_checks_configuration_without_copying_build_tree
     assert all((consumer/name).read_bytes()==(producer/name).read_bytes() for name in release.MEMBERS)
     assert (consumer/"CMakeCache.txt").read_text()=="consumer absolute paths"
     with pytest.raises(ValueError,match="pre-existing"):release.install(consumer,archive)
+
+
+def test_derived_studies_are_native_targets_with_tracked_authority():
+    import subprocess
+    from production_targets import select
+    targets,_=select([])
+    indexed={t["id"]:t for t in targets}
+    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra"):
+        t=indexed[identifier]
+        d=json.loads((ROOT/t["manifest"]).read_text())
+        assert t["graph_authority"]=="derived-from-tracked-json"
+        assert d["graph"] not in t["inputs"] and not (ROOT/d["graph"]).exists()
+        assert t["input_roles"][d["scene"]]=="import-scene"
+        assert t["input_roles"][d["geometry"]]=="import-geometry"
+        assert t["input_roles"][d["song"]]=="runtime-song"
+        assert t["manifest"] in t["inputs"]
+        # The native builder compares working-tree bytes to Git blobs.
+        # Require explicit LF checkout policy even when the portable job
+        # runs on Linux without core.autocrlf=true.
+        sources=[t["manifest"],d["scene"],d["geometry"],d["song"]]
+        attrs=subprocess.check_output(
+            ["git","check-attr","--cached","eol","--",*sources],
+            cwd=ROOT,text=True).splitlines()
+        assert attrs==[f"{path}: eol: lf" for path in sources]
+        for path in sources:
+            raw=subprocess.check_output(["git","show",f"HEAD:{path}"],cwd=ROOT)
+            assert (ROOT/path).read_bytes()==raw
+        chosen,_=select([d["scene"]])
+        assert [x["id"] for x in chosen]==[t["id"]]
+    assert {"nw14.hotel_corridor.native","nw15.latchkey","nw15.umbra"}<=set(indexed)
+
+
+def test_derived_target_rejects_tracked_graph_shadow(tmp_path):
+    import subprocess
+    from production_targets import select
+    def write(name,obj):
+        p=tmp_path/name;p.parent.mkdir(parents=True,exist_ok=True)
+        p.write_text(json.dumps(obj),encoding="utf-8")
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=tmp_path,text=True)
+    git("init","-q")
+    git("config","user.name","Derived target fixture")
+    git("config","user.email","fixture@example.invalid")
+    d={"id":"study","format":"nw13.production","rendering":{"work_profile":"production-v1"},
+       "graph":"study.nwgraph","scene":"scene.json","geometry":"geometry.json","song":"score.json"}
+    write("study.study.json",d)
+    for k in ("scene","geometry","song"):write(d[k],{})
+    write("ci/production-targets.v1.json",{"version":1,"current":"study","native":{
+        "study":{"manifest":"study.study.json","graph_authority":"derived-from-tracked-json"}},
+        "reference_sources":[]})
+    git("add",".");git("commit","-qm","derived target")
+    targets,_=select([],tmp_path)
+    assert d["graph"] not in targets[0]["inputs"]
+    write(d["graph"],{})
+    git("add",".");git("commit","-qm","shadow derived graph")
+    with pytest.raises(ValueError,match="derived graph"):
+        select([],tmp_path)

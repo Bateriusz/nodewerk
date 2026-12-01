@@ -79,7 +79,9 @@ bool ParseU64(const char* text, std::uint64_t* value) {
         if (*cursor < '0' || *cursor > '9') {
             return false;
         }
-        result = result * 10u + static_cast<std::uint64_t>(*cursor - '0');
+        const auto digit = static_cast<std::uint64_t>(*cursor - '0');
+        if (result > (UINT64_MAX - digit) / 10u) return false;
+        result = result * 10u + digit;
     }
     *value = result;
     return true;
@@ -440,19 +442,68 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             std::uint64_t target = 0u;
             nw::audio::Song song{};
             const auto& payload = player->package().audio_song;
-            bool ok = ParseU64(command.c_str() + 12u, &target) && payload &&
-                nw::audio::DecodeSong(payload->data(), payload->size(), song) &&
-                target < song.duration_ticks;
+            const auto args = command.substr(12u);
+            const auto separator = args.find(' ');
+            const bool authorized = separator != std::string::npos;
+            nw::audio::AudioResources resources{};
+            std::size_t required = 0;
+            const char* error = "invalid audio tick or missing score";
+            bool ok = ParseU64(args.substr(0, separator).c_str(), &target) && payload.has_value();
+            if (ok && authorized) {
+                // Studio supplies the verified peak for the exact exported
+                // package, not an unrestricted budget or a stale hot-reload value.
+                const auto auth = args.substr(separator + 1u);
+                const auto split = auth.find(' ');
+                std::uint64_t budget = 0;
+                error = "invalid or stale package-bound audio voice authorization";
+                ok = split != std::string::npos &&
+                     auth.substr(0, split) == player->package_sha256() &&
+                     ParseU64(auth.substr(split + 1u).c_str(), &budget) &&
+                     budget > 0u && budget <= payload->size() / 28u;
+                if (ok) resources.max_active_voices = static_cast<std::size_t>(budget);
+            }
+            if (ok) {
+                error = "invalid NWAS payload or target tick";
+                ok = nw::audio::DecodeSong(payload->data(), payload->size(), song, resources) &&
+                     target < song.duration_ticks && (!authorized || song.version == 3u);
+            }
+            if (ok) {
+                error = "could not determine required active voices";
+                ok = nw::audio::RequiredActiveVoices(song, required);
+            }
+            if (ok && required > resources.max_active_voices) {
+                error = "audio voice budget exhausted";
+                ok = false;
+            }
+            if (ok && authorized && required != resources.max_active_voices) {
+                error = "authorized peak differs from the decoded score";
+                ok = false;
+            }
             if (ok && player->requiresHistoryReplayForAuthoring() &&
                 target / nw::package::kTimelineTicksPerSimulationTick < player->history_simulation_tick()) {
+                error = "audio preview history rewind failed";
                 ok = player->rewindHistoryForAuthoring() == nw::player::ExitCode::Success;
             }
-            if (ok) ok = player->renderAtTick(target) == nw::player::ExitCode::Success;
-            if (ok) ok = audio.start(song, target);
+            if (ok) {
+                error = "audio preview render failed";
+                ok = player->renderAtTick(target) == nw::player::ExitCode::Success;
+            }
+            if (ok) {
+                error = "WASAPI endpoint start failed";
+                ok = audio.start(song, target);
+            }
             audio_playing = ok;
             audio_duration = ok ? song.duration_ticks : 0u;
-            std::printf("{\"event\":\"audio-start\",\"ok\":%s,\"tick\":%llu}\n",
-                        ok ? "true" : "false", static_cast<unsigned long long>(target));
+            if (ok) {
+                std::printf("{\"event\":\"audio-start\",\"ok\":true,\"tick\":%llu}\n",
+                            static_cast<unsigned long long>(target));
+            } else {
+                std::printf("{\"event\":\"audio-start\",\"ok\":false,\"tick\":%llu,"
+                            "\"message\":\"%s\",\"required_voices\":%llu,\"available_voices\":%llu}\n",
+                            static_cast<unsigned long long>(target), error,
+                            static_cast<unsigned long long>(required),
+                            static_cast<unsigned long long>(resources.max_active_voices));
+            }
             std::fflush(stdout);
             continue;
         }

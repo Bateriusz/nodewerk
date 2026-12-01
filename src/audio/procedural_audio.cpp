@@ -1,6 +1,13 @@
 #include "audio/procedural_audio.h"
+#include "nwas_wire.h"
 #include <cmath>
+#include <algorithm>
+#include <functional>
+#include <queue>
+#include <map>
 #include <limits>
+#include <memory>
+#include <new>
 
 namespace nw::audio {
 namespace {
@@ -83,15 +90,7 @@ double EnvelopeLevel(const Instrument& instrument, std::uint64_t age,
     return sustain;
 }
 
-double BusGain(const Song& song, std::uint8_t bus, std::uint64_t sample,
-               std::uint32_t rate) noexcept {
-    const Automation* track = nullptr;
-    for (std::uint32_t i = 0; i < song.automation_count; ++i) {
-        if (song.automation[i].bus == bus) {
-            track = &song.automation[i];
-            break;
-        }
-    }
+double BusGain(const Automation* track, std::uint64_t sample, std::uint32_t rate) noexcept {
     if (track == nullptr || track->count == 0u) return 1.0;
     const double tick = double(sample) *
         double(kAuthoritativeTicksPerSecond) / double(rate);
@@ -102,21 +101,14 @@ double BusGain(const Song& song, std::uint8_t bus, std::uint64_t sample,
     if (tick >= double(track->keys[last].tick)) {
         return double(track->keys[last].value_milli) / 1000.0;
     }
-    for (std::uint32_t i = 1; i <= last; ++i) {
-        const auto& previous = track->keys[i - 1u];
-        const auto& current = track->keys[i];
-        if (tick <= double(current.tick)) {
-            if (current.tick == previous.tick) {
-                return double(current.value_milli) / 1000.0;
-            }
-            const double alpha = (tick - double(previous.tick)) /
-                double(current.tick - previous.tick);
-            const double previous_value = double(previous.value_milli) / 1000.0;
-            const double current_value = double(current.value_milli) / 1000.0;
-            return previous_value + (current_value - previous_value) * alpha;
-        }
-    }
-    return double(track->keys[last].value_milli) / 1000.0;
+    const auto* current = std::lower_bound(track->keys.data() + 1,
+        track->keys.data() + track->count, tick,
+        [](const auto& key, double position) { return double(key.tick) < position; });
+    const auto& previous = current[-1];
+    const double alpha = (tick - double(previous.tick)) /
+        double(current->tick - previous.tick);
+    const double a = double(previous.value_milli) / 1000.0;
+    return a + (double(current->value_milli) / 1000.0 - a) * alpha;
 }
 
 std::int16_t ClampPcm(double value) noexcept {
@@ -207,29 +199,86 @@ bool PcmStream::Start(const Song& song, PcmFormat format,
     // to the note start, so changing callback sizes leaves samples identical.
     window_ = format.sample_rate;
     if (song.version == 1u) return true;
+    std::map<std::uint32_t,const Automation*> by_bus;
+    for (const auto& curve : song.automation) by_bus.emplace(curve.bus, &curve);
+    curves_.resize(song.count);
+    schedule_.clear();
+    schedule_.reserve(song.count);
+    std::priority_queue<std::uint64_t, std::vector<std::uint64_t>, std::greater<>> ends;
+    std::size_t peak = 0;
     for (std::uint32_t j = 0; j < song.count; ++j) {
         const auto& event = song.events[j];
-        auto& voice = voices_[j];
-        voice = {};
-        if (!TickToSample(event.tick, format.sample_rate, voice.start) ||
-            !TickToSample(event.tick + event.duration, format.sample_rate, voice.end)) {
+        const auto curve = by_bus.find(event.bus);
+        curves_[j] = curve == by_bus.end() ? nullptr : curve->second;
+        Interval interval{0, 0, j};
+        if (!TickToSample(event.tick, format.sample_rate, interval.start) ||
+            !TickToSample(event.tick + event.duration, format.sample_rate, interval.end)) {
             song_ = nullptr;
             return false;
         }
-        const auto& instrument = song.instruments[event.instrument];
-        const double angle = (double(instrument.pan_milli) / 1000.0 + 1.0) * kPi * 0.25;
-        voice.left_gain = std::cos(angle);
-        voice.right_gain = std::sin(angle);
-        const double dt = 1.0 / double(format.sample_rate);
-        const double rc = 1.0 / (2.0 * kPi * double(instrument.cutoff_hz));
-        voice.alpha = dt / (rc + dt);
-        if (voice.start >= first_sample || voice.end <= first_sample) continue;
-        const auto block = (first_sample - voice.start) / window_;
-        const auto begin = voice.start + (block == 0 ? 0 : (block - 1) * window_);
-        for (auto sample = begin; sample < first_sample; ++sample)
-            Advance(voice, event, sample);
+        // Low output rates can collapse a positive tick interval to zero frames.
+        if (interval.start == interval.end) continue;
+        while (!ends.empty() && ends.top() <= interval.start) ends.pop();
+        ends.push(interval.end);
+        peak = (std::max)(peak, ends.size());
+        if (peak > song.active_voice_budget) { song_ = nullptr; return false; }
+        schedule_.push_back(interval);
     }
+    // Segment maxima prune finished material on a random seek; in-order walk
+    // preserves canonical score order, including overlapping equal-tick notes.
+    leaf_ = 1;
+    while (leaf_ < schedule_.size()) {
+        if (leaf_ > SIZE_MAX / 4) { song_ = nullptr; return false; }
+        leaf_ *= 2;
+    }
+    max_end_.assign(leaf_ * 2, 0);
+    for (std::size_t i = 0; i < schedule_.size(); ++i)
+        max_end_[leaf_ + i] = schedule_[i].end;
+    for (auto i = leaf_ - 1; i > 0; --i)
+        max_end_[i] = (std::max)(max_end_[i * 2], max_end_[i * 2 + 1]);
+    voices_.resize(peak);
+    return Seek(first_sample);
+}
+
+bool PcmStream::Activate(const Interval& interval, std::uint64_t sample) noexcept {
+    if (active_ >= voices_.size()) return false;
+    auto& v = voices_[active_++];
+    v = {};
+    v.event = interval.event; v.start = interval.start; v.end = interval.end;
+    const auto& e = song_->events[v.event];
+    const auto& instrument = song_->instruments[e.instrument];
+    const double angle = (double(instrument.pan_milli) / 1000.0 + 1.0) * kPi * 0.25;
+    v.left_gain = std::cos(angle); v.right_gain = std::sin(angle);
+    const double dt = 1.0 / double(format_.sample_rate);
+    const double rc = 1.0 / (2.0 * kPi * double(instrument.cutoff_hz));
+    v.alpha = dt / (rc + dt);
+    if (sample > v.start) {
+        const auto block = (sample - v.start) / window_;
+        const auto begin = v.start + (block ? block - 1 : 0) * window_;
+        for (auto t = begin; t < sample; ++t) Advance(v, e, t);
+    }
+    next_boundary_ = (std::min)(next_boundary_, v.end);
     return true;
+}
+
+bool PcmStream::Restore(std::size_t node, std::size_t first, std::size_t last,
+                        std::uint64_t sample) noexcept {
+    if (first >= next_ || max_end_[node] <= sample) return true;
+    if (last - first == 1) return Activate(schedule_[first], sample);
+    const auto middle = first + (last - first) / 2;
+    return Restore(node * 2, first, middle, sample) &&
+           Restore(node * 2 + 1, middle, last, sample);
+}
+
+bool PcmStream::Seek(std::uint64_t sample) noexcept {
+    if (!song_) return false;
+    cursor_ = sample;
+    if (song_->version == 1u) return true;
+    next_ = static_cast<std::size_t>(std::upper_bound(schedule_.begin(), schedule_.end(), sample,
+        [](std::uint64_t t, const Interval& interval){ return t < interval.start; }) - schedule_.begin());
+    active_ = 0;
+    next_boundary_ = next_ < schedule_.size() ? schedule_[next_].start : UINT64_MAX;
+    return Restore(1, 0, leaf_, sample);
 }
 
 bool PcmStream::Render(std::int16_t* output, std::size_t count) noexcept {
@@ -246,15 +295,28 @@ bool PcmStream::Render(std::int16_t* output, std::size_t count) noexcept {
         const std::uint64_t sample = cursor_ + i;
         double left = 0.0;
         double right = 0.0;
-        for (std::uint32_t j = 0; j < song.count; ++j) {
+        if (sample == next_boundary_) {
+            next_boundary_ = UINT64_MAX;
+            std::size_t live = 0;
+            for (std::size_t j = 0; j < active_; ++j) {
+                if (voices_[j].end <= sample) continue;
+                if (live != j) voices_[live] = voices_[j];
+                next_boundary_ = (std::min)(next_boundary_, voices_[live++].end);
+            }
+            active_ = live;
+            while (next_ < schedule_.size() && schedule_[next_].start == sample)
+                if (!Activate(schedule_[next_++], sample)) return false;
+            if (next_ < schedule_.size())
+                next_boundary_ = (std::min)(next_boundary_, schedule_[next_].start);
+        }
+        for (std::size_t j = 0; j < active_; ++j) {
             auto& voice = voices_[j];
-            if (sample < voice.start || sample >= voice.end) continue;
-            const auto& event = song.events[j];
+            const auto& event = song.events[voice.event];
             const auto& instrument = song.instruments[event.instrument];
             const double state = Advance(voice, event, sample);
             const double envelope = EnvelopeLevel(
                 instrument, sample - voice.start, voice.end - voice.start, format_.sample_rate);
-            const double bus = BusGain(song, event.bus, sample, format_.sample_rate);
+            const double bus = BusGain(curves_[voice.event], sample, format_.sample_rate);
             const double amplitude = state * envelope *
                 (double(event.gain) / 1000.0) *
                 (double(instrument.gain_milli) / 1000.0) * bus;
@@ -281,8 +343,10 @@ bool TickToSample(std::uint64_t tick, std::uint32_t rate,
     return Scale(tick, player::kTicksPerSecond, rate, true, sample);
 }
 bool ValidateSong(const Song& song) noexcept {
-    if (!song.duration_ticks || song.duration_ticks > kMaxSongTicks ||
-        !song.count || song.count > kMaxEvents) return false;
+    const bool scalable = song.version == 3u;
+    if (!song.duration_ticks || song.duration_ticks > (scalable ? wire::kExactTimeline : kMaxSongTicks) ||
+        !song.count || song.count != song.events.size() || (!scalable && song.count > kMaxEvents))
+        return false;
     if (song.version == 1u) {
         std::uint64_t previous = 0;
         for (std::uint32_t i = 0; i < song.count; ++i) {
@@ -295,17 +359,16 @@ bool ValidateSong(const Song& song) noexcept {
         }
         return true;
     }
-    if (song.version != 2u || !song.instrument_count ||
-        song.instrument_count > kMaxInstruments ||
-        song.automation_count > kMaxAutomationBuses) return false;
+    if ((!scalable && song.version != 2u) || !song.instrument_count || !song.bus_count ||
+        song.instrument_count != song.instruments.size() || song.automation_count != song.automation.size() ||
+        (!scalable && (song.instrument_count > kMaxInstruments || song.automation_count > kMaxAutomationBuses))) return false;
     for (std::uint32_t i = 0; i < song.instrument_count; ++i) {
         const auto& instrument = song.instruments[i];
         if (instrument.waveform > 4u || instrument.filter_type != 0u ||
             instrument.gain_milli > 1000u || instrument.pan_milli < -1000 ||
             instrument.pan_milli > 1000 || instrument.sustain_milli > 1000u ||
-            instrument.attack_ticks > kMaxSongTicks ||
-            instrument.decay_ticks > kMaxSongTicks ||
-            instrument.release_ticks > kMaxSongTicks ||
+            (!scalable && (instrument.attack_ticks > kMaxSongTicks ||
+            instrument.decay_ticks > kMaxSongTicks || instrument.release_ticks > kMaxSongTicks)) ||
             instrument.cutoff_hz < 20u || instrument.cutoff_hz > 96'000u)
             return false;
     }
@@ -317,12 +380,14 @@ bool ValidateSong(const Song& song) noexcept {
             !e.frequency_millihz || e.frequency_millihz > 20'000'000 ||
             e.gain > 8000 ||
             static_cast<std::uint32_t>(e.instrument) >= song.instrument_count ||
-            e.bus > 1) return false;
+            e.bus >= (scalable ? song.bus_count : 2u)) return false;
         previous = e.tick;
     }
     for (std::uint32_t i = 0; i < song.automation_count; ++i) {
         const auto& track = song.automation[i];
-        if (track.bus > 1 || track.count > kMaxAutomationKeys) return false;
+        if (track.bus >= (scalable ? song.bus_count : 2u) || track.count != track.keys.size() ||
+            (!scalable && track.count > kMaxAutomationKeys) ||
+            (scalable && i && song.automation[i-1].bus >= track.bus)) return false;
         std::uint64_t key_tick = 0;
         for (std::uint32_t k = 0; k < track.count; ++k) {
             if (track.keys[k].tick < key_tick ||
@@ -330,22 +395,55 @@ bool ValidateSong(const Song& song) noexcept {
                 track.keys[k].value_milli > 8000u) return false;
             key_tick = track.keys[k].tick;
         }
-        for (std::uint32_t other = 0; other < i; ++other) {
+        for (std::uint32_t other = 0; !scalable && other < i; ++other) {
             if (song.automation[other].bus == track.bus) return false;
         }
     }
     return true;
 }
-bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song) noexcept {
-    if (!bytes || size < 20 || Read32(bytes) != 0x5341574eu) return false;
+bool RequiredActiveVoices(const Song& song, std::size_t& peak) noexcept {
+    peak = 0;
+    if (!ValidateSong(song)) return false;
+    // Grow only with simultaneous notes, not with the total number of events.
+    // The player builds with exceptions disabled; allocation failure is an
+    // ordinary admission failure and must not publish a partial peak.
+    std::unique_ptr<std::uint64_t[]> ends;
+    std::size_t active = 0, capacity = 0, maximum = 0;
+    for (const auto& event : song.events) {
+        while (active && ends[0] <= event.tick) {
+            std::pop_heap(ends.get(), ends.get() + active, std::greater<>{});
+            --active;
+        }
+        if (active == capacity) {
+            // At least the current event remains; cap growth at existing
+            // validated event storage, without an overflowing multiplication.
+            capacity += (std::min)(song.events.size() - capacity,
+                                    (std::max)(std::size_t{1}, capacity));
+            std::unique_ptr<std::uint64_t[]> next(new (std::nothrow) std::uint64_t[capacity]);
+            if (!next) return false;
+            if (active) std::copy_n(ends.get(), active, next.get());
+            ends = std::move(next);
+        }
+        ends[active++] = event.tick + event.duration;
+        std::push_heap(ends.get(), ends.get() + active, std::greater<>{});
+        maximum = (std::max)(maximum, active);
+    }
+    peak = maximum;
+    return true;
+}
+
+bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song, AudioResources resources) noexcept {
+    if (!bytes || size > resources.payload_bytes || size < 20 || Read32(bytes) != 0x5341574eu) return false;
     const std::uint32_t version = Read32(bytes + 4);
     Song candidate{};
+    candidate.active_voice_budget=resources.max_active_voices;
     if (version == 1u) {
         candidate.version = 1;
         candidate.duration_ticks = Read64(bytes + 8);
         candidate.count = Read32(bytes + 16);
         if (candidate.count > kMaxEvents || size != 20u + 20u * candidate.count)
             return false;
+        candidate.events.resize(candidate.count);
         for (std::uint32_t i = 0; i < candidate.count; ++i) {
             const auto* p = bytes + 20u + 20u * i;
             const auto gain = Read32(p + 16);
@@ -354,21 +452,24 @@ bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song) noexcep
                                    static_cast<std::uint16_t>(gain), 0, 0};
         }
         if (!ValidateSong(candidate)) return false;
-        song = candidate;
+        song = std::move(candidate);
         return true;
     }
-    if (version != 2u || size < 28u) return false;
-    candidate.version = 2;
+    const bool scalable = version == 3u;
+    if (scalable ? !wire::ValidV3(bytes, size) : (version != 2u || size < 28u)) return false;
+    candidate.version = version;
+    if (scalable) candidate.bus_count = Read32(bytes + 28);
     candidate.duration_ticks = Read64(bytes + 8);
     candidate.count = Read32(bytes + 16);
     candidate.instrument_count = Read32(bytes + 20);
     candidate.automation_count = Read32(bytes + 24);
-    if (candidate.count > kMaxEvents ||
-        candidate.instrument_count > kMaxInstruments ||
-        !candidate.instrument_count ||
-        candidate.automation_count > kMaxAutomationBuses)
+    if (!candidate.instrument_count || (!scalable && (candidate.count > kMaxEvents ||
+        candidate.instrument_count > kMaxInstruments || candidate.automation_count > kMaxAutomationBuses)))
         return false;
-    std::size_t offset = 28u;
+    candidate.events.resize(candidate.count);
+    candidate.instruments.resize(candidate.instrument_count);
+    candidate.automation.resize(candidate.automation_count);
+    std::size_t offset = scalable ? 32u : 28u;
     for (std::uint32_t i = 0; i < candidate.instrument_count; ++i) {
         if (offset + 40u > size) return false;
         const auto* p = bytes + offset;
@@ -386,35 +487,37 @@ bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song) noexcep
         offset += 40u;
     }
     for (std::uint32_t i = 0; i < candidate.count; ++i) {
-        if (offset + 24u > size) return false;
+        const std::size_t length = scalable ? 28u : 24u;
+        if (length > size-offset) return false;
         const auto* p = bytes + offset;
-        if (p[23] != 0 || Read32(p + 16) > 8000u) return false;
+        if ((!scalable && p[23] != 0) || Read32(p + 16) > 8000u) return false;
         candidate.events[i] = {Read64(p), Read32(p + 8), Read32(p + 12),
                                static_cast<std::uint16_t>(Read32(p + 16)),
-                               Read16(p + 20), p[22]};
-        offset += 24u;
+                               scalable ? Read32(p+20) : Read16(p+20), scalable ? Read32(p+24) : p[22]};
+        offset += length;
     }
     for (std::uint32_t i = 0; i < candidate.automation_count; ++i) {
         if (offset + 8u > size) return false;
         auto& track = candidate.automation[i];
-        track.bus = bytes[offset];
+        track.bus = scalable ? Read32(bytes+offset) : bytes[offset];
         track.count = Read32(bytes + offset + 4);
-        if (bytes[offset + 1u] != 0 || bytes[offset + 2u] != 0 ||
-            bytes[offset + 3u] != 0 ||
-            track.count > kMaxAutomationKeys)
+        if (!scalable && (bytes[offset + 1u] != 0 || bytes[offset + 2u] != 0 ||
+            bytes[offset + 3u] != 0 || track.count > kMaxAutomationKeys))
             return false;
         offset += 8u;
-        if (offset + 16u * track.count > size) return false;
+        const std::size_t stride = scalable ? 12u : 16u;
+        if (track.count > (size-offset)/stride) return false;
+        track.keys.resize(track.count);
         for (std::uint32_t k = 0; k < track.count; ++k) {
-            const auto* p = bytes + offset + 16u * k;
-            if (Read32(p + 12) != 0u) return false;
+            const auto* p = bytes + offset + stride * k;
+            if (!scalable && Read32(p + 12) != 0u) return false;
             track.keys[k] = {Read64(p), Read32(p + 8)};
         }
-        offset += 16u * track.count;
+        offset += stride * track.count;
     }
     if (offset != size) return false;
     if (!ValidateSong(candidate)) return false;
-    song = candidate;
+    song = std::move(candidate);
     return true;
 }
 bool RenderPcm(const Song& song, PcmFormat format, std::uint64_t first_sample,

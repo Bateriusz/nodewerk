@@ -44,7 +44,7 @@ PRESENTMON_HASH = timing.PRESENTMON_260_SHA256
 PLAYER = "nw_common_d3d12_fl12_0_sm6_0_v1.exe"
 ARMS = {"common": "independent-a", "fallback": "fallback", "dxr": "inline-ray/independent-a"}
 HELPERS = (
-    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py",
+    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py", "film_wire_numeric.py", "film_affine_wire.py",
     "hardware_evidence_devices.py", "hardware_evidence_host.py", "nw11_contract.py",
     "nw11_pe_dependencies.py", "nw11_production_binding.py", "nw13_evidence.py",
     "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py",
@@ -397,8 +397,26 @@ def stage(*, repo: Path, emitted: Path, probe: Path, python_root: Path, output: 
         if presentmon is not None:
             copy_member(root, PRESENTMON, presentmon.read_bytes())
             copy_member(root, "licenses/PresentMon.txt", presentmon_license.read_bytes())
-        for source in sources.values():
-            copy_member(root, "source/" + source["path"], source_bytes(repo, revision, source["path"]))
+        derivation = hosted.get("graph_derivation")
+        generated_graph = None
+        if derivation is not None:
+            if not inspection or hosted["image_reference"] != CROPS:
+                raise HandoffError("derived graph requires native crop build provenance")
+            from nw13_artifact_measure import _derived_graph_source
+            definition = json_object(source_bytes(repo, revision, sources["production"]["path"]))
+            name, generated_graph, inputs = _derived_graph_source(repo, definition, revision)
+            if name != sources["graph"]["path"] or inputs != derivation:
+                raise HandoffError("derived graph provenance differs from exact source")
+            for item in inputs.values():
+                raw = source_bytes(repo, revision, item["path"])
+                if digest(raw) != hash_value(item["sha256"]):
+                    raise HandoffError("derived graph input hash differs")
+                copy_member(root, "source/" + item["path"], raw)
+        for kind, source in sources.items():
+            raw = generated_graph if kind == "graph" and derivation is not None else source_bytes(repo, revision, source["path"])
+            if digest(raw) != hash_value(source["sha256"]):
+                raise HandoffError("hosted source hash differs")
+            copy_member(root, "source/" + source["path"], raw)
         copy_member(root, "provenance/hosted-artifact-bundle.json", hosted_data)
         arms = {}
         for name, observed in records.items():

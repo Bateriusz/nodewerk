@@ -181,10 +181,10 @@
       "parameters": {},
       "children": [
         2,
-        8
+        null
       ],
       "reference_points": [],
-      "contract_digest": "sha256:v1:e270bda3925df724772334a7290605987521fc651cd5e9c36d31492ddaccc4cc",
+      "contract_digest": "sha256:v1:19fb0bc31bc919cbb237ad7225f2f255eae2aee3088401357b0e9b85a099a22b",
       "semantics": "max(a,b)"
     },
     {
@@ -200,7 +200,7 @@
         "counts": {
           "type": "ivec3",
           "minimum": 1,
-          "maximum": 64
+          "maximum": 16777216
         }
       },
       "children": [
@@ -208,7 +208,7 @@
         1
       ],
       "reference_points": [],
-      "contract_digest": "sha256:v1:ecf14f729fa505b7c280b6cb996de60354ff0a71fa30331d9af57f98d7001ef6",
+      "contract_digest": "sha256:v1:1f0ee440afa73d07ef193e4e310e0f07688d23e72f7070fbb0f4277230ab37e5",
       "semantics": "finite nearest-lattice repetition"
     },
     {
@@ -270,10 +270,10 @@
       },
       "children": [
         2,
-        8
+        null
       ],
       "reference_points": [],
-      "contract_digest": "sha256:v1:1c93a50a848489704cf5e6e964d0276ddd05189cad3855bd1307e363439cadfe",
+      "contract_digest": "sha256:v1:4bde9a57199a0e95227d0a26cdec958e96bf449eee9d2bdf33867645866487eb",
       "semantics": "bounded polynomial smin; k=0 equals union"
     },
     {
@@ -416,10 +416,10 @@
       "parameters": {},
       "children": [
         2,
-        8
+        null
       ],
       "reference_points": [],
-      "contract_digest": "sha256:v1:4cc0b743d00749cd5c629e5915ce915592e7e84eb710bba150e137b82e14607a",
+      "contract_digest": "sha256:v1:1852f6fe866205990b00609cc7967198f253d6b285a8ae7aa96668eb163fbdf2",
       "semantics": "min(a,b)"
     }
   ]

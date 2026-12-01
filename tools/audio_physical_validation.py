@@ -364,12 +364,12 @@ def evaluate_alignment(
         raise ValueError("display_frame_rate must be in 1..480")
     song_version = song.get("version", 1)
     if (not isinstance(observation, Mapping) or observation.get("format") != OBSERVATION_FORMAT
-            or type(observation.get("version")) is not int or observation["version"] != song_version):
+            or type(observation.get("version")) is not int or observation["version"] != (FILM_VERSION if song_version in (2, 3) else song_version)):
         raise ValueError("unexpected display observation format")
     if observation.get("sample_rate") != TICKS_PER_SECOND:
         raise ValueError("display observation must use the 48000 Hz timebase")
     clock = None
-    if song_version == FILM_VERSION:
+    if song_version in (2, 3):
         events = cues.validate_schedule(presentation_cues, song, song_sha256=song_sha256)
         tick_field = "presentation_tick"
         clock = _capture_clock(observation)
@@ -382,7 +382,7 @@ def evaluate_alignment(
         raise ValueError("unsupported physical A/V song version")
     impulses = observation.get("impulses")
     if not isinstance(impulses, list) or len(impulses) != len(events):
-        subject = "emitted presentation cue" if song_version == FILM_VERSION else "song event"
+        subject = "emitted presentation cue" if song_version in (2, 3) else "song event"
         raise ValueError(f"observation must contain one impulse per {subject}")
     rate = Fraction(display_frame_rate)
     tolerance = Fraction(TICKS_PER_SECOND, 1) / rate
@@ -393,7 +393,7 @@ def evaluate_alignment(
             raise ValueError("each impulse must contain its measured onsets")
         event_tick = _as_ticks(impulse.get(tick_field), f"impulses[{index}].{tick_field}")
         cue = {}
-        if song_version == FILM_VERSION:
+        if song_version in (2, 3):
             if impulse.get("cue_id") != event["cue_id"]:
                 raise ValueError(f"impulse {index} does not identify the emitted presentation cue")
             cue["cue_id"] = event["cue_id"]
@@ -401,9 +401,9 @@ def evaluate_alignment(
         display_tick = _as_ticks(
             impulse.get("display_tick"), f"impulses[{index}].display_tick"
         )
-        expected_tick = event["presentation_tick"] if song_version == FILM_VERSION else event["tick"]
+        expected_tick = event["presentation_tick"] if song_version in (2, 3) else event["tick"]
         if event_tick != expected_tick:
-            subject = "its emitted presentation cue" if song_version == FILM_VERSION else "song onset"
+            subject = "its emitted presentation cue" if song_version in (2, 3) else "song onset"
             raise ValueError(f"impulse {index} does not match {subject} at tick {expected_tick}")
         if clock is not None and min(audio_tick, display_tick) < clock["playback_start_tick"] + event_tick:
             raise ValueError(f"impulse {index} precedes its scheduled presentation cue on the capture clock")
@@ -553,7 +553,7 @@ def build_evidence(
     if payload is None or payload != song_bytes:
         raise ValueError("package AUDI payload does not match the selected song")
     song = decode_song(song_bytes)
-    film = song["version"] == FILM_VERSION
+    film = song["version"] in (2, 3)
     if film and _archive is not None:
         presentation_cues = _archive.run.get("presentation_cues")
     if not film and presentation_cues is not None:
@@ -957,13 +957,13 @@ def _artifact_identity(player: Path, package: Path, song: Path) -> dict[str, str
 
 def _versioned_film_song(evidence: Mapping[str, Any]) -> bytes:
     encoded = evidence.get("song_nwas_hex")
-    # NWAS v2 has bounded instruments, notes and automation.
-    if (not isinstance(encoded, str) or len(encoded) > 32 * 1024
-            or re.fullmatch(r"(?:[0-9a-f]{2})+", encoded) is None):
+    # The actual NWP audio section bounds this evidence payload.
+    if (not isinstance(encoded, str) or len(encoded) > 2 * nwp.MAX_SECTION_BYTES
+            or not encoded or len(encoded) % 2 or re.fullmatch(r"[0-9a-f]+", encoded) is None):
         raise ValueError("verified film evidence requires the exact embedded NWAS v2 bytes")
     raw = bytes.fromhex(encoded)
     decoded = decode_song(raw)
-    if decoded["version"] != FILM_VERSION or decoded != evidence.get("song"):
+    if decoded["version"] not in (2, 3) or decoded != evidence.get("song"):
         raise ValueError("decoded NWAS v2 differs from the retained embedded payload")
     return raw
 
@@ -987,7 +987,7 @@ def _embedded_playback(
     if audio.get("song_sha256") != song_hash or audio.get("version") != model["version"]:
         raise ValueError("player audio manifest does not match its embedded song")
     schedule = audio.get("presentation_cues")
-    if model["version"] == FILM_VERSION:
+    if model["version"] in (2, 3):
         cues.validate_schedule(schedule, model, song_sha256=song_hash)
     elif schedule is not None:
         raise ValueError("NWAS v1 must not claim a film cue schedule")

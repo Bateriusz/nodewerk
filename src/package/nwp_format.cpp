@@ -1,4 +1,10 @@
 #include "nwp_format.h"
+#if NW_PACKAGE_AUDIO
+#include "../audio/nwas_wire.h"
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#include "film_scene_wire.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -1562,13 +1568,15 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
             const bool output = resource.usage == "uav" &&
                                 resource.binding_slot == 0u &&
                                 resource.binding_space == 0u;
+            const bool prepared = resource.name == "film_prepared" && resource.usage == "uav" &&
+                                  resource.binding_slot == 1u && resource.binding_space == 0u;
             const bool input = resource.usage == "srv" &&
-                resource.binding_slot == (resource.name == "film_current" ? 1u : 0u) &&
+                resource.binding_slot == (resource.name == "film_current" ? 1u : resource.name == "film_previous" ? 2u : 0u) &&
                 resource.binding_space == 0u;
             const bool sampler = resource.usage == "sampler" &&
                                  resource.binding_slot == 0u &&
                                  resource.binding_space == 0u;
-            if (!params && !output && !input && !sampler) {
+            if (!params && !output && !input && !sampler && !prepared) {
                 error("package_resource_binding_contract",
                       "resource does not obey the fixed compute.math_noise convention");
             }
@@ -2059,6 +2067,12 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
             expected = 3u;
         } else if (parameter.type == "float4") {
             expected = 4u;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        } else if (parameter.type == "film_scene_v1") {
+            expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
+            if(parameter.name!="nw.buffer.init.6" || parameter.phase!="initialization" ||
+               !filmwire::Valid(parameter.value)) error("package_film_scene_table","invalid immutable scene table");
+#endif
         } else {
             error("package_parameter_type",
                   "unknown parameter type '" + parameter.type + "'");
@@ -2188,8 +2202,10 @@ bool MatchesFixedFamilyBinding(std::string_view family,
         return binding.usage == "srv" && binding.slot == 0u &&
                binding.space == 0u;
     }
-    if (binding.name == "film_current") {
-        return binding.usage == "srv" && binding.slot == 1u &&
+    if (binding.name == "film_prepared")
+        return binding.usage=="uav" && binding.slot==1u && binding.space==0u;
+    if (binding.name == "film_current" || binding.name == "film_previous") {
+        return binding.usage == "srv" && binding.slot == (binding.name=="film_current"?1u:2u) &&
                binding.space == 0u;
     }
     if (binding.name == "sampler") {
@@ -3091,6 +3107,7 @@ static bool ValidAudioPayload(const std::uint8_t* bytes, std::size_t size) {
     const auto version = ReadU32(bytes + 4);
     if (version == 1u) return ValidAudioPayloadV1(bytes, size);
     if (version == 2u) return ValidAudioPayloadV2(bytes, size);
+    if (version == 3u) return nw::audio::wire::ValidV3(bytes, size);
     return false;
 }
 #endif
@@ -3128,6 +3145,136 @@ bool ValidatePackage(const Package& package,
     ValidateTransientBindingReuse(package.resources, package.frame,
                                   diagnostics);
     ValidateParameters(package.parameters, diagnostics);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    bool has_scene_table=false;
+    const ParameterRecord* scene_table=nullptr;
+    for(const auto& p:package.parameters) if(p.type=="film_scene_v1"){
+        if(has_scene_table || !std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& r){
+            return r.resource_id==6u && r.kind=="buffer" && r.usage=="srv" &&
+                   r.format=="DXGI_FORMAT_R32_UINT" && r.size_bytes==p.value.size();
+        })) AddDiagnostic(diagnostics,"package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",std::string(kSectionParameters));
+        has_scene_table=true;
+        scene_table=&p;
+    }
+    const auto prepared_count=std::count_if(package.resources.begin(),package.resources.end(),
+        [](const ResourceDescriptor& r){return r.name=="film_prepared";});
+    const auto prepared_shader_count=std::count_if(package.shaders.begin(),package.shaders.end(),
+        [](const ShaderRecord& s){return s.entry_point=="FilmPrepare";});
+    const bool prepared=prepared_count!=0;
+    const auto refit_shader_count=std::count_if(package.shaders.begin(),package.shaders.end(),
+        [](const ShaderRecord& s){return s.entry_point=="FilmRefit";});
+    const bool refit=refit_shader_count!=0;
+    const auto particle_shader_count=std::count_if(package.shaders.begin(),package.shaders.end(),
+        [](const ShaderRecord& s){return s.entry_point=="FilmParticles";});
+    const bool particles=particle_shader_count!=0;
+    const bool prepared_history=!package.history.empty();
+    const auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
+    if(prepared || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count))){
+        const auto r=std::find_if(package.resources.begin(),package.resources.end(),
+            [](const ResourceDescriptor& v){return v.name=="film_prepared";});
+        const auto s=std::find_if(package.shaders.begin(),package.shaders.end(),
+            [](const ShaderRecord& v){return v.entry_point=="FilmPrepare";});
+        const std::uint32_t shader_id=prepared_history?3u:2u;
+        bool valid=prepared_count==1 && prepared_shader_count==1 && scene_table &&
+            prepared_layout.bytes && prepared_layout.bytes<=kMaxBufferBytes &&
+            prepared_layout.groups_x && prepared_layout.groups_x<=65535u &&
+            r->resource_id==7u && r->kind=="buffer" && r->format=="DXGI_FORMAT_R32_UINT" &&
+            r->pass_family=="compute.math_noise" && r->usage=="uav" && r->binding_slot==1u &&
+            r->binding_space==0u && r->size_bytes==prepared_layout.bytes &&
+            s->shader_id==shader_id && s->root_signature_id==1u &&
+            s->thread_group_x==8u && s->thread_group_y==8u && s->thread_group_z==1u;
+        if(refit){
+            const auto rs=std::find_if(package.shaders.begin(),package.shaders.end(),
+                [](const ShaderRecord& v){return v.entry_point=="FilmRefit";});
+            valid=valid && refit_shader_count==1 && rs->shader_id==shader_id+1u &&
+                rs->root_signature_id==1u && rs->thread_group_x==8u &&
+                rs->thread_group_y==8u && rs->thread_group_z==1u &&
+                prepared_layout.refit_x && prepared_layout.refit_x<=65535u &&
+                prepared_layout.refit_y && prepared_layout.refit_y<=65535u;
+        }
+        if(particles){
+            const auto ps=std::find_if(package.shaders.begin(),package.shaders.end(),
+                [](const ShaderRecord& v){return v.entry_point=="FilmParticles";});
+            valid=valid && refit && particle_shader_count==1 && ps->shader_id==shader_id+2u &&
+                ps->root_signature_id==1u && ps->thread_group_x==8u &&
+                ps->thread_group_y==8u && ps->thread_group_z==1u &&
+                prepared_layout.particle_x && prepared_layout.particle_x<=65535u;
+        }
+        using Type=OperandType;
+        struct Arg {Type type;std::uint64_t number;std::string_view text={};};
+        auto matches=[&](std::size_t i,std::string_view code,std::initializer_list<Arg> args){
+            if(i>=package.frame.size())return false;
+            const auto& op=package.frame[i];
+            if(op.opcode!=code || op.operands.size()!=args.size())return false;
+            std::size_t j=0;
+            for(const auto& want:args){
+                const auto& got=op.operands[j++];
+                if(got.type!=want.type ||
+                   (want.type==Type::String?got.string_value!=want.text:
+                    (want.type==Type::U64?got.u64:got.u32)!=want.number))return false;
+            }
+            return true;
+        };
+        std::size_t dispatches=0,preparations=0,refits=0,particle_calls=0;
+        std::uint32_t root_id=0;
+        bool bound=false,scene_bound=false,constants_bound=false;
+        for(std::size_t i=0;i<package.frame.size();++i){
+            const auto& op=package.frame[i];
+            if(op.opcode=="frame.set_root_signature" && op.operands.size()==1u){
+                const auto next=op.operands[0].u32;
+                if(next!=root_id){bound=false;scene_bound=false;constants_bound=false;}
+                if(!prepared_history && preparations && next!=root_id)valid=false;
+                root_id=next;
+            }
+            if(op.opcode=="frame.set_descriptor_table" && op.operands.size()==3u){
+                if(op.operands[0].u32==(root_id==2u?5u:3u))
+                    bound=matches(i,"frame.set_descriptor_table",{{Type::U32,root_id==2u?5u:3u},{Type::String,0u,"cbv_srv_uav"},{Type::ResourceRef,7u}});
+                if(op.operands[0].u32==2u)
+                    scene_bound=matches(i,"frame.set_descriptor_table",{{Type::U32,2u},{Type::String,0u,"cbv_srv_uav"},{Type::ResourceRef,6u}});
+            }
+            if(op.opcode=="frame.set_root_constants"){
+                constants_bound=matches(i,"frame.set_root_constants",{{Type::U32,0u},{Type::ResourceRef,1u},{Type::U32,4u}});
+                if(!prepared_history && preparations)valid=false;
+            }
+            if(op.opcode=="frame.set_timeline" && !prepared_history && preparations)valid=false;
+            if(op.opcode!="frame.dispatch" && op.opcode!="frame.simulation_step")continue;
+            valid=valid && bound && scene_bound && constants_bound &&
+                (root_id==1u || (prepared_history && root_id==2u));
+            if(op.operands.size()>3 && op.operands[3].type==Type::ShaderRef && op.operands[3].u32==shader_id){
+                ++preparations;
+                valid=valid && dispatches==0 && i>=2 &&
+                    matches(i-2,"frame.set_descriptor_table",{{Type::U32,3u},{Type::String,0u,"cbv_srv_uav"},{Type::ResourceRef,7u}}) &&
+                    matches(i-1,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,7u}}) &&
+                    matches(i,"frame.dispatch",{{Type::U32,prepared_layout.groups_x},{Type::U32,1u},
+                                               {Type::U32,prepared_layout.states},{Type::ShaderRef,shader_id}}) &&
+                    matches(i+1,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,7u}});
+                if(refit)
+                    valid=valid &&
+                        matches(i+2,"frame.dispatch",{{Type::U32,prepared_layout.refit_x},{Type::U32,prepared_layout.refit_y},
+                            {Type::U32,prepared_layout.states},{Type::ShaderRef,shader_id+1u}}) &&
+                        matches(i+3,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,7u}});
+                if(particles)
+                    valid=valid &&
+                        matches(i+4,"frame.dispatch",{{Type::U32,prepared_layout.particle_x},{Type::U32,1u},
+                            {Type::U32,prepared_layout.states},{Type::ShaderRef,shader_id+2u}}) &&
+                        matches(i+5,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,7u}});
+            }else if(refit && op.operands.size()>3 && op.operands[3].type==Type::ShaderRef &&
+                     op.operands[3].u32==shader_id+1u){
+                ++refits;
+                valid=valid && dispatches==1u && preparations==1u && root_id==1u;
+            }else if(particles && op.operands.size()>3 && op.operands[3].type==Type::ShaderRef &&
+                     op.operands[3].u32==shader_id+2u){
+                ++particle_calls;
+                valid=valid && dispatches==2u && preparations==1u && refits==1u && root_id==1u;
+            }
+            ++dispatches;
+        }
+        if(!valid || preparations!=1u || refits!=(refit?1u:0u) || particle_calls!=(particles?1u:0u) ||
+           dispatches<2u+static_cast<unsigned>(refit)+static_cast<unsigned>(particles))
+            AddDiagnostic(diagnostics,"package_film_prepared_scene",
+                "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",std::string(kSectionFrame));
+    }
+#endif
     ValidateRootSignatures(package.root_signatures, package.resources,
                            diagnostics);
     ValidateShaders(package.shaders, package.root_signatures, diagnostics);
@@ -3280,16 +3427,18 @@ bool ValidatePackage(const Package& package,
                 sampled_height = read_uint("nw05.present.height");
                 sampled_duration = read_uint("nw13.film.duration_ticks");
             }
+            const bool table_scene=std::any_of(package.parameters.begin(),package.parameters.end(),[](const ParameterRecord& p){return p.type=="film_scene_v1";});
             const auto has_sampled_schedule = [&] {
-                if (package.frame.size() != 17u || package.parameters.empty()) return false;
-                // Keep in sync with nwp_package.sampled_scene_frame. A valid
-                // predecessor must run before the current UAV is written,
-                // and each SRV must bind its own immutable sample.
+                if (package.frame.size() != (table_scene?19u:17u)+(prepared?5u:0u)+(refit?2u:0u)+(particles?2u:0u) ||
+                    package.parameters.empty() || (prepared && !table_scene)) return false;
+                // Keep in sync with nwp_package.sampled_scene_frame, including
+                // the one preparation pass before either sample consumes it.
                 using Type = OperandType;
                 struct Arg { Type type; std::uint64_t number; std::string_view text = {}; };
-                auto op = [&](std::size_t index, std::string_view opcode,
-                              std::initializer_list<Arg> expected) {
-                    const auto& instruction = package.frame[index];
+                std::size_t index=0;
+                auto op = [&](std::string_view opcode,std::initializer_list<Arg> expected) {
+                    if(index>=package.frame.size())return false;
+                    const auto& instruction = package.frame[index++];
                     if (instruction.opcode != opcode || instruction.operands.size() != expected.size()) return false;
                     std::size_t i = 0;
                     for (const auto& want : expected) {
@@ -3300,38 +3449,47 @@ bool ValidatePackage(const Package& package,
                     }
                     return true;
                 };
-                auto table = [&](std::size_t index, std::uint32_t root, std::uint32_t resource) {
-                    return op(index, "frame.set_descriptor_table",
+                auto table = [&](std::uint32_t root, std::uint32_t resource) {
+                    return op("frame.set_descriptor_table",
                               {{Type::U32, root}, {Type::String, 0u, "cbv_srv_uav"}, {Type::ResourceRef, resource}});
                 };
-                auto constants = [&](std::size_t index) {
-                    return op(index, "frame.set_root_constants", {{Type::U32, 0u}, {Type::ResourceRef, 1u}, {Type::U32, 4u}});
+                auto constants = [&]() {
+                    return op("frame.set_root_constants", {{Type::U32, 0u}, {Type::ResourceRef, 1u}, {Type::U32, 4u}});
                 };
-                auto barrier = [&](std::size_t index, std::uint32_t resource) {
-                    return op(index, "frame.barrier", {{Type::U32, 4u}, {Type::ResourceRef, resource}});
+                auto barrier = [&](std::uint32_t resource) {
+                    return op("frame.barrier", {{Type::U32, 4u}, {Type::ResourceRef, resource}});
                 };
                 const Arg x{Type::U32, (sampled_width + 7u)/8u}, y{Type::U32, (sampled_height + 7u)/8u};
                 const Arg z{Type::U32, 1u}, sample{Type::ShaderRef, 1u}, feedback{Type::ShaderRef, 2u};
-                return op(0, "frame.set_timeline", {{Type::U32, package.parameters.front().parameter_id}, {Type::U64, 0u}}) &&
-                       op(1, "frame.set_root_signature", {{Type::RootSignatureRef, 1u}}) && constants(2) && table(3, 1u, 2u) &&
-                       op(4, "frame.simulation_step", {x, y, z, sample, {Type::U32, history.state_id}}) && constants(5) &&
-                       op(6, "frame.dispatch", {x, y, z, sample}) && barrier(7, 2u) &&
-                       op(8, "frame.copy_buffer", {{Type::ResourceRef, 2u}, {Type::ResourceRef, 4u},
+                return op("frame.set_timeline", {{Type::U32, package.parameters.front().parameter_id}, {Type::U64, 0u}}) &&
+                       op("frame.set_root_signature", {{Type::RootSignatureRef, 1u}}) && constants() && table(1u, 2u) &&
+                       (!table_scene || table(2u,6u)) &&
+                       (!prepared || (table(3u,7u) && barrier(7u) &&
+                           op("frame.dispatch",{{Type::U32,prepared_layout.groups_x}, {Type::U32,1u},
+                                                {Type::U32,2u},{Type::ShaderRef,3u}}) && barrier(7u) &&
+                           (!refit || (op("frame.dispatch",{{Type::U32,prepared_layout.refit_x},
+                               {Type::U32,prepared_layout.refit_y},{Type::U32,2u},{Type::ShaderRef,4u}}) && barrier(7u))) &&
+                           (!particles || (op("frame.dispatch",{{Type::U32,prepared_layout.particle_x},
+                               {Type::U32,1u},{Type::U32,2u},{Type::ShaderRef,5u}}) && barrier(7u))))) &&
+                       op("frame.simulation_step", {x, y, z, sample, {Type::U32, history.state_id}}) && constants() &&
+                       op("frame.dispatch", {x, y, z, sample}) && barrier(2u) &&
+                       op("frame.copy_buffer", {{Type::ResourceRef, 2u}, {Type::ResourceRef, 4u},
                             {Type::U64, static_cast<std::uint64_t>(sampled_width) * sampled_height * 16u}}) &&
-                       op(9, "frame.set_root_signature", {{Type::RootSignatureRef, 2u}}) && constants(10) &&
-                       table(11, 1u, 5u) && table(12, 2u, 3u) && table(13, 3u, 4u) &&
-                       op(14, "frame.dispatch", {x, y, z, feedback}) && barrier(15, 5u) &&
-                       op(16, "frame.present", {{Type::ResourceRef, 5u}});
+                       op("frame.set_root_signature", {{Type::RootSignatureRef, 2u}}) && constants() &&
+                       table(1u, 5u) && table(2u, table_scene?6u:3u) && table(3u, 4u) &&
+                       (!table_scene || table(4u,3u)) && (!prepared || table(5u,7u)) &&
+                       op("frame.dispatch", {x, y, z, feedback}) && barrier(5u) &&
+                       op("frame.present", {{Type::ResourceRef, 5u}}) && index==package.frame.size();
             };
             if (sampled && (package.history.size() != 1u ||
-                !sampled_width || sampled_width > 1920u || !sampled_height || sampled_height > 1080u ||
-                !sampled_duration || sampled_duration > 48'000u * 3'600u ||
+                !sampled_width || sampled_width > (table_scene?kMaxTexture2dDimension:1920u) || !sampled_height || sampled_height > (table_scene?kMaxTexture2dDimension:1080u) ||
+                !sampled_duration || sampled_duration > (table_scene?0xfffffffeu:48'000u * 3'600u) ||
                 package.parameters.empty() || package.parameters.front().name != "time" ||
                 package.parameters.front().type != "uint" ||
                 !package.release_checkpoints.empty() || !history.initial_state.empty() ||
                 history.initial_value != "rebuild-previous-sample" ||
                 history.reset_policy != "on-seek" || history.flags != 0u ||
-                history.values_per_element != 4u || history.element_count > 1920u * 1080u ||
+                history.values_per_element != 4u || history.element_count > (table_scene?kMaxBufferBytes/16u:1920u*1080u) ||
                 history.element_count != static_cast<std::uint64_t>(sampled_width) * sampled_height ||
                 history.current_resource_id != 2u || history.previous_resource_id != 3u || !has_sampled_schedule())) {
                 AddDiagnostic(diagnostics, "package_history_sampled_schedule",
@@ -4267,7 +4425,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.String(parameter.type) ||
                 !reader.String(parameter.phase) ||
                 !reader.U32(parameter.component_count) ||
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                // The exact-SHA frozen player only supports scalar/vector
+                // parameters (at most four words), not bulk scene tables.
+                !reader.Blob(parameter.value,16u) ||
+#else
                 !reader.Blob(parameter.value) ||
+#endif
                 !reader.U64(parameter.timeline_start_frame) ||
                 !reader.U64(parameter.timeline_end_frame) ||
                 !reader.U32(parameter.timeline_step) ||
@@ -4682,7 +4846,7 @@ std::string InspectJson(const Package& package, bool valid,
     if (valid) {
 #if NW_PACKAGE_AUDIO
         if (package.audio_song.has_value()) {
-            out << ",\"audio_extension\":{\"format\":\"NWAS\",\"version\":1,\"clock\":\"wasapi_endpoint\",\"duration_ticks\":"
+            out << ",\"audio_extension\":{\"format\":\"NWAS\",\"version\":" << ReadU32(package.audio_song->data() + 4) << ",\"clock\":\"wasapi_endpoint\",\"duration_ticks\":"
                 << ReadU64(package.audio_song->data() + 8)
                 << ",\"song_bytes\":" << package.audio_song->size()
                 << ",\"song_sha256\":" << JsonEscape(Sha256Hex(*package.audio_song)) << "}";

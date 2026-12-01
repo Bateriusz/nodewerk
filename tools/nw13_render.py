@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
+
 import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
@@ -55,7 +57,7 @@ def invert_matrix(m: scene_module.Mat4) -> scene_module.Mat4:
     aug = [list(row) + [1.0 if row_index == column else 0.0 for column in range(4)] for row_index, row in enumerate(m)]
     for column in range(4):
         pivot = max(range(column, 4), key=lambda row: abs(aug[row][column]))
-        if abs(aug[pivot][column]) <= 1.0e-12:
+        if abs(aug[pivot][column]) <= TRANSFORM_PIVOT_EPSILON:
             raise RenderError("world transform is singular")
         aug[column], aug[pivot] = aug[pivot], aug[column]
         divisor = aug[column][column]
@@ -124,24 +126,33 @@ class Renderer:
         reflection_bounces: int = 1,
         miss_radiance: Sequence[float] = (0.035, 0.045, 0.065),
         backend: str = "common",
+        production_resources: bool = False,
     ) -> None:
-        if not 1 <= width <= 2048 or not 1 <= height <= 2048:
+        if not production_resources and (max(width,height)>2048 or max_steps>512 or samples>8 or reflection_bounces>1):
+            raise RenderError("historical verification profile exceeded")
+        if min(width,height)<1 or width*height*16>64*1024**2:
             raise RenderError("render dimensions are outside the bounded range")
-        if not 1 <= max_steps <= 512:
+        if not 1 <= max_steps < 0xffffffff:
             raise RenderError("ray march steps are outside the bounded range")
-        if not 1 <= samples <= 8:
-            raise RenderError("ray samples must be in 1..8")
-        if not 0 <= reflection_bounces <= 1:
-            raise RenderError("reflection bounces must be 0 or 1")
+        if not 1 <= samples < 0xffffffff:
+            raise RenderError("invalid ray sample loop length")
+        if not 0 <= reflection_bounces < 0xffffffff:
+            raise RenderError("invalid reflection loop length")
         if backend != "common":
             raise RenderError("optional film rendering requires the native GPU artifact")
         self.scene = scene
+        # The packed scene indexes objects in authored insertion order.
+        # Keep that key explicit even if the candidate enumeration changes.
+        self.object_indices = {identifier: index for index, identifier in enumerate(scene.objects)}
         self.geometry_index: dict[str, Mapping[str, Any]] = {}
-        geometry.prepare(geometry_document)
-        _walk_nodes(geometry_document["root"], self.geometry_index)
+        prepared = geometry_document if isinstance(geometry_document,geometry.PreparedGeometry) else geometry.prepare(geometry_document)
+        import geometry_dag
+        for node in geometry_dag.postorder(prepared.root,lambda n:n.get("children",()),id):
+            if isinstance(node.get("id"),str):self.geometry_index[node["id"]]=node
+        needed={obj.geometry for obj in scene.objects.values()}
         self.geometry_bounds = {
             identifier: geometry.bounds_node(node)
-            for identifier, node in self.geometry_index.items()
+            for identifier, node in self.geometry_index.items() if identifier in needed
         }
         scene_module._check_scene_bounds(scene, {
             identifier: (bounds.minimum, bounds.maximum)
@@ -150,7 +161,7 @@ class Renderer:
         self.field_domains = {key: domain.expanded(4.0 * epsilon)
                               for key, domain in self.geometry_bounds.items()}
         self.field_lipschitz = {key: geometry.field_lipschitz(node, self.field_domains[key])
-                                 for key, node in self.geometry_index.items()}
+                                 for key,node in self.geometry_index.items() if key in needed}
         self.width = width
         self.height = height
         self.max_steps = max_steps
@@ -162,6 +173,7 @@ class Renderer:
         self.backend = backend
         self.miss_radiance = tuple(float(value) for value in miss_radiance)
         self.objects: list[RenderObject] = []
+        self.presentation_tick = 0
         self.action_tick = 0
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
         self.light_gain: Mapping[str, float] = {}
@@ -232,6 +244,7 @@ class Renderer:
             return None
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
         best: Hit | None = None
+        best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
                 continue
@@ -250,7 +263,8 @@ class Renderer:
                 continue
             local_distance, local_point = march
             world_distance = local_distance / scale
-            if world_distance >= limit or (best is not None and world_distance >= best.distance):
+            key = (world_distance, self.object_indices[obj.object_id])
+            if not world_distance < limit or key >= best_key:
                 continue
             normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
@@ -261,6 +275,7 @@ class Renderer:
                 origin[2] + ray[2] * world_distance,
             )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
+            best_key = key
         return best
 
     def _local_normal(self, node: Mapping[str, Any], point: Sequence[float]) -> tuple[float, float, float]:
@@ -295,7 +310,7 @@ class Renderer:
         hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
         return hit is not None
 
-    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0) -> tuple[float, float, float]:
+    def _direct(self,hit,view_direction):
         material = self.scene.materials[hit.material]
         normal = hit.normal
         color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
@@ -303,7 +318,8 @@ class Renderer:
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
                 continue
-            to_light = _sub(light.position, hit.position)
+            at = light.position_track.value_at(self.presentation_tick) if light.position_track else light.position
+            to_light = _sub(at, hit.position)
             distance = _length(to_light)
             if not self.epsilon <= distance < light.range:
                 continue
@@ -313,7 +329,7 @@ class Renderer:
                 continue
             falloff = (1.0 - distance / light.range) ** 2
             attenuation = falloff * intensity / (1.0 + distance * distance)
-            shadow = 0.0 if self._shadowed(hit.position, light.position, hit.object_id) else 1.0
+            shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
             for channel in range(3):
                 color[channel] += material.base_color[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
@@ -323,26 +339,26 @@ class Renderer:
                 color[channel] += specular * specular_strength * light.color[channel] * attenuation * shadow
         for channel in range(3):
             color[channel] += material.emission[channel]
-        if bounce < self.reflection_bounces and material.metallic > 0.2:
-            reflected = _normalize((
-                view_direction[0] - 2.0 * _dot(view_direction, normal) * normal[0],
-                view_direction[1] - 2.0 * _dot(view_direction, normal) * normal[1],
-                view_direction[2] - 2.0 * _dot(view_direction, normal) * normal[2],
-            ))
-            origin = (
-                hit.position[0] + reflected[0] * self.epsilon * 6.0,
-                hit.position[1] + reflected[1] * self.epsilon * 6.0,
-                hit.position[2] + reflected[2] * self.epsilon * 6.0,
-            )
-            reflected_hit = self.trace(origin, reflected, ignore=hit.object_id)
-            if reflected_hit is not None:
-                reflected_color = self.shade(reflected_hit, reflected, bounce + 1)
-            else:
-                reflected_color = self._miss(reflected)
-            weight = material.metallic * (1.0 - material.roughness * 0.5)
-            for channel in range(3):
-                color[channel] = color[channel] * (1.0 - weight) + reflected_color[channel] * weight
-        return (max(0.0, color[0]), max(0.0, color[1]), max(0.0, color[2]))
+        return color
+
+    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0) -> tuple[float,float,float]:
+        # Preserve the historical blend order while avoiding recursion for
+        # legitimate high-bounce materials.
+        layers=[]
+        while True:
+            color=self._direct(hit,view_direction)
+            material=self.scene.materials[hit.material]
+            if bounce>=self.reflection_bounces or material.metallic<=.2:break
+            normal=hit.normal
+            reflected=_normalize(tuple(view_direction[i]-2*_dot(view_direction,normal)*normal[i] for i in range(3)))
+            origin=tuple(hit.position[i]+reflected[i]*self.epsilon*6 for i in range(3))
+            layers.append((color,material.metallic*(1-material.roughness*.5)))
+            hit=self.trace(origin,reflected,ignore=hit.object_id)
+            if hit is None:
+                color=self._miss(reflected);break
+            view_direction=reflected;bounce+=1
+        for direct,weight in reversed(layers):color=[direct[i]*(1-weight)+color[i]*weight for i in range(3)]
+        return tuple(max(0,v) for v in color)
 
     def render(
         self,
@@ -372,6 +388,7 @@ class Renderer:
         if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
             raise RenderError("region must be a nonempty rectangle inside the raster")
         region_width, region_height = x1 - x0, y1 - y0
+        self.presentation_tick=tick
         self.action_tick = tick if action_tick is None else action_tick
         self.light_gain = light_gain or {}
         camera = scene_module.camera_state(self.scene, tick if camera_tick is None else camera_tick, action_tick=self.action_tick)
@@ -382,29 +399,29 @@ class Renderer:
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
         for row, y in enumerate(range(y0, y1)):
-            ny = (1.0 - 2.0 * (y + 0.5) / height) * tangent
             for column, x in enumerate(range(x0, x1)):
-                nx = (2.0 * (x + 0.5) / width - 1.0) * tangent * camera.aspect
-                direction = _normalize((
-                    forward[0] + right[0] * nx + up[0] * ny,
-                    forward[1] + right[1] * nx + up[1] * ny,
-                    forward[2] + right[2] * nx + up[2] * ny,
-                ))
-                view_projection = _dot(direction, forward)
-                near_distance = camera.near / view_projection
-                far_distance = min(camera.far / view_projection, self.max_distance)
-                start = tuple(camera.position[i] + direction[i] * near_distance for i in range(3))
-                hit = self.trace(start, direction, max_distance=far_distance - near_distance)
-                local_pixel = row * region_width + column
-                pixel = local_pixel * 4
-                if hit is None:
-                    color = self._miss(direction)
-                else:
-                    color = self.shade(hit, direction)
-                    depth[local_pixel] = (hit.distance + near_distance) * view_projection
-                image[pixel] = color[0]
-                image[pixel + 1] = color[1]
-                image[pixel + 2] = color[2]
+                local_pixel=row*region_width+column
+                pixel=local_pixel*4
+                for sample in range(self.samples):
+                    sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
+                    ny=(1.0-2.0*(y+sy)/height)*tangent
+                    nx = (2.0 * (x + sx) / width - 1.0) * tangent * camera.aspect
+                    direction = _normalize((
+                        forward[0] + right[0] * nx + up[0] * ny,
+                        forward[1] + right[1] * nx + up[1] * ny,
+                        forward[2] + right[2] * nx + up[2] * ny,
+                    ))
+                    view_projection = _dot(direction, forward)
+                    near_distance = camera.near / view_projection
+                    far_distance = min(camera.far / view_projection, self.max_distance)
+                    start = tuple(camera.position[i] + direction[i] * near_distance for i in range(3))
+                    hit = self.trace(start, direction, max_distance=far_distance - near_distance)
+                    if hit is None:
+                        color = self._miss(direction)
+                    else:
+                        color = self.shade(hit, direction)
+                        depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
+                    for c in range(3): image[pixel+c]+=color[c]/self.samples
                 image[pixel + 3] = 1.0
         return image, depth
 

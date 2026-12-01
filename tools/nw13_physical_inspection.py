@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import struct
 import tempfile
+import time
 
 import nw03_compiler
 import nw13_artifact_measure as measurement
@@ -43,7 +44,8 @@ def retain_arm_members(directory: Path, measured: dict) -> None:
 
 
 def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: Path, revision: str, *,
-          windows: bool = os.name == "nt", export=measurement._export, describe=measurement._description) -> None:
+          windows: bool = os.name == "nt", export=measurement._export, describe=measurement._description,
+          derived_graph: bool = False) -> None:
     if not windows:
         raise handoff.HandoffError("the inspection build requires the exact native Windows toolchain")
     repo, output, template, dxc = (path.resolve() for path in (repo, output, template, dxc))
@@ -58,7 +60,13 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
     native = rendering.get("work_profile") == handoff.NATIVE_PROFILE
     if not native and rendering.get("work_profile") != handoff.INSPECTION_PROFILE:
         raise handoff.HandoffError("inspection must name the distinct admitted graph profile")
-    graph_name, graph_bytes = measurement._tracked_source(repo, document["graph"], revision)
+    derivation = None
+    if derived_graph:
+        if not native:
+            raise handoff.HandoffError("derived graph delivery requires the ordinary native production profile")
+        graph_name, graph_bytes, derivation = measurement._derived_graph_source(repo, document, revision)
+    else:
+        graph_name, graph_bytes = measurement._tracked_source(repo, document["graph"], revision)
     song_name, song_bytes = measurement._tracked_source(repo, document["song"], revision)
     output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="nw13-inspect-build-") as directory:
@@ -90,11 +98,19 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                     pixels = oracle.render_crop(tick, rect)
                     handoff.copy_member(output, handoff.crop_name(tick, i), struct.pack(f"<{len(pixels)}f", *pixels))
         arms = {}
+        export_seconds = {}
         for name, path in handoff.ARMS.items():
             selection = dxr if name == "dxr" else None
             if native and selection:
-                selection = {**selection, "budgets": {**selection["budgets"], "max_memory_bytes": measurement.film_memory_budget(graph)}}
+                import film_resources
+                r=settings["rendering"]
+                selection = {**selection, "budgets": {**selection["budgets"],"max_ray_length":r["max_distance"],
+                             "max_samples":r["samples"],"max_bounces":r["reflection_bounces"],"max_as_boxes":len(scene.objects),
+                             "max_as_bytes":film_resources.policy(r)["max_acceleration_bytes"],
+                             "max_memory_bytes":measurement.film_memory_budget(graph)}}
+            started = time.perf_counter()
             result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
+            export_seconds[name] = time.perf_counter() - started
             observed = describe(result)
             retain_arm_members(output / path, observed)
             if native:
@@ -104,8 +120,10 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                 if name == "fallback":
                     other = arms["common"]
                 elif name == "dxr":
+                    started = time.perf_counter()
                     other = describe(export(graph, root / "dxr-copy", root / "dxr-copy-build", template, dxc, audio,
                                             selection=selection, revision=revision))
+                    export_seconds["dxr-copy"] = time.perf_counter() - started
                 else:
                     other = None
                 if other is not None and any(other[k] != observed[k] for k in keys):
@@ -119,5 +137,6 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
     handoff.write_json(output / handoff.INSPECTION_INPUT, film.seal_bundle({
         "format": "nw13.inspection-build", "revision": revision, "tree": tree,
         "hosted_execution": "not_run", "image_reference": reference, "measured_sources": sources,
+        **({"graph_derivation": derivation, "hosted_export_seconds": export_seconds} if derived_graph else {}),
         "render_size": [rendering["width"], rendering["height"]], "ticks": ticks, "arms": arms,
     }))

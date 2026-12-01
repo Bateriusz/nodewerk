@@ -55,6 +55,11 @@ struct PlayerConfig {
     bool simulate_presentation_failure = false;
     bool emit_benchmark_metrics = false;
     bool record_present_qpc = false; // Opt-in bracket of the real DXGI call, for process-bound ETW joins.
+    // Separate synchronous GPU diagnostic; never used for normal playback.
+    bool profile_gpu_stages = false;
+    // Fixed-tick profiling keeps the full-render baseline. Explicit tick
+    // sequences can opt into the ordinary playback reuse policy.
+    bool profile_history_reuse = false;
     bool emit_readback_values = false;
     // Diagnostic/qualification seam: force the established non-aliased
     // committed realization even when the package has a proven alias plan.
@@ -74,6 +79,27 @@ struct PlayerConfig {
     // presentation frame.  A non-zero cap leaves outstanding ticks scheduled
     // and presents the last completed tick instead of dropping work.
     std::uint32_t history_work_cap = 0u;
+};
+
+// Tags for the two persistent, uncomposited RGB+depth sample buffers.
+// Invalid is outside the validated uint32 film clock. No allocation, and
+// no assumption that the last presented tick is the required predecessor.
+struct SampledHistoryCache {
+    enum class Reuse { Rebuild, Previous, Current };
+    static constexpr std::uint64_t invalid = UINT64_MAX;
+    std::uint64_t previous = invalid;
+    std::uint64_t current = invalid;
+
+    constexpr Reuse Select(std::uint64_t required) const noexcept {
+        if (required == invalid) return Reuse::Rebuild;
+        if (previous == required) return Reuse::Previous;
+        if (current == required) return Reuse::Current;
+        return Reuse::Rebuild;
+    }
+    constexpr void Commit(std::uint64_t predecessor, std::uint64_t rendered) noexcept {
+        previous = predecessor;
+        current = rendered;
+    }
 };
 
 struct PlayerDiagnostic {
@@ -431,6 +457,8 @@ private:
     std::uint64_t history_pending_ticks_ = 0u;
     std::uint64_t history_steps_executed_ = 0u;
     std::uint64_t history_loop_resets_ = 0u;
+    bool sampled_history_reuse_enabled_ = false;
+    SampledHistoryCache sampled_history_cache_{};
     std::unique_ptr<PlatformState> platform_;
 
 #if NW_PLAYER_DIAGNOSTICS

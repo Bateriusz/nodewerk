@@ -983,7 +983,8 @@ def export_production(
     size = identity["size_accounting"]
     if not size["within_ceiling"] and not allow_complete_distribution_over_proof_tier:
         raise Nw07ExportError(
-            "complete distribution exceeds the 262,144-byte ceiling",
+            "complete distribution exceeds the 262,144-byte ceiling "
+            f"(measured {size['complete_distribution_bytes']:,} bytes)",
             details={"complete_distribution_bytes": size["complete_distribution_bytes"]},
         )
     if identity["has_readback_resource"]:
