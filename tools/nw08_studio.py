@@ -44,6 +44,12 @@ from nw08_editor import (  # noqa: E402
     NW07_PROOF_GRAPH,
     estimate_size_attribution,
 )
+from nw08_film_retime import (  # noqa: E402
+    FilmKeyCatalog,
+    FilmKeyRef,
+    key_catalog,
+    retimed_scene,
+)
 from nw08_preview import (  # noqa: E402
     PreviewBackend,
     PreviewPipeline,
@@ -207,6 +213,19 @@ class StudioApplication:
         return self.pipeline.apply_edit(
             self.session.set_parameter(node_id, name, value)
         )
+
+    def film_key_catalog(self, node_id: str) -> FilmKeyCatalog:
+        return key_catalog(self.session, node_id)
+
+    def retime_film_keys(self, catalog: FilmKeyCatalog, keys: Sequence[FilmKeyRef],
+                         offset_ticks: int) -> EditResult:
+        token = retimed_scene(self.session, catalog, keys, offset_ticks)
+        if offset_ticks == 0:
+            digest = self.session.semantic_digest
+            return EditResult(valid=True, message="no change", semantic_digest=digest,
+                              previous_semantic_digest=digest,
+                              snapshot_generation=self.session.snapshot_generation)
+        return self.set_parameter(catalog.node_id, "scene", [token])
 
     def film_budgets(self, node_id: str) -> dict[str, dict[str, int]]:
         node = self.session.node(node_id)
