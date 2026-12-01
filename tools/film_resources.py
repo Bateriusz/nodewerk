@@ -13,9 +13,9 @@ GROUP_CACHE_TARGET = 8192
 MAX_GROUPS = 65535
 
 def group_cache_plan(radius, object_count, light_count, largest_emitter,
-                     frame_setup_work, candidate_work):
+                     frame_setup_work, candidate_work, *, mask_diagnostic=False):
     tile_slots = (8 + 2 * radius) ** 2
-    shared = tile_slots * (20 if largest_emitter else 16)
+    shared = tile_slots * ((20 if largest_emitter else 16) + 4*mask_diagnostic)
     # Each lane owns its tile and coverage slots; no shared append list.
     # Conservative aligned record sizes, including optional shared state.
     plan = {"cache_camera": False, "cache_frames": False, "cache_bvh": False,
@@ -203,7 +203,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     frame_limit=max(cost.values())
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
-                           sum(cost.values()),frame_cohort)
+                           sum(cost.values()),frame_cohort,mask_diagnostic=bool(live_mask_ids))
     require("group shared bytes",cache["group_shared_bytes"],TGSM,
             "reduce bloom halo/active tile particles or split the pass")
     # Keep the existing per-ray work envelope conservative even when frames
@@ -242,6 +242,15 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
 
     steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
+    analytic=scene.film_analytic_plans
+    analytic_work=cohort(boxes,(
+        analytic[o.geometry].work+2*analytic[o.geometry].intervals*(m.operations+mask_select)
+        if m and o.geometry in analytic else 0 for o,m in zip(objects,masks,strict=True)),reach)
+    envelopes=scene.film_mask_envelopes
+    envelope_work=cohort(boxes,((envelopes[o.geometry].work+64*rendering["max_steps"]*bool(envelopes[o.geometry].amplitude))
+                         if m and o.geometry in envelopes else 0
+                         for o,m in zip(objects,masks,strict=True)),reach)
+    steps += rendering["samples"]*rays*(analytic_work+envelope_work)
     if mask_work:
         # A mask can be sampled at every ray step, plus once for tint on
         # accepted shading hits. Charge the bound, never expected sparsity.
@@ -268,9 +277,15 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     emitter_tests=passes*math.prod(report["dispatch_groups"])*tests
     require("emitter schedule lookups",emitter_tests,policy_["max_emitter_schedule_tests"],
             "stagger cues, allow storage for indexed activity, or select a measured dispatch schedule budget")
-    require("immutable scene table bytes",size,min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES),"reuse curves/materials or split the scene")
+    analytic_bytes=(sum(plan.constant_bytes for plan in analytic.values())+
+                    sum(item.constant_bytes for item in envelopes.values()))
+    require("immutable scene table and analytic constants",size+analytic_bytes,available,
+            "reuse curves/materials or split the scene")
     return dict(report, historical_whole_frame_units=report["work_units"],work_units=steps,work_limit=policy_["max_pixel_iterations"],
                 units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
+                **({"analytic_masked_fields":len(analytic),"analytic_ray_work":analytic_work,
+                    "analytic_constant_bytes":analytic_bytes,"masked_envelope_work":envelope_work}
+                   if analytic or envelopes else {}),
                 candidate_frame_iterations=frame_cohort,max_hit_frame_iterations=frame_limit,camera_lookup_iterations=camera_work,history_lookup_iterations=history_work,light_lookup_iterations=light_work,
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
                 emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,

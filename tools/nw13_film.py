@@ -17,6 +17,7 @@ import nw13_particles as particles
 import nw13_scene as scenes
 import nwp_package as nwp
 import film_surface_mask
+import film_ray_analytic
 import film_title_layers
 
 OPERATOR = "nw.shader.film"
@@ -296,6 +297,9 @@ def admit_film(document, root, **dispatch_options):
     if production:
         scene.film_tree=_bounds_tree(scene,bounds,epsilon)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
+        targets={o.geometry for o in scene.objects.values() if scene.materials[o.material].surface_mask}
+        scene.film_analytic_plans=film_ray_analytic.compile_plans(recipes,targets,byte_budget=static_limit)
+        scene.film_mask_envelopes={k:e for k in targets if (e:=film_ray_analytic.fallback_envelope(recipes[k]))}
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
         if titles or fade:
             # Static text never comes from a buffer or per-pixel string
@@ -305,7 +309,7 @@ def admit_film(document, root, **dispatch_options):
             film_resources.require("worst pixel traversal and title iterations",count,workload["work_limit"],
                                    "reduce title overlap or select a measured max_pixel_iterations")
             literals=sum(8*len(layer.glyphs) for layer in titles)
-            film_resources.require("immutable scene and title constant bytes",workload["scene_table_bytes"]+literals,static_limit,
+            film_resources.require("immutable scene and title constant bytes",workload["scene_table_bytes"]+workload.get("analytic_constant_bytes",0)+literals,static_limit,
                                    "reuse authored text or select a measured max_scene_bytes")
             workload.update(work_units=count, max_display_work_per_pixel=added,
                             title_layers=len(titles), title_literal_bytes=literals)
@@ -586,6 +590,10 @@ def _packed_functions(scene,names):
         TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
         TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
         film_surface_mask.emit(scene, _literal),
+        (TEMPLATE.with_name("film_ray_analytic.hlsl").read_text(encoding="utf-8")
+         + "\n" + film_ray_analytic.emit(scene.film_analytic_plans,fields,_literal)
+         + "\n" + film_ray_analytic.emit_envelopes(scene.film_mask_envelopes,fields,_literal))
+        if any(scene.materials[o.material].surface_mask for o in scene.objects.values()) else "",
         *(f"[noinline] float packedField{i}(float x,float y,float z)"
           f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
         "float objectFieldScalar(uint field,float x,float y,float z){switch(field){",
@@ -841,6 +849,7 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     """
     effects=json.loads(root.params["production"][0]).get("effects",{})
     film_title_layers.require_vendor_compatible(effects)
+    film_surface_mask.require_vendor_status_compatible(json.loads(root.params["scene"][0]))
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define RAY_SAMPLES " not in source:
         raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
@@ -924,11 +933,21 @@ class FrameOracle:
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
         image, depth = self.renderer.render_region(tick, expanded, action_tick=action, light_gain=self.light_gains(tick))
+        incomplete={i for i in range(w*h) if image[i*4+3]<0}
         for emitter in film_effects.lanes(self.emitter):
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
         image = nw13_production._tone_image(self.settings, image, w, h)
+        # Tone/particles establish ordinary RGBA, then restore unresolved
+        # input dependencies (also any value sampled by the bloom halo).
+        for i in incomplete:
+            ix,iy=i%w,i//w
+            for y in range(max(0,iy-radius),min(h,iy+radius+1)):
+                for x in range(max(0,ix-radius),min(w,ix+radius+1)):
+                    j=y*w+x
+                    image[j*4+3]=-1.
+                    depth[j]=-1.
         if expanded != (x0,y0,x1,y1):
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
@@ -969,7 +988,9 @@ class FrameOracle:
                     cache[x,y] = self.sample(past, (x,y,x+1,y+1))
                 previous,zbuf,_ = cache[x,y]
                 index = 0
-            if abs(zbuf[index]-z) <= self.feedback.depth_tolerance:
+            if zbuf[index]<0:
+                pixels[i*4+3]=-1.
+            elif abs(zbuf[index]-z) <= self.feedback.depth_tolerance:
                 history.blend_sample(pixels, i, previous, index, self.feedback.weight)
         return pixels
 

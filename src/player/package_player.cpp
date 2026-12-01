@@ -122,6 +122,7 @@
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "gpu_stage_profile.h"
 #endif
+#include "nw13/ray_search_status.h"
 #if defined(NW13_INLINE_RAY)
 #include "nw13/inline_ray.h"
 #endif
@@ -7010,6 +7011,21 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     D3D12_RANGE empty{0u, 0u};
     readback->Unmap(0u, &empty);
     release_now();
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+    // A masked production search that cannot certify a miss leaves the
+    // exact negative-alpha marker. Check explicit readbacks, not live frames.
+    if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
+                    [](const auto& p) { return p.type == "film_scene_v1"; })) {
+        const auto unresolved_pixels =
+            film::CountUnresolvedPixels(bytes->data(), bytes->size());
+        if (unresolved_pixels != 0u) {
+            return Fail(ExitCode::ComputeVerificationFailed, "readback",
+                        "film_ray_search_incomplete", "unresolved_pixels",
+                        "0", std::to_string(unresolved_pixels), "readback",
+                        "masked ray search exceeded its finite field budget");
+        }
+    }
+#endif
     return ExitCode::Success;
 #else
     return Fail(ExitCode::InvalidArguments, "readback",

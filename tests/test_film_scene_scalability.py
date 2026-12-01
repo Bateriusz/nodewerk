@@ -1198,6 +1198,8 @@ def test_surface_mask_rejects_bad_float32_contract(tmp_path, kind):
 
 
 def test_surface_mask_uses_normal_export_shader_and_guide_paths(tmp_path):
+    from copy import deepcopy
+    import json
     import os
     import shutil
     import sys
@@ -1210,18 +1212,28 @@ def test_surface_mask_uses_normal_export_shader_and_guide_paths(tmp_path):
     source=shaders[0].hlsl
     assert "#define FILM_SURFACE_MASKS 1" in source
     assert "marchMaskedField" in source and "sampleFilmSurfaceMask" in source
-    guides=nw13_film.emit_guides(graph,root,width=48,height=27)
-    assert "previousPoint,previousAction).w<0" in guides
+    # Vendor RGB and guides have no status channel. Exercise both actual
+    # supported Full HD mode preparations as well as direct lowering.
+    import nw17_reconstruction
+    full=deepcopy(graph)
+    product=json.loads(full.nodes["film"].params["production"][0])
+    product["rendering"].update(width=1920,height=1080)
+    full.nodes["film"].params["production"]=[json.dumps(product)]
+    full.settings.update(nw05_output_width="1920",nw05_output_height="1080")
+    for mode in ("dlss-quality","dlaa"):
+        with pytest.raises(ValueError,match="cannot preserve masked film ray diagnostics"):
+            nw17_reconstruction.prepare(full,mode)
+    for lower in (nw13_film.emit_guides,nw13_film.emit_reconstruction):
+        with pytest.raises(ValueError,match="cannot preserve masked film ray diagnostics"):
+            lower(graph,root,entry_point="Main",width=48,height=27)
     # Compile on standard Linux/Windows hosts wherever actual DXC is installed.
     # This never substitutes fabricated bytecode or asserts native execution.
     if dxc := shutil.which("dxc"):
-        from dataclasses import replace
         import subprocess
-        for name, shader in (("normal",shaders[0]),("guide",replace(shaders[0],entry_point="FilmGuides",hlsl=guides))):
-            dest=tmp_path/f"{name}.dxil"
-            result=nw03_compiler.compile_generated_shader(shader,dest,dxc_executable=dxc,
-                                                            allow_unpinned_dxc=os.name!="nt")
-            assert result["blob"]==dest.read_bytes()
+        dest=tmp_path/"normal.dxil"
+        result=nw03_compiler.compile_generated_shader(shaders[0],dest,dxc_executable=dxc,
+                                                        allow_unpinned_dxc=os.name!="nt")
+        assert result["blob"]==dest.read_bytes()
         meta=nw13_film.compile_inline_ray_payload(graph,tmp_path/"ray",dxc,allow_unpinned_dxc=os.name!="nt")
         assert meta["bounds_count"]==2
         cli=Path(nw03_compiler.__file__).with_name("nodewerkc.py")

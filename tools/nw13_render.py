@@ -21,6 +21,7 @@ import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
 import film_surface_mask
+import film_ray_analytic
 
 
 class RenderError(ValueError):
@@ -182,6 +183,10 @@ class Renderer:
         self.action_tick = 0
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
         self.light_gain: Mapping[str, float] = {}
+        self.analytic_plans = getattr(scene, "film_analytic_plans", {})
+        self.mask_envelopes = getattr(scene, "film_mask_envelopes", {})
+        self.incomplete_ray_searches = 0
+        self.unresolved_rays = 0
 
     def _objects_at(self, tick: int) -> list[RenderObject]:
         if tick in self.objects_by_tick:
@@ -227,37 +232,87 @@ class Renderer:
 
     def _march_node(self, node: Mapping[str, Any], origin: Sequence[float], direction: Sequence[float],
                     max_distance: float, *, coverage=None) -> tuple[float, tuple[float, float, float]] | None:
+        return self._march_bounded(node, origin, direction, max_distance, coverage=coverage)[0]
+
+    def _march_bounded(self, node, origin, direction, max_distance, *, coverage=None, certified=None, directional=None, local=None):
+        """Return (hit, incomplete); only interval exit establishes a miss."""
         identifier = node["id"]
         interval = geometry.ray_interval(self.field_domains[identifier], origin, direction, 0.0, max_distance)
         if interval is None:
-            return None
+            return None, False
         distance, end = interval
+        if certified is not None:
+            distance,end=max(distance,certified[0]),min(end,certified[1])
+            if distance>end:
+                return None, False
         lipschitz = self.field_lipschitz[identifier]
+        if directional is not None:
+            lipschitz = min(lipschitz,directional)
         rejected_band = False
         for _ in range(self.max_steps):
+            if distance>=max_distance:
+                return None, False
             point = tuple(origin[i] + direction[i] * distance for i in range(3))
             value = geometry.evaluate_node(node, point)
             if abs(value) <= self.epsilon:
                 if not rejected_band and (coverage is None or coverage(distance)):
-                    return distance, point
+                    return (distance, point), False
                 rejected_band = True
             else:
                 rejected_band = False
             step = geometry.bounded_field_step(value, lipschitz)
+            if local:
+                step=max(step,film_ray_analytic.local_noise_step(local,distance,value))
             following = (film_surface_mask.continue_band(distance, max(self.epsilon*.25, step))
                          if rejected_band else distance + step)
-            if following > end or not following > distance:
-                break
+            if following > end or following>=max_distance:
+                return None, False
+            if not following > distance:
+                return None, True
             distance = following
-        return None
+        return None, True
 
-    def trace(self, origin: Sequence[float], direction: Sequence[float], *, ignore: str | None = None, max_distance: float | None = None) -> Hit | None:
+    def _trace_masked_object(self,node,origin,direction,limit,coverage):
+        return self._masked_search(node,origin,direction,limit,coverage)[0]
+
+    def _masked_search(self,node,origin,direction,limit,coverage):
+        """Return (known hit, earliest possibly unresolved local distance)."""
+        if (plan:=self.analytic_plans.get(node["id"])) is not None:
+            try:
+                distance=film_ray_analytic.intersection(plan,origin,direction,0.,limit,coverage)
+            except film_ray_analytic.Indeterminate:
+                pass  # The bounded SDF path may still resolve the ray.
+            else:
+                result=None if distance is None else (distance,tuple(o+d*distance for o,d in zip(origin,direction)))
+                return result,None
+        certified=directional=local=None
+        if envelope:=self.mask_envelopes.get(node["id"]):
+            try:
+                certified,directional,local=film_ray_analytic.envelope_interval(envelope,origin,direction,limit,self.epsilon)
+            except film_ray_analytic.Indeterminate:
+                pass  # The wider fallback may still resolve the ray.
+            else:
+                if certified is None:
+                    return None,None
+        result,incomplete=self._march_bounded(node,origin,direction,limit,coverage=coverage,certified=certified,
+                                              directional=directional,local=local)
+        if not incomplete:
+            return result,None
+        self.incomplete_ray_searches+=1
+        slab=geometry.ray_interval(self.field_domains[node["id"]],origin,direction,0.,limit)
+        assert slab is not None
+        return None,max(slab[0],certified[0]) if certified is not None else slab[0]
+
+    def trace(self, origin: Sequence[float], direction: Sequence[float], *,
+              ignore: str | None = None, max_distance: float | None = None,
+              occlusion: bool = False) -> Hit | None:
         ray = _normalize(direction)
         if ray == (0.0, 0.0, 0.0):
             return None
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
         best: Hit | None = None
         best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
+        incomplete_from = limit
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
                 continue
@@ -276,7 +331,9 @@ class Renderer:
                 def covered(local_distance):
                     world = tuple(a + b*(local_distance/scale) for a,b in zip(origin, ray))
                     return film_surface_mask.weight(mask, world, self.action_tick) is not None
-                march = self._march_node(obj.node, local_origin, local_direction, local_limit, coverage=covered)
+                march,unresolved = self._masked_search(obj.node,local_origin,local_direction,local_limit,covered)
+                if unresolved is not None:
+                    incomplete_from=min(incomplete_from,unresolved/scale)
             else:
                 march = self._march_node(obj.node, local_origin, local_direction, local_limit)
             if march is None:
@@ -296,6 +353,8 @@ class Renderer:
             )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
             best_key = key
+        if incomplete_from<limit and incomplete_from<=best_key[0] and not (occlusion and best is not None):
+            self.unresolved_rays+=1
         return best
 
     def _local_normal(self, node: Mapping[str, Any], point: Sequence[float]) -> tuple[float, float, float]:
@@ -323,7 +382,7 @@ class Renderer:
             point[1] + direction[1] * self.epsilon * 4.0,
             point[2] + direction[2] * self.epsilon * 4.0,
         )
-        hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
+        hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0, occlusion=True)
         return hit is not None
 
     def _direct(self,hit,view_direction):
@@ -422,6 +481,7 @@ class Renderer:
             for column, x in enumerate(range(x0, x1)):
                 local_pixel=row*region_width+column
                 pixel=local_pixel*4
+                before=self.unresolved_rays
                 for sample in range(self.samples):
                     sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
                     ny=(1.0-2.0*(y+sy)/height)*tangent
@@ -442,7 +502,7 @@ class Renderer:
                         color = self.shade(hit, direction)
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
                     for c in range(3): image[pixel+c]+=color[c]/self.samples
-                image[pixel + 3] = 1.0
+                image[pixel + 3] = -1.0 if self.unresolved_rays>before else 1.0
         return image, depth
 
     def depth_camera(self, tick: int, *, action_tick: int | None = None) -> particles.CameraDepth:

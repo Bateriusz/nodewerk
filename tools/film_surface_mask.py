@@ -202,3 +202,11 @@ def emit(scene, literal):
         rows.append(f"return float4({literal(mask.edge_tint)},{edge});}}")
     rows.append("default:return float4(0,0,0,0);}}")
     return "\n".join(rows)
+
+
+def require_vendor_status_compatible(scene):
+    """Vendor RGB/guide transfers cannot preserve an unresolved ray marker."""
+    used={row.get("material") for row in scene.get("objects",()) if isinstance(row,Mapping)}
+    if any(row.get("id") in used and row.get("surface_mask") is not None
+           for row in scene.get("materials",()) if isinstance(row,Mapping)):
+        raise ValueError("DLSS/DLAA cannot preserve masked film ray diagnostics; use Common")

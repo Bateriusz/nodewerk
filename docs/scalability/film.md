@@ -540,3 +540,76 @@ only the scalar/vector parameter model. The exporter requires the full player
 for NFS1 scene tables even without audio or History. The compact proof keeps
 its existing byte budget; no size cap is applied to general film exports.
 The complete scene decoder and its affine checks remain in the full player.
+
+### Geometry-specialized ray intersection for masked surfaces
+
+Production-v1 masked fields distinguish true ray boundaries from an SDF
+epsilon band. Closed analytic box and sphere intervals preserve the local ray
+parameter through authored translation, rotation and nonuniform scale. Convex
+intersections clip these intervals, including a rotated regular repeat of plates
+clipped by an ellipsoid. Root unions merge overlapping or touching component
+intervals, so material coverage is not tested on internal seams. A convex
+minuend supports subtracting disjoint primitive intervals; holes are open so
+their true boundary contacts remain visible. A closed base exit is checked
+even at the origin; a near-coplanar box face is conservatively evaluated by
+the bounded SDF when its ray lies on a whole interval of possible contacts.
+Isolated contact is visited once, starting inside exposes the exit and the
+caller’s ray end stays exclusive.
+The existing world-distance/author-ID comparison resolves object ties.
+
+For centered repeat primitives strictly contained along every repeated axis,
+a front-to-back grid walk visits only the ray's crossed cells, with an upper
+bound of `1 + sum(counts - 1)`. Crossing a tied grid edge advances every tied
+axis. The compiled plans charge interval passes, grid visits and coverage
+evaluations to the existing production limit, and constants to the existing
+static allowance. There is no authored component ceiling or extra SDF step
+budget. Unsupported overlapping or generic repeats, smooth CSG, general subtraction,
+nonaffine/deformed solids and unresolved binary32 cell progress use the bounded
+SDF fallback. A Z-axis bend of thin box plates can use exact analytical
+intervals only when a bounded covering proof over the complete clipping
+ellipsoid places its projected XY ellipse inside the plate both before and
+after the bend. All other bends stay on the ordinary field path. For an
+affine displaced box or torus, the bounded SDF searches the necessary
+local box expanded by displacement (if any), authored epsilon in child
+units, and a finite-arithmetic guard. The field’s Lipschitz bound may be
+pulled back along the actual ray. For a displaced box inside an unambiguous
+noise cell, the value-noise gradient is bounded independently per axis by
+the largest of the four adjacent corner differences times the quintic
+derivative bound 15/8; that candidate step is clipped strictly before the
+next cell face. Near cell faces and outside the resolved-coordinate range
+only the globally safe step is available. The scene work budget includes
+the eight-corner proof per available iteration. No global setting, surface
+tolerance, or number of samples is increased.
+This does not change legacy unmasked lowering or introduce a graph or package
+ABI.
+
+A masked fallback that runs out of steps, or cannot advance, is unresolved
+rather than a proven miss. The bounded renderer preserves this distinction
+through primary, shadow, reflection and bloom data; the reserved negative
+alpha/depth survives sampled History. Live RGB remains a best-effort preview;
+explicit Common/Fallback/Inline DXR production readback reports
+`film_ray_search_incomplete` with a non-success status and unresolved pixel
+count. Known shadow blockers and unresolved intervals strictly beyond the
+selected hit are decisive and do not taint the pixel. CPU and shader both
+start disputed visibility at the earliest distance allowed by the same
+field envelope, not at the broad leaf bounds. The CPU reference additionally
+counts incomplete candidate searches even when hidden behind a resolved hit. Masked DLSS/DLAA render/guide export
+is rejected explicitly because its vendor transfers cannot preserve this
+diagnostic. Exact zero-length normals at CSG contacts shade consistently in
+CPU and GPU without undefined normalization. Native optional DXR supplies the same geometry solver
+with candidates, not an alternative surface or mask contract.
+
+The unchanged NW-19 compiler graph reproduces the original K witnesses at
+480000 and 1080000 ticks. The authored step setting remains 112. Independent
+box/ellipsoid intervals establish true hits at local 9.5150613193 and
+7.8185009295; the longer SDF searches return nearby epsilon-band hits, not
+exact truth. At pixel (1144,996), tick 1080000, the old 8.0397472185 candidate
+is outside the ellipsoid (exit 8.0369164661), and all true clipped plate
+endpoints reject coverage. It correctly remains a miss. Dense repeat tests
+compare ordered events against exhaustive independent slab truth. The named
+native-proof crops and wider samples are distinct: a Full HD CPU raster
+sample still detects unresolved grazing rays against the displaced box at
+tick 6253728 around pixel (1520,90), (1520,270) and (1520,450). They remain
+explicit failures rather than accepted background. These CPU and shader
+compiler controls do not establish native performance, artistic fidelity,
+or resolution of the separate Hotel Corridor hosted DXR mismatch.

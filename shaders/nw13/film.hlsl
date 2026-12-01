@@ -22,7 +22,12 @@ struct Light { float3 position, color; float intensity, range; };
 // @film-qualification-only
 struct Hit { float distance; float3 position, normal; uint objectId; };
 // @film-profile-else
-struct Hit { float distance; float3 position, normal, localHit; uint objectId; };
+struct Hit {
+    float distance; float3 position, normal, localHit; uint objectId;
+#if FILM_SURFACE_MASKS
+    float incompleteFrom;
+#endif
+};
 // @film-profile-end
 
 float sdBox(float3 p,float3 halfSize) {
@@ -129,31 +134,71 @@ groupshared ObjectFrame sharedObjects[OBJECT_COUNT];
 
 // @film-production-only
 #if FILM_SURFACE_MASKS
+// A mask can require a later real boundary. Keep this status per lane
+// across primary, shadow and reflection queries for the current sample.
+static bool filmSearchIncomplete=false;
+#define MASK_MISS -1.0
+#define MASK_INCOMPLETE -2.0
+#define MASK_ANALYTIC_UNAVAILABLE -3.0
+float intersectMaskedField(ObjectFrame pose,uint material,float3 o,float3 d,
+                           float3 origin,float3 ray,uint action,float begin,float scale,float rayEnd) {
+    const uint intervals=analyticIntervalBound(pose.fieldId);
+    if(!intervals)return MASK_ANALYTIC_UNAVAILABLE;
+    precise float end=rayEnd*scale,cursor=begin;
+    if(!isfinite(end) || !(end>0.0))return MASK_ANALYTIC_UNAVAILABLE;
+    // The local product is only a conservative search bound; the exact
+    // exclusive decision is the same rounded world conversion as SDF.
+    end=asfloat(asuint(end)+1u);
+    bool exclusive=false;
+    [loop] for(uint interval=0;interval<intervals;++interval){
+        float2 band;
+        analyticNextInterval(pose.fieldId,o.x,o.y,o.z,d.x,d.y,d.z,cursor,end,exclusive,band.x,band.y);
+        if(band.x>band.y)return band.x==2.0?MASK_ANALYTIC_UNAVAILABLE:MASK_MISS;
+        [unroll] for(uint side=0;side<2;++side){
+            float t=band[side];
+            if(side && t==band.x)break;
+            if(t<begin || (exclusive && t<=cursor))continue;
+            float distance=worldRayDistance(t,scale);
+            if(!(distance<rayEnd))return MASK_MISS;
+            if(sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
+        }
+        if(band.y>=end)return MASK_MISS;
+        if(band.y<cursor || (exclusive && band.y==cursor))return MASK_ANALYTIC_UNAVAILABLE;
+        cursor=band.y;exclusive=true;
+    }
+    return MASK_ANALYTIC_UNAVAILABLE;
+}
+
 // Continue forward after a clipped surface without accepting another
 // point from that same contiguous epsilon band. Later surfaces in this
 // leaf remain eligible, within the original ray and watchdog step budget.
 float marchMaskedField(ObjectFrame pose,uint material,float3 localOrigin,float3 dir,
-                       float3 origin,float3 ray,uint action,float t,float end,float scale,float rayEnd) {
+                       float3 origin,float3 ray,uint action,float t,float end,float scale,float rayEnd,
+                       float nox,float noy,float noz,float ndx,float ndy,float ndz,
+                       float frequency,float noise,float fieldScale,uint seed) {
     bool rejectedBand=false;
-    [loop] for(uint step=0;step<TRACE_STEPS && t<=end;++step){
+    [loop] for(uint step=0;step<TRACE_STEPS;++step){
         float distance=worldRayDistance(t,scale);
-        if(!(distance<rayEnd))break;
+        if(t>end || distance>=rayEnd)return MASK_MISS;
+        if(!isfinite(distance))return MASK_INCOMPLETE;
         float3 p=localOrigin+dir*t;
         float d=abs(objectFieldScalar(pose.fieldId,p.x,p.y,p.z));
         if(d<=EPS){
             if(!rejectedBand && sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
             rejectedBand=true;
         }else rejectedBand=false;
-        precise float next=t+(rejectedBand?max(EPS*0.25,d*pose.stepScale):d*pose.stepScale);
+        precise float stride=d*pose.stepScale;
+        if(frequency>0.0)stride=max(stride,localNoiseStep(nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed,t,d));
+        precise float next=t+(rejectedBand?max(EPS*0.25,stride):stride);
         // A quarter epsilon can be smaller than half a binary32 ULP at
         // this local distance. Skip to the immediately following sample;
         // this remains subject to the ray/leaf interval and step budget.
         if(rejectedBand && !(next>t) && t>0 && isfinite(t))
             next=asfloat(asuint(t)+1u);
-        if(!(next>t))break;
+        if(!(next>t))return MASK_INCOMPLETE;
         t=next;
     }
-    return -1.0;
+    return (t>end || worldRayDistance(t,scale)>=rayEnd)?MASK_MISS:MASK_INCOMPLETE;
 }
 #endif
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit
@@ -193,9 +238,25 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
     // geometry is invariant during the march; only the sample point changes.
 #if FILM_SURFACE_MASKS
     uint maskMaterial=word(sceneObject(i)+8);
-    if(hasFilmSurfaceMask(maskMaterial))
-        t=marchMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,t,end,scale,rayEnd);
-    else
+    if(hasFilmSurfaceMask(maskMaterial)){
+        // The padded slabs constrain the numerical fallback only; they
+        // are not real boundary events of the authored solid.
+        float exact=intersectMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,begin*scale,scale,rayEnd);
+        float start=t;
+        if(exact==MASK_ANALYTIC_UNAVAILABLE){
+            float entry,leave,directionalStep,nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale;
+            uint seed;
+            maskedEnvelope(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z,dir.x,dir.y,dir.z,
+                           rayEnd*scale,entry,leave,directionalStep,nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed);
+            if(entry<=leave){
+                t=max(t,entry);end=min(end,leave);start=t;
+                if(isfinite(directionalStep))pose.stepScale=max(pose.stepScale,directionalStep);
+            }else if(entry==1.0){return false;}
+            t=marchMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,t,end,scale,rayEnd,
+                               nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed);
+        }else t=exact;
+        if(t==MASK_INCOMPLETE)hit.incompleteFrom=min(hit.incompleteFrom,worldRayDistance(start,scale));
+    }else
 #endif
     t=marchFieldScalar(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z,
                        dir.x,dir.y,dir.z,t,end,pose.stepScale,scale,rayEnd);
@@ -255,6 +316,9 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     // refitted Common BVH and DXR leaf filtering use this absolute segment.
     // A shadow query may still terminate at its first valid blocker.
     float rayEnd=hit.distance;
+#if FILM_SURFACE_MASKS
+    hit.incompleteFrom=rayEnd;
+#endif
     bool refitEligible=refitRayEligible(origin,ray);
 #if FILM_SURFACE_MASKS
     uint maskAction=preparedScene.Load(stateBase+56);
@@ -326,6 +390,12 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     return hit.objectId!=0xffffffffu;
 // @film-profile-end
 // @film-production-only
+#if FILM_SURFACE_MASKS
+    // A proven shadow blocker is already decisive (early return). In a
+    // closest-hit query, only an unresolved interval that can precede
+    // or tie the selected hit affects the result.
+    if(hit.incompleteFrom<rayEnd && hit.incompleteFrom<=hit.distance)filmSearchIncomplete=true;
+#endif
     if (hit.objectId==0xffffffffu) return false;
     uint i=hit.objectId;
     ObjectFrame pose=FILM_OBJECT(i);
@@ -339,7 +409,19 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
         q[axis]+=direction*2*EPS;
         normal[axis]+=direction*objectFieldScalar(pose.fieldId,q.x,q.y,q.z);
     }
+#if FILM_SURFACE_MASKS
+    // Match the CPU normalization's two stages and zero policy. A closed
+    // contact has a zero gradient; normalize(0) is undefined in HLSL.
+    float localNorm=dot(normal,normal);
+    hit.normal=float3(0,0,0);
+    if(isfinite(localNorm) && localNorm>1e-24){
+        float3 worldNormal=mul(normal*rsqrt(localNorm),(float3x3)pose.inverse);
+        float worldNorm=dot(worldNormal,worldNormal);
+        if(isfinite(worldNorm) && worldNorm>1e-24)hit.normal=worldNormal*rsqrt(worldNorm);
+    }
+#else
     hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
+#endif
     return true;
 // @film-profile-end
 }
@@ -474,6 +556,9 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,FILM_OBJECT_PARAM 
 #define TILE_WIDTH (GROUP_X+2*BLOOM_RADIUS)
 #define TILE_HEIGHT (GROUP_Y+2*BLOOM_RADIUS)
 groupshared float3 tile[TILE_WIDTH*TILE_HEIGHT];
+#if FILM_SURFACE_MASKS
+groupshared uint tileRayIncomplete[TILE_WIDTH*TILE_HEIGHT];
+#endif
 #if FILM_CAPTURE_DEPTH || defined(RAY_SAMPLES)
 groupshared float tileDepth[TILE_WIDTH*TILE_HEIGHT];
 #endif
@@ -529,6 +614,9 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
         int2 pixelCoord=corner+int2(slot%TILE_WIDTH,slot/TILE_WIDTH);
         float3 value=0;
         float depth=1e20;
+#if FILM_SURFACE_MASKS
+        filmSearchIncomplete=false;
+#endif
         if (all(pixelCoord>=0) && pixelCoord.x<FRAME_WIDTH && pixelCoord.y<FRAME_HEIGHT)
 // @film-production-only
             value=scenePixel(pixelCoord,cam,t,stateBase,FILM_OBJECT_ARG depth);
@@ -536,6 +624,9 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
             value=scenePixel(pixelCoord,cam,t,action,FILM_OBJECT_ARG depth);
 // @film-profile-end
         tile[slot]=value;
+#if FILM_SURFACE_MASKS
+        tileRayIncomplete[slot]=filmSearchIncomplete?1u:0u;
+#endif
 #if FILM_CAPTURE_DEPTH || defined(RAY_SAMPLES)
         tileDepth[slot]=depth;
 #endif
@@ -550,11 +641,17 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     float3 color=tile[local.x+local.y*TILE_WIDTH];
     float3 bloom=0;
     uint neighbors=0;
+#if FILM_SURFACE_MASKS
+    uint incomplete=0u;
+#endif
     for (int dy=-BLOOM_RADIUS;dy<=BLOOM_RADIUS;++dy) {
         for (int dx=-BLOOM_RADIUS;dx<=BLOOM_RADIUS;++dx) {
             int2 pixelCoord=int2(pixel.xy)+int2(dx,dy);
             if (any(pixelCoord<0) || pixelCoord.x>=FRAME_WIDTH || pixelCoord.y>=FRAME_HEIGHT) continue;
             float3 value=tile[local.x+dx+(local.y+dy)*TILE_WIDTH];
+#if FILM_SURFACE_MASKS
+            incomplete|=tileRayIncomplete[local.x+dx+(local.y+dy)*TILE_WIDTH];
+#endif
             bloom+=value*max(dot(value,float3(0.2126,0.7152,0.0722))-BLOOM_THRESHOLD,0);
             ++neighbors;
         }
@@ -564,7 +661,16 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     color=max(color,0)*EXPOSURE;
     color=pow(color/(1+color),1.0/GAMMA);
 #endif
-/* FILM_TITLE_COMPOSITE */#if FILM_CAPTURE_DEPTH
+/* FILM_TITLE_COMPOSITE */#if FILM_SURFACE_MASKS
+    // Reserved negative alpha/depth means the pixel was not established.
+    // The displayed RGB remains a best-effort preview; native capture
+    // detects this lane and reports a typed, non-successful readback.
+    if(incomplete!=0u){
+        outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(color,-1.0)));
+        return;
+    }
+#endif
+#if FILM_CAPTURE_DEPTH
     outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(color,tileDepth[local.x+local.y*TILE_WIDTH])));
 #else
     outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(color,1)));
