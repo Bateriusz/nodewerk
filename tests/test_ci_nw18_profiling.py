@@ -257,6 +257,7 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
     git("update-ref", "refs/remotes/origin/main", revision)
     authorize(revision, profile=profile)
     assert not (repo / "tools/ci/profiling.py").exists()
+    assert not (repo / "tools/ci/native_build_limits.py").exists()
 
     event = runner_temp / "event.json"
     event.write_text(json.dumps({"inputs": {"source": revision, "profile": profile}}), encoding="utf-8")

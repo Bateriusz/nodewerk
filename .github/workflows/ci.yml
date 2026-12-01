@@ -25,6 +25,16 @@ name: Continuous Integration
         type: choice
         options: ['1', '2']
         default: '1'
+      native_build_jobs:
+        description: Ninja jobs per native player build (1, 2, or 4; 4 requires one worker)
+        type: choice
+        options: ['1', '2', '4']
+        default: '2'
+      film_build_jobs:
+        description: Ninja jobs per film player build (1, 2, or 4; 4 requires one worker)
+        type: choice
+        options: ['1', '2', '4']
+        default: '2'
       film_toolchain_setup:
         description: Opt-in matched Windows film provisioning trial (default keeps full setup)
         type: choice
@@ -389,6 +399,7 @@ jobs:
         # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
         # Preserve the older delivery checkout's supported serial value.
         NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || '2' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || '2' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
@@ -1710,6 +1721,7 @@ jobs:
         # Existing delivery and standalone/physical invocations remain serial.
         # Both controlled worker choices keep the same pinned helper and CMake cap.
         NW18_FILM_BUILD_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1' }}
+        NW18_FILM_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.film_build_jobs) || '2' }}
     - uses: actions/upload-artifact@v4
       with:
         name: film-warp-controls

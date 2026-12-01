@@ -1762,9 +1762,11 @@ _CI_BUILD_PARALLELISM = ContextVar("ci-native-export-build-parallelism", default
 
 
 @contextmanager
-def bounded_ci_native_build():
-    """Cap Ninja subprocesses equally for controlled serial and parallel CI builds."""
-    token = _CI_BUILD_PARALLELISM.set(CI_NATIVE_BUILD_JOBS)
+def bounded_ci_native_build(jobs=CI_NATIVE_BUILD_JOBS):
+    """Apply the validated per-build Ninja cap only inside a controlled CI proof."""
+    if type(jobs) is not int or jobs not in (1, 2, 4):
+        raise ValueError("controlled CMake jobs must be 1, 2, or 4")
+    token = _CI_BUILD_PARALLELISM.set(jobs)
     try:
         yield
     finally:

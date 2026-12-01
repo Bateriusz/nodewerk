@@ -80,14 +80,14 @@ def pinned_digest_helper(repo, template, dxc, *, temporary_root=None, reference=
 
 
 @contextmanager
-def controlled_exports(repo, template, dxc, helper_stage):
+def controlled_exports(repo, template, dxc, helper_stage, *, build_jobs=nw05_export.CI_NATIVE_BUILD_JOBS):
     """Use the same verified helper and child job cap for either benchmark mode."""
     with ExitStack() as stack:
         # Record helper admission without including the export workload in
         # its timing. Verification/cleanup still binds the entire scope.
         with stage(helper_stage):
             stack.enter_context(pinned_digest_helper(repo, template, dxc))
-        with nw05_export.bounded_ci_native_build():
+        with nw05_export.bounded_ci_native_build(build_jobs):
             yield
 
 

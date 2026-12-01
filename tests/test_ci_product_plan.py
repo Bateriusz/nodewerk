@@ -1,5 +1,8 @@
 from pathlib import Path
 import json
+import os
+import re
+import subprocess
 import sys
 import pytest
 ROOT=Path(__file__).resolve().parents[1]
@@ -67,6 +70,94 @@ def test_delivery_is_offline_and_explicit():
     ci=(ROOT/".github/workflows/ci.yml").read_text()
     delivery=(ROOT/".github/workflows/artifact-delivery.yml").read_text()
     for text in (ci,delivery):assert "self-hosted" not in text and "pull_request_target" not in text and "hardware-validation.yml" not in text
+
+
+@pytest.fixture
+def runner_plan(tmp_path):
+    """Run the exact Linux plan command with the real checkout and event-file inputs."""
+    def git(rev):
+        return subprocess.check_output(["git", "rev-parse", rev], cwd=ROOT, text=True).strip()
+
+    revision, tree = git("HEAD"), git("HEAD^{tree}")
+    event_path = tmp_path / "event.json"
+    output, summary = tmp_path / "outputs", tmp_path / "summary"
+
+    def run(inputs, *, event="workflow_dispatch", delivery="none"):
+        payload = {"inputs": {**(inputs or {}), "profile": delivery, "source": revision}} if delivery != "none" else {}
+        if delivery == "none" and inputs is not None:
+            payload["inputs"] = inputs
+        event_path.write_text(json.dumps(payload), encoding="utf-8")
+        # Artifact Delivery's controlling trigger SHA is not its independently
+        # requested source. Authorization is a separate, unchanged workflow step.
+        control = revision if delivery == "none" else "0" * 40
+        env = {**os.environ, "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": event,
+               "GITHUB_SHA": control, "GITHUB_EVENT_PATH": str(event_path),
+               "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+        return subprocess.run([sys.executable, "tools/ci/product_plan.py", "plan"], cwd=ROOT,
+                              env=env, capture_output=True, encoding="utf-8")
+
+    return run, revision, tree, output, summary
+
+
+@pytest.mark.parametrize(("native_pair", "film_pair"), [
+    (None, None), (("", ""), ("", "")),
+    (("1", "1"), ("2", "2")), (("1", "2"), ("2", "1")),
+    (("1", "4"), ("1", "1")), (("2", "1"), ("1", "4")), (("2", "2"), ("1", "2")),
+])
+def test_direct_dispatch_build_budgets_leave_exact_plan_and_coverage_unchanged(runner_plan, native_pair, film_pair):
+    run, revision, tree, output, summary = runner_plan
+    inputs = None if native_pair is None else dict(zip(
+        ("native_production_workers", "native_build_jobs", "film_build_workers", "film_build_jobs"),
+        (*native_pair, *film_pair), strict=True,
+    ))
+    result = run(inputs)
+    assert result.returncode == 0, result.stderr
+    actual = json.loads(output.read_text().removeprefix("plan="))
+    assert actual == pp.make("workflow_dispatch", [], revision, tree, None)
+    assert actual["jobs"]["windows-production"] and actual["jobs"]["windows-film"]
+    assert f"Tested `{revision}` / tree `{tree}`" in summary.read_text()
+
+
+@pytest.mark.parametrize(("inputs", "lane", "error"), [
+    ({"native_production_workers": "2", "native_build_jobs": "4"}, "native", "four nominal Ninja slots"),
+    ({"native_build_jobs": "4"}, "native", "four nominal Ninja slots"),  # default native workers=2
+    ({"film_build_workers": "2", "film_build_jobs": "4"}, "film", "four nominal Ninja slots"),
+    ({"film_build_workers": "3"}, "film", "workers must be 1 or 2"),
+    ({"film_build_jobs": "8"}, "film", "jobs must be 1, 2, or 4"),
+    ({"native_build_jobs": "legacy"}, "native", "single decimal choice"),
+    ({"native_production_workers": 2}, "native", "single decimal choice"),
+])
+def test_direct_dispatch_refuses_unsafe_budget_before_publishing_a_plan(runner_plan, inputs, lane, error):
+    run, _, _, output, summary = runner_plan
+    result = run(inputs)
+    assert result.returncode != 0
+    assert error in result.stderr and f"{lane}_build_jobs" in result.stderr
+    assert not output.exists() and not summary.exists()
+
+
+def test_windows_fanout_requires_a_successful_linux_plan():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text()
+    _, *jobs = re.split(r"(?m)^  ([a-z][a-z0-9-]*):\n", ci.split("\njobs:\n", 1)[1])
+    blocks = dict(zip(jobs[::2], jobs[1::2], strict=True))
+    assert "runs-on: ubuntu-latest" in blocks["plan"]
+    assert "python tools/ci/product_plan.py plan" in blocks["plan"]
+    for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs",
+                 "gpu-runtime", "generated-runtime"):
+        assert "    - plan\n" in blocks[lane]
+        assert "needs.plan.result == 'success'" in blocks[lane]
+
+
+@pytest.mark.parametrize(("event", "delivery"), [
+    ("push", "none"), ("schedule", "none"), ("workflow_dispatch", "audio"), ("workflow_dispatch", "examples"),
+])
+def test_only_direct_benchmark_dispatch_admits_resource_selectors(runner_plan, event, delivery):
+    run, revision, tree, output, _ = runner_plan
+    result = run({"native_build_jobs": "4", "film_build_workers": "2", "film_build_jobs": "4"},
+                 event=event, delivery=delivery)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(output.read_text().removeprefix("plan=")) == pp.make(event, [], revision, tree, None, delivery)
+
+
 def test_duplicate_portable_owner_or_missing_namespace_fails():
     from portable_tests import check_collection
     fam={"name":"a","patterns":["tests/a.py"]}

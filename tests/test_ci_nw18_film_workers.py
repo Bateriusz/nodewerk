@@ -179,14 +179,22 @@ def test_failed_build_propagates_only_after_running_worker_drains_and_never_laun
     assert not (tmp_path/"proof/independent-smoke-diagnostics.json").exists()
 
 
-@pytest.mark.parametrize("workers", [None, 1, 2])
-def test_hosted_helper_once_and_unsupported_dxr_never_queues_build(tmp_path, monkeypatch, capsys, workers):
+@pytest.mark.parametrize(("workers", "jobs"), [(None, None), (1, 2), (1, 4), (2, 1), (2, 2)])
+def test_film_entrypoint_caps_both_real_link_invocations_and_pins_once(tmp_path, monkeypatch, capsys, workers, jobs):
+    from ci import native_budget
+
     steps, calls = [], []
+    env = {} if workers is None else {"NW18_FILM_BUILD_WORKERS": str(workers), "NW18_FILM_BUILD_JOBS": str(jobs)}
+    if workers is None:
+        env = {"NW18_FILM_BUILD_WORKERS": "legacy", "NW18_FILM_BUILD_JOBS": "legacy"}
+    monkeypatch.setattr(native_budget, "host_sample", lambda: native_budget.HostSample(
+        4, 16 * native_budget.GIB, 12 * native_budget.GIB,
+    ))
     template = tmp_path / "template.exe"
     template.touch()
     (tmp_path / "CMakeCache.txt").write_text(
         "CMAKE_GENERATOR:INTERNAL=Ninja\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8")
-    monkeypatch.setattr(film, "os", SimpleNamespace(name="nt", environ={}))
+    monkeypatch.setattr(film, "os", SimpleNamespace(name="nt", environ=env))
     monkeypatch.setattr(nw05_export, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(film.production, "measured_revision", lambda *a, **k: "a" * 40)
     monkeypatch.setattr(film, "_query_capabilities", lambda *a: ({"raytracing_tier": 0}, None))
@@ -240,25 +248,27 @@ def test_hosted_helper_once_and_unsupported_dxr_never_queues_build(tmp_path, mon
     for name in ("_native_frame_set", "_native_history_proof", "_unreachable_observations",
                  "_native_edit_proof", "_description", "_smoke"):
         monkeypatch.setattr(film, name, lambda *a, **k: {})
-    monkeypatch.setattr(evidence, "export_artifacts", lambda *a, **k: {"common": {}, "optional": []})
+    monkeypatch.setattr(evidence, "export_artifacts", lambda *a, **k: {
+        "common": {}, "optional": [], "revision": "a" * 40, "independent_builds": True,
+    })
     monkeypatch.setattr(evidence, "validate_bundle", lambda *a: [])
     monkeypatch.setattr(evidence, "matched_arms", lambda **k: {})
-    result = film.write_evidence(
-        repo_root=ROOT, production_path=ROOT/"fixtures/nw13/hotel_corridor.production.json",
-        output_dir=tmp_path/"proof", template=template, dxc=tmp_path/"dxc",
-        probe=tmp_path/"probe", build_workers=workers,
-    )
+    assert film.main(["--repo-root", str(ROOT), "--output-dir", str(tmp_path / "proof"),
+                      "--template", str(template), "--dxc", str(tmp_path / "dxc"),
+                      "--probe", str(tmp_path / "probe"), "--revision", "a" * 40]) == 0
+    result = json.loads((tmp_path / "proof/artifact-bundle.v1.json").read_bytes())
     expected = ["ab", "controls", "fallback"]
     assert steps == (expected if workers is None else ["pin", *expected, "drain"])
-    assert calls == ([[]] if workers is None else [["--parallel", "2"]]) * 6
+    assert calls == ([[]] if workers is None else [["--parallel", str(jobs)]]) * 6
     assert nw05_export._CI_BUILD_PARALLELISM.get() is None
     announced = capsys.readouterr().err
     if workers is None:
         assert "[NW18]" not in announced
     else:
-        assert f"{workers} build worker(s), CMake --parallel 2, serial WARP" in announced
-    assert result["bundle"]["optional"] == []
-    assert result["bundle"]["optional_rebuilds"] == {}
+        assert f"{workers} build worker(s), CMake --parallel {jobs}, serial WARP" in announced
+        assert f"requested={workers}x{jobs}, effective={workers}x{jobs}" in announced
+    assert result["optional"] == []
+    assert result["optional_rebuilds"] == {}
 
 
 def test_invalid_or_non_native_worker_policy_fails_before_output(tmp_path):
@@ -282,6 +292,10 @@ def test_explicit_delivery_policy_does_not_opt_in_film_and_manual_policy_does_no
     assert "delivery != 'none' && 'legacy'" in film
     assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1'" in film
     assert "inputs.native_production_workers) || '2'" in workflow
+    assert "film_build_jobs:" in dispatcher and "native_build_jobs:" in dispatcher
+    assert "options: ['1', '2', '4']" in dispatcher
+    assert "NW18_FILM_BUILD_JOBS:" in film and "inputs.film_build_jobs) || '2'" in film
+    assert "NW18_NATIVE_BUILD_JOBS:" in workflow and "inputs.native_build_jobs) || '2'" in workflow
     sys.path.insert(0, str(ROOT / "tools/ci"))
     import product_plan as pp
     event = tmp_path / "event.json"

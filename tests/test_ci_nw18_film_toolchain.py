@@ -43,7 +43,8 @@ def film_run(tmp_path):
                                      "profile", "wrong-sha", "missing-film", "no-controlled-workers", "different-mode"])
 def test_only_exact_direct_ordinary_film_accepts_trial(film_run, foreign):
     env, event, payload, plan = film_run
-    assert trial.trial_context(env, "msvc-only")["film_build_workers"] == "1"
+    observed = trial.trial_context(env, "msvc-only")
+    assert (observed["film_build_workers"], observed["film_build_jobs"]) == ("1", "2")
     if foreign == "other-workflow":
         env["GITHUB_WORKFLOW_REF"] = env["GITHUB_WORKFLOW_REF"].replace("ci.yml", "artifact-delivery.yml")
     elif foreign in {"pr", "push"}:

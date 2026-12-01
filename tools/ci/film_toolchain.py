@@ -53,9 +53,11 @@ def trial_context(env, mode):
     event = read(env["GITHUB_EVENT_PATH"])
     plan = json.loads(env["PLAN"])
     inputs = event.get("inputs") or {}
+    workers = inputs.get("film_build_workers")
+    jobs = inputs.get("film_build_jobs", "2")
     require(inputs.get("film_toolchain_setup") == mode
             and not any(inputs.get(key) for key in ("source", "delivery", "profile"))
-            and inputs.get("film_build_workers") in ("1", "2")
+            and workers in ("1", "2") and jobs in ("1", "2", "4") and int(workers) * int(jobs) <= 4
             and plan.get("delivery") == "none" and plan.get("event") == "workflow_dispatch"
             and plan["groups"].get("film") is True
             and plan["revision"] == env["CI_REVISION"] == env["GITHUB_SHA"],
@@ -65,7 +67,7 @@ def trial_context(env, mode):
             and all(re.fullmatch(r"[0-9a-f]{40}", plan[key]) for key in ("revision", "tree")),
             "invalid film provisioning trial identity")
     return {"mode": mode, "revision": plan["revision"], "tree": plan["tree"],
-            "run": run, "attempt": attempt, "film_build_workers": inputs["film_build_workers"]}
+            "run": run, "attempt": attempt, "film_build_workers": workers, "film_build_jobs": jobs}
 
 
 def file_at(value):

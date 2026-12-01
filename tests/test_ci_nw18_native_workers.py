@@ -109,10 +109,11 @@ def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order
     }
 
 
-@pytest.mark.parametrize(("workers", "scope", "target_count"), [
-    (None, "none", 7), (None, "none", 1), ("1", "production", 7), ("2", "film-native", 7),
+@pytest.mark.parametrize(("workers", "jobs", "scope", "target_count"), [
+    (None, None, "none", 7), (None, None, "none", 1), ("1", "legacy", "production", 7),
+    ("2", "legacy", "film-native", 7),
 ])
-def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatch, workers, scope, target_count):
+def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatch, workers, jobs, scope, target_count):
     p = plan(delivery=scope)
     p["targets"] = p["targets"][:target_count]
     recorded = []
@@ -122,7 +123,7 @@ def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatc
         (target["id"], nw05_export._CI_BUILD_PARALLELISM.get())))
     monkeypatch.setattr(prod, "assemble", lambda a, b: None)
     monkeypatch.setattr(prod, "verify_set", lambda a, b: None)
-    prod.build_native_set(*args(tmp_path, p), requested_workers=workers)
+    prod.build_native_set(*args(tmp_path, p), requested_workers=workers, requested_jobs=jobs)
     assert recorded == [(item["id"], None) for item in p["targets"]]
 
 
@@ -372,12 +373,33 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
         assert "controlled, CMake --parallel 2" in announced
 
 
-@pytest.mark.parametrize(("workers", "count", "expected"), [("1", 2, 1), ("2", 2, 2), ("2", 1, 1), (None, 2, None)])
-def test_production_worker_modes_reach_real_specialized_cmake_argv(tmp_path, monkeypatch, capsys, workers, count, expected):
+@pytest.mark.parametrize(("workers", "jobs", "count", "expected"), [
+    ("1", "4", 2, 1), ("2", "1", 2, 2), ("1", "2", 2, 1), ("2", "2", 2, 2),
+    ("2", None, 1, 1), (None, None, 2, None),
+])
+def test_production_worker_modes_reach_real_specialized_cmake_argv(
+    tmp_path, monkeypatch, capsys, workers, jobs, count, expected,
+):
     # Exercise the actual command constructor from the production scheduler,
     # including the one-target serial fallback and the old unbounded route.
+    import product_plan as pp
+    from ci import native_budget
+
     p = plan(select([], root=ROOT)[0][:count])
-    template = args(tmp_path, p)[2]
+    _, _, template, dxc, revision = args(tmp_path, p)
+    monkeypatch.setattr(pp, "check", lambda actual: actual == p or pytest.fail("plan changed"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PLAN", json.dumps(p))
+    monkeypatch.setattr(sys, "argv", ["native_production.py", "native", "--template", str(template),
+                                     "--dxc", str(dxc), "--revision", revision])
+    for name, value in (("NW18_NATIVE_PRODUCTION_WORKERS", workers), ("NW18_NATIVE_BUILD_JOBS", jobs)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr(native_budget, "host_sample", lambda: native_budget.HostSample(
+        4, 16 * native_budget.GIB, 12 * native_budget.GIB,
+    ))
     template.touch()
     (tmp_path / "CMakeCache.txt").write_text(
         "CMAKE_GENERATOR:INTERNAL=Ninja\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8")
@@ -405,7 +427,10 @@ def test_production_worker_modes_reach_real_specialized_cmake_argv(tmp_path, mon
     monkeypatch.setattr(prod, "build_native_target", target)
     monkeypatch.setattr(prod, "assemble", lambda *a: None)
     monkeypatch.setattr(prod, "verify_set", lambda *a: None)
-    prod.build_native_set(*args(tmp_path, p), requested_workers=workers)
+    prod.main()
     assert lifecycle == ([] if expected is None else ["warm", "cold"])
-    assert calls == ([[]] if expected is None else [["--parallel", "2"]]) * (count * 2)
-    assert f"{expected or 1} worker(s), {count} planned target(s)" in capsys.readouterr().out
+    assert calls == ([[]] if expected is None else [["--parallel", jobs or "2"]]) * (count * 2)
+    announced = capsys.readouterr().out
+    assert f"{expected or 1} worker(s), {count} planned target(s)" in announced
+    if expected is not None:
+        assert f"requested={workers}x{jobs or '2'}, effective={expected}x{jobs or '2'}" in announced
