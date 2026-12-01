@@ -266,6 +266,12 @@ def admit_film(document, root, **dispatch_options):
         scene.film_tree=_bounds_tree(scene,bounds,epsilon)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
+        import film_numeric
+        # The configured scene-table envelope also bounds the offline camera
+        # proof's record-sized work units; not a limit on authored shot count.
+        visits=min(film_resources.policy(rendering)["max_scene_bytes"], nwp.MAX_BLOB_BYTES)//scene_table.KEY.size
+        cpu_check=film_numeric.validate_scene(scene,camera_visit_budget=max(1,visits))
+        scene_table.validate_authored_transforms(scene,cpu_check)
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")

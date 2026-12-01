@@ -38,14 +38,10 @@ performance/listening is not established by any numbers above.
 | Repeat nearest-cell precision | 2^24 cells, spacing 1, p.x=1; float32 biased index rounds to the adjacent cell | `tools/nw13_film.py:_sdf` production signed-cell lowering and the same geometry DAG regression (65 binary32 positions/counts) | Corrected production path; legacy proof lowering remains separate; actual DXC and GPU validation pending |
 | Inactive particle slots | 64 slots/block, 4096 mask membership checks/block even with zero active emitters | `tools/film_resources.py:admit` independent global bin work and `max_particle_binning_tests`; `tests/test_film_scene_scalability.py` effect-crowd and inactive-window checks | Selectable work envelope; no fixed authored particle limit; actual GPU timing remains a physical decision |
 | Studio resource/voice budgets | Generic editor previously lacked dedicated controls; native preview rejected admitted 65-voice NWAS v3 | `tools/nw08_studio.py:set_film_budgets,save_audio_score_budget_as`, `tools/nw08_gui.py`, `tools/nw08_preview.py:_preview_voice_budget`, `src/studio/nw_studio_preview_host.cpp`, `src/audio/procedural_audio.cpp:RequiredActiveVoices`; study, native PCM, manifest tampering and session regression controls | Author-selected positive budgets through shared admission. Native host independently checks exact peak and package identity. Actual endpoint and GUI validation pending |
+| Camera/scale binary32 precision | Eye at 2²⁴ with target one unit away collapses on packing; finite scale keys can still invert a zero interpolant; valid shots can coincide midway through a transition | `tools/film_numeric.py`, NFS1 Python/native readers and `tests/test_nw13_film_numeric.py`: authored and legacy package, step/cut controls, compensated transforms, parallel rails and bounded adaptive basis checks | Numeric and invertibility policies, not object/shot counts; Windows CI and matched Ada qualification remain separate. |
 
-The preceding inventory records the original code location and values, disposition,
-remaining representational constraints, and tests for each subsystem. These
-additional reproducers document review-discovered defects, not fresh hardware
-measurements. The earlier review also identified binary32 camera/scale degeneracy
-(e.g. a scale key of 1e-40 or eye.x=16777216 and target.x=16777217). A complete
-quantized transform/camera admission proof including animation is still open;
-do not infer it from the repeat-cell regression.
+The preceding inventory records original limits, retained constraints and their
+regression controls. These review tests are not new hardware measurements.
 
 ### NW-16 handoff
 

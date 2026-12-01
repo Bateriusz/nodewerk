@@ -6,6 +6,8 @@
 #include <queue>
 #include <map>
 #include <limits>
+#include <memory>
+#include <new>
 
 namespace nw::audio {
 namespace {
@@ -402,18 +404,32 @@ bool ValidateSong(const Song& song) noexcept {
 bool RequiredActiveVoices(const Song& song, std::size_t& peak) noexcept {
     peak = 0;
     if (!ValidateSong(song)) return false;
-    try {
-        std::priority_queue<std::uint64_t, std::vector<std::uint64_t>, std::greater<>> ends;
-        for (const auto& event : song.events) {
-            while (!ends.empty() && ends.top() <= event.tick) ends.pop();
-            ends.push(event.tick + event.duration);
-            peak = (std::max)(peak, ends.size());
+    // Grow only with simultaneous notes, not with the total number of events.
+    // The player builds with exceptions disabled; allocation failure is an
+    // ordinary admission failure and must not publish a partial peak.
+    std::unique_ptr<std::uint64_t[]> ends;
+    std::size_t active = 0, capacity = 0, maximum = 0;
+    for (const auto& event : song.events) {
+        while (active && ends[0] <= event.tick) {
+            std::pop_heap(ends.get(), ends.get() + active, std::greater<>{});
+            --active;
         }
-        return true;
-    } catch (...) {
-        peak = 0;
-        return false;
+        if (active == capacity) {
+            // At least the current event remains; cap growth at existing
+            // validated event storage, without an overflowing multiplication.
+            capacity += (std::min)(song.events.size() - capacity,
+                                    (std::max)(std::size_t{1}, capacity));
+            std::unique_ptr<std::uint64_t[]> next(new (std::nothrow) std::uint64_t[capacity]);
+            if (!next) return false;
+            if (active) std::copy_n(ends.get(), active, next.get());
+            ends = std::move(next);
+        }
+        ends[active++] = event.tick + event.duration;
+        std::push_heap(ends.get(), ends.get() + active, std::greater<>{});
+        maximum = (std::max)(maximum, active);
     }
+    peak = maximum;
+    return true;
 }
 
 bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song, AudioResources resources) noexcept {

@@ -140,6 +140,19 @@ int main() {
     preview.events.back().tick = 4800;
     CHECK(RequiredActiveVoices(preview, required) && required == 64);
 
+    // Ends can expire out of onset order, including exactly at the next onset.
+    preview.events.resize(5);
+    preview.count = 5;
+    const std::uint64_t starts[] = {0, 1, 2, 4, 7};
+    const std::uint32_t lengths[] = {9, 3, 5, 1, 2};
+    for (std::size_t i = 0; i < preview.events.size(); ++i) {
+        preview.events[i].tick = starts[i];
+        preview.events[i].duration = lengths[i];
+    }
+    CHECK(RequiredActiveVoices(preview, required) && required == 3);
+    preview.events[4].duration = 0;
+    CHECK(!RequiredActiveVoices(preview, required) && required == 0);
+
     // Preserve NWAS v1 decode and mono rendering.
     Song v1{};
     v1.duration_ticks = 2000;

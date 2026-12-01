@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
+
 import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
@@ -55,7 +57,7 @@ def invert_matrix(m: scene_module.Mat4) -> scene_module.Mat4:
     aug = [list(row) + [1.0 if row_index == column else 0.0 for column in range(4)] for row_index, row in enumerate(m)]
     for column in range(4):
         pivot = max(range(column, 4), key=lambda row: abs(aug[row][column]))
-        if abs(aug[pivot][column]) <= 1.0e-12:
+        if abs(aug[pivot][column]) <= TRANSFORM_PIVOT_EPSILON:
             raise RenderError("world transform is singular")
         aug[column], aug[pivot] = aug[pivot], aug[column]
         divisor = aug[column][column]

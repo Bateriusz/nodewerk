@@ -454,3 +454,52 @@ on a selected production-v1 film node. Edits preflight the actual shared
 compiler and use the normal undoable graph mutation; invalid edits are rejected.
 Export Settings exposes the export memory budget, with blank selecting the
 profile default. Audio score budgets are described in [audio.md](audio.md).
+
+### Production transform and camera precision
+
+Production admission checks the authored control values **and** the values the
+NFS1 shader actually reads. Inverting an animated transform needs more than
+finite keys: its scalar interpolation and effective world transform must stay
+usable by the CPU inverse and binary32 ray normalization. A decreasing
+positive scale can round to zero inside a smoothstep. Static hierarchies use
+their composed matrix and rounded cached inverse; a moving translation need
+not invalidate a constant, well-conditioned world linear transform.
+
+Camera admission follows the two rendering paths. Studio uses double-precision
+raw shot poses during a transition; the GPU normalizes only the selected,
+blended eye/target with the incoming up vector. A nonselected FP32 pose need
+not form its own normalized basis. Its executed lerp intermediates must still
+be finite, even at weight zero. The proof
+accounts for binary32 storage, lerp subtraction and evaluation, device flush
+of subnormals, and cancellation in the normalized cross product. It encloses
+intervals between effective key and shot changes, preserves same-channel
+correlations, and subdivides ambiguous intervals under a budget. A cut/step
+does not execute the skipped lerp. There is no global world-coordinate cap.
+Unsafe controls produce a shot or object diagnostic; rebase/space the
+controls or use a step/cut where a discontinuity is intended.
+
+The independent Python and native NFS1 package readers validate the scale
+keys and their interpolants, the effective camera tracks and the active blend,
+including the final shot tick, before upload. Their work bound derives from
+serialized key and shot records, not the number of timeline ticks. These tests
+exercise old package semantics and do not establish physical display or
+audio performance.
+
+The affine proof follows the same compressed links as `frameAt`: static objects
+consume their packed inverse, while animated objects use the active position,
+rotation and scale tracks and their logical parent. It checks the composed
+linear transform against the FP32 ray-length envelope, and the affine offset
+against finite FP32 range. Independent whole-track bounds are refined over
+simultaneously active key intervals when necessary. In particular, different
+axes and maxima at different times are not interchangeable. The numeric
+decoder runs on older v1 tables as well; unused matrix hints on animated
+objects are not interpreted as the active transform.
+
+For live Euler rotations, the proof includes the [DXIL sine/cosine accuracy
+contract](https://github.com/microsoft/DirectXShaderCompiler/blob/main/docs/DXIL.rst#cos):
+0.0008 absolute error per nonzero intrinsic argument in the ±100π-radian
+domain. An active pose outside the guaranteed domain cannot establish an
+invertible runtime rotation; this does not constrain a static precomputed
+matrix. Exactly unaffected axes carry no trigonometric uncertainty.
+Translation-only tracks use the actual constant linear kernel for Studio
+pivoting and the same packed affine checks as all other GPU paths.

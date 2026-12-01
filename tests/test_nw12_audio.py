@@ -175,27 +175,30 @@ def test_pcm_header_and_duration(native_tools, tmp_path):
     with pytest.raises(ValueError):
         frame_ticks(plan, 192000)
 
-def test_editor_transport_uses_native_session_and_reconstructs_before_start():
-    from nw08_preview import AuthoringRuntimeSession
-    from types import SimpleNamespace
-    import threading
+def test_editor_transport_uses_native_session_and_reconstructs_before_start(tmp_path, monkeypatch):
+    from nw08_preview import AuthoringRuntimeSession, RuntimeSessionError
     commands = []
-    session = SimpleNamespace(
-        _lock=threading.RLock(), _persistent=True, _lost=False,
-        _device_running=True, _last_render_tick=1000,
-        _write=commands.append,
-        _read_response=lambda **kwargs: {"event": commands[-1].split()[0],
-                                         "ok": True, "tick": 100},
-        _stop_process=lambda: commands.append("closed"),
-    )
-    AuthoringRuntimeSession.audio_command(session, "audio-stop")
-    AuthoringRuntimeSession.audio_command(session, "audio-start 100")
+    # Initialize the production session state, stubbing just the host transport.
+    session = AuthoringRuntimeSession(tmp_path / "host")
+    session._device_running = True
+    session._last_render_tick = 1000
+    monkeypatch.setattr(session, "_write", commands.append)
+    monkeypatch.setattr(session, "_read_response", lambda **kwargs: {
+        "event": commands[-1].split()[0], "ok": True, "tick": 100})
+    monkeypatch.setattr(session, "_stop_process", lambda: commands.append("closed"))
+    session.audio_command("audio-stop")
+    session.audio_command("audio-start 100")
     assert commands == ["audio-stop", "audio-start 100"]
     assert session._last_render_tick == 100
-    session._read_response = lambda **kwargs: {"event": "audio-start", "ok": False}
-    from nw08_preview import RuntimeSessionError
+    # Only a prepared v3 package's verified peak may decorate audio-start.
+    session._package_sha = "a" * 64
+    session._audio_voice_budget = 65
+    session.audio_command("audio-start 100")
+    assert commands[-1] == f"audio-start 100 {session._package_sha} 65"
+    monkeypatch.setattr(session, "_read_response", lambda **kwargs: {
+        "event": "audio-start", "ok": False})
     with pytest.raises(RuntimeSessionError):
-        AuthoringRuntimeSession.audio_command(session, "audio-start 200")
+        session.audio_command("audio-start 200")
     assert commands[-1] == "closed"
 
 def test_coupled_capture_protocol(native_tools, tmp_path, monkeypatch, test_dxc):

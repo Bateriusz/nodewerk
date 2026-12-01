@@ -44,7 +44,7 @@ PRESENTMON_HASH = timing.PRESENTMON_260_SHA256
 PLAYER = "nw_common_d3d12_fl12_0_sm6_0_v1.exe"
 ARMS = {"common": "independent-a", "fallback": "fallback", "dxr": "inline-ray/independent-a"}
 HELPERS = (
-    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py",
+    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py", "film_wire_numeric.py", "film_affine_wire.py",
     "hardware_evidence_devices.py", "hardware_evidence_host.py", "nw11_contract.py",
     "nw11_pe_dependencies.py", "nw11_production_binding.py", "nw13_evidence.py",
     "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py",

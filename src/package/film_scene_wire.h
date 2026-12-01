@@ -2,8 +2,11 @@
 #include <cstdint>
 #include <bit>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
+#include "film_transform_wire.h"
 namespace nw::package::filmwire {
 struct PreparedLayout {
     std::uint64_t bytes = 0;
@@ -82,11 +85,79 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
     const auto n=u(8),keys=u(24),windows=u(76);
     auto f=[&](unsigned at){return std::bit_cast<float>(u(at));};
     auto finite=[&](unsigned a,unsigned b){for(;a<b;a+=4)if(!std::isfinite(f(a)))return false;return true;};
-    std::vector<unsigned> badKey(keys+1),badWindow(windows+1);
+    constexpr double normalMin=(std::numeric_limits<float>::min)();
+    constexpr double floatMax=(std::numeric_limits<float>::max)();
+    constexpr double roundToInfinity=floatMax+0x1p103;
+    auto round32=[&](double x){return double(static_cast<float>((std::clamp)(x,-floatMax,floatMax)));};
+    auto lerpSafe=[&](double left,double right,double alpha=1.+16.*0x1p-24){
+        if(left==right || (std::max)(std::abs(left),std::abs(right))<=floatMax/4)return true;
+        const double diff=right-left;
+        if(std::abs(diff)>=roundToInfinity)return false;
+        // Cast only values in the finite float domain; values below the
+        // tie-to-infinity threshold round to the largest finite mantissa.
+        const double product=round32(diff)*alpha;
+        return std::abs(product)<roundToInfinity &&
+            std::abs(left+product)<roundToInfinity &&
+            std::abs(left+round32(product))<roundToInfinity;
+    };
+    constexpr double safeDotMax=(std::numeric_limits<float>::max)()*(1.-32.*0x1p-24);
+    constexpr double pivotFloor=1.e-12; // Studio CPU affine inverse pivot policy.
+    const double maxScale=1./std::sqrt(normalMin); // inverse ray length must not flush to zero
+    auto usableScale=[&](float v){return std::abs(v)>pivotFloor && std::abs(v)<=maxScale;};
+    using Bounds=std::array<double,2>;
+    auto alphaBounds=[&](unsigned first,unsigned last,unsigned lo,unsigned hi,bool eased){
+        const auto denominator=round32(last-first);
+        const auto start=round32(round32(lo-first)/denominator);
+        const auto finish=round32(round32(hi-first)/denominator);
+        constexpr double allowance=8.*0x1p-24;
+        auto lower=(std::max)(0.,start-finish*allowance),upper=finish*(1+allowance);
+        if(eased){
+            const auto a=lower*lower*(3-2*lower),b=upper*upper*(3-2*upper);
+            const auto maximum=lower<1 && upper>1 ? 1. : (std::max)(a,b);
+            const auto pad=allowance*(std::max)(std::abs(a),(std::max)(std::abs(b),std::abs(maximum)));
+            lower=(std::max)(0.,(std::min)(a,b)-pad);upper=maximum+pad;
+        }
+        return Bounds{lower,upper};
+    };
+    // A positive scale can still round to zero inside a decreasing FP32
+    // lerp. Check the actual last interpolated tick, separately for a span's
+    // final key; the shader reads that final sample without interpolation.
+    auto unsafeScaleLerp=[&](double x,double y,unsigned duration,unsigned last,bool eased){
+        if(!last || x==y)return false;
+        const double alpha=alphaBounds(0,duration,last,last,eased)[1];
+        const double delta=round32(y-x);
+        const double fused=round32(x+delta*alpha),split=round32(x+round32(delta*alpha));
+        return (std::min)(fused,split)<=pivotFloor || (std::max)(fused,split)>maxScale;
+    };
+    std::vector<unsigned> badInnerScale(keys+1);
+    std::vector<std::uint8_t> badFinalScale(keys);
+    std::vector<unsigned> badKey(keys+1),badScale(keys+1),badWindow(windows+1);
     unsigned prev=0;
     for(unsigned i=0;i<keys;++i){auto a=u(44)+20*i,t=u(a);
         if(!finite(a+4,a+16) || u(a+16)>2)return false;
-        badKey[i+1]=badKey[i]+(t<prev);prev=t;
+        bool bad=t<prev;
+        if(i && t>prev && u(a+16)!=1)
+            for(unsigned axis=4;axis<=12;axis+=4)bad |= !lerpSafe(f(a-20+axis),f(a+axis));
+        badKey[i+1]=badKey[i]+bad;
+        bool validScale=true,innerBad=false,finalBad=false;
+        for(unsigned j=4;j<=12;j+=4){
+            const double y=f(a+j);
+            validScale &= y>pivotFloor && y<=maxScale;
+            if(i && t>prev && u(a+16)!=1 && y>pivotFloor && y<=maxScale){
+                const double x=f(a-20+j);
+                const double pad=32.*0x1p-24*(std::max)(x,y);
+                if(x>pivotFloor && x<=maxScale && x!=y &&
+                        ((std::min)(x,y)-pad<=pivotFloor || (std::max)(x,y)+pad>maxScale) &&
+                        unsafeScaleLerp(x,y,t-prev,t-prev,u(a+16)==2)){
+                    innerBad=true;
+                    finalBad |= unsafeScaleLerp(x,y,t-prev,t-prev-1,u(a+16)==2);
+                }
+            }
+        }
+        badScale[i+1]=badScale[i]+!validScale;
+        badInnerScale[i+1]=badInnerScale[i]+innerBad;
+        badFinalScale[i]=static_cast<std::uint8_t>(finalBad);
+        prev=t;
     }
     prev=0;
     for(unsigned i=0;i<windows;++i){auto a=u(72)+8*i,t=u(a),stop=u(a+4);
@@ -108,6 +179,13 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
         if((u(a)!=none && u(a)>=n) || u(a+4)>=u(12) || u(a+8)>=u(16) || (u(a+72)!=none && u(a+72)>=n))return false;
         if(!finite(a+12,a+48) || !finite(a+76,a+140))return false;
         for(unsigned j=48;j<72;j+=8)if(!span(a+j,badKey))return false;
+        const auto first=u(a+64), count=u(a+68);
+        if(count){
+            if(badScale[first+count]!=badScale[first])return false;
+            if(count>1 && (badInnerScale[first+count-1]!=badInnerScale[first+1] ||
+                           badFinalScale[first+count-1]))return false;
+        }
+        else for(unsigned j=36;j<48;j+=4)if(!usableScale(f(a+j)))return false;
     }
     // Both logical hierarchy and compressed GPU traversal must terminate.
     for(unsigned chain=0;chain<2;++chain){
@@ -147,12 +225,227 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
         if(!finite(a+16,a+28)||!finite(a+36,a+76)||!finite(a+84,a+100)||f(a+96)<0)return false;
     }
     if(!u(84))return false;
+    struct BlendTrack {
+        unsigned mode=0,first=0,last=0,validEnd=0xffffffffu;
+        std::array<double,3> left{},right{};
+    };
+    auto trackSegment=[&](unsigned shot,unsigned slot,unsigned tick){
+        BlendTrack result{};
+        auto read3=[&](unsigned at){return std::array<double,3>{f(at),f(at+4),f(at+8)};};
+        const auto first=u(shot+68+slot*8),count=u(shot+72+slot*8);
+        if(!count){result.left=read3(shot+16+slot*12);return result;}
+        const auto starts=u(44)+20u*first,stops=starts+20u*(count-1u);
+        if(tick<=u(starts)){result.left=read3(starts+4);result.validEnd=u(starts);return result;}
+        if(tick>=u(stops)){result.left=read3(stops+4);return result;}
+        unsigned lo=1,hi=count-1;
+        while(lo<hi){
+            const auto middle=lo+(hi-lo)/2u;
+            if(u(starts+20u*middle)<tick)lo=middle+1;else hi=middle;
+        }
+        const auto right=starts+20u*lo,left=right-20u;
+        result.left=read3(left+4);
+        result.right=read3(right+4);
+        result.validEnd=(std::min)(u(right),u(stops)-1u);
+        if(u(right+16)!=1 && result.left!=result.right){
+            result.first=u(left);result.last=u(right);result.mode=u(right+16)+1u;
+        }
+        return result;
+    };
+    auto sameAxis=[](const BlendTrack& x,const BlendTrack& y,unsigned axis){
+        const auto cx=!x.mode || x.left[axis]==x.right[axis];
+        const auto cy=!y.mode || y.left[axis]==y.right[axis];
+        return x.left[axis]==y.left[axis] && (cx||cy ? cx&&cy :
+            x.mode==y.mode && x.right[axis]==y.right[axis] &&
+            x.first==y.first && x.last==y.last);
+    };
+    auto inputRange=[&](double x){
+        return std::abs(x)<normalMin ? Bounds{(std::min)(x,0.),(std::max)(x,0.)} : Bounds{x,x};
+    };
+    auto shaderLerpRange=[&](double first,double last,Bounds weights){
+        Bounds out{floatMax,-floatMax};
+        auto include=[&](double x){
+            const auto rounded=round32(x);
+            out[0]=(std::min)(out[0],rounded);out[1]=(std::max)(out[1],rounded);
+            if(std::abs(rounded)<normalMin){
+                out[0]=(std::min)(out[0],0.);out[1]=(std::max)(out[1],0.);
+            }
+        };
+        for(auto left:inputRange(first))for(auto right:inputRange(last))
+            for(auto delta:inputRange(round32(right-left)))for(auto w:weights){
+                include(left+delta*w); // Fused versus separate multiply/add.
+                for(auto product:inputRange(round32(delta*w)))include(left+product);
+            }
+        return out;
+    };
+    auto curveRange=[&](const BlendTrack& track,unsigned axis,unsigned lo,unsigned hi){
+        if(!track.mode)return inputRange(track.left[axis]);
+        return shaderLerpRange(track.left[axis],track.right[axis],
+                               alphaBounds(track.first,track.last,lo,hi,track.mode==3));
+    };
+    using Axes=std::array<Bounds,3>;
+    auto addValue=[](Bounds& range,double x){
+        range[0]=(std::min)(range[0],x);range[1]=(std::max)(range[1],x);
+    };
+    auto subtract=[](Bounds x,Bounds y){return Bounds{x[0]-y[1],x[1]-y[0]};};
+    auto multiply=[](Bounds x,Bounds y){
+        const double a=x[0]*y[0],b=x[0]*y[1],c=x[1]*y[0],d0=x[1]*y[1];
+        return Bounds{(std::min)({a,b,c,d0}),(std::max)({a,b,c,d0})};
+    };
+    auto minAbs=[](Bounds x){return x[0]<=0 && x[1]>=0 ? 0. : (std::min)(std::abs(x[0]),std::abs(x[1]));};
+    auto maxAbs=[](Bounds x){return (std::max)(std::abs(x[0]),std::abs(x[1]));};
+    auto tiny=[&](double v){return v!=0. && std::abs(v)<normalMin;};
+    auto loss=[&](Bounds x,double floor){return minAbs(x)<floor ? (std::min)(maxAbs(x),floor) : 0.;};
+    auto validBasis=[&](const Axes& v,unsigned shot){
+        Axes up{};
+        double vMin2=0.,vMax2=0.;
+        for(unsigned j=0;j<3;++j){
+            up[j]=inputRange(f(shot+40+4*j));
+            const auto lower=minAbs(v[j]),upper=maxAbs(v[j]);
+            vMin2+=lower*lower;vMax2+=upper*upper;
+        }
+        if(!(vMin2>1.e-18 && vMax2<=safeDotMax))return false;
+        // Bound FTZ of the forward component, normalized product and up
+        // operand, in unnormalized units. This also covers a fused cross.
+        constexpr double productError=8.*0x1p-24;
+        const auto productFloor=normalMin*std::sqrt(vMax2)*(1+productError);
+        const auto forwardFloor=(std::max)(normalMin,productFloor);
+        auto productLoss=[&](Bounds x,Bounds y,Bounds xy){
+            return loss(x,forwardFloor)*maxAbs(y)+loss(y,normalMin)*maxAbs(x)+loss(xy,productFloor);
+        };
+        double crossMin2=0.,crossMax2=0.;
+        for(unsigned axis=0;axis<3;++axis){
+            const auto j=(axis+1)%3,k=(axis+2)%3;
+            const auto left=multiply(v[j],up[k]),right=multiply(v[k],up[j]);
+            const auto margin=productError*(maxAbs(left)+maxAbs(right))+
+                productLoss(v[j],up[k],left)+productLoss(v[k],up[j],right);
+            const auto diff=subtract(left,right);
+            const Bounds cross{diff[0]-margin,diff[1]+margin};
+            const auto lower=minAbs(cross),upper=maxAbs(cross);
+            crossMin2+=lower*lower;crossMax2+=upper*upper;
+        }
+        return crossMin2>1.e-18*vMax2 && crossMax2<=safeDotMax*vMin2;
+    };
+    auto forwardAxis=[&](const BlendTrack& eye,const BlendTrack& target,unsigned axis,Bounds er,Bounds tr,
+                         unsigned lo,unsigned hi){
+        if(sameAxis(eye,target,axis))return Bounds{0.,0.};
+        auto difference=subtract(tr,er);
+        if(eye.mode && eye.mode==target.mode && eye.first==target.first && eye.last==target.last){
+            const auto x=eye.left[axis],y=target.left[axis],ex=eye.right[axis],ey=target.right[axis];
+            const auto dx=round32(ex-x),dy=round32(ey-y);
+            if(!tiny(x) && !tiny(y) && !tiny(ex) && !tiny(ey) && !tiny(dx) && !tiny(dy)){
+                const auto weights=alphaBounds(eye.first,eye.last,lo,hi,eye.mode==3);
+                auto error=[&](double base,double delta){
+                    const auto products=multiply({delta,delta},weights);
+                    const Bounds values{base+products[0],base+products[1]};
+                    return 2.*0x1p-24*(maxAbs(values)+maxAbs(products))+
+                        loss(products,normalMin)+loss(values,normalMin);
+                };
+                const auto slack=error(x,dx)+error(y,dy);
+                const double a=(y-x)+(dy-dx)*weights[0],b=(y-x)+(dy-dx)*weights[1];
+                difference[0]=(std::max)(difference[0],(std::min)(a,b)-slack);
+                difference[1]=(std::min)(difference[1],(std::max)(a,b)+slack);
+            }
+        }
+        return difference;
+    };
+    auto lerpCorners=[&](Bounds left,Bounds right,Bounds weights){
+        const double first=left[0]+(right[0]-left[0])*weights[0];
+        Bounds out{first,first};
+        for(auto x:left)for(auto y:right)for(auto w:weights)addValue(out,x+(y-x)*w);
+        return out;
+    };
+    auto blendError=[&](Bounds left,Bounds right,Bounds weights){
+        if(left[0]==left[1] && left==right)return 0.;
+        auto diff=subtract(right,left),out=lerpCorners(left,right,weights);
+        constexpr double unit=0x1p-24;
+        const double weight=maxAbs(weights);
+        return (2*maxAbs(diff)*weight+maxAbs(out))*unit*(1+4*unit)+
+            (1+weight)*loss(left,normalMin)+weight*(loss(right,normalMin)+loss(diff,normalMin))+
+            loss(multiply(diff,weights),normalMin)+loss(out,normalMin);
+    };
+    // This is a work budget relative to input bytes, not a duration cap. Use
+    // indexed segments and at most 32 bisection levels in uint32 tick space.
+    std::uint64_t cameraBudget=64ull*(keys+std::uint64_t(u(84)));
+    auto cameraSafe=[&](unsigned current,bool hasPrevious,unsigned finalTick){
+        const auto start=u(current);
+        const auto transition=(hasPrevious && u(current+12))?start+u(current+8):start;
+        for(unsigned begin=start;;){
+            const bool blending=begin<transition;
+            const unsigned shots[2]={blending?current-84u:current,current};
+            const unsigned poseCount=blending?2u:1u;
+            std::array<BlendTrack,4> curves{};
+            unsigned limit=blending?(std::min)(finalTick,transition-1u):finalTick;
+            for(unsigned i=0;i<2*poseCount;++i){
+                curves[i]=trackSegment(shots[i/2],i%2,begin);
+                limit=(std::min)(limit,curves[i].validEnd);
+            }
+            std::array<std::array<unsigned,2>,33> todo{};
+            unsigned count=1;
+            todo[0]={begin,limit};
+            while(count){
+                const auto [lo,hi]=todo[--count];
+                if(!cameraBudget)return false;
+                --cameraBudget;
+                Axes ranges[4]{},forward[2]{};
+                bool safe=true;
+                for(unsigned i=0;i<poseCount;++i){
+                    for(unsigned axis=0;axis<3;++axis){
+                        auto& er=ranges[2*i][axis];auto& tr=ranges[2*i+1][axis];
+                        er=curveRange(curves[2*i],axis,lo,hi);tr=curveRange(curves[2*i+1],axis,lo,hi);
+                        forward[i][axis]=forwardAxis(curves[2*i],curves[2*i+1],axis,er,tr,lo,hi);
+                    }
+                }
+                if(blending){
+                    // cameraAt reads both tracks but only the resulting
+                    // forward/current up are used to construct the basis.
+                    const auto weights=alphaBounds(start,transition,lo,hi,u(current+12)==2);
+                    Axes blended{};
+                    for(unsigned axis=0;axis<3 && safe;++axis){
+                        double slack=0.;
+                        const bool sameEye=sameAxis(curves[0],curves[2],axis);
+                        const bool sameTarget=sameAxis(curves[1],curves[3],axis);
+                        for(unsigned ch=0;ch<2 && safe;++ch){
+                            if(ch?sameTarget:sameEye)continue;
+                            const auto old=ranges[ch][axis],now=ranges[ch+2][axis];
+                            for(auto x:old)for(auto y:now)safe &= lerpSafe(x,y,weights[1]);
+                            slack+=blendError(old,now,weights);
+                        }
+                        if(weights[1]==0. || (sameEye && sameTarget)){
+                            blended[axis]=forward[0][axis];
+                        }else if(sameAxis(curves[0],curves[1],axis)&&sameAxis(curves[2],curves[3],axis)){
+                            blended[axis]={0.,0.};
+                        }else{
+                            const auto x=lerpCorners(forward[0][axis],forward[1][axis],weights);
+                            blended[axis]={x[0]-slack,x[1]+slack};
+                        }
+                    }
+                    safe=safe && validBasis(blended,current);
+                }else{
+                    safe=validBasis(forward[0],current);
+                }
+                if(safe)continue;
+                if(lo==hi || count+2>todo.size())return false;
+                const auto middle=lo+(hi-lo)/2u;
+                todo[count++]={middle+1u,hi};todo[count++]={lo,middle};
+            }
+            if(limit==finalTick)return true; // finalTick may be UINT32_MAX.
+            begin=limit+1u;
+        }
+    };
     prev=0;
     for(unsigned i=0;i<u(84);++i){
         auto a=u(80)+i*84u,start=u(a),endTick=u(a+4);
         if(start!=prev||endTick<=start||u(a+8)>endTick-start||u(a+12)>2||!span(a+68,badKey)||!span(a+76,badKey)||!finite(a+16,a+68))return false;
+        constexpr double pi=3.14159265358979323846;
+        const auto angle=f(a+52)*pi/360;
+        if(angle<normalMin || f(a+52)>=180 || f(a+56)<normalMin ||
+           f(a+60)<normalMin || f(a+64)<=f(a+60))return false;
+        const auto tangent=std::tan(angle),ray=1+tangent+tangent*f(a+56);
+        if(3*ray*ray>safeDotMax)return false;
+        if(!cameraSafe(a,i!=0,i+1==u(84)?endTick:endTick-1u))return false;
         prev=endTick;
     }
+    if(!ValidTransformHierarchy(n,keys,prev,u,f,alphaBounds,round32,shaderLerpRange,1./maxScale,std::sqrt(safeDotMax)))return false;
     for(unsigned i=0;i<u(100);++i){auto a=u(96)+4*i;if(u(a)>prev || (i && u(a)<=u(a-4)))return false;}
     if(!u(108))return !u(116); // Direct shader still uses the authoritative windows.
     struct Event { unsigned tick,id; bool enter; };

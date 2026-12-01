@@ -167,11 +167,7 @@ def ordered_tree(boxes):
     return visit(0,len(boxes)) if boxes else None
 
 
-def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
-    import nw13_geometry as geometry
-    objects = list(scene.objects.values())
-    object_ids = {obj.id: i for i, obj in enumerate(objects)}
-    material_ids = {name: i for i, name in enumerate(scene.materials)}
+def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
     from nw13_render import invert_matrix
     import nw13_scene
     # Contract runs of non-animated ancestors into one inverse. Thousands of
@@ -205,6 +201,31 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
         rows.extend(OBJECT.pack(object_ids.get(obj.parent,NONE),geometry_ids[obj.geometry],material_ids[obj.material],
                                 *obj.position,*obj.rotation,*obj.scale,*spans,cached[obj.id][0],
                                 *(v for row in cached[obj.id][1] for v in row)))
+    return rows,curves,curve
+
+
+def validate_authored_transforms(scene,cpu_check):
+    """Check the very same binary32 table the production shader will traverse."""
+    from film_affine_wire import transform_failure
+    objects=list(scene.objects.values())
+    ids={o.id:i for i,o in enumerate(objects)}
+    # Transform records are independent of material/field table contents.
+    fields={o.geometry:0 for o in objects};materials={o.material:0 for o in objects}
+    rows,keys,_=_object_records(objects,ids,materials,fields,scene)
+    failure=transform_failure(len(objects),len(keys)//KEY.size,
+        lambda i:OBJECT.unpack_from(rows,i*OBJECT.size),lambda i:KEY.unpack_from(keys,i*KEY.size),
+        scene.duration_ticks,{ids[o] for o in cpu_check})
+    if failure:
+        index,tick,reason=failure
+        raise ValueError(f"film object {objects[index].id} at tick {tick}: {reason} not safe for binary32 ray or offset; normalize scene units or separate the controls")
+
+
+def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
+    import nw13_geometry as geometry
+    objects = list(scene.objects.values())
+    object_ids = {obj.id: i for i, obj in enumerate(objects)}
+    material_ids = {name: i for i, name in enumerate(scene.materials)}
+    rows, curves, curve = _object_records(objects, object_ids, material_ids, geometry_ids, scene)
     fields = bytearray()
     for name in geometry_ids:
         bound = bounds[name].expanded(4*epsilon)
@@ -252,6 +273,144 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
                        *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)
 
 
+def _blend_track_segment(pose, slot, tick, key):
+    # Return the actual trackAt expression and the last integer tick at
+    # which the expression is valid. The blend can read a *previous* shot
+    # beyond its own end, so use key clamps rather than the shot interval.
+    return _track_segment(tuple(pose[slot*3:slot*3+3]), *pose[13+slot*2:15+slot*2], tick, key)
+
+
+def _track_segment(base, first, count, tick, key):
+    if not count:
+        return (0,base),NONE
+    start,stop=key(first),key(first+count-1)
+    if tick<=start[0]:
+        return (0,start[1:4]),start[0]
+    if tick>=stop[0]:
+        return (0,stop[1:4]),NONE
+    lo,hi=first+1,first+count-1
+    while lo<hi:
+        mid=(lo+hi)//2
+        if key(mid)[0]<tick:lo=mid+1
+        else:hi=mid
+    left,right=key(lo-1),key(lo)
+    limit=min(right[0],stop[0]-1)
+    if right[4]==1 or left[1:4]==right[1:4]:
+        return (0,left[1:4]),limit
+    return (right[4]+1,left[1:4],right[1:4],left[0],right[0]),limit
+
+
+def _blend_segment_ranges(segment,a,b):
+    from film_wire_numeric import allow_input_ftz, shader_alpha_bounds, shader_lerp_values
+    if not segment[0]:
+        return [allow_input_ftz(v) for v in segment[1]]
+    mode,left,right,first,last=segment
+    weights=shader_alpha_bounds(first,last,a,b,mode==3)
+    result=[]
+    for x,y in zip(left,right,strict=True):
+        values=shader_lerp_values(x,y,weights)
+        result.append((min(values),max(values)))
+    return result
+
+
+def _blend_axis_expression(segment,axis):
+    if not segment[0] or segment[1][axis]==segment[2][axis]:
+        return (0,segment[1][axis])
+    return (segment[0],segment[1][axis],segment[2][axis],segment[3],segment[4])
+
+
+def _segment_forward(eye, target, ranges, a, b):
+    """Bound target-eye without inventing motion between synchronized tracks."""
+    from film_wire_numeric import FLOAT32_NORMAL_MIN as normal, _lerp_error, fp32, minus, shader_alpha_bounds
+    result=[]
+    for axis,(e,t) in enumerate(zip(*ranges,strict=True)):
+        x=_blend_axis_expression(eye,axis)
+        y=_blend_axis_expression(target,axis)
+        if x==y:
+            result.append((0.,0.))
+            continue
+        lo,hi=minus(t,e)
+        if x[0] and x[0]==y[0] and x[3:]==y[3:]:
+            x0,x1=x[1:3];y0,y1=y[1:3]
+            dx,dy=fp32(x1-x0),fp32(y1-y0)
+            if not any(0<abs(v)<normal for v in (x0,x1,y0,y1,dx,dy)):
+                weights=shader_alpha_bounds(*x[3:],a,b,x[0]==3)
+                # Same interpolation clock, but independently rounded coordinates.
+                rel=[(y0-x0)+(dy-dx)*w for w in weights]
+                error=_lerp_error(x0,dx,weights)+_lerp_error(y0,dy,weights)
+                lo=max(lo,min(rel)-error);hi=min(hi,max(rel)+error)
+        result.append((lo,hi))
+    return result
+
+
+def _camera_wire_safe(previous, current, tick, end, duration, mode, key, budget):
+    """Certify the basis actually read by trackAt/cameraAt at every integer tick.
+
+    Walk indexed curve segments, splitting an interval only for an inconclusive
+    bound. Never expand duration or multiply the cost by aliased track lengths.
+    'end' is inclusive; the transition is half-open.
+    """
+    from film_wire_numeric import (_blend_error, _lerp_corners, allow_input_ftz,
+                                   lerp_overflow, shader_alpha_bounds, valid_forward)
+
+    start=tick
+    transition=start+duration if previous is not None and mode else start
+    while tick<=end:
+        blending=tick<transition
+        poses=(previous,current) if blending else (current,)
+        rows=[_blend_track_segment(pose,slot,tick,key) for pose in poses for slot in (0,1)]
+        limit=min(transition-1 if blending else end,end,*(last for _,last in rows))
+        segments=[segment for segment,_ in rows]
+        up=[allow_input_ftz(v) for v in current[6:9]]
+        todo=[(tick,limit)]
+        while todo:
+            a,b=todo.pop()
+            budget-=1
+            if budget<0:return None
+            try:
+                ranges=[_blend_segment_ranges(seg,a,b) for seg in segments]
+                forwards=[_segment_forward(*segments[i:i+2],ranges[i:i+2],a,b)
+                          for i in range(0,len(segments),2)]
+                safe=True
+                if blending:
+                    # cameraAt reads both tracks but normalizes only the
+                    # resulting eye/target with the current shot's up vector.
+                    weights=shader_alpha_bounds(start,transition,a,b,mode==2)
+                    blended=[]
+                    for axis in range(3):
+                        expr=[_blend_axis_expression(seg,axis) for seg in segments]
+                        er=[r[axis] for r in ranges]
+                        error=0.
+                        # Each position lerp executes even if the relative channel
+                        # would cancel: nonfinite minus nonfinite is never zero.
+                        for j in (0,1):
+                            old,new=er[j],er[2+j]
+                            if expr[j]==expr[j+2]:continue
+                            if any(lerp_overflow(x,y,weights[1]) for x in old for y in new):
+                                safe=False
+                                break
+                            error+=_blend_error(old,new,weights)
+                        if not safe:break
+                        if weights[1]==0. or (expr[0]==expr[2] and expr[1]==expr[3]):
+                            blended.append(forwards[0][axis])
+                        elif expr[0]==expr[1] and expr[2]==expr[3]:
+                            blended.append((0.,0.))
+                        else:
+                            rel=_lerp_corners(forwards[0][axis],forwards[1][axis],weights)
+                            blended.append((min(rel)-error,max(rel)+error))
+                    safe=safe and valid_forward(blended,up)
+                else:
+                    safe=valid_forward(forwards[0],up)
+            except (OverflowError,struct.error):
+                safe=False
+            if safe:continue
+            if a==b:return None
+            middle=(a+b)//2
+            todo.extend(((middle+1,b),(a,middle)))
+        tick=limit+1
+    return budget
+
+
 def validate(data):
     """Independent wire checks before a scene table is uploaded to the GPU."""
     if len(data)<HEADER.size:
@@ -271,10 +430,36 @@ def validate(data):
         return fmt.iter_unpack(memoryview(data)[starts[section]:starts[section]+sizes[section]])
     # Prefix inversions make validation linear even for adversarial shared
     # curve spans: never re-scan the full key table for each object.
-    bad_key=array("I",[0]);prior=0
+    from film_wire_numeric import (MAX_LINEAR_NORM, TRANSFORM_PIVOT_EPSILON, lerp_overflow,
+                                   scale_segment_bounds, usable_scale, valid_lens)
+    bad_key=array("I",[0]);bad_scale=array("I",[0]);prior=0;previous_controls=None
+    bad_inner_scale = array("I", [0])
+    bad_final_scale = bytearray()  # terminal key is selected directly, not via a final lerp
     for t,x,y,z,mode in rows(KEY,4):
-        if mode>2 or not all(math.isfinite(v) for v in (x,y,z)):return False
-        bad_key.append(bad_key[-1]+int(t<prior));prior=t
+        controls=(x,y,z)
+        if mode>2 or not all(math.isfinite(v) for v in controls):return False
+        bad_lerp=(previous_controls is not None and t>prior and mode!=1
+                  and any(lerp_overflow(a,b) for a,b in zip(previous_controls,controls,strict=True)))
+        bad_key.append(bad_key[-1]+int(t<prior or bad_lerp))
+        inner_bad = final_bad = False
+        if previous_controls is not None and t>prior and mode!=1:
+            for a,b in zip(previous_controls, controls, strict=True):
+                if a==b or not (a>0 and b>0 and usable_scale(a) and usable_scale(b)):
+                    continue  # invalid key operands are rejected by the separate key prefix
+                # Skip arithmetic for ordinary scales far from either bound.
+                pad = 32*2.0**-24*max(a,b)
+                if min(a,b)-pad>TRANSFORM_PIVOT_EPSILON and max(a,b)+pad<=MAX_LINEAR_NORM:
+                    continue
+                def unsafe(last):
+                    lo,hi=scale_segment_bounds(a,b,t-prior,last,mode==2)
+                    return lo<=TRANSFORM_PIVOT_EPSILON or hi>MAX_LINEAR_NORM
+                if unsafe(t-prior):
+                    inner_bad = True
+                    final_bad |= unsafe(t-prior-1)
+        bad_inner_scale.append(bad_inner_scale[-1]+inner_bad)
+        bad_final_scale.append(final_bad)
+        prior=t;previous_controls=controls
+        bad_scale.append(bad_scale[-1]+int(not all(v>0 and usable_scale(v) for v in controls)))
     bad_win=array("I",[0]);prior=0
     for a,end in rows(WINDOW,8):
         if a>=end:return False
@@ -292,6 +477,12 @@ def validate(data):
         if (jump!=NONE and jump>=n) or not all(math.isfinite(v) for v in rest[16:]):return False
         spans=list(zip(rest[9:15:2],rest[10:15:2],strict=True))
         if any(not valid_span(a,c,bad_key) for a,c in spans):return False
+        first,count=spans[2]
+        if (count and bad_scale[first+count]!=bad_scale[first]) or (
+                not count and not all(map(usable_scale,rest[6:9]))):return False
+        if count>1 and (bad_inner_scale[first+count-1] != bad_inner_scale[first+1]
+                        or bad_final_scale[first+count-1]):
+            return False
         parents.append(parent);jumps.append(parent if any(c for _,c in spans) else jump)
     for chain in (parents,jumps):
         done=set()
@@ -324,10 +515,22 @@ def validate(data):
         if (row[1]==0 or not row[2] or row[0]+row[1]>extra[2] or row[3]!=0 or not valid_span(row[7],row[8],bad_key)
                 or not gated(*row[19:21]) or row[24]<0 or not all(math.isfinite(v) for v in (*row[4:7],*row[9:19],*row[21:]))):return False
     if not extra[4]:return False
-    previous=0
-    for a,end,duration,mode,*r in rows(SHOT,9):
+    # At most 32 bisection levels in the uint32 time domain. Bound any
+    # ambiguous adaptive proof by the actual key and shot records, not by
+    # the authoring duration or by the product of aliased spans.
+    blend_budget=64*(k+extra[4])
+    def key(index):
+        return KEY.unpack_from(data,starts[4]+index*KEY.size)
+    previous=0;previous_pose=None
+    for i,(a,end,duration,mode,*r) in enumerate(rows(SHOT,9)):
         if a!=previous or end<=a or mode>2 or duration>end-a or not all(math.isfinite(v) for v in r[:13]) or not valid_span(*r[-4:-2],bad_key) or not valid_span(*r[-2:],bad_key):return False
-        previous=end
+        if not valid_lens(*r[9:13]):return False
+        blend_budget=_camera_wire_safe(previous_pose,r,a,end-int(i+1<extra[4]),duration,mode,key,blend_budget)
+        if blend_budget is None:return False
+        previous=end;previous_pose=r
+    from film_affine_wire import transform_failure
+    if transform_failure(n,k,lambda i:OBJECT.unpack_from(data,starts[0]+OBJECT.size*i),key,previous):
+        return False
     prev=-1
     for (tick,) in rows(RESET,11):
         if tick<=prev or tick>previous:return False
