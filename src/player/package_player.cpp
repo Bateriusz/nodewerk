@@ -1439,7 +1439,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
     frame_ops_.reserve(package_.frame.size());
     timeline_duration_ticks_ = 0u;
     for (const auto& parameter : package_.parameters) {
-                if (parameter.type == "film_scene_v1") continue;
+#if NW09_FORCE_STATEFUL_PACKAGE_MODEL
+        if (parameter.type == "film_scene_v1") continue;
+#endif
         if (parameter.name == "nw06.timeline.duration_ticks" &&
             parameter.value.size() == sizeof(std::uint32_t)) {
             std::memcpy(&timeline_duration_ticks_, parameter.value.data(),
@@ -1498,7 +1500,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
+#endif
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -4287,7 +4291,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const std::size_t byte_limit =
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
+#endif
                 if (prefixed && parameter.name.rfind(prefix, 0u) != 0u) {
                     continue;
                 }
@@ -4789,23 +4795,25 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             } else
 #endif
             {
-                auto table = std::find_if(package_.parameters.begin(),package_.parameters.end(),
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+                const auto table = std::find_if(package_.parameters.begin(),package_.parameters.end(),
                     [](const package::ParameterRecord& p){ return p.type=="film_scene_v1"; });
                 if (resource_id==6u && table!=package_.parameters.end()) {
                     std::memcpy(mapped,table->value.data(),table->value.size());
-                } else {
-                std::size_t offset = 0u;
-                for (const auto& parameter : package_.parameters) {
-                if (parameter.type == "film_scene_v1") continue;
-                    if (offset + parameter.value.size() >
-                        upload_bytes) {
-                        break;
+                } else
+#endif
+                {
+                    std::size_t offset = 0u;
+                    for (const auto& parameter : package_.parameters) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+                        if (parameter.type == "film_scene_v1") continue;
+#endif
+                        if (offset + parameter.value.size() > upload_bytes) break;
+                        std::memcpy(
+                            static_cast<std::uint8_t*>(mapped) + offset,
+                            parameter.value.data(), parameter.value.size());
+                        offset += parameter.value.size();
                     }
-                    std::memcpy(
-                        static_cast<std::uint8_t*>(mapped) + offset,
-                        parameter.value.data(), parameter.value.size());
-                    offset += parameter.value.size();
-                }
                 }
             }
             D3D12_RANGE write_range{0u,
@@ -7137,7 +7145,10 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                     "audio packages require an audio transport or offline capture");
     }
 #endif
-#if !defined(_WIN32) || NW05_FROZEN_EMBEDDED_SPECIALIZATION
+// Only the full player exposes stage profiling. Keep explicit diagnostics
+    // on unsupported host/fixture routes; the historical generated proof
+    // does not expose the switch or need its diagnostic branch.
+#if !defined(_WIN32) || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     if (config_.profile_gpu_stages)
         return Fail(ExitCode::InvalidArguments, "profiling",
                     "gpu_stage_profile_requires_native_full_player", "device",

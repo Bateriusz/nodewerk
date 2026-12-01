@@ -11,6 +11,19 @@ using TransformRange=std::array<double,2>;
 using TransformAxes=std::array<TransformRange,3>;
 using LinearMatrix=std::array<std::array<double,3>,3>;
 
+// Keep the runtime dependency inventory unchanged: MSVC's three-argument
+// std::hypot calls __std_smf_hypot3 from its separate C++ runtime DLL.
+// Rescale first so squaring a finite norm cannot overflow or underflow.
+inline double VectorNorm3(double x,double y,double z) noexcept {
+    x=std::abs(x); y=std::abs(y); z=std::abs(z);
+    if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        return (std::numeric_limits<double>::infinity)();
+    const auto scale=(std::max)({x,y,z});
+    if(scale==0.)return 0.;
+    x/=scale; y/=scale; z/=scale;
+    return scale*std::sqrt(x*x+y*y+z*z);
+}
+
 inline double LinearNorm(const LinearMatrix& m) {
     double rmax=0.,cmax=0.;
     for(unsigned i=0;i<3;++i){
@@ -70,7 +83,7 @@ bool ValidTransformHierarchy(unsigned objectCount,unsigned keyCount, unsigned en
     const double componentLimit=lowerLimit*(1.+8.*eps);
     const double generalLimit=std::sqrt(3.)*componentLimit;
     auto diagonalComponent=[](const TransformAxes& d){
-        return 1./std::hypot(1./d[0][0],1./d[1][0],1./d[2][0]);
+        return 1./VectorNorm3(1./d[0][0],1./d[1][0],1./d[2][0]);
     };
     constexpr unsigned blockSize=32;
     const auto objectStart=u(28),keyStart=u(44);
@@ -244,7 +257,7 @@ bool ValidTransformHierarchy(unsigned objectCount,unsigned keyCount, unsigned en
             else if(k.fixed){
                 for(unsigned j=0;j<3;++j)k.offset[i]+=position[j]*(std::abs(k.constant[i][j])+k.error[i][j]);
             }else{
-                k.offset[i]=std::hypot(support[i][0]?position[0]:0.,support[i][1]?position[1]:0.,
+                k.offset[i]=VectorNorm3(support[i][0]?position[0]:0.,support[i][1]?position[1]:0.,
                                        support[i][2]?position[2]:0.)*k.diagonal[i][1]*(1.+pad);
             }
             k.offset[i]*=1.+8.*eps;
@@ -294,7 +307,7 @@ bool ValidTransformHierarchy(unsigned objectCount,unsigned keyCount, unsigned en
                 v.offset[j]=(k.offset[j]+edge[1]*parent.offset[j])*(1.+pad);
             }
             v.finiteOffset &= (std::max)({v.offset[0],v.offset[1],v.offset[2]})<=floatMax;
-            v.offsetNorm=std::hypot(v.offset[0],v.offset[1],v.offset[2]);
+            v.offsetNorm=VectorNorm3(v.offset[0],v.offset[1],v.offset[2]);
             v.full=diagonalNorm(v.fullDiagonal);
             v.prefix=diagonalNorm(v.prefixDiagonal)[0]>2.*normalMin
                 ? diagonalNorm(v.prefixDiagonal)[1] : floatMax;
@@ -303,7 +316,7 @@ bool ValidTransformHierarchy(unsigned objectCount,unsigned keyCount, unsigned en
             // prefix. The additive multiply bound is consumed at final check.
             v.full={k.norm[0]*parent.full[0],k.norm[1]*parent.full[1]};
             v.prefix=(std::max)(k.norm[1],k.norm[1]*parent.prefix);
-            v.offsetNorm=(std::hypot(k.offset[0],k.offset[1],k.offset[2])+k.norm[1]*parent.offsetNorm)*(1.+pad);
+            v.offsetNorm=(VectorNorm3(k.offset[0],k.offset[1],k.offset[2])+k.norm[1]*parent.offsetNorm)*(1.+pad);
             // Bound every partial offset as well; the positive absolute
             // envelope dominates all prefixes of this same leaf product.
             v.finiteOffset &= v.offsetNorm<=floatMax;

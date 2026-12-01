@@ -4081,6 +4081,13 @@ def export_graph(
                 )
             except nw03.CompilerError:
                 raise
+            if settings.frozen_embedded_specialization and any(
+                parameter.type == "film_scene_v1" for parameter in package.parameters
+            ):
+                raise ExportError(
+                    "NFS1 film scene tables require the full package player",
+                    dependency_path=["film_scene_v1", "frozen_embedded_specialization"],
+                )
             if audio_payload:
                 package = replace(package, audio_song=audio_payload, flags=package.flags | nwp.AUDIO_EXTENSION_FLAG)
                 package_bytes = nwp.encode_package(package)

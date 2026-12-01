@@ -503,3 +503,10 @@ invertible runtime rotation; this does not constrain a static precomputed
 matrix. Exactly unaffected axes carry no trigonometric uncertainty.
 Translation-only tracks use the actual constant linear kernel for Studio
 pivoting and the same packed affine checks as all other GPU paths.
+
+
+The historic exact-SHA frozen player used by the NW-07 256 KiB proof loads
+only the scalar/vector parameter model. The exporter requires the full player
+for NFS1 scene tables even without audio or History. The compact proof keeps
+its existing byte budget; no size cap is applied to general film exports.
+The complete scene decoder and its affine checks remain in the full player.

@@ -1,6 +1,10 @@
 #include "nwp_format.h"
+#if NW_PACKAGE_AUDIO
 #include "../audio/nwas_wire.h"
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "film_scene_wire.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -2063,10 +2067,12 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
             expected = 3u;
         } else if (parameter.type == "float4") {
             expected = 4u;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         } else if (parameter.type == "film_scene_v1") {
             expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
             if(parameter.name!="nw.buffer.init.6" || parameter.phase!="initialization" ||
                !filmwire::Valid(parameter.value)) error("package_film_scene_table","invalid immutable scene table");
+#endif
         } else {
             error("package_parameter_type",
                   "unknown parameter type '" + parameter.type + "'");
@@ -3139,6 +3145,7 @@ bool ValidatePackage(const Package& package,
     ValidateTransientBindingReuse(package.resources, package.frame,
                                   diagnostics);
     ValidateParameters(package.parameters, diagnostics);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     bool has_scene_table=false;
     const ParameterRecord* scene_table=nullptr;
     for(const auto& p:package.parameters) if(p.type=="film_scene_v1"){
@@ -3160,11 +3167,7 @@ bool ValidatePackage(const Package& package,
     const auto particle_shader_count=std::count_if(package.shaders.begin(),package.shaders.end(),
         [](const ShaderRecord& s){return s.entry_point=="FilmParticles";});
     const bool particles=particle_shader_count!=0;
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     const bool prepared_history=!package.history.empty();
-#else
-    const bool prepared_history=false;
-#endif
     const auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
     if(prepared || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count))){
         const auto r=std::find_if(package.resources.begin(),package.resources.end(),
@@ -3271,6 +3274,7 @@ bool ValidatePackage(const Package& package,
             AddDiagnostic(diagnostics,"package_film_prepared_scene",
                 "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",std::string(kSectionFrame));
     }
+#endif
     ValidateRootSignatures(package.root_signatures, package.resources,
                            diagnostics);
     ValidateShaders(package.shaders, package.root_signatures, diagnostics);
@@ -4421,7 +4425,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.String(parameter.type) ||
                 !reader.String(parameter.phase) ||
                 !reader.U32(parameter.component_count) ||
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                // The exact-SHA frozen player only supports scalar/vector
+                // parameters (at most four words), not bulk scene tables.
+                !reader.Blob(parameter.value,16u) ||
+#else
                 !reader.Blob(parameter.value) ||
+#endif
                 !reader.U64(parameter.timeline_start_frame) ||
                 !reader.U64(parameter.timeline_end_frame) ||
                 !reader.U32(parameter.timeline_step) ||
