@@ -4,6 +4,7 @@
 // acceleration structure for candidate selection. Intersections and normals
 // still come from the current frame's solid field and object transforms.
 #include "nw13_inline_ray_payload.h"
+#include "inline_ray_prebuild.h"
 #include "inline_ray_root.h"
 #include <d3d12.h>
 #include <wrl/client.h>
@@ -124,25 +125,25 @@ struct Acceleration {
 
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO bottom_sizes{}, top_sizes{};
         device5->GetRaytracingAccelerationStructurePrebuildInfo(&build_bottom.Inputs, &bottom_sizes);
-        device5->GetRaytracingAccelerationStructurePrebuildInfo(&build_top.Inputs, &top_sizes);
         constexpr auto local = D3D12_HEAP_TYPE_DEFAULT;
         constexpr auto acceleration = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
-        if (!Buffer(device, bottom_sizes.ResultDataMaxSizeInBytes, local, acceleration, bottom) ||
-            !Buffer(device, top_sizes.ResultDataMaxSizeInBytes, local, acceleration, top)) return false;
-        const UINT64 scratch_size = (bottom_sizes.ScratchDataSizeInBytes > top_sizes.ScratchDataSizeInBytes)
-            ? bottom_sizes.ScratchDataSizeInBytes : top_sizes.ScratchDataSizeInBytes;
-        if (!Buffer(device, scratch_size, local, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, scratch)) return false;
+        if (!Buffer(device, bottom_sizes.ResultDataMaxSizeInBytes, local, acceleration, bottom)) return false;
 
         D3D12_RAYTRACING_INSTANCE_DESC instance_desc{};
         instance_desc.Transform[0][0] = instance_desc.Transform[1][1] = instance_desc.Transform[2][2] = 1;
         instance_desc.InstanceMask = 255;
         instance_desc.AccelerationStructure = bottom->GetGPUVirtualAddress();
         if (!Upload(device, &instance_desc, sizeof(instance_desc), instance)) return false;
+        if (!QueryTopLevelPrebuildInfo(device5.Get(), build_top.Inputs, instance->GetGPUVirtualAddress(), &top_sizes) ||
+            !Buffer(device, top_sizes.ResultDataMaxSizeInBytes, local, acceleration, top)) return false;
+        const UINT64 scratch_size = (bottom_sizes.ScratchDataSizeInBytes > top_sizes.ScratchDataSizeInBytes)
+            ? bottom_sizes.ScratchDataSizeInBytes : top_sizes.ScratchDataSizeInBytes;
+        if (!Buffer(device, scratch_size, local, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, scratch)) return false;
+
         build_bottom.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
         build_bottom.DestAccelerationStructureData = bottom->GetGPUVirtualAddress();
         build_top.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
         build_top.DestAccelerationStructureData = top->GetGPUVirtualAddress();
-        build_top.Inputs.InstanceDescs = instance->GetGPUVirtualAddress();
 
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
