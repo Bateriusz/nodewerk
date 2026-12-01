@@ -483,7 +483,7 @@
       "realization": "Shared production-v1 authored material member, not a legacy-name node or new ABI",
       "backend": "CPU semantic oracle and Common SM6.0; candidate acceleration does not change semantics",
       "implementation_state": "implemented",
-      "decision": "generalize"
+      "decision": "consolidate"
     },
     {
       "id": "nw.shader.film.title_layers",
@@ -505,7 +505,7 @@
       "realization": "Original authored procedural glyph cells; static unsigned coverage and bounded ordered alpha layering",
       "backend": "CPU and Common SM6.0/DXR shader",
       "implementation_state": "implemented",
-      "decision": "generalize"
+      "decision": "replace_implementation"
     }
   ],
   "unresolved_gaps": [
