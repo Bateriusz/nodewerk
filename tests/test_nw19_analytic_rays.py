@@ -206,7 +206,7 @@ def test_cube_fallback_proof_witnesses_are_resolved_at_original_watchdog(tmp_pat
     regions += [(t,(960,720,964,724)) for t in (4608010,5060582,6253728)]
     regions += [(6253728,(1084,996,1086,998))]
     regions += [(6253728,(x,y,x+1,y+1)) for x,y in
-                ((1518,90),(1520,90),(1522,90),(1520,270),(1520,450))]
+                ((1518,90),(1520,90),(1522,90),(1520,270),(1520,450),(1500,228),(1500,252))]
     for i,(tick,rect) in enumerate(regions):
         pixels=oracle.render_crop(tick,rect)
         output=tmp_path/f"{i}.rgba32f"
@@ -384,7 +384,7 @@ def test_masked_coplanar_face_with_interior_coverage_is_not_a_clean_miss(tmp_pat
     assert r.trace((-.1,1.,0.),(1.,0.,0.)) is None  # preview can remain unresolved
     assert r.incomplete_ray_searches==1 and r.unresolved_rays==1
     hlsl=nw13_film.emit(graph,root,entry_point="Main")
-    assert "MASK_ANALYTIC_CONTACT" in hlsl and "if(coplanar)return MASK_INCOMPLETE" in hlsl
+    assert "MASK_ANALYTIC_CONTACT" in hlsl and "if(d==0.0){" in hlsl and "contactPending" in hlsl
 
 
 def test_interval_certificate_preserves_known_covered_boundaries_and_wrap():
@@ -429,10 +429,82 @@ def test_displaced_ray_certificate_has_two_sided_cell_and_finite_budget():
     assert cert.displaced_box_outside(env,o,d,0.,.01,.002,allowance)
     assert allowance[0]==cert.CELL_LIMIT-2
     checked=[]
-    assert cert.proves_miss(env,o,d,0.,.01,.002,lambda a,b:checked.append((a,b)) or False)
+    assert cert.proves_interval_disjoint(env,o,d,0.,.01,.002,lambda a,b:checked.append((a,b)) or False)
     assert checked==[(0.,.01)]
     left,no_discard=(-.251,.1,-.24),(0.,0.,1.)
-    assert not cert.proves_miss(env,left,no_discard,0.,.5,.002,lambda a,b:False)
-    assert cert.proves_miss(env,left,no_discard,0.,.5,.002,lambda a,b:True)
+    assert not cert.proves_interval_disjoint(env,left,no_discard,0.,.5,.002,lambda a,b:False)
+    assert cert.proves_interval_disjoint(env,left,no_discard,0.,.5,.002,lambda a,b:True)
     outside=cert._noise_interval(((1e9,1e9),(0.,1.),(0.,1.)),1.,0,[4])
     assert outside==(-math.inf,math.inf)
+
+
+def test_true_contour_certificate_distinguishes_phantom_band_and_real_crossing(tmp_path):
+    import film_ray_intervals as cert
+    from nw15.model import World, box, camera, shape
+    base=node("base","box",{"half_extents":[1.,.5,.5]})
+    env=analytic.fallback_envelope(node("body","displace",{"amplitude":.001,"frequency":4.,"seed":658},base))
+    world=World("No false true-contour rejection",1)
+    mat=world.material("visible",(.5,.2,.1),specular=0)
+    world.add("box",mat,shape("displace",box(1,.5,.5),amplitude=.001,frequency=4.,seed=658))
+    world.shots.append(camera("proof",0,1,(-2,.51,0),(0,.51,0)))
+    graph,root=masked_graph(tmp_path,world,epsilon=.02)
+    r=nw13_film.FrameOracle(graph,root).renderer
+    ray=(1.,0.,0.)
+    # Independent signed box math: throughout this parallel span the
+    # distance to the top is .01, and value noise is bounded by ±.001.
+    # This is inside the legacy .02 band but cannot be a true zero.
+    assert not cert.proves_interval_disjoint(env,(-.4,.51,0.),ray,0.,.8,.02,lambda *_:False)
+    assert cert.proves_no_covered_contour(env,(-.4,.51,0.),ray,0.,.8,lambda *_:False)
+    # On a concluded ordinary march, the old .02 hit is deliberately
+    # retained: the exact contour certificate is not a global tolerance.
+    assert r.trace((-2.,.51,0.),ray).object_id=="box"
+    assert r.incomplete_ray_searches==0
+    # Opposite signs at exterior and interior force a real crossing,
+    # irrespective of the actual hash values. It may not be dropped.
+    assert not cert.proves_no_covered_contour(env,(-1.4,0.,0.),ray,0.,.8,lambda *_:False)
+    assert cert.proves_no_covered_contour(env,(-1.4,0.,0.),ray,0.,.8,lambda *_:True)
+
+
+def test_coplanar_mask_cannot_accept_a_point_before_the_true_face(tmp_path):
+    import json
+    from nw15.model import World, box, camera
+    world=World("Coplanar padded-fringe rejection",1)
+    m=world.material("visible",(.5,.2,.1),specular=0)
+    world.add("face",m,box(.02,1,1))
+    world.shots.append(camera("proof",0,1,(-.1,1,0),(0,1,0)))
+    graph,root=masked_graph(tmp_path,world,epsilon=.01)
+    scene=json.loads(root.params["scene"][0])
+    scene["materials"][0]["surface_mask"].update(
+        sources=[{"center":[-.022,1,0],"core":.001,"strength":1}],bias=0,window=[.75,1.])
+    root.params["scene"]=[json.dumps(scene)]
+    r=nw13_film.FrameOracle(graph,root).renderer
+    mask=r.scene.materials["visible"].surface_mask
+    assert film_surface_mask.weight(mask,(-.022,1.,0.),0)==0.
+    assert film_surface_mask.weight(mask,(-.02,1.,0.),0) is None  # nearest true endpoint
+    assert r.trace((-.1,1.,0.),(1.,0.,0.)) is None
+    assert r.incomplete_ray_searches==1 and r.unresolved_rays==1
+
+
+def test_nonaxial_sphere_tangent_cannot_be_silently_classified_as_miss(tmp_path):
+    from nw15.model import World, camera, shape
+    sphere=node("sphere","sphere",{"radius":1.})
+    program=plan(sphere)
+    world=World("Non-axial tangent proof",1)
+    m=world.material("visible",(.5,.2,.1),specular=0)
+    world.add("sphere",m,shape("sphere",radius=1.))
+    world.shots.append(camera("proof",0,1,(2,1,0),(-1,-3,0)))
+    graph,root=masked_graph(tmp_path,world)
+    r=nw13_film.FrameOracle(graph,root).renderer
+    for o,v,want in (((2,1,0),(-3,-4,0),2.),((7,11,0),(-8,-15,0),13.)):
+        # Independent integer line equation: cross² / v² == radius².
+        assert (o[0]*v[1]-o[1]*v[0])**2==v[0]**2+v[1]**2
+        d=tuple(x/math.hypot(*v) for x in v)
+        with pytest.raises(analytic.Indeterminate,match="projection sign"):
+            analytic.intersection(program,o,d,0.,20.,lambda _:True)
+        r.unresolved_rays=0
+        hit=r.trace(o,v)
+        assert (hit is not None and abs(hit.distance-want)<.08) or r.unresolved_rays==1
+    assert analytic.intersection(program,(2,.8,0),(-.6,-.8,0),0.,20.,lambda _:True) is None
+    assert analytic.intersection(program,(1,0,-2),(0,0,1),0.,20.,lambda _:True)==2.
+    hlsl=nw13_film.emit(graph,root,entry_point="Main")
+    assert "abs(gap)>uncertainty" in hlsl and "return ANALYTIC_UNKNOWN" in hlsl

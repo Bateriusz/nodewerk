@@ -22,15 +22,28 @@ float2 analyticPrimitive(bool sphere,float3 size,float3 o,float3 d) {
     if(!all(isfinite(o)) || !all(isfinite(d)) || all(d==0.0))return ANALYTIC_UNKNOWN;
     if(!sphere)return analyticSlabs(o,d,-size,size);
     precise float magnitude=dot(d,d);
-    if(!(magnitude>0.0) || !isfinite(magnitude))return ANALYTIC_UNKNOWN;
+    if(!(magnitude>=asfloat(0x02800000u)) || !isfinite(magnitude))return ANALYTIC_UNKNOWN; // 2^-122
     precise float center=-dot(o,d)/magnitude;
-    precise float3 perpendicular=o+d*center;
+    precise float3 shifted=d*center,perpendicular=o+shifted;
     precise float gap=size.x*size.x-dot(perpendicular,perpendicular);
-    if(!isfinite(gap))return ANALYTIC_UNKNOWN;
+    float3 fixedAxes=abs(float3(d.x==0.0?o.x:0.0,d.y==0.0?o.y:0.0,d.z==0.0?o.z:0.0));
+    uint moving=(d.x!=0.0?1u:0u)+(d.y!=0.0?1u:0u)+(d.z!=0.0?1u:0u);
+    uint sides=(fixedAxes.x==size.x?1u:0u)+(fixedAxes.y==size.x?1u:0u)+(fixedAxes.z==size.x?1u:0u);
+    uint nonzero=(fixedAxes.x!=0.0?1u:0u)+(fixedAxes.y!=0.0?1u:0u)+(fixedAxes.z!=0.0?1u:0u);
+    if(moving==1u && sides==1u && nonzero==1u && isfinite(center))return float2(center,center);
+    precise float3 largest=max(abs(o),abs(shifted));
+    precise float extent=max(size.x,max(largest.x,max(largest.y,largest.z)));
+    if(!isfinite(gap) || !(extent<=1152921504606846976.0))return ANALYTIC_UNKNOWN;
+    const float roundoff=2.384185791015625e-7; // 2^-22, above one IEEE roundoff.
+    precise float centerError=8.0*roundoff*(dot(abs(o),abs(d))/magnitude+abs(center));
+    precise float3 positionError=abs(d)*centerError+4.0*roundoff*(abs(o)+abs(shifted));
+    precise float uncertainty=dot(2.0*abs(perpendicular)+positionError,positionError)
+                              +8.0*roundoff*(size.x*size.x+dot(perpendicular,perpendicular));
+    if(!(abs(gap)>uncertainty))return ANALYTIC_UNKNOWN;
     if(gap<0.0)return ANALYTIC_MISS;
     precise float halfSpan=sqrt(gap/magnitude);
     precise float entry=center-halfSpan,leave=center+halfSpan;
-    return (isfinite(entry) && isfinite(leave))?float2(entry,leave):ANALYTIC_UNKNOWN;
+    return (isfinite(entry) && isfinite(leave) && entry<leave)?float2(entry,leave):ANALYTIC_UNKNOWN;
 }
 
 bool analyticCoplanarBox(float3 o,float3 d,float3 halfSize) {

@@ -250,16 +250,23 @@ class Renderer:
         if directional is not None:
             lipschitz = min(lipschitz,directional)
         rejected_band = False
+        contact_pending = False
         for _ in range(self.max_steps):
             if distance>=max_distance:
-                return None, False
+                return None, contact_pending
             point = tuple(origin[i] + direction[i] * distance for i in range(3))
             value = geometry.evaluate_node(node, point)
             if abs(value) <= self.epsilon:
-                if not rejected_band and (coverage is None or coverage(distance)):
-                    return (distance, point), False
                 if coplanar:
-                    return None, True  # a continuous face can admit later points without another SDF crossing
+                    contact_pending=True
+                    # The expanded entrance is not a coplanar face. Only
+                    # an actual zero can authorize a visible sample here.
+                    if value==0.:
+                        if coverage is None or coverage(distance):
+                            return (distance, point), False
+                        return None, True  # a continuous face may admit later points in this band
+                elif not rejected_band and (coverage is None or coverage(distance)):
+                    return (distance, point), False
                 rejected_band = True
             else:
                 rejected_band = False
@@ -269,7 +276,7 @@ class Renderer:
             following = (film_surface_mask.continue_band(distance, max(self.epsilon*.25, step))
                          if rejected_band else distance + step)
             if following > end or following>=max_distance:
-                return None, False
+                return None, contact_pending
             if not following > distance:
                 return None, True
             distance = following
@@ -309,8 +316,11 @@ class Renderer:
         start,end=slab
         if certified is not None:
             start,end=max(start,certified[0]),min(end,certified[1])
-        if (local and reject_material and film_ray_intervals.proves_miss(
-                local[0],origin,direction,start,end,self.epsilon,reject_material)):
+        # Never override a concluded legacy hit or change its epsilon: the
+        # specialization here only proves absence of an actual covered zero
+        # when the original bounded march had no conclusion.
+        if (local and reject_material and film_ray_intervals.proves_no_covered_contour(
+                local[0],origin,direction,start,end,reject_material)):
             return None,None
         self.incomplete_ray_searches+=1
         return None,start

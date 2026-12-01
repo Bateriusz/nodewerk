@@ -246,17 +246,42 @@ def _primitive(leaf, origin, ray):
     if leaf.shape == "box":
         return _slabs(origin,ray,tuple(-v for v in leaf.dimensions),leaf.dimensions)
     length = _dot(ray,ray)
-    if not length or not math.isfinite(length):
+    if not 2**-122<=length<math.inf:
         raise Indeterminate("invalid analytic sphere direction")
     center = -_dot(origin,ray)/length
     # Use perpendicular projection to avoid cancelling |origin|^2 against a
     # similarly large b*b on distant nearly axial rays.
-    perpendicular = tuple(origin[i]+center*ray[i] for i in range(3))
-    radius2 = leaf.dimensions[0]**2 - _dot(perpendicular,perpendicular)
-    if radius2 < 0:
+    radius=leaf.dimensions[0]
+    shifted=tuple(center*x for x in ray)
+    perpendicular=tuple(o+x for o,x in zip(origin,shifted,strict=True))
+    gap=radius**2-_dot(perpendicular,perpendicular)
+    # An axial line with one fixed coordinate at ±radius and the other
+    # at zero is a true tangent without dot/square cancellation.
+    stationary=[o for o,d in zip(origin,ray,strict=True) if not d]
+    if len(stationary)==2 and sorted(map(abs,stationary))==[0.,radius] and math.isfinite(center):
+        return center,center
+    # Propagate a binary32 error bound through the projected coordinate
+    # terms and the final norm. Use the perpendicular radius scale, not
+    # origin²: cancellation in one coordinate does not taint unrelated
+    # coordinates enough to reject otherwise decisive small-sphere rays.
+    unit=2**-22
+    extent=max(radius,*map(abs,origin),*map(abs,shifted))
+    if not (extent<=2**60 and math.isfinite(gap)):
+        raise Indeterminate("sphere projection sign is unresolved")
+    center_error=8*unit*(sum(abs(o*d) for o,d in zip(origin,ray,strict=True))/length+abs(center))
+    position_error=tuple(abs(d)*center_error+4*unit*(abs(o)+abs(s))
+                         for o,d,s in zip(origin,ray,shifted,strict=True))
+    guard=sum((2*abs(p)+e)*e for p,e in zip(perpendicular,position_error,strict=True))
+    guard+=8*unit*(radius**2+_dot(perpendicular,perpendicular))
+    if not abs(gap)>guard:
+        raise Indeterminate("sphere projection sign is unresolved")
+    if gap<0:
         return None
-    half=math.sqrt(radius2/length)
-    return center-half,center+half
+    half=math.sqrt(gap/length)
+    near,far=center-half,center+half
+    if not math.isfinite(near) or not math.isfinite(far) or not near<far:
+        raise Indeterminate("sphere roots are unresolved")
+    return near,far
 
 
 def _repeat(leaf, origin, ray, cursor, limit, clip, exclusive):

@@ -185,18 +185,24 @@ float marchMaskedField(ObjectFrame pose,uint material,float3 localOrigin,float3 
                        float3 origin,float3 ray,uint action,float t,float end,float scale,float rayEnd,
                        float nox,float noy,float noz,float ndx,float ndy,float ndz,
                        float frequency,float noise,float fieldScale,uint seed,bool coplanar) {
-    bool rejectedBand=false;
+    bool rejectedBand=false,contactPending=false;
     [loop] for(uint step=0;step<TRACE_STEPS;++step){
         float distance=worldRayDistance(t,scale);
-        if(t>end || distance>=rayEnd)return MASK_MISS;
+        if(t>end || distance>=rayEnd)return contactPending?MASK_INCOMPLETE:MASK_MISS;
         if(!isfinite(distance))return MASK_INCOMPLETE;
         float3 p=localOrigin+dir*t;
         float d=abs(objectFieldScalar(pose.fieldId,p.x,p.y,p.z));
         if(d<=EPS){
-            if(!rejectedBand && sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
-            // A continuous coplanar face can enter the material window
-            // later without ever leaving this epsilon band.
-            if(coplanar)return MASK_INCOMPLETE;
+            if(coplanar){
+                contactPending=true;
+                // Do not authorize a near-surface sample before the face.
+                if(d==0.0){
+                    if(sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
+                    // A continuous face can enter the material window later
+                    // without leaving the band. This remains unresolved.
+                    return MASK_INCOMPLETE;
+                }
+            }else if(!rejectedBand && sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
             rejectedBand=true;
         }else rejectedBand=false;
         precise float stride=d*pose.stepScale;
@@ -210,7 +216,7 @@ float marchMaskedField(ObjectFrame pose,uint material,float3 localOrigin,float3 
         if(!(next>t))return MASK_INCOMPLETE;
         t=next;
     }
-    return (t>end || worldRayDistance(t,scale)>=rayEnd)?MASK_MISS:MASK_INCOMPLETE;
+    return (!contactPending && (t>end || worldRayDistance(t,scale)>=rayEnd))?MASK_MISS:MASK_INCOMPLETE;
 }
 #endif
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit
@@ -266,8 +272,10 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
             }else if(entry==1.0){return false;}
             t=marchMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,t,end,scale,rayEnd,
                                nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed,exact==MASK_ANALYTIC_CONTACT);
+            // Keep every settled SDF hit/miss and its authored tolerance.
+            // Only an unresolved typed field can use a true-contour proof.
             if(t==MASK_INCOMPLETE && noise>0.0 &&
-               proofMaskedMiss(pose.fieldId,maskMaterial,action,origin.x,origin.y,origin.z,ray.x,ray.y,ray.z,
+               proofMaskedNoContour(pose.fieldId,maskMaterial,action,origin.x,origin.y,origin.z,ray.x,ray.y,ray.z,
                                localOrigin.x,localOrigin.y,localOrigin.z,dir.x,dir.y,dir.z,scale,start,end))t=MASK_MISS;
         }else t=exact;
         if(t==MASK_INCOMPLETE)hit.incompleteFrom=min(hit.incompleteFrom,worldRayDistance(start,scale));

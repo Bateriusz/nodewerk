@@ -1,8 +1,8 @@
 """Outward interval certificates for unresolved masked displaced boxes.
 
-A certificate can only prove that an entire interval contains no admissible
-epsilon-band sample. It does not create hits, change the march budget, or
-decide a ray whose interval could not be completely covered.
+A certificate can only prove that an entire unresolved interval contains
+no covered mathematical zero. It does not create hits, change the legacy
+march tolerance/budget, or decide a ray without a complete interval cover.
 """
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def _noise_interval(points, frequency, seed, allowance):
     return _box(2*low-1-2**-14,2*high-1+2**-14)
 
 
-def displaced_box_outside(env, origin, ray, start, end, epsilon, allowance):
+def displaced_box_outside(env, origin, ray, start, end, radius, allowance):
     if not eligible(env):
         return False
     points=_preimage(env.leaf, _ray_box(origin,ray,start,end))
@@ -180,11 +180,11 @@ def displaced_box_outside(env, origin, ray, start, end, epsilon, allowance):
     inside=min(0.,max(x[0] for x in deltas)),min(0.,max(x[1] for x in deltas))
     sdf=_add(outside,inside)
     field=_add(sdf,_mul(_box(env.amplitude),_noise_interval(points,env.frequency,env.seed,allowance)))
-    limit=_out(epsilon,True)
+    limit=_out(radius,True) if radius else 0.
     return field[0]>limit or field[1]<-limit
 
 
-def proves_miss(env, geometry_origin, geometry_ray, start, end, epsilon, reject_material):
+def proves_interval_disjoint(env, geometry_origin, geometry_ray, start, end, radius, reject_material):
     """Bounded depth-first complete cover, never a handful of point samples."""
     if not (eligible(env) and all(map(math.isfinite,(start,end))) and start<=end):
         return False
@@ -194,13 +194,18 @@ def proves_miss(env, geometry_origin, geometry_ray, start, end, epsilon, reject_
         if not pending:
             return True
         a,b=pending.pop()
-        if reject_material(a,b) or displaced_box_outside(env,geometry_origin,geometry_ray,a,b,epsilon,allowance):
+        if reject_material(a,b) or displaced_box_outside(env,geometry_origin,geometry_ray,a,b,radius,allowance):
             continue
         m=a+(b-a)*.5
         if not a<m<b or len(pending)+2>STACK_LIMIT:
             return False
         pending.extend(((m,b),(a,m)))
     return not pending
+
+
+def proves_no_covered_contour(env, geometry_origin, geometry_ray, start, end, reject_material):
+    """Only for a previously unresolved ray: prove there is no real surface."""
+    return proves_interval_disjoint(env,geometry_origin,geometry_ray,start,end,0.,reject_material)
 
 
 def eligible(env):
@@ -236,7 +241,7 @@ def emit(scene,fields,literal):
             rows.append("precise float lo=range.x-window.y,hi=range.y-window.x;"
                         "return ceil(proofOut(lo,false))>floor(proofOut(hi,true));}")
     rows.append("default:return false;}}")
-    rows.append("bool proofFieldOutside(uint field,float2 px,float2 py,float2 pz,inout uint allowance){switch(field){")
+    rows.append("bool proofFieldOutsideContour(uint field,float2 px,float2 py,float2 pz,inout uint allowance){switch(field){")
     for key,env in sorted(scene.film_mask_envelopes.items()):
         if not eligible(env):
             continue
@@ -253,8 +258,8 @@ def emit(scene,fields,literal):
                 rows.append(f"float2 mixA{i}=proofSub(proofMul(c{i},p{a}),proofMul(s{i},p{b})),"
                             f"mixB{i}=proofAdd(proofMul(s{i},p{a}),proofMul(c{i},p{b}));p{a}=mixA{i};p{b}=mixB{i};")
         rows.append(f"float2 bounds=proofDisplaced(px,py,pz,{literal(env.leaf.dimensions)},"
-                    f"{literal(env.amplitude)},{literal(env.frequency)},{env.seed}u,allowance);float edge=proofOut(EPS,true);"
-                    "return bounds.x>edge || bounds.y<-edge;}")
+                    f"{literal(env.amplitude)},{literal(env.frequency)},{env.seed}u,allowance);"
+                    "return bounds.x>0.0 || bounds.y<0.0;}")
     rows.append("default:return false;}}")
     rows.append("bool proofCanCertify(uint field,uint material){switch(field){")
     for key,env in sorted(scene.film_mask_envelopes.items()):
@@ -268,7 +273,7 @@ def emit(scene,fields,literal):
         rows.append("default:return false;}")
     rows.append("default:return false;}}")
     rows.append(f"""
-[noinline] bool proofMaskedMiss(uint field,uint material,uint tick,float wx,float wy,float wz,float vx,float vy,float vz,
+[noinline] bool proofMaskedNoContour(uint field,uint material,uint tick,float wx,float wy,float wz,float vx,float vy,float vz,
                                 float ox,float oy,float oz,float dx,float dy,float dz,float scale,float begin,float end) {{
     if(!proofCanCertify(field,material) || !isfinite(begin) || !isfinite(end) || !(end>=begin))return false;
     float lows[{STACK_LIMIT}],highs[{STACK_LIMIT}];
@@ -277,7 +282,7 @@ def emit(scene,fields,literal):
         --n;float a=lows[n],b=highs[n];float2 local=proofRange(a,b);
         float2 t=proofPositiveDivide(local,proofPoint(scale));
         if(proofMaskRejects(material,tick,proofRayAxis(wx,vx,t),proofRayAxis(wy,vy,t),proofRayAxis(wz,vz,t))
-           || proofFieldOutside(field,proofRayAxis(ox,dx,local),proofRayAxis(oy,dy,local),proofRayAxis(oz,dz,local),allowance))continue;
+           || proofFieldOutsideContour(field,proofRayAxis(ox,dx,local),proofRayAxis(oy,dy,local),proofRayAxis(oz,dz,local),allowance))continue;
         precise float mid=a+(b-a)*.5;
         if(!(mid>a && mid<b) || n+1u>={STACK_LIMIT}u)return false;
         lows[n]=mid;highs[n]=b;lows[n+1u]=a;highs[n+1u]=mid;n+=2u;

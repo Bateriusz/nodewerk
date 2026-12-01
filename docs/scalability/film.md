@@ -553,8 +553,11 @@ minuend supports subtracting disjoint primitive intervals; holes are open so
 their true boundary contacts remain visible. A closed base exit is checked
 even at the origin; a near-coplanar box face is conservatively evaluated by
 the bounded SDF when its ray lies on a whole interval of possible contacts.
-If the first coplanar candidate is rejected, the result is unresolved: the
-material can admit a later point without another isolated boundary.
+An expanded epsilon entrance is not an authorized coplanar contact: only
+a zero sample can be accepted. If the first actual contact is rejected or
+the interval only produced fringe samples, the result remains unresolved.
+Non-axial sphere tangencies with cancellation-dominated discriminants
+also use the bounded fallback; a genuine separation is still a miss.
 Isolated contact is visited once, starting inside exposes the exit and the
 caller’s ray end stays exclusive.
 The existing world-distance/author-ID comparison resolves object ties.
@@ -584,8 +587,9 @@ the eight-corner proof per available iteration. After an inconclusive march,
 the displaced-box interval certificate may cover the complete search band
 with outward rounded envelopes: the material proves the inclusive linear
 or repeated window cannot be reached anywhere in a segment, or the signed
-box plus quintic noise proves every point is outside the unchanged epsilon
-band. Neighboring noise cells are considered on both sides of a lattice
+box plus quintic noise excludes zero throughout the segment. This exact
+typed certificate resolves only an otherwise inconclusive search; it
+never removes any concluded legacy epsilon-band result. Neighboring noise cells are considered on both sides of a lattice
 plane. The material uses the same timed centers as point shading, and the
 point and interval evaluators share the fixed rotation coefficients. A
 separate bounded proof budget charges interval/source operations and actual
@@ -620,10 +624,14 @@ endpoints reject coverage. It correctly remains a miss. Dense repeat tests
 compare ordered events against exhaustive independent slab truth. The named
 native-proof crops and wider samples are distinct: a Full HD CPU raster
 sample at tick 6253728 now resolves (1520,90), (1520,270), and (1520,450),
-but detects two remaining unresolved grazing rays at (1500,228) and
-(1500,252) in a denser 260-point window. Around these two points the
-authored material can accept samples in the positive epsilon band; the
-interval proof cannot discard them as misses. They remain explicit
-failures rather than accepted background. These CPU and shader
+and the 260-point Cavern window includes (1500,228) and (1500,252). At the
+latter two, material coverage can overlap the old positive epsilon band.
+The exact fallback may only discard a previously unresolved ray after
+covering it with a proof that no valid material sample can meet a true
+zero; it continues to report unclassified tangencies or crossings. A
+separate contiguous CPU raster near (1450,169) at this tick still has 56
+unresolved outputs propagated from actual covered displaced-box
+sign-changing rays. That region needs an ordered earliest-root proof,
+not a more permissive miss, and remains a blocker to full-screen handoff. These CPU and shader
 compiler controls do not establish native performance, artistic fidelity,
 or resolution of the separate Hotel Corridor hosted DXR mismatch.
