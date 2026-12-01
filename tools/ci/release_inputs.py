@@ -26,7 +26,7 @@ EXPECTED = {
 }
 
 
-def configuration(root: Path) -> dict:
+def cache_entries(root: Path) -> dict[str, tuple[str, str]]:
     entries = {}
     for line in (root / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith(("#", "//")) or "=" not in line or ":" not in line.split("=", 1)[0]:
@@ -34,6 +34,11 @@ def configuration(root: Path) -> dict:
         key_type, value = line.split("=", 1)
         key, kind = key_type.split(":", 1)
         entries[key] = (kind, value)
+    return entries
+
+
+def configuration(root: Path) -> dict:
+    entries = cache_entries(root)
     for key, value in EXPECTED.items():
         if entries.get(key, (None, None))[1] != value:
             raise ValueError(f"release template configuration mismatch: {key}")

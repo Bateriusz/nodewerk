@@ -1,5 +1,6 @@
 """Export selected actual production, including independent builds and native oracle crops."""
 import argparse
+from functools import partial
 import json
 import hashlib
 import os
@@ -7,9 +8,11 @@ from pathlib import Path
 import shutil
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from ci.profiling import stage
 import nw13_physical_film as handoff
 import nw13_physical_inspection as inspection
 import nw13_evidence as evidence
+from ci import native_budget, native_build
 import subprocess
 
 def qualify(repo, revision, source, out, dest, *, derived_graph=False):
@@ -185,6 +188,66 @@ def verify_set(plan,root):
         if handoff.sha(handoff.member(root,item))!=handoff.sha(handoff.member(root,roles[0]["directory"]+"/"+item)):
             raise ValueError("invalid default runnable role")
 
+def build_native_target(repo, root, target, template, dxc, revision):
+    path = target["manifest"]
+    out = repo / "build/film-native" / target["id"]
+    derived = target["graph_authority"] == "derived-from-tracked-json"
+    with stage(f"production.target.{target['id']}"):
+        inspection.build(repo, Path(path), out, template, dxc, revision, derived_graph=derived)
+        with stage("production.qualify-and-attach"):
+            role = root / "targets" / target["id"]
+            qualify(repo, revision, path, out, role, derived_graph=derived)
+            attach_inputs(repo, revision, target, role)
+
+
+def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=None, requested_jobs=None):
+    if requested_workers not in (None, "1", "2"):
+        raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1 or 2")
+    targets = plan["targets"]
+    ids = {item["id"].casefold() for item in targets}
+    if not targets or len(ids) != len(targets):
+        raise ValueError("invalid or duplicate native production targets")
+    # Explicit delivery receives the original serial value understood by
+    # historical source, with no controlled build cap or host instrumentation.
+    controlled = requested_workers is not None and plan["delivery"] == "none"
+    if requested_jobs is not None and requested_jobs not in ("legacy", "1", "2", "4"):
+        raise ValueError("NW18_NATIVE_BUILD_JOBS must be legacy, 1, 2, or 4")
+    if not controlled and requested_jobs not in (None, "legacy"):
+        raise ValueError("NW18_NATIVE_BUILD_JOBS requires a controlled ordinary native build")
+    if controlled and requested_jobs == "legacy":
+        raise ValueError("controlled ordinary native build cannot use legacy CMake jobs")
+    policy = (native_budget.select(int(requested_workers), int(requested_jobs) if requested_jobs else None,
+                                   independent_tasks=len(targets)) if controlled else None)
+
+    root = repo / "build/current-production"
+    (root / "targets").mkdir(parents=True)
+
+    def build_one(target):
+        build_native_target(repo, root, target, template, dxc, revision)
+
+    workers = policy.workers if policy else 1
+    summary = (f"controlled, CMake --parallel {policy.jobs}; {policy.summary()}"
+               if policy else "legacy, CMake defaults")
+    print(f"[NW18] offline native production: {workers} worker(s), {len(targets)} planned target(s); {summary}",
+          flush=True)
+    if policy:
+        with native_budget.observe(policy, name="production.build-policy"):
+            with native_build.controlled_exports(repo, template, dxc, "production.verify-shared-digest-helper",
+                                                  build_jobs=policy.jobs):
+                with stage("production.controlled-workers"):
+                    native_build.bounded_exports((partial(build_one, target) for target in targets), workers=workers)
+    else:
+        with stage("production.legacy-serial"):
+            for target in targets:
+                build_one(target)
+
+    # The published registry and payload are assembled in plan order, not
+    # completion order, only after every selected target finished and qualified.
+    with stage("production.assemble-and-verify"):
+        assemble(plan, root)
+        verify_set(plan, root)
+
+
 def main():
     import product_plan
     p=argparse.ArgumentParser();p.add_argument("profile",choices=["inspection","native","verify-set","stage-native"])
@@ -207,12 +270,8 @@ def main():
     if args.profile=="inspection":
         inspection.build(repo,Path("fixtures/nw13/hotel_corridor.inspection.production.json"),repo/"build/film-inspection",args.template,args.dxc,args.revision)
         return
-    root=repo/"build/current-production";(root/"targets").mkdir(parents=True)
-    for t in plan["targets"]:
-        path=t["manifest"];out=repo/"build/film-native"/t["id"]
-        derived=t["graph_authority"]=="derived-from-tracked-json"
-        inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision,derived_graph=derived)
-        role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role,derived_graph=derived)
-        attach_inputs(repo,args.revision,t,role)
-    assemble(plan,root);verify_set(plan,root)
+    build_native_set(repo, plan, args.template, args.dxc, args.revision,
+                     requested_workers=os.environ.get("NW18_NATIVE_PRODUCTION_WORKERS"),
+                     requested_jobs=os.environ.get("NW18_NATIVE_BUILD_JOBS"))
+
 if __name__=="__main__":main()

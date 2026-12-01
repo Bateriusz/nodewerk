@@ -92,6 +92,28 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     record["id"]=digest(record)
     return record
 
+def validate_dispatch_budgets(inputs):
+    # Historical delivery does not require the direct-dispatch trial module.
+    from native_build_limits import DEFAULT_JOBS, validate_dimensions
+
+    def choice(name, default):
+        value = inputs.get(name)
+        if value is None or value == "":
+            return default
+        if type(value) is not str or not re.fullmatch(r"[0-9]", value):
+            raise ValueError(f"{name} must be a single decimal choice")
+        return int(value)
+
+    for workers_key, jobs_key, workers_default in (
+        ("native_production_workers", "native_build_jobs", 2),
+        ("film_build_workers", "film_build_jobs", 1),
+    ):
+        try:
+            validate_dimensions(choice(workers_key, workers_default), choice(jobs_key, DEFAULT_JOBS))
+        except ValueError as error:
+            raise ValueError(f"{workers_key} / {jobs_key}: {error}") from None
+
+
 def facts():
     """Trusted runner trigger, not a caller-provided plan or a job output."""
     if os.environ.get("GITHUB_ACTIONS")=="true":
@@ -105,6 +127,10 @@ def facts():
             inputs=raw.get("inputs") or {}
             expected=inputs.get("source") or expected
             profile=inputs.get("profile") or "none"
+            if not inputs.get("source") and profile == "none":
+                # Direct CI only: reject before the plan emits any job outputs.
+                # The exact source/coverage plan and explicit deliveries stay unchanged.
+                validate_dispatch_budgets(inputs)
     else:
         # Reproducible local entry point: explicitly supply the original event.
         event=os.environ["EVENT"];expected=os.environ["EXPECTED_SHA"];base=os.environ.get("BASE_SHA") or None

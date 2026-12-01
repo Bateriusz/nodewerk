@@ -20,6 +20,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -75,6 +77,7 @@ OUTPUT_BUFFER_BYTES = OUTPUT_ELEMENT_COUNT * 16
 
 _NW02_DIGEST_BINARY: Path | None | bool = None
 _NW02_DIGEST_CACHE: dict[str, str] = {}
+_PARALLEL_DIGEST_HELPER = ContextVar("nw02-verified-parallel-helper", default=None)
 
 
 @dataclass(frozen=True)
@@ -932,7 +935,7 @@ class GraphDocument:
         native = _native_nw02_digest(self)
         if native is not None:
             return SemanticIdentity(native, "nw02")
-        if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        if _PARALLEL_DIGEST_HELPER.get() is None and os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
             # Explicit test-only identity used by packaging/cache tests on hosts
             # without a C++ compiler. Production never takes this path.
             return SemanticIdentity(
@@ -1362,81 +1365,114 @@ def _apply_clamp01_normalisation(nodes: dict[str, GraphNode]) -> None:
                 node.params[name] = [" ".join(normalized)]
 
 
+def _nw02_digest_compiler() -> str | None:
+    for name in ("c++", "g++", "clang++", "clang-cl", "cl"):
+        compiler = shutil.which(name)
+        if compiler:
+            return compiler
+    return None
+
+
+def _nw02_digest_sources() -> list[Path]:
+    source_dir = REPO_ROOT / "src" / "graph"
+    return [source_dir / "nw_graph.cpp", source_dir / "nw_graph_cli.cpp"]
+
+
+def _compile_nw02_digest_binary(compiler: str, sources: list[Path], executable: Path, *, cwd=None) -> bool:
+    compiler_name = Path(compiler).name.lower()
+    if compiler_name in {"cl", "cl.exe", "clang-cl", "clang-cl.exe"}:
+        command = [
+            compiler, "/nologo", "/std:c++20", "/EHsc", "/O2",
+            "/I", str(sources[0].parent),
+            *[str(source) for source in sources], f"/Fe:{executable}",
+        ]
+    else:
+        command = [compiler, "-std=c++20", "-O2", *[str(source) for source in sources], "-o", str(executable)]
+    # MSVC-family tools emit .obj files in cwd even with an explicit executable path.
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, check=False, timeout=120)
+    return result.returncode == 0 and executable.is_file()
+
+
 def _ensure_nw02_digest_binary() -> Path | None:
     """Build the authoritative NW-02 digest CLI once when a compiler exists."""
     global _NW02_DIGEST_BINARY
     if _NW02_DIGEST_BINARY is not None:
         return _NW02_DIGEST_BINARY or None  # type: ignore[return-value]
-    compiler = None
-    for name in ("c++", "g++", "clang++", "clang-cl", "cl"):
-        compiler = shutil.which(name)
-        if compiler:
-            break
-    if compiler is None:
-        _NW02_DIGEST_BINARY = False
-        return None
-    source_dir = REPO_ROOT / "src" / "graph"
-    sources = [source_dir / "nw_graph.cpp", source_dir / "nw_graph_cli.cpp"]
-    if not all(path.is_file() for path in sources):
+    compiler = _nw02_digest_compiler()
+    sources = _nw02_digest_sources()
+    if compiler is None or not all(path.is_file() for path in sources):
         _NW02_DIGEST_BINARY = False
         return None
     digest = hashlib.sha256()
     for source in sources:
         digest.update(source.read_bytes())
-    output_dir = Path(tempfile.gettempdir()) / (
-        "nw03-nw02-digest-" + digest.hexdigest()[:16]
-    )
-    executable = output_dir / (
-        "nw_graph_cli.exe" if os.name == "nt" else "nw_graph_cli"
-    )
+    output_dir = Path(tempfile.gettempdir()) / ("nw03-nw02-digest-" + digest.hexdigest()[:16])
+    executable = output_dir / ("nw_graph_cli.exe" if os.name == "nt" else "nw_graph_cli")
     if not executable.is_file():
         output_dir.mkdir(parents=True, exist_ok=True)
-        compiler_name = Path(compiler).name.lower()
-        if compiler_name in {"cl", "cl.exe", "clang-cl", "clang-cl.exe"}:
-            command = [
-                compiler,
-                "/nologo",
-                "/std:c++20",
-                "/EHsc",
-                "/O2",
-                "/I",
-                str(source_dir),
-                *[str(source) for source in sources],
-                f"/Fe:{executable}",
-            ]
-        else:
-            command = [
-                compiler,
-                "-std=c++20",
-                "-O2",
-                "-I",
-                str(source_dir),
-                *[str(source) for source in sources],
-                "-o",
-                str(executable),
-            ]
-        process = subprocess.run(
-            command, capture_output=True, text=True, check=False, timeout=120
-        )
-        if process.returncode != 0 or not executable.is_file():
+        if not _compile_nw02_digest_binary(compiler, sources, executable):
             _NW02_DIGEST_BINARY = False
             return None
     _NW02_DIGEST_BINARY = executable
     return executable
 
 
+@contextmanager
+def _verified_nw02_executable(executable, root, *, expected_hash=None):
+    """Admit an owned helper for this execution context; never use ambient tools."""
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        raise CompilerError("native CI requires the real NW-02 digest protocol")
+    if (not executable.is_absolute() or not executable.resolve().is_relative_to(root)
+            or executable.is_symlink() or not executable.is_file()):
+        raise CompilerError("private NW-02 digest helper is unavailable")
+    original = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if expected_hash is not None and original != expected_hash:
+        raise CompilerError("private NW-02 digest helper SHA-256 mismatch")
+    golden = json.loads((REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes())
+    probe = subprocess.run([str(executable), "field-digest"], cwd=root, capture_output=True,
+                           text=True, check=False, timeout=30)
+    try:
+        actual = json.loads(probe.stdout)
+    except ValueError as exc:
+        raise CompilerError("private NW-02 digest helper did not return golden field digests") from exc
+    if probe.returncode != 0 or actual != golden:
+        raise CompilerError("private NW-02 digest helper failed the NW-02 golden vector check")
+    token = _PARALLEL_DIGEST_HELPER.set((executable, {}))
+    try:
+        yield executable, original
+        if (executable.is_symlink() or not executable.is_file()
+                or hashlib.sha256(executable.read_bytes()).hexdigest() != original):
+            raise CompilerError("private NW-02 digest helper changed during execution")
+    finally:
+        _PARALLEL_DIGEST_HELPER.reset(token)
+
+
+@contextmanager
+def verified_parallel_digest_helper(build, *, temporary_root=None):
+    """Compile and scope one real private NW-02 CLI for an offline CI workload."""
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        raise CompilerError("native CI requires the real NW-02 digest protocol")
+    with tempfile.TemporaryDirectory(prefix="nw18-nw02-", dir=temporary_root) as directory:
+        root = Path(directory).resolve()
+        with _verified_nw02_executable(build(root), root) as evidence:
+            yield evidence
+
+
 def _native_nw02_digest(document: GraphDocument) -> str | None:
     key = hashlib.sha256(document.source_text.encode("utf-8")).hexdigest()
-    cached = _NW02_DIGEST_CACHE.get(key)
+    scoped = _PARALLEL_DIGEST_HELPER.get()
+    cache = scoped[1] if scoped is not None else _NW02_DIGEST_CACHE
+    cached = cache.get(key)
     if cached is not None:
         return cached
-    executable = _ensure_nw02_digest_binary()
+    executable = scoped[0] if scoped is not None else _ensure_nw02_digest_binary()
     if executable is None:
         return None
     temporary = None
     try:
         fd, raw_path = tempfile.mkstemp(
-            prefix="nw02-digest-", suffix=".nwgraph"
+            prefix="nw02-digest-", suffix=".nwgraph",
+            dir=executable.parent if scoped is not None else None,
         )
         temporary = Path(raw_path)
         with os.fdopen(fd, "wb") as stream:
@@ -1446,14 +1482,18 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
             capture_output=True,
             text=True,
             check=False,
+            cwd=executable.parent if scoped is not None else None,
             timeout=30,
         )
         if process.returncode != 0:
             return None
         for line in reversed(process.stdout.splitlines()):
             value = line.strip()
-            if value.startswith("sha256:v1:") and len(value) == 74:
-                _NW02_DIGEST_CACHE[key] = value
+            valid = (value.startswith("sha256:v1:") and len(value) == 74) if scoped is None else (
+                re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is not None
+            )
+            if valid:
+                cache[key] = value
                 return value
         return None
     except Exception:

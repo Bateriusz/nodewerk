@@ -436,6 +436,26 @@ Real Common/DXR physical Umbra agreement and independent qualification
 remain mandatory; neither the correction nor an isolated regression proves
 all previous discrepancies resolved.
 
+### Inline DXR acceleration-structure sizing
+
+The original independent 48×27 captures in [Windows CI](https://github.com/Bateriusz/nodewerk/actions/runs/46682276083/job/142766725709)
+at tick 148800 differed despite identical DXR executables, packages and
+manifests. Common, DXR B and all twenty diagnostic replays agreed; the
+first DXR A remained a failure. Omitting only the authored
+`corridor_left_wall` from the independent CPU oracle reproduced the
+267-pixel count, bounding box and aggregate RGBA RMSE (0.06937866
+vs 0.06937867 on the hosted capture), and matched all 48 retained RGB
+values to within 9e-8. This identifies the missing wall contribution,
+not the reason it went missing.
+
+The inline runtime now uploads the instance before querying TLAS prebuild
+sizes, so sizing and recording use the same nonnull instance address and
+build inputs, as required by the [DXR sizing contract](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html#getraytracingaccelerationstructureprebuildinfo).
+The BLAS/TLAS barriers, ray queries and byte-exact capture gate are
+unchanged. If the discrepancy recurs, retain the original capture pair
+and inspect per-ray DXR candidates and field hits before changing rendering
+or acceptance; a later matching capture never overrides the original.
+
 ## Review corrections: representable inputs and bounded bin work
 
 Both package validators require the immutable NFS1 scene resource 6 to be

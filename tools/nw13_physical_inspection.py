@@ -9,6 +9,7 @@ import tempfile
 import time
 
 import nw03_compiler
+from ci.profiling import stage
 import nw13_artifact_measure as measurement
 import nw13_evidence as film
 import nw13_film
@@ -93,10 +94,11 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
             oracle = nw13_film.FrameOracle(graph_document, shader)
             # Never render a tiny frame and call it a native reference. Each
             # crop uses the original full raster, bloom halo, and History.
-            for tick in ticks:
-                for i, rect in enumerate(handoff.crop_layout((oracle.width, oracle.height))):
-                    pixels = oracle.render_crop(tick, rect)
-                    handoff.copy_member(output, handoff.crop_name(tick, i), struct.pack(f"<{len(pixels)}f", *pixels))
+            with stage("inspection.native-cpu-crops"):
+                for tick in ticks:
+                    for i, rect in enumerate(handoff.crop_layout((oracle.width, oracle.height))):
+                        pixels = oracle.render_crop(tick, rect)
+                        handoff.copy_member(output, handoff.crop_name(tick, i), struct.pack(f"<{len(pixels)}f", *pixels))
         arms = {}
         export_seconds = {}
         for name, path in handoff.ARMS.items():
@@ -109,7 +111,8 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                              "max_as_bytes":film_resources.policy(r)["max_acceleration_bytes"],
                              "max_memory_bytes":measurement.film_memory_budget(graph)}}
             started = time.perf_counter()
-            result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
+            with stage(f"inspection.export.{name}"):
+                result = export(graph, output / path, root / name, template, dxc, audio, selection=selection, revision=revision)
             export_seconds[name] = time.perf_counter() - started
             observed = describe(result)
             retain_arm_members(output / path, observed)
@@ -121,8 +124,9 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                     other = arms["common"]
                 elif name == "dxr":
                     started = time.perf_counter()
-                    other = describe(export(graph, root / "dxr-copy", root / "dxr-copy-build", template, dxc, audio,
-                                            selection=selection, revision=revision))
+                    with stage("inspection.export.dxr-copy"):
+                        other = describe(export(graph, root / "dxr-copy", root / "dxr-copy-build", template, dxc, audio,
+                                                selection=selection, revision=revision))
                     export_seconds["dxr-copy"] = time.perf_counter() - started
                 else:
                     other = None
