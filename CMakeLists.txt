@@ -42,6 +42,32 @@ option(NW10_COMPACT_PACKAGE
 option(NW10_BUILD_DECODER_TESTS
     "Build the shipped compact-decoder fuzz and parity harness"
     OFF)
+option(NW_ENABLE_DLSS "Build the optional Windows reconstruction backend" OFF)
+set(NW_STREAMLINE_INCLUDE_DIR "" CACHE PATH "Pinned Streamline 2.14.16 public include directory")
+if(NW_ENABLE_DLSS)
+    if(NOT WIN32 OR NW05_FROZEN_EMBEDDED_SPECIALIZATION)
+        message(FATAL_ERROR "NW-17 requires a full, non-frozen Windows player")
+    endif()
+    foreach(_nw17_header IN ITEMS sl.h sl_dlss.h sl_security.h)
+        if(NOT EXISTS "${NW_STREAMLINE_INCLUDE_DIR}/${_nw17_header}")
+            message(FATAL_ERROR "NW-17 requires pinned Streamline headers in NW_STREAMLINE_INCLUDE_DIR (missing ${_nw17_header})")
+        endif()
+    endforeach()
+    nw_add_offline_compute_shader(
+        nw17_dlss_inputs "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nw17/reconstruction_io.hlsl"
+        DlssInputs cs_6_0 "${CMAKE_CURRENT_BINARY_DIR}/shaders/nw17_dlss_inputs.dxil"
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated/nw17_dlss_inputs_dxil.h" nw17_dlss_inputs_dxil)
+    nw_add_offline_compute_shader(
+        nw17_dlss_output "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nw17/reconstruction_io.hlsl"
+        DlssOutput cs_6_0 "${CMAKE_CURRENT_BINARY_DIR}/shaders/nw17_dlss_output.dxil"
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated/nw17_dlss_output_dxil.h" nw17_dlss_output_dxil)
+    function(nw17_enable_reconstruction target)
+        target_sources(${target} PRIVATE src/player/dlss_render.cpp src/player/dlss_vendor.cpp)
+        target_compile_definitions(${target} PRIVATE NW_ENABLE_DLSS=1)
+        target_include_directories(${target} SYSTEM PRIVATE "${NW_STREAMLINE_INCLUDE_DIR}")
+        add_dependencies(${target} nw17_dlss_inputs nw17_dlss_output)
+    endfunction()
+endif()
 
 set(NW_COMPACT_PACKAGE_SOURCES)
 if(NW10_COMPACT_PACKAGE)
@@ -125,6 +151,9 @@ set(NW_PLAYER_BOOTSTRAP_SOURCES
 add_library(nw_player_bootstrap STATIC
     ${NW_PLAYER_BOOTSTRAP_SOURCES}
 )
+if(NW_ENABLE_DLSS AND NOT NW05_GENERATED_PLAYER_SOURCE)
+    nw17_enable_reconstruction(nw_player_bootstrap)
+endif()
 
 if(NOT WIN32)
     # Focused portability gate for NW-05 PackagePlayer. This object target
@@ -366,6 +395,9 @@ if(NW05_GENERATED_PLAYER_SOURCE OR NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     add_library(nw05_player_bootstrap STATIC
         ${NW_PLAYER_BOOTSTRAP_SOURCES}
     )
+    if(NW_ENABLE_DLSS)
+        nw17_enable_reconstruction(nw05_player_bootstrap)
+    endif()
     target_include_directories(nw05_player_bootstrap PUBLIC
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"

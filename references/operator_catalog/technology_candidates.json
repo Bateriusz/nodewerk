@@ -113,7 +113,7 @@
       "kind": "pretrained_inference",
       "eligibility": "allowed",
       "training": "vendor_pretrained",
-      "current_integration": "not_integrated",
+      "current_integration": "optional_nw17_ada_qualification_deferred",
       "role": "Super Resolution or native-resolution anti-aliasing using vendor-trained models.",
       "replacement_boundary": "Image reconstruction, not procedural texture generation or material authoring.",
       "prerequisites": ["depth_and_motion_vectors", "camera_jitter_and_frame_constants", "compatible_model_and_runtime", "history_reset_policy"],

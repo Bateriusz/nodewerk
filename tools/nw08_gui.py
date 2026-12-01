@@ -1018,7 +1018,7 @@ class StudioWindow:
                 self.stop_audio()
                 return
             tick = int(result["tick"])
-            self.application.scrub(tick)
+            self.application.scrub(tick, continuous=True)
             self.tick_label.configure(text=f"tick {tick}")
             if self.dispatcher.request(tick) is None:
                 self.stop_audio()
@@ -1369,6 +1369,8 @@ def run_gui(
     optimization: str = "O2",
     allow_test_payloads: bool = False,
     audio_song: str | None = None,
+    reconstruction: str = "native",
+    streamline_include_dir: str | None = None,
 ) -> int:
     try:
         import tkinter as tk
@@ -1376,6 +1378,11 @@ def run_gui(
         print(f"nodewerk-studio GUI unavailable: {exc}", file=sys.stderr)
         return 1
     try:
+        settings = {"audio_song_path": audio_song} if audio_song else {}
+        if reconstruction != "native":
+            if not streamline_include_dir or (preview_mode == "package-host" and not player_executable):
+                raise EditorError("DLSS/DLAA preview requires pinned Streamline headers and a native reconstruction player")
+            settings.update(reconstruction_mode=reconstruction, streamline_include_dir=streamline_include_dir)
         application = StudioApplication.create(
             graph,
             player_executable=player_executable,
@@ -1387,7 +1394,7 @@ def run_gui(
             cache_dir=cache_dir,
             optimization=optimization,
             allow_test_payloads=allow_test_payloads,
-            export_settings={"audio_song_path": audio_song} if audio_song else None,
+            export_settings=settings or None,
         )
     except (EditorError, RuntimeError) as exc:
         print(f"cannot create studio application: {exc}", file=sys.stderr)

@@ -1,5 +1,17 @@
 #include "package_player.h"
 
+#if defined(_WIN32) && defined(NW_ENABLE_DLSS) && NW_ENABLE_DLSS
+#define NW_PLAYER_DLSS 1
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include "dlss_render.h"
+#else
+#define NW_PLAYER_DLSS 0
+#endif
 #include "diagnostics.h"
 #include "package_loader.h"
 #include "platform/win32_window.h"
@@ -691,6 +703,9 @@ std::string ClassifyAdapterGenerationMetadata(
 struct PlatformState {
     nw::platform::Win32Window window;
     bool swapchain_valid = false;
+#if NW_PLAYER_DLSS
+    DlssRender reconstruction;
+#endif
 
 #if defined(_WIN32)
 #if defined(NW13_INLINE_RAY)
@@ -3023,6 +3038,22 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                     "ID3D12CommandQueue creation failed");
     }
 
+#if NW_PLAYER_DLSS
+    auto& dlss = state->reconstruction;
+    if (dlss.active()) {
+        if (!dlss.open(state->device,{present_source_width_,present_source_height_}) ||
+            ((config_.headless || !config_.create_window) &&
+             !dlss.vendor.prepareHeadless(state->factory,state->queue))) {
+            return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction",dlss.stage,
+                "Streamline/DLSS",dlss.vendor.stage(),std::to_string(dlss.vendor.result()),"initialize",
+                "DLSS variant is unavailable; choose the independent Common artifact");
+        }
+        // The package still dispatches the authored input grid; after open()
+        // the display/readback ABI describes the real SDK output instead.
+        present_source_width_=dlss.target().width;
+        present_source_height_=dlss.target().height;
+    }
+#endif
     if (!config_.headless && config_.create_window &&
         state->window.NativeHandle() != nullptr) {
         DXGI_SWAP_CHAIN_DESC1 swap_desc{};
@@ -3038,6 +3069,17 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         swap_desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
         swap_desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
         swap_desc.Flags = 0u;
+#if NW_PLAYER_DLSS
+        if (dlss.active()) {
+            if (!dlss.vendor.createSwapchain(state->factory,state->queue,
+                    static_cast<HWND>(state->window.NativeHandle()),swap_desc,&state->swapchain)) {
+                return Fail(ExitCode::SwapChainCreationFailed,"reconstruction","vendor_swapchain_create",
+                    "Streamline",dlss.vendor.stage(),std::to_string(dlss.vendor.result()),"initialize",
+                    "The optional variant requires a manually registered swapchain");
+            }
+        } else
+#endif
+        {
         IDXGISwapChain1* swapchain1 = nullptr;
         const HRESULT swap_hr = state->factory->CreateSwapChainForHwnd(
             state->queue, static_cast<HWND>(state->window.NativeHandle()),
@@ -3058,6 +3100,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                         "IDXGISwapChain1::QueryInterface(IDXGISwapChain3) failed");
         }
         swapchain1->Release();
+        }
         state->swapchain_valid = true;
         state->factory->MakeWindowAssociation(
             static_cast<HWND>(state->window.NativeHandle()),
@@ -3378,7 +3421,12 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                 case FrameOp::Type::SimulationStep: spans += 2u; break;
                 case FrameOp::Type::Dispatch:
                 case FrameOp::Type::CopyBuffer: ++spans; break;
-                case FrameOp::Type::Present: spans += 2u; break;
+                case FrameOp::Type::Present:
+                    spans += 2u;
+#if NW_PLAYER_DLSS
+                    if(state->reconstruction.active())spans+=4u;
+#endif
+                    break;
                 case FrameOp::Type::Draw:
                 case FrameOp::Type::ExecuteIndirect:
                     return Fail(ExitCode::InvalidArguments, "profiling",
@@ -3554,6 +3602,14 @@ ExitCode PackagePlayer::WaitForAllFrames(const char* stage) {
         }
         frame.fence_value = 0u;
     }
+#if NW_PLAYER_DLSS
+    for(UINT i=0;i<state->frames.size();++i){
+        if(!state->reconstruction.checkRetired(i))
+            return Fail(ExitCode::ComputeVerificationFailed,"reconstruction",state->reconstruction.stage,
+                "DLSS output","completely evaluated","invalid or incomplete",stage,
+                "The GPU receipt did not confirm a complete reconstructed output");
+    }
+#endif
 #else
     (void)stage;
 #endif
@@ -5100,6 +5156,12 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         }
         frame.fence_value = 0u;
     }
+#if NW_PLAYER_DLSS
+    if(!state->reconstruction.checkRetired(static_cast<UINT>(slot_index)))
+        return Fail(ExitCode::ComputeVerificationFailed,"reconstruction",state->reconstruction.stage,
+            "DLSS output","completely evaluated","invalid or incomplete","renderAtTick",
+            "The previous GPU slot reported an incomplete reconstructed image; reopen or select Common");
+#endif
 #if NW_PLAYER_DIAGNOSTICS
     instrumentation_.BeginFrame(frame_tick);
 #endif
@@ -5146,6 +5208,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     stage_profile.Start(list, frames_rendered_, frame_tick);
 #endif
     bool present_requested = false;
+#if NW_PLAYER_DLSS
+    bool dlss_evaluated = false;
+#endif
     // frame.set_timeline updates this bounded state in emitted instruction
     // order.  The supplied render tick advances the selected parameter without
     // allocating, reflecting, or re-planning anything.
@@ -6195,19 +6260,12 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.present.begin");
 #endif
-                if (state->swapchain == nullptr || !state->swapchain_valid) {
-                    break;
-                }
-                if (state->display_pipeline == nullptr ||
-                    state->display_root_signature == nullptr ||
-                    state->display_texture == nullptr) {
-                    return Fail(ExitCode::PipelineStateCreationFailed,
-                                "pipeline", "display_resources_unavailable",
-                                "fullscreen display", "initialized",
-                                "unavailable", "renderAtTick",
-                                "frame.present requires the fullscreen display "
-                                "pipeline and target texture");
-                }
+                const bool display = state->swapchain && state->swapchain_valid;
+                if (!display
+#if NW_PLAYER_DLSS
+                    && !state->reconstruction.active()
+#endif
+                ) break;
                 if (op.resource_a != present_resource_id_) {
                     return Fail(ExitCode::PackageValidationFailed,
                                 "package_validation",
@@ -6249,6 +6307,58 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     source_slot->state =
                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
                 }
+#if NW_PLAYER_DLSS
+                if (state->reconstruction.active()) {
+                    // NFS1 is immutable and the prepared BVH is persistent.
+                    // Qualify their states even if a preceding authored pass
+                    // changed a binding; don't guess from the last dispatch.
+                    struct SavedBinding {
+                        PlatformState::ResourceSlot* slot{};
+                        D3D12_RESOURCE_STATES before{};
+                    };
+                    SavedBinding saved[2]{};
+                    UINT bindingCount = 0;
+                    const auto transition = [&](PlatformState::ResourceSlot& slot,
+                                                D3D12_RESOURCE_STATES after) {
+                        if (slot.state == after) return;
+                        D3D12_RESOURCE_BARRIER barrier{};
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                        barrier.Transition = {slot.resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                              slot.state, after};
+                        list->ResourceBarrier(1, &barrier);
+                        slot.state = after;
+                    };
+                    for (auto& slot : state->resources) {
+                        if (slot.resource_id != 6u && slot.resource_id != 7u) continue;
+                        saved[bindingCount++] = {&slot, slot.state};
+                        transition(slot, slot.resource_id == 6u ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE :
+                                                                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    }
+                    if (!state->reconstruction.record(list,frame_tick,stage_profile,op.instruction_index,static_cast<UINT>(slot_index))) {
+                        // This list has not been submitted. Retrying this session
+                        // could reuse speculative D3D state from the abandoned list.
+                        (void)list->Close();
+                        return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction",state->reconstruction.stage,
+                            "DLSS evaluation",state->reconstruction.vendor.stage(),
+                            std::to_string(state->reconstruction.vendor.result()),"renderAtTick",
+                            "No reconstructed frame was produced; use the independent Common artifact");
+                    }
+                    for (UINT i = 0; i < bindingCount; ++i)
+                        transition(*saved[i].slot, saved[i].before);
+                    dlss_evaluated = true;
+                }
+#endif
+                if (display) {
+                if (state->display_pipeline == nullptr ||
+                    state->display_root_signature == nullptr ||
+                    state->display_texture == nullptr) {
+                    return Fail(ExitCode::PipelineStateCreationFailed,
+                                "pipeline", "display_resources_unavailable",
+                                "fullscreen display", "initialized",
+                                "unavailable", "renderAtTick",
+                                "frame.present requires the fullscreen display "
+                                "pipeline and target texture");
+                }
                 if (state->display_texture_state !=
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
                     D3D12_RESOURCE_BARRIER to_uav{};
@@ -6281,15 +6391,23 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #endif
                 list->SetComputeRootSignature(state->display_root_signature);
                 const std::array<std::uint32_t, 4> display_constants = {
-                    present_source_width_, present_source_height_, width_,
+                    present_source_width(), present_source_height(), width_,
                     height_};
                 list->SetComputeRoot32BitConstants(
                     0u, static_cast<UINT>(display_constants.size()),
                     display_constants.data(), 0u);
                 list->SetComputeRootDescriptorTable(
-                    1u, source_slot->gpu_handle);
+                    1u,
+#if NW_PLAYER_DLSS
+                    state->reconstruction.active() ? state->reconstruction.packedHandle() :
+#endif
+                    source_slot->gpu_handle);
                 list->SetComputeRootDescriptorTable(
-                    2u, state->display_uav_gpu);
+                    2u,
+#if NW_PLAYER_DLSS
+                    state->reconstruction.active() ? state->reconstruction.displayHandle() :
+#endif
+                    state->display_uav_gpu);
                 list->SetPipelineState(state->display_pipeline);
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
@@ -6364,6 +6482,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
                 TraceD3D12ValidationStage(config_.enable_validation,
                                           "frame.display.copy.after");
+#endif
+                }
+#if NW_PLAYER_DLSS
+                if (dlss_evaluated)list->SetDescriptorHeaps(heap_count,heaps);
 #endif
                 if (package_root_signature != nullptr) {
                     list->SetComputeRootSignature(package_root_signature);
@@ -6582,8 +6704,20 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     // presentation's use of the back buffer. A pre-Present signal can complete
     // while DXGI still owns the resource, making resize/shutdown final-release
     // it while presentation is in flight (D3D12 debug-layer message ID 921).
+#if NW_PLAYER_DLSS
+    if (dlss_evaluated && !state->swapchain && !state->reconstruction.vendor.presentHeadless()) {
+        const auto retirementCode=retire_submitted_work();
+        if(retirementCode!=ExitCode::Success)return retirementCode;
+        return Fail(ExitCode::PresentationFailed,"reconstruction","vendor_headless_frame_retire",
+            "Streamline",state->reconstruction.vendor.stage(),std::to_string(state->reconstruction.vendor.result()),
+            "renderAtTick","Headless SDK frame housekeeping failed; no qualified output");
+    }
+#endif
     const ExitCode retirement = retire_submitted_work();
     if (retirement != ExitCode::Success) return retirement;
+#if NW_PLAYER_DLSS
+    if(dlss_evaluated)state->reconstruction.commit();
+#endif
     const std::uint64_t fence_value = frame.fence_value;
 
     if (config_.wait_for_gpu_each_frame || config_.profile_gpu_stages) {
@@ -6717,6 +6851,18 @@ ExitCode PackagePlayer::readbackPresentedOutput(
             readback_bytes = image_bytes;
         }
     }
+    ID3D12Resource* image=source->resource;
+    auto image_state=source->state;
+#if NW_PLAYER_DLSS
+    if (state->reconstruction.active()){
+        if(!state->reconstruction.ready())
+            return Fail(ExitCode::InvalidArguments,"readback","reconstructed_image_not_ready",
+                "DLSS evaluation","successfully submitted","none","readback","No current vendor output to read back");
+        image=state->reconstruction.packedImage();
+        image_state=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        readback_bytes=static_cast<UINT64>(present_source_width())*present_source_height()*16u;
+    }
+#endif
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC desc{};
@@ -6787,7 +6933,7 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     NoteEngineAllocation(readback_allocation.SizeInBytes, 0u, false, false,
                          true);
     auto& frame = state->frames[0];
-    const D3D12_RESOURCE_STATES previous_state = source->state;
+    const D3D12_RESOURCE_STATES previous_state = image_state;
     auto release_now = [&]() {
         if (readback != nullptr) readback->Release();
         RemoveEngineResourceAllocation(readback_allocation.SizeInBytes);
@@ -6816,13 +6962,13 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     }
     D3D12_RESOURCE_BARRIER to_copy{};
     to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    to_copy.Transition.pResource = source->resource;
+    to_copy.Transition.pResource = image;
     to_copy.Transition.StateBefore = previous_state;
     to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     frame.command_list->ResourceBarrier(1u, &to_copy);
     frame.command_list->CopyBufferRegion(
-        readback, 0u, source->resource, 0u, readback_bytes);
+        readback, 0u, image, 0u, readback_bytes);
     D3D12_RESOURCE_BARRIER restore = to_copy;
     restore.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     restore.Transition.StateAfter = previous_state;
@@ -7212,6 +7358,13 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 #endif
 
+#if !NW_PLAYER_DLSS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (std::any_of(package_.parameters.begin(),package_.parameters.end(),
+        [](const auto& p){return p.name.rfind("nw17.reconstruction.",0)==0;}))
+        return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction","dlss_backend_not_linked",
+            "backend","optional DLSS build","Common","initialize",
+            "Use the optional DLSS player for this package, or open the independent Common package");
+#endif
     ExitCode code = OpenDeviceAndWindow();
     if (code != ExitCode::Success) {
         ReleasePlatform();
@@ -7344,6 +7497,15 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         CanReuseSampledHistory(package_, plan_);
 #endif
 
+#if NW_PLAYER_DLSS
+    if (!platform_->reconstruction.inspect(package_)) {
+        code=Fail(ExitCode::PackageValidationFailed,"reconstruction","invalid_dlss_contract",
+                  "nw17.reconstruction","complete typed settings","invalid","initialize",
+                  "Reconstruction package has an incomplete or invalid contract");
+        ReleasePlatform();
+        return code;
+    }
+#endif
     code = CreateSwapChainAndFrames();
     if (code != ExitCode::Success) {
         ReleasePlatform();
@@ -7354,6 +7516,38 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if NW_PLAYER_DLSS
+    if (platform_->reconstruction.active()) {
+        auto& state=*platform_;
+        const auto shader=std::find_if(package_.shaders.begin(),package_.shaders.end(),
+            [](const auto& sh){return sh.entry_point=="FilmGuides";});
+        auto resource=[&](UINT id) -> ID3D12Resource* {
+            for(const auto& r:state.resources)if(r.resource_id==id)return r.resource;
+            return nullptr;
+        };
+        ID3D12RootSignature* root=nullptr;
+        if(shader!=package_.shaders.end()){
+            for(const auto& r:state.root_signatures)if(r.root_signature_id==shader->root_signature_id)root=r.root_signature;
+        }
+        std::uint64_t remaining=UINT64_MAX;
+        if(config_.memory_budget_bytes){
+            const auto backbuffers=state.swapchain ? QuerySwapChainAllocationBytes(&state,width_,height_) : 0u;
+            const auto owned=stats_.engine_resource_bytes+stats_.engine_upload_bytes+
+                (stats_.engine_descriptor_count+DlssRender::descriptors)*64u;
+            remaining=(backbuffers==UINT64_MAX || backbuffers>config_.memory_budget_bytes ||
+                owned>config_.memory_budget_bytes-backbuffers)?0u:config_.memory_budget_bytes-owned-backbuffers;
+        }
+        if(!state.reconstruction.allocate(state.device,root,shader==package_.shaders.end()?nullptr:&*shader,
+                resource(present_resource_id_),resource(6u),resource(7u),remaining)){
+            code=Fail(ExitCode::ResourceAllocationFailed,"reconstruction",state.reconstruction.stage,
+                "DLSS preparation","complete","failed","initialize","Could not realize the authored Guide pass and SDK resources");
+            ReleasePlatform();return code;
+        }
+        state.reconstruction.updateDisplay(state.device,state.display_texture);
+        NoteEngineAllocation(state.reconstruction.allocationBytes(),0,false,true,false);
+        stats_.engine_descriptor_count+=DlssRender::descriptors;
+    }
+#endif
     if (CheckD3D12Validation("initialize")) {
         const ExitCode validation_code = last_exit_;
         ReleasePlatform();
@@ -7450,6 +7644,12 @@ void* PackagePlayer::playback_window_handle() const noexcept {
 }
 #endif
 
+void PackagePlayer::resetReconstructionHistory() noexcept {
+#if NW_PLAYER_DLSS
+    if (platform_)platform_->reconstruction.invalidate();
+#endif
+}
+
 ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
     if (!initialized_) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
@@ -7457,16 +7657,25 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
                     "renderAtTick",
                     "renderAtTick requires initialize(package) first");
     }
+#if NW_PLAYER_DLSS
+    if(platform_ && platform_->reconstruction.terminal())
+        return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction","vendor_player_failed",
+            "backend","fresh session","failed optional frame","renderAtTick",
+            "Reopen the package or use Common; the failed GPU recording is not replayable");
+#endif
     if (window_closed_) {
+        resetReconstructionHistory();
         return ExitCode::Success;
     }
     if (config_.create_window && !config_.headless) {
         if (!platform_->window.PumpMessages()) {
             window_closed_ = true;
+            resetReconstructionHistory();
             return ExitCode::Success;
         }
         if (platform_->window.IsMinimized()) {
             minimized_ = true;
+            resetReconstructionHistory();
             suspended_ = true;
             return ExitCode::Success;
         }
@@ -7476,6 +7685,7 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         // only a later non-zero resize or a real restore may do so.
         if (width_ == 0u || height_ == 0u) {
             minimized_ = true;
+            resetReconstructionHistory();
             suspended_ = true;
             return ExitCode::Success;
         }
@@ -7496,6 +7706,7 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         }
     }
     if (minimized_ || suspended_ || width_ == 0u || height_ == 0u) {
+        resetReconstructionHistory();
         suspended_ = true;
         return ExitCode::Success;
     }
@@ -7510,6 +7721,10 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         stats_.post_initialization_allocation_violation = true;
     }
     if (code != ExitCode::Success) {
+#if NW_PLAYER_DLSS
+        if(platform_->reconstruction.active())platform_->reconstruction.abandon();
+#endif
+        resetReconstructionHistory();
         if (last_exit_ != code) {
             (void)Fail(code, ExitCodeCategory(code),
                        "frame_execution_failure_without_diagnostic", "stage",
@@ -7549,6 +7764,7 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
 }
 
 ExitCode PackagePlayer::resize(std::uint32_t width, std::uint32_t height) {
+    resetReconstructionHistory();
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     sampled_history_cache_ = {};
 #endif
@@ -7654,6 +7870,9 @@ ExitCode PackagePlayer::resize(std::uint32_t width, std::uint32_t height) {
             resize_in_progress_ = false;
             return recreate;
         }
+#if NW_PLAYER_DLSS
+        if(state->reconstruction.active())state->reconstruction.updateDisplay(state->device,state->display_texture);
+#endif
         if (CheckD3D12Validation("resize")) {
             resize_in_progress_ = false;
             return last_exit_;
@@ -7803,6 +8022,9 @@ void PackagePlayer::ReleasePlatform() noexcept {
     }
     if (state->sampler_heap != nullptr) state->sampler_heap->Release();
     if (state->swapchain != nullptr) state->swapchain->Release();
+#if NW_PLAYER_DLSS
+    state->reconstruction.close();
+#endif
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     if (state->info_queue1 != nullptr) {
         if (state->info_queue_callback_cookie != 0u) {

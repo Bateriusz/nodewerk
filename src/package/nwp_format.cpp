@@ -2752,6 +2752,7 @@ bool ValidateCrossReferences(const CapabilityRecord& capability,
                              const std::vector<Instruction>& initialization,
                              const std::vector<Instruction>& frame,
                              const std::vector<ShaderRecord>& shaders,
+                             const std::vector<ParameterRecord>& parameters,
                              std::vector<Diagnostic>& diagnostics) {
     const std::size_t before = diagnostics.size();
     std::set<std::string> init_set;
@@ -2816,7 +2817,58 @@ bool ValidateCrossReferences(const CapabilityRecord& capability,
             dispatched_shaders.insert(instruction.operands[3].u32);
         }
     }
+    // See _validate_cross_references in nwp_package.py. This guide has one
+    // consumer (PackagePlayer), not an implicit authored frame dispatch.
+    constexpr std::string_view reconstruction_prefix = "nw17.reconstruction.";
+    constexpr std::string_view expected_fields[]{
+        "version", "mode", "width", "height", "tone_enabled", "exposure", "gamma"};
+    constexpr auto field_total = sizeof(expected_fields) / sizeof(expected_fields[0]);
+    constexpr auto all_fields = (1u << field_total) - 1u;
+    unsigned fields = 0u;
+    std::size_t field_count = 0;
+    bool valid_fields = true;
+    bool film_scene = false;
+    for (const auto& parameter : parameters) {
+        film_scene |= parameter.type == "film_scene_v1";
+        const std::string_view name = parameter.name;
+        if (!name.starts_with(reconstruction_prefix)) continue;
+        ++field_count;
+        const auto key = name.substr(reconstruction_prefix.size());
+        for (std::size_t i = 0; i < field_total; ++i) {
+            if (key == expected_fields[i]) fields |= (1u << i);
+        }
+        valid_fields &= parameter.type == "uint" && parameter.phase == "initialization" &&
+                        parameter.component_count == 1u && parameter.value.size() == 4u;
+    }
+    const ShaderRecord* guide = nullptr;
+    std::size_t guide_count = 0;
+    bool film_prepare = false;
     for (const auto& shader : shaders) {
+        if (shader.entry_point == "FilmPrepare" && shader.root_signature_id == 1u &&
+            pipeline_shaders.count(shader.shader_id) && dispatched_shaders.count(shader.shader_id)) {
+            film_prepare = true;
+        }
+        if (shader.entry_point == "FilmGuides") {
+            ++guide_count;
+            guide = &shader;
+        }
+    }
+    if (field_count != 0u || guide_count != 0u) {
+        if (!valid_fields || field_count != field_total || fields != all_fields ||
+            guide_count != 1u || !film_scene || !film_prepare ||
+            guide->target != "cs_6_0" || guide->family != "compute.math_noise" ||
+            guide->root_signature_id != 1u || guide->thread_group_x != 8u ||
+            guide->thread_group_y != 8u || guide->thread_group_z != 1u || guide->flags != 0u ||
+            pipeline_shaders.count(guide->shader_id) || dispatched_shaders.count(guide->shader_id) ||
+            init_dispatched_shaders.count(guide->shader_id)) {
+            guide = nullptr;
+            AddDiagnostic(diagnostics, "package_reconstruction_guide",
+                          "invalid player-owned film reconstruction guide",
+                          std::string(kSectionFrame));
+        }
+    }
+    for (const auto& shader : shaders) {
+        if (&shader == guide) continue;
         if (pipeline_shaders.count(shader.shader_id) == 0u) {
             AddDiagnostic(diagnostics, "package_shader_unreferenced",
                           "shader has no init.create_pipeline instruction",
@@ -3355,7 +3407,7 @@ bool ValidatePackage(const Package& package,
                          resource_ids, shader_ids, root_ids, parameter_ids,
                          frame_opcodes, diagnostics);
     ValidateCrossReferences(package.capability, package.initialization,
-                            package.frame, package.shaders, diagnostics);
+                            package.frame, package.shaders, package.parameters, diagnostics);
     if (package.dev_metadata.has_value() && (package.flags & 1u) != 0u) {
         AddDiagnostic(diagnostics, "package_release_authoring_metadata",
                       "release packages must not contain development metadata",

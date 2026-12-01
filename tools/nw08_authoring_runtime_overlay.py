@@ -231,6 +231,18 @@ AuthoringReloadResult PackagePlayer::reloadForAuthoringFromFile(
         return finish(loaded.exit_code, false);
     }
 
+    // The vendor remembers resources and the previous submitted frame. A
+    // package edit cannot reuse pointers into the old package or SDK history.
+    const auto uses_reconstruction = [](const package::Package& package) {
+        return std::any_of(package.parameters.begin(), package.parameters.end(),
+            [](const auto& parameter) {
+                return parameter.name.rfind("nw17.reconstruction.", 0) == 0;
+            });
+    };
+    if (uses_reconstruction(package_) || uses_reconstruction(loaded.package)) {
+        return finish(ExitCode::Success, true);
+    }
+
     auto resource_equal = [](const package::ResourceDescriptor& a,
                              const package::ResourceDescriptor& b) {
         return a.resource_id == b.resource_id && a.name == b.name &&

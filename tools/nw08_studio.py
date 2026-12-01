@@ -29,6 +29,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import nw05_export  # noqa: E402
 import nwp_package  # noqa: E402
+from nw17_reconstruction import MODE_NAMES as RECONSTRUCTION_MODES  # noqa: E402
 from nw08_cache import (  # noqa: E402
     AdapterDeviceIdentity,
     DeviceGeneration,
@@ -332,8 +333,11 @@ class StudioApplication:
             self.session.move_curve_key(node_id, old_tick, new_tick, value)
         )
 
-    def scrub(self, tick: int) -> EditResult:
-        return self.session.set_timeline_tick(tick)
+    def scrub(self, tick: int, *, continuous: bool = False) -> EditResult:
+        result = self.session.set_timeline_tick(tick)
+        if result.valid and not continuous and isinstance(self.pipeline.backend, WindowsRuntimePreviewBackend):
+            self.pipeline.backend.request_reconstruction_seek(self.session.timeline_tick)
+        return result
 
     def audio_command(self, command: str) -> dict[str, Any]:
         backend = self.pipeline.backend
@@ -638,6 +642,9 @@ def command_export(args: argparse.Namespace) -> int:
         }
         if getattr(args, "audio_song", None):
             settings["audio_song_path"] = args.audio_song
+        if getattr(args, "reconstruction", "native") != "native":
+            settings["reconstruction_mode"] = args.reconstruction
+            settings["streamline_include_dir"] = args.streamline_include_dir or ""
         if args.capture_controls:
             settings["frozen_embedded_specialization"] = False
         report = application.export_report(
@@ -696,6 +703,8 @@ def command_gui(args: argparse.Namespace) -> int:
         optimization=args.optimization,
         allow_test_payloads=args.allow_test_payloads,
         audio_song=getattr(args, "audio_song", None),
+        reconstruction=getattr(args, "reconstruction", "native"),
+        streamline_include_dir=getattr(args, "streamline_include_dir", None),
     )
 
 
@@ -734,6 +743,8 @@ def build_parser() -> argparse.ArgumentParser:
     gui.add_argument("--dxc")
     gui.add_argument("--player-template")
     gui.add_argument("--audio-song", help="optional procedural song JSON for playback/export")
+    gui.add_argument("--reconstruction", choices=RECONSTRUCTION_MODES, default="native")
+    gui.add_argument("--streamline-include-dir", help="local pinned Streamline public headers")
     gui.add_argument("--cache-dir")
     gui.add_argument("--optimization", default="O2", choices=["O0", "O1", "O2", "O3"])
     gui.add_argument("--allow-test-payloads", action="store_true")
@@ -781,6 +792,8 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--allow-test-payloads", action="store_true")
     export.add_argument("--player-template")
     export.add_argument("--audio-song", help="optional procedural song JSON for export")
+    export.add_argument("--reconstruction", choices=RECONSTRUCTION_MODES, default="native")
+    export.add_argument("--streamline-include-dir", help="local pinned Streamline public headers")
     export.add_argument("--byte-ceiling", type=int, default=nw05_export.DEFAULT_BYTE_CEILING)
     export.add_argument("--memory-budget", type=int, default=None)
     export.add_argument("--target-profile", default=nwp_package.COMMON_PROFILE_ID)

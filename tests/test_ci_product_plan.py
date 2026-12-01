@@ -19,6 +19,19 @@ def test_owned_plans():
     assert plan(["tools/nw07_export.py"])["groups"]["film"]
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
     for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
+
+@pytest.mark.parametrize("path", [
+    "shaders/nw13/nw17_film_guides.hlsl", "tools/nw13_film.py",
+    "productions/nw15/latchkey.nwgraph", "productions/nw15/latchkey.song.json",
+    "tools/nw08_gui.py", "tools/nw08_studio.py",
+    "src/audio/wasapi_output.cpp", "tools/audio_presentation_cues.py",
+    "src/platform/win32_window.cpp", "shaders/display_fixture.hlsl",
+])
+def test_reconstruction_changes_select_windows_link_and_template(path):
+    p = plan([path])
+    assert p["groups"]["reconstruction"]
+    assert p["jobs"]["windows-authoring"] and p["jobs"]["windows-production"]
+    assert not plan(["README.md"])["groups"]["reconstruction"]
 @pytest.mark.parametrize("result",["skipped","failure","cancelled","neutral",""])
 def test_selected_job_cannot_disappear(result):
     p=plan(["tools/nw07_export.py"]);n=states(p);pp.verdict(p,n)
