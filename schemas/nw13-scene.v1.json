@@ -84,7 +84,47 @@
         "roughness": { "type": "number", "minimum": 0, "maximum": 1 },
         "metallic": { "type": "number", "minimum": 0, "maximum": 1 },
         "specular": { "type": "number", "minimum": 0, "maximum": 1 },
-        "emission": { "$ref": "#/$defs/vec3" }
+        "emission": { "$ref": "#/$defs/vec3" },
+        "surface_mask": { "$ref": "#/$defs/surface_mask" }
+      },
+      "additionalProperties": false
+    },
+    "surface_mask": {
+      "type": "object",
+      "required": ["sources", "mode", "scale", "bias", "window", "edge_width", "edge_tint"],
+      "properties": {
+        "sources": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["center", "core", "strength"],
+            "properties": {
+              "center": { "$ref": "#/$defs/vec3" },
+              "core": { "type": "number", "minimum": 0.000244140625 },
+              "strength": { "type": "number" },
+              "motion": {
+                "type": "object",
+                "required": ["amplitude", "period_ticks", "phase_turns"],
+                "properties": {
+                  "amplitude": { "$ref": "#/$defs/vec3" },
+                  "period_ticks": { "type": "integer", "minimum": 1, "maximum": 4294967294 },
+                  "phase_turns": { "type": "number" }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "mode": { "enum": ["linear", "sine", "repeat"] },
+        "scale": { "type": "number" },
+        "bias": { "type": "number" },
+        "window": {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "edge_width": { "type": "number", "minimum": 0 },
+        "edge_tint": { "$ref": "#/$defs/vec3" }
       },
       "additionalProperties": false
     },

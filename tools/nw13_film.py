@@ -16,6 +16,7 @@ import nw13_history as history
 import nw13_particles as particles
 import nw13_scene as scenes
 import nwp_package as nwp
+import film_surface_mask
 
 OPERATOR = "nw.shader.film"
 LIBRARY = "nw.geom.library"
@@ -217,6 +218,8 @@ def admit_film(document, root, **dispatch_options):
     ray_length = float(rendering["max_distance"])
     epsilon = float(rendering["epsilon"])
     production = dispatch.profile=="production-v1"
+    if not production and any(m.surface_mask for m in scene.materials.values()):
+        raise ValueError("surface masks require production-v1 film lowering")
     if production:
         if (type(steps) is not int or not 1<=steps<=0xfffffffe or not math.isfinite(ray_length)
                 or not 0<ray_length<=1e12 or not max(1e-5,ray_length*2**-24)<=epsilon<=0.05):
@@ -244,6 +247,8 @@ def admit_film(document, root, **dispatch_options):
     if production:
         timing=scenes.compile_film_timeline(scene,settings.get("transport_script",{}))
         emitter,enabled,lights=film_effects.read(scene,settings,timing)
+        if any(scene.materials[lane.material].surface_mask for lane in film_effects.lanes(emitter)):
+            raise ValueError("surface masks do not apply to particle sprite materials")
         scene.film_resets=history.reset_ticks(scene,timing)
         scene.film_lanes=(emitter,enabled,lights)
     elif "emitter" in settings.get("particles", {}):
@@ -527,6 +532,7 @@ def _packed_functions(scene,names):
         f"#define OBJECT_COUNT {len(scene.objects)}u",
         TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
         TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
+        film_surface_mask.emit(scene, _literal),
         *(f"[noinline] float packedField{i}(float x,float y,float z)"
           f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
         "float objectFieldScalar(uint field,float x,float y,float z){switch(field){",
@@ -727,6 +733,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
                 "FILM_STEP_TICKS":history.STEP_TICKS,
+                "FILM_SURFACE_MASKS":int(any(scene.materials[o.material].surface_mask for o in scene.objects.values())),
                 "REFIT_COORD_LIMIT":_literal(refit_coord_limit),
                 "FILM_CACHE_CAMERA":int(usage["cache_camera"]),
                 "FILM_CACHE_FRAMES":int(usage["cache_frames"]),

@@ -20,6 +20,7 @@ from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
+import film_surface_mask
 
 
 class RenderError(ValueError):
@@ -220,20 +221,28 @@ class Renderer:
         root = math.sqrt(discriminant)
         return (-b - root, -b + root)
 
-    def _march_node(self, node: Mapping[str, Any], origin: Sequence[float], direction: Sequence[float], max_distance: float) -> tuple[float, tuple[float, float, float]] | None:
+    def _march_node(self, node: Mapping[str, Any], origin: Sequence[float], direction: Sequence[float],
+                    max_distance: float, *, coverage=None) -> tuple[float, tuple[float, float, float]] | None:
         identifier = node["id"]
         interval = geometry.ray_interval(self.field_domains[identifier], origin, direction, 0.0, max_distance)
         if interval is None:
             return None
         distance, end = interval
         lipschitz = self.field_lipschitz[identifier]
+        rejected_band = False
         for _ in range(self.max_steps):
             point = tuple(origin[i] + direction[i] * distance for i in range(3))
             value = geometry.evaluate_node(node, point)
             if abs(value) <= self.epsilon:
-                return distance, point
-            following = distance + geometry.bounded_field_step(value, lipschitz)
-            if following > end or following <= distance:
+                if not rejected_band and (coverage is None or coverage(distance)):
+                    return distance, point
+                rejected_band = True
+            else:
+                rejected_band = False
+            step = geometry.bounded_field_step(value, lipschitz)
+            following = (film_surface_mask.continue_band(distance, max(self.epsilon*.25, step))
+                         if rejected_band else distance + step)
+            if following > end or not following > distance:
                 break
             distance = following
         return None
@@ -258,7 +267,14 @@ class Renderer:
             raw_local = transform_direction(obj.inverse, ray)
             scale = _length(raw_local)
             local_limit = min(limit * scale, sphere[1] * scale + 1.0)
-            march = self._march_node(obj.node, local_origin, local_direction, local_limit)
+            mask = self.scene.materials[obj.material].surface_mask
+            if mask:
+                def covered(local_distance):
+                    world = tuple(a + b*(local_distance/scale) for a,b in zip(origin, ray))
+                    return film_surface_mask.weight(mask, world, self.action_tick) is not None
+                march = self._march_node(obj.node, local_origin, local_direction, local_limit, coverage=covered)
+            else:
+                march = self._march_node(obj.node, local_origin, local_direction, local_limit)
             if march is None:
                 continue
             local_distance, local_point = march
@@ -313,7 +329,11 @@ class Renderer:
     def _direct(self,hit,view_direction):
         material = self.scene.materials[hit.material]
         normal = hit.normal
-        color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
+        base = material.base_color[:3]
+        if mask := material.surface_mask:
+            blend = film_surface_mask.weight(mask, hit.position, self.action_tick) or 0
+            base = tuple(a+(b-a)*blend for a,b in zip(base,mask.edge_tint))
+        color = [0.025 + channel * 0.04 for channel in base]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
@@ -331,7 +351,7 @@ class Renderer:
             attenuation = falloff * intensity / (1.0 + distance * distance)
             shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
             for channel in range(3):
-                color[channel] += material.base_color[channel] * light.color[channel] * ndotl * attenuation * shadow
+                color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
             specular = max(0.0, _dot(normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
             specular_strength = material.specular * (0.25 + material.metallic)

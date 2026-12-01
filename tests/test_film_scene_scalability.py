@@ -1014,3 +1014,220 @@ def test_binary32_tie_witness_is_order_independent_without_local_best_clipping()
             assert select(candidates)==select(reversed(candidates))==expected
             assert select(candidates,old=True,flush=True)[1]==0
             assert select(reversed(candidates),old=True,flush=True)[1]==1
+
+
+def _material_mask_control(tmp_path):
+    import nw03_compiler
+    import nw13_film
+    from nw15.model import World, box, camera
+    world = World("Mask witness", 1)
+    first = world.material("filtered", (.9, .1, .1), specular=0)
+    second = world.material("opaque", (.05, .6, .05), specular=0)
+    world.add("surface", first, box(1,1,1))
+    world.add("background", second, box(1,1,.1), (0,0,3))
+    world.shots.append(camera("proof",0,1,(0,0,-5),(0,0,0)))
+    world.materials[0]["surface_mask"] = {
+        "sources":[{"center":[0,0,1], "strength":1, "core":.125,
+                    "motion":{"amplitude":[0,0,4], "period_ticks":48000, "phase_turns":0}}],
+        "mode":"linear", "scale":1, "bias":0, "window":[.8,1.0], "edge_width":.035,
+        "edge_tint":[.1,.2,1.0],
+    }
+    geometry, scene = world.documents()
+    production = {"rendering":{"width":48,"height":27,"work_profile":"production-v1",
+                              "samples":1,"max_steps":120,"max_distance":16,
+                              "shadows":True,"reflection_bounces":1,"epsilon":.001,
+                              "miss_radiance":[.01,.01,.01]}}
+    path=tmp_path/"proof.nwgraph"
+    path.write_text(nw13_film.import_graph(geometry,scene,production,source_name=str(path)),encoding="utf-8")
+    graph=nw03_compiler.load_graph(path)
+    return path,graph,graph.nodes["film"]
+
+
+def test_surface_mask_continues_between_surfaces_and_other_objects(tmp_path):
+    import json
+    import nw13_film
+    _, graph, root = _material_mask_control(tmp_path)
+    oracle=nw13_film.FrameOracle(graph,root)
+    renderer=oracle.renderer
+    assert renderer.action_tick == 0
+    hit=renderer.trace((0,0,-5),(0,0,1))
+    assert hit.object_id=="surface" and hit.position[2]==pytest.approx(1,abs=.002)
+    rgb=renderer.shade(hit,(0,0,1))
+    assert rgb[2]>rgb[0]  # The mask paints its upper edge blue, not red.
+    assert not renderer.trace((0,0,-5),(0,0,1),max_distance=5)
+    renderer.action_tick=12000
+    hit=renderer.trace((0,0,-5),(0,0,1))
+    assert hit.object_id=="background" and hit.position[2]==pytest.approx(2.9,abs=.002)
+    renderer.action_tick=48000
+    assert renderer.trace((0,0,-5),(0,0,1)).object_id=="surface"
+    _,_,usage=nw13_film.admit_film(graph,root)
+    token=json.loads(root.params["scene"][0])
+    token["materials"][0].pop("surface_mask")
+    root.params["scene"]=[json.dumps(token)]
+    _,_,unmasked_usage=nw13_film.admit_film(graph,root)
+    assert usage["work_units"]>unmasked_usage["work_units"]
+
+
+def test_surface_mask_wrapping_applies_binary32_before_accepting_in_cpu_oracle(tmp_path):
+    import json
+    import nw13_film
+    _,graph,root=_material_mask_control(tmp_path)
+    token=json.loads(root.params["scene"][0])
+    mask=token["materials"][0]["surface_mask"]
+    mask.update(sources=[{"center":[0,0,-1],"core":1,"strength":1/64}],
+                mode="repeat", bias=524288, window=[.010,.020], edge_width=0)
+    root.params["scene"]=[json.dumps(token)]
+    masked=nw13_film.FrameOracle(graph,root)
+    # A Python binary64 calculation would admit the near surface well
+    # inside the window. DXIL float addition rounds this sum before frac().
+    assert .010 < (524288+1/64)%1 < .020
+    hit=masked.renderer.trace((0,0,-5),(0,0,1))
+    assert hit.object_id=="background"
+    # Changing the ordinary editable bias restores the same surface.
+    mask["bias"]=0
+    root.params["scene"]=[json.dumps(token)]
+    actual=nw13_film.FrameOracle(graph,root)
+    assert actual.renderer.trace((0,0,-5),(0,0,1)).object_id=="surface"
+
+
+def test_surface_mask_continues_when_quarter_epsilon_is_below_an_ulp(tmp_path):
+    import json
+    import film_surface_mask
+    import nw13_film
+    _,graph,root=_material_mask_control(tmp_path)
+    production=json.loads(root.params["production"][0])
+    production["rendering"]["max_distance"]=16100
+    root.params["production"]=[json.dumps(production)]
+    oracle=nw13_film.FrameOracle(graph,root)
+    assert film_surface_mask._f32(15999+.001*.25)==15999
+    exact=film_surface_mask.continue_band(15999.,.001*.25)
+    assert exact==15999.0009765625
+    moving=oracle.renderer.trace((0,0,-16000),(0,0,1))
+    assert moving.object_id=="surface" and moving.position[2]==pytest.approx(1,abs=.002)
+    assert not oracle.renderer.trace((0,0,-16000),(0,0,1),max_distance=16000.5)
+
+
+@pytest.mark.parametrize("strength,scale,bias,mode,window,accepted", [
+    (0,1,-1e-40,"repeat",[.90,1],False),
+    (-2**-126,.5,0,"repeat",[.90,1],False),
+    (0,1,-1e-8,"repeat",[.90,1],True),
+    (0,1,-.1,"repeat",[.90,1],True),
+    (0,1,.9,"repeat",[.90,1],True),
+    (0,1,.1,"repeat",[.90,1],False),
+    (0,1,-.125,"sine",[-.73,-.69],True),
+    (0,1,.875,"sine",[-.73,-.69],True),
+])
+def test_surface_mask_wrap_and_ftz_match_generated_dxil(tmp_path,strength,scale,bias,mode,window,accepted):
+    from dataclasses import replace
+    import json
+    import re
+    import subprocess
+    import os
+    import shutil
+    import film_surface_mask
+    import nw03_compiler
+    import nw13_film
+    _,graph,root=_material_mask_control(tmp_path)
+    token=json.loads(root.params["scene"][0])
+    mask=token["materials"][0]["surface_mask"]
+    mask.update(sources=[{"center":[0,0,-1],"core":1,"strength":strength}], mode=mode,
+                scale=scale,bias=bias,window=window,edge_width=0)
+    root.params["scene"]=[json.dumps(token)]
+    oracle=nw13_film.FrameOracle(graph,root)
+    assert oracle.renderer.trace((0,0,-5),(0,0,1)).object_id==("surface" if accepted else "background")
+    if dxc := shutil.which("dxc"):
+        (shader,),issues=nw03_compiler.lower_to_fused_hlsl(graph)
+        assert not issues and "maskWrap(f)" in shader.hlsl and "r=v-lo" in shader.hlsl
+        out=tmp_path/"repeat-ftz.dxil"
+        result=nw03_compiler.compile_generated_shader(shader,out,dxc_executable=dxc,
+                                                        allow_unpinned_dxc=os.name!="nt")
+        assert result["blob"]==out.read_bytes()
+        _,_,_,scene,_,_=nw13_film.read_film(graph,root)
+        functions=film_surface_mask.emit(scene,nw13_film._literal)
+        # Invoke the exact same generated material function at the source's
+        # center and verify what genuine cs_6_0 actually stores, rather than
+        # treating successful shader compilation as evidence of the result.
+        proof=tmp_path/"repeat-witness.dxil"
+        hlsl=functions+"""
+RWBuffer<float4> Witness : register(u0);
+[numthreads(1,1,1)] void WitnessMain(){
+    Witness[0]=sampleFilmSurfaceMask(0u,float3(0,0,-1),0u);
+}
+"""
+        nw03_compiler.compile_generated_shader(replace(shader,entry_point="WitnessMain",hlsl=hlsl),proof,
+                                                dxc_executable=dxc,allow_unpinned_dxc=os.name!="nt")
+        ir=subprocess.run([dxc,"-dumpbin",str(proof)],check=True,capture_output=True,
+                          encoding="utf-8",timeout=30).stdout
+        store,=re.findall(r"call void @dx\.op\.bufferStore\.f32\([^\n]*float ([^,]+), i8 15\)",ir)
+        wanted="0.000000e+00" if accepted else "-1.000000e+00"
+        if store!=wanted:
+            # DXC can retain the finite-coordinate guard even when its
+            # operands are constant. Resolve just this displayed SSA result,
+            # not any unknown arithmetic or conditional coverage in the IR.
+            cond,yes,no=re.search(r"^  "+re.escape(store)+r" = select i1 (%\d+), float ([^,]+), float ([^\n]+)$",
+                                  ir,re.MULTILINE).groups()
+            head,tail=re.search(r"^  "+re.escape(cond)+r" = and i1 (%\d+), (%\d+)$",ir,re.MULTILINE).groups()
+            for pred in (head,tail):
+                value,=re.search(r"^  "+re.escape(pred)+r" = call i1 @dx\.op\.isSpecialFloat\.f32\(i32 10, float ([^\)]+)\)",
+                                 ir,re.MULTILINE).groups()
+                assert value in {"0.000000e+00","-1.000000e+00"}
+            assert (yes,no)==(wanted,"-1.000000e+00")
+
+
+@pytest.mark.parametrize("kind", ["core","window","period","tint","overflow"])
+def test_surface_mask_rejects_bad_float32_contract(tmp_path, kind):
+    import json
+    import nw13_film
+    _,graph,root=_material_mask_control(tmp_path)
+    token=json.loads(root.params["scene"][0])
+    mask=token["materials"][0]["surface_mask"]
+    if kind=="core":
+        mask["sources"][0]["core"]=0
+    elif kind=="window":
+        mask["window"]=[.8,.80000000001]
+    elif kind=="period":
+        mask["sources"][0]["motion"]["period_ticks"]=True
+    elif kind=="tint":
+        mask["edge_tint"][0]=float("nan")
+    else:
+        mask["scale"]=10**6
+        mask["sources"][0]["strength"]=10**6
+    root.params["scene"]=[json.dumps(token)]
+    with pytest.raises(ValueError,match="surface_mask"):
+        nw13_film.admit_film(graph,root)
+
+
+def test_surface_mask_uses_normal_export_shader_and_guide_paths(tmp_path):
+    import os
+    import shutil
+    import sys
+    import nw03_compiler
+    import nw13_film
+
+    path,graph,root=_material_mask_control(tmp_path)
+    shaders, notes=nw03_compiler.lower_to_fused_hlsl(graph)
+    assert not notes
+    source=shaders[0].hlsl
+    assert "#define FILM_SURFACE_MASKS 1" in source
+    assert "marchMaskedField" in source and "sampleFilmSurfaceMask" in source
+    guides=nw13_film.emit_guides(graph,root,width=48,height=27)
+    assert "previousPoint,previousAction).w<0" in guides
+    # Compile on standard Linux/Windows hosts wherever actual DXC is installed.
+    # This never substitutes fabricated bytecode or asserts native execution.
+    if dxc := shutil.which("dxc"):
+        from dataclasses import replace
+        import subprocess
+        for name, shader in (("normal",shaders[0]),("guide",replace(shaders[0],entry_point="FilmGuides",hlsl=guides))):
+            dest=tmp_path/f"{name}.dxil"
+            result=nw03_compiler.compile_generated_shader(shader,dest,dxc_executable=dxc,
+                                                            allow_unpinned_dxc=os.name!="nt")
+            assert result["blob"]==dest.read_bytes()
+        meta=nw13_film.compile_inline_ray_payload(graph,tmp_path/"ray",dxc,allow_unpinned_dxc=os.name!="nt")
+        assert meta["bounds_count"]==2
+        cli=Path(nw03_compiler.__file__).with_name("nodewerkc.py")
+        nwp=tmp_path/"proof.nwp"
+        flags=["--allow-unpinned-dxc"] if os.name!="nt" else []
+        subprocess.run([sys.executable,str(cli),"compile-package",str(path),str(nwp),
+                        "--dxc",dxc,*flags],check=True,capture_output=True,timeout=120)
+        subprocess.run([sys.executable,str(cli),"inspect",str(nwp),"--allow-dev"],
+                       check=True,capture_output=True,timeout=30)

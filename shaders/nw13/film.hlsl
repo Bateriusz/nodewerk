@@ -128,7 +128,39 @@ groupshared ObjectFrame sharedObjects[OBJECT_COUNT];
 // @film-profile-end
 
 // @film-production-only
-bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit) {
+#if FILM_SURFACE_MASKS
+// Continue forward after a clipped surface without accepting another
+// point from that same contiguous epsilon band. Later surfaces in this
+// leaf remain eligible, within the original ray and watchdog step budget.
+float marchMaskedField(ObjectFrame pose,uint material,float3 localOrigin,float3 dir,
+                       float3 origin,float3 ray,uint action,float t,float end,float scale,float rayEnd) {
+    bool rejectedBand=false;
+    [loop] for(uint step=0;step<TRACE_STEPS && t<=end;++step){
+        float distance=worldRayDistance(t,scale);
+        if(!(distance<rayEnd))break;
+        float3 p=localOrigin+dir*t;
+        float d=abs(objectFieldScalar(pose.fieldId,p.x,p.y,p.z));
+        if(d<=EPS){
+            if(!rejectedBand && sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
+            rejectedBand=true;
+        }else rejectedBand=false;
+        precise float next=t+(rejectedBand?max(EPS*0.25,d*pose.stepScale):d*pose.stepScale);
+        // A quarter epsilon can be smaller than half a binary32 ULP at
+        // this local distance. Skip to the immediately following sample;
+        // this remains subject to the ray/leaf interval and step budget.
+        if(rejectedBand && !(next>t) && t>0 && isfinite(t))
+            next=asfloat(asuint(t)+1u);
+        if(!(next>t))break;
+        t=next;
+    }
+    return -1.0;
+}
+#endif
+bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit
+#if FILM_SURFACE_MASKS
+                 ,uint action
+#endif
+) {
 // @film-profile-else
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,inout Hit hit) {
 // @film-profile-end
@@ -159,6 +191,12 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
 // @film-production-only
     // The local interval starts at a nonnegative ray distance. The selected
     // geometry is invariant during the march; only the sample point changes.
+#if FILM_SURFACE_MASKS
+    uint maskMaterial=word(sceneObject(i)+8);
+    if(hasFilmSurfaceMask(maskMaterial))
+        t=marchMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,t,end,scale,rayEnd);
+    else
+#endif
     t=marchFieldScalar(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z,
                        dir.x,dir.y,dir.z,t,end,pose.stepScale,scale,rayEnd);
     if(t<0.0)return false;
@@ -218,6 +256,9 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
     // A shadow query may still terminate at its first valid blocker.
     float rayEnd=hit.distance;
     bool refitEligible=refitRayEligible(origin,ray);
+#if FILM_SURFACE_MASKS
+    uint maskAction=preparedScene.Load(stateBase+56);
+#endif
 // @film-profile-end
 #ifdef INLINE_RAY
     RayDesc rayDesc;
@@ -235,7 +276,11 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
                 SceneBranch leaf=readPreparedBranch(stateBase,preparedLeafIndex(stateBase,i));
                 if(!boundHit(origin,ray,begin,rayEnd,leaf.low,leaf.high))continue;
             }
-            if(traceObject(FILM_OBJECT(i),i,origin,ray,begin,rayEnd,hit) && occlusion)return true;
+            if(traceObject(FILM_OBJECT(i),i,origin,ray,begin,rayEnd,hit
+#if FILM_SURFACE_MASKS
+                           ,maskAction
+#endif
+            ) && occlusion)return true;
         }
     }
 #else
@@ -252,7 +297,11 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
         uint next=branch.next, leaf=branch.leaf;
         if(!boundHit(origin,ray,begin,rayEnd,branch.low,branch.high)){node=next;continue;}
         if(leaf!=0xffffffffu && leaf!=ignored &&
-           traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,rayEnd,hit) && occlusion)return true;
+           traceObject(FILM_OBJECT(leaf),leaf,origin,ray,begin,rayEnd,hit
+#if FILM_SURFACE_MASKS
+                       ,maskAction
+#endif
+           ) && occlusion)return true;
         ++node;
     }
 #endif
@@ -304,6 +353,10 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
 float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
 // @film-profile-end
     Material m=materialAt(hit.objectId);
+#if FILM_SURFACE_MASKS
+    float4 mask=sampleFilmSurfaceMask(word(sceneObject(hit.objectId)+8),hit.position,preparedScene.Load(stateBase+56));
+    m.base=lerp(m.base,mask.xyz,max(0,mask.w));
+#endif
     float3 color=0.025+m.base*0.04+m.emission;
 // @film-production-only
 #if FILM_DIRECT_LIGHTS

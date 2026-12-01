@@ -149,6 +149,14 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.
     reach=max([rendering["max_distance"],*([l.range for l in scene.lights.values()] if rendering["shadows"] else [])])
     field_weight=cohort(boxes,(fields[o.geometry] for o in objects),reach)
+    masks=[scene.materials[o.material].surface_mask for o in objects]
+    live_mask_ids={o.material for o,m in zip(objects,masks,strict=True) if m}
+    mask_select=2+len(live_mask_ids)
+    if live_mask_ids:
+        mask_work=cohort(boxes,(m.operations+mask_select if m else 0 for m in masks),reach)
+        mask_lookup=cohort(boxes,(mask_select for _ in boxes),reach)
+    else:
+        mask_work=mask_lookup=0
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -234,6 +242,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
 
     steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
+    if mask_work:
+        # A mask can be sampled at every ray step, plus once for tint on
+        # accepted shading hits. Charge the bound, never expected sparsity.
+        steps += rendering["samples"]*(mask_work*(rays*rendering["max_steps"]+1+rendering["reflection_bounces"])
+                                       +rays*mask_lookup)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     steps=max(steps,history_work)

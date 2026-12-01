@@ -69,6 +69,7 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,out float depth) {
     if(preparedResetBetween(nw17PreviousTick,t))return float3(1,0,0);
     Camera before=cameraAt(nw17PreviousTick);
     float3 previousRelative=ray; // Infinitely distant sky rotates but has no translation parallax.
+    bool preferCurrent=false;
     if(surface){
         float3 previousPoint=primary.position;
         uint previousAction=actionAt(nw17PreviousTick),currentAction=preparedScene.Load(stateBase+56);
@@ -80,6 +81,12 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,out float depth) {
                     return float3(1,-raster.x-1,0);
             }
         }
+#if FILM_SURFACE_MASKS
+        // Same object and local position can be newly revealed by an animated
+        // material. Don't ask reconstruction to trust an absent old surface.
+        preferCurrent=sampleFilmSurfaceMask(word(sceneObject(primary.objectId)+8),
+                                            previousPoint,previousAction).w<0;
+#endif
         previousRelative=previousPoint-before.eye;
     }
     float2 prior;
@@ -87,5 +94,5 @@ float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,out float depth) {
         return float3(1,-raster.x-1,0);
     // Preserve the actual finite motion even when the previous image no
     // longer contains this point. Only an unprojectable point needs a sentinel.
-    return float3((any(prior<0) || any(prior>=extent)) ? 1.0:0.0,prior-raster);
+    return float3((preferCurrent || any(prior<0) || any(prior>=extent)) ? 1.0:0.0,prior-raster);
 }

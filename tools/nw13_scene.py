@@ -21,6 +21,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+import film_surface_mask
+
 
 FORMAT = "nw13.scene"
 SCHEMA_VERSION = 1
@@ -209,6 +211,7 @@ class Material:
     metallic: float
     specular: float
     emission: tuple[float, float, float]
+    surface_mask: film_surface_mask.SurfaceMask | None = None
 
 
 @dataclass(frozen=True)
@@ -366,6 +369,11 @@ def compile_scene(
         alpha = _finite(base_doc[3] if len(base_doc) == 4 else 1.0, "alpha")
         if not 0.0 <= alpha <= 1.0:
             raise SceneError(f"material {identifier} alpha must be in [0, 1]")
+        try:
+            mask = film_surface_mask.parse(entry["surface_mask"]) if "surface_mask" in entry else None
+        except ValueError as exc:
+            raise SceneError(f"material {identifier}: {exc}",
+                             [_diagnostic("scene_invalid_surface_mask", str(exc), material_id=identifier)]) from exc
         materials[identifier] = Material(
             id=identifier,
             base_color=(base[0], base[1], base[2], alpha),
@@ -373,6 +381,7 @@ def compile_scene(
             metallic=_finite(entry.get("metallic", 0.0), f"material {identifier}.metallic"),
             specular=_finite(entry.get("specular", 0.5), f"material {identifier}.specular"),
             emission=_vec3(entry.get("emission", [0, 0, 0]), f"material {identifier}.emission"),
+            surface_mask=mask,
         )
         if not 0.0 <= materials[identifier].roughness <= 1.0 or not 0.0 <= materials[identifier].metallic <= 1.0 or not 0.0 <= materials[identifier].specular <= 1.0:
             raise SceneError(f"material {identifier} reflectance values must be in [0, 1]")
