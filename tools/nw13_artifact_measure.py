@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
+from functools import partial
 import json
 import math
 import os
 import subprocess
 import struct
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
-from ci.profiling import call as profile_call
+from ci.profiling import call as profile_call, stage
 
 import dependency_check
 import nw03_compiler
@@ -27,6 +30,7 @@ import nw13_render
 import nw13_scene
 import nw13_production as production
 import nwp_package as nwp
+from ci import native_build
 
 
 def _sha256(value: bytes) -> str:
@@ -268,12 +272,21 @@ def _repeat_capture_diagnostics(output, dimensions, descriptions, *, adapter, ti
 
 
 def _independent_observations(graph, output, build, template, dxc, audio_payload, dimensions, *,
-                              selection=None, adapter=None, revision=None):
+                              selection=None, adapter=None, revision=None, build_workers=None):
+    def export_arm(arm):
+        return _export(graph, output / f"independent-{arm}", build / arm, template, dxc, audio_payload,
+                       selection=selection, revision=revision)
+
+    arms = ("a", "b")
+    prepared = {}
+    if build_workers is not None:
+        with stage("film.prepare-independent-builds"):
+            tasks = (partial(export_arm, arm) for arm in arms)
+            prepared = dict(zip(arms, native_build.bounded_exports(tasks, workers=build_workers), strict=True))
     descriptions = []
-    for arm in ("a", "b"):
+    for arm in arms:
         directory = output / f"independent-{arm}"
-        result = _export(graph, directory, build / arm, template, dxc, audio_payload,
-                         selection=selection, revision=revision)
+        result = prepared[arm] if build_workers is not None else export_arm(arm)
         description = _description(result)
         description["smoke"] = _smoke(result, directory, dimensions, adapter=adapter)
         for metric in ("startup_ms", "committed_memory_bytes"):
@@ -576,7 +589,8 @@ def _response_channels(name, graph, variant, tick, dimensions, cache=None):
 
 
 def _native_controlled_proofs(document, graph, source, output, build, template, dxc, audio, adapter,
-                              *, selection=None, revision=None, reference_cache=None, common_proofs=None):
+                              *, selection=None, revision=None, reference_cache=None, common_proofs=None,
+                              build_workers=None):
     dimensions = tuple(document["rendering"][axis] for axis in ("width", "height"))
     tolerance = document["rendering"]["tolerances"]
     old_frames = [
@@ -596,14 +610,25 @@ def _native_controlled_proofs(document, graph, source, output, build, template, 
     results = {"moving_camera_frozen_action": {"ticks": [first, second], "action_tick": frozen_frames[0][1],
                                                "image_delta": camera_response}}
     steady_receivers = {}
-    for name, tick, variant in _probe_specs(graph, dimensions):
-        reference, expected, channels = _response_channels(name, graph, variant, tick, dimensions, reference_cache)
-        artifact_dir = output / name
+
+    def export_probe(name, variant):
         authored = build / name / "source" / "probe.nwgraph"
         authored.parent.mkdir(parents=True, exist_ok=True)
         authored.write_text(nw08_editor.emit_graph_text(variant), encoding="utf-8")
-        result = _export(authored, artifact_dir, build / name, template, dxc, audio,
-                         selection=selection, revision=revision)
+        return _export(authored, output / name, build / name, template, dxc, audio,
+                       selection=selection, revision=revision)
+
+    probes = _probe_specs(graph, dimensions)
+    prepared = {}
+    if build_workers is not None:
+        with stage("film.prepare-scene-control-builds"):
+            tasks = (partial(export_probe, name, variant) for name, _, variant in probes)
+            build_outputs = native_build.bounded_exports(tasks, workers=build_workers)
+            prepared = dict(zip((name for name, _, _ in probes), build_outputs, strict=True))
+    for name, tick, variant in probes:
+        reference, expected, channels = _response_channels(name, graph, variant, tick, dimensions, reference_cache)
+        artifact_dir = output / name
+        result = prepared[name] if build_workers is not None else export_probe(name, variant)
         sm = _smoke(result, artifact_dir, dimensions, tick=tick, adapter=adapter)
         if sm["status"] != "pass":
             raise evidence.EvidenceError(f"native {name} scene-response probe failed execution")
@@ -745,11 +770,14 @@ def write_evidence(
     *, repo_root: Path, production_path: Path, output_dir: Path,
     template: Path | None = None, dxc: Path | None = None,
     probe: Path | None = None, expected_revision: str | None = None,
+    build_workers: int | None = None,
 ) -> dict[str, Any]:
     document = production.load_production(repo_root, production_path)
     native = template is not None or dxc is not None
     if native and (os.name != "nt" or template is None or dxc is None):
         raise evidence.EvidenceError("native artifact measurement requires Windows, a player template and offline DXC")
+    if build_workers is not None and (not native or type(build_workers) is not int or build_workers not in (1, 2)):
+        raise evidence.EvidenceError("hosted film build workers must be 1 or 2 for a native run")
     revision = production.measured_revision(repo_root, expected_revision, require_clean=native)
     document["revision"] = revision
     reference_cache = {}
@@ -764,8 +792,8 @@ def write_evidence(
     optional_observations = {}
     optional_rebuilds = {}
     if native:
-        with tempfile.TemporaryDirectory(prefix="nw13-clean-build-") as short_build_root:
-            build = Path(short_build_root)
+        with ExitStack() as stack:
+            build = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="nw13-clean-build-")))
             production_name, production_bytes = _tracked_source(repo_root, production_path, revision)
             pinned = json.loads(production_bytes)
             for key in ("graph", "song"):
@@ -787,9 +815,16 @@ def write_evidence(
                 "song": {"path": song_name, "sha256": _sha256(song_bytes), "nwas_sha256": _sha256(audio)},
             }
             dimensions = tuple(document["rendering"][axis] for axis in ("width", "height"))
+            if build_workers is not None:
+                print(f"[NW18] hosted film: {build_workers} build worker(s), "
+                      f"CMake --parallel {nw05_export.CI_NATIVE_BUILD_JOBS}, serial WARP", flush=True, file=sys.stderr)
+                stack.enter_context(native_build.controlled_exports(
+                    repo_root, template, dxc, "film.verify-shared-digest-helper",
+                ))
             common, rebuilds = profile_call(
                 "film.common.independent-observations", _independent_observations,
-                graph, output_dir, build / "independent", template, dxc, audio, dimensions, adapter=adapter,
+                graph, output_dir, build / "independent", template, dxc, audio, dimensions,
+                adapter=adapter, build_workers=build_workers,
             )
             if os.environ.get("NW_CI_CPU_REFERENCE"):
                 from ci.cpu_reference import load
@@ -805,6 +840,7 @@ def write_evidence(
                 "film.common.scene-controls", _native_controlled_proofs,
                 document, parsed_graph, common_dir, proof_dir, build / "common-scene-probes",
                 template, dxc, audio, adapter, reference_cache=reference_cache,
+                build_workers=build_workers,
             )
             common_history = profile_call(
                 "film.common.history", _native_history_proof,
@@ -830,7 +866,7 @@ def write_evidence(
                     observation, builds = profile_call(
                         "film.dxr.independent-observations", _independent_observations,
                         graph, optional_dir, build / "inline-ray", template, dxc, audio, dimensions,
-                        selection=selection, adapter=adapter, revision=revision,
+                        selection=selection, adapter=adapter, revision=revision, build_workers=build_workers,
                     )
                     optional_frames[feature] = profile_call(
                         "film.dxr.fixed-ticks", _native_frame_set, document, parsed_graph, optional_dir / "independent-a",
@@ -842,6 +878,7 @@ def write_evidence(
                         optional_dir / "fixed-ticks", optional_dir / "scene-probes",
                         build / "optional-scene-probes", template, dxc, audio, adapter,
                         selection=selection, revision=revision, common_proofs=proof_dir, reference_cache=reference_cache,
+                        build_workers=build_workers,
                     )
                     optional_history[feature] = profile_call(
                         "film.dxr.history", _native_history_proof, document, parsed_graph, optional_dir / "fixed-ticks",
@@ -906,12 +943,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--revision", default=os.environ.get("GITHUB_SHA"))
     args = parser.parse_args(argv)
     root = args.repo_root.resolve()
+    policy = os.environ.get("NW18_FILM_BUILD_WORKERS", "legacy")
+    if policy not in ("legacy", "1", "2"):
+        parser.error("NW18_FILM_BUILD_WORKERS must be legacy, 1, or 2")
     try:
         result = write_evidence(
             repo_root=root, production_path=root / args.production, output_dir=root / args.output_dir,
             template=root / args.template if args.template else None,
             dxc=root / args.dxc if args.dxc else None, probe=root / args.probe if args.probe else None,
-            expected_revision=args.revision,
+            expected_revision=args.revision, build_workers=None if policy == "legacy" else int(policy),
         )
     except (evidence.EvidenceError, nw05_export.ExportError) as error:
         parser.exit(1, f"{error}: {error.diagnostics}\n")

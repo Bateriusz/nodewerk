@@ -1757,13 +1757,14 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
     return values
 
 
+CI_NATIVE_BUILD_JOBS = 2
 _CI_BUILD_PARALLELISM = ContextVar("ci-native-export-build-parallelism", default=None)
 
 
 @contextmanager
 def bounded_ci_native_build():
-    """Cap Ninja subprocesses for one of at most two independent CI target workers."""
-    token = _CI_BUILD_PARALLELISM.set(2)
+    """Cap Ninja subprocesses equally for controlled serial and parallel CI builds."""
+    token = _CI_BUILD_PARALLELISM.set(CI_NATIVE_BUILD_JOBS)
     try:
         yield
     finally:

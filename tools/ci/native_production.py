@@ -1,9 +1,6 @@
 """Export selected actual production, including independent builds and native oracle crops."""
 import argparse
-from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
-from contextlib import ExitStack
-from contextvars import copy_context
-from threading import Event
+from functools import partial
 import json
 import hashlib
 import os
@@ -12,12 +9,11 @@ import shutil
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from ci.profiling import stage
-import nw03_compiler
-import nw05_export
+from nw05_export import CI_NATIVE_BUILD_JOBS
 import nw13_physical_film as handoff
 import nw13_physical_inspection as inspection
 import nw13_evidence as evidence
-from ci import release_inputs
+from ci import native_build
 import subprocess
 
 def qualify(repo, revision, source, out, dest, *, derived_graph=False):
@@ -193,58 +189,6 @@ def verify_set(plan,root):
         if handoff.sha(handoff.member(root,item))!=handoff.sha(handoff.member(root,roles[0]["directory"]+"/"+item)):
             raise ValueError("invalid default runnable role")
 
-def build_pinned_digest_helper(repo, template, dxc, private_root):
-    """Build the real graph CLI with the same pinned host toolchain as the release template."""
-    source = nw05_export._cmake_build_root_from_template(template)
-    entries = release_inputs.cache_entries(source)
-
-    def require_tool(value, name):
-        exe = Path(value)
-        if not exe.is_absolute() or exe.name.lower() != name or not exe.is_file():
-            raise ValueError(f"release template has no pinned absolute {name} executable")
-        return exe
-
-    def cache_value(key):
-        return entries.get(key, ("", ""))[1]
-
-    cmake = require_tool(cache_value("CMAKE_COMMAND"), "cmake.exe")
-    ninja = require_tool(cache_value("CMAKE_MAKE_PROGRAM"), "ninja.exe")
-    dxc = require_tool(dxc, "dxc.exe")
-    vc = Path(os.environ.get("VCToolsInstallDir", ""))
-    if not vc.is_absolute() or not vc.is_dir():
-        raise ValueError("the pinned MSVC environment is not active")
-    owned_bin = vc / "bin/Hostx64/x64"
-    cxx_candidate = Path(cache_value("CMAKE_CXX_COMPILER"))
-    link_candidate = Path(cache_value("CMAKE_LINKER"))
-    cxx = require_tool(cxx_candidate if cxx_candidate.is_absolute() else owned_bin / "cl.exe", "cl.exe")
-    link = require_tool(link_candidate if link_candidate.is_absolute() else cxx.parent / "link.exe", "link.exe")
-    if not all(exe.resolve().is_relative_to(vc.resolve()) for exe in (cxx, link)):
-        raise ValueError("release compiler/linker does not belong to the selected pinned MSVC toolset")
-
-    expected = release_inputs.configuration(source)
-    for key, exe in (("CMAKE_CXX_COMPILER", cxx), ("CMAKE_LINKER", link),
-                     ("CMAKE_MAKE_PROGRAM", ninja), ("NW_DXC_EXECUTABLE", dxc)):
-        with exe.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != expected["tools"][key]:
-                raise ValueError(f"private NW-02 helper {key} disagrees with the verified release tools")
-
-    # The tracked MSVC toolchain file resolves cl/link by name. Give it only the
-    # already approved directories as the higher-priority candidates, and
-    # verify the effective CMake settings / executables again before linking.
-    env = dict(os.environ)
-    priority = [str(p.parent) for p in (cxx, link, ninja, dxc, cmake)]
-    env["PATH"] = os.pathsep.join([*dict.fromkeys(priority), env.get("PATH", "")])
-    build = private_root / "build"
-    subprocess.run([str(cmake), "--preset", "nw07-release", "-S", str(repo), "-B", str(build),
-                    f"-DCMAKE_MAKE_PROGRAM:FILEPATH={ninja}", f"-DNW_DXC_EXECUTABLE:FILEPATH={dxc}"],
-                   cwd=private_root, env=env, check=True, timeout=120)
-    if release_inputs.configuration(build) != expected:
-        raise ValueError("private NW-02 helper configuration disagrees with the verified release template")
-    subprocess.run([str(cmake), "--build", str(build), "--target", "nw_graph_cli", "--parallel", "2"],
-                   cwd=private_root, env=env, check=True, timeout=240)
-    return build / "nw_graph_cli.exe"
-
-
 def build_native_target(repo, root, target, template, dxc, revision):
     path = target["manifest"]
     out = repo / "build/film-native" / target["id"]
@@ -257,36 +201,8 @@ def build_native_target(repo, root, target, template, dxc, revision):
             attach_inputs(repo, revision, target, role)
 
 
-def build_parallel_targets(targets, build_one):
-    stop = Event()
-
-    def worker(target):
-        if stop.is_set():
-            return
-        try:
-            with nw05_export.bounded_ci_native_build():
-                build_one(target)
-        except BaseException:
-            stop.set()
-            raise
-
-    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="native-export")
-    try:
-        # Copy per submission: workers inherit the verified helper and
-        # thread-safe profiler, but no Context may be entered twice.
-        futures = [pool.submit(copy_context().run, worker, target) for target in targets]
-        done, _ = wait(futures, return_when=FIRST_EXCEPTION)
-        for future in futures:
-            if future in done:
-                future.result()
-    finally:
-        stop.set()
-        # Do not tear down the helper or publish partially built outputs.
-        pool.shutdown(wait=True, cancel_futures=True)
-
-
-def build_native_set(repo, plan, template, dxc, revision, *, requested_workers="1"):
-    if requested_workers not in {"1", "2"}:
+def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=None):
+    if requested_workers not in (None, "1", "2"):
         raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1 or 2")
     targets = plan["targets"]
     ids = {item["id"].casefold() for item in targets}
@@ -298,19 +214,20 @@ def build_native_set(repo, plan, template, dxc, revision, *, requested_workers="
     def build_one(target):
         build_native_target(repo, root, target, template, dxc, revision)
 
-    parallel = requested_workers == "2" and len(targets) > 1 and plan["delivery"] == "none"
-    workers = 2 if parallel else 1
-    print(f"[NW18] offline native production: {workers} worker(s), {len(targets)} planned target(s)", flush=True)
-    if parallel:
-        def build_helper(private_root):
-            return build_pinned_digest_helper(repo, template, dxc, private_root)
-        with ExitStack() as stack:
-            with stage("production.verify-shared-digest-helper"):
-                stack.enter_context(nw03_compiler.verified_parallel_digest_helper(build_helper))
-            with stage("production.bounded-workers"):
-                build_parallel_targets(targets, build_one)
+    # Only ordinary CI opts in. Keep the delivery workflow's historical
+    # serialized value "1" compatible with old source and uncapped in new source.
+    controlled = requested_workers is not None and plan["delivery"] == "none"
+    workers = min(int(requested_workers), len(targets)) if controlled else 1
+    policy = (f"controlled, CMake --parallel {CI_NATIVE_BUILD_JOBS}"
+              if controlled else "legacy, CMake defaults")
+    print(f"[NW18] offline native production: {workers} worker(s), {len(targets)} planned target(s); {policy}",
+          flush=True)
+    if controlled:
+        with native_build.controlled_exports(repo, template, dxc, "production.verify-shared-digest-helper"):
+            with stage("production.controlled-workers"):
+                native_build.bounded_exports((partial(build_one, target) for target in targets), workers=workers)
     else:
-        with stage("production.serial-worker"):
+        with stage("production.legacy-serial"):
             for target in targets:
                 build_one(target)
 
@@ -344,6 +261,6 @@ def main():
         inspection.build(repo,Path("fixtures/nw13/hotel_corridor.inspection.production.json"),repo/"build/film-inspection",args.template,args.dxc,args.revision)
         return
     build_native_set(repo, plan, args.template, args.dxc, args.revision,
-                     requested_workers=os.environ.get("NW18_NATIVE_PRODUCTION_WORKERS", "1"))
+                     requested_workers=os.environ.get("NW18_NATIVE_PRODUCTION_WORKERS"))
 
 if __name__=="__main__":main()

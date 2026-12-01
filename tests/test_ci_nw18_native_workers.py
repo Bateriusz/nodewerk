@@ -17,6 +17,7 @@ import native_production as prod
 import nw03_compiler
 import nw05_export
 import nwp_package
+from ci import native_build
 from ci.profiling import record_to
 from production_targets import select
 
@@ -33,13 +34,13 @@ def args(tmp_path, p):
 
 def install_fake_helper(monkeypatch, log):
     @contextmanager
-    def helper(build):
+    def helper(*args):
         log.append("warm")
         try:
             yield
         finally:
             log.append("cold")
-    monkeypatch.setattr(nw03_compiler, "verified_parallel_digest_helper", helper)
+    monkeypatch.setattr(native_build, "pinned_digest_helper", helper)
 
 
 def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
@@ -102,20 +103,20 @@ def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order
         )
     profiles = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
     assert len({r["span"] for r in profiles}) == len(profiles)
-    pool_span = next(r["span"] for r in profiles if r["stage"] == "production.bounded-workers")
+    pool_span = next(r["span"] for r in profiles if r["stage"] == "production.controlled-workers")
     assert {r["stage"] for r in profiles if r["parent"] == pool_span} == {
         f"production.target.{ident}" for ident in presented
     }
 
 
 @pytest.mark.parametrize(("workers", "scope", "target_count"), [
-    ("1", "none", 7), ("2", "none", 1), ("2", "production", 7), ("2", "film-native", 7),
+    (None, "none", 7), (None, "none", 1), ("1", "production", 7), ("2", "film-native", 7),
 ])
-def test_serial_default_single_target_and_explicit_delivery(tmp_path, monkeypatch, workers, scope, target_count):
+def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatch, workers, scope, target_count):
     p = plan(delivery=scope)
     p["targets"] = p["targets"][:target_count]
     recorded = []
-    monkeypatch.setattr(nw03_compiler, "verified_parallel_digest_helper",
+    monkeypatch.setattr(native_build, "pinned_digest_helper",
                         lambda *a: pytest.fail("serial path was changed"))
     monkeypatch.setattr(prod, "build_native_target", lambda repo, root, target, *other: recorded.append(
         (target["id"], nw05_export._CI_BUILD_PARALLELISM.get())))
@@ -149,7 +150,7 @@ def test_failed_or_interrupted_worker_pool_never_assembles(tmp_path, monkeypatch
     if interrupt:
         def interrupt_after_submissions(*a, **k):
             raise KeyboardInterrupt
-        monkeypatch.setattr(prod, "wait", interrupt_after_submissions)
+        monkeypatch.setattr(native_build, "wait", interrupt_after_submissions)
     with pytest.raises(KeyboardInterrupt if interrupt else RuntimeError):
         prod.build_native_set(*args(tmp_path, p), requested_workers="2")
     assert lifecycle == ["warm", "cold"]
@@ -300,7 +301,7 @@ def test_worker_helper_build_uses_only_exact_release_tool_identity(tmp_path, mon
     def cmake_run(command, **kwargs):
         calls.append(command)
         assert kwargs["cwd"] == private
-        assert kwargs["env"]["PATH"].split(prod.os.pathsep)[0] == str(owned_bin)
+        assert kwargs["env"]["PATH"].split(native_build.os.pathsep)[0] == str(owned_bin)
         assert command[0] == str(cmake)
         build = private / "build"
         if "--preset" in command:
@@ -315,13 +316,13 @@ def test_worker_helper_build_uses_only_exact_release_tool_identity(tmp_path, mon
             (build / "nw_graph_cli.exe").touch()
         return subprocess.CompletedProcess(command, 0)
 
-    monkeypatch.setattr(prod.subprocess, "run", cmake_run)
+    monkeypatch.setattr(native_build.subprocess, "run", cmake_run)
     if foreign is None:
-        assert prod.build_pinned_digest_helper(ROOT, staging/"player.exe", dxc, private) == private/"build/nw_graph_cli.exe"
+        assert native_build.build_pinned_digest_helper(ROOT, staging/"player.exe", dxc, private) == private/"build/nw_graph_cli.exe"
         assert len(calls) == 2
     else:
         with pytest.raises(ValueError, match="pinned MSVC|configuration disagrees"):
-            prod.build_pinned_digest_helper(ROOT, staging/"player.exe", dxc, private)
+            native_build.build_pinned_digest_helper(ROOT, staging/"player.exe", dxc, private)
         assert len(calls) == (0 if foreign == "template-linker" else 1)
 
 
@@ -351,8 +352,52 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
     monkeypatch.setattr(prod, "build_native_target", lambda *a: None)
     monkeypatch.setattr(prod, "assemble", lambda *a: None)
     monkeypatch.setattr(prod, "verify_set", lambda *a: None)
-    install_fake_helper(monkeypatch, [])
     for value in ("1", "2"):
-        repo = tmp_path / f"worker-{value}"
-        prod.build_native_set(*args(repo, p), requested_workers=value)
-        assert f"offline native production: {value} worker(s), 7 planned target(s)" in capsys.readouterr().out
+        with monkeypatch.context() as trial:
+            lifecycle = []
+            install_fake_helper(trial, lifecycle)
+            repo = tmp_path / f"worker-{value}"
+            prod.build_native_set(*args(repo, p), requested_workers=value)
+            assert lifecycle == ["warm", "cold"]
+        announced = capsys.readouterr().out
+        assert f"offline native production: {value} worker(s), 7 planned target(s)" in announced
+        assert "controlled, CMake --parallel 2" in announced
+
+
+@pytest.mark.parametrize(("workers", "count", "expected"), [("1", 2, 1), ("2", 2, 2), ("2", 1, 1), (None, 2, None)])
+def test_production_worker_modes_reach_real_specialized_cmake_argv(tmp_path, monkeypatch, capsys, workers, count, expected):
+    # Exercise the actual command constructor from the production scheduler,
+    # including the one-target serial fallback and the old unbounded route.
+    p = plan(select([], root=ROOT)[0][:count])
+    template = args(tmp_path, p)[2]
+    template.touch()
+    (tmp_path / "CMakeCache.txt").write_text(
+        "CMAKE_GENERATOR:INTERNAL=Ninja\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8")
+    lifecycle, calls = [], []
+    install_fake_helper(monkeypatch, lifecycle)
+    monkeypatch.setattr(nw05_export, "os", SimpleNamespace(name="nt"))
+
+    def run(argv, **kwargs):
+        if "--build" in argv:
+            calls.append(argv[5:])
+            linked = Path(argv[2]) / "nw05-generated/nw05_generated_player.exe"
+            linked.parent.mkdir(exist_ok=True)
+            linked.write_bytes(b"fresh native fixture")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def target(repo, root, selection, template, dxc, revision):
+        assert lifecycle == ([] if expected is None else ["warm"])
+        for phase in ("preliminary", "final"):
+            nw05_export._build_specialized_player(
+                template, phase, {}, nwp_package.COMMON_PROFILE_ID,
+                build_root_override=root / selection["id"] / phase,
+            )
+
+    monkeypatch.setattr(nw05_export.subprocess, "run", run)
+    monkeypatch.setattr(prod, "build_native_target", target)
+    monkeypatch.setattr(prod, "assemble", lambda *a: None)
+    monkeypatch.setattr(prod, "verify_set", lambda *a: None)
+    prod.build_native_set(*args(tmp_path, p), requested_workers=workers)
+    assert lifecycle == ([] if expected is None else ["warm", "cold"])
+    assert calls == ([[]] if expected is None else [["--parallel", "2"]]) * (count * 2)
+    assert f"{expected or 1} worker(s), {count} planned target(s)" in capsys.readouterr().out

@@ -181,11 +181,13 @@ queue and stage distributions make these distinct comparisons, not a measured
 speedup.
 
 Normal hosted CI opts into two production target workers when at least two
-were selected. The native CLI remains serial by default; single-target and
-explicit delivery plans retain serial behavior. Only offline build/proof work
-runs in the pool. Each worker uses the same checked release template as a
-read-only input, distinct target/arm CMake and DXC roots, and at most two Ninja
-jobs in each generated-player build. No shader/PE/runtime object produced by
+were selected. The default CLI and explicit delivery keep the legacy serial
+path and CMake defaults; the explicit delivery also keeps passing the serial
+value understood by historical source. An explicitly controlled one-target
+plan runs with one worker. Only offline build/proof work runs in the pool.
+Both controlled choices use the same checked release template as a read-only
+input, distinct target/arm CMake and DXC roots, and two Ninja jobs in each
+generated-player build (explicit CMake `--parallel 2`). No shader/PE/runtime object produced by
 one arm is passed to another. The preliminary and final PE links and import
 comparison are unchanged; fallback and the second DXR proof still build
 independently. The private NW-02 helper is the real `nw_graph_cli` CMake
@@ -202,11 +204,13 @@ twice against the **same reviewed ref/SHA**, once with input
 `native_production_workers: '1'` and once with `'2'`. Use the direct
 comprehensive CI workflow, not the separate Artifact Delivery workflow. The
 validated choice controls only this native export step; both runs retain the
-same exact-source plan and final verdict. Verify each job's actual worker
-count in the `[NW18]` log line and `production.serial-worker` or
-`production.bounded-workers` performance span. Match runner image and cache
-state, and keep the dispatch cohort separate from push/PR. The offline CLI
-defaults to `NW18_NATIVE_PRODUCTION_WORKERS=1`. Compare
+same exact-source plan, pinned helper, build cap and final verdict. Verify
+the actual worker count and cap in the `[NW18]` log and the workload in
+`production.controlled-workers`. If measuring production in isolation, hold
+`film_build_workers` constant. Match runner image and cache state, and keep
+the dispatch cohort separate from push/PR, `production.legacy-serial`, and
+any pre-control source. The offline CLI defaults to the legacy path when
+`NW18_NATIVE_PRODUCTION_WORKERS` is unset. Compare
 per-target arm/phase counts (seven full-plan targets × four distinct exports
 × two real links), source/package/manifest/PE hashes, every full-raster crop,
 and final role inventories. Exclude only documented timing and timing-derived
@@ -216,3 +220,43 @@ production-stage/job wall time, total runner-minutes and peak memory/disk where
 available. Two CMake builds cap Ninja scheduling, not internal LTCG threads;
 retain the serial route if resource pressure erases the measured benefit.
 There is no change to WARP, Studio, dependency pinning, or physical validation.
+
+### Hosted film build-only trial
+
+The instrumented R2 film proof took 468.22s (pull-request run
+[46635813234, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/46635813234/attempts/1),
+`windows-film` profile artifact
+[15483316500](https://github.com/Bateriusz/nodewerk/actions/runs/46635813234/artifacts/15483316500)).
+This is a stage observation from pre-control R2, not a matched result or
+qualification for the final candidate. Its Common scene controls took
+133.30s, including a 44.67s ambient C++ semantic-digest build and eight links;
+the DXR controls took 92.09s, including eight links. Across the admitted
+Common/DXR run there were 36 links (336.50s) and 49 WARP readbacks (43.99s).
+The build and renderer are distinct costs.
+
+Normal hosted film CI uses the same pinned private NW-02 CMake helper as native
+production. The build-only pool can overlap two independent A/B exports or
+two of the scene control exports within one arm. It returns results in fixture
+order and drains before running any WARP or CPU comparison for that group.
+Every export keeps its own graph staging, CMake, DXC cache and output roots,
+and both preliminary and final PE links. Only the canonical tooling binary is
+shared read-only. Source/range/CPU/probe checks and the capability gate still
+decide which DXR proofs are admitted; no optional build is queued otherwise.
+Fallback, History, edit, unreachable dependency and fixed-tick proofs remain
+independent and continue to run. No WARP invocation moves to a worker.
+
+For a matched film comparison on the same reviewed ref/SHA, keep the direct
+**Continuous Integration** workflow's `native_production_workers` unchanged
+and select `film_build_workers: '1'` and then `'2'` in the same manual
+dispatch cohort. Both choices use the same pinned helper, run the same
+build-only batches before their serial proof work, and apply explicit
+`--parallel 2` to each CMake build across that film proof. Only the number of
+workers on the independent batches varies. Check the effective worker count
+and cap in the `[NW18]` log. Keep scope, runner image/cache and queried adapter
+capabilities comparable. Check `film.verify-shared-digest-helper` and the
+batch scopes separately from readbacks. Compare real proof counts, fixed
+ticks/crops, input/package/manifest/PE digests, controls and admission; no
+need to expect identical timing metrics. Explicit delivery and standalone
+CLI without the hosted variable retain the legacy serial path, interleaved
+proof order and original CMake defaults outside this comparison. The film change
+does not alter LLVM provisioning, Studio, or physical validation.
