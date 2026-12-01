@@ -27,6 +27,16 @@ as rigid procedural pieces, not deforming skin or performance capture. The
 higher step allowance and small bloom kernel are intentional authored quality
 settings, not evidence of sustained physical playback performance.
 
+The earlier four-second NW-15A scalability studies remain historical fixtures.
+Their optional authoring-side regeneration reads a
+[small input seed](../../fixtures/film-scale/fragment-source.v1.json), extracted
+from the actual NW-15 Git blobs at `b2ab899ccff1d08ac3d682a5a3883012d1ce3c55`.
+The seed records each original byte digest and contains only the selected object
+and solid definitions, material and instrument inputs, and relevant settings.
+No full prior production or binary is included. This keeps the original study
+outputs byte-identical without using active productions, Git history or network
+access when regenerating them.
+
 ## Review and verification
 
 - Regenerate or verify checked-in editable assets using

@@ -1014,3 +1014,20 @@ def test_binary32_tie_witness_is_order_independent_without_local_best_clipping()
             assert select(candidates)==select(reversed(candidates))==expected
             assert select(candidates,old=True,flush=True)[1]==0
             assert select(reversed(candidates),old=True,flush=True)[1]==1
+
+
+def test_historical_fragment_seed_regenerates_without_git_or_active_films(tmp_path,monkeypatch):
+    import film_fragments as fragments
+    import shutil
+    archive=tmp_path/"archive"
+    root=archive/fragments.SOURCE_SEED
+    root.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT/fragments.SOURCE_SEED,root)
+    assert not (archive/".git").exists() and not (archive/"productions").exists()
+    monkeypatch.setattr(fragments,"ROOT",archive)
+    out=tmp_path/"emitted"
+    for code in ("latchkey","umbra"):
+        fragments.write(code,out)
+        for role in ("geometry","scene","score","study"):
+            path=f"fixtures/film-scale/{code}.{role}.json"
+            assert (out/path).read_bytes()==(ROOT/path).read_bytes()

@@ -98,6 +98,10 @@
         {
           "path": "tools/film_fragments.py",
           "role": "reference-metadata"
+        },
+        {
+          "path": "fixtures/film-scale/fragment-source.v1.json",
+          "role": "reference-metadata"
         }
       ]
     },
@@ -107,6 +111,10 @@
       "additional_inputs": [
         {
           "path": "tools/film_fragments.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "fixtures/film-scale/fragment-source.v1.json",
           "role": "reference-metadata"
         }
       ]
