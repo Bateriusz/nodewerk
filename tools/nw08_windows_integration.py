@@ -871,6 +871,66 @@ def _runtime_fence_safe_cache(
         backend.close()
 
 
+def _film_retime_window(parent: Any, work: Path) -> dict[str, Any]:
+    """Exercise the film retime dialog and real widgets, without a GPU or audio."""
+    import tkinter as tk
+    import nw13_scene
+
+    source = REPO_ROOT / "productions/nw15/latchkey.nwgraph"
+    scratch = work / "latchkey-retime-source.nwgraph"
+    scratch.write_bytes(source.read_bytes())
+    application = studio.StudioApplication.create(scratch)
+    screen = tk.Toplevel(parent)
+    window = gui.StudioWindow(screen, application)
+    before_text = application.session.source_text
+    before_scene = nw13_scene.compile_scene(json.loads(application.session.parameter("film", "scene")[0]))
+    names = ("protagonist_left_boot", "protagonist_right_boot")
+    try:
+        dialog = window.retime_film_keys()
+        if dialog is None:
+            raise RuntimeError("could not open Latchkey Retime Film Keys")
+        rows = [iid for iid in dialog.keys.get_children() if
+                tuple(map(str, dialog.keys.item(iid, "values"))) in
+                [("986400", name, "transform.rotation") for name in names]]
+        if len(rows) != len(names):
+            raise RuntimeError("missing exact boot rotation key rows")
+        dialog.keys.selection_set(*rows)
+        dialog.offset.insert(0, "+2000")
+        dialog.apply_button.invoke()
+        if dialog.window.winfo_exists():
+            raise RuntimeError(f"retime dialog rejected the edit: {dialog.error.cget('text')}")
+        after_scene = nw13_scene.compile_scene(json.loads(application.session.parameter("film", "scene")[0]))
+        cues = [cue["tick"] for cue in after_scene.cues if cue["id"] == "heel-contact"]
+        original = [before_scene.objects[name].tracks["transform.rotation"].value_at(996960) for name in names]
+        retimed = [after_scene.objects[name].tracks["transform.rotation"].value_at(996960) for name in names]
+        if cues != [996960] or original == retimed or not all(
+                any(key.tick == 988400 for key in after_scene.objects[name].tracks["transform.rotation"].keys)
+                for name in names):
+            raise RuntimeError("retime did not produce the expected independent cue and boot poses")
+        window.undo()
+        if application.session.source_text != before_text or application.session.can_undo:
+            raise RuntimeError("one Undo did not restore both boot rotations")
+        stale = window.retime_film_keys()
+        if stale is None:
+            raise RuntimeError("could not reopen Retime Film Keys")
+        stale.keys.selection_set(*rows)
+        stale.offset.insert(0, "+2000")
+        window.new_proof()
+        stale.apply_button.invoke()
+        if (not stale.window.winfo_exists() or "stale" not in str(stale.error.cget("text"))
+                or application.session.source_text != before_text or window.application.session.can_undo):
+            raise RuntimeError("a film key dialog survived New Proof without rejecting its stale edit")
+        return {"keys": list(names), "old_tick": 986400, "new_tick": 988400,
+                "heel_contact_cue_tick": cues[0], "before_cue_rotations": original,
+                "after_cue_rotations": retimed, "one_undo_restored": True,
+                "stale_dialog_rejected_after_new_proof": True}
+    finally:
+        window.dispatcher.cancel()
+        window.actions.close()
+        window.application.close()
+        screen.destroy()
+
+
 def _gui_window_interaction(
     work: Path,
     *,
@@ -989,6 +1049,7 @@ def _gui_window_interaction(
                         "decode_error": getattr(window, "_preview_decode_error", ""),
                     },
                 )
+        details["film_retime"] = _film_retime_window(root, work)
         return _check("gui_window_interaction", "passed", details)
     except Exception as exc:
         return _check(

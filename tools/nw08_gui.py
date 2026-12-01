@@ -22,7 +22,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Sequence
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -34,7 +34,8 @@ from nw08_cache import (  # noqa: E402
     DeviceLostError,
     GenerationToken,
 )
-from nw08_editor import CurvePoint, EditorError  # noqa: E402
+from nw08_editor import CurvePoint, EditResult, EditorError  # noqa: E402
+from nw08_film_retime import FilmKeyCatalog, FilmKeyRef  # noqa: E402
 from nw08_preview import PreviewFrame, PreviewRecord  # noqa: E402
 from nw08_studio import DEFAULT_GPU_CACHE_BUDGET, StudioApplication  # noqa: E402
 
@@ -258,6 +259,13 @@ class GuiActions:
     def disconnect(self, target_node: str, target_port: str):
         return self.application.disconnect(target_node, target_port)
 
+    def film_key_catalog(self, node_id: str) -> FilmKeyCatalog:
+        return self.application.film_key_catalog(node_id)
+
+    def retime_film_keys(self, catalog: FilmKeyCatalog, keys: Sequence[FilmKeyRef],
+                        offset_ticks: int) -> EditResult:
+        return self.application.retime_film_keys(catalog, keys, offset_ticks)
+
     def add_curve_key(self, node_id: str, tick: int, value: float):
         return self.application.add_curve_key(node_id, tick, value)
 
@@ -309,6 +317,76 @@ class CurveEditorBinding:
         return self.application.remove_curve_key(node_id, int(tick))
 
 
+class FilmRetimeDialog:
+    """Select exact rows across object tracks, then submit one Studio edit."""
+
+    def __init__(self, parent: Any, catalog: FilmKeyCatalog,
+                 submit: Callable[[FilmKeyCatalog, Sequence[FilmKeyRef], int], EditResult],
+                 on_apply: Callable[[EditResult, int], None]):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.submit = submit
+        self.catalog = catalog
+        self.on_apply = on_apply
+        self.window = tk.Toplevel(parent)
+        self.window.title("Retime Film Keys")
+        self.window.transient(parent)
+        self.window.bind("<Escape>", lambda _event: self.window.destroy())
+        self.window.columnconfigure(0, weight=1)
+        self.window.rowconfigure(1, weight=1)
+        note = (f"Action ticks 0–{catalog.duration_ticks}. Use Ctrl or Shift to select exact rows."
+                " Only position and rotation are editable here.")
+        if catalog.ambiguous:
+            note += f" {len(catalog.ambiguous)} duplicate-tick identities are omitted."
+        ttk.Label(self.window, text=note, wraplength=650).grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=10, pady=8)
+        self.keys = ttk.Treeview(self.window, columns=("tick", "object", "channel"),
+                                 show="headings", selectmode="extended", height=16)
+        for column, label, width in (("tick", "Action tick", 100), ("object", "Object ID", 240),
+                                     ("channel", "Track", 160)):
+            self.keys.heading(column, text=label)
+            self.keys.column(column, width=width, stretch=column == "object")
+        self._refs = {str(i): ref for i, ref in enumerate(
+            sorted(catalog.keys, key=lambda ref: (ref.tick, ref.object_id, ref.channel)))}
+        for iid, ref in self._refs.items():
+            self.keys.insert("", "end", iid=iid, values=(ref.tick, ref.object_id, ref.channel))
+        scroll = ttk.Scrollbar(self.window, orient="vertical", command=self.keys.yview)
+        self.keys.configure(yscrollcommand=scroll.set)
+        self.keys.grid(row=1, column=0, sticky="nsew", padx=(10, 0))
+        scroll.grid(row=1, column=1, sticky="ns", padx=(0, 10))
+        controls = ttk.Frame(self.window)
+        controls.grid(row=2, column=0, columnspan=2, sticky="ew", padx=10, pady=8)
+        ttk.Label(controls, text="Signed tick offset").pack(side="left")
+        self.offset = ttk.Entry(controls, width=14)
+        self.offset.pack(side="left", padx=8)
+        self.offset.bind("<Return>", lambda _event: self.apply())
+        self.apply_button = ttk.Button(controls, text="Retime Selection", command=self.apply)
+        self.apply_button.pack(side="left")
+        ttk.Button(controls, text="Cancel", command=self.window.destroy).pack(side="right")
+        self.error = ttk.Label(self.window, wraplength=650)
+        self.error.grid(row=3, column=0, columnspan=2, sticky="w", padx=10)
+        self.keys.focus_set()
+
+    def apply(self) -> None:
+        try:
+            offset = int(self.offset.get(), 10)
+        except ValueError:
+            self.error.configure(text="Enter a signed integer tick offset, for example +2000.")
+            return
+        refs = tuple(self._refs[iid] for iid in self.keys.selection())
+        try:
+            result = self.submit(self.catalog, refs, offset)
+        except EditorError as exc:
+            self.error.configure(text=str(exc))
+            return
+        if not result.valid:
+            self.error.configure(text=result.message)
+            return
+        self.window.destroy()
+        self.on_apply(result, len(refs))
+
+
 class StudioWindow:
     """Interactive editor window over :class:`StudioApplication`."""
 
@@ -349,6 +427,7 @@ class StudioWindow:
         edit_menu = tk.Menu(menubar, tearoff=False)
         edit_menu.add_command(label="Undo", command=self.undo)
         edit_menu.add_command(label="Redo", command=self.redo)
+        edit_menu.add_command(label="Retime Film Keys…", command=self.retime_film_keys)
         edit_menu.add_command(label="Film resource budgets…", command=self.edit_film_budgets)
         edit_menu.add_command(label="Audio score budgets…", command=self.edit_score_budget)
         menubar.add_cascade(label="Edit", menu=edit_menu)
@@ -1097,6 +1176,36 @@ class StudioWindow:
             self.status.configure(text=f"save failed: {exc}")
             return
         self.status.configure(text=f"saved {path}")
+
+    def retime_film_keys(self) -> FilmRetimeDialog | None:
+        selected = self._selected_node()
+        films = [node_id for node_id, node in self.application.session.nodes.items()
+                 if node.operator_id == "nw.shader.film"]
+        node_id = selected if selected in films else films[0] if len(films) == 1 else None
+        if node_id is None:
+            self.status.configure(text="Select a film node to retime its existing keys.")
+            return None
+        try:
+            catalog = self.actions.film_key_catalog(node_id)
+        except EditorError as exc:
+            self.status.configure(text=str(exc))
+            return None
+        if not catalog.keys:
+            self.status.configure(text="No uniquely selectable film position or rotation keys.")
+            return None
+        return FilmRetimeDialog(self.root, catalog, self._submit_film_retime, self._after_film_retime)
+
+    def _submit_film_retime(self, catalog: FilmKeyCatalog, refs: Sequence[FilmKeyRef],
+                            offset_ticks: int) -> EditResult:
+        # A dialog can outlive Open/New. Always submit to the current session.
+        return self.actions.retime_film_keys(catalog, refs, offset_ticks)
+
+    def _after_film_retime(self, result: EditResult, count: int) -> None:
+        if result.message == "no change":
+            self.status.configure(text="Zero offset: film keys unchanged.")
+            return
+        self._after_edit(result)
+        self.status.configure(text=f"Retimed {count} film key(s). Undo restores the whole selection.")
 
     def edit_film_budgets(self) -> None:
         from tkinter import simpledialog

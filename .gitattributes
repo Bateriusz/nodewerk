@@ -62,3 +62,10 @@ tools/nw05_export.py text eol=lf
 tools/nw07_export.py text eol=lf
 tests/nw13_frozen_profile.cpp text eol=lf
 tests/test_nw13_frozen_profile.py text eol=lf
+
+# Preserve exact Studio retime source and receipts on Windows.
+tools/nw08_film_retime.py text eol=lf
+tools/nw08_windows_integration.py text eol=lf
+tests/test_nw08_film_retime.py text eol=lf
+docs/nw08-studio-authoring-editor.md text eol=lf
+references/operator_catalog/README.md text eol=lf
