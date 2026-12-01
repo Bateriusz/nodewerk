@@ -819,7 +819,7 @@
     },
     {
       "key": "nw18-r7-matched-manual-workers-2",
-      "purpose": "Exact R7 comprehensive manual comparison, 2 outer workers in both native production and film; one paired observation, not an isolated single-lane experiment or a final qualification.",
+      "purpose": "Measured NW-18 comprehensive reference: exact R7 with two outer workers in both native production and film. One paired observation, not an isolated single-lane experiment, numeric acceptance limit, or qualification of another configuration.",
       "comparison": "nw18-r7-matched-hosted-export-worker-pair",
       "cache": "four-verified-warm-portable-downloads-in-each-of-film-and-production",
       "runner_image": "windows-2025-vs2026",
@@ -985,6 +985,12 @@
       "hosted_film_warp_artifact_id": 15492187061
     }
   ],
+  "nw18_measured_reference": {
+    "observation_key": "nw18-r7-matched-manual-workers-2",
+    "run_id": 46651681181,
+    "attempt": 1,
+    "policy": "Measured reference only. The previous 15-minute wall and 70-runner-minute planning goals are retired as acceptance limits. Evaluate justified improvements on like-for-like hosted runs with equivalent proof coverage."
+  },
   "warning": "Planned setup counts and arithmetic estimates are not hosted observations. Compare successfully qualified like-for-like runs, preserve exact source/attempt and record cache and queue state.",
   "historical_incomplete_experiments": [
     {

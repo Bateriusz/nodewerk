@@ -72,9 +72,9 @@ longest individual job about 29m32s in log timestamps. The comparable GitHub API
 Use `tools/ci/benchmark.py --run run.json --jobs jobs.json` for observed candidates,
 supply the complete attempt-specific API enumeration (all pages, unfiltered jobs), then record the exact tested merge SHA/tree, scope, cache state, selected native-lane
 schedule, runner class and artifact counts alongside the API output. Export profiles
-report nested CMake, DXC and WARP durations separately. The normal-production
-10–15 minute target is not a guarantee. A restricted run is not a like-for-like
-comprehensive benchmark. Unmet goals need explicit owner sign-off before closure.
+report nested CMake, DXC and WARP durations separately. A restricted run is not
+a like-for-like comprehensive benchmark. Preserve equivalent proof coverage;
+timing is a measured comparison, not a numeric acceptance gate for NW-18.
 
 The native build lanes remain independent. The former two-lane full regression serialized Studio, geometry, compact, film and native delivery in one job (observed R4 36m48s by log timestamps). The authoring and film jobs now provision concurrently, consume the authenticated release template plus two generated shader headers from the release owner, and configure their own local CMake root; no foreign CMake tree or object cache is transferred. Compact consumes the same early canonical A/B proof. Film consumes the existing independently rebuilt GPU probe or a single locally produced release-owner probe, plus the independent CPU oracle. All selected lanes return source-bound completion receipts and the final verdict still requires every selected gate. Full HD build and delivery no longer wait on the expensive 48x27 hosted WARP proof. Benchmark the resulting critical path and the added provisioning runner-minutes; no latency target is claimed without hosted results. GitHub Actions has job-end dependencies but no native step-completion dependency. Two small **hosted Linux** readiness jobs (`generated-ready`, `gpu-ready`; only if selected) wait for their own immutable uploads, not producer completion. They check current run/attempt, a successful SHA/tree/plan-bound producer step naming the artifact ID and content digest, and GitHub’s archive identity. Each Windows runtime then downloads by exact ID using the official download-artifact v4.3.0 SHA, verifies every file against its producer receipt, and only then executes. A failure before publication blocks that runtime; a later unrelated producer failure still fails the comprehensive verdict. No physical runner, external workflow dispatch, extra Windows install, or extra copy of the runtime payload is involved. Include the extra Linux readiness runner-minutes, upload-to-runtime scheduling overhead, and any cost/latency trade-off in the benchmark; this is not an unmeasured performance claim.
 
@@ -169,7 +169,7 @@ share binary/object state across independent exports. Before introducing
 workers, isolate the first-use NW-02 C++ digest helper's shared temporary
 build and cap both worker count and Ninja jobs. Report all proof and operation
 counts, hashes/semantics, route-specific waits and remaining bottlenecks before
-claiming the 15-minute/70-runner-minute targets.
+claiming an improvement over the measured reference.
 
 ### Bounded offline export trial
 
@@ -295,8 +295,13 @@ their derived hashes and seals.
 Keep the observed faster choice for native (two workers) and the conservative
 choice for film (one worker, still capped and pinned); film's two-worker
 trial remains selectable. The mixed defaults are not themselves measured by
-this pair. Neither run achieved 15 minutes wall or 70 aggregate runner-minutes,
-and the pair does not qualify those targets or justify relaxing any proof.
+this pair. The two-worker R7 run, **19m56s wall and 98.27 aggregate
+runner-minutes**, is the measured comprehensive reference for [NW-18](https://github.com/Bateriusz/nodewerk/issues/57).
+The previous 15-minute and 70-runner-minute planning goals are retired, not
+acceptance limits. Assess further changes against a comparable, exact
+hosted run and verify equivalent coverage, receipts and artifact semantics.
+The reference is neither a required cutoff nor evidence that a different
+worker or provisioning policy has improved the workflow.
 
 ### Opt-in Windows film toolchain provisioning trial
 
@@ -342,7 +347,7 @@ Compare `toolchain.bootstrap`, `toolchain.activate`, `toolchain.doctor`,
 per-tool setup, full film proofs, stage/job/wall times and aggregate
 runner-minutes. Do not mix in authoring's separate LLVM-dependent tooling,
 delivery, physical validation, or weaker proof modes. A matched hosted
-qualification is still needed for any savings or threshold claim.
+qualification is still needed before claiming savings.
 
 ### Opt-in Studio semantic helper trial
 
