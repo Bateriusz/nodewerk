@@ -592,6 +592,97 @@ jobs:
         cmake --build build/nw08-studio --target nodewerk-studio-preview --parallel 2
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Check out pinned public Streamline headers
+      uses: actions/checkout@v4
+      with:
+        repository: NVIDIA-RTX/Streamline
+        ref: 625db07d4bca5abc67d781c42af7e7fb0761f1b6
+        path: build/ci-streamline-headers
+        sparse-checkout: include
+        persist-credentials: false
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
+    - name: Build optional NW-17 Windows reconstruction artifacts
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sdkRoot = (Resolve-Path build/ci-streamline-headers).Path
+        $sdkRevision = (git -C $sdkRoot rev-parse HEAD).Trim()
+        if ($LASTEXITCODE -ne 0 -or $sdkRevision -ne '625db07d4bca5abc67d781c42af7e7fb0761f1b6') {
+          throw "Unexpected Streamline source revision: $sdkRevision"
+        }
+        $sdkInclude = Join-Path $sdkRoot 'include'
+        $build = 'build/nw17-reconstruction'
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        $repoRoot = (Resolve-Path .).Path
+        cmake -S . -B "$build/root" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNW_BUILD_PROFILE=dev "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $runtimeBuild = (Resolve-Path "$build/root").Path
+        cmake -S src/studio -B "$build/studio" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$repoRoot" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild" -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$build/studio" --target nodewerk-studio-preview --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $preview = (Resolve-Path "$build/studio/nodewerk-studio-preview.exe").Path
+        $delivery = "$build/delivery"
+        New-Item -ItemType Directory -Force "$delivery/diagnostics" | Out-Null
+        Copy-Item $preview,tools/nw17_capture.py "$delivery/diagnostics/"
+        $optionalAudio = @{}
+        foreach ($mode in @('dlss-quality','dlaa')) {
+          $out = "$build/delivery/$mode"
+          python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $out --audio-song productions/nw15/latchkey.song.json --reconstruction $mode --streamline-include-dir $sdkInclude --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $players = @(Get-ChildItem $out -Filter '*.exe' -File)
+          if ($players.Count -ne 1) { throw "Expected one linked executable for $mode" }
+          $manifest = Get-Content "$out/link-manifest.json" -Raw | ConvertFrom-Json
+          if ($manifest.reconstruction.mode -ne $mode -or $manifest.reconstruction.guides.test_payload -ne $false) {
+            throw "Unexpected reconstruction manifest for $mode"
+          }
+          if (-not $manifest.audio -or $manifest.present_geometry.width -ne 1920 -or $manifest.present_geometry.height -ne 1080) {
+            throw "Expected scored Full HD presentation for $mode"
+          }
+          $optionalAudio[$mode] = $manifest.audio
+          if (@(Get-ChildItem $out -Filter '*.dll' -File -Recurse).Count -ne 0) {
+            throw "Optional NVIDIA runtime must not be in the CI delivery"
+          }
+          $package = @(Get-ChildItem $out -Filter '*.nwp' -File)
+          if ($package.Count -ne 1) { throw "Expected one runtime package for $mode" }
+          $stdout = "$build/$mode-missing-runtime.stdout"
+          $stderr = "$build/$mode-missing-runtime.stderr"
+          $arguments = '--package "{0}" --tick 800 --allow-software-adapter' -f $package[0].FullName
+          $negative = Start-Process -FilePath $preview -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
+          if ($negative.ExitCode -ne 24 -or (Get-Content $stderr -Raw) -notmatch 'runtime-missing-or-invalid') {
+            throw "Expected explicit missing-NVIDIA-runtime failure for $mode (exit $($negative.ExitCode))"
+          }
+        }
+        $common = "$delivery/native"
+        python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $common --audio-song productions/nw15/latchkey.song.json --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $native = @(Get-ChildItem $common -Filter '*.nwp' -File)
+        if ($native.Count -ne 1) { throw "Expected one independent Native package" }
+        $commonAudio = (Get-Content "$common/link-manifest.json" -Raw | ConvertFrom-Json).audio
+        foreach ($mode in $optionalAudio.Keys) {
+          if ($optionalAudio[$mode].song_sha256 -ne $commonAudio.song_sha256 -or
+              ($optionalAudio[$mode].presentation_cues | ConvertTo-Json -Compress -Depth 20) -ne
+              ($commonAudio.presentation_cues | ConvertTo-Json -Compress -Depth 20)) {
+            throw "Optional $mode does not preserve the exact Native song and cue identity"
+          }
+        }
+        $nativeCapture = "$build/native-capture"
+        New-Item -ItemType Directory -Force $nativeCapture | Out-Null
+        & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter
+        if ($LASTEXITCODE -ne 0 -or (Get-Item "$nativeCapture/tick_800.rgba32f").Length -ne 33177600) {
+          throw "Native did not produce the expected unqualified software capture without vendor libraries"
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
+    - name: Upload optional NW-17 Windows players (hardware not run)
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw17-reconstruction-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw17-reconstruction/delivery/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Locate native runtime inputs
       shell: pwsh
       run: |

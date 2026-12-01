@@ -3420,6 +3420,7 @@ def compile_package(
     image_width: int | None = None,
     image_height: int | None = None,
     generated_shaders_override: Sequence[GeneratedShader] | None = None,
+    film_reconstruction: bool = False,
 ) -> dict[str, Any]:
     """Compile a graph to a validated `.nwp` package and publish atomically."""
     output_path = Path(output_path)
@@ -3428,6 +3429,8 @@ def compile_package(
     film_dispatch = None
     film_workload = None
     film_roots = [root for root in _reachable_shader_roots(document) if root.operator_id == "nw.shader.film"]
+    if film_reconstruction and not film_roots:
+        raise CompilerError("reconstruction requires a production film")
     if film_roots:
         import nw13_film
         try:
@@ -3455,9 +3458,11 @@ def compile_package(
                     timing, _ = nw13_film.film_timing(scene, settings)
                     expected = nw13_film.history.sampled_shader_sources(
                         document, root, feedback, scene, timing, source_dispatch,
+                        reconstruction=film_reconstruction,
                     )
                 else:
-                    expected = {(root.node_id, entry): nw13_film.emit(
+                    emit_film = nw13_film.emit_reconstruction if film_reconstruction else nw13_film.emit
+                    expected = {(root.node_id, entry): emit_film(
                         document, root, entry_point=entry, **film_options,
                     ) for node_id, entry in actual_sources if node_id == root.node_id}
                     if len(expected) != 1:
@@ -3484,6 +3489,14 @@ def compile_package(
         raise CompilerError("failed to lower graph", diagnostics)
     if not generated:
         raise CompilerError("graph produced no shader specializations")
+    if film_reconstruction and generated_shaders_override is None:
+        if not film_dispatch or film_dispatch.profile != "production-v1" or len(generated) != 1:
+            raise CompilerError("reconstruction requires one production-v1 film raster")
+        shader = generated[0]
+        generated = [replace(shader, hlsl=nw13_film.emit_reconstruction(
+            document, film_roots[0], entry_point=shader.entry_point,
+            width=film_dispatch.width, height=film_dispatch.height,
+            thread_group=film_dispatch.thread_group, dispatch_groups=film_dispatch.groups))]
     if film_dispatch and film_dispatch.profile=="production-v1":
         # The render entry and preparation entry come from the same admitted
         # source. Keep the render shader at ID 1 (also the DXR replacement).

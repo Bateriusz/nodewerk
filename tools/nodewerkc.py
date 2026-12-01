@@ -31,6 +31,7 @@ import nwp_package  # noqa: E402
 import nw05_export  # noqa: E402
 import nw05_optimizer  # noqa: E402
 import nw06_export  # noqa: E402
+from nw17_reconstruction import MODE_NAMES as RECONSTRUCTION_MODES  # noqa: E402
 
 
 def _emit(payload: object, *, stream: object = sys.stdout) -> None:
@@ -327,6 +328,8 @@ def command_export(args: argparse.Namespace) -> int:
             frames_in_flight=args.frames_in_flight,
             player_template=args.player_template or "",
             audio_song_path=getattr(args, "audio_song", None) or "",
+            reconstruction_mode=getattr(args, "reconstruction", "native"),
+            streamline_include_dir=getattr(args, "streamline_include_dir", None) or "",
             allow_optional_profiles=(
                 args.allow_optional_profiles
                 or bool(args.optional_profile)
@@ -620,6 +623,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="allow optional profiles to be emitted separately",
     )
     export.add_argument("--audio-song", help="optional NWAS v1 source song JSON")
+    export.add_argument(
+        "--reconstruction",
+        choices=RECONSTRUCTION_MODES,
+        default="native",
+        help="separate production film reconstruction profile (default: native)",
+    )
+    export.add_argument(
+        "--streamline-include-dir",
+        help="local pinned Streamline public headers for optional Windows reconstruction",
+    )
     export.add_argument(
         "--player-template",
         help="specialized player executable template to embed the package into",

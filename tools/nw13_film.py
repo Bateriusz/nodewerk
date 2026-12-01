@@ -749,6 +749,67 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
 
 
+def reconstruction_jitter_source():
+    """Shared phase for current color, authored History, and its film guides."""
+    return TEMPLATE.with_name("nw17_film_jitter.hlsl").read_text(encoding="utf-8")
+
+
+def _specialize_once(source, old, new):
+    # Fail closed if a subsequent edit moves an authored sample, changes the
+    # package ABI, or adds another affected sampling site.
+    if source.count(old) != 1:
+        raise ValueError(f"unrecognized production film source while specializing {old!r}")
+    return source.replace(old,new)
+
+
+def emit_reconstruction(document, root, *, entry_point, **dispatch):
+    """Jitter the real production film, including the authored particle overlay.
+
+    No always-on code or shader-identity changes in the independent Common
+    path. The caller admits an actual internal-resolution production graph.
+    """
+    source=emit(document, root, entry_point=entry_point, **dispatch)
+    if "#define RAY_SAMPLES " not in source:
+        raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
+    source=_specialize_once(source, "float3 sceneSample(", reconstruction_jitter_source()+"\nfloat3 sceneSample(")
+    source=_specialize_once(source, "(float2(pixel)+jitter)/", "(float2(pixel)+jitter+nw17Jitter(t))/")
+    if "float2 delta=(pixel-disc.xy)" in source:
+        source=_specialize_once(source, "slot/TILE_WIDTH))+.5;", "slot/TILE_WIDTH))+.5+nw17Jitter(t);")
+    return source
+
+
+def emit_guides(document, root, *, entry_point="FilmGuides", **dispatch):
+    """Independent ordinary NWP compute pass; same prepared table and root.
+
+    b0: present tick, previous successful vendor input (UINT_MAX resets),
+    x/y jitter in input pixel units (float bits). t0: NFS1, u1: prepared,
+    u0: tightly packed float4[internal height][internal width] (no header).
+    """
+    source=emit_reconstruction(document,root,entry_point=entry_point,**dispatch)
+    source=_specialize_once(source, "{ uint presentationTick; }",
+                            "{ uint presentationTick, nw17PreviousTick; float2 nw17GuideJitter; }")
+    a="float3 sceneSample("
+    b="#define TILE_WIDTH"
+    if source.count(a)!=1 or source.count(b)!=1:
+        raise ValueError("unrecognized production primary sample/tile boundaries")
+    source=source[:source.index(a)]+TEMPLATE.with_name("nw17_film_guides.hlsl").read_text(encoding="utf-8")+"\n"+source[source.index(b):]
+    if "float2 delta=(pixel-disc.xy)" in source:
+        # Accumulate front-to-back coverage in the original tinting order.
+        # Neither additive bloom nor reflected light is opaque geometry.
+        source=_specialize_once(source, "tile[slot]=lerp(tile[slot],tint,maxCoverage[slot]);",
+            "tile[slot].x=lerp(tile[slot].x,1.0,maxCoverage[slot]);")
+        source=_specialize_once(source, "+.5+nw17Jitter(t);", "+.5+nw17GuideJitter;")
+    tail="    float3 color=tile[local.x+local.y*TILE_WIDTH];"
+    if source.count(tail)!=1:
+        raise ValueError("unrecognized production tile output")
+    return source[:source.index(tail)]+"""    uint slot=local.x+local.y*TILE_WIDTH;
+    float3 guide=tile[slot];
+    outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,
+        asuint(float4(nw17DeviceDepth(tileDepth[slot],cam),guide.yz,guide.x)));
+}
+"""
+
+
 class FrameOracle:
     """One authored CPU renderer shared by Studio and evidence."""
     def __init__(self, document, root, *, width=None, height=None):

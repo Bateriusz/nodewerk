@@ -69,3 +69,9 @@ tools/nw08_windows_integration.py text eol=lf
 tests/test_nw08_film_retime.py text eol=lf
 docs/nw08-studio-authoring-editor.md text eol=lf
 references/operator_catalog/README.md text eol=lf
+
+# These NW-17 text inputs are compiled, hashed, or included in build evidence.
+shaders/nw13/nw17_film_guides.hlsl text eol=lf
+shaders/nw13/nw17_film_jitter.hlsl text eol=lf
+shaders/nw17/reconstruction_io.hlsl text eol=lf
+tools/nw17_reconstruction.py text eol=lf

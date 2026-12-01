@@ -1,6 +1,7 @@
 """Static product groups, exact source selection and final Actions verdict. No scheduler."""
 from __future__ import annotations
 import argparse
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
@@ -14,13 +15,20 @@ import production_targets
 
 SHA = re.compile(r"[0-9a-f]{40}")
 PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
-GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "compact", "gpu", "work_graphs", "core", "film", "inspection", "native")
+GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "compact", "gpu", "work_graphs", "core", "film", "inspection", "native", "reconstruction")
 JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
-        "windows-production": ("release",), "windows-authoring": ("studio","geometry","compact"),
+        "windows-production": ("release",), "windows-authoring": ("studio","geometry","compact","reconstruction"),
         "windows-film": ("film",), "windows-native-proofs": ("core","gpu","work_graphs"),
         "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
 DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
+RECONSTRUCTION_INPUTS = (
+    "CMakeLists.txt", "CMakePresets.json", "cmake/**", "shaders/nw13/**", "shaders/nw17/**",
+    "src/player/**", "src/package/**", "src/studio/**", "tools/nw03_compiler.py", "tools/nw05_export.py",
+    "tools/nodewerkc.py", "tools/nwp_package.py", "tools/nw08_authoring_runtime_overlay.py",
+    "tools/nw08_preview.py", "tools/nw13_*.py", "tools/nw17_*.py", "tools/film_*.py",
+    "productions/nw15/**", "tests/nw17_*", "tests/test_nw17_*.py",
+)
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -52,6 +60,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
               "gpu":"nw11" in scopes, "film":"nw13" in scopes, "inspection":"nw13" in scopes,
               "native":"nw13" in scopes, "work_graphs":"nw13" in scopes and
               (result.full_regression or bool(scopes & {"core","nw01","nw11"}) or any("work_graph" in p or "work-graph" in p for p in paths))}
+    groups["reconstruction"] = not docs and (
+        bool(bad_diff or result.full_regression or result.fail_safe)
+        or any(fnmatchcase(path, pattern) for path in paths for pattern in RECONSTRUCTION_INPUTS)
+    )
     # A content-only iteration on the native production changes neither the historical small
     # graph nor the 320x180 inspection graph. Its own export, independent builds/crops and
     # the full portable suite remain mandatory. A shared song/scene is *not* isolated.
@@ -70,7 +82,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
                 "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
                 "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
             groups[k] = True
-    groups["release"] = any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native"))
+    groups["release"] = any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu"})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,

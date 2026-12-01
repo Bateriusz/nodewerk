@@ -3587,6 +3587,7 @@ def _validate_cross_references(
     initialization: Sequence[Instruction],
     frame: Sequence[Instruction],
     shaders: Sequence[ShaderRecord],
+    parameters: Sequence[ParameterRecord],
     diagnostics: list[dict[str, Any]],
 ) -> None:
     actual_init = sorted({instruction.opcode for instruction in initialization})
@@ -3661,7 +3662,41 @@ def _validate_cross_references(
         and instruction.operands
         and instruction.operands[-1].type == "shader_ref"
     }
+    # One optional film guide is dispatched by PackagePlayer with independent
+    # vendor temporal state, never by the authored frame instruction stream.
+    prefix = "nw17.reconstruction."
+    reconstruction = [p for p in parameters if p.name.startswith(prefix)]
+    guides = [s for s in shaders if s.entry_point == "FilmGuides"]
+    guide_id = None
+    if reconstruction or guides:
+        fields = {"version", "mode", "width", "height", "tone_enabled", "exposure", "gamma"}
+        valid = (
+            len(reconstruction) == len(fields)
+            and {p.name[len(prefix):] for p in reconstruction} == fields
+            and all(p.type == "uint" and p.phase == "initialization"
+                    and p.component_count == 1 and len(p.value) == 4 for p in reconstruction)
+            and len(guides) == 1
+            and any(p.type == "film_scene_v1" for p in parameters)
+            and any(s.entry_point == "FilmPrepare" and s.root_signature_id == 1
+                    and s.shader_id in pipeline_shaders and s.shader_id in dispatched_shaders
+                    for s in shaders)
+        )
+        if valid:
+            s = guides[0]
+            if (s.target, s.family, s.root_signature_id, s.thread_group_x,
+                    s.thread_group_y, s.thread_group_z, s.flags) == ("cs_6_0", "compute.math_noise", 1, 8, 8, 1, 0) and (
+                    s.shader_id not in pipeline_shaders
+                    and s.shader_id not in dispatched_shaders
+                    and s.shader_id not in init_dispatched_shaders):
+                guide_id = s.shader_id
+        if guide_id is None:
+            diagnostics.append(package_diagnostic(
+                "package_reconstruction_guide", "invalid player-owned film reconstruction guide",
+                section=SECTION_FRAME,
+            ))
     for shader in shaders:
+        if shader.shader_id == guide_id:
+            continue
         if shader.shader_id not in pipeline_shaders:
             diagnostics.append(
                 package_diagnostic(
@@ -3744,6 +3779,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         package.initialization,
         package.frame,
         package.shaders,
+        package.parameters,
         diagnostics,
     )
     if package.flags & 1:

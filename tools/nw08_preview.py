@@ -498,6 +498,7 @@ class PreviewExportBundle:
     node_shader_identities: Mapping[str, str] = field(default_factory=dict)
     export_report: Mapping[str, Any] = field(default_factory=dict)
     audio_voice_budget: int | None = None
+    reconstruction_mode: str = "native"
 
 
 def _preview_voice_budget(artifact: Any) -> int | None:
@@ -787,6 +788,9 @@ class RuntimePackageExporter:
             fallback_width=width,
             fallback_height=height,
         )
+        reconstruction = artifact.manifest.get("reconstruction")
+        if reconstruction is not None:
+            capture_width, capture_height = reconstruction["output_extent"]
         if self.mode == "package-host":
             package_path = work_directory / "edited-preview.nwp"
             package_path.write_bytes(artifact.package_bytes)
@@ -794,6 +798,7 @@ class RuntimePackageExporter:
                 package_sha256=package_sha,
                 package_path=package_path,
                 audio_voice_budget=_preview_voice_budget(artifact),
+                reconstruction_mode=settings.reconstruction_mode,
                 capture_width=capture_width,
                 capture_height=capture_height,
                 shader_identity=shader_identity,
@@ -816,6 +821,7 @@ class RuntimePackageExporter:
             binding_identity=binding_identity,
             node_shader_identities=node_shader_identities,
             export_report=result.to_dict(),
+            reconstruction_mode=settings.reconstruction_mode,
         )
 
 
@@ -1167,6 +1173,7 @@ class AuthoringRuntimeSession:
         capture_dir: Path,
         stats_path: Path,
         command: Sequence[str] | None = None,
+        discontinuity: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
             if self._lost:
@@ -1175,7 +1182,8 @@ class AuthoringRuntimeSession:
                 )
             if self._persistent:
                 return self._render_session(
-                    tick=tick, capture_dir=capture_dir, stats_path=stats_path
+                    tick=tick, capture_dir=capture_dir, stats_path=stats_path,
+                    discontinuity=discontinuity,
                 )
             if command is None:
                 raise RuntimeSessionError(
@@ -1225,6 +1233,7 @@ class AuthoringRuntimeSession:
         tick: int,
         capture_dir: Path,
         stats_path: Path,
+        discontinuity: bool = False,
     ) -> dict[str, Any]:
         if (
             self._last_render_tick is not None
@@ -1258,7 +1267,8 @@ class AuthoringRuntimeSession:
                     + json.dumps(rewind_response, sort_keys=True)
                 )
         self._last_render_tick = tick
-        self._write(f"render {tick}")
+        action = "seek" if discontinuity else "render"
+        self._write(f"{action} {tick}")
         response = self._read_response(timeout=300.0)
         self._renders += 1
         response["tick"] = tick
@@ -1587,6 +1597,19 @@ class WindowsRuntimePreviewBackend:
         self._prepared_key: str = ""
         self._prepared_export_duration_ms: float | None = None
         self._lock = threading.RLock()
+        self._seek_lock = threading.Lock()
+        self._seek_tick: int | None = None
+
+    def request_reconstruction_seek(self, tick: int) -> None:
+        with self._seek_lock:
+            self._seek_tick = tick
+
+    def _take_reconstruction_seek(self, tick: int) -> bool:
+        with self._seek_lock:
+            if self._seek_tick != tick:
+                return False
+            self._seek_tick = None
+            return True
 
     # -- device/session state --------------------------------------------
     @property
@@ -1906,11 +1929,14 @@ class WindowsRuntimePreviewBackend:
                 )
             ]
             start = time.perf_counter()
+            discontinuity = self._take_reconstruction_seek(tick)
+            uses_reconstruction = bundle.reconstruction_mode != "native"
             response = self._session.render(
                 tick=tick,
                 capture_dir=capture_dir,
                 stats_path=stats_path,
                 command=command,
+                **({"discontinuity": True} if discontinuity and uses_reconstruction else {}),
             )
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             timings.append(

@@ -100,6 +100,25 @@ target_include_directories(nw08_player_bootstrap PUBLIC
 )
 target_compile_definitions(nw08_player_bootstrap PRIVATE
   NW08_AUTHORING_RUNTIME=1)
+option(NW_ENABLE_DLSS "Build optional Windows reconstruction for Studio" OFF)
+set(NW_STREAMLINE_INCLUDE_DIR "" CACHE PATH "Pinned Streamline 2.14.16 public include directory")
+if(NW_ENABLE_DLSS)
+  foreach(_nw17_header IN ITEMS sl.h sl_dlss.h sl_security.h)
+    if(NOT EXISTS "${NW_STREAMLINE_INCLUDE_DIR}/${_nw17_header}")
+      message(FATAL_ERROR "Studio reconstruction requires pinned Streamline headers (missing ${_nw17_header})")
+    endif()
+  endforeach()
+  foreach(_nw17_header IN ITEMS nw17_dlss_inputs_dxil.h nw17_dlss_output_dxil.h)
+    if(NOT EXISTS "${_nw08_runtime_generated}/${_nw17_header}")
+      message(FATAL_ERROR "Build root targets nw17_dlss_inputs and nw17_dlss_output with NW_ENABLE_DLSS=ON first")
+    endif()
+  endforeach()
+  target_sources(nw08_player_bootstrap PRIVATE
+    "${NW_STUDIO_ROOT}/src/player/dlss_render.cpp"
+    "${NW_STUDIO_ROOT}/src/player/dlss_vendor.cpp")
+  target_include_directories(nw08_player_bootstrap SYSTEM PRIVATE "${NW_STREAMLINE_INCLUDE_DIR}")
+  target_compile_definitions(nw08_player_bootstrap PRIVATE NW_ENABLE_DLSS=1)
+endif()
 nw_apply_player_profile(nw08_player_bootstrap)
 target_link_libraries(nw08_player_bootstrap PUBLIC
   d3d12 dxgi user32 kernel32)

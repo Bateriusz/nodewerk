@@ -165,6 +165,8 @@ public:
     // the actual buffer -> texture presentation stage without changing the
     // established frame.present resource contract.
     ExitCode readbackDisplayOutput(std::vector<std::uint8_t>* bytes);
+    // Explicit transport seeks must not inherit the previous vendor frame.
+    void resetReconstructionHistory() noexcept;
     ExitCode resize(std::uint32_t width, std::uint32_t height);
     ExitCode shutdown();
 
@@ -208,7 +210,9 @@ public:
         return present_resource_id_;
     }
     // Presentation source geometry resolved from the validated package.  The
-    // explicit flag distinguishes package-provided dimensions from the legacy
+    // optional vendor path reports the actual reconstructed image, not its
+    // lower-resolution authored input. The explicit flag distinguishes
+    // package-provided dimensions from the legacy
     // pixel-count inference used by older packages without geometry
     // parameters.
     std::uint32_t present_source_width() const noexcept {

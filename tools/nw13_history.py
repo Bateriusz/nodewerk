@@ -157,7 +157,7 @@ def composite(current, previous, *, width, height, weight, depth_tolerance):
     return result
 
 
-def emit_composite(spec, scene, timing, width, height, *, packed=False):
+def emit_composite(spec, scene, timing, width, height, *, packed=False, reconstruction=False):
     import nw13_film
 
     boundaries = "" if packed else " || ".join(f"(past<{tick}u && tick>={tick}u)" for tick in reset_ticks(scene, timing)) or "false"
@@ -175,10 +175,27 @@ def emit_composite(spec, scene, timing, width, height, *, packed=False):
         {
             Camera now = readPreparedCamera(0u);
             Camera before = readPreparedCamera(preparedStride());""")
+    if reconstruction:
+        if not packed:
+            raise ValueError("DLSS/DLAA sampled History requires prepared production cameras")
+        # Authored History uses the quantized predecessor, independently of
+        # the previous frame submitted to DLSS; correct for both sample offsets.
+        original_uv = "(float2(id.xy)+0.5)/float2(WIDTH,HEIGHT)"
+        original_prior = "if (all(prior>=0) && all(prior<1)) {\n                        uint2 q = uint2(prior*float2(WIDTH,HEIGHT));"
+        if original_uv not in template or original_prior not in template:
+            raise ValueError("sampled History shader no longer has the expected reprojection coordinates")
+        template = template.replace(original_uv,
+            "(float2(id.xy)+0.5+nw17Jitter(min(presentationTick,DURATION)))/float2(WIDTH,HEIGHT)")
+        template = template.replace(original_prior,
+            "float2 priorPixel = prior*float2(WIDTH,HEIGHT) - "
+            "nw17Jitter((min(presentationTick,DURATION)/STEP_TICKS-1u)*STEP_TICKS);\n"
+            "                    if (all(priorPixel>=0) && all(priorPixel<float2(WIDTH,HEIGHT))) {\n"
+            "                        uint2 q = uint2(priorPixel);")
     return template.replace(
         "/* SETTINGS */", "\n".join((
             f"#define WIDTH {width}", f"#define HEIGHT {height}",
             f"#define DURATION {scene.duration_ticks}u", f"#define STEP_TICKS {STEP_TICKS}u",
+            *((nw13_film.reconstruction_jitter_source(),) if reconstruction else ()),
             f"#define WEIGHT {nw13_film._literal(spec.weight)}",
             f"#define DEPTH_TOLERANCE {nw13_film._literal(spec.depth_tolerance)}",
             f"bool resetBetween(uint past, uint tick) {{ return {boundaries}; }}" if not packed else "",
@@ -187,16 +204,17 @@ def emit_composite(spec, scene, timing, width, height, *, packed=False):
               TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if packed else nw13_film._camera(scene))
 
 
-def sampled_shader_sources(document, root, spec, scene, timing, dispatch):
+def sampled_shader_sources(document, root, spec, scene, timing, dispatch, *, reconstruction=False):
     """Versioned sample and composition sources for the same admitted raster."""
     import nw13_film
 
+    emit_film = nw13_film.emit_reconstruction if reconstruction else nw13_film.emit
     sources = {
-        ("nw13.0.sample." + root.node_id, "FilmSample"): nw13_film.emit(
+        ("nw13.0.sample." + root.node_id, "FilmSample"): emit_film(
             document, root, entry_point="FilmSample", thread_group=dispatch.thread_group,
             dispatch_groups=dispatch.groups, width=dispatch.width, height=dispatch.height,
         ),
-        ("nw13.1.compose." + spec.node_id, "FilmFeedback"): emit_composite(spec, scene, timing, *dispatch.extent,packed=dispatch.profile=="production-v1"),
+        ("nw13.1.compose." + spec.node_id, "FilmFeedback"): emit_composite(spec, scene, timing, *dispatch.extent,packed=dispatch.profile=="production-v1", reconstruction=reconstruction),
     }
     if dispatch.profile=="production-v1":
         sources[("nw13.2.prepare."+root.node_id,"FilmPrepare")]=sources[("nw13.0.sample."+root.node_id,"FilmSample")]
@@ -208,7 +226,7 @@ def sampled_shader_sources(document, root, spec, scene, timing, dispatch):
 
 def build_stateful_package(document, *, optimized, allow_test_payloads, frames_in_flight,
                            packaged_checkpoint_ticks, dxc_executable, optimization,
-                           allow_unpinned_dxc, cache_dir):
+                           allow_unpinned_dxc, cache_dir, reconstruction=False):
     """Lower the typed views into the existing History + frame-command ABI."""
     from dataclasses import replace
     import struct
@@ -229,7 +247,8 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
         width, height = dispatch.extent
         timing, _ = nw13_film.film_timing(scene, settings)
         group = dispatch.thread_group
-        sources = sampled_shader_sources(document, root_node, spec, scene, timing, dispatch)
+        sources = sampled_shader_sources(document, root_node, spec, scene, timing, dispatch,
+                                         reconstruction=reconstruction)
         generated = [
             compiler.GeneratedShader(
                 specialization_id="nw13.0.sample." + spec.film_id, entry_point="FilmSample", target="cs_6_0",
@@ -257,6 +276,7 @@ def build_stateful_package(document, *, optimized, allow_test_payloads, frames_i
             compiled = compiler.compile_package(
                 document.source_name, path, document=document,
                 generated_shaders_override=generated,
+                film_reconstruction=reconstruction,
                 shader_thread_group=group, dispatch_groups=dispatch.groups,
                 image_width=width, image_height=height,
                 semantic_digest_override=optimized.materialized_semantic_digest(),
