@@ -68,6 +68,7 @@ def prepare(document, mode: str):
         raise ValueError(f"unknown reconstruction mode '{mode}'")
     if mode == "native":
         return document, None
+    import film_title_layers
     import nw13_film
 
     roots = compiler._reachable_shader_roots(document)
@@ -82,6 +83,7 @@ def prepare(document, mode: str):
     extent = (1280, 720) if mode == "dlss-quality" else FULL_HD
     product = json.loads(root.params["production"][0])
     effects = product.get("effects", {})
+    film_title_layers.require_vendor_compatible(effects)
     tone = effects.pop("tonemap", None)
     if tone is not None and (not isinstance(tone, dict) or tone.get("operator", "reinhard") != "reinhard"):
         raise ValueError("DLSS/DLAA only supports the existing film Reinhard tone curve")

@@ -54,7 +54,11 @@ HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 LUID = re.compile(r"[0-9a-fA-F]{8}:[0-9a-fA-F]{8}")
 PRESENTMON_WARMUP_MS = 1000
-MAX_NATIVE_SONG_SECONDS = 180
+LOCAL_VIDEO_MEMORY_ENV = "NODEWERK_NW14_LOCAL_VIDEO_MEMORY"
+# A physical sample keeps one foreground player/window and one continuous
+# PresentMon trace. Reuse the shared ordinary NWAS continuous-song envelope
+# for this bounded QA operation, even when a scalable NWAS can be longer.
+MAX_NATIVE_CAPTURE_TICKS = audio_song.MAX_SONG_TICKS
 # Native steady_clock endpoints are truncated to microseconds. Two endpoint
 # subtractions introduce <1 microsecond interval error (not 1 millisecond).
 NATIVE_MS_LIMIT = 1000 / 60 + .001
@@ -543,6 +547,18 @@ def counter(source: str, key: str) -> int | None:
     return int(values[0]) if len(values) == 1 else None
 
 
+def local_video_memory_snapshot(stdout: str) -> dict:
+    rows=re.findall(r"^NW14_LOCAL_VIDEO_MEMORY_BYTES=([^\r\n]*)\r?$",stdout,re.M)
+    if not rows:
+        return unavailable("not_emitted_by_native_player")
+    if rows==["unavailable"]:
+        return unavailable("selected_adapter_dxgi_local_query_unavailable")
+    if len(rows)!=1 or not re.fullmatch(r"[0-9]{1,20}",rows[0]) or int(rows[0])>0xffffffffffffffff:
+        return unavailable("invalid_process_scoped_video_memory_observation")
+    return {"status":"observed","bytes":int(rows[0]),"scope":"current_process_selected_adapter_dxgi_local_node_0",
+            "sample":"after_unmeasured_playback_before_player_shutdown"}
+
+
 def device_report(output: Path, launch: dict, adapter: dict, driver: str, *, logs=None) -> dict:
     stdout_bytes, stderr_bytes = logs if logs is not None else (
         (output / "stdout.bin").read_bytes(), (output / "stderr.bin").read_bytes())
@@ -562,6 +578,7 @@ def device_report(output: Path, launch: dict, adapter: dict, driver: str, *, log
         "native_startup_us": counter(stdout, "NW13_STARTUP_US"),
         "managed_committed_bytes": counter(stdout, "NW13_MANAGED_COMMITTED_BYTES"),
         "acceleration_structure_bytes": counter(stdout, "NW13_AS_COMMITTED_BYTES"),
+        "local_video_memory": local_video_memory_snapshot(stdout),
         "successful_present_calls": counter(stdout, "NW05_PRESENTS"),
         "frames_rendered": counter(stdout, "NW05_FRAMES"),
         "present_sync_interval": counter(stdout, "NW05_PRESENT_SYNC_INTERVAL"),
@@ -765,7 +782,7 @@ def native_playback_limits(source: dict, exact_nwas: bytes) -> tuple[int, int, i
     """Bound separate player and collector windows to the verified 48 kHz song."""
     ticks = source.get("duration_ticks")
     if (source.get("tick_rate_hz") != 48000 or type(ticks) is not int
-            or not 0 < ticks <= MAX_NATIVE_SONG_SECONDS * 48000):
+            or not 0 < ticks <= MAX_NATIVE_CAPTURE_TICKS):
         raise HandoffError("invalid or oversized native song timing source")
     if audio_song.decode_song(exact_nwas)["duration_ticks"] != ticks:
         raise HandoffError("authored duration differs from the embedded NWAS clock")
@@ -865,7 +882,8 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             "unsupported" if tier is film.NativeRaytracingTier.NOT_SUPPORTED else "reported")
         shader_model = selection["highest_shader_model"]
         report["host"]["shader_model"] = f"D3D12_SHADER_MODEL_{shader_model}" if shader_model else None
-        env = {**os.environ, "NODEWERK_ADAPTER_LUID": adapter["adapter_luid"]}
+        env = {key:value for key,value in os.environ.items() if key.upper()!=LOCAL_VIDEO_MEMORY_ENV}
+        env["NODEWERK_ADAPTER_LUID"] = adapter["adapter_luid"]
         size, ticks, thresholds = values["render_size"], values["ticks"], values["tolerances"]
         run_root = raw / "runs"
         run_root.mkdir()
@@ -897,7 +915,8 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
             window = "--borderless" if native_run else "--maximized"
             args = [window,"--audio-evidence"] if native_run else [window,"--frames","420" if collect_timing else "120"]
             if native_run:
-                pilot = execute([check_arm(), *args], lane/"visible", cwd=lane,env=env,timeout=playback_timeout)
+                pilot = execute([check_arm(), *args], lane/"visible", cwd=lane,
+                                env={**env,LOCAL_VIDEO_MEMORY_ENV:"1"},timeout=playback_timeout)
             else:
                 pilot = execute([check_arm(), *args], lane/"visible", cwd=lane,env=env,timeout=45,presentmon=presentmon)
             native = device_report(lane / "visible", pilot, adapter, snapshot["driver_version"])
@@ -929,7 +948,9 @@ def run(*, root: Path, output: Path, index_sha: str, revision: str, tree: str, a
                     sample = native_sample(folder,launch,device_report(folder,launch,adapter,snapshot["driver_version"]),size,
                                            bundle_identity=index_sha,song_ticks=song_ticks)
                     samples.append(sample)
-            metrics["vram_bytes"] = unavailable("no_process_scoped_video_memory_observation")
+            metrics["vram_bytes"] = (native["local_video_memory"] if native_run and shown else
+                                     unavailable("unqualified_native_playback" if native_run else
+                                                 "no_process_scoped_video_memory_observation"))
             budget = {}
             for slot, key in (("managed_committed_bytes", "max_memory_bytes"),
                               ("acceleration_structure_bytes", "max_as_bytes")):

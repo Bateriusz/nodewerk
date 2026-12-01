@@ -564,7 +564,7 @@ void FILM_ENTRY(uint3 pixel:SV_DispatchThreadID, uint3 group:SV_GroupID, uint la
     color=max(color,0)*EXPOSURE;
     color=pow(color/(1+color),1.0/GAMMA);
 #endif
-#if FILM_CAPTURE_DEPTH
+/* FILM_TITLE_COMPOSITE */#if FILM_CAPTURE_DEPTH
     outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(color,tileDepth[local.x+local.y*TILE_WIDTH])));
 #else
     outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(color,1)));

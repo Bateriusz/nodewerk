@@ -17,6 +17,7 @@ import nw13_particles as particles
 import nw13_scene as scenes
 import nwp_package as nwp
 import film_surface_mask
+import film_title_layers
 
 OPERATOR = "nw.shader.film"
 LIBRARY = "nw.geom.library"
@@ -183,6 +184,20 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+def _environment(rendering, production):
+    if "environment" not in rendering:
+        return {}
+    value=rendering["environment"]
+    if not production or not isinstance(value,dict) or set(value)!={"sky_radiance","ambient_floor"}:
+        raise ValueError("film environment requires production-v1 sky_radiance and ambient_floor")
+    sky=value["sky_radiance"]
+    ambient=value["ambient_floor"]
+    if (not isinstance(sky,list) or len(sky)!=3 or any(type(v) not in (int,float) or not 0<=v<=1 for v in sky)
+            or type(ambient) not in (int,float) or not 0<=ambient<=1):
+        raise ValueError("film environment values must be finite RGB and ambient radiance in [0,1]")
+    return value
+
+
 def admit_film(document, root, **dispatch_options):
     tree, recipes = graph_geometry(document, root)
     settings = json.loads(root.params["production"][0])
@@ -218,6 +233,7 @@ def admit_film(document, root, **dispatch_options):
     ray_length = float(rendering["max_distance"])
     epsilon = float(rendering["epsilon"])
     production = dispatch.profile=="production-v1"
+    scene.film_environment = _environment(rendering, production)
     if not production and any(m.surface_mask for m in scene.materials.values()):
         raise ValueError("surface masks require production-v1 film lowering")
     if production:
@@ -266,11 +282,33 @@ def admit_film(document, root, **dispatch_options):
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
+    title_source=effects.get("title_layers",[])
+    if film_title_layers.authored(effects) and (not production or feedback is not None):
+        raise ValueError("title layers and scene_fade require production-v1 without temporal feedback")
+    limits=film_resources.policy(rendering) if production else None
+    static_limit=min(limits["max_scene_bytes"],nwp.MAX_BLOB_BYTES) if limits else 0
+    titles=film_title_layers.parse(title_source,scene.duration_ticks,
+                                   work_limit=limits["max_pixel_iterations"] if limits else 0,static_limit=static_limit)
+    fade=film_title_layers.parse_scene_fade(effects["scene_fade"],scene.duration_ticks) if "scene_fade" in effects else None
+    scene.film_title_layers = titles
+    scene.film_scene_fade = fade
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
     if production:
         scene.film_tree=_bounds_tree(scene,bounds,epsilon)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
+        if titles or fade:
+            # Static text never comes from a buffer or per-pixel string
+            # scan. Budget the worst case, including every layer blend.
+            added = (16+64*len(titles) if titles else 0)+(8 if fade else 0)
+            count = workload["work_units"] + added
+            film_resources.require("worst pixel traversal and title iterations",count,workload["work_limit"],
+                                   "reduce title overlap or select a measured max_pixel_iterations")
+            literals=sum(8*len(layer.glyphs) for layer in titles)
+            film_resources.require("immutable scene and title constant bytes",workload["scene_table_bytes"]+literals,static_limit,
+                                   "reuse authored text or select a measured max_scene_bytes")
+            workload.update(work_units=count, max_display_work_per_pixel=added,
+                            title_layers=len(titles), title_literal_bytes=literals)
         import film_numeric
         # The configured scene-table envelope also bounds the offline camera
         # proof's record-sized work units; not a limit on authored shot count.
@@ -386,6 +424,21 @@ def film_timing(scene, settings):
     timeline = scenes.compile_film_timeline(scene, settings.get("transport_script", {}))
     _,onsets=film_effects.flashes(scene,settings,timeline)
     return timeline,onsets
+
+
+def native_proof_ticks(fixed, timeline, light_onsets):
+    """The actual finite capture inventory, including automatic obligations."""
+    required={"cut","freeze","reverse","resume"}
+    requested=[*fixed,*(event["presentation_tick"] for event in timeline.events
+                        if event["kind"] in required),*light_onsets]
+    if any(type(t) is not int or not 0<=t<=0xffffffff for t in requested):
+        raise ValueError("native proof ticks must be exact uint presentation times")
+    ticks=sorted(set(requested))
+    # Existing shared handoff inventory bound. Fail before any export or
+    # capture instead of emitting a sealed bundle the verifier cannot admit.
+    if not 1<=len(ticks)<=32:
+        raise ValueError(f"film requires 1..32 distinct native proof ticks after cuts, retimes and light onsets; got {len(ticks)}")
+    return ticks
 
 
 def compile_film_song(song, document):
@@ -721,7 +774,18 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         envelope=4*(extent+(rendering["reflection_bounces"]+2)*(rendering["max_distance"]+16*rendering["epsilon"]))
         if math.isfinite(envelope) and envelope<=1048576:
             refit_coord_limit=envelope
+    titles=film_title_layers.emit(scene.film_title_layers,_literal)
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
+    if environment:=scene.film_environment:
+        template=_specialize_once(template,"float3(0.10,0.14,0.22)",_literal(environment["sky_radiance"]))
+        template=_specialize_once(template,"0.025+m.base",_literal(environment["ambient_floor"])+"+m.base")
+    composite=""
+    if scene.film_scene_fade:
+        a,b=scene.film_scene_fade
+        composite=f"    if(t>{a}u)color*=float({b}u-min(t,{b}u))/{_literal(b-a)};\n"
+    if titles:
+        composite+="    color=filmTitlePixel(color,pixel.xy,t);\n"
+    template=template.replace("/* FILM_TITLE_COMPOSITE */",composite)
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
@@ -752,7 +816,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         _packed_functions(scene,names) if production else _objects(scene,bounds,recipes,names,rendering["epsilon"],shared=shared),
         f"#define LIGHT_COUNT {len(scene.lights)}u" if production else _lights(scene,settings,onsets),
         "" if production else _qualification_particle_code(emitter,scene),
-    ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
+    )) + ("\n" + titles if titles else "")).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
 
 
@@ -775,6 +839,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     No always-on code or shader-identity changes in the independent Common
     path. The caller admits an actual internal-resolution production graph.
     """
+    effects=json.loads(root.params["production"][0]).get("effects",{})
+    film_title_layers.require_vendor_compatible(effects)
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define RAY_SAMPLES " not in source:
         raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
@@ -830,7 +896,8 @@ class FrameOracle:
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
-                                             production_resources=dispatch.profile=="production-v1", **{
+                                             production_resources=dispatch.profile=="production-v1",
+                                             **self.scene.film_environment, **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
                                             "shadows", "reflection_bounces", "miss_radiance")
         })
@@ -866,6 +933,8 @@ class FrameOracle:
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
             depth = [depth[i] for i in indexes]
+        film_title_layers.fade_scene(image,tick,self.scene.film_scene_fade)
+        film_title_layers.composite(self.scene.film_title_layers,tick,self.width,self.height,image,(x0,y0,x1,y1))
         return image, depth, scenes.camera_state(self.scene, tick, action_tick=action)
 
     def render_crop(self, tick, region):

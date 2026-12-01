@@ -83,6 +83,56 @@
         }
       ]
     },
+    "nw19.the_cube": {
+      "manifest": "productions/nw19/the-cube.production.json",
+      "graph_authority": "imported",
+      "additional_inputs": [
+        {
+          "path": "productions/nw19/the-cube.cues.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw19/README.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw19/initial-gap-matrix.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw19/kb-reference-preview.v1.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw19/production-coverage.v1.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/coverage.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw19/sopho-ab.v1.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/author.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/clock.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/sopho_score.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/evidence.py",
+          "role": "reference-metadata"
+        }
+      ]
+    },
     "scale.latchkey": {
       "manifest": "fixtures/film-scale/latchkey.study.json",
       "graph_authority": "derived-from-tracked-json",

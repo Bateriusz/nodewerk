@@ -56,3 +56,13 @@ The hash-verified song source defines the nominal measurement interval (288,000 
 The new acceleration is chosen by the authored `production-v1` profile, including its intermediate presets. The 48×27 WARP verification and 320×180 inspection controls still use the same bounded reference shaders as the merged NW-13 baseline and retain their independent tests. This avoids making the CPU WARP driver exercise production-only workgroup compaction and traversal in the longstanding reference gate; it does not replace native physical checks on the optimized shaders.
 
 DXR is an optional broad phase: it collects only swept AABB candidate IDs without committing procedural hits during traversal, then evaluates the same authored order and solid fields as the portable variant. The native bundle build can finish even when an unrelated hosted reference smoke fails; the workflow remains red in that case, and the artifact is still only an input for independent physical validation.
+
+
+A supporting `vram_bytes` observation is a **single** current-process [DXGI LOCAL node-0 usage snapshot](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo) of the selected adapter after the complete
+unmeasured visible playback and before player teardown. The verifier reports
+it only if that playback, its bound adapter and audio/foreground checks
+qualify. It does not ask for any snapshot from timed repeats or fixed-tick
+captures, issue a GPU wait, or add a run. A query returning zero is reported
+as zero, older artifacts without a marker and DXGI query failures remain
+unavailable. This is neither a peak VRAM measurement nor the separate
+managed committed allocation budget.

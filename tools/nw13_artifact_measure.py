@@ -365,10 +365,10 @@ def _native_frame_set(document, parsed_graph, source, directory, adapter, *, com
     width, height = dimensions = tuple(document["rendering"][axis] for axis in ("width", "height"))
     tolerance = document["rendering"]["tolerances"]
     timeline, onsets = nw13_film.film_timing(scene, settings)
-    ticks = sorted({*document["fixed_ticks"], *(event["presentation_tick"] for event in timeline.events
-                    if event["kind"] in {"cut", "freeze", "reverse", "resume"}), *onsets})
-    if not ticks or len(ticks) > 32:
-        raise evidence.EvidenceError("film requires 1..32 distinct native proof ticks")
+    try:
+        ticks=nw13_film.native_proof_ticks(document["fixed_ticks"],timeline,onsets)
+    except ValueError as exc:
+        raise evidence.EvidenceError(str(exc)) from exc
     rows, pixels = [], {}
     for tick in ticks:
         observation = _capture(_standalone(source), directory, dimensions, tick=tick, adapter=adapter)

@@ -47,6 +47,11 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     generated = (tmp_path/"export"/"common.player.cpp").read_text()
     for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
         assert fragment in generated
+    assert 'audio_evidence && !has_explicit_tick && !config.headless' in generated
+    assert 'GetEnvironmentVariableA("NODEWERK_NW14_LOCAL_VIDEO_MEMORY"' in generated
+    assert generated.count('player.sample_local_video_memory(&used)')==1
+    assert generated.index('bench.Report(')<generated.index('player.sample_local_video_memory(&used)')
+    assert generated.index('player.sample_local_video_memory(&used)')<generated.index('const auto shutdown = player.shutdown()')
     assert '--gpu-stage-profile' in generated
     assert '--gpu-stage-tick' in generated and '--gpu-stage-cold-history' in generated
     assert 'config.profile_history_reuse = !cold_history' in generated
@@ -458,11 +463,35 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     assert not (output/"determinism-diagnostic-error.json").exists()
 
 
-def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
+@pytest.mark.parametrize(
+    ("source_path", "additional_fields", "additional_paths"),
+    [
+        pytest.param(SOURCE, (), (), id="hotel-corridor"),
+        pytest.param(
+            "productions/nw19/the-cube.production.json",
+            ("geometry", "scene"),
+            (
+                "productions/nw19/the-cube.cues.json",
+                "docs/nw19/fr-062_party.inventory.v1.json",
+                "docs/nw19/fr-062_texts_kb.inventory.v1.json",
+                "docs/nw19/production-coverage.v1.json",
+                "references/operator_catalog/werkkzeug4.json",
+            ),
+            id="the-cube",
+        ),
+    ],
+)
+def test_native_provenance_sources_survive_checkout_with_autocrlf(
+    tmp_path, source_path, additional_fields, additional_paths,
+):
     import subprocess
 
-    graph = json.loads((ROOT / SOURCE).read_bytes())
-    sources = (SOURCE, graph["graph"], graph["song"])
+    production_record = json.loads((ROOT / source_path).read_bytes())
+    sources = (
+        source_path,
+        *(production_record[field] for field in ("graph", "song", *additional_fields)),
+        *additional_paths,
+    )
     payloads = {path: (ROOT / path).read_bytes() for path in sources}
     control = "plain.json"  # Without an EOL attribute, prove autocrlf is active.
     for name, data in {".gitattributes": (ROOT / ".gitattributes").read_bytes(),

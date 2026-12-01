@@ -1,0 +1,528 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "nw19.the_cube",
+  "title": "fr-062: the cube | nodewerk",
+  "implementation_base": "80db0278eb7389176d3695ad56f654f54fd3206d",
+  "graph": "productions/nw19/the-cube.nwgraph",
+  "geometry": "productions/nw19/the-cube.geometry.json",
+  "scene": "productions/nw19/the-cube.scene.json",
+  "song": "productions/nw19/the-cube.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 112,
+    "max_distance": 50,
+    "epsilon": 0.002,
+    "shadows": true,
+    "reflection_bounces": 0,
+    "miss_radiance": [
+      0.0007,
+      0.00045,
+      0.001
+    ],
+    "environment": {
+      "sky_radiance": [
+        0,
+        0,
+        0
+      ],
+      "ambient_floor": 0.003
+    },
+    "tolerances": {
+      "max_abs_channel_error": 0.035,
+      "rmse": 0.013
+    },
+    "regions": [
+      {
+        "name": "carrier",
+        "rect": [
+          0.22,
+          0.15,
+          0.78,
+          0.85
+        ],
+        "minimum_luma": 0,
+        "maximum_luma": 1.5
+      }
+    ]
+  },
+  "flashes": [
+    {
+      "light": "approach_key",
+      "cue": "approach",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "approach_fill",
+      "cue": "approach",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "lattice_a_key",
+      "cue": "lattice_a",
+      "duration_ticks": 329144
+    },
+    {
+      "light": "lattice_a_fill",
+      "cue": "lattice_a",
+      "duration_ticks": 329144
+    },
+    {
+      "light": "lattice_b_key",
+      "cue": "lattice_b",
+      "duration_ticks": 329143
+    },
+    {
+      "light": "lattice_b_fill",
+      "cue": "lattice_b",
+      "duration_ticks": 329143
+    },
+    {
+      "light": "tilt_key",
+      "cue": "tilt",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "tilt_fill",
+      "cue": "tilt",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "sway_key",
+      "cue": "sway",
+      "duration_ticks": 658288
+    },
+    {
+      "light": "sway_fill",
+      "cue": "sway",
+      "duration_ticks": 658288
+    },
+    {
+      "light": "fractured_pivot_key",
+      "cue": "fractured_pivot",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "fractured_pivot_fill",
+      "cue": "fractured_pivot",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "fractured_path_key",
+      "cue": "fractured_path",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "fractured_path_fill",
+      "cue": "fractured_path",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "near_grid_key",
+      "cue": "near_grid",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "near_grid_fill",
+      "cue": "near_grid",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "cavern_key",
+      "cue": "cavern",
+      "duration_ticks": 1810290
+    },
+    {
+      "light": "cavern_fill",
+      "cue": "cavern",
+      "duration_ticks": 1810290
+    },
+    {
+      "light": "return_key",
+      "cue": "return",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "return_fill",
+      "cue": "return",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "fractured_return_key",
+      "cue": "fractured_return",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "fractured_return_fill",
+      "cue": "fractured_return",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "inner_lattice_key",
+      "cue": "inner_lattice",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "inner_lattice_fill",
+      "cue": "inner_lattice",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "orbit_key",
+      "cue": "orbit",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "orbit_fill",
+      "cue": "orbit",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "departure_key",
+      "cue": "departure",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "departure_fill",
+      "cue": "departure",
+      "duration_ticks": 658287
+    },
+    {
+      "light": "credits_key",
+      "cue": "credits",
+      "duration_ticks": 658288
+    },
+    {
+      "light": "credits_fill",
+      "cue": "credits",
+      "duration_ticks": 658288
+    }
+  ],
+  "effects": {
+    "title_layers": [
+      {
+        "id": "group",
+        "text": "farbrausch",
+        "rect": [
+          0.03,
+          0.711,
+          0.3074475,
+          0.787
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 82286,
+        "end_tick": 329144,
+        "fade_in_ticks": 20571,
+        "fade_out_ticks": 41143
+      },
+      {
+        "id": "title",
+        "text": "fr-062: the cube",
+        "rect": [
+          0.03,
+          0.825,
+          0.50025,
+          0.905
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 164572,
+        "end_tick": 658287,
+        "fade_in_ticks": 20571,
+        "fade_out_ticks": 41143
+      },
+      {
+        "id": "credit_chaos",
+        "text": "chaos",
+        "rect": [
+          0.03,
+          0.47,
+          0.146634375,
+          0.535
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 9709735,
+        "end_tick": 10285737,
+        "fade_in_ticks": 20572,
+        "fade_out_ticks": 82286
+      },
+      {
+        "id": "credit_ryg",
+        "text": "ryg",
+        "rect": [
+          0.03,
+          0.549,
+          0.098371875,
+          0.614
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 9750878,
+        "end_tick": 10285737,
+        "fade_in_ticks": 20572,
+        "fade_out_ticks": 82286
+      },
+      {
+        "id": "credit_paniq",
+        "text": "paniq",
+        "rect": [
+          0.03,
+          0.628,
+          0.146634375,
+          0.693
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 9792021,
+        "end_tick": 10285737,
+        "fade_in_ticks": 20572,
+        "fade_out_ticks": 82286
+      },
+      {
+        "id": "credit_kb",
+        "text": "kb",
+        "rect": [
+          0.03,
+          0.707,
+          0.074240625,
+          0.772
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 9833164,
+        "end_tick": 10285737,
+        "fade_in_ticks": 20572,
+        "fade_out_ticks": 82286
+      },
+      {
+        "id": "credit_fiver2",
+        "text": "fiver2",
+        "rect": [
+          0.03,
+          0.786,
+          0.170765625,
+          0.851
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          1
+        ],
+        "start_tick": 9874307,
+        "end_tick": 10285737,
+        "fade_in_ticks": 20572,
+        "fade_out_ticks": 82286
+      },
+      {
+        "id": "recreation",
+        "text": "nodewerk / independently authored",
+        "rect": [
+          0.03,
+          0.874,
+          0.54195375,
+          0.916
+        ],
+        "color": [
+          0.91,
+          0.96,
+          1,
+          0.86
+        ],
+        "start_tick": 9956593,
+        "end_tick": 10285737,
+        "fade_in_ticks": 20572,
+        "fade_out_ticks": 61715
+      }
+    ],
+    "scene_fade": {
+      "start_tick": 10285737,
+      "end_tick": 10368023
+    },
+    "bloom": {
+      "threshold": 0.28,
+      "intensity": 0.46,
+      "radius": 3
+    },
+    "tonemap": {
+      "exposure": 1.15,
+      "gamma": 1.82,
+      "operator": "reinhard"
+    }
+  },
+  "fixed_ticks": [
+    205715,
+    658286,
+    740573,
+    1069717,
+    1481146,
+    2139433,
+    2797720,
+    3456008,
+    3949723,
+    5060582,
+    6253728,
+    6582871,
+    7241159,
+    7899446,
+    8557733,
+    9051448,
+    10121165,
+    10285737,
+    10368023
+  ],
+  "mappings": [
+    {
+      "feature": "World-space coverage and moving tint edge",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p08/s024",
+      "reachable_dependencies": [
+        "p08/s024",
+        "p11/s008",
+        "p12/s017"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:ModShader.SphereSlicer"
+      ],
+      "scene_objects": [
+        "approach_web_00",
+        "cavern_web_00"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Animated field phase in editable material",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p08/s012",
+      "reachable_dependencies": [
+        "p08/s012",
+        "p11/s000",
+        "p12/s024"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:Wz4Render.ModSlice"
+      ],
+      "scene_objects": [
+        "fractured_pivot_web_02"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Depth and cell silhouettes via bounded geometry displacement",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p12/s032",
+      "reachable_dependencies": [
+        "p12/s032"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_modmtrlmod_ops.ops:ModShader.Displace"
+      ],
+      "scene_objects": [
+        "cavern_web_00",
+        "cavern_web_02"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Original procedural normalized lettering",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p15/s000",
+      "reachable_dependencies": [
+        "p15/s000",
+        "p15/s027",
+        "p15/s016",
+        "p15/s008",
+        "p15/s012",
+        "p15/s020",
+        "p15/s024",
+        "p15/s054"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz3_bitmap_ops.ops:GenBitmap.Text"
+      ],
+      "scene_objects": [],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "One sample/shot/arrangement clock",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p05/s001",
+      "reachable_dependencies": [
+        "p05/s001"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Beat"
+      ],
+      "scene_objects": [],
+      "audio_tracks": [
+        "kick",
+        "build_stabs",
+        "outro_glass"
+      ],
+      "license": "CC-BY-SA-3.0"
+    }
+  ],
+  "optional_requests": [
+    "dxr_inline_ray_query"
+  ],
+  "presentation": {
+    "mode": "native-client"
+  },
+  "provenance": {
+    "artistic_license": "CC-BY-SA-3.0",
+    "artistic_license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "source_production": "fr-062: the cube (the ultimate meeting 2009)",
+    "source_production_url": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+    "source_commit": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "source_authors": [
+      "Farbrausch",
+      "chaos",
+      "paniq",
+      "fiver2",
+      "ryg",
+      "kb"
+    ],
+    "source_music": "sopho (edited), by paniq",
+    "modifications": "New procedural geometry, camera and material parameters, original glyphs and an independently sequenced and synthesized new arrangement; no original code, texture, recording or font in the recreation.",
+    "farbrausch_code_copied": false,
+    "farbrausch_assets_copied": false
+  }
+}

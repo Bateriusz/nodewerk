@@ -154,6 +154,10 @@ public:
                         std::size_t size_bytes);
     ExitCode initializeFromFile(const char* package_path);
     ExitCode renderAtTick(std::uint64_t tick);
+    // Opt-in diagnostic only: a current-process, selected-adapter LOCAL
+    // allocation snapshot, taken while the platform and package are live.
+    // Success with a zero byte count is distinct from an unavailable query.
+    bool sample_local_video_memory(std::uint64_t* bytes) const noexcept;
 #if NW_PACKAGE_AUDIO
     void* playback_window_handle() const noexcept;
 #endif

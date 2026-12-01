@@ -126,6 +126,8 @@ class Renderer:
         shadows: bool = True,
         reflection_bounces: int = 1,
         miss_radiance: Sequence[float] = (0.035, 0.045, 0.065),
+        sky_radiance: Sequence[float] = (0.10, 0.14, 0.22),
+        ambient_floor: float = 0.025,
         backend: str = "common",
         production_resources: bool = False,
     ) -> None:
@@ -173,6 +175,8 @@ class Renderer:
         self.reflection_bounces = reflection_bounces
         self.backend = backend
         self.miss_radiance = tuple(float(value) for value in miss_radiance)
+        self.sky_radiance = tuple(float(value) for value in sky_radiance)
+        self.ambient_floor = float(ambient_floor)
         self.objects: list[RenderObject] = []
         self.presentation_tick = 0
         self.action_tick = 0
@@ -304,11 +308,7 @@ class Renderer:
     def _miss(self, direction: Sequence[float]) -> tuple[float, float, float]:
         # A stable directional sky component makes reflection misses measurable.
         up = max(0.0, direction[1])
-        return (
-            self.miss_radiance[0] + 0.10 * up,
-            self.miss_radiance[1] + 0.14 * up,
-            self.miss_radiance[2] + 0.22 * up,
-        )
+        return tuple(base+sky*up for base,sky in zip(self.miss_radiance,self.sky_radiance,strict=True))
 
     def _shadowed(self, point: Sequence[float], light_position: Sequence[float], ignore: str) -> bool:
         if not self.shadows:
@@ -333,7 +333,7 @@ class Renderer:
         if mask := material.surface_mask:
             blend = film_surface_mask.weight(mask, hit.position, self.action_tick) or 0
             base = tuple(a+(b-a)*blend for a,b in zip(base,mask.edge_tint))
-        color = [0.025 + channel * 0.04 for channel in base]
+        color = [self.ambient_floor + channel * 0.04 for channel in base]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:

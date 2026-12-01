@@ -81,8 +81,10 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                       if node.operator_id == nw13_film.OPERATOR)
         _, _, _, scene, settings, _ = nw13_film.read_film(graph_document, shader)
         timeline, onsets = nw13_film.film_timing(scene, settings)
-        ticks = sorted({*document["fixed_ticks"], *(event["presentation_tick"] for event in timeline.events
-                       if event["kind"] in {"cut", "freeze", "reverse", "resume"}), *onsets})
+        try:
+            ticks=nw13_film.native_proof_ticks(document["fixed_ticks"],timeline,onsets)
+        except ValueError as exc:
+            raise handoff.HandoffError(str(exc)) from exc
         # These are compiler/runtime target requirements, not a hosted adapter
         # observation. The offline build does not open D3D12. The physical
         # launcher independently probes the selected device before dispatch.

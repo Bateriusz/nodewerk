@@ -1,0 +1,158 @@
+{
+  "format": "nw19.creator-preview-observations",
+  "version": 1,
+  "capture": "https://www.youtube.com/watch?v=wXE2pn_s818",
+  "publisher": "kb",
+  "observed_video_duration_seconds": 215,
+  "observed_preview_frame_step_ms": 2000,
+  "observed_preview_extent": [
+    320,
+    180
+  ],
+  "frames_inspected": 108,
+  "observed_preview_range_seconds": [
+    0,
+    214
+  ],
+  "proof_scope": "Creator playback previews; sample clock and geometry reference independent of current scene. No original player execution, continuous-motion timing, audio or exact pixel-match claim.",
+  "preview_sheets": [
+    {
+      "index": 0,
+      "encoded_sha256": "fe096713450b23e174e4760edb6ea1bba695806ad52a1fc449fa872c3fe8bc94"
+    },
+    {
+      "index": 1,
+      "encoded_sha256": "74ba40977871083e0ae303b2218b5c63c83499ce70ef16a8df55d4a3b8d1c058"
+    },
+    {
+      "index": 2,
+      "encoded_sha256": "afcb64281d0abdb8d407208832c41ec64d96822fd1bdc8fb77f0416e837b9b14"
+    },
+    {
+      "index": 3,
+      "encoded_sha256": "18401227c5a5a23d197868b499ca83408b9a5f4889e33ef27cc26ab2fc4bf756"
+    },
+    {
+      "index": 4,
+      "encoded_sha256": "0e4ec1206aaaa0115f3655b484809afbcf35e74d14d7142db78e282fb0cdd858"
+    },
+    {
+      "index": 5,
+      "encoded_sha256": "19f9d7f147013449cdcf54d3451cc3063bc4edc7c2ef847e3a64eec1cbb6202b"
+    },
+    {
+      "index": 6,
+      "encoded_sha256": "c2e792559cb098cf5cdf8e4fd2537fb07f36d9a531cdb0535c9410ba4c7e74d7"
+    },
+    {
+      "index": 7,
+      "encoded_sha256": "51d5f5336984ebb772cce79a51d9bd84c299b6f92c951f7f164358d43be89867"
+    },
+    {
+      "index": 8,
+      "encoded_sha256": "08b1a27ab20f144818a003399a5b1974e39fba5c6473bf9f3c9654376fa86c34"
+    },
+    {
+      "index": 9,
+      "encoded_sha256": "e6a232cabb11f9211a4656d64e0954b40eb993bddc1966a04e9ac6cbe618b69e"
+    },
+    {
+      "index": 10,
+      "encoded_sha256": "8e84b9357f12cc0adf046a259ebe1db634bf3b94fa1a1caf3954e34ad7a87790"
+    },
+    {
+      "index": 11,
+      "encoded_sha256": "ae01daa4c8f3446fd9e74da00bfca4bbd391f217282a01dff06ec1930c5d45be"
+    },
+    {
+      "index": 12,
+      "encoded_sha256": "1303e1b62e6b7a8089a49449c525bd1892f5a98eb7d4342744d016658e31d2a2"
+    }
+  ],
+  "representative_candidate_comparison_seconds": [
+    0,
+    4,
+    8,
+    12,
+    20,
+    28,
+    44,
+    56,
+    74,
+    96,
+    108,
+    124,
+    138,
+    154,
+    166,
+    178,
+    192,
+    206,
+    214
+  ],
+  "reference_preview_notes": [
+    {
+      "range_seconds": [
+        0,
+        7
+      ],
+      "description": "Small pale teal cube grows to fill most of the view, very dark background, compact white credits at left."
+    },
+    {
+      "range_seconds": [
+        8,
+        27
+      ],
+      "description": "Passage into folded dark-red rings; warm yellow-orange orb and bands grow or turn near viewer."
+    },
+    {
+      "range_seconds": [
+        28,
+        47
+      ],
+      "description": "Acid yellow-green and dark teal curved lattice recedes; bright cyan sphere and green conformed core alternate camera framing."
+    },
+    {
+      "range_seconds": [
+        48,
+        95
+      ],
+      "description": "Irregular overlapping cut surfaces with red contours, olive/amber lit faces or cool metal interiors. Bright cyan opposing highlights at selected shifts."
+    },
+    {
+      "range_seconds": [
+        96,
+        131
+      ],
+      "description": "Dark sea-green shell and surrounding ribs; orange hot front and perforated cells scatter subtly in the darker sections."
+    },
+    {
+      "range_seconds": [
+        132,
+        149
+      ],
+      "description": "Heavy lime cutout ribbons over turquoise and small brighter clusters."
+    },
+    {
+      "range_seconds": [
+        150,
+        161
+      ],
+      "description": "Reddish spiderweb planes, warm lights, cool dark background, single abrupt wide/near change."
+    },
+    {
+      "range_seconds": [
+        162,
+        189
+      ],
+      "description": "Concentric pale woven forms transition into softly luminous smoky cyan and violet rings."
+    },
+    {
+      "range_seconds": [
+        190,
+        214
+      ],
+      "description": "Teal sphere/shadow settles to a hard-edged cube; orange hotspot and white stacked credits on dark; end fades toward black."
+    }
+  ]
+}

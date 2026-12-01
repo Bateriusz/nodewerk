@@ -31,13 +31,14 @@ the exact gitlink already in nodewerk. SHA-256 of local bytes:
 | `sopho (edited).ogg` | 5476351 | `cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7` |
 | `LICENSE` | 274 | `2bfdd7535736161409843451769da82af20762a48da5f37f001d67e1ddee78ef` |
 
-Read the actual bounded records with the reference-only reader:
+Read the actual bounded records with the reference-only reader (POSIX shell
+or Git Bash):
 
 ```sh
 ref=references/farbrausch/fr_public/altona_wz4/demos/the_cube
 for name in fr-062_party fr-062_texts_kb; do
   python tools/reference/wz4_inspect.py "$ref/$name.wz4" \
-    --catalog references/operator_catalog/werkkzeug4.json > "/tmp/$name.inventory.v1.json"
+    --catalog references/operator_catalog/werkkzeug4.json --output "/tmp/$name.inventory.v1.json"
   cmp "/tmp/$name.inventory.v1.json" "docs/nw19/$name.inventory.v1.json"
 done
 ffprobe -v error -show_entries format=duration,size:stream=codec_name,channels,sample_rate \
@@ -46,11 +47,18 @@ ffprobe -v error -show_entries format=duration,size:stream=codec_name,channels,s
 python tools/reference/sopho_clock_scan.py "$ref/sopho (edited).ogg"
 ```
 
+In native PowerShell, pass a writable file path to `--output` and compare it
+with the committed inventory using `Get-FileHash` (SHA-256). Do not redirect
+through PowerShell 5.1's `>`, which transcodes the byte-exact report.
+
 [Party inventory](fr-062_party.inventory.v1.json) and
 [text inventory](fr-062_texts_kb.inventory.v1.json) retain byte offsets,
 stable page/position IDs, source declaration keys with typed ports/parameters
 via the pinned catalog, ordered edges with their slot and source, selected
 script fingerprints, clip inputs, and texture producer/consumer IDs. The
+[coverage trace](production-coverage.v1.json) groups each active record under
+one identified production behavior and binds eight text imports to the pinned
+authoring chains by document. Rebuild it with `python tools/nw19/coverage.py`. The
 reader does not execute WZ4, scripts, plugins, shaders or import paths. It
 decodes both files to EOF and binds stack coordinates, bypasses, stores,
 named inputs, embedded defaults and variadic render trees. The reference
@@ -127,9 +135,12 @@ sources, thresholded coverage/edge tint, vertex wobble, texture-driven cells
 and AO/DOF/glow. [Creator playback capture](https://www.youtube.com/watch?v=wXE2pn_s818)
 and the [original delivered archive](https://files.scene.org/view/parties/2009/tum09/demo/high_end/fr-062.zip)
 are the reference for subsequent paired image/motion and full audiovisual
-comparison. This record used source/cue data and creator explanations; it
-does not claim isolated execution of the original D3D9 player, inspected
-video-frame samples at each cue, or pixel parity.
+comparison. The initial record used source/cue data and creator explanations. A later
+[capture-preview audit](kb-reference-preview.v1.json) recorded 108 creator
+frames at 2-second spacing, confirming the full ordered visuals and informing
+independent color/depth/geometry edits. Neither record claims isolated
+execution of the original D3D9 player, a continuous audiovisual playback,
+or same-renderer pixel parity.
 
 Actual pinned mixed Ogg inspection (FFmpeg Vorbis decode; stereo RMS by
 source-clock section; 1024-sample Hann STFT on 22.05 kHz diagnostic resample,
@@ -178,3 +189,20 @@ unchanged product CI on the exact candidate. Required final visual and
 listening acceptance and matched Ada playback remain the owner's physical
 validation, with NW-19 open and its PR unmerged for that decision. Local
 decoder or compiler checks are not hosted Windows/RTX evidence.
+
+## Implementation trace for the full editable candidate
+
+The complete [`nw19.the_cube` source and cue ledger](README.md) implements
+15 ordinary film shots and eight title sheets. This update records what was
+actually built; it does not change the pinned inventory, the original-source
+expectations above, or native/owner acceptance.
+
+| Initial group | Reused or extended path | Concrete local evidence and limit |
+| --- | --- | --- |
+| Root, action clock and cues | Normal film shot tracks/cuts, exact 48 kHz Q16-derived cue graph, cue-gated lights and static exact seeds | 15 matching reference IDs and an effective 32-time proof inventory (19 authored times plus required unsampled cuts/light onsets, before/after the first cut, all shots, major audio boundaries, title, credits and endpoint). No seek-based mutable special effect state. |
+| Regular, split, morph and cave carriers | Ordinary repeat, CSG, transforms, camera tracks, action-tick surface masks, local seeded geometry displacement; no BSP/legacy texture port | `FrameOracle` local Full HD crops include all phases. Actual studio/native contrast, motions, ray boundaries and matched images remain to check. |
+| Clipped geometry phase, tint and sampling | Shared editable `surface_mask` for Common/Fallback and DXR; binary32-safe coverage, periodic wrap and bounded ray continuation | Independent ordinary geometry and genuine DXC controls cover rejected/accepted depth, tint, moving masks, negative and large-X periodic cases. No atlas, extra player or package wire format. |
+| Depth, glow and framing | Normal point lights/shadows/bloom/tone plus editable low-radiance sky/ambient and expected angle/depth cues | This is not the original SSAO or defocus kernel; treat visible fit, especially cave/return surface and focus profiles, as a specific comparison question, not proven parity. |
+| Credits and artist/title | Shared ordered post-tone Q16 glyph composition, absolute presentation fades plus independent final scene fade | Editable text edits/befores/ends and exact crop semantics proven locally. No font or image is read. Unsupported pre-tone vendor or scene History composition is explicitly rejected; normal DXR retains text. |
+| Full “sopho” arrangement and cue sync | Shared NWAS v3 with independent pitched bass/theme, percussion, cave and return patches/buses; same sample clock as the visual timebase | Actual full C++ PCM plus edit/chunk/clock tests. The original source Ogg was analyzed, not embedded. Artistic listening comparison and real endpoint health remain separate. |
+| Delivery and provenance | Existing exact-source registry, independent links/proofs, optional DXR build, verified Windows physical transfer; no new workflow | Hardware capture window reuses ordinary bounded NWAS policy and keeps the bound embedded song, rejection controls and complete fractional endpoint. Full green CI and actual owner RTX/look/listen remain outstanding. |

@@ -7638,6 +7638,32 @@ ExitCode PackagePlayer::initializeFromFile(const char* package_path) {
     return code;
 }
 
+bool PackagePlayer::sample_local_video_memory(std::uint64_t* bytes) const noexcept {
+#if defined(_WIN32)
+    if (bytes == nullptr || !initialized_ || platform_ == nullptr ||
+            platform_->adapter == nullptr || platform_->device == nullptr) {
+        return false;
+    }
+    IDXGIAdapter3* adapter3 = nullptr;
+    if (FAILED(platform_->adapter->QueryInterface(IID_PPV_ARGS(&adapter3))) ||
+            adapter3 == nullptr) {
+        return false;
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    const auto status = adapter3->QueryVideoMemoryInfo(
+        0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+    adapter3->Release();
+    if (FAILED(status)) {
+        return false;
+    }
+    *bytes = info.CurrentUsage;
+    return true;
+#else
+    (void)bytes;
+    return false;
+#endif
+}
+
 #if NW_PACKAGE_AUDIO
 void* PackagePlayer::playback_window_handle() const noexcept {
     return platform_ ? platform_->window.NativeHandle() : nullptr;

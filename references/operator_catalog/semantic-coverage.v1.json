@@ -281,6 +281,38 @@
       "shot": "outside production",
       "source_page": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkops.cpp#L4760",
       "license": "upstream declaration metadata; independent nodewerk implementation"
+    },
+    {
+      "catalog_entry": "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:ModShader.SphereSlicer",
+      "candidate": "nw.shader.film.surface_mask",
+      "relation": "shared control for coverage and edge tint, not a shading-language port",
+      "shot": "NW-19 p08/s012, p11/s000 and p12/s024 across 15 carriers",
+      "source_page": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/fr062_ops.ops#L126",
+      "license": "upstream declaration metadata; independently implemented nodewerk behavior"
+    },
+    {
+      "catalog_entry": "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:Wz4Render.ModSlice",
+      "candidate": "nw.shader.film.surface_mask",
+      "relation": "shared action-clock world-space potential/phase and clipped surfaces",
+      "shot": "NW-19 opening, splitter and cave groups",
+      "source_page": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/fr062_ops.ops#L177",
+      "license": "upstream declaration metadata; independently implemented nodewerk behavior"
+    },
+    {
+      "catalog_entry": "wz4:altona_wz4/wz4/wz4frlib/wz3_bitmap_ops.ops:GenBitmap.Text",
+      "candidate": "nw.shader.film.title_layers",
+      "relation": "display-space independently authored procedural letters, not original font or bitmap",
+      "shot": "NW-19 p15/s038 and p15/s043 plus six credits",
+      "source_page": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz3_bitmap_ops.ops#L1193",
+      "license": "upstream declaration metadata; independently implemented nodewerk behavior"
+    },
+    {
+      "catalog_entry": "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Beat",
+      "candidate": "nw.audio.instrument_sequence",
+      "relation": "same decoded Q16 beat grid for editorial cues and synthesized score",
+      "shot": "NW-19 p05/s001 root timing and 504-beat cue ledger",
+      "source_page": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops#L1074",
+      "license": "upstream declaration metadata; independently implemented nodewerk behavior"
     }
   ],
   "inventories": [

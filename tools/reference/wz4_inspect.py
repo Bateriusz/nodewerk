@@ -369,11 +369,17 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source",type=Path)
     parser.add_argument("--catalog", type=Path, required=True)
+    parser.add_argument("--output", type=Path, help="write exact UTF-8/LF bytes directly to this file")
     args=parser.parse_args()
     catalogue = args.catalog.read_bytes()
     parsed = reference_inventory(args.source, json.loads(catalogue))
     parsed["catalogue_sha256"] = hashlib.sha256(catalogue).hexdigest()
-    sys.stdout.write(serialize_inventory(parsed))
+    # This report is compared to the committed bytes, including on Windows.
+    encoded = serialize_inventory(parsed).encode("utf-8")
+    if args.output is not None:
+        args.output.write_bytes(encoded)
+    else:
+        sys.stdout.buffer.write(encoded)
 
 
 if __name__=="__main__":

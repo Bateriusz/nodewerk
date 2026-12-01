@@ -43,9 +43,9 @@ def install_fake_helper(monkeypatch, log):
     monkeypatch.setattr(native_build, "pinned_digest_helper", helper)
 
 
-def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
+def test_all_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
     p = plan()
-    assert len(p["targets"]) == 7
+    assert len(p["targets"]) == 8 and "nw19.the_cube" in {t["id"] for t in p["targets"]}
     presented = [t["id"] for t in p["targets"]]
     lifecycle = []
     calls = {}
@@ -356,7 +356,7 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
         contexts.append(pp.facts())
     assert contexts[0] == contexts[1] == ("workflow_dispatch", revision, None, None, "none")
     p = pp.make("workflow_dispatch", [], revision, tree, None)
-    assert len(p["targets"]) == 7 and all(p["groups"].values())
+    assert len(p["targets"]) == 8 and "nw19.the_cube" in {t["id"] for t in p["targets"]} and all(p["groups"].values())
 
     monkeypatch.setattr(prod, "build_native_target", lambda *a: None)
     monkeypatch.setattr(prod, "assemble", lambda *a: None)
@@ -369,7 +369,7 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
             prod.build_native_set(*args(repo, p), requested_workers=value)
             assert lifecycle == ["warm", "cold"]
         announced = capsys.readouterr().out
-        assert f"offline native production: {value} worker(s), 7 planned target(s)" in announced
+        assert f"offline native production: {value} worker(s), {len(p['targets'])} planned target(s)" in announced
         assert "controlled, CMake --parallel 2" in announced
 
 

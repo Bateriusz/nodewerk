@@ -8,6 +8,11 @@ fixtures/nw13/evidence/*.json text eol=lf
 fixtures/nw13/**/*.ppm -text
 # New original film sources are compared to the exact tracked byte streams.
 productions/nw15/*.json text eol=lf
+productions/nw19/*.json text eol=lf
+# NW-19 inventories record the catalogue blob hash; their checks compare exact bytes.
+references/operator_catalog/werkkzeug4.json text eol=lf
+docs/nw19/*.inventory.v1.json text eol=lf
+docs/nw19/production-coverage.v1.json text eol=lf
 # Capacity-study source bytes must also match the tracked Git blobs on Windows.
 fixtures/film-scale/*.json text eol=lf
 # Native comparisons check working recipe bytes against published Git blobs.

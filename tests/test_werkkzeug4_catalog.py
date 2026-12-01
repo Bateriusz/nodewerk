@@ -1,6 +1,7 @@
 """Focused source-inventory checks; no Farbrausch checkout required."""
 
 from pathlib import Path
+import hashlib
 import json
 import sys
 import tempfile
@@ -97,8 +98,11 @@ class Werkkzeug4CatalogTests(unittest.TestCase):
     def test_cube_reference_inventory_binds_playback_and_editable_text(self):
         party, text = [json.loads((ROOT / "docs" / "nw19" / name).read_bytes())
                        for name in ("fr-062_party.inventory.v1.json", "fr-062_texts_kb.inventory.v1.json")]
+        catalogue = (ROOT / "references" / "operator_catalog" / "werkkzeug4.json").read_bytes()
+        catalogue_digest = hashlib.sha256(catalogue).hexdigest()
         for inventory in (party, text):
             self.assertEqual(inventory["source_sha256"], SHA256[inventory["source"]])
+            self.assertEqual(inventory["catalogue_sha256"], catalogue_digest)
             self.assertEqual(json.loads(serialize_inventory(inventory)), inventory)
             rows = {r["id"]: r for page in inventory["pages"] for r in page["shown"]}
             self.assertTrue(all(e["to"] in rows for row in rows.values() for e in row["dependencies"]))

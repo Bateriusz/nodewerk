@@ -1491,6 +1491,20 @@ def generate_player_source(
            "        stats.engine_resource_bytes + stats.engine_upload_bytes));\n"
            if film_controls else "")
         +
+        ("#if defined(_WIN32) && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
+         "    char local_memory_gate[2]{};\n"
+         "    if (audio_evidence && !has_explicit_tick && !config.headless &&\n"
+         "            ::GetEnvironmentVariableA(\"NODEWERK_NW14_LOCAL_VIDEO_MEMORY\", local_memory_gate, 2u) == 1u &&\n"
+         "            local_memory_gate[0] == '1') {\n"
+         "        std::uint64_t used = 0u;\n"
+         "        if (player.sample_local_video_memory(&used)) {\n"
+         "            std::printf(\"NW14_LOCAL_VIDEO_MEMORY_BYTES=%llu\\n\", static_cast<unsigned long long>(used));\n"
+         "        } else {\n"
+         "            std::printf(\"NW14_LOCAL_VIDEO_MEMORY_BYTES=unavailable\\n\");\n"
+         "        }\n"
+         "    }\n"
+         "#endif\n" if gpu_stage_controls and manifest.get("audio") else "")
+        +
         "    std::printf(\"NW05_ADAPTER=%s\\n\", player.queried_capabilities().adapter_description.c_str());\n"
         "    std::printf(\"NW05_DRIVER=%s\\n\", player.queried_capabilities().driver_version.c_str());\n"
         "    std::printf(\"NW05_VENDOR_ID=%u\\n\", player.queried_capabilities().vendor_id);\n"
