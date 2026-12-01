@@ -1,0 +1,231 @@
+{
+  "reference_sha256": "cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7",
+  "analysis_rate_hz": 22050,
+  "fft_size": 1024,
+  "hop_samples": 111,
+  "nominal_bpm": 140,
+  "decoded_samples": 4762104,
+  "bands": [
+    {
+      "band_hz": [
+        30,
+        140
+      ],
+      "bpm_and_correlation": [
+        [
+          112.44,
+          0.252
+        ],
+        [
+          140.22,
+          0.1509
+        ],
+        [
+          161.07,
+          0.0448
+        ]
+      ],
+      "nominal_beat_phase_s": 0.04
+    },
+    {
+      "band_hz": [
+        140,
+        600
+      ],
+      "bpm_and_correlation": [
+        [
+          112.44,
+          0.7373
+        ],
+        [
+          140.22,
+          0.5523
+        ],
+        [
+          124.16,
+          -0.079
+        ]
+      ],
+      "nominal_beat_phase_s": 0.024
+    },
+    {
+      "band_hz": [
+        600,
+        2800
+      ],
+      "bpm_and_correlation": [
+        [
+          112.44,
+          0.5579
+        ],
+        [
+          140.22,
+          0.4914
+        ],
+        [
+          126.8,
+          -0.0719
+        ]
+      ],
+      "nominal_beat_phase_s": 0.02
+    },
+    {
+      "band_hz": [
+        2800,
+        11025
+      ],
+      "bpm_and_correlation": [
+        [
+          140.22,
+          0.6783
+        ],
+        [
+          112.44,
+          0.3374
+        ],
+        [
+          128.16,
+          -0.1071
+        ]
+      ],
+      "nominal_beat_phase_s": 0.02
+    }
+  ],
+  "sections": [
+    {
+      "start_beat": 0,
+      "end_beat": 32,
+      "stereo_rms_dbfs": -19.5
+    },
+    {
+      "start_beat": 32,
+      "end_beat": 48,
+      "stereo_rms_dbfs": -8.2
+    },
+    {
+      "start_beat": 48,
+      "end_beat": 64,
+      "stereo_rms_dbfs": -7.9
+    },
+    {
+      "start_beat": 64,
+      "end_beat": 96,
+      "stereo_rms_dbfs": -9.6
+    },
+    {
+      "start_beat": 96,
+      "end_beat": 128,
+      "stereo_rms_dbfs": -8.9
+    },
+    {
+      "start_beat": 128,
+      "end_beat": 160,
+      "stereo_rms_dbfs": -8.0
+    },
+    {
+      "start_beat": 160,
+      "end_beat": 192,
+      "stereo_rms_dbfs": -7.9
+    },
+    {
+      "start_beat": 192,
+      "end_beat": 224,
+      "stereo_rms_dbfs": -9.0
+    },
+    {
+      "start_beat": 224,
+      "end_beat": 240,
+      "stereo_rms_dbfs": -16.7
+    },
+    {
+      "start_beat": 240,
+      "end_beat": 256,
+      "stereo_rms_dbfs": -16.5
+    },
+    {
+      "start_beat": 256,
+      "end_beat": 272,
+      "stereo_rms_dbfs": -16.7
+    },
+    {
+      "start_beat": 272,
+      "end_beat": 288,
+      "stereo_rms_dbfs": -16.6
+    },
+    {
+      "start_beat": 288,
+      "end_beat": 304,
+      "stereo_rms_dbfs": -17.2
+    },
+    {
+      "start_beat": 304,
+      "end_beat": 312,
+      "stereo_rms_dbfs": -14.0
+    },
+    {
+      "start_beat": 312,
+      "end_beat": 328,
+      "stereo_rms_dbfs": -8.0
+    },
+    {
+      "start_beat": 328,
+      "end_beat": 344,
+      "stereo_rms_dbfs": -7.6
+    },
+    {
+      "start_beat": 344,
+      "end_beat": 360,
+      "stereo_rms_dbfs": -7.9
+    },
+    {
+      "start_beat": 360,
+      "end_beat": 376,
+      "stereo_rms_dbfs": -8.1
+    },
+    {
+      "start_beat": 376,
+      "end_beat": 392,
+      "stereo_rms_dbfs": -7.7
+    },
+    {
+      "start_beat": 392,
+      "end_beat": 408,
+      "stereo_rms_dbfs": -7.9
+    },
+    {
+      "start_beat": 408,
+      "end_beat": 424,
+      "stereo_rms_dbfs": -7.9
+    },
+    {
+      "start_beat": 424,
+      "end_beat": 440,
+      "stereo_rms_dbfs": -7.6
+    },
+    {
+      "start_beat": 440,
+      "end_beat": 456,
+      "stereo_rms_dbfs": -9.5
+    },
+    {
+      "start_beat": 456,
+      "end_beat": 472,
+      "stereo_rms_dbfs": -8.3
+    },
+    {
+      "start_beat": 472,
+      "end_beat": 488,
+      "stereo_rms_dbfs": -25.2
+    },
+    {
+      "start_beat": 488,
+      "end_beat": 500,
+      "stereo_rms_dbfs": -48.2
+    },
+    {
+      "start_beat": 500,
+      "end_beat": 504,
+      "stereo_rms_dbfs": -58.7
+    }
+  ]
+}
