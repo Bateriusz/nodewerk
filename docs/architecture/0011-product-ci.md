@@ -234,9 +234,10 @@ the DXR controls took 92.09s, including eight links. Across the admitted
 Common/DXR run there were 36 links (336.50s) and 49 WARP readbacks (43.99s).
 The build and renderer are distinct costs.
 
-Normal hosted film CI uses the same pinned private NW-02 CMake helper as native
-production. The build-only pool can overlap two independent A/B exports or
-two of the scene control exports within one arm. It returns results in fixture
+Normal hosted film CI uses one outer worker with the same pinned private
+NW-02 CMake helper and two Ninja jobs per build. The explicit two-worker trial
+can overlap independent A/B exports or two of the scene-control exports
+within one arm. It returns results in fixture
 order and drains before running any WARP or CPU comparison for that group.
 Every export keeps its own graph staging, CMake, DXC cache and output roots,
 and both preliminary and final PE links. Only the canonical tooling binary is
@@ -260,3 +261,123 @@ need to expect identical timing metrics. Explicit delivery and standalone
 CLI without the hosted variable retain the legacy serial path, interleaved
 proof order and original CMake defaults outside this comparison. The film change
 does not alter LLVM provisioning, Studio, or physical validation.
+
+#### One matched comprehensive observation
+
+R7's [one-worker run](https://github.com/Bateriusz/nodewerk/actions/runs/46651675478/attempts/1)
+and [two-worker run](https://github.com/Bateriusz/nodewerk/actions/runs/46651681181/attempts/1)
+both succeeded: same source `41402cb91ff309ff0fb88a5af071121d5eadcba6`,
+tree `9252fa7b0e72bbe262c90a3443f60c25190afad0`, plan `51a31991…`,
+seven native targets and 12 successful jobs. The film and production lanes
+used the actual `windows-2025-vs2026` image `20261123.321.1` with four
+verified warm portable-tool downloads in each lane. Both worker inputs
+changed together; this is one paired observation, not repeated or isolated
+single-lane evidence.
+
+| Outer workers in both lanes | Run elapsed | Aggregate runner-min | Native proof | Film proof |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 30m19s | 117.82 | 1096.98s | 597.55s |
+| 2 | 19m56s | 98.27 | 646.73s | 710.42s |
+
+Elapsed and runner-minutes come from complete run/attempt job metadata;
+native and film columns are their individual proof root spans, not sums of
+overlapping subprocesses. Both proofs retained 56 native and 36 film PE
+links, one helper link each, 272 native and 100 film DXC processes, and 49
+serial film WARP readbacks. All 18 files in the separate CPU/offline film
+bundles matched byte-for-byte. The three hosted WARP report files agreed on
+capture hashes, comparisons and proof results; only startup timing, raw
+smoke stdout/stderr hashes and the resulting bundle seal differed.
+688 of 694 native files matched byte-for-byte, including all 29 EXEs, 21
+packages, 560 crops, seven graph files and the link manifests. The six
+differing native JSON files changed only in hosted export durations or
+their derived hashes and seals.
+
+Keep the observed faster choice for native (two workers) and the conservative
+choice for film (one worker, still capped and pinned); film's two-worker
+trial remains selectable. The mixed defaults are not themselves measured by
+this pair. Neither run achieved 15 minutes wall or 70 aggregate runner-minutes,
+and the pair does not qualify those targets or justify relaxing any proof.
+
+### Opt-in Windows film toolchain provisioning trial
+
+The instrumented R2 attempt recorded 45.80s in the film lane's LLVM setup.
+That is an opportunity to measure, not a saved duration. The ordinary film
+call path uses the MSVC `nw07-release` preset and its checked local copy of the
+authenticated release template. Its shader tests invoke pinned DXC, its
+standalone geometry/audio contract tests explicitly request `cl.exe`, and the
+CMake shader packer receives the selected CMake C++ compiler. In the export
+stage, the real pinned `nw_graph_cli` helper remains scoped across all graph
+semantic digests; graph/song preparation and shader lowering before that
+scope do not use an ambient helper. The admitted capability probe and WARP
+readbacks execute their original jobs; the lean profile does not remove checks,
+rendering or evidence.
+
+Only direct **Continuous Integration** manual runs against the ordinary
+exact source and plan can set `film_toolchain_setup: 'full'` and
+`'msvc-only'`. Keep the explicitly supplied `film_build_workers` and
+`native_production_workers` values, reviewed source, image, warm/cold cache
+state, attempt inventory and adapter/capabilities comparable. The default
+`'default'`, pull requests, push, schedule, explicit Artifact Delivery,
+historical source and other lanes retain their original full setup. Both
+trials restore the same cache and neither publishes it, so a lean miss
+cannot replace the full cache with partial downloads.
+
+The two opted-in modes retain archive verification, exact selected MSVC,
+linker, SDK, CMake, Ninja and DXC version checks, and the authenticated release
+configuration fingerprint. Both also capture and recheck SHA-256 for the
+activated executables, DXC DLLs and identified SDK headers/import libraries
+actually selected via `INCLUDE` and `LIB`. These local before/after fingerprints
+are not new upstream pins and do not claim to hash the entire SDK. Match the
+installed layout: Microsoft's [shared DXGI header inventory](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/dxgi1_6.h),
+[Direct3D 12 SDK paths](https://learn.microsoft.com/en-us/windows/win32/direct3d12/directx-12-programming-environment-set-up)
+and [UCRT SDK paths](https://learn.microsoft.com/en-us/cpp/porting/upgrade-your-code-to-the-universal-crt)
+distinguish `shared`, `um` and `ucrt`. The
+`profile-windows-film` diagnostic archive records the verified mode,
+required tool hashes/versions, provisioning source, and current run, attempt
+and exact source/tree in `film-toolchain-trial.json`. The two records must
+agree on the required versions and hashes. The scoped doctor omits only the
+LLVM alternative rows in the MSVC-only trial; this skips provisioning and
+requiring LLVM without claiming the runner image has no preinstalled LLVM.
+Compare `toolchain.bootstrap`, `toolchain.activate`, `toolchain.doctor`,
+per-tool setup, full film proofs, stage/job/wall times and aggregate
+runner-minutes. Do not mix in authoring's separate LLVM-dependent tooling,
+delivery, physical validation, or weaker proof modes. A matched hosted
+qualification is still needed for any savings or threshold claim.
+
+### Opt-in Studio semantic helper trial
+
+The instrumented R2 authoring lane spent 394.48s in the real Studio
+integration. GUI/CLI export equivalence took 131.34s: its parent spent
+50.94s building the ambient NW-02 helper and 42.22s in two visible player
+links, and its real separate CLI took another 33.72s. A scoped helper only
+in the parent would stop warming the old temporary binary for the CLI and
+could move the 50.94s cost into the child rather than save it.
+
+On a direct ordinary **Continuous Integration** manual run,
+`studio_digest_helper: 'pinned'` tries one verified, private, same-run
+NW-02 executable for the existing Win32 Studio integration and its **one**
+independent CLI export. `'default'`, other events, historical or explicit
+delivery, physical validation, and other authoring tasks keep their original
+routes. Compare two runs of the same reviewed ref/SHA and worker/setup
+selections. Keep the runner image, cache and scope comparable. The trial
+uses the existing authenticated release-template signature, not feature
+flags left behind in the shared build tree by other exports. The private
+helper is not an output cache.
+
+Only the original Studio export command is passed to the fixed internal
+child bootstrap. The separate process still invokes the real tracked CLI
+entrypoint with unchanged export arguments, working directory, output and
+exit status; both exports retain their preliminary and final player links
+and package/EXE byte comparison. The one transfer is bound to the current
+parent, run/attempt, plan/revision/tree, authored graph, release-tool contract,
+helper bytes and golden field vectors. Only the real hosted Tk worker
+inherits the scope; already-started workers are cancelled/drained before
+helper deletion, with no added WARP concurrency or change to runtime cache
+or interactive Studio teardown. All original required software-adapter
+checks and the final authoring receipt remain unchanged.
+
+Inspect `studio.verify-shared-digest-helper`, `studio.pinned-cli-child`
+and nested CLI timings together with the whole Studio step; compare actual
+proof checks, output hashes, both links per export, and total job/runner-minutes.
+No improvement is established by removing a compiler line from one span
+or by an offline fixture.

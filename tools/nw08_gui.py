@@ -20,6 +20,8 @@ import struct
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -101,6 +103,28 @@ class PreviewOutcome:
         return self.record.frame if self.record else None
 
 
+_hosted_preview_workers = ContextVar("nw08-hosted-preview-workers", default=None)
+
+
+@contextmanager
+def _joined_hosted_preview_workers():
+    """Only hosted proof requests inherit context and drain before cleanup."""
+    workers = []
+    binding = _hosted_preview_workers.set(workers)
+    try:
+        yield
+    finally:
+        _hosted_preview_workers.reset(binding)
+        # busy/latest are not sufficient: superseded jobs may still be
+        # finishing an in-flight compiler or runtime operation.
+        try:
+            for dispatcher in dict.fromkeys(dispatcher for dispatcher, _ in workers):
+                dispatcher.cancel()
+        finally:
+            for _, thread in workers:
+                thread.join()
+
+
 class PreviewDispatcher:
     """Run preview compilation/rendering off the Tk event thread.
 
@@ -140,13 +164,19 @@ class PreviewDispatcher:
             self._latest = token
             self._serial += 1
             serial = self._serial
+            workers = _hosted_preview_workers.get()
+            target, args = self._work, (token, serial)
+            if workers is not None:
+                target, args = copy_context().run, (target, *args)
             self._thread = threading.Thread(
-                target=self._work,
-                args=(token, serial),
+                target=target,
+                args=args,
                 name=f"nw08-preview-{token.job_id}",
                 daemon=True,
             )
             self._thread.start()
+            if workers is not None:
+                workers.append((self, self._thread))
             return token
 
     def cancel(self) -> bool:

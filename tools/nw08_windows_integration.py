@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -72,6 +73,7 @@ def _export_equivalence(
     dxc: str,
     *,
     allow_test_payloads: bool = False,
+    launch_cli=None,
 ) -> dict[str, Any]:
     session = editor.GraphEditorSession.create_nw07_proof()
     session.set_parameter("camera", "fov_degrees", "55")
@@ -103,7 +105,7 @@ def _export_equivalence(
     ]
     if allow_test_payloads:
         cli_command.append("--allow-test-payloads")
-    cli = subprocess.run(
+    cli = (launch_cli or subprocess.run)(
         cli_command,
         capture_output=True,
         text=True,
@@ -941,6 +943,7 @@ def _gui_window_interaction(
     execution_kind: str,
     allow_test_payloads: bool = False,
     allow_software_adapter: bool = False,
+    hosted_workers: bool = False,
 ) -> dict[str, Any]:
     """Build the real Tk window and drive export/preview through it."""
     try:
@@ -970,6 +973,9 @@ def _gui_window_interaction(
             {"reason": f"Tk root unavailable: {exc}"},
         )
     window: Any = None
+    workers = ExitStack()
+    if hosted_workers:
+        workers.enter_context(gui._joined_hosted_preview_workers())
     try:
         window = gui.StudioWindow(root, application)
         window.select_node_if_present("texture")
@@ -1065,7 +1071,10 @@ def _gui_window_interaction(
             root.destroy()
         except Exception:
             pass
-        application.close()
+        try:
+            workers.close()
+        finally:
+            application.close()
 
 
 def _nw01_provisioning_contract() -> dict[str, Any]:
@@ -1096,7 +1105,7 @@ def _nw01_provisioning_contract() -> dict[str, Any]:
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_root=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player-template")
     parser.add_argument("--dxc")
@@ -1173,15 +1182,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _write_report(report, Path(args.report), 1)
 
     checks.append(profile_call("studio.provisioning-contract", _nw01_provisioning_contract))
-    with tempfile.TemporaryDirectory(prefix="nw08-integration-") as raw:
-        work = Path(raw)
+    with ExitStack() as stack:
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory(
+            prefix="nw08-integration-", dir=hosted_work_root,
+        )))
+        launch_cli = stack.enter_context(hosted_scope(args, work) if hosted_scope else nullcontext())
         if args.player_template and args.dxc:
             checks.append(
                 profile_call("studio.gui-cli-export-equivalence", _export_equivalence,
                     work,
                     args.player_template,
                     args.dxc,
-                    allow_test_payloads=args.allow_test_payloads,
+                    allow_test_payloads=args.allow_test_payloads, launch_cli=launch_cli,
                 )
             )
         else:
@@ -1204,6 +1216,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 execution_kind=args.execution_kind,
                 allow_test_payloads=args.allow_test_payloads,
                 allow_software_adapter=args.allow_software_adapter,
+                hosted_workers=hosted_scope is not None,
             )
         )
         checks.append(

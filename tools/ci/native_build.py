@@ -14,7 +14,7 @@ from nw03_compiler import verified_parallel_digest_helper
 import nw05_export
 
 
-def build_pinned_digest_helper(repo, template, dxc, private_root):
+def build_pinned_digest_helper(repo, template, dxc, private_root, *, reference=None):
     """Build the real graph CLI with the same pinned host toolchain as the release template."""
     source = nw05_export._cmake_build_root_from_template(template)
     entries = release_inputs.cache_entries(source)
@@ -42,7 +42,10 @@ def build_pinned_digest_helper(repo, template, dxc, private_root):
     if not all(exe.resolve().is_relative_to(vc.resolve()) for exe in (cxx, link)):
         raise ValueError("release compiler/linker does not belong to the selected pinned MSVC toolset")
 
-    expected = release_inputs.configuration(source)
+    # Studio does not treat the shared CMake tree as immutable: earlier
+    # reconstruction exports have changed its feature cache. An optional
+    # reference comes from its independently authenticated release payload.
+    expected = release_inputs.configuration(source) if reference is None else reference
     for key, exe in (("CMAKE_CXX_COMPILER", cxx), ("CMAKE_LINKER", link),
                      ("CMAKE_MAKE_PROGRAM", ninja), ("NW_DXC_EXECUTABLE", dxc)):
         with exe.open("rb") as stream:
@@ -67,10 +70,13 @@ def build_pinned_digest_helper(repo, template, dxc, private_root):
     return build / "nw_graph_cli.exe"
 
 
-def pinned_digest_helper(repo, template, dxc):
-    return verified_parallel_digest_helper(
-        lambda private_root: build_pinned_digest_helper(repo, template, dxc, private_root)
-    )
+def pinned_digest_helper(repo, template, dxc, *, temporary_root=None, reference=None):
+    def build(private_root):
+        if reference is None:
+            return build_pinned_digest_helper(repo, template, dxc, private_root)
+        return build_pinned_digest_helper(repo, template, dxc, private_root, reference=reference)
+
+    return verified_parallel_digest_helper(build, temporary_root=temporary_root)
 
 
 @contextmanager

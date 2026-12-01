@@ -257,7 +257,7 @@ def test_duplicate_target_cannot_reuse_another_workers_outputs(tmp_path):
     assert not (tmp_path / "build").exists()
 
 
-@pytest.mark.parametrize("foreign", [None, "template-linker", "private-compiler"])
+@pytest.mark.parametrize("foreign", [None, "template-linker", "private-compiler", "studio-mutated-source"])
 def test_worker_helper_build_uses_only_exact_release_tool_identity(tmp_path, monkeypatch, foreign):
     from ci import release_inputs
 
@@ -290,6 +290,12 @@ def test_worker_helper_build_uses_only_exact_release_tool_identity(tmp_path, mon
         )
 
     write_cache(staging, cache)
+    reference = None
+    if foreign == "studio-mutated-source":
+        reference = release_inputs.configuration(staging)
+        with (staging / "CMakeCache.txt").open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write("NW_ENABLE_DLSS:BOOL=ON\n")
+        assert release_inputs.configuration(staging) != reference
     private = tmp_path / "private build scratch"
     private.mkdir()
     monkeypatch.setenv("VCToolsInstallDir", str(vc))
@@ -317,8 +323,10 @@ def test_worker_helper_build_uses_only_exact_release_tool_identity(tmp_path, mon
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(native_build.subprocess, "run", cmake_run)
-    if foreign is None:
-        assert native_build.build_pinned_digest_helper(ROOT, staging/"player.exe", dxc, private) == private/"build/nw_graph_cli.exe"
+    if foreign in (None, "studio-mutated-source"):
+        assert native_build.build_pinned_digest_helper(
+            ROOT, staging/"player.exe", dxc, private, reference=reference,
+        ) == private/"build/nw_graph_cli.exe"
         assert len(calls) == 2
     else:
         with pytest.raises(ValueError, match="pinned MSVC|configuration disagrees"):

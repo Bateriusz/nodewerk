@@ -1418,35 +1418,44 @@ def _ensure_nw02_digest_binary() -> Path | None:
 
 
 @contextmanager
-def verified_parallel_digest_helper(build):
-    """Use one real privately built NW-02 CLI for an offline CI worker pool."""
+def _verified_nw02_executable(executable, root, *, expected_hash=None):
+    """Admit an owned helper for this execution context; never use ambient tools."""
     if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
-        raise CompilerError("native production workers require the real NW-02 digest protocol")
-    with tempfile.TemporaryDirectory(prefix="nw18-nw02-") as directory:
+        raise CompilerError("native CI requires the real NW-02 digest protocol")
+    if (not executable.is_absolute() or not executable.resolve().is_relative_to(root)
+            or executable.is_symlink() or not executable.is_file()):
+        raise CompilerError("private NW-02 digest helper is unavailable")
+    original = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if expected_hash is not None and original != expected_hash:
+        raise CompilerError("private NW-02 digest helper SHA-256 mismatch")
+    golden = json.loads((REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes())
+    probe = subprocess.run([str(executable), "field-digest"], cwd=root, capture_output=True,
+                           text=True, check=False, timeout=30)
+    try:
+        actual = json.loads(probe.stdout)
+    except ValueError as exc:
+        raise CompilerError("private NW-02 digest helper did not return golden field digests") from exc
+    if probe.returncode != 0 or actual != golden:
+        raise CompilerError("private NW-02 digest helper failed the NW-02 golden vector check")
+    token = _PARALLEL_DIGEST_HELPER.set((executable, {}))
+    try:
+        yield executable, original
+        if (executable.is_symlink() or not executable.is_file()
+                or hashlib.sha256(executable.read_bytes()).hexdigest() != original):
+            raise CompilerError("private NW-02 digest helper changed during execution")
+    finally:
+        _PARALLEL_DIGEST_HELPER.reset(token)
+
+
+@contextmanager
+def verified_parallel_digest_helper(build, *, temporary_root=None):
+    """Compile and scope one real private NW-02 CLI for an offline CI workload."""
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        raise CompilerError("native CI requires the real NW-02 digest protocol")
+    with tempfile.TemporaryDirectory(prefix="nw18-nw02-", dir=temporary_root) as directory:
         root = Path(directory).resolve()
-        executable = build(root)
-        if (not executable.is_absolute() or not executable.resolve().is_relative_to(root)
-                or executable.is_symlink() or not executable.is_file()):
-            raise CompilerError("native production worker digest-helper compilation failed")
-        golden = json.loads((REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes())
-        probe = subprocess.run([str(executable), "field-digest"], cwd=root, capture_output=True,
-                               text=True, check=False, timeout=30)
-        try:
-            actual = json.loads(probe.stdout)
-        except ValueError as exc:
-            raise CompilerError("native production worker digest helper did not return golden field digests") from exc
-        if probe.returncode != 0 or actual != golden:
-            raise CompilerError("native production worker digest helper failed the NW-02 golden vector check")
-        # No ambient/cross-run executable or cache is imported; each worker reads
-        # this exact, privately compiled helper until the pool has fully drained.
-        original = hashlib.sha256(executable.read_bytes()).digest()
-        token = _PARALLEL_DIGEST_HELPER.set((executable, {}))
-        try:
-            yield
-            if executable.is_symlink() or not executable.is_file() or hashlib.sha256(executable.read_bytes()).digest() != original:
-                raise CompilerError("native production worker digest helper changed during execution")
-        finally:
-            _PARALLEL_DIGEST_HELPER.reset(token)
+        with _verified_nw02_executable(build(root), root) as evidence:
+            yield evidence
 
 
 def _native_nw02_digest(document: GraphDocument) -> str | None:

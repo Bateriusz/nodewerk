@@ -275,9 +275,13 @@ def test_explicit_delivery_policy_does_not_opt_in_film_and_manual_policy_does_no
     dispatcher = workflow.split("  workflow_dispatch:\n", 1)[1].split("  workflow_call:\n", 1)[0]
     film = workflow.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
     assert "film_build_workers:" in dispatcher and "options: ['1', '2']" in dispatcher
+    film_choice = dispatcher.split("film_build_workers:", 1)[1].split("film_toolchain_setup:", 1)[0]
+    native_choice = dispatcher.split("native_production_workers:", 1)[1].split("film_build_workers:", 1)[0]
+    assert "default: '1'" in film_choice and "default: '2'" in native_choice
     assert film.count("NW18_FILM_BUILD_WORKERS:") == 1
     assert "delivery != 'none' && 'legacy'" in film
-    assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers" in film
+    assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1'" in film
+    assert "inputs.native_production_workers) || '2'" in workflow
     sys.path.insert(0, str(ROOT / "tools/ci"))
     import product_plan as pp
     event = tmp_path / "event.json"

@@ -306,3 +306,28 @@ def test_new_source_workflow_bridge_does_not_repeat_a_failed_profiled_command(tm
     assert log.read_text(encoding="utf-8") == "one execution"
     (profile,) = records(tmp_path)
     assert (profile["stage"], profile["returncode"]) == ("generated.example", 9)
+
+
+def test_versioned_matched_worker_rows_preserve_exact_scope_and_timing_boundary():
+    baseline = json.loads((ROOT / "benchmarks/ci/product-ci.v1.json").read_bytes())
+    rows = {r["run_id"]: r for r in baseline["hosted_observations"]
+            if r.get("comparison") == "nw18-r7-matched-hosted-export-worker-pair"}
+    assert set(rows) == {46651675478, 46651681181}
+    serial, parallel = (rows[n] for n in (46651675478, 46651681181))
+    for key in ("tested_source", "tested_tree", "plan_id", "runner_image", "image_version",
+                "cache", "selected_groups", "production_targets", "skipped_jobs"):
+        assert serial[key] == parallel[key]
+    assert serial["production_targets"] == 7
+    for workers, row, elapsed, runner_seconds in (("1", serial, 1819, 7069), ("2", parallel, 1196, 5896)):
+        assert row["trigger"] == "workflow_dispatch" and row["attempt"] == 1
+        assert row["inputs"] == {"native_production_workers": workers, "film_build_workers": workers}
+        assert len(row["job_seconds"]) == 12 and len(row["skipped_jobs"]) == 2
+        assert row["elapsed_seconds"] == elapsed and row["runner_seconds"] == runner_seconds
+        assert sum(row["job_seconds"].values()) == runner_seconds
+        assert row["runner_minutes"] == round(runner_seconds / 60, 2)
+        assert row["measured_proofs"]["native"]["proof_links"] == 56
+        assert row["measured_proofs"]["film"]["proof_links"] == 36
+        assert row["measured_proofs"]["film"]["warp_readbacks"] == 49
+        assert set(row["artifact_zip_sha256"]) == {
+            "native-evidence", "native-profile", "film-offline-evidence", "film-profile", "film-warp",
+        }
