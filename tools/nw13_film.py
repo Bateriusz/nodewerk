@@ -18,6 +18,7 @@ import nw13_scene as scenes
 import nwp_package as nwp
 import film_surface_mask
 import film_ray_analytic
+import film_ray_intervals
 import film_title_layers
 
 OPERATOR = "nw.shader.film"
@@ -349,7 +350,7 @@ def project_inspection_rasters(document, root, dimensions):
     return output
 
 
-def _sdf(recipe, names, *, production=False):
+def _sdf(recipe, names, *, production=False, interval_rotation=False):
     p = recipe["parameters"]
     c = [names[x["id"]] for x in recipe["children"]]
     call = lambda i, v="p": f"{c[i]}({v})"
@@ -373,6 +374,9 @@ def _sdf(recipe, names, *, production=False):
         return f"return {n(min(p['scale']))}*{call(0, 'p/' + n(p['scale']))};"
     if op == "rotate":
         axis = "xyz".index(p["axis"])
+        if interval_rotation:
+            angle=-math.radians(p["degrees"])
+            return f"return {call(0, f'rotateFrozenField(p,{axis}u,{n(math.sin(angle))},{n(math.cos(angle))})')};"
         return f"return {call(0, f'rotateAxis(p,{axis},-radians({n(p["degrees"])}))')};"
     if op in {"union", "intersection", "subtract", "smooth_union"}:
         a, b = call(0), call(1)
@@ -592,7 +596,10 @@ def _packed_functions(scene,names):
         film_surface_mask.emit(scene, _literal),
         (TEMPLATE.with_name("film_ray_analytic.hlsl").read_text(encoding="utf-8")
          + "\n" + film_ray_analytic.emit(scene.film_analytic_plans,fields,_literal)
-         + "\n" + film_ray_analytic.emit_envelopes(scene.film_mask_envelopes,fields,_literal))
+         + "\n" + film_ray_analytic.emit_envelopes(scene.film_mask_envelopes,fields,_literal,
+                  {key for key,env in scene.film_mask_envelopes.items() if film_ray_intervals.eligible(env)})
+         + "\n" + TEMPLATE.with_name("film_ray_intervals.hlsl").read_text(encoding="utf-8")
+         + "\n" + film_ray_intervals.emit(scene,fields,_literal))
         if any(scene.materials[o.material].surface_mask for o in scene.objects.values()) else "",
         *(f"[noinline] float packedField{i}(float x,float y,float z)"
           f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
@@ -750,8 +757,16 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         if identifier in solid_ids:continue
         solid_ids.add(identifier);todo.extend(c["id"] for c in recipes[identifier]["children"])
     names = {key: f"field{i}" for i, key in enumerate(sorted(solid_ids))}
+    frozen_roots={key for key,env in scene.film_mask_envelopes.items() if film_ray_intervals.eligible(env)} if production else set()
+    frozen_rotations=set()
+    for key in frozen_roots:
+        node=recipes[key]
+        while node["operator"] in ("nw.geom.translate","nw.geom.rotate"):
+            if node["operator"]=="nw.geom.rotate":
+                frozen_rotations.add(node["id"])
+            node=node["children"][0]
     solid_functions = "\n".join(
-        f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
+        f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production,interval_rotation=key in frozen_rotations)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
     timing, onsets = film_timing(scene, settings)

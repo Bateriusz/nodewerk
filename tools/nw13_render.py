@@ -22,6 +22,7 @@ import nw13_particles as particles
 import nw13_scene as scene_module
 import film_surface_mask
 import film_ray_analytic
+import film_ray_intervals
 
 
 class RenderError(ValueError):
@@ -234,7 +235,7 @@ class Renderer:
                     max_distance: float, *, coverage=None) -> tuple[float, tuple[float, float, float]] | None:
         return self._march_bounded(node, origin, direction, max_distance, coverage=coverage)[0]
 
-    def _march_bounded(self, node, origin, direction, max_distance, *, coverage=None, certified=None, directional=None, local=None):
+    def _march_bounded(self, node, origin, direction, max_distance, *, coverage=None, certified=None, directional=None, local=None, coplanar=False):
         """Return (hit, incomplete); only interval exit establishes a miss."""
         identifier = node["id"]
         interval = geometry.ray_interval(self.field_domains[identifier], origin, direction, 0.0, max_distance)
@@ -257,6 +258,8 @@ class Renderer:
             if abs(value) <= self.epsilon:
                 if not rejected_band and (coverage is None or coverage(distance)):
                     return (distance, point), False
+                if coplanar:
+                    return None, True  # a continuous face can admit later points without another SDF crossing
                 rejected_band = True
             else:
                 rejected_band = False
@@ -275,11 +278,14 @@ class Renderer:
     def _trace_masked_object(self,node,origin,direction,limit,coverage):
         return self._masked_search(node,origin,direction,limit,coverage)[0]
 
-    def _masked_search(self,node,origin,direction,limit,coverage):
+    def _masked_search(self,node,origin,direction,limit,coverage,*,reject_material=None):
         """Return (known hit, earliest possibly unresolved local distance)."""
+        coplanar=False
         if (plan:=self.analytic_plans.get(node["id"])) is not None:
             try:
                 distance=film_ray_analytic.intersection(plan,origin,direction,0.,limit,coverage)
+            except film_ray_analytic.Coplanar:
+                coplanar=True
             except film_ray_analytic.Indeterminate:
                 pass  # The bounded SDF path may still resolve the ray.
             else:
@@ -295,13 +301,19 @@ class Renderer:
                 if certified is None:
                     return None,None
         result,incomplete=self._march_bounded(node,origin,direction,limit,coverage=coverage,certified=certified,
-                                              directional=directional,local=local)
+                                              directional=directional,local=local,coplanar=coplanar)
         if not incomplete:
             return result,None
-        self.incomplete_ray_searches+=1
         slab=geometry.ray_interval(self.field_domains[node["id"]],origin,direction,0.,limit)
         assert slab is not None
-        return None,max(slab[0],certified[0]) if certified is not None else slab[0]
+        start,end=slab
+        if certified is not None:
+            start,end=max(start,certified[0]),min(end,certified[1])
+        if (local and reject_material and film_ray_intervals.proves_miss(
+                local[0],origin,direction,start,end,self.epsilon,reject_material)):
+            return None,None
+        self.incomplete_ray_searches+=1
+        return None,start
 
     def trace(self, origin: Sequence[float], direction: Sequence[float], *,
               ignore: str | None = None, max_distance: float | None = None,
@@ -331,7 +343,10 @@ class Renderer:
                 def covered(local_distance):
                     world = tuple(a + b*(local_distance/scale) for a,b in zip(origin, ray))
                     return film_surface_mask.weight(mask, world, self.action_tick) is not None
-                march,unresolved = self._masked_search(obj.node,local_origin,local_direction,local_limit,covered)
+                def reject(a,b):
+                    return film_ray_intervals.mask_rejects_segment(mask,origin,ray,scale,self.action_tick,a,b)
+                march,unresolved = self._masked_search(obj.node,local_origin,local_direction,local_limit,covered,
+                                                      reject_material=reject if mask.mode in ("linear","repeat") else None)
                 if unresolved is not None:
                     incomplete_from=min(incomplete_from,unresolved/scale)
             else:

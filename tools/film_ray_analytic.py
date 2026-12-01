@@ -21,6 +21,10 @@ class Indeterminate(ValueError):
     """Finite analytic progress or representation could not be established."""
 
 
+class Coplanar(Indeterminate):
+    """A ray can overlap a continuous face instead of crossing an isolated root."""
+
+
 @dataclass(frozen=True)
 class Leaf:
     shape: str
@@ -285,7 +289,7 @@ def _repeat(leaf, origin, ray, cursor, limit, clip, exclusive):
             a,b=max(pair[0],clip[0]),min(pair[1],clip[1])
             if a<=b and a<limit and (b>cursor or not exclusive and b==cursor):
                 if leaf.shape=="box" and _coplanar_box(z,ray,leaf.dimensions):
-                    raise Indeterminate("coplanar repeated box face")
+                    raise Coplanar("coplanar repeated box face")
                 return a,b
         crossing=tuple(((a+.5*d)*s-o)/v if d else math.inf
                        for a,d,s,o,v in zip(cell,steps,leaf.spacing,origin,ray))
@@ -306,6 +310,7 @@ def _repeat(leaf, origin, ray, cursor, limit, clip, exclusive):
 def _branch(branch, origin, ray, cursor, limit, exclusive):
     clip=(-math.inf,math.inf)
     repeated=None
+    coplanar=False
     for leaf in branch:
         o,d=_inverse(leaf,origin,ray)
         if leaf.repeated:
@@ -317,11 +322,11 @@ def _branch(branch, origin, ray, cursor, limit, exclusive):
         clip=max(clip[0],interval[0]),min(clip[1],interval[1])
         if clip[0]>clip[1] or clip[0]>=limit or clip[1]<cursor:
             return None
-        if leaf.shape=="box" and _coplanar_box(o,d,leaf.dimensions):
-            raise Indeterminate("coplanar box face")
-    if repeated:
-        return _repeat(*repeated,cursor,limit,clip,exclusive)
-    return clip if clip[1]>cursor or not exclusive else None
+        coplanar |= leaf.shape=="box" and _coplanar_box(o,d,leaf.dimensions)
+    hit=_repeat(*repeated,cursor,limit,clip,exclusive) if repeated else (clip if clip[1]>cursor or not exclusive else None)
+    if hit is not None and coplanar:
+        raise Coplanar("coplanar box face")
+    return hit
 
 
 def _difference(plan,origin,ray,cursor,limit,exclusive):
@@ -397,7 +402,7 @@ def emit(plans, fields, literal):
         variants=(*plan.branches,plan.holes) if plan.holes else plan.branches
         for branch_id, branch in enumerate(variants):
             lines=[f"float2 analyticBranch{index}_{branch_id}(float3 o,float3 d,float cursor,float limit,bool exclusive){{",
-                   "float2 clip=float2(-ANALYTIC_INFINITY,ANALYTIC_INFINITY);"]
+                   "float2 clip=float2(-ANALYTIC_INFINITY,ANALYTIC_INFINITY);bool coplanar=false;"]
             repeated=None
             for i, leaf in enumerate(branch):
                 lines.append(f"precise float3 o{i}=o,d{i}=d;")
@@ -415,7 +420,7 @@ def emit(plans, fields, literal):
                 args=f"{sphere},{size},o{i},d{i}"
                 if leaf.repeated:
                     counts="int3("+",".join(map(str,leaf.counts))+")"
-                    repeated=(f"return analyticRepeat({args},{counts},{literal(leaf.spacing)},"
+                    repeated=(f"float2 solved=analyticRepeat({args},{counts},{literal(leaf.spacing)},"
                               f"cursor,limit,clip,exclusive,{leaf.visits}u);")
                 else:
                     lines.extend((f"float2 hit{i}=analyticPrimitive({args});",
@@ -423,8 +428,9 @@ def emit(plans, fields, literal):
                                   f"clip=float2(max(clip.x,hit{i}.x),min(clip.y,hit{i}.y));",
                                   "if(clip.x>clip.y || clip.x>=limit || clip.y<cursor)return ANALYTIC_MISS;"))
                     if leaf.shape=="box":
-                        lines.append(f"if(analyticCoplanarBox(o{i},d{i},{size}))return ANALYTIC_UNKNOWN;")
-            lines.append(repeated or "return analyticEligible(clip,cursor,limit,exclusive)?clip:ANALYTIC_MISS;")
+                        lines.append(f"coplanar=analyticCoplanarBox(o{i},d{i},{size}) || coplanar;")
+            lines.append(repeated or "float2 solved=analyticEligible(clip,cursor,limit,exclusive)?clip:ANALYTIC_MISS;")
+            lines.append("return solved.x<=solved.y && coplanar?ANALYTIC_CONTACT:solved;")
             rows.append("".join(lines)+"}")
         if plan.holes:
             rows.extend((f"float2 analyticDifference{index}(float3 o,float3 d,float cursor,float limit,bool exclusive){{",
@@ -432,7 +438,7 @@ def emit(plans, fields, literal):
                          "if(base.x>base.y)return base;precise float start=base.x;bool skip=exclusive;",
                          "[unroll] for(uint i=0;i<2;++i){",
                          f"float2 hole=analyticBranch{index}_1(o,d,max(start,cursor),limit,skip);",
-                         "if(hole.x>hole.y){if(hole.x==2.0)return hole;return float2(start,base.y);}"
+                         "if(hole.x>hole.y){if(hole.x>=2.0)return hole;return float2(start,base.y);}"
                          "if(hole.x>=base.y)return float2(start,base.y);",
                          "if(hole.x>=start && (hole.x>cursor || (!exclusive && hole.x==cursor)))return float2(start,hole.x);",
                          "if(hole.y>base.y)return ANALYTIC_MISS;start=max(start,hole.y);skip=true;}",
@@ -445,12 +451,12 @@ def emit(plans, fields, literal):
             rows.extend((f"float2 analyticUnion{index}(float3 o,float3 d,float cursor,float limit,bool exclusive){{",
                          "float2 first=ANALYTIC_MISS;",
                          f"[loop] for(uint i=0;i<{len(plan.branches)}u;++i){{float2 q={calls},cursor,limit,exclusive);",
-                         "if(q.x>q.y){if(q.x==2.0)return q;continue;}if(first.x>first.y || q.x<first.x)first=q;}",
+                         "if(q.x>q.y){if(q.x>=2.0)return q;continue;}if(first.x>first.y || q.x<first.x)first=q;}",
                          "if(first.x>first.y)return first;precise float edge=first.y;",
                          f"[loop] for(uint c=0;c<{plan.intervals}u;++c){{",
                          "if(edge>=limit)return float2(first.x,edge);precise float nextEdge=edge;",
                          f"[loop] for(uint i=0;i<{len(plan.branches)}u;++i){{float2 q={calls},edge,limit,true);",
-                         "if(q.x>q.y){if(q.x==2.0)return q;continue;}if(q.x<=edge)nextEdge=max(nextEdge,q.y);}",
+                         "if(q.x>q.y){if(q.x>=2.0)return q;continue;}if(q.x<=edge)nextEdge=max(nextEdge,q.y);}",
                          "if(nextEdge==edge)return float2(first.x,edge);edge=nextEdge;}return ANALYTIC_UNKNOWN;}"))
     rows.append("uint analyticIntervalBound(uint field){switch(field){")
     rows.extend(f"case {fields[key]}u:return {plan.intervals+1}u;" for key,plan in sorted(plans.items()))
@@ -566,7 +572,7 @@ def local_noise_step(local,t,value):
     return min(room,.95*abs(value)/lip) if 0.<lip<math.inf else 0.
 
 
-def emit_envelopes(envelopes,fields,literal):
+def emit_envelopes(envelopes,fields,literal,frozen_rotations=()):
     rows=["[noinline] void maskedEnvelope(uint field,float ox,float oy,float oz,float dx,float dy,float dz,"
           "float rayEnd,out float entry,out float leave,out float stepScale,"
           "out float nox,out float noy,out float noz,out float ndx,out float ndy,out float ndz,"
@@ -581,7 +587,11 @@ def emit_envelopes(envelopes,fields,literal):
             elif op=="scale":rows.append(f"o/={literal(value)};d/={literal(value)};")
             else:
                 axis,angle=value
-                rows.append(f"o=rotateAxis(o,{axis}u,{literal(angle)});d=rotateAxis(d,{axis}u,{literal(angle)});")
+                if key in frozen_rotations:
+                    s,c=literal(math.sin(angle)),literal(math.cos(angle))
+                    rows.append(f"o=rotateFrozenField(o,{axis}u,{s},{c});d=rotateFrozenField(d,{axis}u,{s},{c});")
+                else:
+                    rows.append(f"o=rotateAxis(o,{axis}u,{literal(angle)});d=rotateAxis(d,{axis}u,{literal(angle)});")
         amplitude,scale=envelope.amplitude,envelope.field_scale
         noise=3.75*amplitude*envelope.frequency
         rows.extend((f"const float3 halfSize={literal(leaf.dimensions)};",

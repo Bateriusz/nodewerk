@@ -2,6 +2,7 @@
 import math
 from collections import defaultdict
 from itertools import product
+import film_ray_intervals
 import nwp_package as nwp
 
 # Common SM6 group shared limit (D3D12_CS_TGSM_REGISTER_COUNT*4).
@@ -250,7 +251,12 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     envelope_work=cohort(boxes,((envelopes[o.geometry].work+64*rendering["max_steps"]*bool(envelopes[o.geometry].amplitude))
                          if m and o.geometry in envelopes else 0
                          for o,m in zip(objects,masks,strict=True)),reach)
-    steps += rendering["samples"]*rays*(analytic_work+envelope_work)
+    interval_proof_work=cohort(boxes,(
+        (film_ray_intervals.CELL_LIMIT*280+film_ray_intervals.VISIT_LIMIT*
+         (2*m.operations+16*len(envelopes[o.geometry].leaf.transforms)))
+        if m and m.mode in ("linear","repeat") and o.geometry in envelopes and film_ray_intervals.eligible(envelopes[o.geometry])
+        else 0 for o,m in zip(objects,masks,strict=True)),reach)
+    steps += rendering["samples"]*rays*(analytic_work+envelope_work+interval_proof_work)
     if mask_work:
         # A mask can be sampled at every ray step, plus once for tint on
         # accepted shading hits. Charge the bound, never expected sparsity.
@@ -284,7 +290,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     return dict(report, historical_whole_frame_units=report["work_units"],work_units=steps,work_limit=policy_["max_pixel_iterations"],
                 units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
                 **({"analytic_masked_fields":len(analytic),"analytic_ray_work":analytic_work,
-                    "analytic_constant_bytes":analytic_bytes,"masked_envelope_work":envelope_work}
+                    "analytic_constant_bytes":analytic_bytes,"masked_envelope_work":envelope_work,"masked_interval_proof_work":interval_proof_work}
                    if analytic or envelopes else {}),
                 candidate_frame_iterations=frame_cohort,max_hit_frame_iterations=frame_limit,camera_lookup_iterations=camera_work,history_lookup_iterations=history_work,light_lookup_iterations=light_work,
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,

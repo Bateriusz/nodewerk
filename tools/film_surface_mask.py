@@ -128,6 +128,17 @@ def parse(doc):
     return SurfaceMask(tuple(sources), doc["mode"], scale, bias, (lo, hi), edge, tint)
 
 
+def source_center(source: Source, tick):
+    """Canonical point and interval center from the same action-time phase."""
+    m=source.motion
+    if not m:
+        return source.center
+    tau=_f32(math.tau)
+    fraction=_f32(_f32(int(tick)%m.period_ticks)/_f32(m.period_ticks))
+    offset=_f32(math.sin(_f32(tau*_f32(fraction+m.phase_turns))))
+    return tuple(_f32(a+_f32(offset*b)) for a,b in zip(source.center,m.amplitude))
+
+
 def weight(mask: SurfaceMask, point, tick):
     """Return tint weight, or None for a rejected geometric surface sample."""
     point = tuple(map(_f32, point))
@@ -136,11 +147,7 @@ def weight(mask: SurfaceMask, point, tick):
     potential = 0.0
     tau = _f32(math.tau)
     for source in mask.sources:
-        center = source.center
-        if m := source.motion:
-            fraction = _f32(_f32(int(tick) % m.period_ticks) / _f32(m.period_ticks))
-            offset = _f32(math.sin(_f32(tau * _f32(fraction + m.phase_turns))))
-            center = tuple(_f32(a + _f32(offset*b)) for a, b in zip(center, m.amplitude))
+        center = source_center(source,tick)
         delta = [_f32(a-b) for a,b in zip(point,center)]
         x,y,z = (_f32(v*v) for v in delta)
         distance = _f32(math.sqrt(_f32(_f32(x+y)+z)))
@@ -160,6 +167,15 @@ def weight(mask: SurfaceMask, point, tick):
     return max(0.0, _f32(1-_f32(edge/mask.edge_width)))
 
 
+def motion_expression(source, tick, literal):
+    """Exactly the native point evaluator's center in either proof path."""
+    c=literal(source.center)
+    if not (m:=source.motion):
+        return c
+    return (f"maskMovingCenter({c},{literal(m.amplitude)},{tick},"
+            f"{m.period_ticks}u,{literal(m.phase_turns)})")
+
+
 def emit(scene, literal):
     used = {obj.material for obj in scene.objects.values()}
     active = [(i, m.surface_mask) for i, (name, m) in enumerate(scene.materials.items())
@@ -172,6 +188,12 @@ def emit(scene, literal):
     rows.append("float maskFlush(float v){return (asuint(v)&0x7f800000u)==0u?0.0:v;}")
     rows.append("float maskWrap(float v){precise float lo=floor(v),r=v-lo;return maskFlush(r);}")
     rows.append("float3 maskFlush3(float3 v){return float3(maskFlush(v.x),maskFlush(v.y),maskFlush(v.z));}")
+    rows.append("[noinline] float maskTimedSin(float phase){"
+                "precise float wave=maskFlush(sin(maskFlush(6.28318530718*phase)));return wave;}")
+    rows.append("float3 maskMovingCenter(float3 c,float3 amplitude,uint tick,uint period,float offset){"
+                "precise float phase=maskFlush(maskFlush(float(tick%period)/float(period))+offset);"
+                "precise float3 center=maskFlush3(c+maskFlush3(amplitude*maskTimedSin(phase)));return center;}")
+
     rows.append("float filmMaskDistance(float3 p,float3 c){"
                 "precise float3 d=maskFlush3(p-c);precise float x=maskFlush(d.x*d.x),"
                 "y=maskFlush(d.y*d.y),z=maskFlush(d.z*d.z);"
@@ -183,9 +205,7 @@ def emit(scene, literal):
         for i,source in enumerate(mask.sources):
             expression=literal(source.center)
             if motion := source.motion:
-                period=motion.period_ticks
-                rows.append(f"precise float phase{i}=maskFlush(maskFlush(float(a%{period}u)/float({period}u))+{literal(motion.phase_turns)});")
-                expression+=f"+maskFlush3({literal(motion.amplitude)}*maskFlush(sin(maskFlush(6.28318530718*phase{i}))))"
+                expression=motion_expression(source,"a",literal)
             core,strength=literal(source.core),literal(source.strength)
             rows.append(f"precise float3 center{i}=maskFlush3({expression});"
                         f"precise float gain{i}=maskFlush({core}/max({core},filmMaskDistance(p,center{i})));"

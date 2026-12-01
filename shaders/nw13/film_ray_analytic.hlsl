@@ -2,6 +2,7 @@
 // Invalid payloads cannot be confused with finite valid intervals.
 #define ANALYTIC_MISS float2(1.0,0.0)
 #define ANALYTIC_UNKNOWN float2(2.0,0.0)
+#define ANALYTIC_CONTACT float2(3.0,0.0)
 #define ANALYTIC_INFINITY asfloat(0x7f800000u)
 
 float2 analyticSlabs(float3 o,float3 d,float3 low,float3 high) {
@@ -79,7 +80,7 @@ float2 analyticRepeat(bool sphere,float3 size,float3 o,float3 d,int3 count,float
         }else{
             candidate=float2(max(clip.x,candidate.x),min(clip.y,candidate.y));
             if(analyticEligible(candidate,cursor,limit,exclusive)){
-                if(!sphere && analyticCoplanarBox(shifted,d,size))return ANALYTIC_UNKNOWN;
+                if(!sphere && analyticCoplanarBox(shifted,d,size))return ANALYTIC_CONTACT;
                 return candidate;
             }
         }

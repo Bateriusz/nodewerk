@@ -205,6 +205,8 @@ def test_cube_fallback_proof_witnesses_are_resolved_at_original_watchdog(tmp_pat
     regions += [(1645717,(1439,270,1440,271)),(1316574,(960,540,964,544))]
     regions += [(t,(960,720,964,724)) for t in (4608010,5060582,6253728)]
     regions += [(6253728,(1084,996,1086,998))]
+    regions += [(6253728,(x,y,x+1,y+1)) for x,y in
+                ((1518,90),(1520,90),(1522,90),(1520,270),(1520,450))]
     for i,(tick,rect) in enumerate(regions):
         pixels=oracle.render_crop(tick,rect)
         output=tmp_path/f"{i}.rgba32f"
@@ -362,3 +364,75 @@ def test_noise_cell_refinement_never_claims_an_unresolved_cell_boundary():
             assert math.floor((o[0]+bound*velocity)*30)==math.floor(inside)
     assert analytic.local_noise_step((env,(0.,0.,0.),(1.,0.,0.)),0.,1.)==0.
     assert analytic.local_noise_step((env,(2**23/30,.33/30,.51/30),(1.,0.,0.)),0.,1.)==0.
+
+
+def test_masked_coplanar_face_with_interior_coverage_is_not_a_clean_miss(tmp_path):
+    import json
+    from nw15.model import World, box, camera
+    world=World("Continuous coplanar mask proof",1)
+    mat=world.material("visible",(.5,.2,.1),specular=0)
+    world.add("face",mat,box(.02,1,1))
+    world.shots.append(camera("proof",0,1,(-.1,1,0),(0,1,0)))
+    graph,root=masked_graph(tmp_path,world)
+    scene=json.loads(root.params["scene"][0]);mask=scene["materials"][0]["surface_mask"]
+    mask.update(sources=[{"center":[0,1,0],"core":.003,"strength":1}],bias=0,window=[.75,1.])
+    root.params["scene"]=[json.dumps(scene)]
+    r=nw13_film.FrameOracle(graph,root).renderer
+    actual=r.scene.materials["visible"].surface_mask
+    assert film_surface_mask.weight(actual,(-.02,1,0),0) is None
+    assert film_surface_mask.weight(actual,(0,1,0),0)==0.
+    assert r.trace((-.1,1.,0.),(1.,0.,0.)) is None  # preview can remain unresolved
+    assert r.incomplete_ray_searches==1 and r.unresolved_rays==1
+    hlsl=nw13_film.emit(graph,root,entry_point="Main")
+    assert "MASK_ANALYTIC_CONTACT" in hlsl and "if(coplanar)return MASK_INCOMPLETE" in hlsl
+
+
+def test_interval_certificate_preserves_known_covered_boundaries_and_wrap():
+    import film_ray_intervals as cert
+    spec={"sources":[{"center":[0,0,0],"core":.5,"strength":.9,
+        "motion":{"amplitude":[.25,0,0],"period_ticks":8,"phase_turns":0}},
+        {"center":[1,0,0],"core":.3,"strength":-.4}],"mode":"repeat",
+        "scale":1.35,"bias":-.27,"window":[.1,.8],"edge_width":.02,"edge_tint":[1,0,0]}
+    mask=film_surface_mask.parse(spec);certificates=0;possible=0
+    for tick in (0,1,2,4,7):
+        for k in range(-8,8):
+            a,b=k/4,k/4+.22
+            # Weight is the real point implementation, not interval math.
+            samples=[film_surface_mask.weight(mask,(a+(b-a)*i/24,.25,.2),tick) for i in range(25)]
+            proof=cert.mask_rejects_segment(mask,(0.,.25,.2),(1.,0.,0.),1.,tick,a,b)
+            if proof:
+                assert all(v is None for v in samples)
+                certificates+=1
+            if any(v is not None for v in samples):
+                assert not proof
+                possible+=1
+    assert certificates>=10 and possible>=10
+    # Across a repeat seam, both wrap ranges are possible, regardless
+    # of arithmetic order or where a shaded edge falls.
+    spec.update(mode="repeat",scale=1.,bias=-1.,window=[0.,.01],edge_width=0)
+    spec["sources"]=[{"center":[0,0,0],"core":1.,"strength":1.}]
+    seam=film_surface_mask.parse(spec)
+    assert film_surface_mask.weight(seam,(1.,0.,0.),0)==0.
+    assert not cert.mask_rejects_segment(seam,(0.,0.,0.),(1.,0.,0.),1.,0,.999,1.001)
+    spec.update(mode="sine",window=[-.1,.1])
+    assert not cert.mask_rejects_segment(film_surface_mask.parse(spec),(0.,0.,0.),(1.,0.,0.),1.,0,200.,201.)
+
+
+def test_displaced_ray_certificate_has_two_sided_cell_and_finite_budget():
+    import film_ray_intervals as cert
+    base=node("base","box",{"half_extents":[1.,1.,.12]})
+    noisy=node("body","displace",{"amplitude":.07,"frequency":4.,"seed":658},base)
+    env=analytic.fallback_envelope(noisy)
+    # This span straddles the authored noise lattice at x=-.25.
+    o,d=(-.253,.1,.4),(1.,0.,0.)
+    allowance=[cert.CELL_LIMIT]
+    assert cert.displaced_box_outside(env,o,d,0.,.01,.002,allowance)
+    assert allowance[0]==cert.CELL_LIMIT-2
+    checked=[]
+    assert cert.proves_miss(env,o,d,0.,.01,.002,lambda a,b:checked.append((a,b)) or False)
+    assert checked==[(0.,.01)]
+    left,no_discard=(-.251,.1,-.24),(0.,0.,1.)
+    assert not cert.proves_miss(env,left,no_discard,0.,.5,.002,lambda a,b:False)
+    assert cert.proves_miss(env,left,no_discard,0.,.5,.002,lambda a,b:True)
+    outside=cert._noise_interval(((1e9,1e9),(0.,1.),(0.,1.)),1.,0,[4])
+    assert outside==(-math.inf,math.inf)

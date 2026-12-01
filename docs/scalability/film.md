@@ -553,6 +553,8 @@ minuend supports subtracting disjoint primitive intervals; holes are open so
 their true boundary contacts remain visible. A closed base exit is checked
 even at the origin; a near-coplanar box face is conservatively evaluated by
 the bounded SDF when its ray lies on a whole interval of possible contacts.
+If the first coplanar candidate is rejected, the result is unresolved: the
+material can admit a later point without another isolated boundary.
 Isolated contact is visited once, starting inside exposes the exit and the
 caller’s ray end stays exclusive.
 The existing world-distance/author-ID comparison resolves object ties.
@@ -578,8 +580,17 @@ the largest of the four adjacent corner differences times the quintic
 derivative bound 15/8; that candidate step is clipped strictly before the
 next cell face. Near cell faces and outside the resolved-coordinate range
 only the globally safe step is available. The scene work budget includes
-the eight-corner proof per available iteration. No global setting, surface
-tolerance, or number of samples is increased.
+the eight-corner proof per available iteration. After an inconclusive march,
+the displaced-box interval certificate may cover the complete search band
+with outward rounded envelopes: the material proves the inclusive linear
+or repeated window cannot be reached anywhere in a segment, or the signed
+box plus quintic noise proves every point is outside the unchanged epsilon
+band. Neighboring noise cells are considered on both sides of a lattice
+plane. The material uses the same timed centers as point shading, and the
+point and interval evaluators share the fixed rotation coefficients. A
+separate bounded proof budget charges interval/source operations and actual
+cell bounds; it does not give the SDF more samples. No global setting,
+surface tolerance, or number of samples is increased.
 This does not change legacy unmasked lowering or introduce a graph or package
 ABI.
 
@@ -608,8 +619,11 @@ is outside the ellipsoid (exit 8.0369164661), and all true clipped plate
 endpoints reject coverage. It correctly remains a miss. Dense repeat tests
 compare ordered events against exhaustive independent slab truth. The named
 native-proof crops and wider samples are distinct: a Full HD CPU raster
-sample still detects unresolved grazing rays against the displaced box at
-tick 6253728 around pixel (1520,90), (1520,270) and (1520,450). They remain
-explicit failures rather than accepted background. These CPU and shader
+sample at tick 6253728 now resolves (1520,90), (1520,270), and (1520,450),
+but detects two remaining unresolved grazing rays at (1500,228) and
+(1500,252) in a denser 260-point window. Around these two points the
+authored material can accept samples in the positive epsilon band; the
+interval proof cannot discard them as misses. They remain explicit
+failures rather than accepted background. These CPU and shader
 compiler controls do not establish native performance, artistic fidelity,
 or resolution of the separate Hotel Corridor hosted DXR mismatch.

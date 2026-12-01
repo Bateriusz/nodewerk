@@ -41,6 +41,14 @@ float3 rotateAxis(float3 p,uint axis,float angle) {
     if (axis==1) return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);
     return float3(c*p.x-s*p.y,s*p.x+c*p.y,p.z);
 }
+float3 rotateFrozenField(float3 p,uint axis,float s,float c) {
+    // Authored fixed rotation coefficients shared by point and interval.
+    precise float3 value;
+    if(axis==0u)value=float3(p.x,c*p.y-s*p.z,s*p.y+c*p.z);
+    else if(axis==1u)value=float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);
+    else value=float3(c*p.x-s*p.y,s*p.x+c*p.y,p.z);
+    return value;
+}
 float4x4 localInverse(float3 p,float3 angles,float3 scale) {
     float3 a=-radians(angles);
     float3 x=rotateAxis(rotateAxis(rotateAxis(float3(1,0,0),2,a.z),1,a.y),0,a.x)/scale;
@@ -140,6 +148,7 @@ static bool filmSearchIncomplete=false;
 #define MASK_MISS -1.0
 #define MASK_INCOMPLETE -2.0
 #define MASK_ANALYTIC_UNAVAILABLE -3.0
+#define MASK_ANALYTIC_CONTACT -4.0
 float intersectMaskedField(ObjectFrame pose,uint material,float3 o,float3 d,
                            float3 origin,float3 ray,uint action,float begin,float scale,float rayEnd) {
     const uint intervals=analyticIntervalBound(pose.fieldId);
@@ -153,7 +162,7 @@ float intersectMaskedField(ObjectFrame pose,uint material,float3 o,float3 d,
     [loop] for(uint interval=0;interval<intervals;++interval){
         float2 band;
         analyticNextInterval(pose.fieldId,o.x,o.y,o.z,d.x,d.y,d.z,cursor,end,exclusive,band.x,band.y);
-        if(band.x>band.y)return band.x==2.0?MASK_ANALYTIC_UNAVAILABLE:MASK_MISS;
+        if(band.x>band.y)return band.x==3.0?MASK_ANALYTIC_CONTACT:(band.x==2.0?MASK_ANALYTIC_UNAVAILABLE:MASK_MISS);
         [unroll] for(uint side=0;side<2;++side){
             float t=band[side];
             if(side && t==band.x)break;
@@ -175,7 +184,7 @@ float intersectMaskedField(ObjectFrame pose,uint material,float3 o,float3 d,
 float marchMaskedField(ObjectFrame pose,uint material,float3 localOrigin,float3 dir,
                        float3 origin,float3 ray,uint action,float t,float end,float scale,float rayEnd,
                        float nox,float noy,float noz,float ndx,float ndy,float ndz,
-                       float frequency,float noise,float fieldScale,uint seed) {
+                       float frequency,float noise,float fieldScale,uint seed,bool coplanar) {
     bool rejectedBand=false;
     [loop] for(uint step=0;step<TRACE_STEPS;++step){
         float distance=worldRayDistance(t,scale);
@@ -185,6 +194,9 @@ float marchMaskedField(ObjectFrame pose,uint material,float3 localOrigin,float3 
         float d=abs(objectFieldScalar(pose.fieldId,p.x,p.y,p.z));
         if(d<=EPS){
             if(!rejectedBand && sampleFilmSurfaceMask(material,origin+ray*distance,action).w>=0)return t;
+            // A continuous coplanar face can enter the material window
+            // later without ever leaving this epsilon band.
+            if(coplanar)return MASK_INCOMPLETE;
             rejectedBand=true;
         }else rejectedBand=false;
         precise float stride=d*pose.stepScale;
@@ -243,7 +255,7 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
         // are not real boundary events of the authored solid.
         float exact=intersectMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,begin*scale,scale,rayEnd);
         float start=t;
-        if(exact==MASK_ANALYTIC_UNAVAILABLE){
+        if(exact==MASK_ANALYTIC_UNAVAILABLE || exact==MASK_ANALYTIC_CONTACT){
             float entry,leave,directionalStep,nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale;
             uint seed;
             maskedEnvelope(pose.fieldId,localOrigin.x,localOrigin.y,localOrigin.z,dir.x,dir.y,dir.z,
@@ -253,7 +265,10 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
                 if(isfinite(directionalStep))pose.stepScale=max(pose.stepScale,directionalStep);
             }else if(entry==1.0){return false;}
             t=marchMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,t,end,scale,rayEnd,
-                               nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed);
+                               nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed,exact==MASK_ANALYTIC_CONTACT);
+            if(t==MASK_INCOMPLETE && noise>0.0 &&
+               proofMaskedMiss(pose.fieldId,maskMaterial,action,origin.x,origin.y,origin.z,ray.x,ray.y,ray.z,
+                               localOrigin.x,localOrigin.y,localOrigin.z,dir.x,dir.y,dir.z,scale,start,end))t=MASK_MISS;
         }else t=exact;
         if(t==MASK_INCOMPLETE)hit.incompleteFrom=min(hit.incompleteFrom,worldRayDistance(start,scale));
     }else

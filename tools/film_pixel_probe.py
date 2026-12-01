@@ -167,7 +167,7 @@ def cpu_probe(oracle, tick, x, y, radius=0):
             sample = -1
             shadows = []
 
-            def trace(origin, direction, *, ignore=None, max_distance=None):
+            def trace(origin, direction, *, ignore=None, max_distance=None, occlusion=False):
                 nonlocal sample
                 if ignore is None:
                     sample += 1
@@ -178,7 +178,7 @@ def cpu_probe(oracle, tick, x, y, radius=0):
                 events.append(event)
                 active.append(event)
                 try:
-                    hit = original_trace(origin, direction, ignore=ignore, max_distance=max_distance)
+                    hit = original_trace(origin, direction, ignore=ignore, max_distance=max_distance, occlusion=occlusion)
                     event["hit"] = asdict(hit) if hit else None
                     return hit
                 finally:
