@@ -1,0 +1,934 @@
+{
+  "scope": "Static dependency inventory for all primary clips and source-derived authoring checks for two regular-grid shots. Not a complete runtime interpreter or original-player comparison.",
+  "sourceRevision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+  "shots": [
+    {
+      "name": "c_intro",
+      "sourceClip": "p08/s052",
+      "sourceStartTick": 0,
+      "duration": 658288,
+      "sourceTimeEnd": 1,
+      "staticRecords": [
+        {
+          "id": "p06/s018",
+          "operator": "AnyType.Store",
+          "offset": 72884
+        },
+        {
+          "id": "p06/s019",
+          "operator": "Wz4Mesh.Grid",
+          "offset": 73036
+        },
+        {
+          "id": "p06/s020",
+          "operator": "Wz4Mesh.Transform",
+          "offset": 73164
+        },
+        {
+          "id": "p06/s021",
+          "operator": "Wz4Mesh.Add",
+          "offset": 73340
+        },
+        {
+          "id": "p06/s022",
+          "operator": "Wz4Mesh.Multiply",
+          "offset": 73464
+        },
+        {
+          "id": "p06/s023",
+          "operator": "AnyType.Nop",
+          "offset": 73640
+        },
+        {
+          "id": "p06/s024",
+          "operator": "Wz4Mesh.Transform",
+          "offset": 73764
+        },
+        {
+          "id": "p06/s026",
+          "operator": "ModShader.Flat",
+          "offset": 74088
+        },
+        {
+          "id": "p06/s027",
+          "operator": "ModMtrl.ModMaterial",
+          "offset": 74208
+        },
+        {
+          "id": "p06/s028",
+          "operator": "Wz4Mesh.Cube",
+          "offset": 74388
+        },
+        {
+          "id": "p06/s029",
+          "operator": "Wz4Mesh.Invert",
+          "offset": 74524
+        },
+        {
+          "id": "p06/s030",
+          "operator": "Wz4Mesh.SetMaterial",
+          "offset": 74656
+        },
+        {
+          "id": "p06/s031",
+          "operator": "AnyType.Store",
+          "offset": 74816
+        },
+        {
+          "id": "p06/s032",
+          "operator": "Wz4Mesh.Cube",
+          "offset": 74952
+        },
+        {
+          "id": "p08/s008",
+          "operator": "Wz4Render.Spline",
+          "offset": 80832
+        },
+        {
+          "id": "p08/s010",
+          "operator": "Wz4Render.Camera",
+          "offset": 81384
+        },
+        {
+          "id": "p08/s011",
+          "operator": "AnyType.Load",
+          "offset": 81840
+        },
+        {
+          "id": "p08/s012",
+          "operator": "Wz4Render.ModSlice",
+          "offset": 81988
+        },
+        {
+          "id": "p08/s015",
+          "operator": "AnyType.Load",
+          "offset": 83848
+        },
+        {
+          "id": "p08/s016",
+          "operator": "Wz4Render.Bloom",
+          "offset": 83980
+        },
+        {
+          "id": "p08/s017",
+          "operator": "Wz4Render.ModLightEnv",
+          "offset": 84224
+        },
+        {
+          "id": "p08/s045",
+          "operator": "Wz4Render.Transform",
+          "offset": 92012
+        },
+        {
+          "id": "p08/s046",
+          "operator": "ModShader.SphereSlicer",
+          "offset": 92260
+        },
+        {
+          "id": "p08/s048",
+          "operator": "Wz4Render.Render",
+          "offset": 93912
+        },
+        {
+          "id": "p08/s049",
+          "operator": "ModMtrl.ModMaterial",
+          "offset": 94044
+        },
+        {
+          "id": "p08/s050",
+          "operator": "Wz4Mesh.SetMaterial",
+          "offset": 94224
+        },
+        {
+          "id": "p08/s051",
+          "operator": "ModShader.Lambert",
+          "offset": 94384
+        },
+        {
+          "id": "p08/s052",
+          "operator": "Wz4Render.Clip",
+          "offset": 94512
+        },
+        {
+          "id": "p08/s053",
+          "operator": "Wz4Render.ModLight",
+          "offset": 94692
+        }
+      ],
+      "fieldMode": "reciprocal radius",
+      "sourceFlags": 6,
+      "firstVisiblePositiveXAtStart": 13.5,
+      "geometryRectangles": 108,
+      "cameraKeys": 1647,
+      "cameraMaxSampleError": 0.0003930585675305267,
+      "phaseKeys": 281,
+      "phaseMaxSampleError": 9.980478058446707e-7,
+      "samples": [
+        {
+          "tick": 0,
+          "sourceTime": 0,
+          "cameraDistance": 75,
+          "intervalShift": 0,
+          "bias": 0
+        },
+        {
+          "tick": 164572,
+          "sourceTime": 0.2500003230969111,
+          "cameraDistance": 57.97811337751592,
+          "intervalShift": 0,
+          "bias": 0
+        },
+        {
+          "tick": 329144,
+          "sourceTime": 0.5000006461938222,
+          "cameraDistance": 27.800119218852842,
+          "intervalShift": -0.053337309127407195,
+          "bias": 0
+        },
+        {
+          "tick": 493716,
+          "sourceTime": 0.7500009692907333,
+          "cameraDistance": 12.314741846980134,
+          "intervalShift": -0.036624200040469505,
+          "bias": 0
+        },
+        {
+          "tick": 658287,
+          "sourceTime": 0.9999997732937336,
+          "cameraDistance": 5.000004453824957,
+          "intervalShift": -2.3986463622691416e-8,
+          "bias": 0
+        }
+      ],
+      "ssao": false,
+      "overlayStatus": "pending"
+    },
+    {
+      "name": "c_pre_aa",
+      "sourceClip": "p09/s048",
+      "sourceStartTick": 658288,
+      "duration": 329143,
+      "sourceTimeEnd": 0.8289999961853027,
+      "staticRecords": [
+        {
+          "id": "p06/s018",
+          "operator": "AnyType.Store",
+          "offset": 72884
+        },
+        {
+          "id": "p06/s019",
+          "operator": "Wz4Mesh.Grid",
+          "offset": 73036
+        },
+        {
+          "id": "p06/s020",
+          "operator": "Wz4Mesh.Transform",
+          "offset": 73164
+        },
+        {
+          "id": "p06/s021",
+          "operator": "Wz4Mesh.Add",
+          "offset": 73340
+        },
+        {
+          "id": "p06/s022",
+          "operator": "Wz4Mesh.Multiply",
+          "offset": 73464
+        },
+        {
+          "id": "p06/s023",
+          "operator": "AnyType.Nop",
+          "offset": 73640
+        },
+        {
+          "id": "p06/s024",
+          "operator": "Wz4Mesh.Transform",
+          "offset": 73764
+        },
+        {
+          "id": "p06/s032",
+          "operator": "Wz4Mesh.Cube",
+          "offset": 74952
+        },
+        {
+          "id": "p09/s000",
+          "operator": "Wz4Render.ModSlice",
+          "offset": 105628
+        },
+        {
+          "id": "p09/s048",
+          "operator": "Wz4Render.Clip",
+          "offset": 119184
+        },
+        {
+          "id": "p09/s050",
+          "operator": "ModShader.SphereSlicer",
+          "offset": 119496
+        },
+        {
+          "id": "p09/s052",
+          "operator": "Wz4Render.Render",
+          "offset": 120788
+        },
+        {
+          "id": "p09/s053",
+          "operator": "ModMtrl.ModMaterial",
+          "offset": 120920
+        },
+        {
+          "id": "p09/s054",
+          "operator": "Wz4Mesh.SetMaterial",
+          "offset": 121100
+        },
+        {
+          "id": "p09/s055",
+          "operator": "ModShader.Lambert",
+          "offset": 121260
+        },
+        {
+          "id": "p09/s056",
+          "operator": "Wz4Render.Camera",
+          "offset": 121388
+        },
+        {
+          "id": "p09/s057",
+          "operator": "Wz4Render.SSAO",
+          "offset": 121748
+        },
+        {
+          "id": "p09/s058",
+          "operator": "Wz4Render.ModLightEnv",
+          "offset": 121912
+        },
+        {
+          "id": "p09/s059",
+          "operator": "AnyType.Load",
+          "offset": 122204
+        },
+        {
+          "id": "p09/s061",
+          "operator": "Wz4Render.Transform",
+          "offset": 122596
+        },
+        {
+          "id": "p09/s062",
+          "operator": "Wz4Render.ModLight",
+          "offset": 122844
+        },
+        {
+          "id": "p09/s064",
+          "operator": "Wz4Render.Bloom",
+          "offset": 124940
+        }
+      ],
+      "fieldMode": "radius",
+      "sourceFlags": 14,
+      "firstVisiblePositiveXAtStart": 1.5,
+      "geometryRectangles": 102,
+      "cameraKeys": 824,
+      "cameraMaxSampleError": 0.00003800583957620454,
+      "phaseKeys": 0,
+      "phaseMaxSampleError": 0,
+      "samples": [
+        {
+          "tick": 0,
+          "sourceTime": 0.000002142778704651493,
+          "cameraDistance": 39.99997857221295,
+          "intervalShift": 0,
+          "bias": 0.000004071279538837837
+        },
+        {
+          "tick": 82285,
+          "sourceTime": 0.20724989101467567,
+          "cameraDistance": 37.927501089853244,
+          "intervalShift": 0,
+          "bias": 0.39377479292788375
+        },
+        {
+          "tick": 164571,
+          "sourceTime": 0.4145001579083397,
+          "cameraDistance": 35.8549984209166,
+          "intervalShift": 0,
+          "bias": 0.7875503000258455
+        },
+        {
+          "tick": 246857,
+          "sourceTime": 0.6217504248020034,
+          "cameraDistance": 33.782495751979965,
+          "intervalShift": 0,
+          "bias": 1.1813258071238064
+        },
+        {
+          "tick": 329142,
+          "sourceTime": 0.8289981730379744,
+          "cameraDistance": 31.710018269620257,
+          "intervalShift": 0,
+          "bias": 1.5750965287721512
+        }
+      ],
+      "ssao": true,
+      "overlayStatus": "none"
+    }
+  ],
+  "sceneFamilies": [
+    {
+      "clip": "p08/s052",
+      "store": "c_intro",
+      "records": 29,
+      "sharedWithPilot": 14,
+      "namedLoads": [
+        "regulargrid",
+        "sky"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.Spline",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p09/s048",
+      "store": "c_pre_aa",
+      "records": 22,
+      "sharedWithPilot": 8,
+      "namedLoads": [
+        "regulargrid"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "ModMtrl.ModMaterial",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p09/s015",
+      "store": "c_pre_ab",
+      "records": 29,
+      "sharedWithPilot": 29,
+      "namedLoads": [
+        "regulargrid",
+        "sky"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Phong",
+        "ModShader.SphereSlicer",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p09/s030",
+      "store": "c_pre_b",
+      "records": 29,
+      "sharedWithPilot": 14,
+      "namedLoads": [
+        "sky",
+        "regulargrid"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p10/s029",
+      "store": "c_pre_c",
+      "records": 34,
+      "sharedWithPilot": 0,
+      "namedLoads": [
+        "morphgrid"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Perlin",
+        "ModMtrl.ModMaterial",
+        "ModShader.Displace",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2D",
+        "Texture2D.MakeTexture2",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModMisc",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p11/s014",
+      "store": "c_pre_d",
+      "records": 31,
+      "sharedWithPilot": 6,
+      "namedLoads": [
+        "sky",
+        "splittercube"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Store",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "Wz4BSP.FromMesh",
+        "Wz4BSP.SliceAndDice",
+        "Wz4Mesh.BSPToMesh",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.DepthOfField2",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p11/s015",
+      "store": "c_pre_e",
+      "records": 35,
+      "sharedWithPilot": 6,
+      "namedLoads": [
+        "splittercube",
+        "sky"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Store",
+        "GenBitmap.Perlin",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2D",
+        "Texture2D.MakeTexture2",
+        "Wz4BSP.FromMesh",
+        "Wz4BSP.SliceAndDice",
+        "Wz4Mesh.BSPToMesh",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.DepthOfField2",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Spline",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p10/s032",
+      "store": "c_pre_f",
+      "records": 34,
+      "sharedWithPilot": 0,
+      "namedLoads": [
+        "morphgrid_small"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Perlin",
+        "ModMtrl.ModMaterial",
+        "ModShader.Displace",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2D",
+        "Texture2D.MakeTexture2",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Mesh.TransformEx",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModMisc",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p12/s000",
+      "store": "c_break",
+      "records": 41,
+      "sharedWithPilot": 0,
+      "namedLoads": [
+        "cell1",
+        "morphgrid"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Cell",
+        "GenBitmap.Perlin",
+        "ModMtrl.ModMaterial",
+        "ModShader.Displace",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2D",
+        "ModShaderSampler.Tex2DSurround",
+        "Texture2D.MakeTexture",
+        "Texture2D.MakeTexture2",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.DepthOfField2",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModMisc",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Spline",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p13/s021",
+      "store": "c_post_aa",
+      "records": 39,
+      "sharedWithPilot": 0,
+      "namedLoads": [
+        "cell1bmp",
+        "splittercube",
+        "cell1small"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Store",
+        "GenBitmap.Cell",
+        "GenBitmap.Rotate",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2DSurround",
+        "Texture2D.MakeTexture",
+        "Wz4BSP.FromMesh",
+        "Wz4BSP.SliceAndDice",
+        "Wz4Mesh.BSPToMesh",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.DepthOfField2",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p13/s045",
+      "store": "c_post_ab",
+      "records": 38,
+      "sharedWithPilot": 0,
+      "namedLoads": [
+        "cell1bmp",
+        "splittercube",
+        "cell1small"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Store",
+        "GenBitmap.Cell",
+        "GenBitmap.Rotate",
+        "ModMtrl.ModMaterial",
+        "ModShader.Flat",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2DSurround",
+        "Texture2D.MakeTexture",
+        "Wz4BSP.FromMesh",
+        "Wz4BSP.SliceAndDice",
+        "Wz4Mesh.BSPToMesh",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Invert",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p14/s002",
+      "store": "c_post_c",
+      "records": 27,
+      "sharedWithPilot": 8,
+      "namedLoads": [
+        "regulargrid",
+        "cell1"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Cell",
+        "ModMtrl.ModMaterial",
+        "ModShader.Phong",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2DSurround",
+        "Texture2D.MakeTexture",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p14/s029",
+      "store": "c_post_d",
+      "records": 26,
+      "sharedWithPilot": 0,
+      "namedLoads": [
+        "regulargridhalf",
+        "cell1"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Cell",
+        "ModMtrl.ModMaterial",
+        "ModShader.Phong",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2DSurround",
+        "Texture2D.MakeTexture",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p08/s081",
+      "store": "c_post_e",
+      "records": 25,
+      "sharedWithPilot": 8,
+      "namedLoads": [
+        "regulargrid"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Cell",
+        "ModMtrl.ModMaterial",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Tex2DSurround",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.SSAO",
+        "Wz4Render.Transform"
+      ]
+    },
+    {
+      "clip": "p08/s018",
+      "store": "; outro",
+      "records": 30,
+      "sharedWithPilot": 8,
+      "namedLoads": [
+        "regulargrid"
+      ],
+      "operatorTypes": [
+        "AnyType.Load",
+        "AnyType.Nop",
+        "AnyType.Store",
+        "GenBitmap.Flat",
+        "ModMtrl.ModMaterial",
+        "ModShader.Alpha",
+        "ModShader.Diffuse",
+        "ModShader.Lambert",
+        "ModShader.SphereSlicer",
+        "ModShaderSampler.Const",
+        "Wz4Mesh.Add",
+        "Wz4Mesh.Cube",
+        "Wz4Mesh.Grid",
+        "Wz4Mesh.Multiply",
+        "Wz4Mesh.SetMaterial",
+        "Wz4Mesh.Transform",
+        "Wz4Render.Bloom",
+        "Wz4Render.Camera",
+        "Wz4Render.Clip",
+        "Wz4Render.Layer2D",
+        "Wz4Render.ModLight",
+        "Wz4Render.ModLightEnv",
+        "Wz4Render.ModMisc",
+        "Wz4Render.ModSlice",
+        "Wz4Render.Render",
+        "Wz4Render.Spline",
+        "Wz4Render.Transform"
+      ]
+    }
+  ]
+}
