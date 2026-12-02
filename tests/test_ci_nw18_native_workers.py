@@ -26,6 +26,7 @@ EXPECTED_NATIVE_TARGETS = {
     "nw14.hotel_corridor.native", "nw15.latchkey", "nw15.umbra",
     "scale.latchkey", "scale.umbra", "detail.latchkey", "detail.umbra",
     "nw20.c_intro", "nw20.c_pre_aa", "nw20.c_pre_ab", "nw20.c_pre_b", "nw20.c_pre_c", "nw20.c_pre_d", "nw20.c_pre_f",
+    "nw20.c_pre_e",
 }
 
 

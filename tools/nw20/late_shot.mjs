@@ -1,0 +1,112 @@
+// Lower a late cue from the pinned WZ4 graph into ordinary Nodewerk inputs.
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import { readPinned, bindStatic, floatWord as f } from "./inspect_reference.mjs";
+import { timeline } from "./timeline.mjs";
+import { perlinTexture } from "./morph_grid.mjs";
+
+const read=p=>JSON.parse(readFileSync(p,"utf8"));
+const reflect=([x,y,z])=>[-x,y,z];
+const vec=(p,i)=>p.slice(i,i+3).map(f);
+const rgb=(w,amp=1)=>[16,8,0].map(s=>((w>>>s)&255)*amp/255);
+const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i/(n-1)));
+const tau=2*Math.PI;
+
+function spline(record,channel,t){
+  const keys=record.array.filter(k=>k[1]===channel).map(k=>[f(k[0]),f(k[2])]).sort((a,b)=>a[0]-b[0]);
+  if(!keys.length)return 0;
+  if(keys.length===1)return keys[0][1];
+  let i=keys.findIndex(k=>k[0]>t)-1;
+  if(t>=keys.at(-1)[0])i=keys.length-2;
+  i=Math.max(i,0);
+  const [a,x]=keys[i],[b,y]=keys[i+1],u=(t-a)/(b-a);
+  if(keys.length===2||record.parameters[1]===1||u<0||u>1)return x+(y-x)*u;
+  const [p,v]=keys[i-1]??[2*a-b,2*x-y],[q,w]=keys[i+2]??[2*b-a,2*y-x];
+  const d0=(b-a)*(x-v)/(a-p),d1=(b-a)*(w-y)/(q-b);
+  return x+(y-x)*(3*u*u-2*u**3)+(u**3-2*u*u+u)*(d0+y-x)/2+(u**3-u*u)*(d1+y-x)/2;
+}
+
+export function lateShot(name,root="."){
+  const {docs,catalog}=readPinned(root),g=bindStatic(docs[0],catalog),clock=docs[0].options;
+  const cue=timeline(g,clock).primary.find(q=>q.store===(name==="outro"?"; outro":name));
+  const closure=g.closure(cue.id),nodes=closure.map(id=>g.byId.get(id));
+  assert.ok(closure.every(id=>!g.issues.has(id)));
+  const by=n=>nodes.find(r=>r.name===n), params=n=>by(n)?.parameters;
+  const rec=id=>g.byId.get(id);
+  const clip=rec(cue.id).parameters,duration=cue.endTick-cue.startTick;
+  const time=u=>f(clip[5])+(f(clip[6])-f(clip[5]))*Math.max(0,Math.min(1,((cue.startTick+duration*u)*clock.beatFrequencyQ16/(65536*48000)-cue.startBeat)/(cue.endBeat-cue.startBeat)));
+  const track=(channel,sample,count=129)=>({channel,value_type:"vec3",keys:seq(count,u=>{
+    const tick=Math.round(u*duration);return {tick,value:sample(time(tick/duration)),interpolation:"linear"};
+  })});
+  const template=by("SliceAndDice")?"c_pre_d":by("Displace")?"c_pre_c":"c_pre_ab";
+  const get=kind=>read(root+"/productions/nw20/"+template+"."+kind+".json");
+  const geometry=get("geometry"),scene=get("scene"),production=get("production"),cfg=production.analytic_surfaces;
+  const m=params("ModSlice"),flags=params("SphereSlicer")[17],c=params("Camera");
+  const centers=[0,1,2,3].map(i=>({position:reflect(vec(m,2+i*4)),strength:f(m[5+i*4]),motion:[]}));
+  const lo=f(m[19]),hi=lo+f(m[20]),field={centers,time_range:[time(0),time(1)],reciprocal_sum:!!(flags&8),
+    waveform:(flags&1)?"sine":"fractional",amplitude:f(m[18]),bias:[f(m[24]),f(m[24])],
+    visible:[lo,hi],tint_interval:[lo,lo],tint:rgb(m[23]),controls:{lower:[lo],upper:[hi],tint_low:[f(m[21])],tint_high:[f(m[21])+f(m[22])]},
+    invert_wave:!!(flags&32),invert_tint:!!(flags&16)};
+  cfg.field=field;delete cfg.camera_reference;
+  const l=params("ModLight");cfg.ambient=rgb(l[2]);cfg.lights=[];
+  for(let i=3;i<l.length;i+=28){
+    if(!l[i])continue;
+    const lobes={front:rgb(l[i+1],f(l[i+2])),middle:rgb(l[i+3],f(l[i+4])),back:rgb(l[i+5],f(l[i+6]))};
+    const [x,y,z]=vec(l,i+10);
+    cfg.lights.push(l[i]===1?{kind:"directional",toward:[x,-y,-z],...lobes}:
+      {kind:"point",position:reflect(vec(l,i+7)),range:f(l[i+13]),...lobes});
+  }
+  const env=params("ModLightEnv");delete cfg.fog;
+  if(env[2]&1)cfg.fog={near:f(env[3]),range:f(env[4]),density:f(env[5]),color:rgb(env[6])};
+  const a=params("SSAO"),b=params("Bloom"),d=params("DepthOfField2");
+  if(a||b){
+    const ssao=a?{minimum:f(a[1]),maximum:f(a[2]),radius:f(a[3]),normal_threshold:f(a[4]),samples:4<<a[7],intensity:1,color:rgb(a[6])}:null;
+    const bloom=b?{highlight:rgb(b[1]),mask:rgb(b[2]),mask_amplitude:f(b[3]),mask_bias:f(b[4]),blur_radius:f(b[19]),blur_amplitude:f(b[20]),color:rgb(b[21]),amplitude:f(b[22]),screen:rgb(b[23],f(b[24])),composition:b[25]?"screen":"add"}:
+      {highlight:[0,0,0],mask:[0,0,0],mask_amplitude:0,mask_bias:0,blur_radius:1,blur_amplitude:0,color:[0,0,0],amplitude:0,screen:[1,1,1],composition:"add"};
+    cfg.screen={ssao,bloom};
+    if(d){
+      const order=[];let n=by("Camera");
+      while(n&&n.name!=="Render"){if(["Bloom","SSAO","DepthOfField2"].includes(n.name))order.unshift(({Bloom:"bloom",SSAO:"ao",DepthOfField2:"dof"})[n.name]);n=rec(g.edges.get(n.id)[0]?.source);}
+      Object.assign(cfg.screen,{order,depth_of_field:{focal_depth:f(d[1]),focus_range:f(d[2]),unfocus_range:f(d[3]),medium_radius:f(d[4]),large_radius:f(d[5])}});
+    }
+  }else delete cfg.screen;
+  const tr=nodes.find(r=>r.type==="Wz4Render"&&r.name==="Transform"&&g.closure(r.id).some(id=>rec(id).name==="SphereSlicer")).parameters;
+  let rotation=t=>vec(tr,3), camera;
+  if(name==="c_pre_e"){
+    assert.equal(flags,53);
+    field.controls.upper=seq(2,u=>.7-.5*time(u));field.controls.tint_low=[0];field.controls.tint_high=field.controls.upper.map(x=>x-.08);
+    // In the source the 9.34 mesh scale precedes material assignment.
+    const texture=params("Perlin"),red=perlinTexture(texture,1,2),data=Buffer.alloc(red.length*2);
+    red.forEach((v,i)=>data.writeUInt16LE(Math.round(v*32767),i*2));
+    const scale=f(params("Tex2D")[4])*scene.objects[0].transform.scale[0];
+    field.texture={coordinates:"model_xy",map:{format:"u15le",size:[256,256],data:data.toString("base64")},
+      uv_scale:[-scale,scale],amplitude:[f(m[25]),f(m[25])]};
+    rotation=t=>[t,t,0];
+    const cs=by("Spline");assert.equal(cs.strings[0],by("Camera").strings[1]);
+    camera=t=>({eye:reflect([0,1,2].map(i=>spline(cs,i,t))),target:reflect([3,4,5].map(i=>spline(cs,i,t))),zoom:spline(cs,6,t)});
+    // Explicit, shot-local budget for four field terms plus filtered texture at finite cuts.
+    production.rendering.resource_budget={max_pixel_iterations:10000000};
+  }else throw Error("unmapped original cue "+name);
+  for(const obj of scene.objects){
+    if(obj.id.includes("sky"))continue;
+    obj.transform.position=reflect(vec(tr,6));const degrees=t=>rotation(t).map((x,i)=>x*360*(i===0?1:-1));
+    obj.transform.rotation=degrees(time(0));obj.tracks=[track("transform.rotation",degrees,2)];
+  }
+  const pose=camera(time(0)),shot=scene.cameras[0].shots[0];
+  Object.assign(shot,{id:name,end_tick:duration,position:pose.eye,target:pose.target,up:[0,1,0],
+    projection:{fov_degrees:2*Math.atan(1/pose.zoom)*180/Math.PI,near:f(c[8]),far:f(c[9]),aspect:16/9},
+    position_track:track("transform.position",t=>camera(t).eye),target_track:track("transform.position",t=>camera(t).target)});
+  scene.duration_ticks=duration;
+  const prefix="productions/nw20/"+name;production.id="nw20."+name;production.title="the cube - "+name;
+  for(const k of ["geometry","song","scene"])production[k]=prefix+"."+k+".json";
+  production.graph=prefix+".nwgraph";production.fixed_ticks=seq(5,u=>Math.floor((duration-1)*u));
+  scene.provenance={reference:"Farbrausch fr-062: the cube, "+cue.id+" ("+name+"), CC BY-SA 3.0",source_revision:"8c8f82c2ae01133370e649bbc05916e7aceecadd"};
+  production.provenance={reference:scene.provenance.reference,scope:"Source-derived isolated shot and procedural score excerpt."};
+  return {production,scene,geometry};
+}
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
+  const name=process.argv[2];for(const [kind,value] of Object.entries(lateShot(name)))
+    writeFileSync("productions/nw20/"+name+"."+kind+".json",JSON.stringify(value,null,2)+"\n");
+}

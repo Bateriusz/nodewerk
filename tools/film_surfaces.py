@@ -13,6 +13,9 @@ from bisect import bisect_right
 from pathlib import Path
 
 
+import film_slice_controls as curves
+
+
 def _keys(value, required):
     if not isinstance(value, dict) or set(value) != set(required.split()):
         raise ValueError(f"analytic surface expects fields {required}")
@@ -151,7 +154,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         raise ValueError("orphaned analytic partition")
     f = d["field"]
     multi = isinstance(f, dict) and "centers" in f
-    optional = [k for k in (("phase_track","reciprocal_sum","texture","center_scale","upper_end") if multi else ("radial_mode", "phase_track"))
+    optional = [k for k in (("phase_track","reciprocal_sum","texture","center_scale","upper_end","controls","invert_wave","invert_tint") if multi else ("radial_mode", "phase_track"))
                 if isinstance(f, dict) and k in f]
     required = "centers time_range waveform" if multi else "center"
     _keys(f, required+" amplitude bias visible tint_interval tint" + "".join(" "+k for k in optional))
@@ -186,7 +189,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             raise ValueError("invalid analytic center time range or waveform")
         if not isinstance(f["centers"], list) or not f["centers"]:
             raise ValueError("analytic field requires nonempty centers")
-        for center in f["centers"]:
+        for index,center in enumerate(f["centers"]):
             linear=isinstance(center,dict) and "linear" in center
             _keys(center, "position strength motion"+(" linear" if linear else ""))
             drift=None
@@ -230,10 +233,18 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         if b!=c and not slope:
             raise ValueError("analytic upper_end slope collapses in binary32")
         aperture=(a,b,c,width,slope)
+    controls=curves.parse(f.get("controls",{}))
+    for flag in ("invert_wave","invert_tint"):
+        if type(f.get(flag,False)) is not bool:
+            raise ValueError("invalid slice polarity")
+    field.update(controls=controls,invert_wave=f.get("invert_wave",False),invert_tint=f.get("invert_tint",False))
     texture=f.get("texture")
     if "texture" in f:
-        _keys(texture,"map uv_scale amplitude")
-        texture=dict(map=film_heightfield.ScalarMap(texture["map"]),uv_scale=_vec(texture["uv_scale"],2),
+        space=texture.get("coordinates","world_xy")
+        if space not in ("world_xy","model_xy","model_triplanar"):
+            raise ValueError("unknown field texture coordinates")
+        _keys(texture,"map uv_scale amplitude"+(" coordinates" if "coordinates" in texture else ""))
+        texture=dict(coordinates=space,map=film_heightfield.ScalarMap(texture["map"]),uv_scale=_vec(texture["uv_scale"],2),
                      amplitude=_vec(texture["amplitude"],2))
     reciprocal=f.get("reciprocal_sum",False)
     if type(reciprocal) is not bool:
@@ -314,7 +325,7 @@ def phase_at(field, tick):
     return offsets[lo]+(offsets[hi]-offsets[lo])*alpha
 
 
-def field_value(config, tick, point):
+def field_value(config, tick, point, local=None, normal=None):
     """Evaluate the authored world-space potential; None means singular."""
     f = config["field"]
     u = min(1., max(0., tick/config["duration"]))
@@ -324,7 +335,7 @@ def field_value(config, tick, point):
         potential = 0.
         center_scale=f["center_scale"]
         factor=center_scale[0]+(center_scale[1]-center_scale[0])*u if center_scale else None
-        for center in f["centers"]:
+        for index,center in enumerate(f["centers"]):
             position = list(center["position"])
             if center["linear"] is not None:
                 axis,rate=center["linear"]
@@ -337,7 +348,8 @@ def field_value(config, tick, point):
             # Even a zero-strength coincident source has undefined 0/0.
             if radius == 0:
                 return None
-            potential += center["strength"]/radius
+            strength=f["controls"].get(f"strength{index}")
+            potential += (curves.value(strength,u) if strength else center["strength"])/radius
         if f["reciprocal_sum"]:
             if potential==0:return None
             potential=1/potential
@@ -348,15 +360,24 @@ def field_value(config, tick, point):
             return None
         radial = f["amplitude"]*radius if f["radial_mode"]=="distance" else f["amplitude"]/radius
     value = radial + f["bias"][0] + (f["bias"][1]-f["bias"][0])*u
+    if bias:=f["controls"].get("bias"):
+        value=radial+curves.value(bias,u)
     texture=f["texture"]
     if texture:
         x,y=texture["uv_scale"]
         a,b=texture["amplitude"]
-        value+=texture["map"].sample(point[0]*x,point[1]*y)*(a+(b-a)*u)
+        p=local if local is not None and texture["coordinates"]!="world_xy" else point
+        sample=texture["map"].sample
+        red=sample(p[0]*x,p[1]*y)
+        if texture["coordinates"]=="model_triplanar":
+            nx,ny,nz=normal or (0,0,1)
+            red=(red*nz*nz + sample(p[1]*y,p[2]*y)*nx*nx + sample(p[0]*x,p[2]*y)*ny*ny)/(nx*nx+ny*ny+nz*nz)
+        amp=f["controls"].get("texture_gain")
+        value+=red*(curves.value(amp,u) if amp else a+(b-a)*u)
     if not math.isfinite(value):
         return None
     if f["waveform"]=="sine":
-        return math.sin(math.tau*value)
+        return (1-math.sin(math.tau*value)) if f["invert_wave"] else math.sin(math.tau*value)
     if f["aperture"]:
         value=_float32(value)
         if not math.isfinite(value):
@@ -365,12 +386,18 @@ def field_value(config, tick, point):
     return value-math.floor(value)
 
 
-def coverage(config, tick, point):
+def coverage(config, tick, point, local=None, normal=None):
     """Return (visible,tinted). Undefined singular samples are rejected."""
     f = config["field"]
-    value = field_value(config,tick,point)
+    value = field_value(config,tick,point,local,normal)
     if value is None:
         return False, False
+    if f["controls"]:
+        u=tick/config["duration"]
+        limits=(*f["visible"],*f["tint_interval"])
+        lo,hi,col0,col1=[curves.value(f["controls"][k],u) if k in f["controls"] else v for k,v in
+                         zip(("lower","upper","tint_low","tint_high"),limits)]
+        return lo<=value<=hi, (col0<value<col1) != f["invert_tint"]
     if f["aperture"]:
         lower,tint_lower,upper=_window(config,tick)
         phase=_float32(value)
@@ -391,10 +418,10 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
     if spec["kind"]=="height_stack":
         return film_heightfield.intersect(config,spec,tick,local_origin,local_ray,origin,ray,begin,end,coverage)
     if spec["kind"]=="partition":
-        def accepted(point):
-            return not spec["masked"] or coverage(config,tick,point)[0]
+        def accepted(point,local,normal):
+            return not spec["masked"] or coverage(config,tick,point,local,normal)[0]
         return film_partition.intersect(config["partition"],local_origin,local_ray,origin,ray,begin,end,accepted,
-                                        reflect_x=config["partition_reflect_x"])
+                                        reflect_x=config["partition_reflect_x"], model_coordinates=True)
     half = spec["half"]
     if spec["kind"] == "stack":
         a = spec["axis"]
@@ -418,9 +445,9 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
         if any(abs(local[i]) > half[i] for i in range(3) if i != axis):
             continue
         point = tuple(o+t*d for o,d in zip(origin,ray))
-        if spec["masked"] and not coverage(config,tick,point)[0]:
-            continue
         normal = tuple(float(sign) if i == axis else 0. for i in range(3))
+        if spec["masked"] and not coverage(config,tick,point,local,normal)[0]:
+            continue
         best = (t, local, normal)
         if spec["kind"]=="stack": break # ordered by world distance
     return best
@@ -437,10 +464,10 @@ def _fog_color(config, color, camera_distance):
     return tuple(min(1.,max(0.,v)) for v in color)
 
 
-def shade(config, spec, tick, base, point, normal, camera_distance=None):
+def shade(config, spec, tick, base, point, normal, camera_distance=None, local=None, local_normal=None):
     if spec["flat"]:
         return _fog_color(config, base[:3], camera_distance)
-    if spec["masked"] and coverage(config,tick,point)[1]:
+    if spec["masked"] and coverage(config,tick,point,local,local_normal)[1]:
         base = config["field"]["tint"]
     response = list(config["ambient"])
     for light in config["lights"]:
@@ -495,12 +522,21 @@ def admit_work(config, workload, rendering, policy):
         controls+=extra*(evaluations+1)  # and material tint at the shaded winner
     if deformation and deformation["falling"]:
         controls+=16*sum(s["kind"]=="height_stack" for s in config["objects"].values())
+    # Charge each interpolated field channel and each extra planar lookup.
+    field=config["field"]
+    animated_cost=sum(12 if len(values)>1 else 1 for values in field["controls"].values())
+    if field["texture"] and field["texture"]["coordinates"]=="model_triplanar":
+        animated_cost+=176
+    if animated_cost:
+        ordinary=sum(s["count"]*((2*deformation["cells"]+1)*4 if s["kind"]=="height_stack" else 1)
+                     for s in config["objects"].values() if s["masked"] and s["kind"]!="partition")
+        controls+=animated_cost*(ordinary+1)
     partition=config["partition"]
     summary={}
     if partition:
         # Up to one finite crossing per node and a front box face per
         # tile. All copies count, including a ray lying on an exact seam.
-        point_cost=32+32*len(centers)+16*sum(len(c["motion"]) for c in centers)+linear_cost
+        point_cost=animated_cost+32+32*len(centers)+16*sum(len(c["motion"]) for c in centers)+linear_cost
         field=config["field"]
         point_cost+=8+8*len(centers) if field["center_scale"] else 0
         point_cost+=40 if field["aperture"] else 0
@@ -590,7 +626,8 @@ def specialize(source, config, literal, entry_point):
         code=["bool surfacePotential(float3 p,uint tick,out float value){",
               "value=0;",
               f"float localTime=lerp({literal(a)},{literal(b)},saturate(float(tick)/FILM_DURATION_TICKS));"]
-        for center in f["centers"]:
+        constants.extend(curves.shader("slice_"+k,v,literal) for k,v in f["controls"].items())
+        for index,center in enumerate(f["centers"]):
             code.append("{float3 center="+literal(center["position"])+";")
             if center["linear"] is not None:
                 axis,rate=center["linear"]
@@ -601,7 +638,8 @@ def specialize(source, config, literal, entry_point):
             if f["center_scale"]:
                 start,end=f["center_scale"]
                 code.append(f"center*=lerp({literal(start)},{literal(end)},saturate(float(tick)/FILM_DURATION_TICKS));")
-            code.append(f"float r=length(p-center);if(r==0)return false;value+={literal(center['strength'])}/r;}}")
+            strength=f"slice_strength{index}(tick)" if f"strength{index}" in f["controls"] else literal(center["strength"])
+            code.append(f"float r=length(p-center);if(r==0)return false;value+={strength}/r;}}")
         if f["reciprocal_sum"]:
             code.append("if(value==0)return false;value=1/value;")
         code.append("return isfinite(value);}")
@@ -687,6 +725,29 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
             height_source=_replace(height_source,"float gain=facing*HEIGHT_GAIN*time*time;",
                                   "float gain=facing*HEIGHT_GAIN*(1.0-time*time);")
         defs=_replace(defs,"// @heightfield",height_source)
+    if f["controls"]:
+        # At a candidate the coordinates and face normal are still in mesh space.
+        defs=defs.replace("surfaceCoverage(float3 p,uint tick", "surfaceCoverage(float3 p,float3 local,float3 n,uint tick")
+        defs=defs.replace("surfaceCoverage(worldHit,tick,tinted))return;", "surfaceCoverage(worldHit,localOrigin+t*localRay,normal,tick,tinted))return;")
+        defs=defs.replace("surfaceCoverage(worldHit,tick,tinted))continue;", "surfaceCoverage(worldHit,local,axis==0?float3(1,0,0):axis==1?float3(0,1,0):float3(0,0,1),tick,tinted))continue;")
+        defs=defs.replace("surfaceCoverage(p,tick,tinted)", "surfaceCoverage(p,localOrigin+t*localRay,s.axis==0?float3(1,0,0):s.axis==1?float3(0,1,0):float3(0,0,1),tick,tinted)")
+        # Retain the winning tint alongside the winning distance on both paths.
+        source=source.replace("normal, localHit; uint objectId;", "normal, localHit; uint objectId; uint sliceTint;")
+        defs=defs.replace("hit.distance=t;", "hit.sliceTint=tinted?1u:0u;hit.distance=t;").replace("hit.distance=distance;", "hit.sliceTint=tinted?1u:0u;hit.distance=distance;").replace("bool tinted;", "bool tinted=false;")
+        if f["texture"]:
+            space=f["texture"]["coordinates"]
+            if space!="world_xy":
+                sample="fieldMapSample(local.xy*FIELD_UV)"
+                if space=="model_triplanar":
+                    sample="("+sample+"*n.z*n.z+fieldMapSample(local.yz*FIELD_UV.yy)*n.x*n.x+fieldMapSample(local.xz*FIELD_UV)*n.y*n.y)/dot(n,n)"
+                defs=defs.replace("fieldMapSample(p.xy*FIELD_UV)",sample)
+        for key,expr in (("bias","lerp(SURFACE_BIAS.x,SURFACE_BIAS.y,saturate(float(tick)/FILM_DURATION_TICKS))"),
+                         ("texture_gain","lerp(FIELD_TEX_AMP.x,FIELD_TEX_AMP.y,saturate(float(tick)/FILM_DURATION_TICKS))"),
+                         ("lower","SURFACE_VISIBLE.x"),("upper","SURFACE_VISIBLE.y"),
+                         ("tint_low","SURFACE_TINT_INTERVAL.x"),("tint_high","SURFACE_TINT_INTERVAL.y")):
+            if key in f["controls"]:defs=defs.replace(expr,"slice_"+key+"(tick)")
+        if f["invert_wave"]:defs=defs.replace("value=sin(", "value=1-sin(")
+        if f["invert_tint"]:defs=defs.replace("return value>=", "tinted=!tinted;return value>=")
     a,b = source.index("bool traceObject("),source.index("bool trace(", source.index("bool traceObject("))
     source = source[:a]+defs+"\n"+source[b:]
     a=source.index("    uint i=hit.objectId;\n    ObjectFrame pose=FILM_OBJECT(i);")
@@ -704,6 +765,8 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
     if(tinted)base=SURFACE_TINT;
     float3 response=SURFACE_AMBIENT;
 """+"\n".join(lights)+"\n    return saturate(base*response);\n}\n"+source[b:]
+    if f["controls"]:
+        source=source.replace("if(s.masked)surfaceCoverage(hit.position,actionAt(t),tinted);","tinted=(hit.sliceTint!=0u);")
     if config["fog"] is not None:
         source=_replace(source,"if(s.flat)return base;",
                         "if(s.flat)return surfaceFog(base,length(hit.position-readPreparedCamera(stateBase).eye));")

@@ -128,9 +128,10 @@ def intersect(cfg,spec,tick,origin,ray,world,world_ray,begin,end,coverage):
                     fx,fz=gx+t*vx-i,gz+t*vz-j
                     if (upper and fz<fx) or (not upper and fz>fx):continue
                     point=tuple(o+t*d for o,d in zip(world,world_ray))
-                    if spec["masked"] and not coverage(cfg,tick,point)[0]:continue
                     normal=[0.,0.,0.]
                     normal[axis]=sign
+                    local=tuple(o+t*d for o,d in zip(origin,ray))
+                    if spec["masked"] and not coverage(cfg,tick,point,local,normal)[0]:continue
                     best=t,tuple(o+t*d for o,d in zip(origin,ray)),tuple(normal)
             if leave>=stop or (best and best[0]<=leave):break
             if tx<=tz:i+=1 if vx>0 else -1

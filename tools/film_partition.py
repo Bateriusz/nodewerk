@@ -106,13 +106,15 @@ def _reflect_x(vector):
     return -vector[0],vector[1],vector[2]
 
 
-def intersect(part,local_origin,local_ray,origin,ray,begin,end,covered,*,reflect_x=False):
+def intersect(part,local_origin,local_ray,origin,ray,begin,end,covered,*,reflect_x=False,model_coordinates=False):
     """Return the nearest covered true surface, never the outer proxy hit."""
     if reflect_x:
         # Keep the original source plane, child and replica order. Flipping
         # only plane normals would exchange replica tie priority on a seam.
         answer=intersect(part,_reflect_x(local_origin),_reflect_x(local_ray),
-                         origin,ray,begin,end,covered)
+                         origin,ray,begin,end,
+                         (lambda p,l,n: covered(p,_reflect_x(l),_reflect_x(n))) if model_coordinates else covered,
+                         model_coordinates=model_coordinates)
         if answer is None:
             return None
         t,local,normal=answer
