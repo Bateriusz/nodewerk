@@ -174,3 +174,63 @@ def test_surface_phase_track_rejects_bad_endpoints_and_modes(tmp_path):
         with pytest.raises(ValueError):
             doc=graph(tmp_path,docs)
             nw13_film.admit_film(doc,nw03_compiler._reachable_shader_roots(doc)[0])
+
+
+
+def moving_documents():
+    base=ROOT/"productions/nw20/c_pre_b"
+    return [json.loads(base.with_suffix("."+s+".json").read_text(encoding="utf-8"))
+            for s in ("geometry","scene","production")]
+
+
+def test_nw20_moving_grid_source_controls(tmp_path):
+    import nw13_scene
+    docs=moving_documents()
+    docs[2]["rendering"].update(width=64,height=36)
+    doc=graph(tmp_path,docs)
+    root=nw03_compiler._reachable_shader_roots(doc)[0]
+    oracle=nw13_film.FrameOracle(doc,root)
+    cfg=oracle.scene.film_surfaces
+    report=json.loads((ROOT/"docs/nw20/regular-grid-semantics.json").read_text(encoding="utf-8"))["shots"][2]
+    assert report["name"]=="c_pre_b"
+    for sample in report["samples"]:
+        tick=sample["tick"]
+        for q in sample["fieldSamples"]:
+            assert film_surfaces.field_value(cfg,tick,q["point"])==pytest.approx(q["value"],abs=1e-9)
+            assert film_surfaces.coverage(cfg,tick,q["point"])==(q["visible"],q["tinted"])
+        assert nw13_scene.camera_state(oracle.scene,tick).target==pytest.approx(sample["cameraTarget"],abs=1e-9)
+        pos,rot,_=oracle.scene.objects["grid-x"].local_components(tick)
+        assert pos==pytest.approx(sample["gridTranslation"],abs=1e-9)
+        assert rot==pytest.approx(sample["gridRotationDegrees"],abs=1e-8)
+    assert not film_surfaces.coverage(cfg,0,(0,0,0))[0]
+    fog=cfg["fog"]
+    sky=cfg["objects"]["sky-shell"]
+    assert film_surfaces.shade(cfg,sky,0,(0,0,0),(0,0,1),(0,0,-1),fog["near"])==(0,0,0)
+    halfway=fog["near"]+fog["range"]/2
+    assert film_surfaces.shade(cfg,sky,0,(0,0,0),(0,0,1),(0,0,-1),halfway)==pytest.approx(
+        [v*.75*fog["density"] for v in fog["color"]])
+    assert cfg["screen"]["ssao"]["samples"]==16
+    assert cfg["screen"]["bloom"]["composition"]=="add"
+    source=nw13_film.emit(doc,root,entry_point="Pilot")
+    for marker in ("#define SURFACE_MULTICENTER 1","#define SURFACE_WAVE_SINE 1",
+                   "#define SURFACE_BLOOM_ADD 1","surfaceFog"):
+        assert marker in source
+    image=oracle.render_crop(oracle.scene.duration_ticks//2,(30,16,34,20))
+    assert len(image)==64 and all(0<=v<=1 for v in image)
+    assert image[3::4]==[1.]*16
+
+
+def test_surface_multicenter_rejects_invalid_controls(tmp_path):
+    for change in ("axis","waveform","time-range","fog","blend","ambiguous"):
+        docs=moving_documents()
+        cfg=docs[2]["analytic_surfaces"]
+        f=cfg["field"]
+        if change=="axis": f["centers"][0]["motion"][0]["axis"]=3
+        elif change=="waveform": f["waveform"]="unknown"
+        elif change=="time-range": f["time_range"]=[1,0]
+        elif change=="fog": cfg["fog"]["range"]=0
+        elif change=="blend": cfg["screen"]["bloom"]["composition"]="unknown"
+        else: f["center"]=[0,0,0]
+        doc=graph(tmp_path,docs)
+        with pytest.raises(ValueError):
+            nw13_film.admit_film(doc,nw03_compiler._reachable_shader_roots(doc)[0])

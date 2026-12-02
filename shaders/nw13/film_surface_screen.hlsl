@@ -115,7 +115,11 @@ void FilmSurfaceComposite(uint3 pixel:SV_DispatchThreadID){
     uint2 p=pixel.xy;if(!inFull(p))return;
     float glow=maskSample((float2(p)+.5)*float2(SW,SH)/float2(FRAME_WIDTH,FRAME_HEIGHT)-.5,1);
     float3 a=screenRead(p).rgb*SCREEN_COLOR,b=glow*SCREEN_BLOOM_COLOR*SCREEN_BLOOM_GAIN;
+#ifdef SURFACE_BLOOM_ADD
+    outputImage.Store4(screenIndex(p)*16,asuint(float4(saturate(a+b),1)));
+#else
     outputImage.Store4(screenIndex(p)*16,asuint(float4(saturate(a+b-a*b),1)));
+#endif
 }
 
 // PRIMARY BODY

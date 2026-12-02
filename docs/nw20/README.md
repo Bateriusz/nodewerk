@@ -12,7 +12,7 @@ light mapping and corrects the Camera input slot.
 
 The pilot `c_pre_ab` at revision `5aa306fa3165f7e6c776d16530c1f2ddecb68d2b` passed physical fixed-tick Common/DXR comparison on Ada (eight captures, including a repeat). See [Common evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338009174) and [DXR evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338091610). This is not a new native qualification of subsequent revisions.
 
-Two more authored shots, the opening background `c_intro` and `c_pre_aa`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The opening overlays and soundtrack are pending. See [regular-grid checkpoint](regular-grid-shots.md).
+Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_pre_b`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The latter uses moving potential centers, animated native transforms, distance fog and additive Bloom. The opening overlays and soundtrack are pending. See [regular-grid checkpoint](regular-grid-shots.md).
 
 ## Baseline and evidence
 

@@ -25,7 +25,11 @@ def compile_screen(raw):
         # internal values; null explicitly disables AO in both backends.
         a=dict(minimum=0,maximum=1,radius=0,normal_threshold=0,samples=4,intensity=0,color=[0,0,0])
     _keys(a,"minimum maximum radius normal_threshold samples intensity color")
-    _keys(b,"highlight mask mask_amplitude mask_bias blur_radius blur_amplitude color amplitude screen")
+    optional=" composition" if isinstance(b,dict) and "composition" in b else ""
+    _keys(b,"highlight mask mask_amplitude mask_bias blur_radius blur_amplitude color amplitude screen"+optional)
+    composition=b.get("composition","screen")
+    if composition not in ("screen","add"):
+        raise ValueError("invalid analytic bloom composition")
     minimum,maximum=_number(a["minimum"],0,1e3),_number(a["maximum"],1e-6,1e3)
     if maximum<=minimum or type(a["samples"]) is not int or a["samples"] not in (4,8,16):
         raise ValueError("invalid analytic screen AO samples/range")
@@ -36,7 +40,7 @@ def compile_screen(raw):
                mask_amplitude=_number(b["mask_amplitude"],0,128),mask_bias=_number(b["mask_bias"],-1,1),
                blur_radius=_number(b["blur_radius"],1e-6,1024),blur_amplitude=_number(b["blur_amplitude"],0,128),
                color=_vec(b["color"],3,0,1),amplitude=_number(b["amplitude"],0,1024),
-               screen=_vec(b["screen"],3,0,1))
+               screen=_vec(b["screen"],3,0,1),composition=composition)
     # Independent deterministic sample bank; no claim of legacy RNG equivalence.
     rng=random.Random(1234)
     def vector(scale):
@@ -76,6 +80,8 @@ def specialize(source,config,literal,entry_point):
     defines+=f"\n#define AO_SAMPLES {a['samples']}\n"
     if not config["ao_enabled"]:
         defines+="#define SURFACE_AO_DISABLED 1\n"
+    if b["composition"]=="add":
+        defines+="#define SURFACE_BLOOM_ADD 1\n"
     defines+="static const float3 aoRandom[16]={"+",".join(literal(v) for v in config["randoms"])+"};\n"
     defines+="static const float3 aoDirections[AO_SAMPLES]={"+",".join(literal(v) for v in config["samples"])+"};\n"
     shader=Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surface_screen.hlsl").read_text(encoding="utf-8")
@@ -95,6 +101,7 @@ def render(renderer, config, tick, action, camera, region):
     a,b=config["ssao"],config["bloom"]
     renderer.presentation_tick=tick
     renderer.action_tick=action
+    renderer.surface_camera_position=camera.position
     renderer.light_gain={}
     forward=_normalize(camera.forward)
     right=_normalize(_cross(forward,camera.up))
@@ -195,7 +202,7 @@ def render(renderer, config, tick, action, camera, region):
             for i in range(3):
                 c=color[i]*b["screen"][i]
                 g=glow*b["color"][i]*b["amplitude"]
-                pixels.append(_sat(c+g-c*g))
+                pixels.append(_sat(c+g if b["composition"]=="add" else c+g-c*g))
             pixels.append(1.)
             depth.append(raw(x,y)[1])
     return pixels,depth,camera

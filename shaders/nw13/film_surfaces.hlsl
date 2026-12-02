@@ -14,6 +14,11 @@ float surfacePhase(uint tick) {
 #endif
 bool surfaceCoverage(float3 p,uint tick,out bool tinted) {
     tinted=false;
+#ifdef SURFACE_MULTICENTER
+    float value;
+    if(!surfacePotential(p,tick,value))return false;
+    value=value*SURFACE_AMP+lerp(SURFACE_BIAS.x,SURFACE_BIAS.y,saturate(float(tick)/FILM_DURATION_TICKS));
+#else
     float radius=length(p-SURFACE_CENTER);
     if(radius==0)return false;
 #ifdef SURFACE_RADIAL_DISTANCE
@@ -21,8 +26,13 @@ bool surfaceCoverage(float3 p,uint tick,out bool tinted) {
 #else
     float value=SURFACE_AMP/radius+lerp(SURFACE_BIAS.x,SURFACE_BIAS.y,saturate(float(tick)/FILM_DURATION_TICKS));
 #endif
+#endif
     if(!isfinite(value))return false;
+#ifdef SURFACE_WAVE_SINE
+    value=sin(6.283185307179586*value);
+#else
     value=frac(value);
+#endif
 #ifdef SURFACE_PHASE_KEYS
     float phase=surfacePhase(tick);
     tinted=value>SURFACE_TINT_INTERVAL.x+phase && value<SURFACE_TINT_INTERVAL.y+phase;

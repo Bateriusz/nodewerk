@@ -176,6 +176,7 @@ class Renderer:
         self.objects: list[RenderObject] = []
         self.presentation_tick = 0
         self.action_tick = 0
+        self.surface_camera_position = None
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
         self.light_gain: Mapping[str, float] = {}
 
@@ -327,8 +328,14 @@ class Renderer:
         normal = hit.normal
         if self.scene.film_surfaces is not None:
             config = self.scene.film_surfaces
+            camera_distance = None
+            if config["fog"] is not None:
+                eye = self.surface_camera_position
+                if eye is None:
+                    eye = scene_module.camera_state(self.scene,self.presentation_tick,action_tick=self.action_tick).position
+                camera_distance=math.dist(hit.position,eye)
             return film_surfaces.shade(config,config["objects"][hit.object_id],self.action_tick,
-                                       material.base_color,hit.position,normal)
+                                       material.base_color,hit.position,normal,camera_distance)
         color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
@@ -408,6 +415,7 @@ class Renderer:
         self.action_tick = tick if action_tick is None else action_tick
         self.light_gain = light_gain or {}
         camera = scene_module.camera_state(self.scene, tick if camera_tick is None else camera_tick, action_tick=self.action_tick)
+        self.surface_camera_position=camera.position
         forward = _normalize(camera.forward)
         right = _normalize(_cross(forward, camera.up))
         up = _normalize(_cross(right, forward))

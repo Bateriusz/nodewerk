@@ -13,6 +13,7 @@ historical script interpreter is used at runtime.
 | c_intro (background only) | 0–32 | 96 sheets + 6 outer + 6 inward sky faces | reciprocal-radius frac; animated clip/tint phase; exponential-ease camera |
 | c_pre_aa | 32–48 | 96 sheets + 6 outer faces; no sky mesh | distance-based frac; bias 1.9 × source-local time; orbit camera |
 | c_pre_ab | 48–64 | validated pilot, unchanged authored input | reciprocal-radius frac; decreasing bias |
+| c_pre_b | 64–96 | 96 sheets + 6 outer + 6 sky faces, rotating scaled grid | moving reciprocal sum, sine, distance fog, additive Bloom |
 
 The original loader supplies the runtime field parameters from ModSlice.
 For c_pre_aa, flags 14 select environment + reciprocal-of-potential + frac.
@@ -33,6 +34,19 @@ No SSAO operator is reachable here: the existing screen ABI runs an explicitly
 disabled AO pass and identity filter. The opening titles are separate overlays,
 not yet implemented.
 
+For c_pre_b, source flags 5 select the sine of the environment potential
+rather than frac. Three moving nonzero centers and the original fourth
+zero-strength center are retained; each has its original strength and
+harmonic motion. At coincident centers the undefined division is rejected.
+The source transform is scale 0.36, one turn around X and translation
+along reflected X. Existing linear native tracks drive these transforms
+and the look-at camera. The exclusive rounded end tick is extrapolated
+to maintain the exact affine clock on all active samples. Distance fog
+uses the original (2q-q²) density with q=(distance-near)/range clamped
+to [0,1], applied before color clamping. The original additive Bloom
+composition and 16-sample AO are selected. Five sampled times have
+independent source-expression field witnesses.
+
 Source evidence: [SphereSlicer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/fr062_ops.ops#L79-L118),
 [ExpEase and script dispatch](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/altona/main/wz4lib/script.cpp#L19-L32),
 [Camera/Clip/Spline](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz4_demo2nodes.cpp),
@@ -49,7 +63,8 @@ and [Bloom](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649b
   moving the tint. Singular samples retain the existing explicit rejection.
 * Screen Bloom accepts finite positive gain above unity and performs the
   existing screen composition before final clamping; AO can explicitly be
-  absent. Neither new shot needs a different renderer, package ABI or BVH.
+  absent. The moving field and fog also use the existing surface and screen path.
+  No new shot needs a different renderer, package ABI or BVH.
 * The generator executed on the pinned original bytes. Source math versus
   authored camera checked on every integer sample, using ideal source clock
   and a float32 output estimate: max position error <0.001 world units.
@@ -63,14 +78,13 @@ and [Bloom](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649b
 
 ## Delivery / next gaps
 
-The two new manifests are isolated authoring checkpoints, not additional
+The three new manifests are isolated authoring checkpoints, not additional
 deliverable demos or permanent CI production targets. The pilot remains
 registered as the native regression. They can be exported through the same
 derived-graph route used for c_pre_ab; integrate into one production after
 the required shot controls are implemented. The original 15 clips share
-regular-grid, morph-grid, splitter and texture subgraphs. c_pre_b already
-requires moving multiple potential centers, sine field, animated transforms,
-fog and additive Bloom. Later shots require additional source-specific
-analysis. No placeholder scenes or copied pilot visuals are used. The
+regular-grid, morph-grid, splitter and texture subgraphs. The next visual
+family c_pre_c requires the original morph-grid and deformation semantics.
+Later shots require additional source-specific analysis. No placeholder scenes or copied pilot visuals are used. The
 full timeline, opening/ending text, soundtrack and native integration remain
 open. Known SSAO/blur sampling differences from the pilot remain disclosed.

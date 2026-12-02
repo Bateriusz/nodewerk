@@ -37,7 +37,8 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    _keys(d, "objects field ambient lights screen" if isinstance(d,dict) and "screen" in d else "objects field ambient lights")
+    optional = [k for k in ("screen", "fog") if isinstance(d, dict) and k in d]
+    _keys(d, "objects field ambient lights" + "".join(" "+k for k in optional))
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
             or r["shadows"] or r["reflection_bounces"] or r["samples"] != 1
@@ -83,8 +84,11 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             specs[id] = dict(spec, half=half, axis=0, count=6, spacing=0.,
                              facing=1 if spec["facing"] == "outward" else -1)
     f = d["field"]
-    optional = [k for k in ("radial_mode", "phase_track") if isinstance(f, dict) and k in f]
-    _keys(f, "center amplitude bias visible tint_interval tint" + "".join(" "+k for k in optional))
+    multi = isinstance(f, dict) and "centers" in f
+    optional = [k for k in (("phase_track",) if multi else ("radial_mode", "phase_track"))
+                if isinstance(f, dict) and k in f]
+    required = "centers time_range waveform" if multi else "center"
+    _keys(f, required+" amplitude bias visible tint_interval tint" + "".join(" "+k for k in optional))
     # A fractional potential can have an authored interval extending beyond
     # [0,1]. Preserve the real endpoints instead of clamping the band width.
     v = _vec(f["visible"], 2, -16, 16)
@@ -107,7 +111,31 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         offsets.append(_number(key["offset"], -16, 16))
     if ticks and (ticks[0]!=0 or ticks[-1]!=scene.duration_ticks):
         raise ValueError("phase track must span the scene")
-    field = dict(center=_vec(f["center"],3), amplitude=_number(f["amplitude"]),
+    centers = []
+    time_range, waveform = (0.,1.), "fractional"
+    if multi:
+        time_range = _vec(f["time_range"],2)
+        waveform = f["waveform"]
+        if time_range[0]>time_range[1] or waveform not in ("fractional","sine"):
+            raise ValueError("invalid analytic center time range or waveform")
+        if not isinstance(f["centers"], list) or not f["centers"]:
+            raise ValueError("analytic field requires nonempty centers")
+        for center in f["centers"]:
+            _keys(center, "position strength motion")
+            if not isinstance(center["motion"], list):
+                raise ValueError("analytic center motion must be a list")
+            motion = []
+            for h in center["motion"]:
+                _keys(h, "axis amplitude cycles phase_turns")
+                if type(h["axis"]) is not int or h["axis"] not in range(3):
+                    raise ValueError("invalid analytic motion axis")
+                motion.append(dict(axis=h["axis"], amplitude=_number(h["amplitude"]),
+                                   cycles=_number(h["cycles"]), phase_turns=_number(h["phase_turns"])))
+            centers.append(dict(position=_vec(center["position"],3),
+                                strength=_number(center["strength"]), motion=tuple(motion)))
+    field = dict(center=(0.,0.,0.) if multi else _vec(f["center"],3),
+                 centers=tuple(centers), time_range=time_range, waveform=waveform,
+                 amplitude=_number(f["amplitude"]),
                  bias=_vec(f["bias"],2), visible=v, tint_interval=t, tint=_vec(f["tint"],3,0,1),
                  radial_mode=mode, phase_ticks=tuple(ticks), phase_offsets=tuple(offsets))
     lights = []
@@ -130,9 +158,16 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         else:
             raise ValueError("unsupported analytic surface light")
         lights.append(dict(item, **{c:_vec(light[c],3,0,16) for c in ("front","middle","back")}))
+    fog = None
+    if "fog" in d:
+        raw = d["fog"]
+        _keys(raw, "near range density color")
+        fog = dict(near=_number(raw["near"],0), range=_number(raw["range"],.001),
+                   density=_number(raw["density"],0,1), color=_vec(raw["color"],3,0,1))
     from film_surface_screen import compile_screen
     return dict(objects=specs, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
-                duration=scene.duration_ticks, screen=compile_screen(d["screen"]) if "screen" in d else None)
+                fog=fog, duration=scene.duration_ticks,
+                screen=compile_screen(d["screen"]) if "screen" in d else None)
 
 
 def phase_at(field, tick):
@@ -149,18 +184,43 @@ def phase_at(field, tick):
     return offsets[lo]+(offsets[hi]-offsets[lo])*alpha
 
 
+def field_value(config, tick, point):
+    """Evaluate the authored world-space potential; None means singular."""
+    f = config["field"]
+    u = min(1., max(0., tick/config["duration"]))
+    if f["centers"]:
+        a,b = f["time_range"]
+        t = a+(b-a)*u
+        potential = 0.
+        for center in f["centers"]:
+            position = list(center["position"])
+            for h in center["motion"]:
+                position[h["axis"]] += h["amplitude"]*math.sin(math.tau*(h["cycles"]*t+h["phase_turns"]))
+            radius = math.dist(position, point)
+            # Even a zero-strength coincident source has undefined 0/0.
+            if radius == 0:
+                return None
+            potential += center["strength"]/radius
+        radial = f["amplitude"]*potential
+    else:
+        radius = math.dist(f["center"], point)
+        if radius == 0:
+            return None
+        radial = f["amplitude"]*radius if f["radial_mode"]=="distance" else f["amplitude"]/radius
+    value = radial + f["bias"][0] + (f["bias"][1]-f["bias"][0])*u
+    if not math.isfinite(value):
+        return None
+    if f["waveform"]=="sine":
+        return math.sin(math.tau*value)
+    return value-math.floor(value)
+
+
 def coverage(config, tick, point):
     """Return (visible,tinted). Undefined singular samples are rejected."""
     f = config["field"]
-    radius = math.dist(f["center"], point)
-    if radius == 0:
+    value = field_value(config,tick,point)
+    if value is None:
         return False, False
-    u = min(1., max(0., tick/config["duration"]))
-    radial = f["amplitude"]*radius if f["radial_mode"]=="distance" else f["amplitude"]/radius
-    value = radial + f["bias"][0] + (f["bias"][1]-f["bias"][0])*u
-    if not math.isfinite(value):
-        return False, False
-    value -= math.floor(value)
     if f["phase_ticks"]:
         phase=phase_at(f,tick)
         return f["visible"][0]+phase <= value <= f["visible"][1]+phase, f["tint_interval"][0]+phase < value < f["tint_interval"][1]+phase
@@ -205,9 +265,20 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
     return best
 
 
-def shade(config, spec, tick, base, point, normal):
+def _fog_color(config, color, camera_distance):
+    fog = config["fog"]
+    if fog is not None:
+        if camera_distance is None or not math.isfinite(camera_distance) or camera_distance<0:
+            raise ValueError("analytic fog needs finite camera distance")
+        q = min(1.,max(0.,(camera_distance-fog["near"])/fog["range"]))
+        amount = (2*q-q*q)*fog["density"]
+        color = tuple(c*(1-amount)+v*amount for c,v in zip(color,fog["color"]))
+    return tuple(min(1.,max(0.,v)) for v in color)
+
+
+def shade(config, spec, tick, base, point, normal, camera_distance=None):
     if spec["flat"]:
-        return tuple(base[:3])
+        return _fog_color(config, base[:3], camera_distance)
     if spec["masked"] and coverage(config,tick,point)[1]:
         base = config["field"]["tint"]
     response = list(config["ambient"])
@@ -226,7 +297,7 @@ def shade(config, spec, tick, base, point, normal):
             response[c] += attenuation*(max(0.,cosine)*light["front"][c]
                 + max(0.,1.-abs(cosine))*light["middle"][c]
                 + max(0.,-cosine)*light["back"][c])
-    return tuple(min(1.,max(0.,base[c]*response[c])) for c in range(3))
+    return _fog_color(config, tuple(base[c]*response[c] for c in range(3)), camera_distance)
 
 
 def admit_work(config, workload, rendering, policy):
@@ -235,6 +306,10 @@ def admit_work(config, workload, rendering, policy):
     candidates = sum(x["count"] for x in config["objects"].values())
     # Conservative weight includes local intersections, coverage and lighting.
     weight = 32*candidates + 32*len(config["lights"])
+    centers=config["field"]["centers"]
+    weight+=candidates*(32*len(centers)+16*sum(len(c["motion"]) for c in centers))
+    if config["fog"] is not None:
+        weight+=32
     key_count=len(config["field"]["phase_ticks"])
     if key_count:
         weight+=key_count+candidates*(8*key_count.bit_length()+8)
@@ -281,6 +356,29 @@ def specialize(source, config, literal, entry_point):
     ]
     if f["radial_mode"]=="distance":
         constants.append("#define SURFACE_RADIAL_DISTANCE 1")
+    if f["centers"]:
+        constants.append("#define SURFACE_MULTICENTER 1")
+        if f["waveform"]=="sine":
+            constants.append("#define SURFACE_WAVE_SINE 1")
+        a,b=f["time_range"]
+        code=["bool surfacePotential(float3 p,uint tick,out float value){",
+              "value=0;",
+              f"float localTime=lerp({literal(a)},{literal(b)},saturate(float(tick)/FILM_DURATION_TICKS));"]
+        for center in f["centers"]:
+            code.append("{float3 center="+literal(center["position"])+";")
+            for h in center["motion"]:
+                axis="xyz"[h["axis"]]
+                code.append(f"center.{axis}+={literal(h['amplitude'])}*sin(6.283185307179586*({literal(h['cycles'])}*localTime+{literal(h['phase_turns'])}));")
+            code.append(f"float r=length(p-center);if(r==0)return false;value+={literal(center['strength'])}/r;}}")
+        code.append("return isfinite(value);}")
+        constants.extend(code)
+    if config["fog"] is not None:
+        fog=config["fog"]
+        constants.extend(["#define SURFACE_FOG 1",
+                          "float3 surfaceFog(float3 color,float distance){",
+                          f"float q=saturate((distance-{literal(fog['near'])})/{literal(fog['range'])});",
+                          f"float amount=(2*q-q*q)*{literal(fog['density'])};",
+                          f"return saturate(color*(1-amount)+{literal(fog['color'])}*amount);}}"])
     if f["phase_ticks"]:
         count=len(f["phase_ticks"])
         constants.append(f"#define SURFACE_PHASE_KEYS {count}")
@@ -326,6 +424,11 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
     if(tinted)base=SURFACE_TINT;
     float3 response=SURFACE_AMBIENT;
 """+"\n".join(lights)+"\n    return saturate(base*response);\n}\n"+source[b:]
+    if config["fog"] is not None:
+        source=_replace(source,"if(s.flat)return base;",
+                        "if(s.flat)return surfaceFog(base,length(hit.position-readPreparedCamera(stateBase).eye));")
+        source=_replace(source,"return saturate(base*response);",
+                        "return surfaceFog(base*response,length(hit.position-readPreparedCamera(stateBase).eye));")
     if config["screen"] is not None:
         from film_surface_screen import specialize as screen_specialize
         return screen_specialize(source,config["screen"],literal,entry_point)

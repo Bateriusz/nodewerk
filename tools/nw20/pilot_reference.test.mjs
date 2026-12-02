@@ -89,12 +89,13 @@ test("checked-in native camera input regenerates",()=>{
 });
 
 
-test("reproduce the authored opening background and c_pre_aa from pinned original graphs",()=>{
+test("reproduce the authored regular-grid shots from pinned original graphs",()=>{
   const actual=loadRegularGrid();
   function compare(a,b,path){
     const derived=/\.scene\.json\.cameras\.\d+\.shots\.\d+\.(?:position\.\d+|position_track\.keys\.\d+\.value\.\d+|projection\.fov_degrees)$/.test(path)||
         /\.production\.json\.analytic_surfaces\.field\.phase_track\.\d+\.offset$/.test(path)||
-        /regular-grid-semantics\.json\.shots\.\d+\.(?:cameraMaxSampleError|phaseMaxSampleError|samples\.\d+\.(?:cameraDistance|intervalShift))$/.test(path);
+        /regular-grid-semantics\.json\.shots\.\d+\.(?:cameraMaxSampleError|phaseMaxSampleError|samples\.\d+\.(?:cameraDistance|intervalShift))$/.test(path)||
+        /regular-grid-semantics\.json\.shots\.2\.samples\.\d+\.(?:centers\.\d+\.\d+|fieldSamples\.\d+\.value)$/.test(path);
     if(derived){
       assert.ok(Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<1e-9,path);
     }else if(a!==null&&typeof a==="object"){
@@ -104,13 +105,13 @@ test("reproduce the authored opening background and c_pre_aa from pinned origina
       for(const k of Object.keys(a))compare(a[k],b[k],path+"."+k);
     }else assert.strictEqual(a,b,path);
   }
-  assert.equal(Object.keys(actual).length,9);
+  assert.equal(Object.keys(actual).length,13);
   for(const [path,value] of Object.entries(actual)){
     const expected=JSON.parse(readFileSync(new URL("../../"+path,import.meta.url),"utf8"));
     compare(JSON.parse(JSON.stringify(value)),expected,path);
   }
   const r=actual["docs/nw20/regular-grid-semantics.json"];
   assert.equal(r.sceneFamilies.length,15);
-  assert.deepEqual(r.shots.map(s=>s.firstVisiblePositiveXAtStart),[13.5,1.5]);
-  assert.ok(r.shots.every(s=>s.cameraMaxSampleError<.001&&s.phaseMaxSampleError<=1e-6));
+  assert.deepEqual(r.shots.slice(0,2).map(s=>s.firstVisiblePositiveXAtStart),[13.5,1.5]);
+  assert.ok(r.shots.slice(0,2).every(s=>s.cameraMaxSampleError<.001&&s.phaseMaxSampleError<=1e-6));
 });

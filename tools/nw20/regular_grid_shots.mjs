@@ -178,7 +178,10 @@ export function generateMovingGrid(g,clock,timeline,templates) {
   edges("p09/s033",["p09/s040"]);edges("p09/s040",["p09/s035","p09/s041"]);edges("p09/s035",["p06/s018"]);edges("p09/s031",["p06/s031"]);edges("p09/s041",["p09/s066","p09/s044"]);
   const closure=g.closure("p09/s030");expect(closure.length===29&&closure.every(id=>!g.issues.has(id)),"closure");
   const tm=timeline.primary.find(q=>q.id==="p09/s030"),start=tm.startTick,duration=tm.endTick-start;
-  const sourceTime=t=>Math.max(0,Math.min(1,((start+t)*clock/(65536*48000)-f(clip,0))/f(clip,1)));
+  // The exclusive ceil-rounded end tick is just outside the original clip.
+  // Keep the affine endpoint rather than clamping it, so interpolation at
+  // every active sample has the correct source clock.
+  const sourceTime=t=>((start+t)*clock/(65536*48000)-f(clip,0))/f(clip,1);
   const reflect=p=>[-p[0],p[1],p[2]],keys=(channel,fn)=>({channel,value_type:"vec3",keys:[0,duration].map(t=>({tick:t,value:fn(sourceTime(t)),interpolation:"linear"}))});
   const p=m.parameters;
   expect(p.slice(14,18).every(x=>x===0),"zero fourth center");
