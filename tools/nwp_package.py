@@ -3828,9 +3828,10 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
     particle_shaders=[s for s in package.shaders if s.entry_point=="FilmParticles"]
+    post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
-    if not resources and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
+    if not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
@@ -3847,6 +3848,25 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     except ValueError:
         error();return
     r,s=resources[0],shaders[0]
+    if post:
+        from film_surface_screen import entry_groups,known_sequence,scratch_bytes
+        ordered_post=sorted(post,key=lambda q:q.shader_id)
+        entries=tuple(q.entry_point for q in ordered_post)
+        try:
+            depth=known_sequence(entries)
+        except ValueError:
+            error();return
+        def dimension(name):
+            pp=[p for p in package.parameters if p.name==name and p.type=="uint" and p.component_count==1 and len(p.value)==4]
+            return struct.unpack("<I",pp[0].value)[0] if len(pp)==1 else 0
+        width,height=dimension("nw05.present.width"),dimension("nw05.present.height")
+        if (package.history or particles or not refit or not 1<=width<=MAX_TEXTURE_2D_DIMENSION or
+            not 1<=height<=MAX_TEXTURE_2D_DIMENSION or
+            [(q.shader_id,q.root_signature_id,q.thread_group_x,q.thread_group_y,q.thread_group_z)
+             for q in ordered_post]!=[(4+i,1,8,8,1) for i in range(len(entries))] or
+            not any(q.resource_id==2 and q.size_bytes==16*width*height for q in package.resources)):
+            error();return
+        size+=scratch_bytes(width,height,depth)
     if (r.resource_id!=7 or r.kind!="buffer" or r.format!="DXGI_FORMAT_R32_UINT" or
         r.pass_family!="compute.math_noise" or r.usage!="uav" or r.binding_slot!=1 or
         r.binding_space!=0 or r.size_bytes!=size or not 0<size<=MAX_BUFFER_BYTES or
@@ -3884,18 +3904,33 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
                         frame[i].operands[3].type=="shader_ref" and frame[i].operands[3].value==ps.shader_id]
         if particle_calls!=[starts[0]+6] or dispatches[2]!=starts[0]+6:
             error();return
+    if post:
+        expected=[2,3,1]+list(range(4,4+len(entries)))
+        if len(dispatches)!=len(expected):error();return
+        for i,shader_id in zip(dispatches[2:],expected[2:]):
+            op=frame[i]
+            grid=entry_groups(entries[shader_id-4],width,height) if shader_id>=4 else ((width+7)//8,(height+7)//8,1)
+            if op.opcode!="frame.dispatch" or tuple((a.type,a.value) for a in op.operands)!=(*[("u32",j) for j in grid],("shader_ref",shader_id)):
+                error();return
+            if shader_id>=4:
+                barriers={(op.opcode,tuple((a.type,a.value) for a in op.operands)) for op in frame[i-2:i]}
+                if barriers!={("frame.barrier",(("u32",4),("resource_ref",2))),("frame.barrier",(("u32",4),("resource_ref",7)))}:
+                    error();return
     root_id=0
     bound=scene_bound=constants_bound=False
+    output_bound=False
     for i,op in enumerate(frame):
         after_prepare=i>prepare_calls[0]
         if op.opcode=="frame.set_root_signature" and len(op.operands)==1:
             next_root=op.operands[0].value
             if next_root!=root_id:
-                bound=scene_bound=constants_bound=False
+                bound=scene_bound=constants_bound=output_bound=False
                 if after_prepare and not package.history:
                     error();return
             root_id=next_root
         if op.opcode=="frame.set_descriptor_table" and len(op.operands)==3:
+            if op.operands[0].value==1:
+                output_bound=tuple((a.type,a.value) for a in op.operands)==(("u32",1),("string","cbv_srv_uav"),("resource_ref",2))
             if op.operands[0].value==(5 if root_id==2 else 3):
                 bound=tuple((a.type,a.value) for a in op.operands)==(("u32",5 if root_id==2 else 3),("string","cbv_srv_uav"),("resource_ref",7))
             if op.operands[0].value==2:
@@ -3907,7 +3942,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         if op.opcode=="frame.set_timeline" and after_prepare and not package.history:
             error();return
         if op.opcode in {"frame.dispatch","frame.simulation_step"} and (
-                not (bound and scene_bound and constants_bound) or
+                not (bound and scene_bound and constants_bound) or (post and not output_bound) or
                 not (root_id==1 or (package.history and root_id==2))):
             error();return
 

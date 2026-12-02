@@ -22,6 +22,27 @@ from ci.profiling import record_to
 from production_targets import select
 
 
+EXPECTED_NATIVE_TARGETS = {
+    "nw14.hotel_corridor.native", "nw15.latchkey", "nw15.umbra",
+    "scale.latchkey", "scale.umbra", "detail.latchkey", "detail.umbra",
+    "nw20.c_intro", "nw20.c_pre_aa", "nw20.c_pre_ab", "nw20.c_pre_b", "nw20.c_pre_c", "nw20.c_pre_d", "nw20.c_pre_f",
+    "nw20.c_pre_e",
+    "nw20.c_break",
+    "nw20.c_post_aa",
+    "nw20.c_post_ab",
+    "nw20.c_post_c",
+    "nw20.c_post_d",
+    "nw20.c_post_e",
+    "nw20.c_outro",
+}
+
+
+def assert_full_target_set(p):
+    ids = [t["id"] for t in p["targets"]]
+    assert len(ids) == len(EXPECTED_NATIVE_TARGETS)
+    assert set(ids) == EXPECTED_NATIVE_TARGETS
+
+
 def plan(targets=None, *, delivery="none"):
     if targets is None:
         targets, _ = select([], root=ROOT)
@@ -43,9 +64,9 @@ def install_fake_helper(monkeypatch, log):
     monkeypatch.setattr(native_build, "pinned_digest_helper", helper)
 
 
-def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
+def test_all_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
     p = plan()
-    assert len(p["targets"]) == 7
+    assert_full_target_set(p)
     presented = [t["id"] for t in p["targets"]]
     lifecycle = []
     calls = {}
@@ -110,8 +131,9 @@ def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order
 
 
 @pytest.mark.parametrize(("workers", "jobs", "scope", "target_count"), [
-    (None, None, "none", 7), (None, None, "none", 1), ("1", "legacy", "production", 7),
-    ("2", "legacy", "film-native", 7),
+    (None, None, "none", len(EXPECTED_NATIVE_TARGETS)), (None, None, "none", 1),
+    ("1", "legacy", "production", len(EXPECTED_NATIVE_TARGETS)),
+    ("2", "legacy", "film-native", len(EXPECTED_NATIVE_TARGETS)),
 ])
 def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatch, workers, jobs, scope, target_count):
     p = plan(delivery=scope)
@@ -356,7 +378,8 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
         contexts.append(pp.facts())
     assert contexts[0] == contexts[1] == ("workflow_dispatch", revision, None, None, "none")
     p = pp.make("workflow_dispatch", [], revision, tree, None)
-    assert len(p["targets"]) == 7 and all(p["groups"].values())
+    assert_full_target_set(p)
+    assert all(p["groups"].values())
 
     monkeypatch.setattr(prod, "build_native_target", lambda *a: None)
     monkeypatch.setattr(prod, "assemble", lambda *a: None)
@@ -369,7 +392,7 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
             prod.build_native_set(*args(repo, p), requested_workers=value)
             assert lifecycle == ["warm", "cold"]
         announced = capsys.readouterr().out
-        assert f"offline native production: {value} worker(s), 7 planned target(s)" in announced
+        assert f"offline native production: {value} worker(s), {len(EXPECTED_NATIVE_TARGETS)} planned target(s)" in announced
         assert "controlled, CMake --parallel 2" in announced
 
 

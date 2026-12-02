@@ -2829,6 +2829,12 @@ def _build_graph_derived_package(
             dependency_path=["graph", "shader"],
         )
 
+    screen_entries={s.shader_id:s.entry_point for s in shader_records if s.entry_point.startswith("FilmSurface")}
+    screen_grids={}
+    if screen_entries:
+        from film_surface_screen import entry_groups
+        screen_grids={shader_id:entry_groups(entry,width,height) for shader_id,entry in screen_entries.items()}
+
     last_dispatch_output_id: int | None = None
     prepared_done=False
     for render_node_id, spec in dispatch_passes:
@@ -2885,8 +2891,14 @@ def _build_graph_derived_package(
                                                       particle_groups=particle_grid))
             prepared_done=True
         for execution in executions:
-            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
+            shader_id=int(execution["shader_id"])
+            if shader_id in (prepare_id,refit_id,particle_id):
                 continue
+            # The output remains full sized; each post kernel nevertheless
+            # has its own admitted raster launch (full, half, or quarter).
+            groups=screen_grids.get(shader_id,dispatch_groups)
+            if shader_id in screen_grids:
+                frame.append(nwp.Instruction("frame.barrier",(nwp.InstructionOperand("u32",4),nwp.InstructionOperand("resource_ref",7))))
             frame.extend(
                 [
                     nwp.Instruction(
@@ -2899,12 +2911,8 @@ def _build_graph_derived_package(
                     nwp.Instruction(
                         "frame.dispatch",
                         (
-                            nwp.InstructionOperand("u32", dispatch_groups[0]),
-                            nwp.InstructionOperand("u32", dispatch_groups[1]),
-                            nwp.InstructionOperand("u32", dispatch_groups[2]),
-                            nwp.InstructionOperand(
-                                "shader_ref", int(execution["shader_id"])
-                            ),
+                            *(nwp.InstructionOperand("u32", group) for group in groups),
+                            nwp.InstructionOperand("shader_ref", shader_id),
                         ),
                     ),
                 ]

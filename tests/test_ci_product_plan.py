@@ -23,6 +23,41 @@ def test_owned_plans():
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
     for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
 
+def test_nw20_full_film_score_inputs_are_checked_without_new_native_target():
+    paths = ("productions/nw20/the_cube.assembly.json", "productions/nw20/the_cube.song.json")
+    registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
+    assert all(path in registry["reference_sources"] for path in paths)
+    expected_targets, _ = pp.production_targets.select([])
+    for path in paths:
+        result = plan([path])
+        assert result["nw20_reference"] and result["jobs"]["portable-contracts"]
+        assert not result["docs_only"] and result["targets"] == expected_targets
+        assert all(path not in target["inputs"] for target in result["targets"])
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan(["productions/nw20/unknown.song.json"])
+
+
+def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_receipt():
+    for path in ("tools/nw20/timeline.mjs", "docs/nw20/pilot-semantics.json",
+                 "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
+                 "schemas/nw13-scene.v1.json", "tools/nw13_scene.py", "tests/test_nw13_nw20_camera.py",
+                 ".gitattributes", ".github/workflows/ci.yml", "unclassified-input"):
+        p=plan([path])
+        assert p["nw20_reference"] and p["jobs"]["portable-contracts"], path
+    for unrelated in ("docs/nw20/README.md", "fixtures/nw14/hotel_corridor.production.json"):
+        assert not plan([unrelated])["nw20_reference"], unrelated
+    for event in ("push", "schedule", "workflow_dispatch", "pull_request"):
+        assert plan([],event)["nw20_reference"]
+    assert pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
+                   bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    portable=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
+    assert portable.count("if: fromJSON(needs.plan.outputs.plan).nw20_reference")==2
+    assert (portable.index("Verify pinned catalog regeneration") <
+            portable.index("Verify NW-20 reference evidence") <
+            portable.index("node --test tools/nw20/*.test.mjs") <
+            portable.index("receipt --job portable-contracts"))
+
 @pytest.mark.parametrize("path", [
     "shaders/nw13/nw17_film_guides.hlsl", "tools/nw13_film.py",
     "productions/nw15/latchkey.nwgraph", "productions/nw15/latchkey.song.json",
@@ -70,6 +105,23 @@ def test_delivery_is_offline_and_explicit():
     ci=(ROOT/".github/workflows/ci.yml").read_text()
     delivery=(ROOT/".github/workflows/artifact-delivery.yml").read_text()
     for text in (ci,delivery):assert "self-hosted" not in text and "pull_request_target" not in text and "hardware-validation.yml" not in text
+
+
+def test_native_cpu_crops_only_route_through_manual_delivery():
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    delivery=(ROOT/".github/workflows/artifact-delivery.yml").read_text(encoding="utf-8")
+    direct=ci.split("  workflow_call:",1)[0]
+    assert "native_cpu_reference" not in direct
+    assert "native_cpu_reference:\n        type: boolean\n        default: false" in ci
+    guard="inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'"
+    assert ci.count("NATIVE_CPU_REFERENCE: ${{ "+guard+" }}")==2
+    assert "@('--build-only')" in ci and "mode=(--build-only)" in ci
+    assert 'test "$SOURCE" = "$GITHUB_SHA"' in ci
+    assert "pull_request:" not in delivery and "workflow_dispatch:" in delivery
+    lane=delivery.split("\n  native-cpu-reference:\n",1)[1].split("\n  reject-reference-mismatch:",1)[0]
+    assert "inputs.source == github.sha" in lane and "inputs.profile == 'film-native'" in lane
+    assert "native_cpu_reference: true" in lane
+    assert delivery.count("native_cpu_reference: true")==1
 
 
 @pytest.fixture
@@ -210,7 +262,9 @@ def test_work_graphs_delivery_preflight_requires_the_exact_sources_worktree_help
     git("update-ref", "refs/remotes/origin/main", exact)
     def run(argv, **kwargs):
         return subprocess.run(argv, cwd=tmp_path, **kwargs)
-    authorize(prior,profile="production",run=run)
+    authorize(prior,profile="compact",run=run)
+    with pytest.raises(ValueError,match="predates build-only production delivery"):
+        authorize(prior,profile="production",run=run)
     for unsuitable in (prior,linked):
         with pytest.raises(ValueError,match="predates"):
             authorize(unsuitable,profile="work-graphs",run=run)
@@ -576,7 +630,8 @@ def test_derived_studies_are_native_targets_with_tracked_authority():
     from production_targets import select
     targets,_=select([])
     indexed={t["id"]:t for t in targets}
-    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra"):
+    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra",
+                       "nw20.c_pre_ab","nw20.c_intro","nw20.c_pre_aa","nw20.c_pre_b","nw20.c_pre_c"):
         t=indexed[identifier]
         d=json.loads((ROOT/t["manifest"]).read_text())
         assert t["graph_authority"]=="derived-from-tracked-json"

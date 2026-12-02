@@ -189,7 +189,8 @@
         "tools/geometry_dag.py",
         "tests/test_film_scene_scalability.py",
         "tests/test_geometry_dag_scale.py",
-        "fixtures/film-scale/**"
+        "fixtures/film-scale/**",
+        "productions/nw20/**"
       ],
       "propagates_to": []
     }
