@@ -23,6 +23,20 @@ def test_owned_plans():
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
     for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
 
+def test_nw20_full_film_score_inputs_are_checked_without_new_native_target():
+    paths = ("productions/nw20/the_cube.assembly.json", "productions/nw20/the_cube.song.json")
+    registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
+    assert all(path in registry["reference_sources"] for path in paths)
+    expected_targets, _ = pp.production_targets.select([])
+    for path in paths:
+        result = plan([path])
+        assert result["nw20_reference"] and result["jobs"]["portable-contracts"]
+        assert not result["docs_only"] and result["targets"] == expected_targets
+        assert all(path not in target["inputs"] for target in result["targets"])
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan(["productions/nw20/unknown.song.json"])
+
+
 def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_receipt():
     for path in ("tools/nw20/timeline.mjs", "docs/nw20/pilot-semantics.json",
                  "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",

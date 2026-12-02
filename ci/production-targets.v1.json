@@ -370,6 +370,8 @@
     "fixtures/nw13/hotel_corridor.nwgraph",
     "fixtures/nw13/hotel_corridor.production.json",
     "fixtures/nw13/hotel_corridor.scene.json",
-    "fixtures/nw13/hotel_corridor.song.json"
+    "fixtures/nw13/hotel_corridor.song.json",
+    "productions/nw20/the_cube.assembly.json",
+    "productions/nw20/the_cube.song.json"
   ]
 }
