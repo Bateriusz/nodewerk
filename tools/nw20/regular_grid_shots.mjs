@@ -1,4 +1,4 @@
-// Source-specific authoring for the two remaining simple regular-grid shots.
+// Source-specific authoring for three regular-grid shots beyond the pilot.
 // No WZ4 script execution at runtime; only the checked expressions below.
 import { readPinned, bindStatic } from "./inspect_reference.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
