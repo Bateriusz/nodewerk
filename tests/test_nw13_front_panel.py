@@ -241,3 +241,67 @@ def test_front_panel_generated_common_inline_and_default_source(tmp_path):
     assert outcome["validation"]["valid"] and not outcome["validation"]["requires_ray_tracing"]
     exact=film.compile_inline_ray_payload(d,tmp_path/"inline",Path(dxc),allow_unpinned_dxc=True)
     assert exact["bounds_count"]==3 and exact["inline_shader_bytes"]>0
+
+
+TRANSLATED_EDGES=(
+    (65536., .01, .55, 65536.0078125),
+    (727427.5, .6621752977371216, 1.5426783561706543, 727428.5),
+)
+
+
+def translated_edge_fixture(spec):
+    world_x,scale_x,half_x,edge=spec
+    world=World("Closed world edge after a translated proxy",1)
+    m=world.material("carrier",(.75,.2,.1),metallic=0,specular=0,emission=(.4,.1,.05))
+    world.materials[0]["surface_mask"]={**MASK}
+    world.add("facade",m,box(half_x,1.,.001),(world_x,0.,0.),size=(scale_x,1.,1.))
+    world.objects[-1]["analytic_panel"]={"axis":"z","sign":1}
+    world.shots.append(camera("edge",0,1,(edge,0.,4.),(edge,0.,0.)))
+    geometry,scene=world.documents()
+    scene["bounds"]={"minimum":[world_x-8.,-8.,-8.],"maximum":[world_x+8.,8.,8.]}
+    production={"rendering":{"width":47,"height":27,"work_profile":PROFILE,
+                            "samples":1,"max_steps":112,"max_distance":50,"epsilon":.002,
+                            "miss_radiance":[0.,0.,0.],"shadows":False,"reflection_bounces":0}}
+    source=film.import_graph(geometry,scene,production,source_name="closed-edge.nwgraph")
+    d,issues=compiler.parse_graph_text(source,source_name="closed-edge.nwgraph")
+    assert d and not issues
+    return d
+
+
+@pytest.mark.parametrize("spec",TRANSLATED_EDGES,ids=["65536","727427.5"])
+def test_translated_closed_panel_edge_precedes_local_inverse_proxy(spec):
+    import struct
+    _,_,_,edge=spec
+    d=translated_edge_fixture(spec);root=d.nodes["film"]
+    (_,recipes,bounds,scene,_,_),_,_=film.admit_film(d,root)
+    packed=film.packed_scene(scene,recipes,bounds,.002)
+    # Use the same immutable field bound and cached inverse that frameAt
+    # reads. Both separately rounded and fused FP32 reject this valid
+    # parallel-axis ray if the legacy local slab runs first.
+    object_table,field_table=struct.unpack_from("<2I",packed,28)
+    inverse=struct.unpack_from("<4f",packed,object_table+76)
+    local_high_x=struct.unpack_from("<f",packed,field_table+12)[0]
+    combined=masks._f32(inverse[0]*edge+inverse[3])
+    separate=masks._f32(masks._f32(inverse[0]*edge)+inverse[3])
+    assert min(combined,separate)>local_high_x
+    low,high=next(film._swept_candidate_bounds(scene,bounds,.002))
+    assert low[0]<edge<high[0]
+    o=film.FrameOracle(d,root)
+    image,depth,_=o.sample(0,(23,13,24,14))
+    assert image[3]==1. and image[0]>.4 and depth==[4.]
+    assert o.renderer.trace((edge,0.,-4.),(0.,0.,1.)) is None
+
+    source=film.emit(d,root,entry_point="CSMain")
+    a=source.index("bool traceObject(")
+    b=source.index("\nbool trace(",a)
+    trace=source[a:b]
+    # Both production traversal providers must use this very body.
+    assert source[b:].count("traceObject(FILM_OBJECT(")==2
+    resolve=trace.index("if(finitePanel){")
+    panel_query=trace.index("float3 v=panelTrace(",resolve)
+    ordinary=trace.index("}else{",panel_query)
+    local=trace.index("float3 localOrigin=mul(pose.inverse",ordinary)
+    parallel_reject=trace.index("if (localOrigin[iAxis]<pose.low[iAxis]",local)
+    commit=trace.index("if(!(candidate<rayEnd))return false;",parallel_reject)
+    assert resolve<panel_query<ordinary<local<parallel_reject<commit
+    assert trace.count("hit.distance=candidate;")==1

@@ -204,10 +204,14 @@ def specialize(main,preparation,rectangles,object_ids,replace_once):
         return main,preparation
     # Common falls through to the exact same production trace function as
     # the Inline RayQuery candidates. Specialize only for real opt-ins.
-    head="    if(hasFilmSurfaceMask(maskMaterial)){"
-    branch="""    uint panelAxis;float panelSign,panelPlane;float3 panelLow,panelHigh;
+    head="    float3 localOrigin=mul(pose.inverse,float4(origin,1)).xyz;"
+    branch="""    // Panel bounds and contact are certified in world space. The ordinary
+    // inverse SDF proxy can lose a closed edge after a large translation.
+    float proofLower=0.0,proofUpper=0.0;
+    float candidate;
+    float3 localHit=0.0; // A panel's authored normal does not use local SDF data.
+    uint panelAxis;float panelSign,panelPlane;float3 panelLow,panelHigh;
     bool finitePanel=readFrontPanel(i,panelAxis,panelSign,panelPlane,panelLow,panelHigh);
-    precise float panelCandidate=0.0;
     if(finitePanel){
         float3 v=panelTrace(panelAxis,panelSign,panelPlane,panelLow,panelHigh,origin,ray,begin,rayEnd);
         if(v.x==0.0)return false;
@@ -216,16 +220,23 @@ def specialize(main,preparation,rectangles,object_ids,replace_once):
         float2 xx=panelAxis==0u?panelPlane.xx:panelTangent(po.x,pd.x,v.yz);
         float2 yy=panelAxis==1u?panelPlane.xx:panelTangent(po.y,pd.y,v.yz);
         float2 zz=panelAxis==2u?panelPlane.xx:panelTangent(po.z,pd.z,v.yz);
+        uint maskMaterial=word(sceneObject(i)+8);
         int maskDecision=proofMaskDisposition(maskMaterial,action,xx,yy,zz);
         if(maskDecision<0)return false;
         if(maskDecision==0){hit.incompleteFrom=min(hit.incompleteFrom,v.y);return false;}
         proofLower=v.y;proofUpper=v.z;
-        panelCandidate=v.y+(v.z-v.y)*.5;
-        t=panelCandidate*scale;
-    }else if(hasFilmSurfaceMask(maskMaterial)){"""
-    main=replace_once(main,head,branch)
+        precise float panelCandidate=v.y+(v.z-v.y)*.5;
+        candidate=panelCandidate;
+    }else{
+"""
+    main=replace_once(main,"    float proofLower=0.0,proofUpper=0.0;\n","")
+    main=replace_once(main,head,branch+head)
     main=replace_once(main,"    float candidate=worldRayDistance(t,scale);",
-                      "    float candidate=finitePanel?panelCandidate:worldRayDistance(t,scale);")
+                      """    candidate=worldRayDistance(t,scale);
+    localHit=localOrigin+dir*t;
+    }""")
+    main=replace_once(main,"    float3 p=localOrigin+dir*t;\n    hit.localHit=p;",
+                      "    hit.localHit=localHit;")
     main=replace_once(main,"    hit.position=origin+ray*hit.distance;",
                       """    hit.position=origin+ray*hit.distance;
     if(finitePanel)hit.position=panelPosition(panelAxis,panelPlane,origin,ray,hit.distance);""")
