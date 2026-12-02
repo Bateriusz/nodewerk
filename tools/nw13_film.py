@@ -19,6 +19,7 @@ import nw13_particles as particles
 import nw13_scene as scenes
 import nwp_package as nwp
 import film_surface_mask
+import film_front_panel
 import film_diffuse_lobes
 import film_ray_analytic
 import film_ray_intervals
@@ -303,6 +304,10 @@ def admit_film(document, root, **dispatch_options):
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
+    scene.film_front_panels=film_front_panel.admit(scene,recipes,profile=dispatch.profile,feedback=feedback is not None)
+    if scene.film_front_panels:
+        film_front_panel.require_candidate_bounds(scene.film_front_panels,scene.objects,
+                                                  _swept_candidate_bounds(scene,bounds,epsilon))
     scene.film_shot_atmosphere=film_atmosphere.parse(
         effects,scene.shots,production=production,feedback=feedback is not None)
     title_source=effects.get("title_layers",[])
@@ -334,7 +339,8 @@ def admit_film(document, root, **dispatch_options):
             film_resources.require("immutable scene and title constant bytes",
                                    workload["scene_table_bytes"]+workload.get("analytic_constant_bytes",0)
                                    +workload.get("shot_atmosphere_constant_bytes",0)
-                                   +workload.get("colored_bloom_constant_bytes",0)+literals,static_limit,
+                                   +workload.get("colored_bloom_constant_bytes",0)
+                                   +workload.get("analytic_panel_constant_bytes",0)+literals,static_limit,
                                    "reuse authored text or select a measured max_scene_bytes")
             workload.update(work_units=count, max_display_work_per_pixel=added,
                             title_layers=len(titles), title_literal_bytes=literals)
@@ -370,7 +376,9 @@ def project_inspection_rasters(document, root, dimensions):
                           emitter, settings.get("effects", {}), feedback)
         model["within_raster_limits"] = 1 <= width <= max_width and 1 <= height <= max_height
         model["within_work_limit"] = model["work_units"] <= model["work_limit"]
-        if scene.film_shot_atmosphere:
+        if scene.film_front_panels:
+            model["unsupported_profile"]="analytic_panel requires production-v1"
+        elif scene.film_shot_atmosphere:
             model["unsupported_profile"]="shot_atmosphere requires production-v1"
         output.append(model)
     return output
@@ -880,6 +888,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     else:
         template=template.replace("/* FILM_TITLE_COMPOSITE */",composite)
     template=_specialize_once(template,"    /* FILM_DIFFUSE_LOBES */\n",film_diffuse_lobes.emit(scene,_literal,production))
+    preparation=TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else ""
+    template,preparation=film_front_panel.specialize(template,preparation,scene.film_front_panels,scene.objects,_specialize_once)
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
@@ -910,7 +920,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         _packed_functions(scene,names) if production else _objects(scene,bounds,recipes,names,rendering["epsilon"],shared=shared),
         f"#define LIGHT_COUNT {len(scene.lights)}u" if production else _lights(scene,settings,onsets),
         "" if production else _qualification_particle_code(emitter,scene),
-    )) + ("\n" + titles if titles else "")).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
+    )) + ("\n" + titles if titles else "")).replace("/* FILM_PREPARATION */",preparation).replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
 
 

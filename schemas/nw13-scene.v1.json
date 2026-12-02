@@ -179,6 +179,15 @@
         "id": { "type": "string", "minLength": 1 },
         "geometry": { "type": "string", "minLength": 1 },
         "material": { "type": "string", "minLength": 1 },
+        "analytic_panel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["axis", "sign"],
+          "properties": {
+            "axis": {"enum": ["x", "y", "z"]},
+            "sign": {"type": "integer", "enum": [-1, 1]}
+          }
+        },
         "parent": { "type": ["string", "null"] },
         "transform": {
           "type": "object",

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 import film_surface_mask
+import film_front_panel
 import film_diffuse_lobes
 
 
@@ -193,6 +194,7 @@ class SceneObject:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     scale: Vec3 = (1.0, 1.0, 1.0)
     tracks: dict[str, TypedTrack] = field(default_factory=dict)
+    analytic_panel: film_front_panel.Selection | None = None
 
     def local_components(self, tick: float) -> tuple[Vec3, Vec3, Vec3]:
         position = self.tracks["transform.position"].value_at(tick) if "transform.position" in self.tracks else self.position
@@ -476,6 +478,10 @@ def compile_scene(
                 f"object {identifier} parent must be a string or null",
                 [_diagnostic("scene_unknown_parent", "object parent must be a string or null", object_id=identifier)],
             )
+        try:
+            analytic_panel=film_front_panel.parse(entry["analytic_panel"]) if "analytic_panel" in entry else None
+        except ValueError as exc:
+            raise SceneError(f"object {identifier}: {exc}") from exc
         objects[identifier] = SceneObject(
             id=identifier,
             geometry=geometry,
@@ -485,6 +491,7 @@ def compile_scene(
             rotation=rotation,
             scale=scale,
             tracks=tracks,
+            analytic_panel=analytic_panel,
         )
     for obj in objects.values():
         if obj.parent is not None and obj.parent not in objects:

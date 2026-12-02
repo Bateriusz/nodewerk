@@ -6,6 +6,7 @@ import film_atmosphere
 import film_bloom
 import film_ray_intervals
 import film_surface_mask
+import film_front_panel
 import nwp_package as nwp
 
 # Common SM6 group shared limit (D3D12_CS_TGSM_REGISTER_COUNT*4).
@@ -278,6 +279,25 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         # accepted shading hits. Charge the bound, never expected sparsity.
         steps += rendering["samples"]*(mask_work*(rays*rendering["max_steps"]+1+rendering["reflection_bounces"])
                                        +rays*mask_lookup)
+    panel_constants=0
+    panel_report={}
+    panels=scene.film_front_panels
+    if panels:
+        # The real branch runs on every visited candidate, shading normal,
+        # and once in each refit leaf; a compiler switch may be linear.
+        select=2+len(panels)
+        selects=cohort(boxes,(select for _ in boxes),reach)
+        proof=cohort(boxes,(
+            film_front_panel.INTERSECTION_WORK+film_front_panel.MASK_CLASSIFICATION_WORK+mask_select+
+            film_front_panel.MASK_SOURCE_WORK*len(m.sources) if o.id in panels else 0
+            for o,m in zip(objects,masks,strict=True)),reach)
+        refit_selects=len(objects)*select
+        panel_steps=rendering["samples"]*(
+            rays*(selects+proof)+(1+rendering["reflection_bounces"])*select)+refit_selects
+        steps+=panel_steps
+        panel_constants=len(panels)*film_front_panel.CONSTANT_BYTES
+        panel_report={"analytic_panel_records":len(panels),"analytic_panel_constant_bytes":panel_constants,
+                      "analytic_panel_work_per_pixel":panel_steps}
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     optics=scene.film_shot_atmosphere
@@ -304,7 +324,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     extra=4*len(scene.film_resets)+BRANCH.size*max(0,2*len(scene.lights)-1)+SHOT.size*len(scene.shots)+LIGHT.size*len(scene.lights)+EMITTER.size*len(emitters)+VELOCITY.size*sum(e.count for e in emitters)+WINDOW.size*sum(len(w) for w in [*enabled.values(),*lights.values()] if w)
     size=extra+HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
-    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size-optics_bytes-post_bytes)
+    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size-optics_bytes-post_bytes-panel_constants)
     scene.film_emitter_schedule=schedule,indices
     size+=12*len(schedule)+4*len(indices)
     emitter_tests=passes*math.prod(report["dispatch_groups"])*tests
@@ -312,11 +332,12 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
             "stagger cues, allow storage for indexed activity, or select a measured dispatch schedule budget")
     analytic_bytes=(sum(plan.constant_bytes for plan in analytic.values())+
                     sum(item.constant_bytes for item in envelopes.values()))
-    require("immutable scene table and analytic constants",size+analytic_bytes+optics_bytes+post_bytes,available,
+    require("immutable scene table and analytic constants",size+analytic_bytes+optics_bytes+post_bytes+panel_constants,available,
             "reuse curves/materials or split the scene")
     return dict(report, historical_whole_frame_units=report["work_units"],work_units=steps,work_limit=policy_["max_pixel_iterations"],
                 units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
                 **extra_post,
+                **panel_report,
                 **({"shot_atmosphere_records":len(optics),"shot_atmosphere_constant_bytes":optics_bytes,
                     "max_shot_atmosphere_work_per_pixel":optics_work} if optics else {}),
                 **({"analytic_masked_fields":len(analytic),"analytic_ray_work":analytic_work,

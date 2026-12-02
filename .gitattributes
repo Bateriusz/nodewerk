@@ -82,3 +82,10 @@ shaders/nw13/nw17_film_guides.hlsl text eol=lf
 shaders/nw13/nw17_film_jitter.hlsl text eol=lf
 shaders/nw17/reconstruction_io.hlsl text eol=lf
 tools/nw17_reconstruction.py text eol=lf
+
+# Finite production-film rectangles use the same scene data on every host.
+tools/film_front_panel.py text eol=lf
+tools/nw13_scene.py text eol=lf
+schemas/nw13-scene.v1.json text eol=lf
+tests/test_nw13_front_panel.py text eol=lf
+docs/architecture/0018-finite-film-panels.md text eol=lf

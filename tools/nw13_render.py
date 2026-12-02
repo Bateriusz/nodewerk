@@ -21,6 +21,7 @@ import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
 import film_surface_mask
+import film_front_panel
 import film_atmosphere
 import film_diffuse_lobes
 import film_ray_analytic
@@ -188,6 +189,9 @@ class Renderer:
         self.light_gain: Mapping[str, float] = {}
         self.analytic_plans = getattr(scene, "film_analytic_plans", {})
         self.mask_envelopes = getattr(scene, "film_mask_envelopes", {})
+        self.front_panels = getattr(scene, "film_front_panels", {})
+        if any(obj.analytic_panel is not None and obj.id not in self.front_panels for obj in scene.objects.values()):
+            raise RenderError("analytic_panel requires validated production film admission")
         self.incomplete_ray_searches = 0
         self.unresolved_rays = 0
 
@@ -339,75 +343,119 @@ class Renderer:
 
     def trace(self, origin: Sequence[float], direction: Sequence[float], *,
               ignore: str | None = None, max_distance: float | None = None,
-              occlusion: bool = False) -> Hit | None:
+              occlusion: bool = False, primary_segment=None) -> Hit | None:
         ray = _normalize(direction)
         if ray == (0.0, 0.0, 0.0):
+            if self.front_panels:
+                self.unresolved_rays+=1
             return None
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
+        # Existing solids keep the original near-shifted ray and its
+        # distances. Opted panels use the absolute eye/near/far segment
+        # used by the shader; compare the two paths in world distance.
+        eye,offset,panel_end=primary_segment or (origin,0.,limit)
+        panel_ray=direction if primary_segment is not None else ray
+        compare_end=max(limit+offset,film_surface_mask._f32(panel_end)) if self.front_panels else limit
         best: Hit | None = None
-        best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
-        best_bounds = (limit,limit)
-        incomplete_from = limit
+        best_key = (compare_end, -1)
+        best_bounds = (compare_end,compare_end)
+        incomplete_from = compare_end
+
+        def absolute(bounds):
+            lo,hi=bounds
+            if offset==0.:
+                return bounds
+            if lo==hi:
+                t=lo+offset
+                return t,t
+            return math.nextafter(lo+offset,-math.inf),math.nextafter(hi+offset,math.inf)
+
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
                 continue
-            sphere = self._ray_sphere(origin, ray, obj.center, obj.radius + self.epsilon)
-            if sphere is None or sphere[1] <= 0.0:
-                continue
-            local_origin, local_direction = self._local_ray(obj, origin, ray)
-            if local_direction == (0.0, 0.0, 0.0):
-                continue
-            # Normalizing the transformed ray makes its parameter local distance.
-            raw_local = transform_direction(obj.inverse, ray)
-            scale = _length(raw_local)
-            local_limit = min(limit * scale, sphere[1] * scale + 1.0)
-            mask = self.scene.materials[obj.material].surface_mask
-            if mask:
-                def covered(local_distance):
-                    world = tuple(a + b*(local_distance/scale) for a,b in zip(origin, ray))
-                    return film_surface_mask.weight(mask, world, self.action_tick) is not None
-                def classify(a,b):
-                    return film_ray_intervals.mask_disposition(mask,origin,ray,scale,self.action_tick,a,b)
-                march,unresolved = self._masked_search(obj.node,local_origin,local_direction,local_limit,covered,
-                                                      classify_material=classify if mask.mode in ("linear","repeat") else None)
-                if unresolved is not None:
-                    incomplete_from=min(incomplete_from,unresolved/scale)
-            else:
-                march = self._march_node(obj.node, local_origin, local_direction, local_limit)
-            if march is None:
-                continue
-            if isinstance(march,film_ray_intervals.RootBracket):
-                bounds=march.world_bounds(scale)
-                if not bounds[1]<limit:
-                    incomplete_from=min(incomplete_from,bounds[0])
+            if (panel:=self.front_panels.get(obj.object_id)) is not None:
+                panel_mask = self.scene.materials[obj.material].surface_mask
+                state,lo,hi=film_front_panel.classify(panel,eye,panel_ray,offset,panel_end)
+                if state==film_front_panel.MISS:
                     continue
-                local_distance=march.distance
-                local_point=tuple(o+d*local_distance for o,d in zip(local_origin,local_direction))
+                if state==film_front_panel.UNKNOWN:
+                    incomplete_from=min(incomplete_from,lo)
+                    continue
+                coverage=film_front_panel.contact(panel,eye,panel_ray,(lo,hi),panel_mask,self.action_tick)
+                if coverage<=0:
+                    if coverage==0:
+                        incomplete_from=min(incomplete_from,lo)
+                    continue
+                bounds=lo,hi
+                at=film_front_panel.midpoint(bounds)
+                world_distance=max(0.,at-offset)  # Only the reported depth is relative.
             else:
-                local_distance, local_point = march
-                bounds=(local_distance/scale,)*2
-            world_distance = local_distance / scale
-            key = (world_distance, self.object_indices[obj.object_id])
+                sphere = self._ray_sphere(origin, ray, obj.center, obj.radius + self.epsilon)
+                if sphere is None or sphere[1] <= 0.0:
+                    continue
+                local_origin, local_direction = self._local_ray(obj, origin, ray)
+                if local_direction == (0.0, 0.0, 0.0):
+                    continue
+                # Normalizing the transformed ray makes its parameter local distance.
+                raw_local = transform_direction(obj.inverse, ray)
+                scale = _length(raw_local)
+                local_limit = min(limit * scale, sphere[1] * scale + 1.0)
+                mask = self.scene.materials[obj.material].surface_mask
+                if mask:
+                    def covered(local_distance, mask=mask, scale=scale):
+                        world = tuple(a + b*(local_distance/scale) for a,b in zip(origin, ray))
+                        return film_surface_mask.weight(mask, world, self.action_tick) is not None
+                    def classify(a,b,mask=mask,scale=scale):
+                        return film_ray_intervals.mask_disposition(mask,origin,ray,scale,self.action_tick,a,b)
+                    march,unresolved = self._masked_search(obj.node,local_origin,local_direction,local_limit,covered,
+                                                          classify_material=classify if mask.mode in ("linear","repeat") else None)
+                    if unresolved is not None:
+                        incomplete_from=min(incomplete_from,absolute((unresolved/scale,)*2)[0])
+                else:
+                    march = self._march_node(obj.node, local_origin, local_direction, local_limit)
+                if march is None:
+                    continue
+                if isinstance(march,film_ray_intervals.RootBracket):
+                    local_bounds=march.world_bounds(scale)
+                    if not local_bounds[1]<limit:
+                        incomplete_from=min(incomplete_from,absolute(local_bounds)[0])
+                        continue
+                    local_distance=march.distance
+                    local_point=tuple(o+d*local_distance for o,d in zip(local_origin,local_direction))
+                else:
+                    local_distance, local_point = march
+                    local_bounds=(local_distance/scale,)*2
+                world_distance = local_distance / scale
+                bounds=absolute(local_bounds)
+                at=world_distance+offset
+                if not world_distance < limit:
+                    continue
+            key = (at, self.object_indices[obj.object_id])
             if best is not None and (bounds[0]!=bounds[1] or best_bounds[0]!=best_bounds[1]):
                 if bounds[0]<=best_bounds[1] and best_bounds[0]<=bounds[1]:
                     incomplete_from=min(incomplete_from,bounds[0],best_bounds[0])
-            if not world_distance < limit or key >= best_key:
+            if key >= best_key:
                 continue
-            normal = self._local_normal(obj.node, local_point)
-            inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
-            world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
-            position = (
-                origin[0] + ray[0] * world_distance,
-                origin[1] + ray[1] * world_distance,
-                origin[2] + ray[2] * world_distance,
-            )
+            if panel is not None:
+                position=film_front_panel.point(panel,eye,panel_ray,at)
+                local_point=scene_module.transform_point(obj.inverse,position)
+                world_normal=film_front_panel.normal(panel)
+            else:
+                normal = self._local_normal(obj.node, local_point)
+                inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
+                world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
+                position = (
+                    origin[0] + ray[0] * world_distance,
+                    origin[1] + ray[1] * world_distance,
+                    origin[2] + ray[2] * world_distance,
+                )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
             best_key = key
             best_bounds = bounds
         # The representative midpoint cannot certify that another
         # candidate is behind the true surface. A point hit has equal
-        # bounds; when there is no winner the default upper bound is limit.
-        if incomplete_from<limit and incomplete_from<=best_bounds[1] and not (occlusion and best is not None):
+        # bounds; when there is no winner the default upper bound is the end.
+        if incomplete_from<compare_end and incomplete_from<=best_bounds[1] and not (occlusion and best is not None):
             self.unresolved_rays+=1
         return best
 
@@ -554,7 +602,11 @@ class Renderer:
                     near_distance = camera.near / view_projection
                     far_distance = min(camera.far / view_projection, self.max_distance)
                     start = tuple(camera.position[i] + direction[i] * near_distance for i in range(3))
-                    hit = self.trace(start, direction, max_distance=far_distance - near_distance)
+                    if self.front_panels:
+                        hit = self.trace(start,direction,max_distance=far_distance-near_distance,
+                                         primary_segment=(camera.position,near_distance,far_distance))
+                    else:
+                        hit = self.trace(start, direction, max_distance=far_distance - near_distance)
                     if hit is None:
                         color = self._miss(direction)
                     else:
