@@ -104,3 +104,4 @@ shaders/nw13/film_surface_dof.hlsl text eol=lf
 shaders/nw13/film_surface_dof_depth.hlsl text eol=lf
 tools/film_depth_of_field.py text eol=lf
 tests/test_nw13_film_depth_of_field.py text eol=lf
+tests/test_nw13_film_right_reference.py text eol=lf

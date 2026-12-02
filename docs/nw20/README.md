@@ -17,10 +17,15 @@ Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_p
 The separate tessellated compositions are `c_pre_c` and
 [`c_pre_f`](falling-morph-shot.md). The latter reuses the established
 displacement pipeline with its own source-derived UV transform, falling displacement,
-widening coverage aperture, camera and pass parameters. There are now six
-registered independent visual shots; the remaining nine, the eight original
-overlays, the procedural soundtrack, full assembly and aligned A/V evidence
-are separate work.
+widening coverage aperture, camera and pass parameters.
+
+[`c_pre_d`](seeded-partition-shot.md) is the first isolated seeded partition
+shot. It follows the original full pitch orbit and ordered Bloom, SSAO and DoF.
+The production still uses a silent procedural clock.
+
+There are now seven registered independent visual shots. The remaining eight,
+the eight source overlays, procedural soundtrack, full assembly and aligned A/V
+verification are still open.
 
 ## Baseline and evidence
 

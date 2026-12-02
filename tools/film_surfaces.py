@@ -40,13 +40,22 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    optional = [k for k in ("screen", "fog", "deformation", "partition") if isinstance(d, dict) and k in d]
+    optional = [k for k in ("screen", "fog", "deformation", "partition", "camera_reference") if isinstance(d, dict) and k in d]
     _keys(d, "objects field ambient lights" + "".join(" "+k for k in optional))
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
             or r["shadows"] or r["reflection_bounces"] or r["samples"] != 1
             or scene.lights or settings.get("effects")):
         raise ValueError("analytic surfaces v1 need production-v1, one primary sample, explicit surface lights and no solid effects")
+    reference=d.get("camera_reference")
+    if "camera_reference" in d:
+        if reference!="right":
+            raise ValueError("analytic camera_reference must be right when present")
+        # The packed up slot is a unit reference-right vector in this
+        # explicitly opted-in profile. The existing camera wire checks
+        # already prove transverse support through all track intervals.
+        if any(abs(math.hypot(*shot.up)-1.0)>2e-6 for shot in scene.shots):
+            raise ValueError("analytic camera reference right must be a unit direction")
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
     partition=None
@@ -171,7 +180,16 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         if not isinstance(f["centers"], list) or not f["centers"]:
             raise ValueError("analytic field requires nonempty centers")
         for center in f["centers"]:
-            _keys(center, "position strength motion")
+            linear=isinstance(center,dict) and "linear" in center
+            _keys(center, "position strength motion"+(" linear" if linear else ""))
+            drift=None
+            if linear:
+                linear_decl=center["linear"]
+                _keys(linear_decl,"axis rate")
+                axis=linear_decl["axis"]
+                if type(axis) is not int or axis not in range(3):
+                    raise ValueError("invalid analytic linear center axis")
+                drift=(axis,_number(linear_decl["rate"]))
             if not isinstance(center["motion"], list):
                 raise ValueError("analytic center motion must be a list")
             motion = []
@@ -182,7 +200,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                 motion.append(dict(axis=h["axis"], amplitude=_number(h["amplitude"]),
                                    cycles=_number(h["cycles"]), phase_turns=_number(h["phase_turns"])))
             centers.append(dict(position=_vec(center["position"],3),
-                                strength=_number(center["strength"]), motion=tuple(motion)))
+                                strength=_number(center["strength"]), motion=tuple(motion),linear=drift))
     field = dict(center=(0.,0.,0.) if multi else _vec(f["center"],3),
                  centers=tuple(centers), time_range=time_range, waveform=waveform,
                  amplitude=_number(f["amplitude"]),
@@ -242,7 +260,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                    density=_number(raw["density"],0,1), color=_vec(raw["color"],3,0,1))
     from film_surface_screen import compile_screen
     return dict(objects=specs, deformation=deformation, partition=partition, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
-                fog=fog, duration=scene.duration_ticks,
+                fog=fog, duration=scene.duration_ticks, camera_reference=reference,
                 screen=compile_screen(d["screen"]) if "screen" in d else None)
 
 
@@ -300,6 +318,9 @@ def field_value(config, tick, point):
         factor=center_scale[0]+(center_scale[1]-center_scale[0])*u if center_scale else None
         for center in f["centers"]:
             position = list(center["position"])
+            if center["linear"] is not None:
+                axis,rate=center["linear"]
+                position[axis]+=rate*t
             for h in center["motion"]:
                 position[h["axis"]] += h["amplitude"]*math.sin(math.tau*(h["cycles"]*t+h["phase_turns"]))
             if factor is not None:
@@ -437,6 +458,10 @@ def admit_work(config, workload, rendering, policy):
     candidates = sum(x["count"] for x in config["objects"].values())
     # Conservative weight includes local intersections, coverage and lighting.
     weight = 32*candidates + 32*len(config["lights"])
+    if config["camera_reference"]=="right":
+        # Camera preparation adds two normalizations and one cross product.
+        # Charge a full per-pixel allowance although preparation is shared.
+        weight+=32
     deformation=config.get("deformation")
     if deformation:
         cells=deformation["cells"]
@@ -444,8 +469,13 @@ def admit_work(config, workload, rendering, policy):
         weight+=sum((2*cells+1)*2*(64+2*s["count"]*32)
                     for s in config["objects"].values() if s["kind"]=="height_stack")
     centers=config["field"]["centers"]
+    linear_cost=4*sum(c["linear"] is not None for c in centers)
     weight+=candidates*(32*len(centers)+16*sum(len(c["motion"]) for c in centers))
-    controls=0
+    # One scalar multiply/add; charge it for every possible coverage test
+    # (including displaced candidates), plus the final shaded sample.
+    evaluations=sum(s["count"] * ((2*deformation["cells"]+1)*4 if s["kind"]=="height_stack" else 1)
+                    for s in config["objects"].values() if s["masked"]) if linear_cost else 0
+    controls=linear_cost*(evaluations+1)
     if config["field"]["center_scale"] or config["field"]["aperture"]:
         extra=(8+8*len(centers) if config["field"]["center_scale"] else 0)+(
             40 if config["field"]["aperture"] else 0)
@@ -453,7 +483,7 @@ def admit_work(config, workload, rendering, policy):
         # layer in both triangles of each crossed cell and on both sides.
         evaluations=sum(s["count"] * ((2*deformation["cells"]+1)*4 if s["kind"]=="height_stack" else 1)
                         for s in config["objects"].values() if s["masked"])
-        controls=extra*(evaluations+1)  # and material tint at the shaded winner
+        controls+=extra*(evaluations+1)  # and material tint at the shaded winner
     if deformation and deformation["falling"]:
         controls+=16*sum(s["kind"]=="height_stack" for s in config["objects"].values())
     partition=config["partition"]
@@ -461,7 +491,7 @@ def admit_work(config, workload, rendering, policy):
     if partition:
         # Up to one finite crossing per node and a front box face per
         # tile. All copies count, including a ray lying on an exact seam.
-        point_cost=32+32*len(centers)+16*sum(len(c["motion"]) for c in centers)
+        point_cost=32+32*len(centers)+16*sum(len(c["motion"]) for c in centers)+linear_cost
         field=config["field"]
         point_cost+=8+8*len(centers) if field["center_scale"] else 0
         point_cost+=40 if field["aperture"] else 0
@@ -552,6 +582,9 @@ def specialize(source, config, literal, entry_point):
               f"float localTime=lerp({literal(a)},{literal(b)},saturate(float(tick)/FILM_DURATION_TICKS));"]
         for center in f["centers"]:
             code.append("{float3 center="+literal(center["position"])+";")
+            if center["linear"] is not None:
+                axis,rate=center["linear"]
+                code.append(f"center.{'xyz'[axis]}+={literal(rate)}*localTime;")
             for h in center["motion"]:
                 axis="xyz"[h["axis"]]
                 code.append(f"center.{axis}+={literal(h['amplitude'])}*sin(6.283185307179586*({literal(h['cycles'])}*localTime+{literal(h['phase_turns'])}));")
@@ -664,6 +697,13 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
                         "if(s.flat)return surfaceFog(base,length(hit.position-readPreparedCamera(stateBase).eye));")
         source=_replace(source,"return saturate(base*response);",
                         "return surfaceFog(base*response,length(hit.position-readPreparedCamera(stateBase).eye));")
+    if config["camera_reference"]=="right":
+        # Reinterpret the packed axis only after evaluating the actual
+        # interpolated camera pose, before prepare or the quarter-depth pass.
+        source=_replace(source,
+            "c.eye=lerp(prev.eye,c.eye,w);c.target=lerp(prev.target,c.target,w);\n    } return c;",
+            "c.eye=lerp(prev.eye,c.eye,w);c.target=lerp(prev.target,c.target,w);\n    }\n"
+            "    c.up=normalize(cross(c.up,normalize(c.target-c.eye)));\n    return c;")
     if config["screen"] is not None:
         from film_surface_screen import specialize as screen_specialize
         return screen_specialize(source,config["screen"],literal,entry_point)
