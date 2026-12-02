@@ -5,8 +5,12 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys
 
 import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools"))
 
 from nw19 import clock, fidelity, reference_eval as e
 
@@ -78,6 +82,23 @@ def test_visual_witnesses_preserve_affine_time_missing_inputs_and_ordered_links(
                    for w in shots[k]["witnesses"])
     cavern=shots["cavern"]["witnesses"][1]
     assert cavern["unresolved_field"]=={"texamp":"fx"}
+    cavity=shots["cavern"]["source"]["symbol_bindings"]
+    fractured=shots["fractured_path"]["source"]["symbol_bindings"]
+    all_edges=[edge for shot in shots.values() for edge in shot["source"]["symbol_bindings"]]
+    assert all_edges==fractured+cavity
+    assert [(b["consumer"],b["symbol"],b["provider"],b["consumer_string_slot"],b["binding"]) for b in all_edges]==[
+        ("p11/s019","cs","p11/s030",1,"camera-spline-symbol"),
+        ("p12/s029","sc","p12/s075",1,"camera-spline-symbol"),
+        ("p12/s024","fx","p12/s003",0,"script-spline-call")]
+    assert fractured[0]["render_paths"]==[["p11/s015","p11/s030","p11/s019"]]
+    assert cavity[0]["render_paths"]==[["p12/s000","p12/s003","p12/s075","p12/s029"]]
+    assert cavity[1]["affected_fields"]==["texamp"]
+    for binding,nrows in zip(all_edges,(16,40,63),strict=True):
+        assert binding["evaluation"]=="not-evaluated"
+        provider=rows[binding["provider"]]["array"]
+        assert provider["rows"]==nrows and provider["lanes_stored_per_row"]==4
+        assert all(path[0]==binding["scope_clip"] and binding["provider"] in path[:-1]
+                   and path[-1]==binding["consumer"] for path in binding["render_paths"])
     assert cavern["field"]["texture_amplitude"] is None and cavern["field"]["sampler"]=="p12/s005"
     with pytest.raises(e.MissingInput,match="texture amplitude"):
         e.evaluate_field(cavern["field"],(5.,6.,7.),.125)
@@ -189,3 +210,22 @@ def test_ordered_reference_arithmetic_handles_comments_swizzles_and_unbound_spli
     for invalid in ("amp = ignored(time);","amp = pos.__class__;","amp = [1,2,3];","amp = time"):
         with pytest.raises(ValueError):
             e.evaluate_script(invalid,{"amp":1.,"pos":[1.,2.,3.]},0.)
+
+
+def test_scoped_spline_uses_nearest_ancestor_and_not_siblings():
+    def node(op,children=(),name=None):
+        return {"kind":"Wz4Render","operator":op,"strings":[name] if name else [],
+                "array":[[0,0,0,0]] if name else [],"dependencies":[{"to":x} for x in children]}
+    records={"clip":node("Clip",("outer","sibling")),
+             "outer":node("Spline",("inner",),"shared"),
+             "inner":node("Spline",("camera",),"shared"),
+             "camera":node("Camera"),"sibling":node("Spline",(),"shared")}
+    edge=fidelity._scoped_spline("clip",records,"camera","shared")
+    assert edge["provider"]=="inner" and edge["render_paths"]==[("clip","outer","inner","camera")]
+    records["clip"]=node("Clip",("outer","sibling","camera"))
+    with pytest.raises(ValueError,match="no active provider"):
+        fidelity._scoped_spline("clip",records,"camera","shared")
+    records["clip"]=node("Clip",("outer","sibling"))
+    records["sibling"]=node("Spline",("camera",),"shared")
+    with pytest.raises(ValueError,match="no unique active provider"):
+        fidelity._scoped_spline("clip",records,"camera","shared")

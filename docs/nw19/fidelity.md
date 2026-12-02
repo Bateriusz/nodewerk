@@ -51,7 +51,12 @@ not execute upstream scripts or require any Nodewerk runtime change.
   texture-amplitude spline is unknown here.
 - The perspective witness covers observed fixed, Euler and target modes
   at 16:9 prior to external camera composition. `fractured_path` and
-  `cavern` retain their actual mode-3 dependencies but no reconstructed pose.
+  `cavern` retain their actual mode-3 bindings: `cs` resolves to `p11/s030` from
+  `p11/s019`; `sc` resolves to `p12/s075` from `p12/s029`. The
+  separate Cavern writer `p12/s024` calls `fx` from `p12/s003`
+  for texture amplitude. These are explicit non-port symbol edges with
+  consumer slots, verified ancestor paths and provider row identities,
+  not globally matched names. Spline values are not evaluated.
   Fields and poses below are mathematical witnesses, not original FP32
   instruction traces. The partial SSAO/DOF/Bloom rows are dependency and
   parameter evidence, not implementations of the original kernels.

@@ -89,6 +89,9 @@ SOURCE_ANCHORS={
     "grid":REF+"wz4/wz4frlib/wz4_mesh_ops.ops#L208-L266",
     "multiply":REF+"wz4/wz4frlib/wz4_mesh_ops.ops#L1000-L1054",
     "look_at_basis":REF+"altona/main/base/math.cpp#L564-L575",
+    "camera_spline_slot":REF+"wz4/wz4frlib/wz4_demo2_ops.ops#L250-L258",
+    "spline_name_slot":REF+"wz4/wz4frlib/wz4_demo2_ops.ops#L975-L981",
+    "spline_scope":REF+"wz4/wz4frlib/wz4_demo2nodes.cpp#L1303-L1312",
 }
 CARRIERS={"p06/s018":"regulargrid","p06/s034":"regulargridhalf","p06/s008":"morphgrid",
           "p06/s047":"morphgrid_small","p06/s017":"splittercube"}
@@ -247,6 +250,61 @@ def _require_selected(closure,records,kind):
     if len(match[0]["strings"])<1 and kind in ("Wz4Render.Camera","Wz4Render.ModSlice"):
         raise ValueError(f"{kind}: serialized script slot not present")
     return match[0]
+
+
+def _scoped_spline(clip_id,records,consumer_id,symbol):
+    """Resolve the nearest active Spline ancestor on every render path.
+
+    RNSpline pushes its name while visiting its render children and pops
+    afterwards. A same-named sibling, unrelated scene or non-render graph
+    input is not a lexical binding. This is static, not spline evaluation.
+    """
+    if not isinstance(symbol,str) or not symbol:
+        raise ValueError(f"{consumer_id}: missing serialized spline symbol")
+    active=[(clip_id,())];matches=[];visits=0
+    while active:
+        k,ancestors=active.pop()
+        visits+=1
+        if visits>4096 or k in ancestors:
+            raise ValueError(f"{clip_id}: spline ancestry outside admitted scope")
+        row=records[k]
+        path=(*ancestors,k)
+        if k==consumer_id:
+            providers=[key for key in reversed(ancestors)
+                       if _type(records[key])=="Wz4Render.Spline" and records[key]["strings"][:1]==[symbol]]
+            if not providers or not records[providers[0]]["array"]:
+                raise ValueError(f"{consumer_id}: spline '{symbol}' has no active provider")
+            matches.append((providers[0],path))
+        elif row["kind"]=="Wz4Render":
+            active.extend((dep["to"],path) for dep in reversed(row["dependencies"])
+                          if records[dep["to"]]["kind"]=="Wz4Render")
+    providers={k for k,_ in matches}
+    if len(providers)!=1:
+        raise ValueError(f"{consumer_id}: spline '{symbol}' has no unique active provider")
+    provider=next(iter(providers))
+    return {"symbol":symbol,"scope_clip":clip_id,"consumer":consumer_id,
+            "provider":provider,"provider_kind":"Wz4Render.Spline","provider_string_slot":0,
+            "render_paths":[path for _,path in matches],"evaluation":"not-evaluated"}
+
+
+def _spline_bindings(clip_id,records,camera,writer,samples):
+    out=[]
+    if _stored(camera)[0]["mode"]&15==3:
+        if len(camera["strings"])<2:
+            raise ValueError(f"{camera['id']}: missing named camera spline slot")
+        edge=_scoped_spline(clip_id,records,camera["id"],camera["strings"][1])
+        out.append({**edge,"binding":"camera-spline-symbol","consumer_string_slot":1})
+    needs={}
+    for witness in samples:
+        for field,symbol in witness["unresolved_field"].items():
+            if not isinstance(symbol,str):
+                raise ValueError(f"{writer['id']}: unadmitted unresolved spline assignment")
+            needs.setdefault(symbol,set()).add(field)
+    for symbol,fields in sorted(needs.items()):
+        edge=_scoped_spline(clip_id,records,writer["id"],symbol)
+        out.append({**edge,"binding":"script-spline-call","consumer_string_slot":0,
+                    "affected_fields":sorted(fields)})
+    return out
 
 
 def _nw_evidence(scene,cue):
@@ -417,6 +475,7 @@ def report(source,root=ROOT):
         shots.append({"id":cue["id"],"clip":root_key,"nodes":chain,
                       "source": {"camera":camera["id"],"writer":writer["id"],"slicer":slicer["id"],"sampler":sampler,
                                  "carrier_stores":[{"record":k,"id":CARRIERS[k]} for k in chain if k in CARRIERS],
+                                 "symbol_bindings":_spline_bindings(root_key,nodes,camera,writer,samples),
                                  "post_order":[k for k in chain if _type(nodes[k]) in POST]},
                       "witnesses":_rounded(samples),"nodewerk":_nw_evidence(scene,cue)})
     witness=next(c["witnesses"][-1] for c in shots if c["id"]=="lattice_b")
