@@ -15,6 +15,14 @@ const rgb=(w,amp=1)=>[16,8,0].map(s=>((w>>>s)&255)*amp/255);
 const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i/(n-1)));
 const tau=2*Math.PI;
 
+function orbit(target,pitch,yaw,roll,distance,zoom){
+  const [x,y,z]=[pitch,yaw,roll].map(a=>tau*a);
+  const sx=Math.sin(x),cx=Math.cos(x),sy=Math.sin(y),cy=Math.cos(y),sz=Math.sin(z),cz=Math.cos(z);
+  const forward=[cx*cz*sy+sx*sz,cx*sz*sy-sx*cz,cx*cy];
+  return {eye:reflect(target.map((v,i)=>v-distance*forward[i])),target:reflect(target),zoom,
+    up:reflect([sx*cz*sy-cx*sz,sx*sz*sy+cx*cz,sx*cy])};
+}
+
 function spline(record,channel,t){
   if((record.parameters[3]&3)===2 && (t<=0||t>=f(record.parameters[2])))return 0;
   const keys=record.array.filter(k=>k[1]===channel).map(k=>[f(k[0]),f(k[2])]).sort((a,b)=>a[0]-b[0]);
@@ -106,6 +114,17 @@ export function lateShot(name,root="."){
     rotation=t=>[t,0,0];
     camera=t=>({eye:reflect([0,1,2].map(i=>spline(cs,i,t))),target:reflect([3,4,5].map(i=>spline(cs,i,t))),zoom:spline(cs,6,t)});
     production.rendering.resource_budget={max_pixel_iterations:18000000};
+  }else if(name==="c_post_aa"){
+    assert.equal(flags,14);assert.deepEqual([f(clip[5]),f(clip[6])].map(x=>x.toFixed(1)),["-0.4","0.6"]);
+    field.controls.tint_low=[hi-f(m[22])];field.controls.tint_high=[hi];
+    centers[2].position[0]=0;
+    centers[2].motion=[{axis:0,amplitude:-10,cycles:4/tau,phase_turns:.25}];
+    const scale=f(params("Tex2DSurround")[2])*scene.objects[0].transform.scale[0];
+    const rotate=params("Rotate");
+    assert.deepEqual(rotate.slice(1,8).map(f),[.5,.5,0,1,1,.5,.5]);
+    field.texture={coordinates:"model_triplanar",map:cellMap(params("Cell")),uv_scale:[-scale,scale],amplitude:[f(m[25]),f(m[25])]};
+    camera=t=>orbit(vec(c,0),0,.02*t+.35,0,f(c[10]),f(c[7]));
+    production.rendering.resource_budget={max_pixel_iterations:14000000};
   }else throw Error("unmapped original cue "+name);
   for(const obj of scene.objects){
     if(obj.id.includes("sky"))continue;
