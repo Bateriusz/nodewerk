@@ -445,10 +445,12 @@ bool trace(FILM_OBJECT_PARAM float3 origin,float3 ray,
 // @film-profile-end
 // @film-production-only
 #if FILM_SURFACE_MASKS
-    // A proven shadow blocker is already decisive (early return). In a
-    // closest-hit query, only an unresolved interval that can precede
-    // or tie the selected hit affects the result.
-    if(hit.incompleteFrom<rayEnd && hit.incompleteFrom<=hit.distance)filmSearchIncomplete=true;
+    // A proven shadow blocker is already decisive (early return). The
+    // closest hit can be anywhere through its outward upper bound, so
+    // its display midpoint cannot exclude an unresolved competitor.
+    // With no hit the whole exclusive ray remains relevant.
+    float winnerUpper=hit.objectId==0xffffffffu?rayEnd:hit.rootUpper;
+    if(hit.incompleteFrom<rayEnd && hit.incompleteFrom<=winnerUpper)filmSearchIncomplete=true;
 #endif
     if (hit.objectId==0xffffffffu) return false;
     uint i=hit.objectId;

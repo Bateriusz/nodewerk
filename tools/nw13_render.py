@@ -402,7 +402,10 @@ class Renderer:
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
             best_key = key
             best_bounds = bounds
-        if incomplete_from<limit and incomplete_from<=best_key[0] and not (occlusion and best is not None):
+        # The representative midpoint cannot certify that another
+        # candidate is behind the true surface. A point hit has equal
+        # bounds; when there is no winner the default upper bound is limit.
+        if incomplete_from<limit and incomplete_from<=best_bounds[1] and not (occlusion and best is not None):
             self.unresolved_rays+=1
         return best
 

@@ -601,8 +601,11 @@ every preceding interval, enclose opposite endpoint signs, and prove the
 entire bracket lies inside the authored material window. The existence
 proof does not assume a unique root at tangencies. The displayed point is
 the bracket midpoint (width at most one eighth of the authored epsilon),
-but visibility compares the full outward world-distance bracket. Overlap
-with a competing hit or the exclusive ray end remains unresolved. Neighboring noise cells are considered on both sides of a lattice
+but visibility compares the full outward world-distance bracket. A
+competing unresolved lower bound at or before the winner's upper bound
+can still affect the visible result, even when behind the midpoint.
+Overlap with a competing hit or the exclusive ray end remains unresolved;
+a confirmed blocker is sufficient in a shadow query. Neighboring noise cells are considered on both sides of a lattice
 plane. The material uses the same timed centers as point shading, and the
 point and interval evaluators share the fixed rotation coefficients. A
 separate bounded proof budget charges interval/source operations and actual

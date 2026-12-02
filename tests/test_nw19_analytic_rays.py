@@ -627,3 +627,100 @@ def test_ordered_contour_and_world_bracket_overlap_preserve_first_hit(tmp_path,m
     assert r.trace(origin,ray,occlusion=True) is not None and r.unresolved_rays==1
     monkeypatch.setattr(r,"_masked_search",lambda *args,**kwargs:(cert.RootBracket(rigid+.001,rigid+.0011),None))
     assert r.trace(origin,ray).object_id=="opaque" and r.unresolved_rays==1
+
+
+def test_unresolved_competitor_can_precede_the_end_of_a_winning_bracket(tmp_path,monkeypatch):
+    import film_ray_intervals as cert
+    from nw15.model import World, box, camera
+    world=World("Winner upper-bound visibility",1)
+    masked=world.material("masked",(.5,.2,.1),specular=0)
+    world.add("selected",masked,box(.25,.25,.25))
+    world.add("unresolved",masked,box(.35,.35,.35))
+    world.shots.append(camera("proof",0,1,(0,0,-4),(0,0,0)))
+    graph,root=masked_graph(tmp_path,world)
+    r=nw13_film.FrameOracle(graph,root).renderer
+    selected=r.scene.objects["selected"].geometry
+    objects=r._objects_at(0)
+    origin,ray=(0.,0.,-4.),(0.,0.,1.)
+    known=cert.RootBracket(4.,4.0002)
+    upper=known.world_bounds(1.)[1]
+    assert known.distance<4.00015<upper
+
+    def march(node,*args,**kwargs):
+        return (known,None) if node["id"]==selected else (None,competitor)
+
+    monkeypatch.setattr(r,"_masked_search",march)
+    for order in (objects,objects[::-1]):
+        monkeypatch.setattr(r,"_objects_at",lambda _,order=order:order)
+        for competitor in (4.00015,upper):
+            before=r.unresolved_rays
+            hit=r.trace(origin,ray)
+            assert hit.object_id=="selected" and hit.distance==pytest.approx(known.distance)
+            assert r.unresolved_rays==before+1
+            assert r.trace(origin,ray,occlusion=True).object_id=="selected"
+            assert r.unresolved_rays==before+1
+        competitor=math.nextafter(upper,math.inf)
+        assert r.trace(origin,ray).object_id=="selected"
+        assert r.unresolved_rays==before+1
+
+    # A point hit keeps the established inclusive tie, but a competitor
+    # starting exactly at the exclusive ray end can never affect a miss.
+    known=(4.,(0.,0.,0.));competitor=4.
+    before=r.unresolved_rays
+    assert r.trace(origin,ray).object_id=="selected"
+    assert r.unresolved_rays==before+1
+    known=None
+    competitor=4.1
+    assert r.trace(origin,ray,max_distance=4.2) is None
+    assert r.unresolved_rays==before+2
+    competitor=4.2
+    assert r.trace(origin,ray,max_distance=4.2) is None
+    assert r.unresolved_rays==before+2
+
+    shader=nw13_film.emit(graph,root,entry_point="Main")
+    assert "hit.objectId==0xffffffffu?rayEnd:hit.rootUpper" in shader
+    assert "hit.incompleteFrom<=winnerUpper" in shader
+
+
+def test_parsed_graph_unresolved_sphere_can_be_in_front_of_bracketed_displacement(tmp_path):
+    from decimal import Decimal,localcontext
+    from nw15.model import World,ball,box,camera,shape
+    world=World("Actual interval winner versus unresolved sphere",1)
+    mat=world.material("visible",(.5,.2,.1),specular=0)
+    world.add("selected",mat,shape("displace",box(.5,.5,.5),seed=6,amplitude=.001,frequency=4))
+    center=(".5002232",".3002976","1.9999999e-7")
+    world.add("sphere",mat,ball(1.),tuple(map(float,center)),size=(2e-7,)*3)
+    origin=(2.,2.3,0.)
+    world.shots.append(camera("proof",0,1,origin,(-1,-1.7,0)))
+    graph,root=masked_graph(tmp_path,world,steps=1,epsilon=.02)
+    r=nw13_film.FrameOracle(graph,root).renderer
+    ray=(-3.,-4.,0.)
+    alone=r.trace(origin,ray,ignore="sphere")
+    assert alone.object_id=="selected" and alone.distance==pytest.approx(2.49962134605,abs=1e-8)
+    assert r.unresolved_rays==0
+    assert r.trace(origin,ray,ignore="selected") is None
+    assert r.unresolved_rays==1
+
+    # Independent high-precision sphere quadratic confirms a genuine
+    # crossing, not merely a line passing within the legacy epsilon band.
+    with localcontext() as ctx:
+        ctx.prec=70
+        offset=[Decimal(str(p))-Decimal(q) for p,q in zip(origin,center)]
+        unit_ray=[Decimal(-3)/5,Decimal(-4)/5,Decimal(0)]
+        projection=sum(a*b for a,b in zip(offset,unit_ray))
+        residual=sum(p*p for p in offset)-Decimal("2e-7")**2
+        sphere_entry=float(-projection-(projection**2-residual).sqrt())
+    def field(distance):
+        p=tuple(a+d*distance for a,d in zip(origin,(-.6,-.8,0.)))
+        return nw13_geometry.evaluate_node(r.geometry_index["selected"],p)
+    a,b=2.4995,2.4998
+    assert field(a)>0>field(b)
+    for _ in range(32):
+        mid=a+(b-a)*.5
+        if field(mid)>0:a=mid
+        else:b=mid
+    assert alone.distance<sphere_entry<a
+    assert r.trace(origin,ray).object_id=="selected"  # best effort only
+    assert r.unresolved_rays==2
+    assert r.trace(origin,ray,occlusion=True).object_id=="selected"
+    assert r.unresolved_rays==2
