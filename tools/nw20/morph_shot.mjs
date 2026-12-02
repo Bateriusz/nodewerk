@@ -23,7 +23,7 @@ export function morphShot(root,name="c_pre_c") {
   // linear trajectory at the endpoint in a finite domain.
   const time=t=>later?Math.min(1,Math.max(0,sourceTime(t))):sourceTime(t);
   const read=s=>JSON.parse(readFileSync(join(root,"productions/nw20/c_pre_ab."+s+".json"),"utf8"));
-  const production=read("production"),scene=read("scene"),song=read("song");
+  const production=read("production"),scene=read("scene");
   const prefix="productions/nw20/"+name;
   production.id="nw20."+name;production.title="the cube - "+name;
   for(const s of ["geometry","scene","song"])production[s]=prefix+"."+s+".json";
@@ -111,10 +111,9 @@ export function morphShot(root,name="c_pre_c") {
     projection:{fov_degrees:2*Math.atan(1/f(c[7]))*180/Math.PI,near:f(c[8]),far:f(c[9]),aspect:16/9},
     position_track:{channel:"transform.position",value_type:"vec3",keys}});
   scene.provenance={reference:"Farbrausch fr-062: the cube, "+name+", CC BY-SA 3.0",source_revision:"8c8f82c2ae01133370e649bbc05916e7aceecadd"};
-  production.provenance={reference:scene.provenance.reference,scope:"Isolated visual shot with silent clock. Original-player comparison pending."};
+  production.provenance={reference:scene.provenance.reference,scope:"Isolated visual shot with a procedural score excerpt. Original-player comparison pending."};
   production.fixed_ticks=[0,Math.floor(duration/4),Math.floor(duration/2),Math.floor(duration*3/4),duration-1];
-  song.duration_ticks=duration;song.tracks[0].notes[0].duration=duration;
-  return {geometry,scene,production,song};
+  return {geometry,scene,production};
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const root=resolve(process.argv[2]||".");

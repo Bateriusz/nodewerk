@@ -73,6 +73,16 @@ bool Win32Window::Create(const WindowConfig& config) noexcept {
     width_ = config.width;
     height_ = config.height;
 #if defined(_WIN32)
+    if (config.borrowed_handle) {
+        RECT client{};
+        if (!GetClientRect(static_cast<HWND>(config.borrowed_handle), &client)) return false;
+        width_ = static_cast<std::uint32_t>(client.right - client.left);
+        height_ = static_cast<std::uint32_t>(client.bottom - client.top);
+        native_handle_ = config.borrowed_handle;
+        borrowed_ = created_ = true;
+        closed_ = false;
+        return true;
+    }
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW window_class{};
     window_class.cbSize = static_cast<UINT>(sizeof(window_class));
@@ -126,6 +136,7 @@ bool Win32Window::Create(const WindowConfig& config) noexcept {
     return true;
 #else
     // GPU-less host simulation: model the same lifecycle without a window.
+    borrowed_ = false;
     native_handle_ = nullptr;
     created_ = true;
     closed_ = false;
@@ -138,11 +149,12 @@ void Win32Window::Destroy() noexcept {
 #if defined(_WIN32)
     if (native_handle_ != nullptr) {
         HWND hwnd = static_cast<HWND>(native_handle_);
-        if (IsWindow(hwnd) != FALSE) {
+        if (!borrowed_ && IsWindow(hwnd) != FALSE) {
             DestroyWindow(hwnd);
         }
     }
 #endif
+    borrowed_ = false;
     native_handle_ = nullptr;
     created_ = false;
     closed_ = true;

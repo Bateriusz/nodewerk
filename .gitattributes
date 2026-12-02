@@ -105,9 +105,17 @@ shaders/nw13/film_surface_dof_depth.hlsl text eol=lf
 tools/film_depth_of_field.py text eol=lf
 tests/test_nw13_film_depth_of_field.py text eol=lf
 tests/test_nw13_film_right_reference.py text eol=lf
+tools/film_slice_controls.py text eol=lf
+shaders/nw13/film_surface_layers.hlsl text eol=lf
+tools/film_surface_layers.py text eol=lf
 
 # Unified Cube score and checked offline assembly sources retain LF.
 tools/nw20_film_assembly.py text eol=lf
 tests/test_nw13_nw20_film_assembly.py text eol=lf
 docs/nw20/score.md text eol=lf
 docs/nw20/README.md text eol=lf
+src/cube/*.cpp text eol=lf
+src/cube/*.h text eol=lf
+tools/nw20_player_assets.py text eol=lf
+docs/nw20/playback.md text eol=lf
+tests/test_nw20_player_assets.py text eol=lf

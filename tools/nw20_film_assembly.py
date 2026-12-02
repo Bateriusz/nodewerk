@@ -18,6 +18,7 @@ import nw13_film
 INPUT = "productions/nw20/the_cube.assembly.json"
 TIMELINE = "docs/nw20/timeline.json"
 TIMELINE_SHA = "48ac50bb14fa731c4d23045f675b2238db3d01f522bdd7ab0776a72c1449b4a1"
+TITLES = "productions/nw20/title-layers.json"
 SONG = "productions/nw20/the_cube.song.json"
 AUTHORING_REVISION = "39e534c7fb432e67fae3c01e2f2a6d3d450c22a8"
 SCORE_SHA = "ec311c7965a7ca03e35630ca5bcb8c92cb57e653b6155cae05a7151c71bf2d77"
@@ -94,13 +95,14 @@ class Assembly:
     overlays: tuple[Cue, ...]
     coda: Cue
     coda_title: str
+    title_layers: tuple[dict, ...]
 
     def frame(self, sample):
         _require(type(sample) is int and sample >= 0, "integer sample coordinate required")
         if sample >= self.coda.frame_end:
             return None
         if sample >= self.coda.frame_begin:
-            return Frame(sample, self.coda.id, sample - self.coda.frame_begin, None, (), False)
+            return Frame(sample, self.coda.id, sample - self.coda.frame_begin, None, (), self.coda.manifest is not None)
         clip = next(c for c in self.cues if c.frame_begin <= sample < c.frame_end)
         overlays = tuple(c.id for c in self.overlays if c.frame_begin <= sample < c.frame_end)
         return Frame(sample, clip.id, sample - clip.frame_begin, sample, overlays, clip.manifest is not None)
@@ -173,10 +175,10 @@ def _compile_score(root):
 def load(root):
     root = root.resolve(strict=True)
     spec = _json(_source(root, INPUT))
-    _require(set(spec) == {"format", "version", "id", "timeline", "canvas", "score", "clips", "coda"}
+    _require(set(spec) == {"format", "version", "id", "timeline", "canvas", "score", "clips", "coda", "titles"}
              and spec["format"] == "nw20.film-assembly" and type(spec["version"]) is int and spec["version"] == 1
              and spec["id"] == "nw20.the_cube" and spec["timeline"] == TIMELINE
-             and spec["canvas"] == list(CANVAS) and all(type(v) is int for v in spec["canvas"]),
+             and spec["titles"] == TITLES and spec["canvas"] == list(CANVAS) and all(type(v) is int for v in spec["canvas"]),
              "invalid Cube assembly")
     expected_score = {
         "song": SONG, "authoring_revision": AUTHORING_REVISION, "sample_rate_hz": SAMPLE_RATE,
@@ -190,8 +192,8 @@ def load(root):
              "wrong accepted score identity")
     coda = spec["coda"]
     _require(coda == {"id": CODA, "title": "Remake made with Nodewerk", "silence_frames": SILENCE_FRAMES,
-                      "visual_manifest": None} and type(coda["silence_frames"]) is int,
-             "coda must be a distinct, not-yet-authored silent credit")
+                      "presentation": "centered-white-on-black"} and type(coda["silence_frames"]) is int,
+             "coda must be a distinct centered silent credit")
     raw = _source(root, TIMELINE)
     _require(sha256(raw).hexdigest() == TIMELINE_SHA, "assembly must use the exact original cue clock")
     timing = _json(raw)
@@ -210,9 +212,15 @@ def load(root):
         cursor = cue.frame_end
     _require(cursor == timing["durationTicks"] == SCORE_FRAMES and timing["sampleRate"] == SAMPLE_RATE,
              "score and final primary cue must end on the same sample")
-    overlays = tuple(Cue(row["store"], row["startTick"], row["endTick"]) for row in timing["overlays"])
-    return Assembly(raw, _compile_score(root), tuple(cues), overlays,
-                    Cue(CODA, cursor, cursor + SILENCE_FRAMES), coda["title"])
+    layers=tuple(_json(_source(root,TITLES))["layers"])
+    _require(len(layers)==len(timing["overlays"]), "incomplete title schedule")
+    overlays=[]
+    for layer,row in zip(layers,timing["overlays"],strict=True):
+        _require((layer["id"],layer["start"],layer["end"])==(row["store"],row["startTick"],row["endTick"]),
+                 "title source clock mismatch")
+        overlays.append(Cue(layer["id"],layer["start"],layer["end"],TITLES))
+    return Assembly(raw, _compile_score(root), tuple(cues), tuple(overlays),
+                    Cue(CODA, cursor, cursor + SILENCE_FRAMES, INPUT), coda["title"],layers)
 
 
 def stage(root, out):

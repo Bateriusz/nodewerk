@@ -60,7 +60,11 @@ def compile_screen(raw):
         # Keep the existing package dispatch/scratch ABI. These are inert
         # internal values; null explicitly disables AO in both backends.
         a=dict(minimum=0,maximum=1,radius=0,normal_threshold=0,samples=4,intensity=0,color=[0,0,0])
-    _keys(a,"minimum maximum radius normal_threshold samples intensity color")
+    fade=a.get("minimum_fade_ticks")
+    _keys(a,"minimum maximum radius normal_threshold samples intensity color"+(" minimum_fade_ticks" if fade is not None else ""))
+    if fade is not None and (not isinstance(fade,list) or len(fade)!=2 or
+            any(type(t) is not int for t in fade) or not 0<=fade[0]<fade[1]<=0xffffffff):
+        raise ValueError("invalid AO minimum fade interval")
     optional=" composition" if isinstance(b,dict) and "composition" in b else ""
     _keys(b,"highlight mask mask_amplitude mask_bias blur_radius blur_amplitude color amplitude screen"+optional)
     composition=b.get("composition","screen")
@@ -72,6 +76,7 @@ def compile_screen(raw):
     ao=dict(minimum=minimum,maximum=maximum,radius=_number(a["radius"],0,10),
             normal_threshold=_number(a["normal_threshold"],-1,.999999),
             samples=a["samples"],intensity=_number(a["intensity"],0,1),color=_vec(a["color"],3,0,1))
+    if fade is not None:ao["minimum_fade_ticks"]=tuple(fade)
     bloom=dict(highlight=_vec(b["highlight"],3,0,1),mask=_vec(b["mask"],3,0,1),
                mask_amplitude=_number(b["mask_amplitude"],0,128),mask_bias=_number(b["mask_bias"],-1,1),
                blur_radius=_number(b["blur_radius"],1e-6,1024),blur_amplitude=_number(b["blur_amplitude"],0,128),
@@ -114,6 +119,8 @@ def specialize(source,config,literal,entry_point):
         "SCREEN_BLOOM_COLOR":b["color"],"SCREEN_BLOOM_GAIN":b["amplitude"],"SCREEN_COLOR":b["screen"],
     }
     defines="#define ANALYTIC_SURFACE_SCREEN 1\n"+"\n".join(f"#define {k} {literal(v)}" for k,v in constants.items())
+    if fade:=a.get("minimum_fade_ticks"):
+        defines+="\n#undef AO_MINIMUM\n#define AO_MINIMUM lerp("+literal(a["minimum"])+","+literal(a["maximum"])+f",smoothstep({fade[0]}.0,{fade[1]}.0,float(presentationTick)))\n"
     defines+=f"\n#define AO_SAMPLES {a['samples']}\n"
     if not config["ao_enabled"]:
         defines+="#define SURFACE_AO_DISABLED 1\n"
@@ -166,6 +173,10 @@ def render(renderer, config, tick, action, camera, region):
     hw,hh=(w+1)//2,(h+1)//2
     a,b=config["ssao"],config["bloom"]
     renderer.presentation_tick=tick
+    minimum=a["minimum"]
+    if fade:=a.get("minimum_fade_ticks"):
+        u=_sat((tick-fade[0])/(fade[1]-fade[0]))
+        minimum+=(a["maximum"]-minimum)*u*u*(3-2*u)
     renderer.action_tick=action
     renderer.surface_camera_position=camera.position
     renderer.light_gain={}
@@ -213,7 +224,7 @@ def render(renderer, config, tick, action, camera, region):
             py=math.floor((.5-sy/(sz*ty)*.5)*h)
             samplez=raw(px,py)[1] if 0<=px<w and 0<=py<h else camera.far
             dz=sz-samplez
-            if dz>a["minimum"]:
+            if dz>minimum:
                 total+=_sat(1/(dz*dz)-1/(a["maximum"]**2))
         return _sat(1-a["intensity"]*total/a["samples"])
 

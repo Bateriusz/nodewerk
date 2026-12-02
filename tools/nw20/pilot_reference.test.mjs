@@ -105,7 +105,7 @@ test("reproduce the authored regular-grid shots from pinned original graphs",()=
       for(const k of Object.keys(a))compare(a[k],b[k],path+"."+k);
     }else assert.strictEqual(a,b,path);
   }
-  assert.equal(Object.keys(actual).length,13);
+  assert.equal(Object.keys(actual).length,10);
   for(const [path,value] of Object.entries(actual)){
     const expected=JSON.parse(readFileSync(new URL("../../"+path,import.meta.url),"utf8"));
     compare(JSON.parse(JSON.stringify(value)),expected,path);
@@ -204,5 +204,23 @@ test("c_pre_f derives two falling tessellated stacks and a widening source apert
       a.position=b.position;
     }
     assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
+  }
+});
+
+test("every registered NW-20 shot carries audible music inside its original cue",()=>{
+  const read=path=>JSON.parse(readFileSync(new URL("../../"+path,import.meta.url),"utf8"));
+  const catalog=read("ci/production-targets.v1.json");
+  const cues=read("docs/nw20/timeline.json").primary;
+  for(const [id,target] of Object.entries(catalog.native)){
+    if(!id.startsWith("nw20."))continue;
+    const cue=cues.find(c=>(c.store==="; outro"?"c_outro":c.store)===id.slice(5));
+    assert.ok(cue,id);
+    const production=read(target.manifest);
+    const song=read(production.song);
+    assert.equal(song.duration_ticks,cue.endTick-cue.startTick,id);
+    const active=new Set(song.instruments.filter(i=>i.gain>0).map(i=>i.id));
+    const notes=song.tracks.flatMap(t=>t.notes);
+    assert.ok(notes.some(n=>active.has(n.instrument)&&n.velocity>0),id);
+    assert.ok(notes.every(n=>n.tick>=0&&n.duration>0&&n.tick+n.duration<=song.duration_ticks),id);
   }
 });

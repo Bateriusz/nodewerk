@@ -55,7 +55,7 @@ def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_rec
     assert portable.count("if: fromJSON(needs.plan.outputs.plan).nw20_reference")==2
     assert (portable.index("Verify pinned catalog regeneration") <
             portable.index("Verify NW-20 reference evidence") <
-            portable.index("node --test tools/nw20/{inspect_reference,pilot_reference,timeline}.test.mjs") <
+            portable.index("node --test tools/nw20/*.test.mjs") <
             portable.index("receipt --job portable-contracts"))
 
 @pytest.mark.parametrize("path", [

@@ -2585,6 +2585,7 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
     height_ = config_.height;
     if (config_.create_window && !config_.headless) {
         nw::platform::WindowConfig window_config{};
+        window_config.borrowed_handle = config_.presentation_window;
         window_config.title = config_.window_title;
         window_config.width = config_.width;
         window_config.height = config_.height;

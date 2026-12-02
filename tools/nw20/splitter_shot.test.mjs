@@ -11,7 +11,7 @@ test("regenerate the isolated c_pre_d shot from every pinned source branch",()=>
     assert.equal(JSON.stringify(doc,null,2)+"\n",readFileSync(join(root,"productions/nw20/c_pre_d."+suffix+".json"),"utf8"));
   }
   assert.equal(output.scene.duration_ticks,658287);
-  assert.equal(output.song.duration_ticks,658287);
+  assert.equal(JSON.parse(readFileSync(join(root,output.production.song),"utf8")).duration_ticks,658287);
   const c=output.scene.cameras[0].shots[0],s=output.production.analytic_surfaces;
   assert.equal(c.position_track.keys.length,257);
   assert.equal(c.target_track.keys.length,257);

@@ -27,12 +27,21 @@
     "c_pre_b": "productions/nw20/c_pre_b.production.json",
     "c_pre_c": "productions/nw20/c_pre_c.production.json",
     "c_pre_d": "productions/nw20/c_pre_d.production.json",
-    "c_pre_f": "productions/nw20/c_pre_f.production.json"
+    "c_pre_e": "productions/nw20/c_pre_e.production.json",
+    "c_pre_f": "productions/nw20/c_pre_f.production.json",
+    "c_break": "productions/nw20/c_break.production.json",
+    "c_post_aa": "productions/nw20/c_post_aa.production.json",
+    "c_post_ab": "productions/nw20/c_post_ab.production.json",
+    "c_post_c": "productions/nw20/c_post_c.production.json",
+    "c_post_d": "productions/nw20/c_post_d.production.json",
+    "c_post_e": "productions/nw20/c_post_e.production.json",
+    "; outro": "productions/nw20/c_outro.production.json"
   },
   "coda": {
     "id": "nodewerk-remake-credit",
     "title": "Remake made with Nodewerk",
     "silence_frames": 96000,
-    "visual_manifest": null
-  }
+    "presentation": "centered-white-on-black"
+  },
+  "titles": "productions/nw20/title-layers.json"
 }

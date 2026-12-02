@@ -88,6 +88,7 @@ class Hit:
     object_id: str
     material: str
     local_point: tuple[float, float, float]
+    local_normal: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -285,7 +286,7 @@ class Renderer:
                 origin[1] + ray[1] * world_distance,
                 origin[2] + ray[2] * world_distance,
             )
-            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
+            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal)
             best_key = key
         return best
 
@@ -328,6 +329,10 @@ class Renderer:
         normal = hit.normal
         if self.scene.film_surfaces is not None:
             config = self.scene.film_surfaces
+            if config.get("layer_blend"):
+                import film_surface_layers
+                camera=scene_module.camera_state(self.scene,self.presentation_tick,action_tick=self.action_tick)
+                return film_surface_layers.render(self,view_direction,camera,config)
             camera_distance = None
             if config["fog"] is not None:
                 eye = self.surface_camera_position
@@ -335,7 +340,7 @@ class Renderer:
                     eye = scene_module.camera_state(self.scene,self.presentation_tick,action_tick=self.action_tick).position
                 camera_distance=math.dist(hit.position,eye)
             return film_surfaces.shade(config,config["objects"][hit.object_id],self.action_tick,
-                                       material.base_color,hit.position,normal,camera_distance)
+                                       material.base_color,hit.position,normal,camera_distance,hit.local_point,hit.local_normal)
         color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)

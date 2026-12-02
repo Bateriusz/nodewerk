@@ -38,6 +38,7 @@ struct PlayerConfig {
     std::uint32_t frames_in_flight = 2u;
     bool create_window = true;
     bool visible_window = true;
+    void* presentation_window = nullptr; // Optional borrowed HWND owned by a sequence host.
     bool borderless_window = false;
     bool maximized_window = false;
     bool enable_validation = false;

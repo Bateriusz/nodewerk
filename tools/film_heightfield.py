@@ -72,12 +72,13 @@ def canonical(p,axis):
 
 
 @lru_cache(maxsize=131072)
-def vertex_height(texture,cells,i,j,time,uv_scale,y_turns,z_turns,gain,falling=False):
+def vertex_height(texture,cells,i,j,time,uv_scale,y_turns,z_turns,gain,falling=False,uv_offset=0.,direct_gain=False):
     u,v=i/cells,1-j/cells
     ry,rz=time*y_turns*math.tau,time*z_turns*math.tau
     rx=math.cos(ry)*u
-    red=texture.sample(uv_scale*(math.cos(rz)*rx-math.sin(rz)*v),
+    red=texture.sample(uv_offset+uv_scale*(math.cos(rz)*rx-math.sin(rz)*v),
                        uv_scale*(math.sin(rz)*rx+math.cos(rz)*v))
+    if direct_gain:return (red-.5)*gain
     return (red-.5)*gain*(1-time*time) if falling else (red-.5)*gain*time*time
 
 
@@ -99,6 +100,10 @@ def intersect(cfg,spec,tick,origin,ray,world,world_ray,begin,end,coverage):
     if start>stop:return None
     t0,t1=deform["time_range"]
     time=t0+(t1-t0)*min(1,max(0,tick/cfg["duration"]))
+    gain=deform["gain"];offset=0.;direct=bool(deform.get("gain_curve"))
+    if direct:
+        from film_slice_controls import value
+        gain=value(deform["gain_curve"],tick/cfg["duration"]);offset=time*deform["uv_drift"]
     best=None
     for sign in (1,-1):
         gx,gz=ox*sign*scale+cells/2,oz*scale+cells/2
@@ -112,7 +117,7 @@ def intersect(cfg,spec,tick,origin,ray,world,world_ray,begin,end,coverage):
             leave=min(stop,tx,tz)
             def h(x,z):
                 return sign*vertex_height(deform["map"],cells,x,z,time,deform["uv_scale"],
-                                          *deform["rotation_turns"],deform["gain"],deform["falling"])
+                                          *deform["rotation_turns"],gain,deform["falling"],offset,direct)
             h00,h10,h01,h11=h(i,j),h(i+1,j),h(i,j+1),h(i+1,j+1)
             for upper,(sx,sz) in enumerate(((h10-h00,h11-h10),(h11-h01,h01-h00))):
                 slope=dy-sx*vx-sz*vz
@@ -128,9 +133,10 @@ def intersect(cfg,spec,tick,origin,ray,world,world_ray,begin,end,coverage):
                     fx,fz=gx+t*vx-i,gz+t*vz-j
                     if (upper and fz<fx) or (not upper and fz>fx):continue
                     point=tuple(o+t*d for o,d in zip(world,world_ray))
-                    if spec["masked"] and not coverage(cfg,tick,point)[0]:continue
                     normal=[0.,0.,0.]
                     normal[axis]=sign
+                    local=tuple(o+t*d for o,d in zip(origin,ray))
+                    if spec["masked"] and not coverage(cfg,tick,point,local,normal)[0]:continue
                     best=t,tuple(o+t*d for o,d in zip(origin,ray)),tuple(normal)
             if leave>=stop or (best and best[0]<=leave):break
             if tx<=tz:i+=1 if vx>0 else -1

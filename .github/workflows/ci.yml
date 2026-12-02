@@ -250,7 +250,7 @@ jobs:
         for doc in fr-062_party.wz4 fr-062_texts_kb.wz4; do
           git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
         done
-        node --test tools/nw20/{inspect_reference,pilot_reference,timeline}.test.mjs
+        node --test tools/nw20/*.test.mjs
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt
@@ -448,6 +448,30 @@ jobs:
         name: scalable-readback
         path: build/scalable-readback/evidence.json
         if-no-files-found: error
+    - name: Assemble complete Cube player from the native production packages
+      if: fromJSON(needs.plan.outputs.plan).nw20_reference && fromJSON(needs.plan.outputs.plan).groups.native
+      shell: pwsh
+      run: |
+        $assets = Join-Path $PWD 'build/cube-assets'
+        python tools/nw20_player_assets.py --out $assets --native-root build/current-production --dxc (Get-Command dxc.exe).Source
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --preset nw07-release -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset nw07-release --target nw_cube_player --parallel 2
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        & ./build/nw07-release/nw_cube_player.exe --verify-assets
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        New-Item -ItemType Directory -Force build/cube-delivery | Out-Null
+        Copy-Item build/nw07-release/nw_cube_player.exe build/cube-delivery/the-cube.exe
+        Copy-Item docs/nw20/playback.md build/cube-delivery/README.md
+        Get-FileHash build/cube-delivery/the-cube.exe | Select-Object -ExpandProperty Hash | Out-File build/cube-delivery/SHA256.txt
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).nw20_reference && fromJSON(needs.plan.outputs.plan).groups.native
+      with:
+        name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/cube-delivery/
+        if-no-files-found: error
+        retention-days: 7
     - name: Seal native-common payload
       run: python tools/ci/payload.py seal native-common "build/current-production"
       id: product

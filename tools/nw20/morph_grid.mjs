@@ -25,7 +25,7 @@ function gradientTable() {
 
 // Reproduce the active integer row path of GenBitmap::Perlin. Only the
 // grayscale, unit gamma/amplification, mode-zero records of this shot apply.
-function perlinTexture(words, frequencyExpected, octavesExpected) {
+export function perlinTexture(words, frequencyExpected, octavesExpected) {
   const [size, frequency, octaves, fade, seed, mode, amp, gamma, black, white] = words;
   assert.deepEqual([size, frequency, octaves, mode, floatWord(amp), floatWord(gamma), black, white],
     [0x808, frequencyExpected, octavesExpected, 0, 1, 1, 0xff000000, 0xffffffff]);
