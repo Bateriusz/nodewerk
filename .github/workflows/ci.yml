@@ -53,6 +53,9 @@ name: Continuous Integration
       delivery:
         type: string
         required: true
+      native_cpu_reference:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -75,7 +78,18 @@ jobs:
       env:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
-      if: inputs.delivery != ''
+      if: inputs.delivery != '' && !inputs.native_cpu_reference
+    - name: Require manual native reference at the selected exact revision
+      shell: bash
+      run: |
+        test "$GITHUB_EVENT_NAME" = workflow_dispatch
+        test "$DELIVERY_PROFILE" = film-native
+        test "$SOURCE" = "$GITHUB_SHA"
+        test "$(git rev-parse HEAD)" = "$SOURCE"
+      env:
+        SOURCE: ${{ inputs.source }}
+        DELIVERY_PROFILE: ${{ inputs.delivery }}
+      if: inputs.native_cpu_reference
     - uses: actions/checkout@v4
       if: inputs.delivery != ''
       with:
@@ -412,9 +426,14 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Export native production, verify independent arms
       shell: pwsh
-      run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      run: |
+        $referenceMode = @('--build-only')
+        if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.native
       env:
+        NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
         # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
         # Preserve the older delivery checkout's supported serial value.
         NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || '2' }}
@@ -537,7 +556,7 @@ jobs:
         New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
         Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
         Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+      if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Build and seal native-raster handoffs (no hosted renderer)
       shell: pwsh
       run: |-
@@ -545,7 +564,7 @@ jobs:
         if (-not $probe) { throw "missing verified probe" }
         $runtime = python -c "import sys; print(sys.base_prefix)"
         python tools/ci/profile_command.py tools/ci/native_production.py stage-native --probe "$probe" --python-root "$runtime" --presentmon build/nw13-physical-film/PresentMon.exe --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+      if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Upload native Full HD physical bundle
       uses: actions/upload-artifact@v4
       with:
@@ -557,7 +576,7 @@ jobs:
           build/nw13-physical-film/native-targets/**
         if-no-files-found: error
         retention-days: 14
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+      if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Configure NW-07 diagnostic sibling build
       run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
@@ -2780,7 +2799,13 @@ jobs:
         EXPECTED: ${{ needs.windows-production.outputs.product }}
       if: fromJSON(needs.plan.outputs.plan).groups.native
     - name: Verify every independently selected runnable role, input and hash
-      run: python tools/ci/native_production.py verify-set --root build/delivered
+      shell: bash
+      run: |
+        mode=(--build-only)
+        if [[ "$NATIVE_CPU_REFERENCE" == "true" ]]; then mode=(); fi
+        python tools/ci/native_production.py verify-set --root build/delivered "${mode[@]}"
+      env:
+        NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
       if: fromJSON(needs.plan.outputs.plan).groups.native
     - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
       run: python tools/ci/product_plan.py verdict

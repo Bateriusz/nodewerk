@@ -93,6 +93,23 @@ def test_delivery_is_offline_and_explicit():
     for text in (ci,delivery):assert "self-hosted" not in text and "pull_request_target" not in text and "hardware-validation.yml" not in text
 
 
+def test_native_cpu_crops_only_route_through_manual_delivery():
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    delivery=(ROOT/".github/workflows/artifact-delivery.yml").read_text(encoding="utf-8")
+    direct=ci.split("  workflow_call:",1)[0]
+    assert "native_cpu_reference" not in direct
+    assert "native_cpu_reference:\n        type: boolean\n        default: false" in ci
+    guard="inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'"
+    assert ci.count("NATIVE_CPU_REFERENCE: ${{ "+guard+" }}")==2
+    assert "@('--build-only')" in ci and "mode=(--build-only)" in ci
+    assert 'test "$SOURCE" = "$GITHUB_SHA"' in ci
+    assert "pull_request:" not in delivery and "workflow_dispatch:" in delivery
+    lane=delivery.split("\n  native-cpu-reference:\n",1)[1].split("\n  reject-reference-mismatch:",1)[0]
+    assert "inputs.source == github.sha" in lane and "inputs.profile == 'film-native'" in lane
+    assert "native_cpu_reference: true" in lane
+    assert delivery.count("native_cpu_reference: true")==1
+
+
 @pytest.fixture
 def runner_plan(tmp_path):
     """Run the exact Linux plan command with the real checkout and event-file inputs."""
@@ -231,7 +248,9 @@ def test_work_graphs_delivery_preflight_requires_the_exact_sources_worktree_help
     git("update-ref", "refs/remotes/origin/main", exact)
     def run(argv, **kwargs):
         return subprocess.run(argv, cwd=tmp_path, **kwargs)
-    authorize(prior,profile="production",run=run)
+    authorize(prior,profile="compact",run=run)
+    with pytest.raises(ValueError,match="predates build-only production delivery"):
+        authorize(prior,profile="production",run=run)
     for unsuitable in (prior,linked):
         with pytest.raises(ValueError,match="predates"):
             authorize(unsuitable,profile="work-graphs",run=run)
