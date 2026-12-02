@@ -18,8 +18,25 @@ void partitionConsider(ObjectFrame pose,uint objectId,uint tick,bool masked,floa
     found=true;winnerReplica=replica;winnerEvent=event;
 }
 
+// PRT1 is the final NFS3 section: 9 header words then 6 words per
+// authored plane. The native reader proved the exact layout and forward tree.
+// This guard also prevents a mismatched shader/table from reading out of bounds.
+uint partitionRecordWords(void){
+    uint count;sceneWords.GetDimensions(count);
+    const uint needed=9u+6u*PARTITION_COUNT;
+    if(count<30u+needed || word(4)!=3u)return 0xffffffffu;
+    uint start=count-needed,first=word(112),active=word(116);
+    if((first&3u)!=0u || first/4u>start || active>start-first/4u ||
+       start-first/4u-active<7u || sceneWords[start]!=0x31545250u ||
+       sceneWords[start+1u]!=PARTITION_COUNT || sceneWords[start+2u]!=PARTITION_STACK-1u)
+        return 0xffffffffu;
+    return start+9u;
+}
+
 bool tracePartition(ObjectFrame pose,SurfaceSpec spec,uint objectId,uint tick,float3 origin,float3 ray,
                     float3 localOrigin,float3 localRay,float begin,float rayEnd,inout Hit hit){
+    uint records=partitionRecordWords();
+    if(records==0xffffffffu)return false;
     bool found=false;uint winnerReplica=0xffffffffu,winnerEvent=0xffffffffu;
     [loop] for(uint replica=0u;replica<PARTITION_TILES;replica++){
         uint3 cell=uint3((replica/partitionRepeats.y)%partitionRepeats.x,replica%partitionRepeats.y,
@@ -52,8 +69,11 @@ bool tracePartition(ObjectFrame pose,SurfaceSpec spec,uint objectId,uint tick,fl
         [loop] for(uint work=0u;work<PARTITION_COUNT && pending>0u;work++){
             --pending;int node=todo[pending];float a=lows[pending],b=highs[pending];
             if(a>b || a>hit.distance)continue;
-            float4 plane=partitionPlanes[node];
-            int2 links=partitionChildren[node];
+            if(uint(node)>=PARTITION_COUNT)return false;
+            uint record=records+6u*uint(node);
+            float4 plane=asfloat(uint4(sceneWords[record],sceneWords[record+1u],
+                                      sceneWords[record+2u],sceneWords[record+3u]));
+            int2 links=asint(uint2(sceneWords[record+4u],sceneWords[record+5u]));
             precise float rate=dot(plane.xyz,d),value=dot(plane.xyz,o)+plane.w;
             float ca=a,cb=b;
             if(rate==0.0){

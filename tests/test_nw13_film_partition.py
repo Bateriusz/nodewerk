@@ -89,7 +89,7 @@ def test_partition_real_cpu_visible_cut_and_proxy_preserved():
 
 def test_partition_admission_validates_exact_bounds_and_work():
     d,root=shot(); _,_,work=film.admit_film(d,root)
-    assert work["analytic_partition_constant_bytes"]==32+24
+    assert work["analytic_partition_table_bytes"]==film_partition.TABLE_HEADER.size+24
     assert work["analytic_partition_records"]==1 and work["analytic_partition_stack"]==2
     assert work["analytic_partition_work"]>0
     variants=[
@@ -98,7 +98,7 @@ def test_partition_admission_validates_exact_bounds_and_work():
         (lambda:shot(pack([(1.,0.,0.,0.,1,1),ROOT_PLANE])),"single-parent tree"),
         (lambda:shot(pack([(1.,0.,0.,0.,0,-1)])),"single-parent tree"),
         (lambda:shot(pack([ROOT_PLANE,ROOT_PLANE])),"unreachable records"),
-        (lambda:shot(resource={"max_scene_bytes":work["scene_table_bytes"]+55}),"immutable scene budget"),
+        (lambda:shot(resource={"max_scene_bytes":work["scene_table_bytes"]-1}),"immutable scene table bytes"),
         (lambda:shot(resource={"max_pixel_iterations":work["work_units"]-1}),"per-pixel iteration budget"),
     ]
     for build,message in variants:

@@ -5,18 +5,22 @@
 #include <limits>
 #include <span>
 
+#include "film_partition_wire.h"
+
 namespace nw::package::filmwire {
 
-enum class ScalarMapValidation { Layout, Texels };
+enum class SceneTailValidation { Layout, Content };
 
 // NFS version 2 appends SFM1 after all existing sections. The two directory
 // entries have no offsets: their checked dimensions and strides define the
 // exact consecutive field and height payloads, including zero alignment pads.
-inline bool ValidScalarMapTail(std::span<const std::uint8_t> scene, std::uint32_t version,
-                               std::uint64_t coreEnd, ScalarMapValidation validation) noexcept {
+// NFS v3 always contains this same SFM1 directory (which may be empty),
+// followed by the independently validated final PRT1 partition table.
+inline bool ValidSceneTail(std::span<const std::uint8_t> scene, std::uint32_t version,
+                           std::uint64_t coreEnd, SceneTailValidation validation) noexcept {
     if (version == 1u) return coreEnd == scene.size();
     constexpr std::size_t directoryBytes = 7u * sizeof(std::uint32_t);
-    if (version != 2u || coreEnd < 120u || coreEnd % 4u != 0u || coreEnd > scene.size() ||
+    if ((version != 2u && version != 3u) || coreEnd < 120u || coreEnd % 4u != 0u || coreEnd > scene.size() ||
         scene.size() > (std::numeric_limits<std::uint32_t>::max)()) return false;
     const auto tail = scene.subspan(static_cast<std::size_t>(coreEnd));
     if (tail.size() < directoryBytes) return false;
@@ -37,7 +41,7 @@ inline bool ValidScalarMapTail(std::span<const std::uint8_t> scene, std::uint32_
         const std::size_t bytes = std::size_t(width) * height * stride;
         const std::size_t padded = (bytes + 3u) & ~std::size_t(3u);
         if (padded > tail.size() - offset) return false;
-        if (stride == 2u && validation == ScalarMapValidation::Texels) {
+        if (stride == 2u && validation == SceneTailValidation::Content) {
             for (std::size_t i = 1u; i < bytes; i += 2u)
                 if ((tail[offset + i] & 0x80u) != 0u) return false;
         }
@@ -46,7 +50,8 @@ inline bool ValidScalarMapTail(std::span<const std::uint8_t> scene, std::uint32_
         offset += padded;
         anyMap = true;
     }
-    return anyMap && offset == tail.size();
+    if (version == 2u) return anyMap && offset == tail.size();
+    return ValidPartitionTail(tail.subspan(offset), validation == SceneTailValidation::Content);
 }
 
 } // namespace nw::package::filmwire

@@ -99,7 +99,8 @@ def test_authored_c_pre_d_retains_source_matrix_bounds_and_action_field(tmp_path
     _,dispatch,work=film.admit_film(doc,root)
     assert dispatch.extent==(1920,1080)
     assert work["analytic_partition_records"]==2990
-    assert work["work_units"]==4120628<work["work_limit"]==4194304
+    # Includes the bounded SRV directory lookup without changing the cap.
+    assert work["work_units"]==4120640<work["work_limit"]==4194304
     assert work["depth_of_field_depth_samples"]==130560
     oracle=film.FrameOracle(doc,root)
     config=oracle.scene.film_surfaces

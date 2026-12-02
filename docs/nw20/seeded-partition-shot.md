@@ -36,7 +36,7 @@ Keeping the raw plane and replica order also preserves exact seam
 tie priority. Known interior cuts, exterior winding and seam hits are
 checked against the independent pinned source-space interval evaluator.
 
-Existing admission limits remain in force. Full-HD work is 4,120,628 of
+Existing admission limits remain in force. Full-HD work is 4,120,640 of
 4,194,304 units, including the independent 130,560 padded depth lanes and
 59,097,968 prepared bytes. No lighting, work or crop thresholds were relaxed.
 The old target declarations remain registered alongside this new target.
