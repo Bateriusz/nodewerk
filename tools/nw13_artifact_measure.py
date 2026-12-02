@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 from contextlib import ExitStack
 from copy import deepcopy
 import hashlib
@@ -218,53 +217,9 @@ def _capture_difference(first, second, dimensions):
                        for err,i,va,vb in sorted(examples,reverse=True)]}
 
 
-# Diagnostics only. The ordinary 48 x 27 witness costs 41,472 decoded bytes.
-# Never upload a pair of arbitrary full-resolution renders on failure.
-_ORIGINAL_CAPTURE_PAIR_MAX_BYTES = 256 * 1024
-_ORIGINAL_CAPTURE_PAIR_REPORT = "determinism-original-captures.json"
-
-
-def _retain_original_capture_pair(output, originals, dimensions, tick, difference):
-    """Keep the first pair byte-exact and atomic, separately from mutable replays."""
-    width, height = dimensions
-    if width <= 0 or height <= 0:
-        raise evidence.EvidenceError("invalid original diagnostic capture dimensions")
-    size = width * height * 16
-    if 2 * size > _ORIGINAL_CAPTURE_PAIR_MAX_BYTES:
-        return "over_diagnostic_budget"
-    root = output.resolve(strict=True)
-    report = {"diagnostic_only": True, "encoding": "base64",
-              "format": "rgba32f-le", "tick": tick, "dimensions": list(dimensions), "captures": {}}
-    for arm, sha_key in (("a", "first_sha256"), ("b", "second_sha256")):
-        path = originals[arm].resolve(strict=True)
-        expected = root / f"independent-{arm}" / f"tick-{tick:06d}.rgba32f"
-        if path != expected or not path.is_file():
-            raise evidence.EvidenceError("invalid original diagnostic capture path")
-        with path.open("rb") as stream:
-            raw = stream.read(size + 1)
-        digest = _sha256(raw)
-        if len(raw) != size or digest != difference[sha_key]:
-            raise evidence.EvidenceError("original diagnostic capture size or hash changed")
-        report["captures"][arm] = {"size_bytes": size, "sha256": digest,
-                                   "data": base64.b64encode(raw).decode("ascii")}
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=root,
-                                         prefix=".original-captures-", suffix=".tmp", delete=False) as handle:
-            temp = Path(handle.name)
-            json.dump(report, handle, sort_keys=True, separators=(",", ":"), allow_nan=False)
-            handle.write("\n")
-        temp.replace(root / _ORIGINAL_CAPTURE_PAIR_REPORT)
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
-    return "retained"
-
-
 def _repeat_capture_diagnostics(output, dimensions, descriptions, *, adapter, tick=148800):
     """Re-run the exact same standalone binaries. Always retain original failure."""
     import time
-    (output / _ORIGINAL_CAPTURE_PAIR_REPORT).unlink(missing_ok=True)
 
     def retained_capture(directory, smoke):
         expected = f"tick-{tick:06d}.rgba32f"
@@ -280,11 +235,6 @@ def _repeat_capture_diagnostics(output, dimensions, descriptions, *, adapter, ti
         raise evidence.EvidenceError("retained diagnostic capture hash mismatch")
     report={"tick":tick,"dimensions":dimensions,"diagnostic_only":True,
             "original_difference":difference,"repeats":[]}
-    try:
-        pair_status = _retain_original_capture_pair(output, original, dimensions, tick, difference)
-    except (OSError, evidence.EvidenceError):
-        pair_status = "unavailable"
-    report["original_capture_retention"] = pair_status
     root=output/"determinism-repro"
     root.mkdir(exist_ok=True)
     path=output/"determinism-repro.json"
@@ -415,10 +365,10 @@ def _native_frame_set(document, parsed_graph, source, directory, adapter, *, com
     width, height = dimensions = tuple(document["rendering"][axis] for axis in ("width", "height"))
     tolerance = document["rendering"]["tolerances"]
     timeline, onsets = nw13_film.film_timing(scene, settings)
-    try:
-        ticks=nw13_film.native_proof_ticks(document["fixed_ticks"],timeline,onsets)
-    except ValueError as exc:
-        raise evidence.EvidenceError(str(exc)) from exc
+    ticks = sorted({*document["fixed_ticks"], *(event["presentation_tick"] for event in timeline.events
+                    if event["kind"] in {"cut", "freeze", "reverse", "resume"}), *onsets})
+    if not ticks or len(ticks) > 32:
+        raise evidence.EvidenceError("film requires 1..32 distinct native proof ticks")
     rows, pixels = [], {}
     for tick in ticks:
         observation = _capture(_standalone(source), directory, dimensions, tick=tick, adapter=adapter)

@@ -3753,7 +3753,6 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
             r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
         diagnostics.append(package_diagnostic("package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",section=SECTION_PARAMETERS))
     _validate_prepared_scene(package,scene_tables,diagnostics)
-    _validate_film_bloom(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)
     _check_decoded_blob_budget(
@@ -3805,84 +3804,6 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     return diagnostics
 
 
-def film_bloom_parameter(index,layout):
-    from film_bloom import LAYOUT_PARAMETER
-    return ParameterRecord(index,LAYOUT_PARAMETER,"uint","initialization",1,
-                           struct.pack("<I",layout.allocation_bytes),0,0,0,"none")
-
-
-def film_bloom_commands(shaders,layout,output_id):
-    from film_bloom import STAGES
-    ordered=[s for s in shaders if s.entry_point in STAGES]
-    if tuple(s.entry_point for s in ordered)!=STAGES:
-        raise ValueError("invalid film colored-bloom stage inventory")
-    barrier=Instruction("frame.barrier",(InstructionOperand("u32",4),
-                                         InstructionOperand("resource_ref",output_id)))
-    commands=[]
-    for shader in ordered:
-        groups=tuple(InstructionOperand("u32",g) for g in layout.groups(shader.entry_point))
-        commands.extend((barrier,Instruction("frame.dispatch",(*groups,InstructionOperand("shader_ref",shader.shader_id)))))
-    return (*commands,barrier)
-
-
-def _validate_film_bloom(package,scene_tables,diagnostics):
-    from film_bloom import LAYOUT_PARAMETER,PRESENT_WIDTH,PRESENT_HEIGHT,STAGES,for_shaders
-    opt=[p for p in package.parameters if p.name==LAYOUT_PARAMETER]
-    stages=[s for s in package.shaders if s.entry_point.startswith("FilmBloom")]
-    if not opt and not stages:
-        return
-    def error():
-        diagnostics.append(package_diagnostic("package_film_colored_bloom",
-            "colored bloom requires exact image prefix, aligned scratch, and ordered UAV dependencies",
-            section=SECTION_FRAME))
-    def scalar(name):
-        p=[p for p in package.parameters if p.name==name]
-        if len(p)!=1 or p[0].type!="uint" or p[0].phase!="initialization" or p[0].component_count!=1 or len(p[0].value)!=4:
-            raise ValueError("invalid typed film parameter")
-        return struct.unpack("<I",p[0].value)[0]
-    try:
-        w,h=scalar(PRESENT_WIDTH),scalar(PRESENT_HEIGHT)
-        layout=for_shaders(w,h,package.shaders)
-        if (not layout or not all(1<=n<=MAX_TEXTURE_2D_DIMENSION for n in (w,h))
-                or scalar(LAYOUT_PARAMETER)!=layout.allocation_bytes or layout.allocation_bytes>MAX_BUFFER_BYTES
-                or len(scene_tables)!=1 or package.history or len(package.root_signatures)!=1):
-            raise ValueError("invalid colored-bloom resource layout")
-        if len(package.shaders) not in (3+len(STAGES),4+len(STAGES)):
-            raise ValueError("invalid colored-bloom shader inventory")
-        if any(s.shader_id!=i or s.target!="cs_6_0" or s.family!="compute.math_noise"
-               or s.root_signature_id!=1 or (s.thread_group_x,s.thread_group_y,s.thread_group_z)!=(8,8,1)
-               for i,s in enumerate(package.shaders,1)):
-            raise ValueError("invalid colored-bloom shader records")
-        prefix=[s.entry_point for s in package.shaders[:-len(STAGES)]]
-        if prefix[1:] not in (["FilmPrepare","FilmRefit"],["FilmPrepare","FilmRefit","FilmParticles"]):
-            raise ValueError("invalid colored-bloom preparation")
-        outputs=[r for r in package.resources if r.resource_id==2]
-        if len(outputs)!=1:
-            raise ValueError("colored-bloom output resource missing")
-        r=outputs[0]
-        if ((r.name,r.kind,r.format,r.usage,r.pass_family,r.binding_slot,r.binding_space)
-            !=("output","buffer","DXGI_FORMAT_R32_UINT","uav","compute.math_noise",0,0)
-                or r.size_bytes!=layout.allocation_bytes):
-            raise ValueError("colored-bloom output resource mismatch")
-        if not any(r.name=="film_prepared" and r.resource_id==7 for r in package.resources):
-            raise ValueError("colored bloom requires production film preparation")
-        final_groups=tuple(InstructionOperand("u32",g) for g in layout.groups(STAGES[-1]))
-        suffix=(Instruction("frame.dispatch",(*final_groups,InstructionOperand("shader_ref",1))),
-                *film_bloom_commands(stages,layout,2),
-                Instruction("frame.present",(InstructionOperand("resource_ref",2),)))
-        dispatches=[op for op in package.frame if op.opcode in {"frame.dispatch","frame.simulation_step"}]
-        if len(dispatches)!=len(package.shaders) or tuple(package.frame[-len(suffix):])!=suffix:
-            raise ValueError("colored-bloom stage order or UAV dependency mismatch")
-        bindings=[op for op in package.frame[:-len(suffix)] if op.opcode=="frame.set_descriptor_table"
-                  and op.operands and op.operands[0]==InstructionOperand("u32",1)]
-        want=Instruction("frame.set_descriptor_table",(InstructionOperand("u32",1),
-                         InstructionOperand("string","cbv_srv_uav"),InstructionOperand("resource_ref",2)))
-        if not bindings or bindings[-1]!=want:
-            raise ValueError("colored-bloom output binding mismatch")
-    except (ValueError,TypeError):
-        error()
-
-
 def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_groups=None):
     """Explicit preparation/refit/projection passes with read/write UAV ordering."""
     if particle_groups is not None and refit_groups is None:
@@ -3907,9 +3828,10 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
     particle_shaders=[s for s in package.shaders if s.entry_point=="FilmParticles"]
+    post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
-    if not resources and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
+    if not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
@@ -3926,6 +3848,19 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     except ValueError:
         error();return
     r,s=resources[0],shaders[0]
+    if post:
+        from film_surface_screen import ENTRIES,scratch_bytes
+        def dimension(name):
+            pp=[p for p in package.parameters if p.name==name and p.type=="uint" and p.component_count==1 and len(p.value)==4]
+            return struct.unpack("<I",pp[0].value)[0] if len(pp)==1 else 0
+        width,height=dimension("nw05.present.width"),dimension("nw05.present.height")
+        if (package.history or particles or not refit or not 1<=width<=MAX_TEXTURE_2D_DIMENSION or
+            not 1<=height<=MAX_TEXTURE_2D_DIMENSION or
+            [(q.entry_point,q.shader_id,q.root_signature_id,q.thread_group_x,q.thread_group_y,q.thread_group_z)
+             for q in sorted(post,key=lambda q:q.shader_id)]!=[(e,4+i,1,8,8,1) for i,e in enumerate(ENTRIES)] or
+            not any(q.resource_id==2 and q.size_bytes==16*width*height for q in package.resources)):
+            error();return
+        size+=scratch_bytes(width,height)
     if (r.resource_id!=7 or r.kind!="buffer" or r.format!="DXGI_FORMAT_R32_UINT" or
         r.pass_family!="compute.math_noise" or r.usage!="uav" or r.binding_slot!=1 or
         r.binding_space!=0 or r.size_bytes!=size or not 0<size<=MAX_BUFFER_BYTES or
@@ -3963,18 +3898,32 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
                         frame[i].operands[3].type=="shader_ref" and frame[i].operands[3].value==ps.shader_id]
         if particle_calls!=[starts[0]+6] or dispatches[2]!=starts[0]+6:
             error();return
+    if post:
+        expected=[2,3,1]+list(range(4,4+len(ENTRIES)))
+        if len(dispatches)!=len(expected):error();return
+        for i,shader_id in zip(dispatches[2:],expected[2:]):
+            op=frame[i]
+            if op.opcode!="frame.dispatch" or tuple((a.type,a.value) for a in op.operands)!=(("u32",(width+7)//8),("u32",(height+7)//8),("u32",1),("shader_ref",shader_id)):
+                error();return
+            if shader_id>=4:
+                barriers={(op.opcode,tuple((a.type,a.value) for a in op.operands)) for op in frame[i-2:i]}
+                if barriers!={("frame.barrier",(("u32",4),("resource_ref",2))),("frame.barrier",(("u32",4),("resource_ref",7)))}:
+                    error();return
     root_id=0
     bound=scene_bound=constants_bound=False
+    output_bound=False
     for i,op in enumerate(frame):
         after_prepare=i>prepare_calls[0]
         if op.opcode=="frame.set_root_signature" and len(op.operands)==1:
             next_root=op.operands[0].value
             if next_root!=root_id:
-                bound=scene_bound=constants_bound=False
+                bound=scene_bound=constants_bound=output_bound=False
                 if after_prepare and not package.history:
                     error();return
             root_id=next_root
         if op.opcode=="frame.set_descriptor_table" and len(op.operands)==3:
+            if op.operands[0].value==1:
+                output_bound=tuple((a.type,a.value) for a in op.operands)==(("u32",1),("string","cbv_srv_uav"),("resource_ref",2))
             if op.operands[0].value==(5 if root_id==2 else 3):
                 bound=tuple((a.type,a.value) for a in op.operands)==(("u32",5 if root_id==2 else 3),("string","cbv_srv_uav"),("resource_ref",7))
             if op.operands[0].value==2:
@@ -3986,7 +3935,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         if op.opcode=="frame.set_timeline" and after_prepare and not package.history:
             error();return
         if op.opcode in {"frame.dispatch","frame.simulation_step"} and (
-                not (bound and scene_bound and constants_bound) or
+                not (bound and scene_bound and constants_bound) or (post and not output_bound) or
                 not (root_id==1 or (package.history and root_id==2))):
             error();return
 

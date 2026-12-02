@@ -31,12 +31,9 @@ PRODUCTION = "fixtures/nw13/hotel_corridor.production.json"
 
 @pytest.fixture(scope="module")
 def prepared(tmp_path_factory):
-    return _prepare_bundle(tmp_path_factory.mktemp("nw13-physical-film"))
-
-
-def _prepare_bundle(dir, *, colored_bloom=False):
+    dir = tmp_path_factory.mktemp("nw13-physical-film")
     repo = dir / "repo"
-    repo.mkdir(parents=True)
+    repo.mkdir()
     production = nw13_production.load_production(ROOT, PRODUCTION)
     files = [PRODUCTION, production["graph"], production["song"], "tools/nw13/run-film.ps1"]
     files += [f"tools/{name}" for name in handoff.HELPERS]
@@ -44,26 +41,6 @@ def _prepare_bundle(dir, *, colored_bloom=False):
         to = repo / relative
         to.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, to)
-    if colored_bloom:
-        from nw13_film import import_graph
-        from nw15.model import World, box, camera
-
-        world = World("Isolated handoff post fixture", 6)
-        panel = world.material("panel", (0, 0, 0), specular=0, emission=(.25, .75, .75))
-        world.add("panel", panel, box(1, .8, 1))
-        world.shots.append(camera("selected", 0, 6, (0, 0, -5), (0, 0, 0)))
-        production["rendering"].update(width=49, work_profile="production-v1", max_steps=64,
-                                       shadows=False, reflection_bounces=0)
-        production["fixed_ticks"] = [0, 96000, 192000]
-        production["effects"] = {"shot_atmosphere": [{"shot": "selected", "transfer": "direct-linear",
-            "colored_bloom": {"highlight": [.125, .25, .125], "tint": [0, 1, .5], "gain": .375}}]}
-        for optional in ("audio_cue_bindings", "flash", "particles", "transport_script"):
-            production.pop(optional, None)
-        geometry, scene = world.documents()
-        (repo / production["graph"]).write_text(import_graph(geometry, scene, production,
-            source_name=production["graph"]), encoding="utf-8", newline="\n")
-        (repo / PRODUCTION).write_text(json.dumps({k: v for k, v in production.items() if k != "_path"}),
-                                      encoding="utf-8", newline="\n")
     def git(*command):
         return subprocess.run(["git", *command], check=True, capture_output=True, text=True, cwd=repo).stdout.strip()
     git("init")
@@ -72,8 +49,8 @@ def _prepare_bundle(dir, *, colored_bloom=False):
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "exact sources")
     revision = git("rev-parse", "HEAD")
     production["revision"] = revision
-    graph = nw03_compiler.load_graph(repo / production["graph"])
-    song = nw13_production.playback_song(repo, production, graph=graph)
+    graph = nw03_compiler.load_graph(ROOT / production["graph"])
+    song = nw13_production.playback_song(ROOT, production, graph=graph)
     pe = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"])
     template, probe = dir / "template.exe", dir / "probe.exe"
     template.write_bytes(pe)
@@ -85,11 +62,9 @@ def _prepare_bundle(dir, *, colored_bloom=False):
     size = [production["rendering"][key] for key in ("width", "height")]
     # Exercise the real package codec, real PE trailer and real hosted record
     # without pretending the fixture ran a real renderer or needed an SDK.
-    exported = nw05_export.export_graph(repo / production["graph"], dir / "codec",
+    exported = nw05_export.export_graph(ROOT / production["graph"], dir / "codec",
         allow_test_payloads=True, dxc_executable=dxc)
-    model = replace(exported.artifacts[nwp.COMMON_PROFILE_ID].package, audio_song=song)
-    assert any(p.name == "nw13.film.colored_bloom.v1" for p in model.parameters) is colored_bloom
-    package = nwp.encode_package(model)
+    package = nwp.encode_package(replace(exported.artifacts[nwp.COMMON_PROFILE_ID].package, audio_song=song))
     for name, path in handoff.ARMS.items():
         link = {"package_sha256": handoff.digest(package), "present_geometry": dict(zip(("width", "height"), size))}
         if name == "dxr":
@@ -238,12 +213,12 @@ def test_simulated_run_records_independent_axes(tmp_path, prepared, monkeypatch,
     assert "adapter_luid" not in capabilities
 
 
-def packaged_cli(tmp_path, bundle, name, *args, expected_returncode=0):
+def packaged_cli(tmp_path, bundle, name, *args):
     env = {key: value for key, value in os.environ.items() if key.upper() != "PYTHONPATH"}
     completed = subprocess.run([sys.executable, "-I", "-B", bundle / "tools" / name, *args],
                                cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
-    assert completed.returncode == expected_returncode, completed.stderr
-    return completed.stdout if expected_returncode == 0 else completed.stderr
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout
 
 
 def verify_packaged_cli(tmp_path, root, ids):
@@ -257,23 +232,6 @@ def test_staged_isolated_tools_verify_without_checkout_or_pythonpath(tmp_path, p
     root, ids = unpack(tmp_path, prepared)
     assert verify_packaged_cli(tmp_path, root, ids)["revision"] == ids["revision"]
     assert "--help" in packaged_cli(tmp_path, root, "audio_physical_validation.py", "--help")
-
-
-def test_staged_isolated_tools_verify_colored_bloom_and_require_exact_helper(tmp_path):
-    # Exercise the normal archive producer plus its release-mode NWP decoder,
-    # using a synthetic PE/shader fixture, never a renderer or private checkout.
-    root, ids = unpack(tmp_path, _prepare_bundle(tmp_path / "active", colored_bloom=True))
-    elsewhere = tmp_path / "clean-room"
-    elsewhere.mkdir()
-    assert verify_packaged_cli(elsewhere, root, ids)["render_size"] == [49, 27]
-    path = root / "tools/film_bloom.py"
-    original = path.read_bytes()
-    assert original == handoff.source_bytes(tmp_path / "active/repo", ids["revision"], "tools/film_bloom.py")
-    path.write_bytes(original + b"\n# Changed after staging.\n")
-    error = packaged_cli(elsewhere, root, "nw13_physical_film.py", "verify",
-                         "--root", root, "--index-sha", ids["index_sha"], "--revision", ids["revision"],
-                         "--tree", ids["tree"], expected_returncode=2)
-    assert "missing, additional, or modified bundle files" in error
 
 
 def test_physical_preflight_never_runs_renderer_on_virtual_host(tmp_path, prepared, monkeypatch):
@@ -684,23 +642,11 @@ def test_native_player_and_presentmon_windows_use_the_exact_bounded_nwas_duratio
         return audio_song.compile_song({"version":1,"duration_ticks":ticks,
             "events":[{"tick":0,"duration":1000,"frequency_millihz":440000,"gain":1000}]})
 
-    for seconds,player,collector in ((6,60,12),(74,102,80),(76,104,82),(120,148,126),
-                                     (180,208,186),(181,209,187),(216,244,222),(3600,3628,3606)):
+    for seconds,player,collector in ((6,60,12),(74,102,80),(76,104,82),(120,148,126),(180,208,186)):
         ticks=seconds*48000
         assert handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":ticks},sequence(ticks))==(ticks,player,collector)
-    # The real 504-beat Q16 cadence ends slightly after 216 integral
-    # seconds. The collector and player get the full rounded-up sample.
-    from nw19.clock import DURATION
-    assert DURATION==10368023
-    assert handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":DURATION},
-                                          sequence(DURATION))==(DURATION,245,223)
-    import nw13_audio
-    source=json.loads((ROOT / "fixtures/nw13/hotel_corridor.song.json").read_text())
-    source["duration_ticks"]=audio_song.MAX_SONG_TICKS+1
-    scalable=nw13_audio.compile_to_nwas(source)
-    assert audio_song.decode_song(scalable)["version"]==3
     with pytest.raises(ValueError,match="oversized"):
-        handoff.native_playback_limits(source,scalable)
+        handoff.native_playback_limits({"tick_rate_hz":48000,"duration_ticks":181*48000},sequence(181*48000))
     with pytest.raises(ValueError,match="oversized"):
         handoff.native_playback_limits({"tick_rate_hz":44100,"duration_ticks":74*48000},sequence(74*48000))
     with pytest.raises(ValueError,match="differs"):
@@ -727,85 +673,3 @@ def test_native_sampled_history_admission_tracks_the_exact_source_without_relaxi
             verify(invalid,True)
     with pytest.raises(ValueError,match="unexpected"):
         verify([full],False)
-
-
-@pytest.mark.parametrize("value,expected", [("0",0),("134217728",134217728),("unavailable",None),(None,None),
-                                            ("18446744073709551616",None),("-1",None),("1\nNW14_LOCAL_VIDEO_MEMORY_BYTES=2",None)])
-def test_local_video_memory_marker_separates_absence_failure_and_zero(value,expected):
-    stdout="" if value is None else f"NW14_LOCAL_VIDEO_MEMORY_BYTES={value}\r\n"
-    row=handoff.local_video_memory_snapshot(stdout)
-    if expected is not None:
-        assert row=={"status":"observed","bytes":expected,"scope":"current_process_selected_adapter_dxgi_local_node_0",
-                     "sample":"after_unmeasured_playback_before_player_shutdown"}
-    else:
-        assert row["status"]=="unavailable" and "bytes" not in row
-        if value is None:
-            assert row["reason"]=="not_emitted_by_native_player"
-        elif value=="unavailable":
-            assert row["reason"]=="selected_adapter_dxgi_local_query_unavailable"
-        else:
-            assert row["reason"]=="invalid_process_scoped_video_memory_observation"
-
-
-@pytest.mark.parametrize("scenario",["qualified","legacy","wrong_adapter"])
-def test_native_local_memory_opt_in_is_limited_to_already_existing_unmeasured_pilot(tmp_path,monkeypatch,scenario):
-    from types import SimpleNamespace
-    import audio_song
-
-    root=tmp_path/"root"
-    arm={"executable":"arms/common/"+handoff.PLAYER,"package":"arms/common/common.nwp",
-         "manifest":"arms/common/link-manifest.json","budgets":{}, **{
-             key:"f"*64 for key in ("executable_sha256","package_sha256","manifest_sha256","song_sha256")}}
-    for path in (handoff.PROBE,handoff.PRESENTMON,*(arm[k] for k in ("executable","package","manifest"))):
-        handoff.copy_member(root,path,b"fixture")
-    ticks=48000
-    handoff.copy_member(root,"source/song.json",json.dumps({"tick_rate_hz":48000,"duration_ticks":ticks}).encode())
-    nwas=audio_song.compile_song({"version":1,"duration_ticks":ticks, "events":[
-        {"tick":0,"duration":3000,"frequency_millihz":440000,"gain":1000}]})
-    values={"image_reference":handoff.CROPS,"sources":{"song":{"path":"song.json"}},"render_size":[1920,1080],
-            "song_sha256":handoff.digest(nwas),"graph_sha256":"e"*64,"ticks":[],"tolerances":{},
-            "arms":{"common":arm},"files":handoff.inventory(root)}
-    monkeypatch.setattr(handoff,"verify",lambda *args,**kwargs:values)
-    monkeypatch.setattr(handoff.nwp,"decode_package",lambda raw:SimpleNamespace(audio_song=nwas))
-    monkeypatch.setattr(handoff.gpu,"observe",lambda *_args,**_kwargs:{"virtualization_probe":{}})
-    monkeypatch.setattr(handoff.host,"evaluate_physical_virtualization_probe",lambda _:{"valid":True})
-    monkeypatch.setattr(handoff.gpu,"qualify_with_diagnostics",lambda *_args,**_kwargs:(None,[]))
-    monkeypatch.setenv(handoff.LOCAL_VIDEO_MEMORY_ENV.lower(),"externally inherited value")
-    luid="00000000:00123456"
-    adapter={"adapter_luid":luid,"vendor_id":0x10DE,"device_id":0x2803,"adapter_name":"Fixture","software":False}
-    def sampled(path,*args,**kw):
-        return ({"status":"observed","setup":{"bound":True},"audio_counters":{"underruns":0}}
-                if path.name=="visible" else {"status":"unavailable"})
-    monkeypatch.setattr(handoff,"native_sample",sampled)
-    calls=[]
-    def execute(command,folder,**kw):
-        folder.mkdir()
-        if "--json" in command:
-            handoff.write_json(command[-1],{"status":"ok","adapter":adapter,"adapters":[adapter],
-                                           "driver_version":"fixture","features":{}})
-        else:
-            pilot=folder.name=="visible"
-            calls.append(folder.name)
-            assert command[1:]==["--borderless","--audio-evidence"]
-            assert kw.get("presentmon") is None if pilot else kw["presentmon"]==root/handoff.PRESENTMON
-            tags={k:v for k,v in kw["env"].items() if k.upper()==handoff.LOCAL_VIDEO_MEMORY_ENV}
-            assert tags==({handoff.LOCAL_VIDEO_MEMORY_ENV:"1"} if pilot else {})
-            stdout="NW05_VENDOR_ID=4318\nNW05_DEVICE_ID=10243\nNW05_PRESENTS=1\nNW05_PRESENT_SYNC_INTERVAL=1\n"
-            stdout+="NW14_SOURCE_WIDTH=1920\nNW14_SOURCE_HEIGHT=1080\nNW14_PRESENT_WIDTH=1920\nNW14_PRESENT_HEIGHT=1080\n"
-            if scenario!="legacy" and pilot:
-                stdout+="NW14_LOCAL_VIDEO_MEMORY_BYTES=0\n"
-            (folder/"stdout.bin").write_text(stdout,encoding="utf-8")
-            observed=("00000000:00000000" if scenario=="wrong_adapter" else luid)
-            (folder/"stderr.bin").write_text(f"NODEWERK_SELECTED_ADAPTER_LUID={observed}\n",encoding="utf-8")
-        return {"returncode":0,"timed_out":False,"presentmon":None}
-    report=handoff.run(root=root,output=tmp_path/"out",index_sha="d"*64,revision="e"*40,tree="f"*40,
-                       adapter_luid=luid,windows=True,collect_timing=True,execute=execute)
-    row=report["arms"]["common"]["metrics"]["vram_bytes"]
-    if scenario=="wrong_adapter":
-        assert row==handoff.unavailable("unqualified_native_playback") and calls==["visible"]
-    else:
-        assert calls==["visible","timing-01","timing-02","timing-03"]
-        if scenario=="qualified":
-            assert row["status"]=="observed" and row["bytes"]==0
-        else:
-            assert row==handoff.unavailable("not_emitted_by_native_player")

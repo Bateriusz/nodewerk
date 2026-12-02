@@ -462,50 +462,6 @@
       "backend": "not applicable",
       "implementation_state": "not_implemented",
       "decision": "omit"
-    },
-    {
-      "id": "nw.shader.film.surface_mask",
-      "production_need": "Animated world-space coverage band and tint without replacing its carrier",
-      "controls": [
-        "ordered potential sources and swept centers",
-        "linear, sine, or repeat remap",
-        "coverage window and edge tint"
-      ],
-      "animation": [
-        "exact action ticks"
-      ],
-      "downstream": [
-        "ordinary production film rays",
-        "Studio CPU oracle",
-        "Common/Fallback and optional DXR shader"
-      ],
-      "temporal": "stateless action-clock evaluation across seek and reverse; ray rejection continues within existing bounds",
-      "realization": "Shared production-v1 authored material member, not a legacy-name node or new ABI",
-      "backend": "CPU semantic oracle and Common SM6.0; candidate acceleration does not change semantics",
-      "implementation_state": "implemented",
-      "decision": "consolidate"
-    },
-    {
-      "id": "nw.shader.film.title_layers",
-      "production_need": "Legible editable display-space typography replacing unavailable legacy font and textures",
-      "controls": [
-        "authored string and normalized rectangle",
-        "RGBA",
-        "explicit start/end and separate fades"
-      ],
-      "animation": [
-        "presentation ticks independent of world retime"
-      ],
-      "downstream": [
-        "post-tone normal film composite",
-        "Studio CPU oracle",
-        "Common/Fallback and optional DXR"
-      ],
-      "temporal": "seeking is independent of prior frames; title composition intentionally excluded from pre-tone vendor or world History variants",
-      "realization": "Original authored procedural glyph cells; static unsigned coverage and bounded ordered alpha layering",
-      "backend": "CPU and Common SM6.0/DXR shader",
-      "implementation_state": "implemented",
-      "decision": "replace_implementation"
     }
   ],
   "unresolved_gaps": [

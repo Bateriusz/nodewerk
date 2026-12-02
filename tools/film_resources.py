@@ -2,11 +2,6 @@
 import math
 from collections import defaultdict
 from itertools import product
-import film_atmosphere
-import film_bloom
-import film_ray_intervals
-import film_surface_mask
-import film_front_panel
 import nwp_package as nwp
 
 # Common SM6 group shared limit (D3D12_CS_TGSM_REGISTER_COUNT*4).
@@ -18,9 +13,9 @@ GROUP_CACHE_TARGET = 8192
 MAX_GROUPS = 65535
 
 def group_cache_plan(radius, object_count, light_count, largest_emitter,
-                     frame_setup_work, candidate_work, *, mask_diagnostic=False):
+                     frame_setup_work, candidate_work):
     tile_slots = (8 + 2 * radius) ** 2
-    shared = tile_slots * ((20 if largest_emitter else 16) + 4*mask_diagnostic)
+    shared = tile_slots * (20 if largest_emitter else 16)
     # Each lane owns its tile and coverage slots; no shared append list.
     # Conservative aligned record sizes, including optional shared state.
     plan = {"cache_camera": False, "cache_frames": False, "cache_bvh": False,
@@ -154,16 +149,6 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.
     reach=max([rendering["max_distance"],*([l.range for l in scene.lights.values()] if rendering["shadows"] else [])])
     field_weight=cohort(boxes,(fields[o.geometry] for o in objects),reach)
-    masks=[scene.materials[o.material].surface_mask for o in objects]
-    live_mask_ids={o.material for o,m in zip(objects,masks,strict=True) if m}
-    mask_select=2+len(live_mask_ids)
-    motion_cache=scene.film_motion_cache
-    mask_cost=lambda m:film_surface_mask.contact_work(m,motion_cache)
-    if live_mask_ids:
-        mask_work=cohort(boxes,(mask_cost(m)+mask_select if m else 0 for m in masks),reach)
-        mask_lookup=cohort(boxes,(mask_select for _ in boxes),reach)
-    else:
-        mask_work=mask_lookup=0
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -210,15 +195,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     frame_limit=max(cost.values())
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
-                           sum(cost.values()),frame_cohort,mask_diagnostic=bool(live_mask_ids))
-    motion_bytes=film_surface_mask.CENTER_SLOT_BYTES*len(motion_cache)
-    motion_work=film_surface_mask.motion_prepare_work(motion_cache,math.prod(dispatch.thread_group))
-    cache["group_shared_bytes"]+=motion_bytes
+                           sum(cost.values()),frame_cohort)
     require("group shared bytes",cache["group_shared_bytes"],TGSM,
             "reduce bloom halo/active tile particles or split the pass")
-    if motion_cache:
-        cache.update(film_mask_center_slots=len(motion_cache),film_mask_center_group_bytes=motion_bytes,
-                     film_mask_center_setup_work_per_group=motion_work)
     # Keep the existing per-ray work envelope conservative even when frames
     # are cached. Charge the real eager group setup separately.
     # The cache now contains loads of already resolved records. All world
@@ -253,65 +232,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         for i,c in enumerate(shot_cost))
     history_work=(2*camera_work+len(scene.film_resets).bit_length()+1) if history and history.weight>0 else 0
 
-    # This branch reads named prepared lights directly, even if they are
-    # outside the ordinary light BVH or inactive. It replaces the regular
-    # light path for its material; retaining the old charge is conservative.
-    lobe_work=report.get("diffuse_lobe_hit_work",0)
     steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
-                               +(1+rendering["reflection_bounces"])*(light_nodes+light_work+lobe_work)+camera_work)
-    analytic=scene.film_analytic_plans
-    analytic_work=cohort(boxes,(
-        analytic[o.geometry].work+2*analytic[o.geometry].intervals*(mask_cost(m)+mask_select)
-        if m and o.geometry in analytic else 0 for o,m in zip(objects,masks,strict=True)),reach)
-    envelopes=scene.film_mask_envelopes
-    envelope_work=cohort(boxes,((envelopes[o.geometry].work+64*rendering["max_steps"]*bool(envelopes[o.geometry].amplitude))
-                         if m and o.geometry in envelopes else 0
-                         for o,m in zip(objects,masks,strict=True)),reach)
-    interval_proof_work=cohort(boxes,(
-        (film_ray_intervals.CELL_LIMIT*280+film_ray_intervals.VISIT_LIMIT*
-         (2*mask_cost(m)+16*len(envelopes[o.geometry].leaf.transforms))+
-         film_ray_intervals.BRACKET_PROBES*(2*mask_cost(m)+32*len(envelopes[o.geometry].leaf.transforms)))
-        if m and m.mode in ("linear","repeat") and o.geometry in envelopes and film_ray_intervals.eligible(envelopes[o.geometry])
-        else 0 for o,m in zip(objects,masks,strict=True)),reach)
-    steps += rendering["samples"]*rays*(analytic_work+envelope_work+interval_proof_work)
-    if mask_work:
-        # A mask can be sampled at every ray step, plus once for tint on
-        # accepted shading hits. Charge the bound, never expected sparsity.
-        steps += rendering["samples"]*(mask_work*(rays*rendering["max_steps"]+1+rendering["reflection_bounces"])
-                                       +rays*mask_lookup)
-    panel_constants=0
-    panel_report={}
-    panels=scene.film_front_panels
-    if panels:
-        # The real branch runs on every visited candidate, shading normal,
-        # and once in each refit leaf; a compiler switch may be linear.
-        select=2+len(panels)
-        selects=cohort(boxes,(select for _ in boxes),reach)
-        proof=cohort(boxes,(
-            film_front_panel.INTERSECTION_WORK+film_front_panel.MASK_CLASSIFICATION_WORK+mask_select+
-            film_front_panel.MASK_SOURCE_WORK*len(m.sources) if o.id in panels else 0
-            for o,m in zip(objects,masks,strict=True)),reach)
-        refit_selects=len(objects)*select
-        panel_steps=rendering["samples"]*(
-            rays*(selects+proof)+(1+rendering["reflection_bounces"])*select)+refit_selects
-        steps+=panel_steps
-        panel_constants=len(panels)*film_front_panel.CONSTANT_BYTES
-        panel_report={"analytic_panel_records":len(panels),"analytic_panel_constant_bytes":panel_constants,
-                      "analytic_panel_work_per_pixel":panel_steps}
+                               +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
-    optics=scene.film_shot_atmosphere
-    select_work,fog_work,transfer_work,optics_bytes=film_atmosphere.costs(optics)
-    optics_work=select_work+rendering["samples"]*fog_work+transfer_work
-    extra_post={}
-    if configured:=film_bloom.selected(optics):
-        layout=film_bloom.Layout(dispatch.width,dispatch.height)
-        extra_post=layout.report(configured)
-        require("colored-bloom RGBA32F and scratch bytes",layout.allocation_bytes,
-                min(policy_["max_surface_bytes"],nwp.MAX_BUFFER_BYTES),
-                "reduce the actual raster without changing the existing admitted bound")
-    post_bytes=extra_post.get("colored_bloom_constant_bytes",0)
-    steps=max(steps+motion_work+optics_work+extra_post.get("colored_bloom_work_per_pixel",0),history_work)
+    steps=max(steps,history_work)
     require("worst pixel traversal iterations",steps,policy_["max_pixel_iterations"],
             "partition distant geometry, reduce active ray work, or select a measured max_pixel_iterations")
     samples=report["scene_samples_per_pass"]*rendering["samples"]*report["max_scene_passes"]
@@ -324,25 +249,15 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     extra=4*len(scene.film_resets)+BRANCH.size*max(0,2*len(scene.lights)-1)+SHOT.size*len(scene.shots)+LIGHT.size*len(scene.lights)+EMITTER.size*len(emitters)+VELOCITY.size*sum(e.count for e in emitters)+WINDOW.size*sum(len(w) for w in [*enabled.values(),*lights.values()] if w)
     size=extra+HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
-    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size-optics_bytes-post_bytes-panel_constants)
+    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices
     size+=12*len(schedule)+4*len(indices)
     emitter_tests=passes*math.prod(report["dispatch_groups"])*tests
     require("emitter schedule lookups",emitter_tests,policy_["max_emitter_schedule_tests"],
             "stagger cues, allow storage for indexed activity, or select a measured dispatch schedule budget")
-    analytic_bytes=(sum(plan.constant_bytes for plan in analytic.values())+
-                    sum(item.constant_bytes for item in envelopes.values()))
-    require("immutable scene table and analytic constants",size+analytic_bytes+optics_bytes+post_bytes+panel_constants,available,
-            "reuse curves/materials or split the scene")
+    require("immutable scene table bytes",size,min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES),"reuse curves/materials or split the scene")
     return dict(report, historical_whole_frame_units=report["work_units"],work_units=steps,work_limit=policy_["max_pixel_iterations"],
                 units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
-                **extra_post,
-                **panel_report,
-                **({"shot_atmosphere_records":len(optics),"shot_atmosphere_constant_bytes":optics_bytes,
-                    "max_shot_atmosphere_work_per_pixel":optics_work} if optics else {}),
-                **({"analytic_masked_fields":len(analytic),"analytic_ray_work":analytic_work,
-                    "analytic_constant_bytes":analytic_bytes,"masked_envelope_work":envelope_work,"masked_interval_proof_work":interval_proof_work}
-                   if analytic or envelopes else {}),
                 candidate_frame_iterations=frame_cohort,max_hit_frame_iterations=frame_limit,camera_lookup_iterations=camera_work,history_lookup_iterations=history_work,light_lookup_iterations=light_work,
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
                 emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,

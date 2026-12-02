@@ -8,22 +8,15 @@ from pathlib import Path
 from typing import Any
 
 import geometry_dag
-import film_atmosphere
-import film_bloom
 import film_effects
 import film_resources
+import film_surfaces
 import film_scene_table as scene_table
 import nw13_geometry as geometry
 import nw13_history as history
 import nw13_particles as particles
 import nw13_scene as scenes
 import nwp_package as nwp
-import film_surface_mask
-import film_front_panel
-import film_diffuse_lobes
-import film_ray_analytic
-import film_ray_intervals
-import film_title_layers
 
 OPERATOR = "nw.shader.film"
 LIBRARY = "nw.geom.library"
@@ -133,20 +126,10 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     history_lanes = lanes if feedback else 0
     history_copy_bytes = 2 * pixels * 16 if feedback else 0
     hierarchy_tests = passes * samples * rays_per_sample * (2 * len(scene.objects) - 1) if production else 0
-    bindings,lobe_work=film_diffuse_lobes.admission_work(scene,production=production)
-    # This whole-frame accounting is also the qualification admission
-    # bound. Production rebinds work_units to the real per-pixel proof.
-    lobe_units=passes*samples*rendering["samples"]*(1+rendering["reflection_bounces"])*lobe_work
-    optics=scene.film_shot_atmosphere if production else ()
-    selector,fog,transfer,_=film_atmosphere.costs(optics)
-    optics_units=passes*(lanes*selector+samples*rendering["samples"]*fog+pixels*transfer)
     units = (field_units + 4 * hierarchy_tests + 32 * setup + 8 * box_tests + 16 * particles + candidate_tests + 4 * bloom_taps
              + 20 * tonemap_pixels + 32 * history_lanes + history_copy_bytes // 4
-             + passes * (16 * lanes + 4 * tile_slots)+lobe_units+optics_units)
+             + passes * (16 * lanes + 4 * tile_slots))
     return {
-        **({"max_shot_atmosphere_whole_frame_work":optics_units} if optics else {}),
-        **({"diffuse_lobe_bindings":bindings,"diffuse_lobe_hit_work":lobe_work,
-            "max_diffuse_lobe_whole_frame_work":lobe_units} if bindings else {}),
         "profile": dispatch.profile, "raster": list(dispatch.extent), "thread_group": list(dispatch.thread_group),
         "dispatch_groups": list(dispatch.groups), "rounded_lanes_per_pass": lanes,
         "tile_slots_per_pass": tile_slots,
@@ -200,20 +183,6 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
-def _environment(rendering, production):
-    if "environment" not in rendering:
-        return {}
-    value=rendering["environment"]
-    if not production or not isinstance(value,dict) or set(value)!={"sky_radiance","ambient_floor"}:
-        raise ValueError("film environment requires production-v1 sky_radiance and ambient_floor")
-    sky=value["sky_radiance"]
-    ambient=value["ambient_floor"]
-    if (not isinstance(sky,list) or len(sky)!=3 or any(type(v) not in (int,float) or not 0<=v<=1 for v in sky)
-            or type(ambient) not in (int,float) or not 0<=ambient<=1):
-        raise ValueError("film environment values must be finite RGB and ambient radiance in [0,1]")
-    return value
-
-
 def admit_film(document, root, **dispatch_options):
     tree, recipes = graph_geometry(document, root)
     settings = json.loads(root.params["production"][0])
@@ -249,15 +218,6 @@ def admit_film(document, root, **dispatch_options):
     ray_length = float(rendering["max_distance"])
     epsilon = float(rendering["epsilon"])
     production = dispatch.profile=="production-v1"
-    scene.film_environment = _environment(rendering, production)
-    prepare_centers=rendering.get("prepare_mask_centers",False)
-    if type(prepare_centers) is not bool or prepare_centers and not production:
-        raise ValueError("prepare_mask_centers requires a boolean and production-v1 when enabled")
-    scene.film_motion_cache=film_surface_mask.motion_layout(scene) if prepare_centers else {}
-    if not production:
-        if any(m.surface_mask for m in scene.materials.values()):
-            raise ValueError("surface masks require production-v1 film lowering")
-        film_diffuse_lobes.require_static_qualification(scene,settings,dispatch.profile)
     if production:
         if (type(steps) is not int or not 1<=steps<=0xfffffffe or not math.isfinite(ray_length)
                 or not 0<ray_length<=1e12 or not max(1e-5,ray_length*2**-24)<=epsilon<=0.05):
@@ -285,8 +245,6 @@ def admit_film(document, root, **dispatch_options):
     if production:
         timing=scenes.compile_film_timeline(scene,settings.get("transport_script",{}))
         emitter,enabled,lights=film_effects.read(scene,settings,timing)
-        if any(scene.materials[lane.material].surface_mask for lane in film_effects.lanes(emitter)):
-            raise ValueError("surface masks do not apply to particle sprite materials")
         scene.film_resets=history.reset_ticks(scene,timing)
         scene.film_lanes=(emitter,enabled,lights)
     elif "emitter" in settings.get("particles", {}):
@@ -304,46 +262,13 @@ def admit_film(document, root, **dispatch_options):
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
-    scene.film_front_panels=film_front_panel.admit(scene,recipes,profile=dispatch.profile,feedback=feedback is not None)
-    if scene.film_front_panels:
-        film_front_panel.require_candidate_bounds(scene.film_front_panels,scene.objects,
-                                                  _swept_candidate_bounds(scene,bounds,epsilon))
-    scene.film_shot_atmosphere=film_atmosphere.parse(
-        effects,scene.shots,production=production,feedback=feedback is not None)
-    title_source=effects.get("title_layers",[])
-    if film_title_layers.authored(effects) and (not production or feedback is not None):
-        raise ValueError("title layers and scene_fade require production-v1 without temporal feedback")
-    limits=film_resources.policy(rendering) if production else None
-    static_limit=min(limits["max_scene_bytes"],nwp.MAX_BLOB_BYTES) if limits else 0
-    titles=film_title_layers.parse(title_source,scene.duration_ticks,
-                                   work_limit=limits["max_pixel_iterations"] if limits else 0,static_limit=static_limit)
-    fade=film_title_layers.parse_scene_fade(effects["scene_fade"],scene.duration_ticks) if "scene_fade" in effects else None
-    scene.film_title_layers = titles
-    scene.film_scene_fade = fade
+    scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
     if production:
         scene.film_tree=_bounds_tree(scene,bounds,epsilon)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
-        targets={o.geometry for o in scene.objects.values() if scene.materials[o.material].surface_mask}
-        scene.film_analytic_plans=film_ray_analytic.compile_plans(recipes,targets,byte_budget=static_limit)
-        scene.film_mask_envelopes={k:e for k in targets if (e:=film_ray_analytic.fallback_envelope(recipes[k]))}
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
-        if titles or fade:
-            # Static text never comes from a buffer or per-pixel string
-            # scan. Budget the worst case, including every layer blend.
-            added = (16+64*len(titles) if titles else 0)+(8 if fade else 0)
-            count = workload["work_units"] + added
-            film_resources.require("worst pixel traversal and title iterations",count,workload["work_limit"],
-                                   "reduce title overlap or select a measured max_pixel_iterations")
-            literals=sum(8*len(layer.glyphs) for layer in titles)
-            film_resources.require("immutable scene and title constant bytes",
-                                   workload["scene_table_bytes"]+workload.get("analytic_constant_bytes",0)
-                                   +workload.get("shot_atmosphere_constant_bytes",0)
-                                   +workload.get("colored_bloom_constant_bytes",0)
-                                   +workload.get("analytic_panel_constant_bytes",0)+literals,static_limit,
-                                   "reuse authored text or select a measured max_scene_bytes")
-            workload.update(work_units=count, max_display_work_per_pixel=added,
-                            title_layers=len(titles), title_literal_bytes=literals)
+        workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy)
         import film_numeric
         # The configured scene-table envelope also bounds the offline camera
         # proof's record-sized work units; not a limit on authored shot count.
@@ -376,15 +301,11 @@ def project_inspection_rasters(document, root, dimensions):
                           emitter, settings.get("effects", {}), feedback)
         model["within_raster_limits"] = 1 <= width <= max_width and 1 <= height <= max_height
         model["within_work_limit"] = model["work_units"] <= model["work_limit"]
-        if scene.film_front_panels:
-            model["unsupported_profile"]="analytic_panel requires production-v1"
-        elif scene.film_shot_atmosphere:
-            model["unsupported_profile"]="shot_atmosphere requires production-v1"
         output.append(model)
     return output
 
 
-def _sdf(recipe, names, *, production=False, interval_rotation=False):
+def _sdf(recipe, names, *, production=False):
     p = recipe["parameters"]
     c = [names[x["id"]] for x in recipe["children"]]
     call = lambda i, v="p": f"{c[i]}({v})"
@@ -408,9 +329,6 @@ def _sdf(recipe, names, *, production=False, interval_rotation=False):
         return f"return {n(min(p['scale']))}*{call(0, 'p/' + n(p['scale']))};"
     if op == "rotate":
         axis = "xyz".index(p["axis"])
-        if interval_rotation:
-            angle=-math.radians(p["degrees"])
-            return f"return {call(0, f'rotateFrozenField(p,{axis}u,{n(math.sin(angle))},{n(math.cos(angle))})')};"
         return f"return {call(0, f'rotateAxis(p,{axis},-radians({n(p["degrees"])}))')};"
     if op in {"union", "intersection", "subtract", "smooth_union"}:
         a, b = call(0), call(1)
@@ -466,21 +384,6 @@ def film_timing(scene, settings):
     timeline = scenes.compile_film_timeline(scene, settings.get("transport_script", {}))
     _,onsets=film_effects.flashes(scene,settings,timeline)
     return timeline,onsets
-
-
-def native_proof_ticks(fixed, timeline, light_onsets):
-    """The actual finite capture inventory, including automatic obligations."""
-    required={"cut","freeze","reverse","resume"}
-    requested=[*fixed,*(event["presentation_tick"] for event in timeline.events
-                        if event["kind"] in required),*light_onsets]
-    if any(type(t) is not int or not 0<=t<=0xffffffff for t in requested):
-        raise ValueError("native proof ticks must be exact uint presentation times")
-    ticks=sorted(set(requested))
-    # Existing shared handoff inventory bound. Fail before any export or
-    # capture instead of emitting a sealed bundle the verifier cannot admit.
-    if not 1<=len(ticks)<=32:
-        raise ValueError(f"film requires 1..32 distinct native proof ticks after cuts, retimes and light onsets; got {len(ticks)}")
-    return ticks
 
 
 def compile_film_song(song, document):
@@ -627,14 +530,6 @@ def _packed_functions(scene,names):
         f"#define OBJECT_COUNT {len(scene.objects)}u",
         TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
         TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
-        film_surface_mask.emit(scene, _literal, motion_cache=scene.film_motion_cache),
-        (TEMPLATE.with_name("film_ray_analytic.hlsl").read_text(encoding="utf-8")
-         + "\n" + film_ray_analytic.emit(scene.film_analytic_plans,fields,_literal)
-         + "\n" + film_ray_analytic.emit_envelopes(scene.film_mask_envelopes,fields,_literal,
-                  {key for key,env in scene.film_mask_envelopes.items() if film_ray_intervals.eligible(env)})
-         + "\n" + TEMPLATE.with_name("film_ray_intervals.hlsl").read_text(encoding="utf-8")
-         + "\n" + film_ray_intervals.emit(scene,fields,_literal,motion_cache=scene.film_motion_cache))
-        if any(scene.materials[o.material].surface_mask for o in scene.objects.values()) else "",
         *(f"[noinline] float packedField{i}(float x,float y,float z)"
           f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
         "float objectFieldScalar(uint field,float x,float y,float z){switch(field){",
@@ -775,39 +670,6 @@ def _film_profile_source(template, *, production):
     return "".join(selected)
 
 
-def _film_atmosphere_source(template,rows):
-    """Specialize the same Main body without changing unconfigured shader bytes."""
-    if not rows:
-        return template
-    sample_head="float3 sceneSample(int2 pixel,float2 jitter,Camera cam,uint t,uint stateBase,"
-    pixel_head="float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,"
-    sample_call="sceneSample(pixel,jitter,cam,t,stateBase,"
-    pixel_call="value=scenePixel(pixelCoord,cam,t,stateBase,"
-    primary="    float3 color=miss(ray);\n    depth=1e20;\n"
-    hit="        depth=hit.distance*projection;\n"
-    finish="    return color;\n}\n"+pixel_head
-    setup="    uint stateBase=preparedBase(t), action=preparedScene.Load(stateBase+56);\n"
-    tone=("    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));\n"
-          "#if TONEMAP_ENABLED\n"
-          "    color=max(color,0)*EXPOSURE;\n"
-          "    color=pow(color/(1+color),1.0/GAMMA);\n"
-          "#endif\n")
-    for old,new in (
-        (sample_head,film_atmosphere.emit(rows,_literal)+sample_head+"FilmOptics optics,"),
-        (primary,primary+"    float primaryDistance=-1.0;\n"),
-        (hit,hit+"        primaryDistance=hit.distance;\n"),
-        (finish,"    return filmFog(color,primaryDistance,optics);\n}\n"+pixel_head),
-        (pixel_head,pixel_head+"FilmOptics optics,"),
-        (sample_call,sample_call+"optics,"),
-        (setup,setup+"    FilmOptics optics=filmOptics(t);\n"),
-        (pixel_call,pixel_call+"optics,"),
-        (tone,"    if((optics.flags&4u)!=0u)color=filmDirectLinear(color);\n"
-              "    else {\n"+tone+"    }\n"),
-    ):
-        template=_specialize_once(template,old,new)
-    return template
-
-
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None):
     (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
@@ -824,16 +686,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         if identifier in solid_ids:continue
         solid_ids.add(identifier);todo.extend(c["id"] for c in recipes[identifier]["children"])
     names = {key: f"field{i}" for i, key in enumerate(sorted(solid_ids))}
-    frozen_roots={key for key,env in scene.film_mask_envelopes.items() if film_ray_intervals.eligible(env)} if production else set()
-    frozen_rotations=set()
-    for key in frozen_roots:
-        node=recipes[key]
-        while node["operator"] in ("nw.geom.translate","nw.geom.rotate"):
-            if node["operator"]=="nw.geom.rotate":
-                frozen_rotations.add(node["id"])
-            node=node["children"][0]
     solid_functions = "\n".join(
-        f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production,interval_rotation=key in frozen_rotations)}}}"
+        f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
     timing, onsets = film_timing(scene, settings)
@@ -864,33 +718,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         envelope=4*(extent+(rendering["reflection_bounces"]+2)*(rendering["max_distance"]+16*rendering["epsilon"]))
         if math.isfinite(envelope) and envelope<=1048576:
             refit_coord_limit=envelope
-    titles=film_title_layers.emit(scene.film_title_layers,_literal)
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
-    if scene.film_motion_cache:
-        # The same immutable stateBase/action used for every contact in this
-        # invocation, including a History predecessor Main. All workgroup
-        # lanes initialize before the existing preload barrier and tile loop.
-        ready="    uint stateBase=preparedBase(t), action=preparedScene.Load(stateBase+56);\n"
-        barrier="#if FILM_CACHE_CAMERA || FILM_CACHE_FRAMES || FILM_CACHE_BVH || FILM_CACHE_LIGHTS\n"
-        template=_specialize_once(template,ready,ready+"    prepareFilmMaskCenters(lane,action);\n")
-        template=_specialize_once(template,barrier,"#if 1 /* Mask sources require the preload barrier. */\n")
-    template=_film_atmosphere_source(template,scene.film_shot_atmosphere)
-    if environment:=scene.film_environment:
-        template=_specialize_once(template,"float3(0.10,0.14,0.22)",_literal(environment["sky_radiance"]))
-        template=_specialize_once(template,"0.025+m.base",_literal(environment["ambient_floor"])+"+m.base")
-    composite=_title_composite(scene,"pixel.xy")
-    if (post:=film_bloom.selected(scene.film_shot_atmosphere)) and composite:
-        main="/* FILM_TITLE_COMPOSITE */"
-        template=_specialize_once(template,main,
-            "    if(filmBloomConfig(t).active==0u){\n"+composite+"    }\n")
-        template=_specialize_once(template,"struct FilmOptics {",
-            film_bloom.selector(post,_literal)+"struct FilmOptics {")
-    else:
-        template=template.replace("/* FILM_TITLE_COMPOSITE */",composite)
-    template=_specialize_once(template,"    /* FILM_DIFFUSE_LOBES */\n",film_diffuse_lobes.emit(scene,_literal,production))
-    preparation=TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else ""
-    template,preparation=film_front_panel.specialize(template,preparation,scene.film_front_panels,scene.objects,_specialize_once)
-    return template.replace("/* FILM_SETTINGS */", "\n".join(
+    source = template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
             "FILM_DURATION_TICKS": scene.duration_ticks,
@@ -901,7 +730,6 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
                 "FILM_STEP_TICKS":history.STEP_TICKS,
-                "FILM_SURFACE_MASKS":int(any(scene.materials[o.material].surface_mask for o in scene.objects.values())),
                 "REFIT_COORD_LIMIT":_literal(refit_coord_limit),
                 "FILM_CACHE_CAMERA":int(usage["cache_camera"]),
                 "FILM_CACHE_FRAMES":int(usage["cache_frames"]),
@@ -920,25 +748,9 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         _packed_functions(scene,names) if production else _objects(scene,bounds,recipes,names,rendering["epsilon"],shared=shared),
         f"#define LIGHT_COUNT {len(scene.lights)}u" if production else _lights(scene,settings,onsets),
         "" if production else _qualification_particle_code(emitter,scene),
-    )) + ("\n" + titles if titles else "")).replace("/* FILM_PREPARATION */",preparation).replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
+    ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
-
-
-def _title_composite(scene,coord):
-    composite=""
-    if scene.film_scene_fade:
-        a,b=scene.film_scene_fade
-        composite=f"    if(t>{a}u)color*=float({b}u-min(t,{b}u))/{_literal(b-a)};\n"
-    if scene.film_title_layers:
-        composite+=f"    color=filmTitlePixel(color,{coord},t);\n"
-    return composite
-
-
-def emit_bloom_stage(scene,layout,entry):
-    template=TEMPLATE.with_name("film_bloom.hlsl").read_text(encoding="utf-8")
-    return film_bloom.emit(template,entry,layout,film_bloom.selected(scene.film_shot_atmosphere),
-                           scene.duration_ticks,_literal,film_title_layers.emit(scene.film_title_layers,_literal),
-                           _title_composite(scene,"xy"))
+    return film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
 
 
 def reconstruction_jitter_source():
@@ -960,11 +772,9 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     No always-on code or shader-identity changes in the independent Common
     path. The caller admits an actual internal-resolution production graph.
     """
-    effects=json.loads(root.params["production"][0]).get("effects",{})
-    film_title_layers.require_vendor_compatible(effects)
-    film_atmosphere.require_vendor_compatible(effects)
-    film_surface_mask.require_vendor_status_compatible(json.loads(root.params["scene"][0]))
     source=emit(document, root, entry_point=entry_point, **dispatch)
+    if "#define SURFACE_CENTER " in source:
+        raise ValueError("analytic surface reconstruction guides not implemented")
     if "#define RAY_SAMPLES " not in source:
         raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
     source=_specialize_once(source, "float3 sceneSample(", reconstruction_jitter_source()+"\nfloat3 sceneSample(")
@@ -1019,8 +829,7 @@ class FrameOracle:
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
-                                             production_resources=dispatch.profile=="production-v1",
-                                             **self.scene.film_environment, **{
+                                             production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
                                             "shadows", "reflection_bounces", "miss_radiance")
         })
@@ -1041,45 +850,26 @@ class FrameOracle:
         x0,y0,x1,y1 = region or (0, 0, self.width, self.height)
         if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
             raise ValueError("reference crop outside film raster")
+        surface=self.scene.film_surfaces
+        if surface and surface["screen"] is not None:
+            from film_surface_screen import render
+            return render(self.renderer,surface["screen"],tick,action,
+                          scenes.camera_state(self.scene,tick,action_tick=action),(x0,y0,x1,y1))
         radius = self.settings.get("effects", {}).get("bloom", {}).get("radius", 0)
-        optics=film_atmosphere.at(self.scene.film_shot_atmosphere,tick)
-        post=optics.bloom if optics else None
-        rect=(x0,y0,x1,y1)
-        if post:
-            layout=film_bloom.Layout(self.width,self.height)
-            (bx,by,br,bb),_=film_bloom.crop_plan(layout,rect)
-        else:
-            bx,by,br,bb=rect
-        left,top,right,bottom = (max(0,bx-radius), max(0,by-radius),
-                                 min(self.width,br+radius), min(self.height,bb+radius))
+        left,top,right,bottom = (max(0,x0-radius), max(0,y0-radius),
+                                 min(self.width,x1+radius), min(self.height,y1+radius))
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
-        image, depth = self.renderer.render_region(tick, expanded, action_tick=action,
-                                                   light_gain=self.light_gains(tick), fog=optics.fog if optics else None)
-        incomplete={i for i in range(w*h) if image[i*4+3]<0}
+        image, depth = self.renderer.render_region(tick, expanded, action_tick=action, light_gain=self.light_gains(tick))
         for emitter in film_effects.lanes(self.emitter):
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
-        image = (film_atmosphere.direct_transfer(image) if optics and optics.direct else
-                 nw13_production._tone_image(self.settings,image,w,h))
-        # Tone/particles establish ordinary RGBA, then restore unresolved
-        # input dependencies (also any value sampled by the bloom halo).
-        for i in incomplete:
-            ix,iy=i%w,i//w
-            for y in range(max(0,iy-radius),min(h,iy+radius+1)):
-                for x in range(max(0,ix-radius),min(w,ix+radius+1)):
-                    j=y*w+x
-                    image[j*4+3]=-1.
-                    depth[j]=-1.
-        if post:
-            image,depth=film_bloom.compose(layout,post,image,depth,expanded,rect)
-        elif expanded != rect:
+        image = nw13_production._tone_image(self.settings, image, w, h)
+        if expanded != (x0,y0,x1,y1):
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
             depth = [depth[i] for i in indexes]
-        film_title_layers.fade_scene(image,tick,self.scene.film_scene_fade)
-        film_title_layers.composite(self.scene.film_title_layers,tick,self.width,self.height,image,(x0,y0,x1,y1))
         return image, depth, scenes.camera_state(self.scene, tick, action_tick=action)
 
     def render_crop(self, tick, region):
@@ -1114,9 +904,7 @@ class FrameOracle:
                     cache[x,y] = self.sample(past, (x,y,x+1,y+1))
                 previous,zbuf,_ = cache[x,y]
                 index = 0
-            if zbuf[index]<0:
-                pixels[i*4+3]=-1.
-            elif abs(zbuf[index]-z) <= self.feedback.depth_tolerance:
+            if abs(zbuf[index]-z) <= self.feedback.depth_tolerance:
                 history.blend_sample(pixels, i, previous, index, self.feedback.weight)
         return pixels
 
@@ -1193,7 +981,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings")
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces")
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:

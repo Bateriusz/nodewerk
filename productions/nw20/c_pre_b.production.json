@@ -1,0 +1,300 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "nw20.c_pre_b",
+  "title": "the cube - c_pre_b (visual shot)",
+  "implementation_base": "80db0278eb7389176d3695ad56f654f54fd3206d",
+  "graph": "productions/nw20/c_pre_b.nwgraph",
+  "geometry": "productions/nw20/c_pre_b.geometry.json",
+  "scene": "productions/nw20/c_pre_b.scene.json",
+  "song": "productions/nw20/c_pre_b.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 1,
+    "max_distance": 2048,
+    "epsilon": 0.002,
+    "shadows": false,
+    "reflection_bounces": 0,
+    "miss_radiance": [
+      0,
+      0,
+      0
+    ],
+    "tolerances": {
+      "max_abs_channel_error": 0.02,
+      "rmse": 0.01
+    },
+    "regions": [
+      {
+        "name": "center",
+        "rect": [
+          0.25,
+          0.25,
+          0.75,
+          0.75
+        ],
+        "minimum_luma": 0,
+        "maximum_luma": 1
+      }
+    ]
+  },
+  "analytic_surfaces": {
+    "objects": {
+      "grid-y": {
+        "kind": "stack",
+        "axis": 1,
+        "count": 32,
+        "spacing": 1,
+        "masked": true,
+        "flat": false
+      },
+      "grid-z": {
+        "kind": "stack",
+        "axis": 2,
+        "count": 32,
+        "spacing": 1,
+        "masked": true,
+        "flat": false
+      },
+      "grid-x": {
+        "kind": "stack",
+        "axis": 0,
+        "count": 32,
+        "spacing": 1,
+        "masked": true,
+        "flat": false
+      },
+      "outer-shell": {
+        "kind": "shell",
+        "facing": "outward",
+        "masked": true,
+        "flat": false
+      },
+      "sky-shell": {
+        "kind": "shell",
+        "facing": "inward",
+        "masked": false,
+        "flat": true
+      }
+    },
+    "field": {
+      "centers": [
+        {
+          "position": [
+            -0.2,
+            0.2,
+            0
+          ],
+          "strength": 1,
+          "motion": [
+            {
+              "axis": 0,
+              "amplitude": -0.1,
+              "cycles": 2,
+              "phase_turns": 0.25
+            },
+            {
+              "axis": 1,
+              "amplitude": 0.1,
+              "cycles": 2,
+              "phase_turns": 0.25
+            }
+          ]
+        },
+        {
+          "position": [
+            -0.21000000834465027,
+            0,
+            0
+          ],
+          "strength": 0.4699999988079071,
+          "motion": [
+            {
+              "axis": 1,
+              "amplitude": 3,
+              "cycles": 2,
+              "phase_turns": 0
+            }
+          ]
+        },
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "strength": 0.3700000047683716,
+          "motion": [
+            {
+              "axis": 0,
+              "amplitude": -9,
+              "cycles": 0.3,
+              "phase_turns": 0.25
+            }
+          ]
+        },
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "strength": 0,
+          "motion": []
+        }
+      ],
+      "time_range": [
+        0.0000010656813782539132,
+        1.0000008389751116
+      ],
+      "waveform": "sine",
+      "amplitude": 0.30000001192092896,
+      "bias": [
+        0,
+        0
+      ],
+      "visible": [
+        0.320000022649765,
+        0.7050000131130219
+      ],
+      "tint_interval": [
+        0.6950000133365393,
+        0.7050000131130219
+      ],
+      "tint": [
+        0.7058823529411765,
+        0,
+        0
+      ]
+    },
+    "ambient": [
+      0,
+      0,
+      0
+    ],
+    "lights": [
+      {
+        "kind": "point",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "range": 15.204999923706055,
+        "front": [
+          0.06274509803921569,
+          0.3137254901960784,
+          0.40784313725490196
+        ],
+        "middle": [
+          0.9176470588235294,
+          1.125,
+          0
+        ],
+        "back": [
+          0,
+          0.18823529411764706,
+          0.18823529411764706
+        ]
+      },
+      {
+        "kind": "point",
+        "position": [
+          -7.875000476837158,
+          -0.375,
+          -0.375
+        ],
+        "range": 2.5,
+        "front": [
+          0,
+          0,
+          0
+        ],
+        "middle": [
+          0,
+          0,
+          0
+        ],
+        "back": [
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "fog": {
+      "near": 3.9850001335144043,
+      "range": 26.25,
+      "density": 0.937999963760376,
+      "color": [
+        0.7058823529411765,
+        1,
+        1
+      ]
+    },
+    "screen": {
+      "ssao": {
+        "minimum": 0.11599999666213989,
+        "maximum": 1,
+        "radius": 0.21300001442432404,
+        "normal_threshold": 0.8530000448226929,
+        "samples": 16,
+        "intensity": 1,
+        "color": [
+          0,
+          0,
+          0
+        ]
+      },
+      "bloom": {
+        "highlight": [
+          0.6549019607843137,
+          0.6549019607843137,
+          0.6549019607843137
+        ],
+        "mask": [
+          1,
+          1,
+          1
+        ],
+        "mask_amplitude": 1,
+        "mask_bias": 0,
+        "blur_radius": 50,
+        "blur_amplitude": 2,
+        "color": [
+          0,
+          1,
+          1
+        ],
+        "amplitude": 5.328000068664551,
+        "screen": [
+          1,
+          1,
+          1
+        ],
+        "composition": "add"
+      }
+    }
+  },
+  "effects": {},
+  "fixed_ticks": [
+    0,
+    164571,
+    329143,
+    493715,
+    658286
+  ],
+  "optional_requests": [
+    "dxr_inline_ray_query"
+  ],
+  "presentation": {
+    "mode": "native-client"
+  },
+  "provenance": {
+    "reference": "Farbrausch fr-062: the cube, c_pre_b, CC BY-SA 3.0",
+    "scope": "Source-derived isolated visual shot; original-player comparison pending. Silent procedural clock, not the original music."
+  }
+}

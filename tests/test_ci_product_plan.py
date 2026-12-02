@@ -23,6 +23,27 @@ def test_owned_plans():
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
     for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
 
+def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_receipt():
+    for path in ("tools/nw20/timeline.mjs", "docs/nw20/pilot-semantics.json",
+                 "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
+                 "schemas/nw13-scene.v1.json", "tools/nw13_scene.py", "tests/test_nw13_nw20_camera.py",
+                 ".gitattributes", ".github/workflows/ci.yml", "unclassified-input"):
+        p=plan([path])
+        assert p["nw20_reference"] and p["jobs"]["portable-contracts"], path
+    for unrelated in ("docs/nw20/README.md", "fixtures/nw14/hotel_corridor.production.json"):
+        assert not plan([unrelated])["nw20_reference"], unrelated
+    for event in ("push", "schedule", "workflow_dispatch", "pull_request"):
+        assert plan([],event)["nw20_reference"]
+    assert pp.make("pull_request", ["README.md"], "a"*40, "b"*40, "c"*40,
+                   bad_diff=pp.DIFF_FALLBACK)["nw20_reference"]
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    portable=ci.split("\n  portable-contracts:\n",1)[1].split("\n  cpu-reference:\n",1)[0]
+    assert portable.count("if: fromJSON(needs.plan.outputs.plan).nw20_reference")==2
+    assert (portable.index("Verify pinned catalog regeneration") <
+            portable.index("Verify NW-20 reference evidence") <
+            portable.index("node --test tools/nw20/{inspect_reference,pilot_reference,timeline}.test.mjs") <
+            portable.index("receipt --job portable-contracts"))
+
 @pytest.mark.parametrize("path", [
     "shaders/nw13/nw17_film_guides.hlsl", "tools/nw13_film.py",
     "productions/nw15/latchkey.nwgraph", "productions/nw15/latchkey.song.json",
@@ -576,7 +597,8 @@ def test_derived_studies_are_native_targets_with_tracked_authority():
     from production_targets import select
     targets,_=select([])
     indexed={t["id"]:t for t in targets}
-    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra"):
+    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra",
+                       "nw20.c_pre_ab","nw20.c_intro","nw20.c_pre_aa","nw20.c_pre_b","nw20.c_pre_c"):
         t=indexed[identifier]
         d=json.loads((ROOT/t["manifest"]).read_text())
         assert t["graph_authority"]=="derived-from-tracked-json"

@@ -152,9 +152,7 @@ def composite(current, previous, *, width, height, weight, depth_tolerance):
         if source:
             x,y,z = source
             old = y*width+x
-            if previous_depth[old]<0:
-                result[pixel*4+3]=-1.
-            elif abs(previous_depth[old] - z) <= depth_tolerance:
+            if abs(previous_depth[old] - z) <= depth_tolerance:
                 blend_sample(result, pixel, previous_pixels, old, weight)
     return result
 
@@ -177,16 +175,6 @@ def emit_composite(spec, scene, timing, width, height, *, packed=False, reconstr
         {
             Camera now = readPreparedCamera(0u);
             Camera before = readPreparedCamera(preparedStride());""")
-    if packed and any(scene.materials[o.material].surface_mask for o in scene.objects.values()):
-        template=template.replace("    uint p = (id.x + id.y*WIDTH)*4;",
-                                  "    bool incomplete=false;\n    uint p = (id.x + id.y*WIDTH)*4;")
-        template=template.replace("    float depth = asfloat(currentFrame[p+3]);",
-                                  "    float depth = asfloat(currentFrame[p+3]);\n    incomplete=depth<0.0;")
-        old="if (abs(asfloat(previousFrame[word+3])-z) <= DEPTH_TOLERANCE) {"
-        template=template.replace(old,"float oldDepth=asfloat(previousFrame[word+3]);\n"
-                                 "                        incomplete |= oldDepth<0.0;\n"
-                                 "                        if (abs(oldDepth-z) <= DEPTH_TOLERANCE) {")
-        template=template.replace("float4(color,1)","float4(color,incomplete?-1.0:1.0)")
     if reconstruction:
         if not packed:
             raise ValueError("DLSS/DLAA sampled History requires prepared production cameras")

@@ -83,72 +83,6 @@
         }
       ]
     },
-    "nw19.the_cube": {
-      "manifest": "productions/nw19/the-cube.production.json",
-      "graph_authority": "imported",
-      "additional_inputs": [
-        {
-          "path": "productions/nw19/the-cube.cues.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/README.md",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/initial-gap-matrix.md",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/kb-reference-preview.v1.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/production-coverage.v1.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/fidelity.md",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/fidelity-semantics.v1.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/coverage.py",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw19/sopho-ab.v1.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/author.py",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/source_lattice.py",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/source_tilt.py",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/clock.py",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/sopho_score.py",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw19/evidence.py",
-          "role": "reference-metadata"
-        }
-      ]
-    },
     "scale.latchkey": {
       "manifest": "fixtures/film-scale/latchkey.study.json",
       "graph_authority": "derived-from-tracked-json",
@@ -178,6 +112,92 @@
       "manifest": "fixtures/film-scale/detail-umbra.study.json",
       "graph_authority": "derived-from-tracked-json",
       "additional_inputs": []
+    },
+    "nw20.c_pre_ab": {
+      "manifest": "productions/nw20/c_pre_ab.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/pilot-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/pilot-camera.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/pilot-semantics.md",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_intro": {
+      "manifest": "productions/nw20/c_intro.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/regular-grid-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/regular-grid-shots.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/regular_grid_shots.mjs",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_pre_aa": {
+      "manifest": "productions/nw20/c_pre_aa.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/regular-grid-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/regular-grid-shots.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/regular_grid_shots.mjs",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_pre_b": {
+      "manifest": "productions/nw20/c_pre_b.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/regular-grid-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/regular-grid-shots.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/regular_grid_shots.mjs",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_pre_c": {
+      "manifest": "productions/nw20/c_pre_c.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "tools/nw20/morph_grid.mjs",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/morph_shot.mjs",
+          "role": "reference-metadata"
+        }
+      ]
     }
   },
   "reference_sources": [

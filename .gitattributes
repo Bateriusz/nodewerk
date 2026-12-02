@@ -8,12 +8,6 @@ fixtures/nw13/evidence/*.json text eol=lf
 fixtures/nw13/**/*.ppm -text
 # New original film sources are compared to the exact tracked byte streams.
 productions/nw15/*.json text eol=lf
-productions/nw19/*.json text eol=lf
-# NW-19 inventories record the catalogue blob hash; their checks compare exact bytes.
-references/operator_catalog/werkkzeug4.json text eol=lf
-docs/nw19/*.inventory.v1.json text eol=lf
-docs/nw19/production-coverage.v1.json text eol=lf
-docs/nw19/fidelity-semantics.v1.json text eol=lf
 # Capacity-study source bytes must also match the tracked Git blobs on Windows.
 fixtures/film-scale/*.json text eol=lf
 # Native comparisons check working recipe bytes against published Git blobs.
@@ -51,11 +45,10 @@ docs/scalability/limit-register-v1.md text eol=lf
 docs/scalability/audio.md text eol=lf
 docs/architecture/0012-production-scale.md text eol=lf
 docs/scalability/measurement-protocol.md text eol=lf
-# Package and NFS1 readers are also delivered verbatim in isolated handoffs.
+# The NFS1 portable reader is also delivered verbatim in isolated handoffs.
 tools/film_numeric.py text eol=lf
 tools/film_wire_numeric.py text eol=lf
 tools/film_scene_table.py text eol=lf
-tools/film_bloom.py text eol=lf
 tools/nw13_physical_film.py text eol=lf
 src/package/film_scene_wire.h text eol=lf
 tests/test_nw13_film_numeric.py text eol=lf
@@ -83,9 +76,20 @@ shaders/nw13/nw17_film_jitter.hlsl text eol=lf
 shaders/nw17/reconstruction_io.hlsl text eol=lf
 tools/nw17_reconstruction.py text eol=lf
 
-# Finite production-film rectangles use the same scene data on every host.
-tools/film_front_panel.py text eol=lf
-tools/nw13_scene.py text eol=lf
-schemas/nw13-scene.v1.json text eol=lf
-tests/test_nw13_front_panel.py text eol=lf
-docs/architecture/0018-finite-film-panels.md text eol=lf
+# NW-20 reference identity and regenerable authoring inputs must retain LF.
+references/operator_catalog/werkkzeug4.json text eol=lf
+tools/nw20/*.mjs text eol=lf
+docs/nw20/*.json text eol=lf
+tests/test_nw13_nw20_camera.py text eol=lf
+
+# NW-20 native authored sources and analytic surface lowering.
+productions/nw20/*.json text eol=lf
+tools/film_surfaces.py text eol=lf
+tests/test_nw13_analytic_surfaces.py text eol=lf
+
+# NW-20 surface post source and native wire regression
+tools/film_surface_screen.py text eol=lf
+shaders/nw13/film_surface_screen.hlsl text eol=lf
+tests/test_nw13_film_numeric.py text eol=lf
+tools/film_heightfield.py text eol=lf
+shaders/nw13/film_heightfield.hlsl text eol=lf

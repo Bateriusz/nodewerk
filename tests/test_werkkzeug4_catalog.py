@@ -1,8 +1,6 @@
 """Focused source-inventory checks; no Farbrausch checkout required."""
 
 from pathlib import Path
-import hashlib
-import json
 import sys
 import tempfile
 import unittest
@@ -10,9 +8,6 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from werkkzeug4_catalog import build_catalog, parse_ops, serialize_catalog
-from reference.wz4_inspect import Read, SHA256, document, serialize_inventory
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Werkkzeug4CatalogTests(unittest.TestCase):
@@ -94,47 +89,6 @@ class Werkkzeug4CatalogTests(unittest.TestCase):
         self.assertEqual(json.loads(result), catalog)
         self.assertEqual(result, serialize_catalog(catalog))
         self.assertEqual(sum('"key"' in line for line in result.splitlines()), 2)
-
-    def test_cube_reference_inventory_binds_playback_and_editable_text(self):
-        party, text = [json.loads((ROOT / "docs" / "nw19" / name).read_bytes())
-                       for name in ("fr-062_party.inventory.v1.json", "fr-062_texts_kb.inventory.v1.json")]
-        catalogue = (ROOT / "references" / "operator_catalog" / "werkkzeug4.json").read_bytes()
-        catalogue_digest = hashlib.sha256(catalogue).hexdigest()
-        for inventory in (party, text):
-            self.assertEqual(inventory["source_sha256"], SHA256[inventory["source"]])
-            self.assertEqual(inventory["catalogue_sha256"], catalogue_digest)
-            self.assertEqual(json.loads(serialize_inventory(inventory)), inventory)
-            rows = {r["id"]: r for page in inventory["pages"] for r in page["shown"]}
-            self.assertTrue(all(e["to"] in rows for row in rows.values() for e in row["dependencies"]))
-            self.assertTrue(all("script" not in row and "strings" not in row for row in rows.values()))
-        self.assertEqual(party["roots"]["root"], "p05/s018")
-        self.assertEqual(party["clock"]["duration_beats"], 504)
-        self.assertEqual(len(party["playback_static_reachability"]), 395)
-        party_rows = {r["id"]: r for p in party["pages"] for r in p["shown"]}
-        primary = sorted((r["clip"]["start_beat"], r["clip"]["length_beats"])
-                         for key in party["playback_static_reachability"]
-                         if (r := party_rows[key]).get("clip") and not key.startswith("p15/"))
-        start = 0
-        self.assertEqual(len(primary), 15)
-        for beat, length in primary:
-            self.assertEqual(start, beat)
-            self.assertGreater(length, 0)
-            start += length
-        self.assertEqual(start, 504)
-        images = {party_rows[k]["texture_asset"] for k in party["playback_static_reachability"]
-                  if party_rows[k]["operator"] == "Import"}
-        self.assertEqual(len(images), 8)
-        self.assertTrue(images <= set(party["texture_writers"]) | set(text["texture_writers"]))
-
-    def test_cube_record_reader_is_bounded_and_fails_closed(self):
-        with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "fr-062_party.wz4"
-            path.write_bytes(b"<<<<\x07\x00\x04\x00\x0b\x00\x00\x00")
-            with self.assertRaisesRegex(ValueError, "truncated"):
-                document(path)
-            path.write_bytes(b"\x00" * (1024**2 + 1))
-            with self.assertRaisesRegex(ValueError, "admitted reference size"):
-                Read(path)
 
 
 if __name__ == "__main__":

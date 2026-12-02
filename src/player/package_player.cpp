@@ -122,7 +122,6 @@
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "gpu_stage_profile.h"
 #endif
-#include "nw13/ray_search_status.h"
 #if defined(NW13_INLINE_RAY)
 #include "nw13/inline_ray.h"
 #endif
@@ -7011,21 +7010,6 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     D3D12_RANGE empty{0u, 0u};
     readback->Unmap(0u, &empty);
     release_now();
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
-    // A masked production search that cannot certify a miss leaves the
-    // exact negative-alpha marker. Check explicit readbacks, not live frames.
-    if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
-                    [](const auto& p) { return p.type == "film_scene_v1"; })) {
-        const auto unresolved_pixels =
-            film::CountUnresolvedPixels(bytes->data(), bytes->size());
-        if (unresolved_pixels != 0u) {
-            return Fail(ExitCode::ComputeVerificationFailed, "readback",
-                        "film_ray_search_incomplete", "unresolved_pixels",
-                        "0", std::to_string(unresolved_pixels), "readback",
-                        "masked ray search exceeded its finite field budget");
-        }
-    }
-#endif
     return ExitCode::Success;
 #else
     return Fail(ExitCode::InvalidArguments, "readback",
@@ -7652,32 +7636,6 @@ ExitCode PackagePlayer::initializeFromFile(const char* package_path) {
         package_sha256_ = loaded.package_sha256;
     }
     return code;
-}
-
-bool PackagePlayer::sample_local_video_memory(std::uint64_t* bytes) const noexcept {
-#if defined(_WIN32)
-    if (bytes == nullptr || !initialized_ || platform_ == nullptr ||
-            platform_->adapter == nullptr || platform_->device == nullptr) {
-        return false;
-    }
-    IDXGIAdapter3* adapter3 = nullptr;
-    if (FAILED(platform_->adapter->QueryInterface(IID_PPV_ARGS(&adapter3))) ||
-            adapter3 == nullptr) {
-        return false;
-    }
-    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-    const auto status = adapter3->QueryVideoMemoryInfo(
-        0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
-    adapter3->Release();
-    if (FAILED(status)) {
-        return false;
-    }
-    *bytes = info.CurrentUsage;
-    return true;
-#else
-    (void)bytes;
-    return false;
-#endif
 }
 
 #if NW_PACKAGE_AUDIO

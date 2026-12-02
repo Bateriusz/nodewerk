@@ -47,11 +47,6 @@ def test_fullhd_source_graph_and_portable_package(tmp_path, monkeypatch):
     generated = (tmp_path/"export"/"common.player.cpp").read_text()
     for fragment in ('#include "player/film_benchmark.h"', "bench.Start()", "bench.Begin()", "bench.End(", "bench.Report(", "config.record_present_qpc = audio_evidence", "NW14_ETW_GUARD_PRESENTS=6", "player.allocation_stats().present_qpc_before"):
         assert fragment in generated
-    assert 'audio_evidence && !has_explicit_tick && !config.headless' in generated
-    assert 'GetEnvironmentVariableA("NODEWERK_NW14_LOCAL_VIDEO_MEMORY"' in generated
-    assert generated.count('player.sample_local_video_memory(&used)')==1
-    assert generated.index('bench.Report(')<generated.index('player.sample_local_video_memory(&used)')
-    assert generated.index('player.sample_local_video_memory(&used)')<generated.index('const auto shutdown = player.shutdown()')
     assert '--gpu-stage-profile' in generated
     assert '--gpu-stage-tick' in generated and '--gpu-stage-cold-history' in generated
     assert 'config.profile_history_reuse = !cold_history' in generated
@@ -408,7 +403,6 @@ def test_independent_readback_mismatch_remains_fatal_and_retains_sanitized_obser
 
 
 def test_independent_readback_diagnostics_keep_original_failure_with_matching_repeats(tmp_path, monkeypatch):
-    import base64
     import struct
     import nw13_artifact_measure as measure
 
@@ -435,7 +429,6 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     calls=[]
     def repeat(executable,directory,dimensions,*,tick,adapter,timeout):
         assert tick==148800 and 0<timeout<=30
-        assert (output/"determinism-original-captures.json").is_file()
         calls.append(executable.parent.name)
         # Even if every repeat from both binaries agrees, the observed
         # original mismatch is still authoritative.
@@ -452,15 +445,6 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     with pytest.raises(measure.evidence.EvidenceError,match="standalones disagree"):
         measure._independent_observations(None,output,tmp_path/"build",None,None,payload,dimensions)
     report=json.loads((output/"determinism-repro.json").read_text())
-    assert report["original_capture_retention"]=="retained"
-    original=json.loads((output/"determinism-original-captures.json").read_text())
-    assert original["diagnostic_only"] and original["tick"]==148800 and original["dimensions"]==[2,1]
-    assert original["format"]=="rgba32f-le" and original["encoding"]=="base64"
-    for arm,raw,key in (("a",first,"first_sha256"),("b",second,"second_sha256")):
-        entry=original["captures"][arm]
-        assert base64.b64decode(entry["data"],validate=True)==raw
-        assert entry["size_bytes"]==len(raw)
-        assert entry["sha256"]==report["original_difference"][key]==measure._sha256(raw)
     assert report["original_difference"]["different_pixels"]==1
     assert report["original_difference"]["different_float_words"]==1
     assert report["original_difference"]["max_abs"]==.25
@@ -473,70 +457,12 @@ def test_independent_readback_diagnostics_keep_original_failure_with_matching_re
     assert not list((output/"determinism-repro").rglob("*.rgba32f"))
     assert not (output/"determinism-diagnostic-error.json").exists()
 
-    # Matching initial observations neither attach a diagnostic nor replay.
-    matching=tmp_path/"matching"
-    monkeypatch.setattr(measure,"_smoke",lambda result,directory,*args,**kwargs:observe(directory,first))
-    measure._independent_observations(None,matching,tmp_path/"matched-build",None,None,payload,dimensions)
-    assert not list(matching.glob("determinism-*"))
-    assert len(calls)==20
 
-
-def test_original_mismatch_capture_retention_is_bounded_and_hash_bound(tmp_path,monkeypatch):
-    import struct
-    import nw13_artifact_measure as measure
-
-    dimensions=(2,1)
-    tick=148800
-    paths={arm:tmp_path/f"independent-{arm}"/"tick-148800.rgba32f" for arm in ("a","b")}
-    for i,path in enumerate(paths.values()):
-        path.parent.mkdir()
-        path.write_bytes(struct.pack("<8f",i,.25,.25,1,0,0,0,1))
-    diagnostic=tmp_path/"determinism-original-captures.json"
-    difference=measure._capture_difference(paths["a"],paths["b"],dimensions)
-
-    with monkeypatch.context() as bounds:
-        bounds.setattr(measure,"_ORIGINAL_CAPTURE_PAIR_MAX_BYTES",63)
-        assert measure._retain_original_capture_pair(tmp_path,paths,dimensions,tick,difference)=="over_diagnostic_budget"
-    assert not diagnostic.exists()
-
-    external=tmp_path/"not-an-independent-capture.rgba32f"
-    external.write_bytes(paths["a"].read_bytes())
-    with pytest.raises(measure.evidence.EvidenceError,match="invalid original diagnostic capture path"):
-        measure._retain_original_capture_pair(tmp_path,{**paths,"a":external},dimensions,tick,difference)
-    with pytest.raises(measure.evidence.EvidenceError,match="size or hash changed"):
-        measure._retain_original_capture_pair(tmp_path,paths,dimensions,tick,{**difference,"first_sha256":"sha256:"+"0"*64})
-    assert not diagnostic.exists()
-
-
-@pytest.mark.parametrize(
-    ("source_path", "additional_fields", "additional_paths"),
-    [
-        pytest.param(SOURCE, (), (), id="hotel-corridor"),
-        pytest.param(
-            "productions/nw19/the-cube.production.json",
-            ("geometry", "scene"),
-            (
-                "productions/nw19/the-cube.cues.json",
-                "docs/nw19/fr-062_party.inventory.v1.json",
-                "docs/nw19/fr-062_texts_kb.inventory.v1.json",
-                "docs/nw19/production-coverage.v1.json",
-                "references/operator_catalog/werkkzeug4.json",
-            ),
-            id="the-cube",
-        ),
-    ],
-)
-def test_native_provenance_sources_survive_checkout_with_autocrlf(
-    tmp_path, source_path, additional_fields, additional_paths,
-):
+def test_native_provenance_sources_survive_checkout_with_autocrlf(tmp_path):
     import subprocess
 
-    production_record = json.loads((ROOT / source_path).read_bytes())
-    sources = (
-        source_path,
-        *(production_record[field] for field in ("graph", "song", *additional_fields)),
-        *additional_paths,
-    )
+    graph = json.loads((ROOT / SOURCE).read_bytes())
+    sources = (SOURCE, graph["graph"], graph["song"])
     payloads = {path: (ROOT / path).read_bytes() for path in sources}
     control = "plain.json"  # Without an EOL attribute, prove autocrlf is active.
     for name, data in {".gitattributes": (ROOT / ".gitattributes").read_bytes(),

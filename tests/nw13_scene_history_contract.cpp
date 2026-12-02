@@ -1,4 +1,3 @@
-#include "nw13/ray_search_status.h"
 #include "package_loader.h"
 #include "package_player.h"
 #include "nw13/inline_ray_prebuild.h"
@@ -38,14 +37,6 @@ struct PrebuildRecorder {
 };
 
 int main(int argc, char** argv) {
-    // Only the reserved alpha in a complete pixel is a diagnostic.
-    std::uint32_t alpha_samples[12]{0xbf800000u,0u,0u,0x3f800000u,
-                              0u,0u,0u,0xbf800000u,
-                              0u,0u,0u,0x80000000u};
-    const auto* rgba=reinterpret_cast<const std::uint8_t*>(alpha_samples);
-    if(nw::film::CountUnresolvedPixels(rgba,sizeof(alpha_samples))!=1u ||
-       nw::film::CountUnresolvedPixels(rgba,31u)!=0u)return 91;
-
     if (argc != 2) return 1;
     TopInputs build_inputs;
     PrebuildInfo sizes;

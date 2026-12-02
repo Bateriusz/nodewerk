@@ -21,10 +21,6 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
-import film_surface_mask
-import film_front_panel
-import film_diffuse_lobes
-
 
 FORMAT = "nw13.scene"
 SCHEMA_VERSION = 1
@@ -194,7 +190,6 @@ class SceneObject:
     rotation: Vec3 = (0.0, 0.0, 0.0)
     scale: Vec3 = (1.0, 1.0, 1.0)
     tracks: dict[str, TypedTrack] = field(default_factory=dict)
-    analytic_panel: film_front_panel.Selection | None = None
 
     def local_components(self, tick: float) -> tuple[Vec3, Vec3, Vec3]:
         position = self.tracks["transform.position"].value_at(tick) if "transform.position" in self.tracks else self.position
@@ -214,8 +209,6 @@ class Material:
     metallic: float
     specular: float
     emission: tuple[float, float, float]
-    surface_mask: film_surface_mask.SurfaceMask | None = None
-    diffuse_lobes: film_diffuse_lobes.DiffuseLobes | None = None
 
 
 @dataclass(frozen=True)
@@ -279,6 +272,7 @@ class Scene:
     film_emitter_schedule: tuple = ((), ())
     film_tree: tuple | None = None
     film_light_tree: tuple | None = None
+    film_surfaces: dict | None = None
 
     @cached_property
     def contiguous_shots(self):
@@ -373,15 +367,6 @@ def compile_scene(
         alpha = _finite(base_doc[3] if len(base_doc) == 4 else 1.0, "alpha")
         if not 0.0 <= alpha <= 1.0:
             raise SceneError(f"material {identifier} alpha must be in [0, 1]")
-        try:
-            mask = film_surface_mask.parse(entry["surface_mask"]) if "surface_mask" in entry else None
-        except ValueError as exc:
-            raise SceneError(f"material {identifier}: {exc}",
-                             [_diagnostic("scene_invalid_surface_mask", str(exc), material_id=identifier)]) from exc
-        try:
-            lobes=film_diffuse_lobes.parse(entry["diffuse_lobes"]) if "diffuse_lobes" in entry else None
-        except ValueError as exc:
-            raise SceneError(f"material {identifier}: {exc}") from exc
         materials[identifier] = Material(
             id=identifier,
             base_color=(base[0], base[1], base[2], alpha),
@@ -389,11 +374,7 @@ def compile_scene(
             metallic=_finite(entry.get("metallic", 0.0), f"material {identifier}.metallic"),
             specular=_finite(entry.get("specular", 0.5), f"material {identifier}.specular"),
             emission=_vec3(entry.get("emission", [0, 0, 0]), f"material {identifier}.emission"),
-            surface_mask=mask,
-            diffuse_lobes=lobes,
         )
-        if lobes and (materials[identifier].metallic or materials[identifier].specular):
-            raise SceneError(f"material {identifier}: diffuse_lobes requires zero specular and metallic")
         if not 0.0 <= materials[identifier].roughness <= 1.0 or not 0.0 <= materials[identifier].metallic <= 1.0 or not 0.0 <= materials[identifier].specular <= 1.0:
             raise SceneError(f"material {identifier} reflectance values must be in [0, 1]")
 
@@ -418,13 +399,6 @@ def compile_scene(
             range=light_range,
             position_track=_parse_track("transform.position",entry["position_track"],duration) if "position_track" in entry else None,
         )
-
-    for identifier,material in materials.items():
-        if material.diffuse_lobes:
-            try:
-                film_diffuse_lobes.validate(material.diffuse_lobes,lights)
-            except ValueError as exc:
-                raise SceneError(f"material {identifier}: {exc}") from exc
 
     objects_doc = document.get("objects", [])
     if not isinstance(objects_doc, list) or not objects_doc:
@@ -478,10 +452,6 @@ def compile_scene(
                 f"object {identifier} parent must be a string or null",
                 [_diagnostic("scene_unknown_parent", "object parent must be a string or null", object_id=identifier)],
             )
-        try:
-            analytic_panel=film_front_panel.parse(entry["analytic_panel"]) if "analytic_panel" in entry else None
-        except ValueError as exc:
-            raise SceneError(f"object {identifier}: {exc}") from exc
         objects[identifier] = SceneObject(
             id=identifier,
             geometry=geometry,
@@ -491,7 +461,6 @@ def compile_scene(
             rotation=rotation,
             scale=scale,
             tracks=tracks,
-            analytic_panel=analytic_panel,
         )
     for obj in objects.values():
         if obj.parent is not None and obj.parent not in objects:

@@ -1491,20 +1491,6 @@ def generate_player_source(
            "        stats.engine_resource_bytes + stats.engine_upload_bytes));\n"
            if film_controls else "")
         +
-        ("#if defined(_WIN32) && !NW_AUDIO_MEASURE_SYNTHESIS_ONLY\n"
-         "    char local_memory_gate[2]{};\n"
-         "    if (audio_evidence && !has_explicit_tick && !config.headless &&\n"
-         "            ::GetEnvironmentVariableA(\"NODEWERK_NW14_LOCAL_VIDEO_MEMORY\", local_memory_gate, 2u) == 1u &&\n"
-         "            local_memory_gate[0] == '1') {\n"
-         "        std::uint64_t used = 0u;\n"
-         "        if (player.sample_local_video_memory(&used)) {\n"
-         "            std::printf(\"NW14_LOCAL_VIDEO_MEMORY_BYTES=%llu\\n\", static_cast<unsigned long long>(used));\n"
-         "        } else {\n"
-         "            std::printf(\"NW14_LOCAL_VIDEO_MEMORY_BYTES=unavailable\\n\");\n"
-         "        }\n"
-         "    }\n"
-         "#endif\n" if gpu_stage_controls and manifest.get("audio") else "")
-        +
         "    std::printf(\"NW05_ADAPTER=%s\\n\", player.queried_capabilities().adapter_description.c_str());\n"
         "    std::printf(\"NW05_DRIVER=%s\\n\", player.queried_capabilities().driver_version.c_str());\n"
         "    std::printf(\"NW05_VENDOR_ID=%u\\n\", player.queried_capabilities().vendor_id);\n"
@@ -2333,10 +2319,6 @@ def _build_graph_derived_package(
     resource_by_shader: dict[str, int] = {}
     next_resource_id = 2
     specs, shader_execution = _shader_execution_plan(shader_rows, shader_records)
-    import film_bloom
-    bloom_layout=film_bloom.for_shaders(width,height,shader_records)
-    if bloom_layout and len(specs)!=1:
-        raise ExportError("colored-bloom film requires one canonical raster output")
     for spec in specs:
         root = document.nodes.get(spec)
         if root is not None and root.frequency == "initialization":
@@ -2371,7 +2353,7 @@ def _build_graph_derived_package(
                 pass_family=nw03.PASS_FAMILY,
                 binding_slot=0,
                 binding_space=0,
-                size_bytes=bloom_layout.allocation_bytes if bloom_layout else width * height * 16 * region_count,
+                size_bytes=width * height * 16 * region_count,
             )
         )
         next_resource_id += 1
@@ -2689,9 +2671,6 @@ def _build_graph_derived_package(
             )
             next_parameter_id += 1
 
-    if bloom_layout:
-        parameters.append(nwp.film_bloom_parameter(next_parameter_id,bloom_layout))
-        next_parameter_id+=1
     table_parameter=next((p for p in compiled_package.parameters if p.type=="film_scene_v1"),None)
     prepared_resource=next((r for r in compiled_package.resources if r.name=="film_prepared"),None)
     prepare_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmPrepare"),None)
@@ -2849,10 +2828,6 @@ def _build_graph_derived_package(
             "reachable graph has no executable shader root",
             dependency_path=["graph", "shader"],
         )
-    if bloom_layout and len(dispatch_passes)!=1:
-        raise ExportError("colored-bloom film requires one canonical render invocation")
-    bloom_shader_ids={s.shader_id for s in shader_records if s.entry_point in film_bloom.STAGES}
-
 
     last_dispatch_output_id: int | None = None
     prepared_done=False
@@ -2909,9 +2884,12 @@ def _build_graph_derived_package(
             frame.extend(nwp.prepared_scene_commands(prepared_groups,prepare_id,refit_groups=refit_grid,
                                                       particle_groups=particle_grid))
             prepared_done=True
+        screen_ids={s.shader_id for s in shader_records if s.entry_point.startswith("FilmSurface")}
         for execution in executions:
-            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id) or int(execution["shader_id"]) in bloom_shader_ids:
+            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
                 continue
+            if int(execution["shader_id"]) in screen_ids:
+                frame.append(nwp.Instruction("frame.barrier",(nwp.InstructionOperand("u32",4),nwp.InstructionOperand("resource_ref",7))))
             frame.extend(
                 [
                     nwp.Instruction(
@@ -2934,9 +2912,6 @@ def _build_graph_derived_package(
                     ),
                 ]
             )
-        if bloom_layout:
-            # The final barrier is emitted alongside the canonical present.
-            frame.extend(nwp.film_bloom_commands(shader_records,bloom_layout,output_id)[:-1])
 
     present_target: int | None = None
     for node in document.nodes.values():

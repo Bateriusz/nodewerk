@@ -1,0 +1,218 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "nw20.c_pre_aa",
+  "title": "the cube - c_pre_aa (visual shot)",
+  "implementation_base": "80db0278eb7389176d3695ad56f654f54fd3206d",
+  "graph": "productions/nw20/c_pre_aa.nwgraph",
+  "geometry": "productions/nw20/c_pre_aa.geometry.json",
+  "scene": "productions/nw20/c_pre_aa.scene.json",
+  "song": "productions/nw20/c_pre_aa.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 1,
+    "max_distance": 2048,
+    "epsilon": 0.002,
+    "shadows": false,
+    "reflection_bounces": 0,
+    "miss_radiance": [
+      0,
+      0,
+      0
+    ],
+    "tolerances": {
+      "max_abs_channel_error": 0.02,
+      "rmse": 0.01
+    },
+    "regions": [
+      {
+        "name": "center",
+        "rect": [
+          0.25,
+          0.25,
+          0.75,
+          0.75
+        ],
+        "minimum_luma": 0,
+        "maximum_luma": 1
+      }
+    ]
+  },
+  "analytic_surfaces": {
+    "objects": {
+      "grid-y": {
+        "kind": "stack",
+        "axis": 1,
+        "count": 32,
+        "spacing": 1,
+        "masked": true,
+        "flat": false
+      },
+      "grid-z": {
+        "kind": "stack",
+        "axis": 2,
+        "count": 32,
+        "spacing": 1,
+        "masked": true,
+        "flat": false
+      },
+      "grid-x": {
+        "kind": "stack",
+        "axis": 0,
+        "count": 32,
+        "spacing": 1,
+        "masked": true,
+        "flat": false
+      },
+      "outer-shell": {
+        "kind": "shell",
+        "facing": "outward",
+        "masked": true,
+        "flat": false
+      }
+    },
+    "field": {
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "amplitude": 0.15000000596046448,
+      "bias": [
+        0.000004071279538837837,
+        1.575099992752075
+      ],
+      "visible": [
+        0.07999999821186066,
+        0.4150000065565109
+      ],
+      "tint_interval": [
+        0.39500000700354576,
+        0.4150000065565109
+      ],
+      "tint": [
+        0.6431372549019608,
+        0,
+        0.4549019607843137
+      ],
+      "radial_mode": "distance"
+    },
+    "ambient": [
+      0.01568627450980392,
+      0.1411764705882353,
+      0.1568627450980392
+    ],
+    "lights": [
+      {
+        "kind": "point",
+        "position": [
+          0.7749999761581421,
+          -0.9699999690055847,
+          -20.41499900817871
+        ],
+        "range": 84.27499389648438,
+        "front": [
+          1.3049999475479126,
+          0.593647034962972,
+          0.09211764335632325
+        ],
+        "middle": [
+          0.021686274602132686,
+          0.00768627454252804,
+          0.015921568695236653
+        ],
+        "back": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "kind": "directional",
+        "toward": [
+          -1,
+          0.690000057220459,
+          0.09000000357627869
+        ],
+        "front": [
+          0.1411764705882353,
+          0.25098039215686274,
+          0.25098039215686274
+        ],
+        "middle": [
+          0.14901960784313725,
+          0,
+          0
+        ],
+        "back": [
+          0.21176470588235294,
+          0.06274509803921569,
+          0
+        ]
+      }
+    ],
+    "screen": {
+      "ssao": {
+        "minimum": 0.05400000140070915,
+        "maximum": 1,
+        "radius": 0.21300001442432404,
+        "normal_threshold": 0.8530000448226929,
+        "samples": 8,
+        "intensity": 1,
+        "color": [
+          0,
+          0,
+          0
+        ]
+      },
+      "bloom": {
+        "highlight": [
+          0.792156862745098,
+          0.792156862745098,
+          0.792156862745098
+        ],
+        "mask": [
+          1,
+          0,
+          0
+        ],
+        "mask_amplitude": 1,
+        "mask_bias": 0,
+        "blur_radius": 48,
+        "blur_amplitude": 48,
+        "color": [
+          1,
+          0.5019607843137255,
+          0.18823529411764706
+        ],
+        "amplitude": 1.3279999494552612,
+        "screen": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  },
+  "effects": {},
+  "fixed_ticks": [
+    0,
+    82285,
+    164571,
+    246857,
+    329142
+  ],
+  "optional_requests": [
+    "dxr_inline_ray_query"
+  ],
+  "presentation": {
+    "mode": "native-client"
+  },
+  "provenance": {
+    "reference": "Farbrausch fr-062: the cube, c_pre_aa, CC BY-SA 3.0",
+    "scope": "Source-derived isolated visual shot; original-player comparison pending. Silent procedural clock, not the original music."
+  }
+}
