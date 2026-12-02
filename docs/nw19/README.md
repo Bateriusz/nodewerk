@@ -77,7 +77,9 @@ dependence on the upstream recording was needed for this version.
 
 See the [initial gap matrix and pinned reference evidence](initial-gap-matrix.md)
 the [regenerable trace of all 395 reachable records](production-coverage.v1.json)
-and [world-space surface mask contract](surface-material.md). The independently
+and [world-space surface mask contract](surface-material.md). The
+[all-15 shot fidelity witnesses](fidelity.md) distinguish source
+behavior from the independently authored scenes. The independently
 modeled regular, bent, split and displaced carriers use existing SDF solids,
 rotations, translations, repeated planes and seeded local displacement. Moving
 surface coverage and the distinct edge tint share one action-tick material
