@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
+#include <system_error>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -22,6 +24,7 @@ struct Slot {
     nw::platform::Win32Window window;
     std::unique_ptr<Player> player;
     Status status=Status::Success;
+    std::uint64_t prepared_at=0;
     HWND hwnd() const { return static_cast<HWND>(window.NativeHandle()); }
     void prepare(const Cue& cue) {
         player.reset();
@@ -33,6 +36,51 @@ struct Slot {
         status=package.data ? player->initialize(package.data,package.size) : Status::PackageValidationFailed;
     }
 };
+int cueFailure(const Slot& slot,const Cue& cue,std::size_t index,const char* phase,
+               std::uint64_t tick,Status status) {
+    std::fprintf(stderr,"NW20_GRAPHICS_FAILURE=cue:%zu name:\"%s\" resource:%d phase:%s "
+                        "tick:%llu cue_start:%u prepared_at:%llu exit:%d(%s)\n",
+                 index,cue.name,cue.resource,phase,static_cast<unsigned long long>(tick),cue.begin,
+                 static_cast<unsigned long long>(slot.prepared_at),static_cast<int>(status),
+                 nw::player::ExitCodeName(status));
+    if (slot.player) {
+        const auto& adapter=slot.player->queried_capabilities();
+        std::fprintf(stderr,"NW20_GRAPHICS_ADAPTER=vendor:%04X device:%04X driver:%s build:%u\n",
+                     static_cast<unsigned>(adapter.vendor_id),static_cast<unsigned>(adapter.device_id),
+                     adapter.driver_version.empty()?"unknown":adapter.driver_version.c_str(),
+                     static_cast<unsigned>(adapter.windows_build_number));
+        std::fprintf(stderr,"NW_PLAYER_DIAGNOSTICS=%s\n",slot.player->diagnostics_json().c_str());
+    }
+    std::fflush(stderr);
+    return static_cast<int>(status);
+}
+nw::platform::WindowConfig cueWindow(bool visible) {
+    nw::platform::WindowConfig window;
+    window.width=1920; window.height=1080; window.visible=visible; window.borderless=true;
+    return window;
+}
+int verifyGraphics(std::size_t first,std::size_t end) {
+    for (auto index=first;index<end;++index) {
+        const auto& cue=cues[index];
+        Slot slot;
+        if (!slot.window.Create(cueWindow(true)))
+            return cueFailure(slot,cue,index,"verify_window",cue.begin,Status::WindowCreationFailed);
+        SetForegroundWindow(slot.hwnd());
+        slot.prepare(cue);
+        if (slot.status!=Status::Success)
+            return cueFailure(slot,cue,index,"verify_initialize",cue.begin,slot.status);
+        const auto frames=slot.player->frames_presented();
+        const auto status=slot.player->renderAtTick(0);
+        if (status!=Status::Success)
+            return cueFailure(slot,cue,index,"verify_frame",cue.begin,status);
+        if (slot.player->frames_presented()!=frames+1)
+            return cueFailure(slot,cue,index,"verify_no_present",cue.begin,Status::PresentationFailed);
+        std::printf("NW20_VERIFIED_GRAPHICS=cue:%zu name:\"%s\" local_tick:0 presented:1\n",
+                    index,cue.name);
+        std::fflush(stdout);
+    }
+    return 0;
+}
 int titleAlpha(const Title& title,std::uint64_t t) {
     if (t<title.begin || t>=title.end) return 0;
     double u=double(t-title.begin)/double(title.end-title.begin);
@@ -41,8 +89,7 @@ int titleAlpha(const Title& title,std::uint64_t t) {
 }
 int play() {
     Slot slots[2];
-    nw::platform::WindowConfig window;
-    window.width=1920; window.height=1080; window.visible=false; window.borderless=true;
+    const auto window=cueWindow(false);
     for (auto& slot:slots) {
         if (!slot.window.Create(window)) return 12;
         SetWindowTextW(slot.hwnd(),L"fr-062: the cube - Nodewerk");
@@ -58,10 +105,12 @@ int play() {
     nw::audio::Song song{};
     if (!bytes.data || !nw::audio::DecodeSong(bytes.data,bytes.size,song) || song.duration_ticks!=scoreEnd) return 70;
     slots[0].prepare(cues[0]);
-    if (slots[0].status!=Status::Success) return static_cast<int>(slots[0].status);
+    if (slots[0].status!=Status::Success)
+        return cueFailure(slots[0],cues[0],0,"initial_initialize",0,slots[0].status);
     ShowWindow(slots[0].hwnd(),SW_SHOW); SetForegroundWindow(slots[0].hwnd());
     auto first=slots[0].player->renderAtTick(0);
-    if (first!=Status::Success) return static_cast<int>(first);
+    if (first!=Status::Success)
+        return cueFailure(slots[0],cues[0],0,"initial_frame",0,first);
     nw::audio::WasapiOutput audio;
     if (!audio.start(song)) return 80;
     std::size_t index=0;
@@ -71,7 +120,12 @@ int play() {
         auto next=index+1;
         if (next<std::size(cues)) {
             ready.store(false);
-            loader=std::thread([&,next] { slots[next%2].prepare(cues[next]); ready.store(true); });
+            loader=std::thread([&,next] {
+                auto& slot=slots[next%2];
+                slot.prepare(cues[next]);
+                slot.prepared_at=audio.now_ticks();
+                ready.store(true);
+            });
         }
     };
     preload();
@@ -84,7 +138,10 @@ int play() {
             if (!ready.load()) { Sleep(1); continue; }
             loader.join();
             auto& next=slots[(index+1)%2];
-            if (next.status!=Status::Success) { result=static_cast<int>(next.status); break; }
+            if (next.status!=Status::Success) {
+                result=cueFailure(next,cues[index+1],index+1,"preload_initialize",tick,next.status);
+                break;
+            }
             ShowWindow(next.hwnd(),SW_SHOW); SetForegroundWindow(next.hwnd());
             ShowWindow(slots[index%2].hwnd(),SW_HIDE);
             ++index; preload();
@@ -101,7 +158,8 @@ int play() {
         } else {
             auto status=current.player->renderAtTick(tick-cues[index].begin);
             if (status!=Status::Success && status!=Status::PresentationOccluded) {
-                result=static_cast<int>(status); break;
+                result=cueFailure(current,cues[index],index,"active_frame",tick,status);
+                break;
             }
         }
     }
@@ -125,6 +183,15 @@ int play() {
 }
 int main(int argc,char** argv) {
     if (argc==1) return play();
+    if (std::strcmp(argv[1],"--verify-graphics")==0) {
+        if (argc==2) return verifyGraphics(0,std::size(cues));
+        if (argc!=3) return 10;
+        const auto* end=argv[2]+std::strlen(argv[2]);
+        std::size_t cue=0;
+        const auto parsed=std::from_chars(argv[2],end,cue);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end || cue>=std::size(cues)) return 10;
+        return verifyGraphics(cue,cue+1);
+    }
     if (argc!=2 || std::strcmp(argv[1],"--verify-assets")!=0) return 10;
     auto score=cube::resource(10);
     nw::audio::Song song{};

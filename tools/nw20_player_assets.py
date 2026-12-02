@@ -82,9 +82,9 @@ def export(root,out,dxc,native_root=None):
         titles.append((200+i,cue.frame_begin,cue.frame_end,*rect))
     def rows(values):return ",\n".join("    {"+",".join(map(str,row))+"}" for row in values)
     header='''#pragma once
-struct Cue { int resource; unsigned begin,end; };
+struct Cue { int resource; unsigned begin,end; const char* name; };
 struct Title { int resource; unsigned begin,end; int x,y,width,height; };
-constexpr Cue cues[] = {\n'''+rows((100+i,c.frame_begin,c.frame_end) for i,c in enumerate(assembly.cues))+"\n};\n"
+constexpr Cue cues[] = {\n'''+rows((100+i,c.frame_begin,c.frame_end,json.dumps(c.id,ensure_ascii=True)) for i,c in enumerate(assembly.cues))+"\n};\n"
     header+="constexpr Title titles[] = {\n"+rows(titles)+"\n};\n"
     header+=f"constexpr unsigned presentationEnd={assembly.coda.frame_end};\n"
     header+="constexpr wchar_t credit[]=L"+json.dumps(assembly.coda_title)+";\n"
