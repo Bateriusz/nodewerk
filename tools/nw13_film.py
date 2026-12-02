@@ -130,10 +130,16 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     history_lanes = lanes if feedback else 0
     history_copy_bytes = 2 * pixels * 16 if feedback else 0
     hierarchy_tests = passes * samples * rays_per_sample * (2 * len(scene.objects) - 1) if production else 0
+    bindings,lobe_work=film_diffuse_lobes.admission_work(scene,production=production)
+    # This whole-frame accounting is also the qualification admission
+    # bound. Production rebinds work_units to the real per-pixel proof.
+    lobe_units=passes*samples*rendering["samples"]*(1+rendering["reflection_bounces"])*lobe_work
     units = (field_units + 4 * hierarchy_tests + 32 * setup + 8 * box_tests + 16 * particles + candidate_tests + 4 * bloom_taps
              + 20 * tonemap_pixels + 32 * history_lanes + history_copy_bytes // 4
-             + passes * (16 * lanes + 4 * tile_slots))
+             + passes * (16 * lanes + 4 * tile_slots)+lobe_units)
     return {
+        **({"diffuse_lobe_bindings":bindings,"diffuse_lobe_hit_work":lobe_work,
+            "max_diffuse_lobe_whole_frame_work":lobe_units} if bindings else {}),
         "profile": dispatch.profile, "raster": list(dispatch.extent), "thread_group": list(dispatch.thread_group),
         "dispatch_groups": list(dispatch.groups), "rounded_lanes_per_pass": lanes,
         "tile_slots_per_pass": tile_slots,

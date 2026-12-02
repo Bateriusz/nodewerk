@@ -377,3 +377,57 @@ def test_lattice_outward_cube_culling_covers_baked_edge_and_near_ray():
     source_lattice.prove_inside_culled_box(keys,*options)
     with pytest.raises(ValueError,match="source cube front face"):
         source_lattice.prove_inside_culled_box((*keys,(16.45,0.,0.)),*options)
+
+
+def test_named_diffuse_lobes_reserve_work_outside_ordinary_light_bvh():
+    import nw03_compiler
+    import nw13_film
+    from nw15.model import World,box,camera
+
+    world=World("Direct lobe admission evidence",1)
+    mat=world.material("used",(.5,.25,.125),specular=0)
+    world.add("solid",mat,box(1,1,1))
+    world.shots.append(camera("proof",0,1,(0,0,-5),(0,0,0)))
+    # These retained records have no ordinary influence at the solid,
+    # but directional bindings are scanned there independently of BVH.
+    for i in range(8):
+        world.lamp(f"l{i}",(100+i*2,0,0),(1.,0.,0.),1.,1.)
+    geometry,scene=world.documents()
+
+    def admit(count,*,cap=None,reflections=0,profile="production-v1"):
+        edited=deepcopy(scene)
+        if count:
+            edited["materials"][0]["diffuse_lobes"]={
+                "ambient":[0.,0.,0.],
+                "bindings":[{"light":f"l{i}","toward":[0.,0.,-1.],
+                             "middle":[0.,0.,0.],"back":[0.,0.,0.]} for i in range(count)]}
+        render={"width":47,"height":27,"work_profile":profile,"samples":2 if profile=="production-v1" else 1,"max_steps":112,
+                "max_distance":20,"shadows":False,"reflection_bounces":reflections,"epsilon":.002,"miss_radiance":[0.,0.,0.]}
+        if cap is not None:
+            render["resource_budget"]={"max_pixel_iterations":cap}
+        text=nw13_film.import_graph(geometry,edited,{"rendering":render},source_name="lobe-work.nwgraph")
+        graph,diagnostics=nw03_compiler.parse_graph_text(text)
+        assert graph is not None,diagnostics
+        return nw13_film.admit_film(graph,graph.nodes["film"])[2]
+
+    for reflections in (0,1):
+        none,one,eight=[admit(n,reflections=reflections) for n in (0,1,8)]
+        assert "diffuse_lobe_hit_work" not in none
+        assert [x["diffuse_lobe_bindings"] for x in (one,eight)]==[1,8]
+        assert none["light_bvh_tests"]==one["light_bvh_tests"]==eight["light_bvh_tests"]
+        assert none["light_lookup_iterations"]==one["light_lookup_iterations"]==eight["light_lookup_iterations"]
+        assert 0<one["diffuse_lobe_hit_work"]<eight["diffuse_lobe_hit_work"]
+        for report in (one,eight):
+            assert report["work_units"]-none["work_units"]==2*(1+reflections)*report["diffuse_lobe_hit_work"]
+        assert admit(0,cap=none["work_units"],reflections=reflections)["work_units"]==none["work_units"]
+        with pytest.raises(ValueError,match="worst pixel traversal iterations"):
+            admit(8,cap=none["work_units"],reflections=reflections)
+
+    # The bounded qualification variants also use direct named light
+    # access. Their admission metric is whole-frame, not per pixel.
+    none,eight=(admit(n,reflections=1,profile="verification-v1") for n in (0,8))
+    assert "diffuse_lobe_hit_work" not in none
+    assert eight["diffuse_lobe_bindings"]==8
+    whole=2*eight["scene_samples_per_pass"]*eight["max_scene_passes"]*eight["diffuse_lobe_hit_work"]
+    assert eight["max_diffuse_lobe_whole_frame_work"]==whole
+    assert eight["work_units"]-none["work_units"]==whole

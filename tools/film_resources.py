@@ -241,8 +241,12 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         for i,c in enumerate(shot_cost))
     history_work=(2*camera_work+len(scene.film_resets).bit_length()+1) if history and history.weight>0 else 0
 
+    # This branch reads named prepared lights directly, even if they are
+    # outside the ordinary light BVH or inactive. It replaces the regular
+    # light path for its material; retaining the old charge is conservative.
+    lobe_work=report.get("diffuse_lobe_hit_work",0)
     steps=rendering["samples"]*(rays*(field_weight*(rendering["max_steps"]+6)+nodes+frame_cohort+frame_limit)
-                               +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
+                               +(1+rendering["reflection_bounces"])*(light_nodes+light_work+lobe_work)+camera_work)
     analytic=scene.film_analytic_plans
     analytic_work=cohort(boxes,(
         analytic[o.geometry].work+2*analytic[o.geometry].intervals*(m.operations+mask_select)

@@ -115,4 +115,9 @@ Bindings still inherit the named light's frame-prepared intensity and
 presentation-time gates. The material's separate linear range does not
 expand the ordinary light's inverse-square influence or shadow BVH.
 The source is resolved directly in a bounded list, with no added rays
-and no change to the prepared light record or native ABI.
+and no change to the prepared light record or native ABI. Admission
+separately reserves the used-material selector and the maximum named
+light reads/blends per shaded hit, including lights outside the ordinary
+BVH and the inactive-light gate. The charge covers every sample and
+primary/reflection shading hit, not shadow-only rays. This does not
+raise the existing admission limit.

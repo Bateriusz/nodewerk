@@ -108,13 +108,36 @@ def evaluate(model,lights,position,normal,tick,gains,epsilon):
     return energy
 
 
-def emit(scene,literal,production):
-    """Emit a bounded exclusive response branch without extending light ABI."""
+def _used_models(scene):
     object_ids={}
-    material_ids={name:i for i,name in enumerate(scene.materials)}
     for index,obj in enumerate(scene.objects.values()):
         if scene.materials[obj.material].diffuse_lobes:
             object_ids.setdefault(obj.material,[]).append(index)
+    return object_ids
+
+
+def admission_work(scene,*,production):
+    """Bound the direct named-light branch per shaded (not shadow) hit."""
+    models=_used_models(scene)
+    if not models:
+        return 0,0
+    # Production switches on a material index from the packed scene;
+    # qualification emits a case label for each bound object instead.
+    # Charge all labels plus the lookup and exclusive branch setup.
+    selector=12+(len(models) if production else sum(map(len,models.values())))
+    selected=[scene.materials[name].diffuse_lobes.bindings for name in models]
+    # Conservative scalar-equivalent weights: a prepared light has eight
+    # scalar lanes, even before its intensity gate. Each surviving lobe
+    # does dot/clamp, three angular weights, and three RGB blends. A point
+    # binding also subtracts, measures, normalizes, and attenuates.
+    return max(map(len,selected)),selector+max(
+        sum(96 if b.toward is None else 64 for b in bindings) for bindings in selected)
+
+
+def emit(scene,literal,production):
+    """Emit a bounded exclusive response branch without extending light ABI."""
+    object_ids=_used_models(scene)
+    material_ids={name:i for i,name in enumerate(scene.materials)}
     if not object_ids:
         return ""
     light_ids={name:i for i,name in enumerate(scene.lights)}
