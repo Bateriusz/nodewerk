@@ -146,10 +146,20 @@ export function lateShot(name,root="."){
     cfg.lights[0].position[0]=0;cfg.lights[0].motion_x=[-10,1,0];
     rotation=t=>[t*.5,0,0];camera=t=>orbit(vec(c,0),0,t*.5,f(c[16]),18-15*t,f(c[7]));
     if(name==="c_post_d")camera=t=>orbit(vec(c,0),2.2*t+.2,2.5*t,f(c[16]),20,f(c[7]));
+  }else if(name==="c_post_e"){
+    assert.equal(flags,13);
+    delete cfg.objects["sky-shell"];scene.objects=scene.objects.filter(o=>o.id!=="sky-shell");
+    field.controls.tint_low=[hi-f(m[22])];field.controls.tint_high=[hi];
+    field.controls.bias=seq(41,u=>Math.min(time(u),.975)*8+.5);
+    field.controls.upper=seq(2,u=>lo+time(u)*2.1);
+    const scale=.25*f(params("Tex2DSurround")[2]);
+    field.texture={coordinates:"model_triplanar",map:cellMap(params("Cell")),uv_scale:[-scale,scale],amplitude:[f(m[25]),f(m[25])]};
+    cfg.screen.ssao.minimum_fade_ticks=[Math.round(.9*duration),duration];
+    rotation=t=>[t,0,0];camera=t=>orbit(vec(c,0),...vec(c,14),(25+10*t)*.5,f(c[7]));
   }else throw Error("unmapped original cue "+name);
   for(const obj of scene.objects){
     if(obj.id.includes("sky"))continue;
-    if(template==="c_pre_ab")obj.transform.scale=vec(tr,0);
+    if(template==="c_pre_ab")obj.transform.scale=vec(tr,0).map(v=>name==="c_post_e"?v*.25:v);
     obj.transform.position=reflect(vec(tr,6));const degrees=t=>rotation(t).map((x,i)=>x*360*(i===0?1:-1));
     obj.transform.rotation=degrees(time(0));obj.tracks=[track("transform.rotation",degrees,2)];
   }

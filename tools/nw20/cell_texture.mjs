@@ -4,7 +4,9 @@ import { pinnedWords } from "./splitter_reference.mjs";
 import { floatWord as f } from "./inspect_reference.mjs";
 export function cellMap(words){
   const [size,white0,white1,count,separation,seed,amp,gamma,aspect,mode,black,percent]=words;
-  assert.deepEqual([size,white0,white1,count,f(aspect),mode,black,percent],[0xa0a,0xffffffff,0xffffffff,255,0,7,0xff000000,0]);
+  assert.ok(size===0xa0a || size===0x808);
+  const width=2**(size&255),factor=width/256,step=16384/width;
+  assert.deepEqual([white0,white1,count,f(aspect),mode,black,percent],[0xffffffff,0xffffffff,255,0,7,0xff000000,0]);
   const next=pinnedWords(seed),points=[];
   for(let i=0;i<count;i++)points.push([next()%16384,next()%16384,next()%16384]);
   const delta=(x,y)=>((x-y+8192)&16383)-8192;
@@ -16,18 +18,18 @@ export function cellMap(words){
     }else i++;
   }
   const sums=new Uint32Array(256*256);
-  // Box filter the original 1024-square field to the authored scalar-map mip.
-  for(let y=0;y<1024;y++)for(let x=0;x<1024;x++){
+  // Box filter the source field to the authored scalar-map mip.
+  for(let y=0;y<width;y++)for(let x=0;x<width;x++){
     let first=Infinity,second=Infinity;
     for(const [cx,cy] of points){
-      const dx=((cx-x*16)&16383)-8192,dy=((cy-y*16)&16383)-8192;
+      const dx=((cx-x*step)&16383)-8192,dy=((cy-y*step)&16383)-8192;
       const d=dx*dx+dy*dy;
       if(d<first){second=first;first=d;}else if(d>first&&d<second)second=d;
     }
     const a=Math.sqrt(first),b=Math.sqrt(second);
     const v=Math.min(32767,Math.floor(((b-a)/(a+b)*f(amp))**f(gamma)*32768));
-    sums[(y>>2)*256+(x>>2)]+=Math.min(255,v>>7);
+    sums[Math.floor(y/factor)*256+Math.floor(x/factor)]+=Math.min(255,v>>7);
   }
-  const bytes=Buffer.from(sums.map(x=>Math.round(x/16)));
+  const bytes=Buffer.from(sums.map(x=>Math.round(x/(factor*factor))));
   return {format:"u8",size:[256,256],data:bytes.toString("base64")};
 }

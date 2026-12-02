@@ -58,7 +58,7 @@ def test_accepted_procedural_score_cli_and_graph_inputs(isolated):
     assert receipt["score"]["license"] == "CC-BY-SA-3.0" and "paniq" in receipt["score"]["attribution"]
     assert len(receipt["clips"]) == 15 and len(receipt["overlays"]) == 8
     bound = [c for c in receipt["clips"] if c["manifest"]]
-    assert len(bound) == 7 and len({c["graph_sha256"] for c in bound}) == 7
+    assert len(bound) == 14 and len({c["graph_sha256"] for c in bound}) == 14
     assert all(c["manifest"] is None and c["graph_sha256"] is None for c in receipt["overlays"])
     assert receipt["coda"] == {
         "id": "nodewerk-remake-credit", "frame_begin": 10_368_023, "frame_end": 10_464_023,
@@ -88,7 +88,7 @@ def test_one_sample_clock_at_every_source_cut_and_coda():
     assert assembly.frame(10_464_022).local_tick == 95_999
     assert assembly.frame(10_464_022).score_sample is None
     assert assembly.frame(10_464_023) is None
-    assert not assembly.frame(3_291_436).visual_source_bound
+    assert assembly.frame(3_291_436).visual_source_bound
     for overlay in independent["overlays"]:
         assert overlay["store"] in assembly.frame(overlay["startTick"]).overlays
         assert overlay["store"] not in assembly.frame(overlay["endTick"]).overlays
