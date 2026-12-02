@@ -2,6 +2,7 @@
 import math
 from collections import defaultdict
 from itertools import product
+import film_atmosphere
 import film_ray_intervals
 import film_surface_mask
 import nwp_package as nwp
@@ -278,7 +279,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                                        +rays*mask_lookup)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
-    steps=max(steps+motion_work,history_work)
+    optics=scene.film_shot_atmosphere
+    select_work,fog_work,transfer_work,optics_bytes=film_atmosphere.costs(optics)
+    optics_work=select_work+rendering["samples"]*fog_work+transfer_work
+    steps=max(steps+motion_work+optics_work,history_work)
     require("worst pixel traversal iterations",steps,policy_["max_pixel_iterations"],
             "partition distant geometry, reduce active ray work, or select a measured max_pixel_iterations")
     samples=report["scene_samples_per_pass"]*rendering["samples"]*report["max_scene_passes"]
@@ -291,7 +295,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     extra=4*len(scene.film_resets)+BRANCH.size*max(0,2*len(scene.lights)-1)+SHOT.size*len(scene.shots)+LIGHT.size*len(scene.lights)+EMITTER.size*len(emitters)+VELOCITY.size*sum(e.count for e in emitters)+WINDOW.size*sum(len(w) for w in [*enabled.values(),*lights.values()] if w)
     size=extra+HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
-    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
+    schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size-optics_bytes)
     scene.film_emitter_schedule=schedule,indices
     size+=12*len(schedule)+4*len(indices)
     emitter_tests=passes*math.prod(report["dispatch_groups"])*tests
@@ -299,10 +303,12 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
             "stagger cues, allow storage for indexed activity, or select a measured dispatch schedule budget")
     analytic_bytes=(sum(plan.constant_bytes for plan in analytic.values())+
                     sum(item.constant_bytes for item in envelopes.values()))
-    require("immutable scene table and analytic constants",size+analytic_bytes,available,
+    require("immutable scene table and analytic constants",size+analytic_bytes+optics_bytes,available,
             "reuse curves/materials or split the scene")
     return dict(report, historical_whole_frame_units=report["work_units"],work_units=steps,work_limit=policy_["max_pixel_iterations"],
                 units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
+                **({"shot_atmosphere_records":len(optics),"shot_atmosphere_constant_bytes":optics_bytes,
+                    "max_shot_atmosphere_work_per_pixel":optics_work} if optics else {}),
                 **({"analytic_masked_fields":len(analytic),"analytic_ray_work":analytic_work,
                     "analytic_constant_bytes":analytic_bytes,"masked_envelope_work":envelope_work,"masked_interval_proof_work":interval_proof_work}
                    if analytic or envelopes else {}),

@@ -21,6 +21,7 @@ import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
 import film_surface_mask
+import film_atmosphere
 import film_diffuse_lobes
 import film_ray_analytic
 import film_ray_intervals
@@ -517,6 +518,7 @@ class Renderer:
         action_tick: int | None = None,
         camera_tick: float | None = None,
         light_gain: Mapping[str, float] | None = None,
+        fog: film_atmosphere.Fog | None = None,
     ) -> tuple[list[float], list[float]]:
         """Render a compact crop at this renderer's full-raster pixel centers."""
         x0, y0, x1, y1 = region
@@ -558,6 +560,8 @@ class Renderer:
                     else:
                         color = self.shade(hit, direction)
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
+                    if fog is not None:
+                        color=film_atmosphere.mix(fog,color,hit.distance+near_distance if hit else None)
                     for c in range(3): image[pixel+c]+=color[c]/self.samples
                 image[pixel + 3] = -1.0 if self.unresolved_rays>before else 1.0
         return image, depth

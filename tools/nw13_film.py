@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import geometry_dag
+import film_atmosphere
 import film_effects
 import film_resources
 import film_scene_table as scene_table
@@ -134,10 +135,14 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     # This whole-frame accounting is also the qualification admission
     # bound. Production rebinds work_units to the real per-pixel proof.
     lobe_units=passes*samples*rendering["samples"]*(1+rendering["reflection_bounces"])*lobe_work
+    optics=scene.film_shot_atmosphere if production else ()
+    selector,fog,transfer,_=film_atmosphere.costs(optics)
+    optics_units=passes*(lanes*selector+samples*rendering["samples"]*fog+pixels*transfer)
     units = (field_units + 4 * hierarchy_tests + 32 * setup + 8 * box_tests + 16 * particles + candidate_tests + 4 * bloom_taps
              + 20 * tonemap_pixels + 32 * history_lanes + history_copy_bytes // 4
-             + passes * (16 * lanes + 4 * tile_slots)+lobe_units)
+             + passes * (16 * lanes + 4 * tile_slots)+lobe_units+optics_units)
     return {
+        **({"max_shot_atmosphere_whole_frame_work":optics_units} if optics else {}),
         **({"diffuse_lobe_bindings":bindings,"diffuse_lobe_hit_work":lobe_work,
             "max_diffuse_lobe_whole_frame_work":lobe_units} if bindings else {}),
         "profile": dispatch.profile, "raster": list(dispatch.extent), "thread_group": list(dispatch.thread_group),
@@ -297,6 +302,8 @@ def admit_film(document, root, **dispatch_options):
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
+    scene.film_shot_atmosphere=film_atmosphere.parse(
+        effects,scene.shots,production=production,feedback=feedback is not None)
     title_source=effects.get("title_layers",[])
     if film_title_layers.authored(effects) and (not production or feedback is not None):
         raise ValueError("title layers and scene_fade require production-v1 without temporal feedback")
@@ -323,7 +330,9 @@ def admit_film(document, root, **dispatch_options):
             film_resources.require("worst pixel traversal and title iterations",count,workload["work_limit"],
                                    "reduce title overlap or select a measured max_pixel_iterations")
             literals=sum(8*len(layer.glyphs) for layer in titles)
-            film_resources.require("immutable scene and title constant bytes",workload["scene_table_bytes"]+workload.get("analytic_constant_bytes",0)+literals,static_limit,
+            film_resources.require("immutable scene and title constant bytes",
+                                   workload["scene_table_bytes"]+workload.get("analytic_constant_bytes",0)
+                                   +workload.get("shot_atmosphere_constant_bytes",0)+literals,static_limit,
                                    "reuse authored text or select a measured max_scene_bytes")
             workload.update(work_units=count, max_display_work_per_pixel=added,
                             title_layers=len(titles), title_literal_bytes=literals)
@@ -359,6 +368,8 @@ def project_inspection_rasters(document, root, dimensions):
                           emitter, settings.get("effects", {}), feedback)
         model["within_raster_limits"] = 1 <= width <= max_width and 1 <= height <= max_height
         model["within_work_limit"] = model["work_units"] <= model["work_limit"]
+        if scene.film_shot_atmosphere:
+            model["unsupported_profile"]="shot_atmosphere requires production-v1"
         output.append(model)
     return output
 
@@ -754,6 +765,39 @@ def _film_profile_source(template, *, production):
     return "".join(selected)
 
 
+def _film_atmosphere_source(template,rows):
+    """Specialize the same Main body without changing unconfigured shader bytes."""
+    if not rows:
+        return template
+    sample_head="float3 sceneSample(int2 pixel,float2 jitter,Camera cam,uint t,uint stateBase,"
+    pixel_head="float3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase,"
+    sample_call="sceneSample(pixel,jitter,cam,t,stateBase,"
+    pixel_call="value=scenePixel(pixelCoord,cam,t,stateBase,"
+    primary="    float3 color=miss(ray);\n    depth=1e20;\n"
+    hit="        depth=hit.distance*projection;\n"
+    finish="    return color;\n}\n"+pixel_head
+    setup="    uint stateBase=preparedBase(t), action=preparedScene.Load(stateBase+56);\n"
+    tone=("    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));\n"
+          "#if TONEMAP_ENABLED\n"
+          "    color=max(color,0)*EXPOSURE;\n"
+          "    color=pow(color/(1+color),1.0/GAMMA);\n"
+          "#endif\n")
+    for old,new in (
+        (sample_head,film_atmosphere.emit(rows,_literal)+sample_head+"FilmOptics optics,"),
+        (primary,primary+"    float primaryDistance=-1.0;\n"),
+        (hit,hit+"        primaryDistance=hit.distance;\n"),
+        (finish,"    return filmFog(color,primaryDistance,optics);\n}\n"+pixel_head),
+        (pixel_head,pixel_head+"FilmOptics optics,"),
+        (sample_call,sample_call+"optics,"),
+        (setup,setup+"    FilmOptics optics=filmOptics(t);\n"),
+        (pixel_call,pixel_call+"optics,"),
+        (tone,"    if((optics.flags&4u)!=0u)color=filmDirectLinear(color);\n"
+              "    else {\n"+tone+"    }\n"),
+    ):
+        template=_specialize_once(template,old,new)
+    return template
+
+
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None):
     (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
@@ -820,6 +864,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         barrier="#if FILM_CACHE_CAMERA || FILM_CACHE_FRAMES || FILM_CACHE_BVH || FILM_CACHE_LIGHTS\n"
         template=_specialize_once(template,ready,ready+"    prepareFilmMaskCenters(lane,action);\n")
         template=_specialize_once(template,barrier,"#if 1 /* Mask sources require the preload barrier. */\n")
+    template=_film_atmosphere_source(template,scene.film_shot_atmosphere)
     if environment:=scene.film_environment:
         template=_specialize_once(template,"float3(0.10,0.14,0.22)",_literal(environment["sky_radiance"]))
         template=_specialize_once(template,"0.025+m.base",_literal(environment["ambient_floor"])+"+m.base")
@@ -886,6 +931,7 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     """
     effects=json.loads(root.params["production"][0]).get("effects",{})
     film_title_layers.require_vendor_compatible(effects)
+    film_atmosphere.require_vendor_compatible(effects)
     film_surface_mask.require_vendor_status_compatible(json.loads(root.params["scene"][0]))
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define RAY_SAMPLES " not in source:
@@ -969,13 +1015,16 @@ class FrameOracle:
                                  min(self.width,x1+radius), min(self.height,y1+radius))
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
-        image, depth = self.renderer.render_region(tick, expanded, action_tick=action, light_gain=self.light_gains(tick))
+        optics=film_atmosphere.at(self.scene.film_shot_atmosphere,tick)
+        image, depth = self.renderer.render_region(tick, expanded, action_tick=action,
+                                                   light_gain=self.light_gains(tick), fog=optics.fog if optics else None)
         incomplete={i for i in range(w*h) if image[i*4+3]<0}
         for emitter in film_effects.lanes(self.emitter):
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
-        image = nw13_production._tone_image(self.settings, image, w, h)
+        image = (film_atmosphere.direct_transfer(image) if optics and optics.direct else
+                 nw13_production._tone_image(self.settings,image,w,h))
         # Tone/particles establish ordinary RGBA, then restore unresolved
         # input dependencies (also any value sampled by the bloom halo).
         for i in incomplete:

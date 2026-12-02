@@ -158,3 +158,47 @@ at every contact where animation arithmetic was removed. It does
 not change geometry, spatial candidate admission or any configured
 cap. These are conservative work units, not an FPS result; opting
 in may cost more in a small scene or consume too much shared memory.
+
+### Optional shot atmosphere and direct display
+
+In a `production-v1` film, `effects.shot_atmosphere` is an optional
+array of records keyed by existing, unique shot IDs. Absent or empty
+has identical default shader output and resource admission. Example:
+
+```json
+{"shot_atmosphere":[
+  {"shot":"example","fog":{"near":4.0,"span":26.25,"density":0.938,
+                            "color":[0.706,1.0,1.0],"miss":"saturated"},
+   "transfer":"direct-linear"}
+]}
+```
+
+The shot follows presentation time, not the action clock. It applies
+from the shot's start (inclusive) to its end (exclusive), including the
+film endpoint for the last selected shot. The feature requires hard cuts
+into and out of configured shots and is not admitted for temporal
+feedback, qualification/inspection profiles, or vendor reconstruction.
+
+Fog and transfer are independently optional. Fog uses the camera-eye to
+primary-hit distance, not forward-Z depth. Its gain is
+`density * (2*p - p*p)` where `p` is the clamped fraction between
+`near` and `near+span`. The finite RGB target is blended after shading a
+primary ray, before sample accumulation and particle compositing. A
+reflection may contribute to the ray's radiance, but this distance still
+measures the primary segment; this is not volumetric path integration.
+The optional `miss` policy defaults to `unfogged`. `saturated` uses the
+same density to blend over the normal missing-ray radiance.
+
+The default `inherit` transfer leaves the prior film bloom and Reinhard
+mapping enabled as configured. `direct-linear` presents finite RGB by
+clamping to [0,1] after particle compositing, without applying the
+inherited bloom contribution or grading. It is not a new bloom operator
+and does not guess legacy pixel transfer. Title/fade compositing still
+runs afterwards. Neither option changes depth, the reserved invalid
+alpha, or halo status propagation.
+
+Admission charges the conservative selector per lane, optional fog per
+sample, and transfer guards per output pixel; it does not credit skipped
+post work. It reserves 48 immutable scalar bytes for each used row, with
+no added scene wire format or workgroup storage. These are bounds, not
+native performance or screenshot-equivalence claims.
