@@ -72,13 +72,13 @@ def canonical(p,axis):
 
 
 @lru_cache(maxsize=131072)
-def vertex_height(texture,cells,i,j,time,uv_scale,y_turns,z_turns,gain):
+def vertex_height(texture,cells,i,j,time,uv_scale,y_turns,z_turns,gain,falling=False):
     u,v=i/cells,1-j/cells
     ry,rz=time*y_turns*math.tau,time*z_turns*math.tau
     rx=math.cos(ry)*u
     red=texture.sample(uv_scale*(math.cos(rz)*rx-math.sin(rz)*v),
                        uv_scale*(math.sin(rz)*rx+math.cos(rz)*v))
-    return (red-.5)*gain*time*time
+    return (red-.5)*gain*(1-time*time) if falling else (red-.5)*gain*time*time
 
 
 def intersect(cfg,spec,tick,origin,ray,world,world_ray,begin,end,coverage):
@@ -112,7 +112,7 @@ def intersect(cfg,spec,tick,origin,ray,world,world_ray,begin,end,coverage):
             leave=min(stop,tx,tz)
             def h(x,z):
                 return sign*vertex_height(deform["map"],cells,x,z,time,deform["uv_scale"],
-                                          *deform["rotation_turns"],deform["gain"])
+                                          *deform["rotation_turns"],deform["gain"],deform["falling"])
             h00,h10,h01,h11=h(i,j),h(i+1,j),h(i,j+1),h(i+1,j+1)
             for upper,(sx,sz) in enumerate(((h10-h00,h11-h10),(h11-h01,h01-h00))):
                 slope=dy-sx*vx-sz*vz

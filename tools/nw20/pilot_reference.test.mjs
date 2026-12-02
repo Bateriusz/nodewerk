@@ -164,3 +164,45 @@ test("regenerate the fifth native shot and check its independent slicer texture"
     assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
   }
 });
+
+test("c_pre_f derives two falling tessellated stacks and a widening source aperture",async()=>{
+  const {loadMorphGrid}=await import("./morph_grid.mjs");
+  const {morphShot}=await import("./morph_shot.mjs");
+  const root=process.cwd(), original=loadMorphGrid(root,"c_pre_c"), f=loadMorphGrid(root,"c_pre_f");
+  assert.deepEqual(f.pixels,original.pixels);
+  assert.deepEqual(f.maskPixels,original.maskPixels);
+  assert.equal(f.stackCount,2);assert.equal(f.size,24);
+  assert.equal(f.uvScale,1.3299999237060547*.25);
+  for(const stack of [0,1]){
+    const a=stack===0?1:2;
+    const early=f.vertex(stack,7,false,24,51,0), late=f.vertex(stack,7,false,24,51,1);
+    const old=f.vertex(stack,7,true,40,51,1), initial=f.vertex(stack,7,true,40,51,0);
+    assert.deepEqual(late.position,stack===0?[-3,-8.5,7.125]:[-3,-7.125,-8.5]);
+    assert.deepEqual(old.position,late.position);
+    assert.ok(Math.abs((early.position[a]-late.position[a]))>0.1);
+    assert.ok(Math.abs((initial.position[a]-old.position[a]))>0.1);
+  }
+  assert.throws(()=>f.vertex(2,7,false,24,51,0));
+
+  const newShot=morphShot(root,"c_pre_f");
+  const cfg=newShot.production.analytic_surfaces;
+  assert.deepEqual(Object.keys(cfg.objects),["grid-y","grid-z","sky-shell"]);
+  assert.equal(newShot.scene.duration_ticks,4608011-3949723);
+  assert.deepEqual([cfg.deformation.size,cfg.deformation.cells,cfg.deformation.gain_falloff],[24,64,"falling-square"]);
+  assert.ok(cfg.field.visible[0]<0 && cfg.field.visible[1]<.15 && cfg.field.upper_end>.23);
+  assert.ok(Math.abs(cfg.screen.bloom.blur_radius-44.62999725341797)<1e-12);
+  for(const [suffix,actual] of Object.entries(newShot)){
+    const expected=JSON.parse(readFileSync(new URL("../../productions/nw20/c_pre_f."+suffix+".json",import.meta.url),"utf8"));
+    if(suffix==="scene"){
+      const a=actual.cameras[0].shots[0], b=expected.cameras[0].shots[0];
+      for(const [i,key] of a.position_track.keys.entries()){
+        const old=b.position_track.keys[i];
+        assert.ok(key.value.every((v,k)=>Math.abs(v-old.value[k])<1e-12));
+        key.value=old.value;
+      }
+      assert.ok(a.position.every((v,k)=>Math.abs(v-b.position[k])<1e-12));
+      a.position=b.position;
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
+  }
+});

@@ -259,3 +259,111 @@ def test_morph_shot_native_graph_and_deformed_hits(tmp_path):
     assert len(rgba)==4 and all(math.isfinite(x) for x in rgba) and rgba[3]==1
     shader=nw13_film.emit(doc,root,entry_point="Morph")
     assert "traceHeight(pose" in shader and "fieldMapSample(p.xy" in shader
+
+
+def pre_f_documents():
+    base=ROOT/"productions/nw20/c_pre_f"
+    return [json.loads(base.with_suffix("."+s+".json").read_bytes()) for s in ("geometry","scene","production")]
+
+
+def test_nw20_falling_morph_geometry_field_and_ordered_coverage(tmp_path):
+    import nw13_scene
+
+    docs=pre_f_documents()
+    docs[2]["rendering"].update(width=65,height=37)
+    d=graph(tmp_path,docs)
+    root=d.nodes["film"]
+    o=nw13_film.FrameOracle(d,root)
+    cfg=o.scene.film_surfaces
+    assert cfg["duration"]==658288
+    assert set(cfg["objects"])=={"grid-y","grid-z","sky-shell"}
+    assert cfg["deformation"]["size"]==24 and cfg["deformation"]["falling"]
+    assert cfg["screen"]["bloom"]["blur_amplitude"]==pytest.approx(16.34200096130371)
+    t0,t1=0,cfg["duration"]-1
+    mid=cfg["duration"]//2
+    for t in (t0,mid,t1):
+        # Independent original clip clock, orbit and pose binding.
+        us=min(1.,((3949723+t)*152917/(65536*48000)-192)/32)
+        yaw=(.5-us)*math.tau
+        pitch=.029999999329447746*math.tau
+        r=6.-us
+        expected=(r*math.cos(pitch)*math.sin(yaw),r*math.sin(pitch),-r*math.cos(pitch)*math.cos(yaw))
+        assert nw13_scene.camera_state(o.scene,t).position==pytest.approx(expected,abs=8e-5)
+        lo,tint,upper=film_surfaces._window(cfg,t)
+        assert lo==pytest.approx(-.16)
+        assert upper==pytest.approx(.14+.1*us,abs=2e-7)
+        assert tint==pytest.approx(upper-.01,abs=1e-8)
+        q=(.5,0,0.)
+        # Independently express the source reciprocal potential, center
+        # contraction, and separate texture contribution at an ordinary point.
+        src=[((1.875,.375,1.75),.6450000405311584),
+             ((-1.0700000524520874,1.2200000286102295,-4.5),.6349999904632568),
+             ((-10*math.sin(us*1.9*math.pi),-.05000000074505806,-1.1299999952316284),.8349999785423279),
+             ((0.,2.375,-.375),.48000001907348633)]
+        recip=sum(strength/math.dist(q,tuple(v*(1-us) for v in place)) for place,strength in src)
+        tex=cfg["field"]["texture"]["map"].sample(-q[0]*.20000000298023224,q[1]*.20000000298023224)
+        raw=.33500000834465027/recip+2.9600000381469727-.5*(1-us)*tex
+        assert film_surfaces.field_value(cfg,t,q)==pytest.approx(raw-math.floor(raw),abs=2e-6)
+        assert film_surfaces.coverage(cfg,t,q)==(True,False)
+        rgba=o.render_crop(t,(31,17,34,20))
+        assert len(rgba)==36 and rgba[3::4]==[1.]*9
+        assert all(math.isfinite(x) and 0<=x<=1 for x in rgba)
+
+    a=cfg["objects"]["grid-y"]
+    for y,dy in ((-8.072643297129645,-1),(-8.022086488495573,1)):
+        origin=(3.,y-.02*dy,7.125)
+        ray=(0.,dy,0.)
+        hit=film_surfaces.intersect(cfg,a|{"masked":False},0,origin,ray,origin,ray,0,.1)
+        assert hit[1][1]==pytest.approx(y,abs=4e-6)
+        assert hit[2]==(0,-dy,0)
+    origin, ray=(3.,29.,7.125),(0.,-1.,0.)
+    unmasked=film_surfaces.intersect(cfg,a|{"masked":False},0,origin,ray,origin,ray,.05,60.)
+    masked=film_surfaces.intersect(cfg,a,0,origin,ray,origin,ray,.05,60.)
+    assert masked[0]-unmasked[0]==pytest.approx(8.)
+    assert film_surfaces.coverage(cfg,0,unmasked[1])[0] is False
+    assert film_surfaces.coverage(cfg,0,masked[1])[0] is True
+    shader=nw13_film.emit(d,root,entry_point="MorphFall")
+    assert "center*=lerp(" in shader and "HEIGHT_GAIN*(1.0-time*time)" in shader
+    assert "tintLower" in shader and "value<=upper" in shader
+    assert "surfaceApertureFlush" in shader and "precise float advance" in shader
+    assert "traceHeight(pose" in shader and "fieldMapSample(p.xy" in shader
+
+
+def test_nw20_falling_morph_admission_and_fixed_window_edges(tmp_path,monkeypatch):
+    docs=pre_f_documents()
+    d=graph(tmp_path,docs)
+    root=d.nodes["film"]
+    (prepared,recipes,bounds,scene,settings,emitter),dispatch,usage=nw13_film.admit_film(d,root)
+    cfg=scene.film_surfaces
+    assert usage["analytic_surface_control_work"]>1_900_000
+    assert usage["work_units"]<usage["work_limit"]
+    for tick in (0,cfg["duration"]//2,cfg["duration"]-1,cfg["duration"]):
+        _,lower,upper=film_surfaces._window(cfg,tick)
+        eps=2**-23
+        for phase,want in [(lower-eps,(True,False)),(lower,(True,False)),(lower+eps,(True,True)),
+                           (upper-eps,(True,True)),(upper,(True,False)),(upper+eps,(False,False))]:
+            monkeypatch.setattr(film_surfaces,"field_value",lambda *_:phase)
+            assert film_surfaces.coverage(cfg,tick,(1.,2.,3.))==want
+    base=pre_f_documents()
+    # Full end-to-end admission rejects impossible geometry and invalid controls.
+    for variant,match in [("falloff","unknown analytic heightfield falloff"),
+                          ("duration","ordered time_range"),("scale","outside finite domain"),
+                          ("upper","noncollapsed attached tint band"),("budget","per-pixel iteration budget"),
+                          ("shrunken-proxy","height stack exceeds its conservative envelope")]:
+        g,s,p=copy.deepcopy(base)
+        a=p["analytic_surfaces"]
+        if variant=="falloff":
+            a["deformation"]["gain_falloff"]="upside-down"
+        elif variant=="duration":
+            a["deformation"]["time_range"]=[.9,.2]
+        elif variant=="scale":
+            a["field"]["center_scale"]=[1.,-.01]
+        elif variant=="upper":
+            a["field"]["upper_end"]=-.159999
+        elif variant=="budget":
+            p["rendering"]["resource_budget"]={"max_pixel_iterations":usage["work_units"]-1}
+        else:
+            g["root"]["children"][0]["children"][0]["parameters"]["half_extents"][1]=16
+        selected=graph(tmp_path,(g,s,p))
+        with pytest.raises(ValueError,match=match):
+            nw13_film.admit_film(selected,selected.nodes["film"])
