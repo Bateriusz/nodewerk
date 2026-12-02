@@ -283,7 +283,7 @@ def eligible(env):
     return env.leaf.shape=="displace" and env.amplitude>0 and not any(op=="scale" for op,_ in env.leaf.transforms)
 
 
-def emit(scene,fields,literal):
+def emit(scene,fields,literal,*,motion_cache=None):
     """Generate data-driven bounds for the same admitted fields and sources."""
     used={obj.material for obj in scene.objects.values()}
     masks=[(index,material.surface_mask) for index,(name,material) in enumerate(scene.materials.items())
@@ -295,7 +295,7 @@ def emit(scene,fields,literal):
             if not source.strength:
                 continue
             if source.motion:
-                expression=mask_math.motion_expression(source,"tick",literal)
+                expression=mask_math.motion_expression(source,"tick",literal,layout=motion_cache)
                 rows.append(f"precise float3 center{i}={expression};")
                 center=[f"proofPoint(center{i}.{axis})" for axis in "xyz"]
             else:

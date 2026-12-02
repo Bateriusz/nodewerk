@@ -3,6 +3,7 @@ import math
 from collections import defaultdict
 from itertools import product
 import film_ray_intervals
+import film_surface_mask
 import nwp_package as nwp
 
 # Common SM6 group shared limit (D3D12_CS_TGSM_REGISTER_COUNT*4).
@@ -153,8 +154,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     masks=[scene.materials[o.material].surface_mask for o in objects]
     live_mask_ids={o.material for o,m in zip(objects,masks,strict=True) if m}
     mask_select=2+len(live_mask_ids)
+    motion_cache=scene.film_motion_cache
+    mask_cost=lambda m:film_surface_mask.contact_work(m,motion_cache)
     if live_mask_ids:
-        mask_work=cohort(boxes,(m.operations+mask_select if m else 0 for m in masks),reach)
+        mask_work=cohort(boxes,(mask_cost(m)+mask_select if m else 0 for m in masks),reach)
         mask_lookup=cohort(boxes,(mask_select for _ in boxes),reach)
     else:
         mask_work=mask_lookup=0
@@ -205,8 +208,14 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
                            sum(cost.values()),frame_cohort,mask_diagnostic=bool(live_mask_ids))
+    motion_bytes=film_surface_mask.CENTER_SLOT_BYTES*len(motion_cache)
+    motion_work=film_surface_mask.motion_prepare_work(motion_cache,math.prod(dispatch.thread_group))
+    cache["group_shared_bytes"]+=motion_bytes
     require("group shared bytes",cache["group_shared_bytes"],TGSM,
             "reduce bloom halo/active tile particles or split the pass")
+    if motion_cache:
+        cache.update(film_mask_center_slots=len(motion_cache),film_mask_center_group_bytes=motion_bytes,
+                     film_mask_center_setup_work_per_group=motion_work)
     # Keep the existing per-ray work envelope conservative even when frames
     # are cached. Charge the real eager group setup separately.
     # The cache now contains loads of already resolved records. All world
@@ -249,7 +258,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work+lobe_work)+camera_work)
     analytic=scene.film_analytic_plans
     analytic_work=cohort(boxes,(
-        analytic[o.geometry].work+2*analytic[o.geometry].intervals*(m.operations+mask_select)
+        analytic[o.geometry].work+2*analytic[o.geometry].intervals*(mask_cost(m)+mask_select)
         if m and o.geometry in analytic else 0 for o,m in zip(objects,masks,strict=True)),reach)
     envelopes=scene.film_mask_envelopes
     envelope_work=cohort(boxes,((envelopes[o.geometry].work+64*rendering["max_steps"]*bool(envelopes[o.geometry].amplitude))
@@ -257,8 +266,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                          for o,m in zip(objects,masks,strict=True)),reach)
     interval_proof_work=cohort(boxes,(
         (film_ray_intervals.CELL_LIMIT*280+film_ray_intervals.VISIT_LIMIT*
-         (2*m.operations+16*len(envelopes[o.geometry].leaf.transforms))+
-         film_ray_intervals.BRACKET_PROBES*(2*m.operations+32*len(envelopes[o.geometry].leaf.transforms)))
+         (2*mask_cost(m)+16*len(envelopes[o.geometry].leaf.transforms))+
+         film_ray_intervals.BRACKET_PROBES*(2*mask_cost(m)+32*len(envelopes[o.geometry].leaf.transforms)))
         if m and m.mode in ("linear","repeat") and o.geometry in envelopes and film_ray_intervals.eligible(envelopes[o.geometry])
         else 0 for o,m in zip(objects,masks,strict=True)),reach)
     steps += rendering["samples"]*rays*(analytic_work+envelope_work+interval_proof_work)
@@ -269,7 +278,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                                        +rays*mask_lookup)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
-    steps=max(steps,history_work)
+    steps=max(steps+motion_work,history_work)
     require("worst pixel traversal iterations",steps,policy_["max_pixel_iterations"],
             "partition distant geometry, reduce active ray work, or select a measured max_pixel_iterations")
     samples=report["scene_samples_per_pass"]*rendering["samples"]*report["max_scene_passes"]

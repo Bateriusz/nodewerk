@@ -13,6 +13,12 @@ LIMIT = 2**20
 MIN_CORE = 2**-12
 MIN_NORMAL = 2**-126
 
+# Admission weights are conservative scalar-equivalent operations, not
+# durations. A cached center uses three shared reads plus register moves.
+MOTION_WORK = 45
+CACHED_CENTER_WORK = 6
+CENTER_SLOT_BYTES = 16
+
 
 def _f32(value):
     """Round ordinary binary32; make both signs of denormals canonical zero."""
@@ -83,7 +89,7 @@ class SurfaceMask:
     @property
     def operations(self):
         # Charge a conservative per-possible-surface-contact upper bound.
-        return (40+sum(72 + (45 if source.motion else 0) for source in self.sources)
+        return (40+sum(72 + (MOTION_WORK if source.motion else 0) for source in self.sources)
                 +(20 if self.bias_ramp else 0)+(4 if self.tint_window else 0))
 
 
@@ -222,8 +228,29 @@ def weight(mask: SurfaceMask, point, tick):
     return max(0.0, _f32(1-_f32(edge/mask.edge_width)))
 
 
-def motion_expression(source, tick, literal):
+def motion_layout(scene):
+    """One deterministic slot per used, moving source, not per ray/object."""
+    used={obj.material for obj in scene.objects.values()}
+    sources=dict.fromkeys(source for name,material in scene.materials.items() if name in used
+                          and material.surface_mask for source in material.surface_mask.sources if source.motion)
+    return {source:index for index,source in enumerate(sources)}
+
+
+def motion_prepare_work(layout, lanes):
+    # Charge all workgroup lanes' tests plus one complete source evaluation
+    # and four shared writes per slot to even a single output pixel. The
+    # signed scene bounds and workgroup-local storage admission are separate.
+    return len(layout)*(lanes+MOTION_WORK+4)+2*lanes if layout else 0
+
+
+def contact_work(mask, layout):
+    return mask.operations - sum(MOTION_WORK-CACHED_CENTER_WORK for s in mask.sources if s in layout)
+
+
+def motion_expression(source, tick, literal, *, layout=None):
     """Exactly the native point evaluator's center in either proof path."""
+    if layout and source in layout:
+        return f"asfloat(cachedFilmMaskCenters[{layout[source]}u].xyz)"
     c=literal(source.center)
     if not (m:=source.motion):
         return c
@@ -231,7 +258,7 @@ def motion_expression(source, tick, literal):
             f"{m.period_ticks}u,{literal(m.phase_turns)})")
 
 
-def emit(scene, literal):
+def emit(scene, literal, *, motion_cache=None):
     used = {obj.material for obj in scene.objects.values()}
     active = [(i, m.surface_mask) for i, (name, m) in enumerate(scene.materials.items())
               if name in used and m.surface_mask]
@@ -255,6 +282,14 @@ def emit(scene, literal):
     rows.append("float3 maskMovingCenter(float3 c,float3 amplitude,uint tick,uint period,float offset){"
                 "precise float phase=maskFlush(maskFlush(float(tick%period)/float(period))+offset);"
                 "precise float3 center=maskFlush3(c+maskFlush3(amplitude*maskTimedSin(phase)));return center;}")
+    if motion_cache:
+        rows.append(f"groupshared uint4 cachedFilmMaskCenters[{len(motion_cache)}];")
+        rows.append("void prepareFilmMaskCenters(uint lane,uint action){")
+        for source,index in motion_cache.items():
+            value=motion_expression(source,"action",literal)
+            rows.append(f"    if(lane=={index}u%(GROUP_X*GROUP_Y))"
+                        f"cachedFilmMaskCenters[{index}u]=uint4(asuint({value}),0u);")
+        rows.append("}")
 
     rows.append("float filmMaskDistance(float3 p,float3 c){"
                 "precise float3 d=maskFlush3(p-c);precise float x=maskFlush(d.x*d.x),"
@@ -267,7 +302,7 @@ def emit(scene, literal):
         for i,source in enumerate(mask.sources):
             expression=literal(source.center)
             if motion := source.motion:
-                expression=motion_expression(source,"a",literal)
+                expression=motion_expression(source,"a",literal,layout=motion_cache)
             core,strength=literal(source.core),literal(source.strength)
             rows.append(f"precise float3 center{i}=maskFlush3({expression});"
                         f"precise float gain{i}=maskFlush({core}/max({core},filmMaskDistance(p,center{i})));"

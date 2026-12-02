@@ -243,6 +243,10 @@ def admit_film(document, root, **dispatch_options):
     epsilon = float(rendering["epsilon"])
     production = dispatch.profile=="production-v1"
     scene.film_environment = _environment(rendering, production)
+    prepare_centers=rendering.get("prepare_mask_centers",False)
+    if type(prepare_centers) is not bool or prepare_centers and not production:
+        raise ValueError("prepare_mask_centers requires a boolean and production-v1 when enabled")
+    scene.film_motion_cache=film_surface_mask.motion_layout(scene) if prepare_centers else {}
     if not production:
         if any(m.surface_mask for m in scene.materials.values()):
             raise ValueError("surface masks require production-v1 film lowering")
@@ -602,13 +606,13 @@ def _packed_functions(scene,names):
         f"#define OBJECT_COUNT {len(scene.objects)}u",
         TEMPLATE.with_name("film_camera_table.hlsl").read_text(encoding="utf-8"),
         TEMPLATE.with_name("film_scene_table.hlsl").read_text(encoding="utf-8"),
-        film_surface_mask.emit(scene, _literal),
+        film_surface_mask.emit(scene, _literal, motion_cache=scene.film_motion_cache),
         (TEMPLATE.with_name("film_ray_analytic.hlsl").read_text(encoding="utf-8")
          + "\n" + film_ray_analytic.emit(scene.film_analytic_plans,fields,_literal)
          + "\n" + film_ray_analytic.emit_envelopes(scene.film_mask_envelopes,fields,_literal,
                   {key for key,env in scene.film_mask_envelopes.items() if film_ray_intervals.eligible(env)})
          + "\n" + TEMPLATE.with_name("film_ray_intervals.hlsl").read_text(encoding="utf-8")
-         + "\n" + film_ray_intervals.emit(scene,fields,_literal))
+         + "\n" + film_ray_intervals.emit(scene,fields,_literal,motion_cache=scene.film_motion_cache))
         if any(scene.materials[o.material].surface_mask for o in scene.objects.values()) else "",
         *(f"[noinline] float packedField{i}(float x,float y,float z)"
           f"{{return {names[name]}(float3(x,y,z));}}" for name,i in fields.items()),
@@ -808,6 +812,14 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             refit_coord_limit=envelope
     titles=film_title_layers.emit(scene.film_title_layers,_literal)
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
+    if scene.film_motion_cache:
+        # The same immutable stateBase/action used for every contact in this
+        # invocation, including a History predecessor Main. All workgroup
+        # lanes initialize before the existing preload barrier and tile loop.
+        ready="    uint stateBase=preparedBase(t), action=preparedScene.Load(stateBase+56);\n"
+        barrier="#if FILM_CACHE_CAMERA || FILM_CACHE_FRAMES || FILM_CACHE_BVH || FILM_CACHE_LIGHTS\n"
+        template=_specialize_once(template,ready,ready+"    prepareFilmMaskCenters(lane,action);\n")
+        template=_specialize_once(template,barrier,"#if 1 /* Mask sources require the preload barrier. */\n")
     if environment:=scene.film_environment:
         template=_specialize_once(template,"float3(0.10,0.14,0.22)",_literal(environment["sky_radiance"]))
         template=_specialize_once(template,"0.025+m.base",_literal(environment["ambient_floor"])+"+m.base")

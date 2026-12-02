@@ -1016,7 +1016,7 @@ def test_binary32_tie_witness_is_order_independent_without_local_best_clipping()
             assert select(reversed(candidates),old=True,flush=True)[1]==1
 
 
-def _material_mask_control(tmp_path):
+def _material_mask_control(tmp_path, *, history=False):
     import nw03_compiler
     import nw13_film
     from nw15.model import World, box, camera
@@ -1037,6 +1037,10 @@ def _material_mask_control(tmp_path):
                               "samples":1,"max_steps":120,"max_distance":16,
                               "shadows":True,"reflection_bounces":1,"epsilon":.001,
                               "miss_radiance":[.01,.01,.01]}}
+    if history:
+        production["effects"]={"temporal_feedback":{"weight":.3,"depth_tolerance":.04}}
+        production["transport_script"]={"freeze_at":10_000,"resume_at":16_000,
+                                        "reverse_at":20_000,"forward_at":24_000}
     path=tmp_path/"proof.nwgraph"
     path.write_text(nw13_film.import_graph(geometry,scene,production,source_name=str(path)),encoding="utf-8")
     graph=nw03_compiler.load_graph(path)
@@ -1243,3 +1247,188 @@ def test_surface_mask_uses_normal_export_shader_and_guide_paths(tmp_path):
                         "--dxc",dxc,*flags],check=True,capture_output=True,timeout=120)
         subprocess.run([sys.executable,str(cli),"inspect",str(nwp),"--allow-dev"],
                        check=True,capture_output=True,timeout=30)
+
+
+def _mask_cache_option(graph,value):
+    root=graph.nodes["film"]
+    settings=json.loads(root.params["production"][0])
+    settings["rendering"]["prepare_mask_centers"]=value
+    root.params["production"]=[json.dumps(settings)]
+    return root
+
+
+def test_mask_center_cache_changes_only_when_opted_in_and_preloads_before_tracing(tmp_path):
+    import film_surface_mask as mask_math
+    from nw13_film import FrameOracle, admit_film, emit, packed_scene
+    _,original,root=_material_mask_control(tmp_path)
+    _,_,legacy_report=admit_film(original,root)
+    legacy_source=emit(original,root,entry_point="Main")
+    graph=copy.deepcopy(original)
+    disabled=_mask_cache_option(graph,False)
+    assert emit(graph,disabled,entry_point="Main")==legacy_source
+    enabled=_mask_cache_option(graph,True)
+    hlsl=emit(graph,enabled,entry_point="Main")
+    (__,recipes,bounds,scene,settings,___),dispatch,usage=admit_film(graph,enabled)
+    mask=scene.materials["filtered"].surface_mask
+    assert mask is not None
+    original_data=admit_film(original,root)[0]
+    assert packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])==packed_scene(
+        original_data[3],original_data[1],original_data[2],original_data[4]["rendering"]["epsilon"])
+    assert scene.film_motion_cache=={mask.sources[0]:0}
+    assert usage["film_mask_center_slots"]==1 and usage["film_mask_center_group_bytes"]==16
+    assert usage["group_shared_bytes"]==legacy_report["group_shared_bytes"]+16
+    assert usage["film_mask_center_setup_work_per_group"]==1*(64+45+4)+2*64
+    assert mask_math.contact_work(mask,scene.film_motion_cache)==mask.operations-39
+    assert "cachedFilmMaskCenters" not in legacy_source
+    assert "groupshared uint4 cachedFilmMaskCenters[1];" in hlsl
+    assert hlsl.count("maskMovingCenter(")==2 # declaration plus one evaluated initializer
+    assert "if(lane==0u%(GROUP_X*GROUP_Y))cachedFilmMaskCenters[0u]=uint4(asuint(" in hlsl
+    assert "center0=maskFlush3(asfloat(cachedFilmMaskCenters[0u].xyz))" in hlsl
+    assert "center0=asfloat(cachedFilmMaskCenters[0u].xyz)" in hlsl # interval proof
+    start=hlsl.index("void Main(")
+    assert (hlsl.index("action=preparedScene.Load(stateBase+56)",start)
+            <hlsl.index("prepareFilmMaskCenters(lane,action);",start)
+            <hlsl.index("GroupMemoryBarrierWithGroupSync();",start)
+            <hlsl.index("value=scenePixel(",start))
+    a,b=FrameOracle(original,root),FrameOracle(graph,enabled)
+    cropped=lambda o,t:o.sample(t,(23,12,25,15))[:2]
+    already=[cropped(a,t) for t in (0,12_000,36_000)]
+    assert len({tuple(frame) for frame,_ in already})>=2 # actual visible motion
+    assert [cropped(b,t) for t in (0,12_000,36_000)]==already
+    assert [cropped(b,t) for t in (36_000,0,12_000)]==[already[i] for i in (2,0,1)]
+
+
+def test_mask_center_cache_fails_closed_for_wrong_profile_type_and_budget(tmp_path):
+    import nw13_film
+    _,g,r=_material_mask_control(tmp_path)
+    for malformed in (1,"true",[],None):
+        _mask_cache_option(g,malformed)
+        with pytest.raises(ValueError,match="requires a boolean"):
+            nw13_film.admit_film(g,r)
+    _mask_cache_option(g,True)
+    source=json.loads(r.params["scene"][0])
+    usage=nw13_film.admit_film(g,r)[2]
+    baseline=json.loads(r.params["production"][0])
+    config=copy.deepcopy(baseline)
+    config["rendering"]["resource_budget"]={"max_pixel_iterations":usage["work_units"]-1}
+    r.params["production"]=[json.dumps(config)]
+    with pytest.raises(ValueError,match=f"requires {usage['work_units']}"):
+        nw13_film.admit_film(g,r)
+    config=copy.deepcopy(baseline)
+    config["rendering"]["work_profile"]="inspection-v1"
+    r.params["production"]=[json.dumps(config)]
+    with pytest.raises(ValueError,match="production-v1 when enabled"):
+        nw13_film.admit_film(g,r)
+    r.params["production"]=[json.dumps(baseline)]
+    del source["materials"][0]["surface_mask"]
+    r.params["scene"]=[json.dumps(source)]
+    hs=nw13_film.emit(g,r,entry_point="Main")
+    assert "cachedFilmMaskCenters" not in hs
+    assert "film_mask_center_slots" not in nw13_film.admit_film(g,r)[2]
+    _mask_cache_option(g,False)
+    assert hs==nw13_film.emit(g,r,entry_point="Main")
+
+
+def test_mask_center_cache_actual_common_and_inline_compilation_when_dxc_available(tmp_path):
+    import hashlib
+    import os
+    import shutil
+    import subprocess
+    import nw03_compiler
+    import nw13_film
+    dxc=shutil.which("dxc")
+    if not dxc:
+        return # Native runtime is not invoked by this portable contract.
+    _,g,r=_material_mask_control(tmp_path)
+    _mask_cache_option(g,True)
+    shaders,notes=nw03_compiler.lower_to_fused_hlsl(g)
+    assert not notes and len(shaders)==1
+    assert "prepareFilmMaskCenters(lane,action);" in shaders[0].hlsl
+    dev=os.name!="nt"
+    out=tmp_path/"common.dxil"
+    result=nw03_compiler.compile_generated_shader(shaders[0],out,dxc_executable=dxc,allow_unpinned_dxc=dev)
+    assert result["blob"]==out.read_bytes()
+    meta=nw13_film.compile_inline_ray_payload(g,tmp_path/"inline",dxc,allow_unpinned_dxc=dev)
+    assert meta["bounds_count"]==2
+    assert meta["film_workload"]["film_mask_center_slots"]==1
+    native=tmp_path/"inline"/"film_inline_ray.dxil"
+    assert meta["inline_shader_sha256"]=="sha256:"+hashlib.sha256(native.read_bytes()).hexdigest()
+    assert native.read_bytes()!=out.read_bytes()
+    for path in (out,native):
+        ir=subprocess.run([dxc,"-dumpbin",str(path)],check=True,
+                          capture_output=True,text=True,encoding="utf-8",timeout=30).stdout.splitlines()
+        writes=[i for i,line in enumerate(ir) if "cachedFilmMaskCenters" in line and "store i32" in line]
+        reads=[i for i,line in enumerate(ir) if "cachedFilmMaskCenters" in line and "load i32" in line]
+        init=[i for i,line in enumerate(ir) if "maskTimedSin" in line and "call" in line]
+        barrier=next(i for i,line in enumerate(ir) if "call void @dx.op.barrier(" in line)
+        assert len(writes)>=3 and reads and len(init)==1
+        assert init[0]<min(writes)<=max(writes)<barrier<min(reads)
+
+
+def test_mask_center_cache_covers_lanes_past_first_wave_and_real_lds_limit(tmp_path):
+    import nw03_compiler
+    import nw13_film
+    from nw15.model import World,box,camera
+    scene=World("Many disjoint motion phases",1)
+    for i in range(17):
+        xyz=[i*80,0,0]
+        material=scene.material(f"surface_{i}",(1,1,1))
+        scene.materials[-1]["surface_mask"]={
+            "sources":[{"center":[xyz[0],j*.25,0],"strength":1,"core":.125,
+                        "motion":{"amplitude":[0,0,j*.125],"period_ticks":48000+i,
+                                  "phase_turns":j*.125}} for j in range(1,5)],
+            "mode":"linear","scale":1,"bias":0,"window":[0,1],"edge_width":.035,
+            "edge_tint":[0,0,0],
+        }
+        scene.add(f"object_{i}",material,box(1,1,1),xyz)
+    scene.shots.append(camera("proof",0,1,(0,0,-5),(0,0,0)))
+    geom,description=scene.documents()
+    description["bounds"]["maximum"][0]=1500
+    production={"rendering":{"width":48,"height":27,"work_profile":"production-v1",
+        "samples":1,"max_steps":120,"max_distance":16,"shadows":False,
+        "reflection_bounces":0,"epsilon":.001,"miss_radiance":[.01,.01,.01]}}
+    path=tmp_path/"many-phases.nwgraph"
+    path.write_text(nw13_film.import_graph(geom,description,production,source_name=str(path)),encoding="utf-8")
+    graph=nw03_compiler.load_graph(path)
+    root=_mask_cache_option(graph,True)
+    _,_,usage=nw13_film.admit_film(graph,root)
+    assert usage["film_mask_center_slots"]==68 and usage["film_mask_center_group_bytes"]==1088
+    shader=nw13_film.emit(graph,root,entry_point="Main")
+    lo=shader.index("void prepareFilmMaskCenters")
+    hi=shader.index("float filmMaskDistance",lo)
+    initialization=shader[lo:hi]
+    for index in range(68):
+        assert initialization.count(f"if(lane=={index}u%(GROUP_X*GROUP_Y))cachedFilmMaskCenters[{index}u]=")==1
+    assert initialization.count("maskMovingCenter(")==68
+    config=json.loads(root.params["production"][0])
+    config["effects"]={"bloom":{"radius":16,"threshold":.7,"intensity":.3}}
+    config["rendering"]["prepare_mask_centers"]=False
+    root.params["production"]=[json.dumps(config)]
+    assert nw13_film.admit_film(graph,root)[2]["group_shared_bytes"]==32000
+    config["rendering"]["prepare_mask_centers"]=True
+    root.params["production"]=[json.dumps(config)]
+    with pytest.raises(ValueError,match=r"group shared bytes: requires 33088, available 32768"):
+        nw13_film.admit_film(graph,root)
+
+
+def test_mask_center_cache_history_uses_each_prepared_action_tick(tmp_path):
+    import nw13_film
+    _,original,root=_material_mask_control(tmp_path,history=True)
+    enabled=copy.deepcopy(original)
+    opted=_mask_cache_option(enabled,True)
+    hlsl=nw13_film.emit(enabled,opted,entry_point="Main")
+    assert "#define FILM_CAPTURE_DEPTH 1" in hlsl
+    assert "t=predecessorTick(t)" in hlsl and "Store2(base+52,uint2(t,action))" in hlsl
+    assert "uint stateBase=preparedBase(t), action=preparedScene.Load(stateBase+56);" in hlsl
+    assert hlsl.count("prepareFilmMaskCenters(lane,action);")==1
+    main=hlsl.index("void Main(")
+    barrier=hlsl.index("GroupMemoryBarrierWithGroupSync();",main)
+    # No lane can skip setup on a partial edge tile: even a lane writing no
+    # output can own a mask slot and pass the barrier before pixel bounds.
+    assert "return" not in hlsl[main:barrier]
+    assert barrier<hlsl.index("if (all(pixelCoord>=0)",main)
+    a,b=nw13_film.FrameOracle(original,root),nw13_film.FrameOracle(enabled,opted)
+    assert a.feedback and b.feedback
+    for tick,action in [(8_000,8_000),(12_000,10_000),(17_000,11_000),(22_000,12_000),(26_000,12_000)]:
+        assert b.timing.at(tick)["action_tick"]==action
+        assert a.render_crop(tick,(23,12,25,15))==b.render_crop(tick,(23,12,25,15))

@@ -129,3 +129,32 @@ A bound position track or a bound flash lane is explicitly rejected
 for those profiles, rather than frozen in place or admitted with an
 unbounded per-hit predicate. Unrelated ordinary lights keep their
 historical behavior.
+
+### Optional preparation of moving centers
+
+`rendering.prepare_mask_centers: true` in a `production-v1` graph
+opts into moving-center preparation. Static and unused sources require
+no slots. Absent or false configuration preserves the previous shader
+source and admission. The cache does not alter the packed scene or any
+package/runtime ABI.
+
+The main film entry reads the prepared action tick and initializes
+every selected moving center exactly once per group. It calls the
+same precise, flush-to-zero center expression as before and stores
+the three binary32 words in a group-local `uint4` slot. All lanes hit
+the existing preload synchronization before any trace, shading or
+interval proof runs. Each mask site reads those words without doing
+the motion arithmetic again, including Common and the inline query
+specialization. Current and History-predecessor Main invocations
+prepare their own group state from their own prepared action tick.
+The separately dispatched preparation, refit and compositor don't
+read the cache. Qualification and inspection do not gain mask support;
+the mask status restriction on vendor reconstruction is unchanged.
+
+Admission adds 16 bytes per slot to the actual group's static
+allocation. It charges every initialization and lane predicate
+conservatively to even one output pixel and charges shared loads
+at every contact where animation arithmetic was removed. It does
+not change geometry, spatial candidate admission or any configured
+cap. These are conservative work units, not an FPS result; opting
+in may cost more in a small scene or consume too much shared memory.
