@@ -329,6 +329,10 @@ class Renderer:
         normal = hit.normal
         if self.scene.film_surfaces is not None:
             config = self.scene.film_surfaces
+            if config.get("layer_blend"):
+                import film_surface_layers
+                camera=scene_module.camera_state(self.scene,self.presentation_tick,action_tick=self.action_tick)
+                return film_surface_layers.render(self,view_direction,camera,config)
             camera_distance = None
             if config["fog"] is not None:
                 eye = self.surface_camera_position

@@ -43,7 +43,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    optional = [k for k in ("screen", "fog", "deformation", "partition", "camera_reference") if isinstance(d, dict) and k in d]
+    optional = [k for k in ("screen", "fog", "deformation", "partition", "camera_reference","layer_blend") if isinstance(d, dict) and k in d]
     _keys(d, "objects field ambient lights" + "".join(" "+k for k in optional))
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
@@ -61,6 +61,8 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             raise ValueError("analytic camera reference right must be a unit direction")
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
+    layer_blend=d.get("layer_blend")
+    if "layer_blend" in d and layer_blend!="addsmooth":raise ValueError("unsupported surface layer blend")
     partition=None
     partition_reflect_x=False
     if "partition" in d:
@@ -255,6 +257,8 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if type(reciprocal) is not bool:
         raise ValueError("reciprocal_sum must be boolean")
     field.update(texture=texture,reciprocal_sum=reciprocal,center_scale=center_scale,aperture=aperture)
+    if layer_blend and (not controls or any(s["kind"] not in ("stack","shell") or not s["masked"] for s in specs.values())):
+        raise ValueError("layer blend requires masked planar surfaces")
     lights = []
     if not isinstance(d["lights"], list):
         raise ValueError("analytic surface lights must be a list")
@@ -263,7 +267,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             raise ValueError("invalid analytic surface light")
         kind = light.get("kind")
         if kind == "point":
-            _keys(light, "kind position range front middle back")
+            _keys(light, "kind position range front middle back"+(" motion_x" if "motion_x" in light else ""))
             item = dict(kind=kind, position=_vec(light["position"],3),
                         range=_number(light["range"],1e-6))
         elif kind == "directional":
@@ -274,6 +278,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             item = dict(kind=kind, toward=direction)
         else:
             raise ValueError("unsupported analytic surface light")
+        if "motion_x" in light:item["motion_x"]=_vec(light["motion_x"],3)
         lights.append(dict(item, **{c:_vec(light[c],3,0,16) for c in ("front","middle","back")}))
     fog = None
     if "fog" in d:
@@ -282,7 +287,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         fog = dict(near=_number(raw["near"],0), range=_number(raw["range"],.001),
                    density=_number(raw["density"],0,1), color=_vec(raw["color"],3,0,1))
     from film_surface_screen import compile_screen
-    return dict(objects=specs, deformation=deformation, partition=partition, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
+    return dict(layer_blend=layer_blend,objects=specs, deformation=deformation, partition=partition, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
                 fog=fog, duration=scene.duration_ticks, camera_reference=reference,
                 partition_reflect_x=partition_reflect_x,
                 screen=compile_screen(d["screen"]) if "screen" in d else None)
@@ -486,7 +491,10 @@ def shade(config, spec, tick, base, point, normal, camera_distance=None, local=N
     response = list(config["ambient"])
     for light in config["lights"]:
         if light["kind"] == "point":
-            delta = tuple(a-b for a,b in zip(light["position"],point))
+            position=list(light["position"])
+            if motion:=light.get("motion_x"):
+                amp,freq,phase=motion;position[0]+=amp*math.sin(math.tau*(freq*tick/config["duration"]+phase))
+            delta = tuple(a-b for a,b in zip(position,point))
             distance = math.hypot(*delta)
             if distance == 0:
                 continue
@@ -568,6 +576,8 @@ def admit_work(config, workload, rendering, policy):
             raise ValueError("analytic partition and scene table exceed the immutable scene budget")
         summary=dict(analytic_partition_records=len(partition.planes),analytic_partition_stack=partition.stack+1,
                      analytic_partition_constant_bytes=partition.constant_bytes,analytic_partition_work=partition_work)
+    if config["layer_blend"]:
+        weight+=candidates*(256+64*len(config["lights"])+animated_cost)+weight
     weight+=controls
     if config["fog"] is not None:
         weight+=32
@@ -696,7 +706,10 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
     lights = []
     for l in config["lights"]:
         if l["kind"] == "point":
-            setup = (f"float3 delta={literal(l['position'])}-hit.position;"
+            position=literal(l["position"])
+            if motion:=l.get("motion_x"):
+                amp,freq,phase=map(literal,motion);position+=f"+float3(({amp})*sin(6.28318530718*(({freq})*actionAt(t)/FILM_DURATION_TICKS+({phase}))),0,0)"
+            setup = (f"float3 delta={position}-hit.position;"
                      f"float distance=length(delta);float attenuation=distance>0?saturate(1-distance/{literal(l['range'])}):0;"
                      "float3 toward=distance>0?delta/distance:float3(0,0,0);")
         else:
@@ -800,6 +813,11 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
                         "if(s.flat)return surfaceFog(base,length(hit.position-readPreparedCamera(stateBase).eye));")
         source=_replace(source,"return saturate(base*response);",
                         "return surfaceFog(base*response,length(hit.position-readPreparedCamera(stateBase).eye));")
+    if config["layer_blend"]:
+        source=source.replace("float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase)",
+                              "float3 singleSurface(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase)")
+        layers=Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surface_layers.hlsl").read_text()
+        source=source.replace("float3 sceneSample(",f"#define SURFACE_LAYER_OBJECTS {len(config['objects'])}u\n"+layers+"\nfloat3 sceneSample(")
     if config["camera_reference"]=="right":
         # Reinterpret the packed axis only after evaluating the actual
         # interpolated camera pose, before prepare or the quarter-depth pass.
