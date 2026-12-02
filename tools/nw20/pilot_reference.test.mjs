@@ -115,3 +115,28 @@ test("reproduce the authored regular-grid shots from pinned original graphs",()=
   assert.deepEqual(r.shots.slice(0,2).map(s=>s.firstVisiblePositiveXAtStart),[13.5,1.5]);
   assert.ok(r.shots.slice(0,2).every(s=>s.cameraMaxSampleError<.001&&s.phaseMaxSampleError<=1e-6));
 });
+
+test("c_pre_c reproduces the source R32F displacement texture and two-sided morph grid", async () => {
+  const { loadMorphGrid } = await import("./morph_grid.mjs");
+  const { createHash } = await import("node:crypto");
+  const grid = loadMorphGrid();
+  // Oracle from the pinned GenBitmap::Perlin integer/SSE2 path and MakeTexture2 R32F conversion.
+  const bytes = Buffer.alloc(grid.pixels.length*4);
+  grid.pixels.forEach((value,i) => bytes.writeFloatLE(value,i*4));
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),
+    "66f90a91f21885ae194a1b425516ce7b303452c63340a1f92b86dbef715d506c");
+  assert.deepEqual(grid.quad(63,63), [4158,4223,4224,4159]);
+  const original = [[-4,-8.5,9.5],[-4,-9.5,-8.5],[8.5,-4,9.5]];
+  for (let stack=0; stack<3; stack++) {
+    const front = grid.vertex(stack,7,false,24,51,0);
+    assert.deepEqual(front.position, original[stack]);
+    assert.deepEqual(grid.vertex(stack,7,true,40,51,0).position, original[stack]);
+    const moved = grid.vertex(stack,7,false,24,51,.5);
+    for(let k=0;k<3;k++) {
+      assert.ok(Math.abs(moved.position[k]-original[stack][k]-front.normal[k]*0.054096102373828)<1e-10);
+    }
+    const back = grid.vertex(stack,7,true,24,51,.5);
+    const rest = grid.vertex(stack,7,true,24,51,0);
+    for(let k=0;k<3;k++) assert.ok(Math.abs(back.position[k]-rest.position[k]+moved.position[k]-front.position[k])<1e-12);
+  }
+});

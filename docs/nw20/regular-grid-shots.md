@@ -90,3 +90,24 @@ family c_pre_c requires the original morph-grid and deformation semantics.
 Later shots require additional source-specific analysis. No placeholder scenes or copied pilot visuals are used. The
 full timeline, opening/ending text, soundtrack and native integration remain
 open. Known SSAO/blur sampling differences from the pilot remain disclosed.
+
+## c_pre_c deformation checkpoint (beats 96–128)
+
+The source-space vertex evaluator in `tools/nw20/morph_grid.mjs` follows
+the separate displacement branch from the material through Tex2D and the
+explicit R32F conversion to Perlin record p10/s000. Its 256 × 256 red
+float texture was compared across all 65,536 texels with an offline build
+of the pinned GenBitmap::Perlin row kernel, SSE2 color interpolation and
+MakeTexture2 R32F conversion. The regression pins the little-endian float
+buffer SHA-256. The slicer's Perlin source p10/s011 is a separate input.
+
+The base mesh has three oriented stacks of 32 sheets, 64 × 64 quads per
+side and separate front/back vertices. At normalized clip time t the
+vertex shader uses the rotated Matrix0 UV and displaces along the original
+vertex normal by (sample.r − 0.5) × 24t². Flipping the back-side vertices
+also changes the correspondence between spatial positions and UVs.
+The evaluator exposes indexed quads and source-space vertex positions for
+offline authoring. Production integration still requires rendering the
+deformed primitives, evaluating the textured slicer at intersections,
+and applying the scene camera, lights and screen chain. The count of
+native shots is still four.
