@@ -1,18 +1,15 @@
 # NW-20 — reference-first reconstruction
 
-Status: original-reference extraction, detailed pilot semantic witnesses, full
-serialized clip schedule and initial native camera authoring input. **Not a
-completed recreation, a render result, or an approval.** See the current
-[checkpoint 2 mapping and evidence](pilot-semantics.md), [timeline](timeline.json),
-and [camera input](pilot-camera.json). The original checkpoint 1 analysis below
-is retained for context; checkpoint 2 supersedes its provisional camera and
-light mapping and corrects the Camera input slot.
+The [standalone Windows player](playback.md) reconstructs fifteen source shots
+and eight title layers against one 48 kHz procedural score. This document
+retains the original investigation, [pilot evidence](pilot-semantics.md),
+[source timeline](timeline.json), and [camera mapping](pilot-camera.json).
 
 ## Current reconstruction checkpoint
 
 The pilot `c_pre_ab` at revision `5aa306fa3165f7e6c776d16530c1f2ddecb68d2b` passed physical fixed-tick Common/DXR comparison on Ada (eight captures, including a repeat). See [Common evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338009174) and [DXR evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338091610). This is not a new native qualification of subsequent revisions.
 
-Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_pre_b`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The latter uses moving potential centers, animated native transforms, distance fog and additive Bloom. The opening overlays and full-film playback are pending. See [regular-grid checkpoint](regular-grid-shots.md).
+Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_pre_b`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The latter uses moving potential centers, animated native transforms, distance fog and additive Bloom. See [regular-grid checkpoint](regular-grid-shots.md).
 
 The separate tessellated compositions are `c_pre_c` and
 [`c_pre_f`](falling-morph-shot.md). The latter reuses the established
@@ -202,27 +199,11 @@ coverage. Derive the target using the actual NW-18 interfaces.
 | Bloom, AO and lighting | Existing film shading and postprocessing | Inspect effective parameters and compare isolated/full outputs. No equivalence or need for a particular new effect has yet been established. |
 | Music and synchronization | [Existing procedural audio](../procedural-audio.md) and shared sample clock | Original Ogg is the reference. Separate rhythm/arrangement/timbre analysis and synthesis experiments remain pending; do not assume new audio functionality or copy NW-19's score. |
 
-## Ordered next stages and readiness
+## Full-film verification
 
-- **Stage 1:** static original document extraction implemented and checked
-  on the pinned original bytes; effective runtime dependencies and text
-  chains still require checks.
-- **Stage 2:** all 29 pilot records accounted for in the updated mapping;
-  source-derived surface, coverage, camera and material/light/pass controls
-  recorded. Full original-player behavior and independent review remain open.
-- **Stage 3:** initial existing-format camera authoring fragment and compiler
-  regression added. The pilot geometry/material/rendering and native comparison
-  remain open; justify only demonstrated gaps.
-- **Stage 4:** extend verified compositions to remaining scene families,
-  independently analyze/reconstruct music and text.
-- **Stage 5:** build complete standalone production, run existing regressions
-  and exact CI, compare full playback and obtain owner acceptance.
-
-Do not mark NW-20 complete or merge this checkpoint. The remaining rendering,
-production authoring and qualification stages are not implemented. Work now
-continues on draft PR #66 from the exact published PR #68 snapshot. The
-previous NW-19 work remains in its first-parent history, not in the active
-implementation baseline; main and the original PR #68 are unchanged.
+The complete artifact is delivered from PR #68 for evaluation on the owner's RTX.
+The release workflow verifies the embedded packages and two-second silent tail.
+See the [playback and comparison notes](playback.md) for what was checked offline.
 
 ## Provenance
 
@@ -231,5 +212,4 @@ credits include chaos, paniq, fiver2, ryg and kb. Source project/music/data
 are subject to [the original CC BY-SA 3.0 license](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/LICENSE).
 The derived reference-specific analysis/report is provided under CC BY-SA
 3.0 with the original attribution. Independently authored inspection code
-remains subject to the Nodewerk repository license; no original player,
-font, texture or music data is bundled by this checkpoint.
+remains subject to the Nodewerk repository license; the eight published title masks retain the original artwork license.

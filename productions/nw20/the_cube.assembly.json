@@ -41,6 +41,7 @@
     "id": "nodewerk-remake-credit",
     "title": "Remake made with Nodewerk",
     "silence_frames": 96000,
-    "visual_manifest": null
-  }
+    "presentation": "centered-white-on-black"
+  },
+  "titles": "productions/nw20/title-layers.json"
 }

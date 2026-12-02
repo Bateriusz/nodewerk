@@ -70,7 +70,7 @@ def export(root,out,dxc,native_root=None):
     if not native_root:compiler._ensure_nw02_digest_binary()
     with ThreadPoolExecutor(max_workers=2) as pool:
         resources.extend(pool.map(package,enumerate(assembly.cues,100)))
-    layers=json.loads((root/"productions/nw20/title-layers.json").read_bytes())["layers"]
+    layers=assembly.title_layers
     if len(layers)!=len(assembly.overlays):raise ValueError("missing title layers")
     titles=[]
     for i,(layer,cue) in enumerate(zip(layers,assembly.overlays)):
@@ -90,7 +90,7 @@ constexpr Cue cues[] = {\n'''+rows((100+i,c.frame_begin,c.frame_end) for i,c in 
     header+="constexpr wchar_t credit[]=L"+json.dumps(assembly.coda_title)+";\n"
     header+="constexpr unsigned scoreEnd="+str(assembly.coda.frame_begin)+";\n"
     (out/"cube_assets.h").write_text(header,encoding="ascii")
-    (out/"cube_assets.rc").write_text("".join(f'{i} RCDATA "{p.resolve().as_posix()}"\n' for i,p in resources),encoding="utf-8")
+    (out/"cube_assets.rc").write_text('#pragma code_page(65001)\n'+"".join(f'{i} RCDATA "{p.resolve().as_posix()}"\n' for i,p in resources),encoding="utf-8")
 
 
 if __name__=="__main__":

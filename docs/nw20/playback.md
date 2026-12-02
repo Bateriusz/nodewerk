@@ -38,3 +38,20 @@ adapted to Nodewerk procedural synthesis. Original project, music and data
 are licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 The adapted production data, titles and score are distributed under the same license.
 [Source and attribution](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube).
+
+## Comparison with the reference recording
+
+The offline comparison sampled five positions per shot, including both sides
+of every cut. It used the CPU film renderer at 64 × 36, composited the source
+title masks, and compared the result with the supplied 29.97 fps recording.
+Thirteen clear changes of edge structure place the recording's cuts a median
+96 ms after their authored ticks. The comparison compensates that capture
+offset without changing the production or audio clock. The final change into
+the outro has too little frame-to-frame contrast for an independent cut estimate.
+
+The title lettering and placement, camera compositions, central forms and
+sequence correspond at the sampled positions. Fine bands in the grid and
+the `c_post_e` shell resolve differently at this coarse raster. Seeded and
+cellular fields use a filtered mip, and the `c_post_d` camera uses 512 short
+arcs. The low-resolution comparison cannot qualify native 1080p detail, GPU
+pacing or the audio endpoint. Those checks require watching the complete player.

@@ -21,7 +21,7 @@ half-open scene cuts select visual graphs without seeking the score. The
 source program and music end at sample 10,368,023 (exclusive); the distinct
 credit “Remake made with Nodewerk” is scheduled for a 96,000-frame
 digital-silence tail ending at sample 10,464,023
-(exclusive). The credit is scheduled, not rendered by this input checkpoint.
+(exclusive). The standalone player renders the authored credit during this interval.
 
 ```sh
 python tools/nw20_film_assembly.py --out build/nw20/assembly-inputs
@@ -29,7 +29,7 @@ python tools/nw20_film_assembly.py --out build/nw20/assembly-inputs
 
 The staged files are the compiled `score.nwas` and an authoring receipt with
 the source-ordered scene intervals, graph hashes for the fifteen bound inputs,
-eight unbound overlay schedules, and the silent coda. The regular scene targets
+eight bound title layers, and the silent coda. The regular scene targets
 and deliverables are unchanged. This command does not make a Windows player,
 render the credit, or establish native A/V pacing or
 RTX validation.

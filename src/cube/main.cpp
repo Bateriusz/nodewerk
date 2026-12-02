@@ -108,7 +108,13 @@ int play() {
     audio.stop();
     // DXGI may send a synchronous message to the HWND owner during startup.
     if (loader.joinable()) {
-        while (!ready.load()) { slots[index%2].window.PumpMessages(); Sleep(1); }
+        while (!ready.load()) {
+            MSG message{};
+            while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
+                TranslateMessage(&message); DispatchMessageW(&message);
+            }
+            Sleep(1);
+        }
         loader.join();
     }
     std::printf("NW20_LAST_CUE=%zu AUDIO_UNDERRUNS=%llu AUDIO_CLOCK_DISCONTINUITIES=%llu\n",

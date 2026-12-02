@@ -20,7 +20,7 @@ EXPECTED_SCORE = "ec311c7965a7ca03e35630ca5bcb8c92cb57e653b6155cae05a7151c71bf2d
 @pytest.fixture
 def isolated(tmp_path):
     """Only copy actual assembly dependencies, omitting all isolated audio."""
-    names = [film.INPUT, film.TIMELINE, film.SONG]
+    names = [film.INPUT, film.TIMELINE, film.SONG, film.TITLES]
     manifests = json.loads((ROOT / film.INPUT).read_bytes())["clips"]
     for manifest in manifests.values():
         names += [manifest, *(manifest.removesuffix(".production.json") + suffix
@@ -59,10 +59,10 @@ def test_accepted_procedural_score_cli_and_graph_inputs(isolated):
     assert len(receipt["clips"]) == 15 and len(receipt["overlays"]) == 8
     bound = [c for c in receipt["clips"] if c["manifest"]]
     assert len(bound) == 15 and len({c["graph_sha256"] for c in bound}) == 15
-    assert all(c["manifest"] is None and c["graph_sha256"] is None for c in receipt["overlays"])
+    assert all(c["manifest"] == film.TITLES and c["graph_sha256"] is None for c in receipt["overlays"])
     assert receipt["coda"] == {
         "id": "nodewerk-remake-credit", "frame_begin": 10_368_023, "frame_end": 10_464_023,
-        "manifest": None, "graph_sha256": None, "title": "Remake made with Nodewerk", "audio": "digital-silence",
+        "manifest": film.INPUT, "graph_sha256": None, "title": "Remake made with Nodewerk", "audio": "digital-silence",
     }
 
 
@@ -83,7 +83,7 @@ def test_one_sample_clock_at_every_source_cut_and_coda():
     assert assembly.frame(2_633_148).cue == "c_pre_c"
     assert assembly.frame(2_633_149).score_sample == 2_633_149
     coda = assembly.frame(10_368_023)
-    assert coda.cue == "nodewerk-remake-credit" and not coda.visual_source_bound
+    assert coda.cue == "nodewerk-remake-credit" and coda.visual_source_bound
     assert coda.score_sample is None and coda.overlays == ()
     assert assembly.frame(10_464_022).local_tick == 95_999
     assert assembly.frame(10_464_022).score_sample is None
