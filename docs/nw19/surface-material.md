@@ -121,3 +121,11 @@ light reads/blends per shaded hit, including lights outside the ordinary
 BVH and the inactive-light gate. The charge covers every sample and
 primary/reflection shading hit, not shadow-only rays. This does not
 raise the existing admission limit.
+
+Production film binds frame-prepared authored motion and cue windows.
+The historical verification and inspection shaders instead admit only
+static, unflashed named lobe sources, which they lower as fixed data.
+A bound position track or a bound flash lane is explicitly rejected
+for those profiles, rather than frozen in place or admitted with an
+unbounded per-hit predicate. Unrelated ordinary lights keep their
+historical behavior.

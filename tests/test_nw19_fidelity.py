@@ -431,3 +431,65 @@ def test_named_diffuse_lobes_reserve_work_outside_ordinary_light_bvh():
     whole=2*eight["scene_samples_per_pass"]*eight["max_scene_passes"]*eight["diffuse_lobe_hit_work"]
     assert eight["max_diffuse_lobe_whole_frame_work"]==whole
     assert eight["work_units"]-none["work_units"]==whole
+
+
+def test_qualification_lobes_require_static_unflashed_named_sources():
+    import nw03_compiler
+    import nw13_film
+    from nw15.model import World,box,camera
+
+    world=World("Lobe qualification gate controls",1)
+    mat=world.material("used",(1.,1.,1.),specular=0)
+    world.add("solid",mat,box(1,1,1))
+    world.shots.append(camera("proof",0,1,(0,0,-5),(0,0,0)))
+    world.lamp("named",(0.,0.,-3.),(1.,0.,0.),1.,1.)
+    world.lamp("unbound",(0.,2.,-3.),(0.,0.,0.),1.,1.)
+    world.materials[0]["diffuse_lobes"]={"ambient":[0.,0.,0.],
+        "bindings":[{"light":"named","middle":[0.,0.,0.],"back":[0.,0.,0.],"linear_range":4.}]}
+    geom,base=world.documents()
+
+    def graph_for(profile,moving=False,name=None,windows=1,plural=False):
+        scene=deepcopy(base)
+        prod={"rendering":{"width":47,"height":27,"work_profile":profile,"samples":1,"max_steps":112,
+              "max_distance":20,"shadows":False,"reflection_bounces":0,"epsilon":.002,"miss_radiance":[0.,0.,0.]}}
+        if moving:
+            scene["lights"][0]["position_track"]={"channel":"transform.position","value_type":"vec3","keys":[
+                {"tick":0,"value":[0.,0.,-3.],"interpolation":"linear"},
+                {"tick":24000,"value":[100.,0.,-3.],"interpolation":"linear"}]}
+        if name is not None:
+            scene["cues"]=[{"id":f"pulse{i}","tick":i*80} for i in range(windows)]
+            gates=[{"light":name,"cue":c["id"],"duration_ticks":16} for c in scene["cues"]]
+            if plural:
+                prod["flashes"]=gates
+            else:
+                prod["flash"],*prod["flashes"]=gates
+        text=nw13_film.import_graph(geom,scene,prod,source_name="lobe-qualification.nwgraph")
+        g,issues=nw03_compiler.parse_graph_text(text)
+        assert g is not None,issues
+        return g,g.nodes["film"]
+
+    for profile in ("verification-v1","inspection-v1"):
+        moving=graph_for(profile,moving=True)
+        for consumer in (lambda g,r:nw13_film.admit_film(g,r),lambda g,r:nw13_film.emit(g,r,entry_point="Main")):
+            with pytest.raises(ValueError,match=f"{profile} diffuse_lobes require static"):
+                consumer(*moving)
+            for count,plural in ((1,False),(256,False),(256,True)):
+                with pytest.raises(ValueError,match=f"{profile} diffuse_lobes cannot use named light flash gates"):
+                    consumer(*graph_for(profile,name="named",windows=count,plural=plural))
+        g,r=graph_for(profile,name="unbound",windows=256)
+        output=nw13_film.emit(g,r,entry_point="Main")
+        branch=output.split("float3 lobes=",1)[1].split("return m.base*lobes",1)[0]
+        assert "Light l=(Light)0" in branch and "lightAt(" not in branch and "||" not in branch
+        static=nw13_film.FrameOracle(g,r)
+        assert len(static.onsets)==256 and "t>=20400u" in output
+        assert static.sample(24000,(23,13,24,14))[0][0]>.4
+
+    g,r=graph_for("production-v1",moving=True)
+    actual=nw13_film.FrameOracle(g,r)
+    assert actual.sample(0,(23,13,24,14))[0][0]>.4
+    assert actual.sample(24000,(23,13,24,14))[0][0]==0.
+    g,r=graph_for("production-v1",name="named",windows=256,plural=True)
+    actual=nw13_film.FrameOracle(g,r)
+    assert len(actual.onsets)==256
+    assert actual.sample(0,(23,13,24,14))[0][0]>.4
+    assert actual.sample(40,(23,13,24,14))[0][0]==0.

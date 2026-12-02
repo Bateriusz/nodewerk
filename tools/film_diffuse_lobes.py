@@ -116,6 +116,26 @@ def _used_models(scene):
     return object_ids
 
 
+def require_static_qualification(scene,settings,profile):
+    """Admit only the inputs the historical static lobe lowering represents."""
+    models=_used_models(scene)
+    if not models:
+        return
+    singular=settings.get("flash")
+    entries=settings.get("flashes",[])
+    if not isinstance(entries,list):
+        raise ValueError("flashes must be an ordered list")
+    flashing={entry.get("light") for entry in ([singular] if singular else [])+entries
+              if isinstance(entry,Mapping) and isinstance(entry.get("light"),str)}
+    for name in models:
+        for binding in scene.materials[name].diffuse_lobes.bindings:
+            source=scene.lights[binding.light]
+            if source.position_track is not None:
+                raise ValueError(f"{profile} diffuse_lobes require static named light positions; use production-v1")
+            if binding.light in flashing:
+                raise ValueError(f"{profile} diffuse_lobes cannot use named light flash gates; use production-v1")
+
+
 def admission_work(scene,*,production):
     """Bound the direct named-light branch per shaded (not shadow) hit."""
     models=_used_models(scene)
@@ -149,9 +169,16 @@ def emit(scene,literal,production):
         model=scene.materials[name].diffuse_lobes
         rows.append(f"    {{float3 lobes={literal(model.ambient)};")
         for b in model.bindings:
-            i=light_ids[b.light]
-            fetch=f"readPreparedLight(stateBase,{i}u)" if production else f"lightAt({i}u,t)"
-            rows.append(f"    {{Light l={fetch};")
+            if production:
+                rows.append(f"    {{Light l=readPreparedLight(stateBase,{light_ids[b.light]}u);")
+            else:
+                # The admission guard allows only literal sources in
+                # qualification. Do not fetch through the legacy lightAt
+                # switch, whose flash predicate grows with the cue ledger.
+                l=scene.lights[b.light]
+                rows.append(f"    {{Light l=(Light)0;l.position={literal(l.position)};"
+                            f"l.color={literal(l.color)};l.intensity={literal(l.intensity)};"
+                            f"l.range={literal(l.range)};")
             if b.toward is None:
                 rows.append(f"      float reach={literal(b.linear_range)};"
                             "float3 delta=l.position-hit.position;float d=length(delta);"

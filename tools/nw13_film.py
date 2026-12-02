@@ -243,8 +243,10 @@ def admit_film(document, root, **dispatch_options):
     epsilon = float(rendering["epsilon"])
     production = dispatch.profile=="production-v1"
     scene.film_environment = _environment(rendering, production)
-    if not production and any(m.surface_mask for m in scene.materials.values()):
-        raise ValueError("surface masks require production-v1 film lowering")
+    if not production:
+        if any(m.surface_mask for m in scene.materials.values()):
+            raise ValueError("surface masks require production-v1 film lowering")
+        film_diffuse_lobes.require_static_qualification(scene,settings,dispatch.profile)
     if production:
         if (type(steps) is not int or not 1<=steps<=0xfffffffe or not math.isfinite(ray_length)
                 or not 0<ray_length<=1e12 or not max(1e-5,ray_length*2**-24)<=epsilon<=0.05):
