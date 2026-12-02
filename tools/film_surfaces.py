@@ -78,7 +78,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "deformation" in d:
         raw = d["deformation"]
         falloff = isinstance(raw,dict) and "gain_falloff" in raw
-        _keys(raw, "size cells map gain time_range uv_scale rotation_turns"+(" gain_falloff" if falloff else ""))
+        _keys(raw, "size cells map gain time_range uv_scale rotation_turns"+(" gain_falloff" if falloff else "")+(" gain_curve uv_drift" if "gain_curve" in raw else ""))
         if falloff and raw["gain_falloff"]!="falling-square":
             raise ValueError("unknown analytic heightfield falloff")
         cells=raw["cells"]
@@ -88,6 +88,11 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                          gain=_number(raw["gain"]),time_range=_vec(raw["time_range"],2,0,1.001),
                          uv_scale=_number(raw["uv_scale"]),rotation_turns=_vec(raw["rotation_turns"],2),
                          falling=falloff)
+        if "gain_curve" in raw:
+            curve=curves.parse({"upper":raw["gain_curve"]})["upper"]
+            if max(map(abs,curve))>deformation["gain"] or falloff:
+                raise ValueError("animated displacement exceeds declared gain")
+            deformation.update(gain_curve=curve,uv_drift=_number(raw["uv_drift"]))
         if falloff and not 0<=deformation["time_range"][0]<=deformation["time_range"][1]<=1:
             raise ValueError("falling heightfield requires ordered time_range within [0,1]")
     specs = {}
@@ -124,7 +129,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                     raise ValueError("height stack requires deformation")
                 a,b=deformation["time_range"]
                 gain=abs(deformation["gain"])
-                if deformation["falling"]:
+                if deformation["falling"] or deformation.get("gain_curve"):
                     # The whole admitted domain [0,1] bounds the falling
                     # factor by one. Do not rely on the current time or a
                     # tighter endpoint that can round down in shader math.
@@ -243,8 +248,8 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         space=texture.get("coordinates","world_xy")
         if space not in ("world_xy","model_xy","model_triplanar"):
             raise ValueError("unknown field texture coordinates")
-        _keys(texture,"map uv_scale amplitude"+(" coordinates" if "coordinates" in texture else ""))
-        texture=dict(coordinates=space,map=film_heightfield.ScalarMap(texture["map"]),uv_scale=_vec(texture["uv_scale"],2),
+        _keys(texture,"map uv_scale amplitude"+(" coordinates" if "coordinates" in texture else "")+(" rotation" if "rotation" in texture else ""))
+        texture=dict(rotation=_vec(texture.get("rotation",[0,0,0]),3),coordinates=space,map=film_heightfield.ScalarMap(texture["map"]),uv_scale=_vec(texture["uv_scale"],2),
                      amplitude=_vec(texture["amplitude"],2))
     reciprocal=f.get("reciprocal_sum",False)
     if type(reciprocal) is not bool:
@@ -368,6 +373,15 @@ def field_value(config, tick, point, local=None, normal=None):
         a,b=texture["amplitude"]
         p=local if local is not None and texture["coordinates"]!="world_xy" else point
         sample=texture["map"].sample
+        if any(texture["rotation"]):
+            # Source matrix is in left-handed model space. Reflect X before its Euler rotation.
+            px,py,pz=-p[0],p[1],p[2]
+            ax,ay,az=[v*math.tau for v in texture["rotation"]]
+            cy,sy=math.cos(ay),math.sin(ay)
+            py,pz=py*math.cos(ax)-pz*math.sin(ax),py*math.sin(ax)+pz*math.cos(ax)
+            px,pz=px*cy+pz*sy,-px*sy+pz*cy
+            px,py=px*math.cos(az)-py*math.sin(az),px*math.sin(az)+py*math.cos(az)
+            p=(-px,py,pz)
         red=sample(p[0]*x,p[1]*y)
         if texture["coordinates"]=="model_triplanar":
             nx,ny,nz=normal or (0,0,1)
@@ -721,6 +735,12 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
     if deform:
         height_shader=Path(__file__).resolve().parents[1]/"shaders/nw13/film_heightfield.hlsl"
         height_source=height_shader.read_text(encoding="utf-8")
+        if deform.get("gain_curve"):
+            height_source=curves.shader("heightGain",deform["gain_curve"],literal)+"\n"+height_source
+            height_source=height_source.replace("float gain=facing*HEIGHT_GAIN*time*time;","float gain=facing*heightGain(tick);")
+            height_source=height_source.replace("float4 basis,float gain)","float4 basis,float gain,float offset)")
+            height_source=height_source.replace("dot(uv,basis.xy)","dot(uv,basis.xy)+offset")
+            height_source=height_source.replace(",basis,gain)",",basis,gain,time*"+literal(deform["uv_drift"])+")")
         if deform["falling"]:
             height_source=_replace(height_source,"float gain=facing*HEIGHT_GAIN*time*time;",
                                   "float gain=facing*HEIGHT_GAIN*(1.0-time*time);")
@@ -737,6 +757,14 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
         if f["texture"]:
             space=f["texture"]["coordinates"]
             if space!="world_xy":
+                if any(f["texture"]["rotation"]):
+                    turns=f["texture"]["rotation"]
+                    statements=["local.x=-local.x;"]
+                    for axes,angle in zip(("yz","zx","xy"),turns):
+                        co=literal(math.cos(math.tau*angle));si=literal(math.sin(math.tau*angle))
+                        statements.append(f"local.{axes}=float2(local.{axes[0]}*({co})-local.{axes[1]}*({si}),local.{axes[0]}*({si})+local.{axes[1]}*({co}));")
+                    statements.append("local.x=-local.x;")
+                    defs=defs.replace("    value+=fieldMapSample","    "+"".join(statements)+"\n    value+=fieldMapSample")
                 sample="fieldMapSample(local.xy*FIELD_UV)"
                 if space=="model_triplanar":
                     sample="("+sample+"*n.z*n.z+fieldMapSample(local.yz*FIELD_UV.yy)*n.x*n.x+fieldMapSample(local.xz*FIELD_UV)*n.y*n.y)/dot(n,n)"

@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { readPinned, bindStatic, floatWord as f } from "./inspect_reference.mjs";
 import { timeline } from "./timeline.mjs";
 import { perlinTexture } from "./morph_grid.mjs";
+import { cellMap } from "./cell_texture.mjs";
 
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const reflect=([x,y,z])=>[-x,y,z];
@@ -15,6 +16,7 @@ const seq=(n,fn)=>Array.from({length:n},(_,i)=>fn(i/(n-1)));
 const tau=2*Math.PI;
 
 function spline(record,channel,t){
+  if((record.parameters[3]&3)===2 && (t<=0||t>=f(record.parameters[2])))return 0;
   const keys=record.array.filter(k=>k[1]===channel).map(k=>[f(k[0]),f(k[2])]).sort((a,b)=>a[0]-b[0]);
   if(!keys.length)return 0;
   if(keys.length===1)return keys[0][1];
@@ -88,6 +90,22 @@ export function lateShot(name,root="."){
     camera=t=>({eye:reflect([0,1,2].map(i=>spline(cs,i,t))),target:reflect([3,4,5].map(i=>spline(cs,i,t))),zoom:spline(cs,6,t)});
     // Explicit, shot-local budget for four field terms plus filtered texture at finite cuts.
     production.rendering.resource_budget={max_pixel_iterations:10000000};
+  }else if(name==="c_break"){
+    const fx=nodes.find(r=>r.name==="Spline"&&r.strings[0]==="fx"),cs=nodes.find(r=>r.name==="Spline"&&r.strings[0]==="sc");
+    assert.equal(flags,30);
+    const height=perlinTexture(params("Perlin"),3,3),data=Buffer.alloc(height.length*2);
+    height.forEach((v,i)=>data.writeUInt16LE(Math.round(v*32767),i*2));
+    const gain=seq(257,u=>5*spline(fx,1,time(u)));
+    Object.assign(cfg.deformation,{map:{format:"u15le",size:[256,256],data:data.toString("base64")},gain:Math.ceil(Math.max(...gain.map(Math.abs))),gain_curve:gain,uv_drift:.25,uv_scale:f(params("ModMisc")[42])});
+    for(let i=0;i<4;i++)field.controls["strength"+i]=seq(513,u=>1+.3*Math.sin(tau*(time(u)*8+i/4)));
+    field.controls.tint_low=[0];field.controls.tint_high=[hi-.01];
+    field.controls.texture_gain=seq(257,u=>spline(fx,0,time(u)));
+    const sampler=params("Tex2DSurround");
+    field.texture={coordinates:"model_triplanar",map:cellMap(params("Cell")),uv_scale:[-f(sampler[3]),f(sampler[4])],amplitude:[1,1],
+      rotation:vec(sampler,6)};
+    rotation=t=>[t,0,0];
+    camera=t=>({eye:reflect([0,1,2].map(i=>spline(cs,i,t))),target:reflect([3,4,5].map(i=>spline(cs,i,t))),zoom:spline(cs,6,t)});
+    production.rendering.resource_budget={max_pixel_iterations:18000000};
   }else throw Error("unmapped original cue "+name);
   for(const obj of scene.objects){
     if(obj.id.includes("sky"))continue;
