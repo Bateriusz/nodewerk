@@ -47,11 +47,11 @@ public:
             !Section(shotBase, shotCount, shotStride, resetBase) ||
             !Section(resetBase, resetCount, sizeof(std::uint32_t), activityBase) ||
             !Section(tailBase, tailCount, sizeof(std::uint32_t), bytes_.size())) return;
-        // The package reader validates the actual texels once before upload;
+        // The package reader validates the actual texels and planes once before upload;
         // the per-frame camera view only verifies the bounded tail layout.
         const auto coreEnd = std::uint64_t(tailBase) + sizeof(std::uint32_t) * std::uint64_t(tailCount);
-        if (!package::filmwire::ValidScalarMapTail(bytes_, Word(4), coreEnd,
-                                                  package::filmwire::ScalarMapValidation::Layout)) return;
+        if (!package::filmwire::ValidSceneTail(bytes_, Word(4), coreEnd,
+                                               package::filmwire::SceneTailValidation::Layout)) return;
         duration = Word(Shot(shotCount - 1u) + 4u);
         valid = duration != 0u && duration != noTick && Word(shotBase) == 0u;
     }

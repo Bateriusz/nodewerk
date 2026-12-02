@@ -123,3 +123,7 @@ tests/test_nw20_player_assets.py text eol=lf
 # Packed film scalar-map wire tests are byte-sensitive on Windows.
 tests/test_nw13_scalar_map_srv.py text eol=lf
 src/package/film_scalar_map_wire.h text eol=lf
+
+# Packed film partition tests and validator are byte-sensitive.
+src/package/film_partition_wire.h text eol=lf
+tests/test_nw13_partition_srv.py text eol=lf

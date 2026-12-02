@@ -581,16 +581,13 @@ def admit_work(config, workload, rendering, policy):
         point_cost+=80 if field["texture"] else 0
         per_tile=(film_partition.TILE_WORK+len(partition.planes)*film_partition.TRAVERSAL_WORK
                   +(8 if config["partition_reflect_x"] else 0))
-        partition_work=sum(partition.replica_count*(per_tile+
+        partition_work=sum(12+partition.replica_count*(per_tile+
             ((1+len(partition.planes))*point_cost if s["masked"] else 0))
             for s in config["objects"].values() if s["kind"]=="partition")
         weight+=partition_work
-        import nwp_package as nwp
-        limit=min(policy(rendering)["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
-        if workload["scene_table_bytes"]+partition.constant_bytes>limit:
-            raise ValueError("analytic partition and scene table exceed the immutable scene budget")
+        # The native table bytes are already included in scene_table_bytes.
         summary=dict(analytic_partition_records=len(partition.planes),analytic_partition_stack=partition.stack+1,
-                     analytic_partition_constant_bytes=partition.constant_bytes,analytic_partition_work=partition_work)
+                     analytic_partition_table_bytes=partition.table_bytes,analytic_partition_work=partition_work)
     if config["layer_blend"]:
         weight+=candidates*(256+64*len(config["lights"])+animated_cost)+weight
     weight+=controls
@@ -696,7 +693,10 @@ def specialize(source, config, literal, entry_point):
         constants.append("static const uint surfacePhaseTicks[SURFACE_PHASE_KEYS]={"+",".join(str(t)+"u" for t in f["phase_ticks"])+"};")
         constants.append("static const float surfacePhaseOffsets[SURFACE_PHASE_KEYS]={"+",".join(literal(x) for x in f["phase_offsets"])+"};")
     if any(film_heightfield.scalar_maps(config)):
-        constants.append(film_heightfield.SCALAR_MAP_HLSL)
+        loader=film_heightfield.SCALAR_MAP_HLSL
+        if config["partition"]:
+            loader=_replace(loader,"if(word(4)!=2u)","if(word(4)!=3u)")
+        constants.append(loader)
     if f["texture"]:
         tex=f["texture"]
         constants.extend([tex["map"].shader("fieldMap",0),"#define SURFACE_TEXTURE 1",

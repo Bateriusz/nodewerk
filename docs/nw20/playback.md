@@ -19,7 +19,11 @@ existing typed scene SRV instead of being compiled into large, dynamically
 indexed shader constants. Only packages that contain field or height maps
 write an NFS version 2 suffix; map-free packages retain version 1. Both the
 Python and native readers validate the optional map directory and exact bytes
-before upload. The new transport is not itself evidence of physical playback.
+before upload. Partition scenes write version 3: the same scalar-map
+directory (empty when unused) followed by the exact authored split-plane
+and child records. The shader reads them through the same SRV, not as
+dynamically indexed DXIL literals. The new transport is not itself evidence
+of physical playback.
 
 The WASAPI device clock selects both the primary scene and its local sample on
 every frame. The next scene initializes in a second hidden presentation window.

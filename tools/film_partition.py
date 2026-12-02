@@ -13,6 +13,9 @@ import struct
 from pathlib import Path
 
 RECORD = struct.Struct("<4f2i")
+TABLE_HEADER = struct.Struct("<3I3d")
+TABLE_MAGIC = 0x31545250  # PRT1
+MAX_TABLE_BYTES = 8 * 1024 * 1024  # NWP blob limit
 MAX_STACK = 128
 TRAVERSAL_WORK = 40
 TILE_WORK = 72
@@ -33,8 +36,8 @@ class Partition:
         return math.prod(self.replicas)
 
     @property
-    def constant_bytes(self):
-        return 32 + RECORD.size * len(self.planes)
+    def table_bytes(self):
+        return TABLE_HEADER.size + RECORD.size * len(self.planes)
 
     @property
     def cluster_half(self):
@@ -66,7 +69,7 @@ def parse(raw,byte_budget):
     n=raw["plane_count"]
     if type(n) is not int or n<=0:
         raise ValueError("analytic partition requires a positive exact record count")
-    if 32+n*RECORD.size>byte_budget:
+    if TABLE_HEADER.size+n*RECORD.size>min(byte_budget,MAX_TABLE_BYTES):
         raise ValueError("analytic partition exceeds the immutable scene budget")
     b=raw["planes_le"]
     if not isinstance(b,str) or len(b)!=4*((n*RECORD.size+2)//3):
@@ -77,25 +80,53 @@ def parse(raw,byte_budget):
         raise ValueError("analytic partition plane stream is not well-formed base64") from exc
     if len(packed)!=n*RECORD.size:
         raise ValueError("analytic partition plane stream size does not match the record count")
-    seen=set()
-    depth=[1]*n
     planes=tuple(RECORD.iter_unpack(packed))
+    stack=_tree_depth(planes,n,half)
+    return Partition(tuple(half),tuple(replicas),planes,stack)
+
+
+def _tree_depth(planes,count,half):
+    depth=bytearray(count)
+    depth[0]=1
+    stack=1
     for i,(*normal,offset,negative,positive) in enumerate(planes):
+        here=depth[i]
+        if not here:
+            raise ValueError("analytic partition plane tree has unreachable records")
+        stack=max(stack,here)
         if (not _normal_ok(normal) or not math.isfinite(offset)
                 or abs(offset)>sum(abs(v)*h for v,h in zip(normal,half,strict=True))+1e-5):
             raise ValueError("analytic partition requires finite normalized cuts in its local cube")
         for child in (negative,positive):
             if child==-1:
                 continue
-            if child in seen or not i<child<n:
+            if not i<child<count or depth[child]:
                 raise ValueError("analytic partition requires a forward single-parent tree")
-            seen.add(child);depth[child]=depth[i]+1
-    if len(seen)!=n-1:
-        raise ValueError("analytic partition plane tree has unreachable records")
-    stack=max(depth)
-    if stack>MAX_STACK:
-        raise ValueError("analytic partition exceeds bounded shader traversal depth")
-    return Partition(tuple(half),tuple(replicas),planes,stack)
+            if here>=MAX_STACK:
+                raise ValueError("analytic partition exceeds bounded shader traversal depth")
+            depth[child]=here+1
+    return stack
+
+
+def pack_table(part):
+    return (TABLE_HEADER.pack(TABLE_MAGIC,len(part.planes),part.stack,*part.half)
+            +b"".join(RECORD.pack(*plane) for plane in part.planes))
+
+
+def valid_table(data,start):
+    size=len(data)-start
+    if not TABLE_HEADER.size<=size<=MAX_TABLE_BYTES:
+        return False
+    marker,count,declared,*half=TABLE_HEADER.unpack_from(data,start)
+    if (marker!=TABLE_MAGIC or not 1<=declared<=min(count,MAX_STACK)
+            or size!=TABLE_HEADER.size+count*RECORD.size
+            or any(not 1e-6<=extent<=1e6 for extent in half)):
+        return False
+    try:
+        records=RECORD.iter_unpack(memoryview(data)[start+TABLE_HEADER.size:])
+        return _tree_depth(records,count,half)==declared
+    except ValueError:
+        return False
 
 
 def _dot(a,b):
@@ -199,14 +230,10 @@ def emit(part,literal,*,reflect_x=False):
             if shader.count(old)!=1:
                 raise ValueError("partition reflection anchor changed")
             shader=shader.replace(old,new)
-    p=[literal(v[:4]) for v in part.planes]
-    child=[f"int2({a},{b})" for *_,a,b in part.planes]
-    count=len(p)
+    count=len(part.planes)
     x,y,z=part.replicas
     return (f"#define PARTITION_COUNT {count}u\n#define PARTITION_STACK {part.stack+1}\n"
             f"#define PARTITION_TILES {part.replica_count}u\n"
             f"static const uint3 partitionRepeats=uint3({x},{y},{z});\n"
             f"static const float3 partitionHalf={literal(part.half)};\n"
-            f"static const float4 partitionPlanes[{count}]={{"+",\n".join(p)+"};\n"
-            f"static const int2 partitionChildren[{count}]={{"+",\n".join(child)+"};\n"
             +shader)

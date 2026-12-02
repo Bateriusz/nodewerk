@@ -77,40 +77,40 @@ def padded_bytes(length):
     return (length+3)&~3
 
 
-def scalar_map_tail_size(config):
+def scalar_map_tail_size(config,*,directory=False):
     maps=tuple(m for m in scalar_maps(config) if m is not None)
-    return SCALAR_MAP_DIRECTORY.size+sum(padded_bytes(len(m.data)) for m in maps) if maps else 0
+    return SCALAR_MAP_DIRECTORY.size+sum(padded_bytes(len(m.data)) for m in maps) if maps or directory else 0
 
 
-def pack_scalar_map_tail(config):
+def pack_scalar_map_tail(config,*,directory=False):
     maps=scalar_maps(config)
-    if not any(maps):
+    if not any(maps) and not directory:
         return b""
     header=SCALAR_MAP_DIRECTORY.pack(SCALAR_MAP_MAGIC,*(v for m in maps
         for v in ((m.width,m.height,m.stride) if m else (0,0,0))))
     return header+b"".join(m.data+bytes((-len(m.data))%4) for m in maps if m)
 
 
-def valid_scalar_map_tail(data,start):
+def scalar_map_end(data,start,*,allow_empty=False):
     if start+SCALAR_MAP_DIRECTORY.size>len(data):
-        return False
+        return None
     marker,wf,hf,sf,wh,hh,sh=SCALAR_MAP_DIRECTORY.unpack_from(data,start)
-    if marker!=SCALAR_MAP_MAGIC or not any((wf,hf,sf,wh,hh,sh)):
-        return False
+    if marker!=SCALAR_MAP_MAGIC or not (allow_empty or any((wf,hf,sf,wh,hh,sh))):
+        return None
     offset=start+SCALAR_MAP_DIRECTORY.size
     for w,h,stride in ((wf,hf,sf),(wh,hh,sh)):
         if (w,h,stride)==(0,0,0):
             continue
         if not 1<=w<=16384 or not 1<=h<=16384 or stride not in (1,2):
-            return False
+            return None
         size=w*h*stride
         end=offset+padded_bytes(size)
         if end>len(data) or any(data[offset+size:end]):
-            return False
+            return None
         if stride==2 and any(value&128 for value in memoryview(data)[offset+1:offset+size:2]):
-            return False
+            return None
         offset=end
-    return offset==len(data)
+    return offset
 
 
 # Dynamic offsets refer only to the authenticated, bounded typed scene SRV.

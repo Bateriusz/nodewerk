@@ -72,7 +72,7 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
     };
     constexpr std::uint32_t none=0xffffffffu, stride[]={140,28,36,32,20};
     const auto version=u(4);
-    if(u(0)!=0x3153464eu || (version!=1u && version!=2u) || !u(8) || !u(12) || !u(16) || u(20)!=2ull*u(8)-1)return false;
+    if(u(0)!=0x3153464eu || (version<1u || version>3u) || !u(8) || !u(12) || !u(16) || u(20)!=2ull*u(8)-1)return false;
     std::uint64_t end=120;
     for(unsigned i=0;i<5;++i){
         if(u(28+i*4)!=end)return false;
@@ -83,7 +83,7 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
         if(u(48+8*i)!=end)return false;
         end+=std::uint64_t(u(52+8*i))*extra[i];
     }
-    if(!ValidScalarMapTail(d,version,end,ScalarMapValidation::Texels))return false;
+    if(!ValidSceneTail(d,version,end,SceneTailValidation::Content))return false;
     const auto n=u(8),keys=u(24),windows=u(76);
     auto f=[&](unsigned at){return std::bit_cast<float>(u(at));};
     auto finite=[&](unsigned a,unsigned b){for(;a<b;a+=4)if(!std::isfinite(f(a)))return false;return true;};
