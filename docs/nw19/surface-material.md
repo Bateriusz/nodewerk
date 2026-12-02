@@ -175,15 +175,27 @@ has identical default shader output and resource admission. Example:
 
 The shot follows presentation time, not the action clock. It applies
 from the shot's start (inclusive) to its end (exclusive), including the
-film endpoint for the last selected shot. The feature requires hard cuts
+film endpoint if the final camera shot is configured. The feature requires hard cuts
 into and out of configured shots and is not admitted for temporal
 feedback, qualification/inspection profiles, or vendor reconstruction.
 
 Fog and transfer are independently optional. Fog uses the camera-eye to
 primary-hit distance, not forward-Z depth. Its gain is
 `density * (2*p - p*p)` where `p` is the clamped fraction between
-`near` and `near+span`. The finite RGB target is blended after shading a
-primary ray, before sample accumulation and particle compositing. A
+`near` and `near+span`. Optics scalars are normalized to binary32 with
+subnormal values mapped to zero. The CPU preview evaluates the scalar
+ramp from binary32 camera-eye distance, as the Common and Inline shaders
+do, without changing geometry tracing or depth. After normalization,
+`span` must be at least `2^-12` and at least twice the forward distance
+between `near` and the next non-subnormal binary32 distance. This
+guarantees a representable sample with a ramp fraction no greater than
+one half above `near`; a narrow ramp cannot exist only between shader
+distance samples and appear as a step. At `near=8192`, for example, the
+minimum span is `2^-9`. This is a ramp-resolution contract, not a claim
+that different tracers return identical hits or RGB.
+
+The finite RGB target is blended after shading a primary ray, before
+sample accumulation and particle compositing. A
 reflection may contribute to the ray's radiance, but this distance still
 measures the primary segment; this is not volumetric path integration.
 The optional `miss` policy defaults to `unfogged`. `saturated` uses the

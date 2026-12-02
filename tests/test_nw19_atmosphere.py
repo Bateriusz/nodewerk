@@ -1,11 +1,14 @@
 """Normal graph, CPU preview and compiler controls for optional shot optics."""
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -248,3 +251,118 @@ def test_shot_atmosphere_fog_and_transfer_are_independent():
     expected=[(1.5*c/(1+1.5*c))**(1/1.5) for c in radiance]
     assert rgba==pytest.approx([*expected,1])
     assert rgba!=_at(direct,48000,(24,13))[0]
+
+
+
+def _far_optics(near,span,distance):
+    doc=_controls()
+    doc[1]["materials"][0]["emission"]=[0,0,0]
+    doc[2]["effects"]["bloom"]["intensity"]=0
+    doc[1]["bounds"]["minimum"][2]=-9000
+    doc[2]["rendering"]["max_distance"]=9000
+    for shot in doc[1]["cameras"][0]["shots"]:
+        # The legacy unmasked AABB march starts the center ray 1/5 EPS
+        # before the black box face. Choose its measured ray distance
+        # independently of the fog settings.
+        shot["position"]=[0,0,-(distance+1+doc[2]["rendering"]["epsilon"]/5)]
+        shot["projection"]["far"]=9000
+    return _with_optics(doc,_row("before",fog={
+        "near":near,"span":span,"density":1,"color":[1.,1.,1.]}))
+
+
+def test_shot_atmosphere_far_hit_uses_representable_binary32_ramp():
+    near=8192.
+    step=2**-10
+    witness=near+2**-13
+    base=_far_optics(near,2**-12,witness)
+    base[2]["effects"][atmosphere.OPTION]=[]
+    rgba,depth=_at(film.FrameOracle(*_graph(base)),15000,(24,13))
+    assert rgba==[0.,0.,0.,1.]
+    assert abs(depth-witness)<2**-38
+    # This admitted A1 witness yielded CPU 0.75, but no GPU-representable
+    # distance was strictly between the endpoints.
+    with pytest.raises(ValueError,match="two forward binary32 distance steps"):
+        film.admit_film(*_graph(_far_optics(near,2**-12,witness)))
+    for distance,expected in ((witness,0.),(near+.75*step,.75),
+                              (near+step,.75),(near+2*step,1.)):
+        g,root=_graph(_far_optics(near,2*step,distance))
+        rgba,depth=_at(film.FrameOracle(g,root),15000,(24,13))
+        assert abs(depth-distance)<2**-38
+        assert rgba==[expected,expected,expected,1.]
+
+
+def test_shot_atmosphere_ramp_admission_uses_rounded_near_and_forward_spacing():
+    # An authored half-way near rounds to 8192; just below it the
+    # successor gap is half as large. Adjacent spans are explicit
+    # binary32 neighbors, not Python nextafter (which is binary64).
+    too_narrow=(
+        (2048.,2**-12),
+        (4096.-2**-12,2**-12),
+        (8192.-2**-12,2**-10),
+        (8192.,2**-9-2**-33),
+        (2**20,2**-2-2**-26),
+    )
+    for near,span in too_narrow:
+        with pytest.raises(ValueError,match="two forward binary32 distance steps"):
+            film.admit_film(*_graph(_far_optics(near,span,8192.)))
+    for near,span in (
+        (-0.,2**-12),(2**-130,2**-12),
+        (2048.-2**-13,2**-12),(2048.,2**-11),
+        (4096.-2**-12,2**-11),(8192.-2**-11,2**-10),
+        (8192.,2**-9),(2**20,2**-2),
+    ):
+        graph,root=_graph(_far_optics(near,span,8192.))
+        assert film.admit_film(graph,root)[2]["shot_atmosphere_records"]==1
+
+
+def test_shot_atmosphere_far_ramp_compiles_in_common_and_inline_when_dxc_available(tmp_path):
+    near=8192.
+    step=2**-10
+    graph,root=_graph(_far_optics(near,2*step,near+step))
+    _,_,work=film.admit_film(graph,root)
+    assert work["max_shot_atmosphere_work_per_pixel"]==96
+    dxc=shutil.which("dxc")
+    if not dxc:
+        return
+    for profile in ("cs_6_0","cs_6_5"):
+        shaders,notes=compiler.lower_to_fused_hlsl(graph,target=profile)
+        assert not notes and len(shaders)==1
+        shader=shaders[0]
+        if profile=="cs_6_5":
+            shader=replace(shader,hlsl="#define INLINE_RAY 1\n"+shader.hlsl)
+        target=tmp_path/(profile+".dxil")
+        compiler.compile_generated_shader(shader,target,dxc_executable=dxc,
+            qualified_shader_model=profile if profile=="cs_6_5" else None,
+            allow_unpinned_dxc=os.name!="nt")
+        # A separate compile-time entry consumes the exact generated
+        # selector/ramp in each source. Inspect folded DXIL bit patterns,
+        # not a handwritten HLSL approximation or a GPU execution claim.
+        source=tmp_path/(profile+"-proof.hlsl")
+        source.write_text(shader.hlsl+"""
+RWBuffer<uint4> FogProof : register(u5);
+[numthreads(1,1,1)]
+void AtmosphereProof() {
+    FilmOptics optics=filmOptics(15000u);
+    FogProof[0]=asuint(float4(filmFog(0.0,8192.0001220703125,optics),1.0));
+    FogProof[1]=asuint(float4(filmFog(0.0,8192.000732421875,optics),1.0));
+    FogProof[2]=asuint(float4(filmFog(0.0,8192.001953125,optics),1.0));
+}
+""",encoding="utf-8",newline="\n")
+        proof=tmp_path/(profile+"-proof.dxil")
+        subprocess.run([dxc,"-T",profile,"-E","AtmosphereProof","-O2","-Fo",str(proof),str(source)],
+                       check=True,capture_output=True,timeout=60)
+        ir=subprocess.run([dxc,"-dumpbin",str(proof)],check=True,capture_output=True,
+                          text=True,encoding="utf-8",timeout=30).stdout
+        # DXC may leave even isfinite(0.0) behind a select. Resolve only
+        # that known branch, without interpreting general LLVM IR.
+        finite_zero=set(re.findall(
+            r"(%\d+) = call i1 @dx\.op\.isSpecialFloat\.f32\(i32 10, float 0\.0+(?:e[+]00)?\)",ir))
+        known={reg:yes for reg,cond,yes in re.findall(
+            r"(%\d+) = select i1 (%\d+), i32 (\d+), i32 0",ir) if cond in finite_zero}
+        stores=[line for line in ir.splitlines() if "call void @dx.op.bufferStore.i32" in line]
+        assert len(stores)==3
+        for i,(line,value) in enumerate(zip(stores,(0.,.75,1.),strict=True)):
+            expected=struct.unpack("<I",struct.pack("<f",value))[0]
+            args=re.findall(r"i32 (%?\d+|undef|poison)",line)
+            assert args[1]==str(i)
+            assert [known.get(v,v) for v in args[-4:]]==[str(expected)]*3+["1065353216"]

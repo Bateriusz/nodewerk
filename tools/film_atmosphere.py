@@ -8,6 +8,7 @@ OPTION = "shot_atmosphere"
 DIRECT_LINEAR = "direct-linear"
 _MAX_DISTANCE = 2**20
 _MIN_SPAN = 2**-12
+_MIN_NORMAL = 2**-126
 FOG = 1
 FOG_MISS = 2
 DIRECT = 4
@@ -44,11 +45,30 @@ def require_vendor_compatible(effects):
         raise ValueError("DLSS/DLAA does not support shot_atmosphere; use native film")
 
 
+def _f32(value):
+    rounded, = struct.unpack("<f",struct.pack("<f",value))
+    return rounded
+
+
 def _scalar(value, name, low, high):
     if type(value) not in (int,float) or not low <= value <= high:
         raise ValueError(f"shot_atmosphere {name} must be finite in [{low}, {high}]")
-    f, = struct.unpack("<f",struct.pack("<f",value))
-    return f
+    rounded=_f32(value)
+    # Canonicalize authored denormals and signed zero before either
+    # preview evaluation or emission into the SM 6.0 path.
+    return 0.0 if abs(rounded)<_MIN_NORMAL else rounded
+
+
+def _require_ramp_resolution(near, span):
+    # Positive normal floats (and canonical zero) have ordered bit patterns.
+    # Require the first usable binary32 hit above near at or before the
+    # midpoint: the quadratic fade then stays below saturation, unlike
+    # an arbitrarily near-end sample whose fade could round to one.
+    bits, = struct.unpack("<I",struct.pack("<f",near))
+    following, = struct.unpack("<f",struct.pack("<I",bits+1))
+    spacing=max(_MIN_NORMAL,following)-near
+    if span<2*spacing:
+        raise ValueError("shot_atmosphere fog span must be at least two forward binary32 distance steps at near")
 
 
 def parse(effects, shots, *, production, feedback):
@@ -86,9 +106,10 @@ def parse(effects, shots, *, production, feedback):
             color=value["color"]
             if not isinstance(color,list) or len(color)!=3:
                 raise ValueError("shot_atmosphere fog color requires three RGB values")
-            fog=Fog(_scalar(value["near"],"near",0,_MAX_DISTANCE),
-                    _scalar(value["span"],"span",_MIN_SPAN,_MAX_DISTANCE),
-                    _scalar(value["density"],"density",0,1),
+            near=_scalar(value["near"],"near",0,_MAX_DISTANCE)
+            span=_scalar(value["span"],"span",_MIN_SPAN,_MAX_DISTANCE)
+            _require_ramp_resolution(near,span)
+            fog=Fog(near,span,_scalar(value["density"],"density",0,1),
                     tuple(_scalar(v,"color",0,1) for v in color),miss=="saturated")
         direct=transfer==DIRECT_LINEAR
         if fog is None and not direct:
@@ -112,8 +133,12 @@ def mix(fog,color,distance):
             return color
         amount=fog.density
     else:
-        f=min(1.,max(0.,(distance-fog.near)/fog.span))
-        amount=(2*f-f*f)*fog.density
+        # Film uses absolute camera-eye hit distance in a float register.
+        # Quantize only the fog input and scalar ramp, not tracing or depth.
+        offset=_f32(_f32(distance)-fog.near)
+        p=min(1.,max(0.,_f32(offset/fog.span)))
+        fade=_f32(2*p-_f32(p*p))
+        amount=_f32(fade*fog.density)
     if not amount:
         return color
     return tuple(v*(1-amount)+c*amount for v,c in zip(color,fog.color,strict=True))
