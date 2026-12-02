@@ -9,6 +9,7 @@ from typing import Any
 
 import geometry_dag
 import film_atmosphere
+import film_bloom
 import film_effects
 import film_resources
 import film_scene_table as scene_table
@@ -332,7 +333,8 @@ def admit_film(document, root, **dispatch_options):
             literals=sum(8*len(layer.glyphs) for layer in titles)
             film_resources.require("immutable scene and title constant bytes",
                                    workload["scene_table_bytes"]+workload.get("analytic_constant_bytes",0)
-                                   +workload.get("shot_atmosphere_constant_bytes",0)+literals,static_limit,
+                                   +workload.get("shot_atmosphere_constant_bytes",0)
+                                   +workload.get("colored_bloom_constant_bytes",0)+literals,static_limit,
                                    "reuse authored text or select a measured max_scene_bytes")
             workload.update(work_units=count, max_display_work_per_pixel=added,
                             title_layers=len(titles), title_literal_bytes=literals)
@@ -868,13 +870,15 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     if environment:=scene.film_environment:
         template=_specialize_once(template,"float3(0.10,0.14,0.22)",_literal(environment["sky_radiance"]))
         template=_specialize_once(template,"0.025+m.base",_literal(environment["ambient_floor"])+"+m.base")
-    composite=""
-    if scene.film_scene_fade:
-        a,b=scene.film_scene_fade
-        composite=f"    if(t>{a}u)color*=float({b}u-min(t,{b}u))/{_literal(b-a)};\n"
-    if titles:
-        composite+="    color=filmTitlePixel(color,pixel.xy,t);\n"
-    template=template.replace("/* FILM_TITLE_COMPOSITE */",composite)
+    composite=_title_composite(scene,"pixel.xy")
+    if (post:=film_bloom.selected(scene.film_shot_atmosphere)) and composite:
+        main="/* FILM_TITLE_COMPOSITE */"
+        template=_specialize_once(template,main,
+            "    if(filmBloomConfig(t).active==0u){\n"+composite+"    }\n")
+        template=_specialize_once(template,"struct FilmOptics {",
+            film_bloom.selector(post,_literal)+"struct FilmOptics {")
+    else:
+        template=template.replace("/* FILM_TITLE_COMPOSITE */",composite)
     template=_specialize_once(template,"    /* FILM_DIFFUSE_LOBES */\n",film_diffuse_lobes.emit(scene,_literal,production))
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
@@ -908,6 +912,23 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         "" if production else _qualification_particle_code(emitter,scene),
     )) + ("\n" + titles if titles else "")).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
+
+
+def _title_composite(scene,coord):
+    composite=""
+    if scene.film_scene_fade:
+        a,b=scene.film_scene_fade
+        composite=f"    if(t>{a}u)color*=float({b}u-min(t,{b}u))/{_literal(b-a)};\n"
+    if scene.film_title_layers:
+        composite+=f"    color=filmTitlePixel(color,{coord},t);\n"
+    return composite
+
+
+def emit_bloom_stage(scene,layout,entry):
+    template=TEMPLATE.with_name("film_bloom.hlsl").read_text(encoding="utf-8")
+    return film_bloom.emit(template,entry,layout,film_bloom.selected(scene.film_shot_atmosphere),
+                           scene.duration_ticks,_literal,film_title_layers.emit(scene.film_title_layers,_literal),
+                           _title_composite(scene,"xy"))
 
 
 def reconstruction_jitter_source():
@@ -1011,11 +1032,18 @@ class FrameOracle:
         if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
             raise ValueError("reference crop outside film raster")
         radius = self.settings.get("effects", {}).get("bloom", {}).get("radius", 0)
-        left,top,right,bottom = (max(0,x0-radius), max(0,y0-radius),
-                                 min(self.width,x1+radius), min(self.height,y1+radius))
+        optics=film_atmosphere.at(self.scene.film_shot_atmosphere,tick)
+        post=optics.bloom if optics else None
+        rect=(x0,y0,x1,y1)
+        if post:
+            layout=film_bloom.Layout(self.width,self.height)
+            (bx,by,br,bb),_=film_bloom.crop_plan(layout,rect)
+        else:
+            bx,by,br,bb=rect
+        left,top,right,bottom = (max(0,bx-radius), max(0,by-radius),
+                                 min(self.width,br+radius), min(self.height,bb+radius))
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
-        optics=film_atmosphere.at(self.scene.film_shot_atmosphere,tick)
         image, depth = self.renderer.render_region(tick, expanded, action_tick=action,
                                                    light_gain=self.light_gains(tick), fog=optics.fog if optics else None)
         incomplete={i for i in range(w*h) if image[i*4+3]<0}
@@ -1034,7 +1062,9 @@ class FrameOracle:
                     j=y*w+x
                     image[j*4+3]=-1.
                     depth[j]=-1.
-        if expanded != (x0,y0,x1,y1):
+        if post:
+            image,depth=film_bloom.compose(layout,post,image,depth,expanded,rect)
+        elif expanded != rect:
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
             depth = [depth[i] for i in indexes]

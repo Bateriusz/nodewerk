@@ -3173,7 +3173,10 @@ def _build_package(
     )
     scene_bytes = None
     prepared_layout = None
+    bloom_layout = None
     if film_dispatch and film_dispatch.profile == "production-v1":
+        import film_bloom
+        bloom_layout=film_bloom.for_shaders(film_dispatch.width,film_dispatch.height,generated)
         import nw13_film as film
         film_root = next(n for n in _reachable_shader_roots(document) if n.operator_id == film.OPERATOR)
         _, recipes, bounds, scene, film_settings, _ = film.read_film(document, film_root)
@@ -3211,7 +3214,8 @@ def _build_package(
             pass_family=PASS_FAMILY,
             binding_slot=0,
             binding_space=0,
-            size_bytes=(film_dispatch.width * film_dispatch.height * 16 if film_dispatch else OUTPUT_BUFFER_BYTES),
+            size_bytes=(bloom_layout.allocation_bytes if bloom_layout else
+                        film_dispatch.width * film_dispatch.height * 16 if film_dispatch else OUTPUT_BUFFER_BYTES),
         ),
     ]
     film_shaders = [
@@ -3241,6 +3245,8 @@ def _build_package(
             ParameterRecord(index, f"nw05.present.{axis}", "uint", "initialization", 1, struct.pack("<I", value))
             for index, (axis, value) in enumerate(zip(("width", "height"), film_dispatch.extent, strict=True), start=2)
         )
+    if bloom_layout:
+        parameters.append(nwp_package.film_bloom_parameter(4,bloom_layout))
     shaders: list[ShaderRecord] = []
     for index, shader in enumerate(generated, start=1):
         shader_compiled = compiled[shader.specialization_key]
@@ -3328,6 +3334,8 @@ def _build_package(
         )
         if prepared_layout is not None and shader.entry_point in {"FilmPrepare","FilmRefit","FilmParticles"}:
             continue # already scheduled once, before the actual raster passes
+        if bloom_layout and shader.entry_point in film_bloom.STAGES:
+            continue # half-stage and present geometry are scheduled explicitly
         frame.append(
             Instruction(
                 "frame.dispatch",
@@ -3337,6 +3345,8 @@ def _build_package(
                 ),
             )
         )
+    if bloom_layout:
+        frame.extend(nwp_package.film_bloom_commands(shaders,bloom_layout,2))
     if film_clock:
         frame.append(Instruction("frame.present", (InstructionOperand("resource_ref", 2),)))
     derived = nwp_package.derive_capability_requirements(
@@ -3551,6 +3561,14 @@ def compile_package(
         if has_particles:
             generated.append(replace(sample,specialization_id=sample.specialization_id+".sprites",
                                      entry_point="FilmParticles",execution_order=2))
+        import film_bloom
+        scene=film_data[3]
+        if film_bloom.selected(scene.film_shot_atmosphere):
+            layout=film_bloom.Layout(film_dispatch.width,film_dispatch.height)
+            for i,stage in enumerate(film_bloom.STAGES,1):
+                generated.append(replace(sample,specialization_id=sample.specialization_id+".post."+stage,
+                    hlsl=nw13_film.emit_bloom_stage(scene,layout,stage),
+                    entry_point=stage,execution_order=sample.execution_order+i))
     if semantic_digest_override is not None:
         semantic_digest = semantic_digest_override
         test_semantic_digest = (

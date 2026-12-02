@@ -3753,6 +3753,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
             r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
         diagnostics.append(package_diagnostic("package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",section=SECTION_PARAMETERS))
     _validate_prepared_scene(package,scene_tables,diagnostics)
+    _validate_film_bloom(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)
     _check_decoded_blob_budget(
@@ -3802,6 +3803,84 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         )
     diagnostics.extend(_validate_stateful_extension(package))
     return diagnostics
+
+
+def film_bloom_parameter(index,layout):
+    from film_bloom import LAYOUT_PARAMETER
+    return ParameterRecord(index,LAYOUT_PARAMETER,"uint","initialization",1,
+                           struct.pack("<I",layout.allocation_bytes),0,0,0,"none")
+
+
+def film_bloom_commands(shaders,layout,output_id):
+    from film_bloom import STAGES
+    ordered=[s for s in shaders if s.entry_point in STAGES]
+    if tuple(s.entry_point for s in ordered)!=STAGES:
+        raise ValueError("invalid film colored-bloom stage inventory")
+    barrier=Instruction("frame.barrier",(InstructionOperand("u32",4),
+                                         InstructionOperand("resource_ref",output_id)))
+    commands=[]
+    for shader in ordered:
+        groups=tuple(InstructionOperand("u32",g) for g in layout.groups(shader.entry_point))
+        commands.extend((barrier,Instruction("frame.dispatch",(*groups,InstructionOperand("shader_ref",shader.shader_id)))))
+    return (*commands,barrier)
+
+
+def _validate_film_bloom(package,scene_tables,diagnostics):
+    from film_bloom import LAYOUT_PARAMETER,PRESENT_WIDTH,PRESENT_HEIGHT,STAGES,for_shaders
+    opt=[p for p in package.parameters if p.name==LAYOUT_PARAMETER]
+    stages=[s for s in package.shaders if s.entry_point.startswith("FilmBloom")]
+    if not opt and not stages:
+        return
+    def error():
+        diagnostics.append(package_diagnostic("package_film_colored_bloom",
+            "colored bloom requires exact image prefix, aligned scratch, and ordered UAV dependencies",
+            section=SECTION_FRAME))
+    def scalar(name):
+        p=[p for p in package.parameters if p.name==name]
+        if len(p)!=1 or p[0].type!="uint" or p[0].phase!="initialization" or p[0].component_count!=1 or len(p[0].value)!=4:
+            raise ValueError("invalid typed film parameter")
+        return struct.unpack("<I",p[0].value)[0]
+    try:
+        w,h=scalar(PRESENT_WIDTH),scalar(PRESENT_HEIGHT)
+        layout=for_shaders(w,h,package.shaders)
+        if (not layout or not all(1<=n<=MAX_TEXTURE_2D_DIMENSION for n in (w,h))
+                or scalar(LAYOUT_PARAMETER)!=layout.allocation_bytes or layout.allocation_bytes>MAX_BUFFER_BYTES
+                or len(scene_tables)!=1 or package.history or len(package.root_signatures)!=1):
+            raise ValueError("invalid colored-bloom resource layout")
+        if len(package.shaders) not in (3+len(STAGES),4+len(STAGES)):
+            raise ValueError("invalid colored-bloom shader inventory")
+        if any(s.shader_id!=i or s.target!="cs_6_0" or s.family!="compute.math_noise"
+               or s.root_signature_id!=1 or (s.thread_group_x,s.thread_group_y,s.thread_group_z)!=(8,8,1)
+               for i,s in enumerate(package.shaders,1)):
+            raise ValueError("invalid colored-bloom shader records")
+        prefix=[s.entry_point for s in package.shaders[:-len(STAGES)]]
+        if prefix[1:] not in (["FilmPrepare","FilmRefit"],["FilmPrepare","FilmRefit","FilmParticles"]):
+            raise ValueError("invalid colored-bloom preparation")
+        outputs=[r for r in package.resources if r.resource_id==2]
+        if len(outputs)!=1:
+            raise ValueError("colored-bloom output resource missing")
+        r=outputs[0]
+        if ((r.name,r.kind,r.format,r.usage,r.pass_family,r.binding_slot,r.binding_space)
+            !=("output","buffer","DXGI_FORMAT_R32_UINT","uav","compute.math_noise",0,0)
+                or r.size_bytes!=layout.allocation_bytes):
+            raise ValueError("colored-bloom output resource mismatch")
+        if not any(r.name=="film_prepared" and r.resource_id==7 for r in package.resources):
+            raise ValueError("colored bloom requires production film preparation")
+        final_groups=tuple(InstructionOperand("u32",g) for g in layout.groups(STAGES[-1]))
+        suffix=(Instruction("frame.dispatch",(*final_groups,InstructionOperand("shader_ref",1))),
+                *film_bloom_commands(stages,layout,2),
+                Instruction("frame.present",(InstructionOperand("resource_ref",2),)))
+        dispatches=[op for op in package.frame if op.opcode in {"frame.dispatch","frame.simulation_step"}]
+        if len(dispatches)!=len(package.shaders) or tuple(package.frame[-len(suffix):])!=suffix:
+            raise ValueError("colored-bloom stage order or UAV dependency mismatch")
+        bindings=[op for op in package.frame[:-len(suffix)] if op.opcode=="frame.set_descriptor_table"
+                  and op.operands and op.operands[0]==InstructionOperand("u32",1)]
+        want=Instruction("frame.set_descriptor_table",(InstructionOperand("u32",1),
+                         InstructionOperand("string","cbv_srv_uav"),InstructionOperand("resource_ref",2)))
+        if not bindings or bindings[-1]!=want:
+            raise ValueError("colored-bloom output binding mismatch")
+    except (ValueError,TypeError):
+        error()
 
 
 def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_groups=None):

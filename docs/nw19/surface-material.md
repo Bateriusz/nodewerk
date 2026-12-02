@@ -214,3 +214,57 @@ sample, and transfer guards per output pixel; it does not credit skipped
 post work. It reserves 48 immutable scalar bytes for each used row, with
 no added scene wire format or workgroup storage. These are bounds, not
 native performance or screenshot-equivalence claims.
+
+### Optional half-resolution colored bloom
+
+A direct-linear production shot may additionally author a display bloom
+record with finite unit RGB highlight and tint and positive bounded gain
+(up to 16). Example:
+
+```json
+{"shot_atmosphere":[
+  {"shot":"example","transfer":"direct-linear",
+   "colored_bloom":{"highlight":[0.655,0.655,0.655],"tint":[0,1,1],"gain":5.328}}
+]}
+```
+
+The already clamped display RGB is reduced by 2×2 averaging with edge
+clamping. Extraction uses saturate(sum of RGB minus sum of highlight)
+divided by three, quantized to a byte. A bounded projected tent (gain two)
+and two pairs of separable triangular fades operate at half resolution.
+Their scale is normalized to image height, not a larger primary ray
+halo; no extra rays are dispatched. Sample locations use 1/256 half
+texel units. Positive radial weights sum to 256 and line weights
+sum to 25; integer bilinear accumulators and rounded byte storage
+make stage boundaries explicit, including ties and odd dimensions.
+The result is bilinearly restored, colorized and added before title/fade.
+This is a fixed, bounded source-shaped display approximation, not the
+original raster sampler, a transfer fit, SSAO, or a dynamic kernel.
+
+The optional package uses the same canonical u0 image prefix as the
+ordinary film. The two aligned half-raster scratch planes reserve one
+dword per element each, including an independent invalid bit. No
+scene-table layout, root signature binding, ray budget, depth or audio
+change is needed. The ordinary Common and Inline pass share the exact
+same post stages; Inline replaces only the Main ray shader. Exact
+extract/tent/four H–V/compose dispatches are gated by presentation tick,
+with global UAV barriers and present after compose. Inactive shots keep
+Main's original title, fade, and image path. Without a configured row there is no
+additional shader, package marker, resource byte, or dispatch.
+
+Any nonzero sampling dependency with unresolved/nonfinite display
+input preserves invalid status through all stages. In particular,
+quantizing a tiny glow to zero is not a validity proof. CPU crop reads
+the exact additional producer support before doing the same post, while
+old halo dependencies and final RGBA shape are retained. The option
+requires the existing production-v1 hard-cut stateless profile; no
+History, verification/inspection or vendor reconstruction path is
+silently substituted.
+
+Admission reserves aligned image+scratch bytes under the existing
+surface limit, conservative scalar constants and worst-pixel post
+work. It also reports total work across rounded dispatch lanes; these
+numbers are not timing measurements. The private source comparison
+uses a duration-derived sensitivity offset only, without modifying
+authored cue/sample timings; official decoded video timestamps and
+physical GPU equivalence remain distinct evidence.

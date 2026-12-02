@@ -4,6 +4,8 @@ import math
 import struct
 from typing import Mapping
 
+import film_bloom
+
 OPTION = "shot_atmosphere"
 DIRECT_LINEAR = "direct-linear"
 _MAX_DISTANCE = 2**20
@@ -34,6 +36,7 @@ class ShotOptics:
     final: bool
     fog: Fog | None
     direct: bool
+    bloom: film_bloom.Bloom | None = None
 
 
 def authored(effects):
@@ -82,7 +85,7 @@ def parse(effects, shots, *, production, feedback):
     lookup={shot.id:(index,shot) for index,shot in enumerate(shots)}
     result={}
     for item in raw:
-        if not isinstance(item,Mapping) or not {"shot"}<=set(item)<={"shot","fog","transfer"}:
+        if not isinstance(item,Mapping) or not {"shot"}<=set(item)<={"shot","fog","transfer",film_bloom.OPTION}:
             raise ValueError("shot_atmosphere requires a shot and fog or transfer")
         name=item["shot"]
         if not isinstance(name,str) or name not in lookup or name in result:
@@ -114,7 +117,12 @@ def parse(effects, shots, *, production, feedback):
         direct=transfer==DIRECT_LINEAR
         if fog is None and not direct:
             raise ValueError("shot_atmosphere shot has no fog or direct-linear transfer")
-        result[name]=ShotOptics(name,shot.start_tick,shot.end_tick,index==len(shots)-1,fog,direct)
+        bloom=None
+        if film_bloom.OPTION in item:
+            if not direct:
+                raise ValueError("colored_bloom requires direct-linear shot display")
+            bloom=film_bloom.parse(item[film_bloom.OPTION])
+        result[name]=ShotOptics(name,shot.start_tick,shot.end_tick,index==len(shots)-1,fog,direct,bloom)
     return tuple(result[s.id] for s in shots if s.id in result)
 
 

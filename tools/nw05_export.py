@@ -2333,6 +2333,10 @@ def _build_graph_derived_package(
     resource_by_shader: dict[str, int] = {}
     next_resource_id = 2
     specs, shader_execution = _shader_execution_plan(shader_rows, shader_records)
+    import film_bloom
+    bloom_layout=film_bloom.for_shaders(width,height,shader_records)
+    if bloom_layout and len(specs)!=1:
+        raise ExportError("colored-bloom film requires one canonical raster output")
     for spec in specs:
         root = document.nodes.get(spec)
         if root is not None and root.frequency == "initialization":
@@ -2367,7 +2371,7 @@ def _build_graph_derived_package(
                 pass_family=nw03.PASS_FAMILY,
                 binding_slot=0,
                 binding_space=0,
-                size_bytes=width * height * 16 * region_count,
+                size_bytes=bloom_layout.allocation_bytes if bloom_layout else width * height * 16 * region_count,
             )
         )
         next_resource_id += 1
@@ -2685,6 +2689,9 @@ def _build_graph_derived_package(
             )
             next_parameter_id += 1
 
+    if bloom_layout:
+        parameters.append(nwp.film_bloom_parameter(next_parameter_id,bloom_layout))
+        next_parameter_id+=1
     table_parameter=next((p for p in compiled_package.parameters if p.type=="film_scene_v1"),None)
     prepared_resource=next((r for r in compiled_package.resources if r.name=="film_prepared"),None)
     prepare_id=next((s.shader_id for s in shader_records if s.entry_point=="FilmPrepare"),None)
@@ -2842,6 +2849,10 @@ def _build_graph_derived_package(
             "reachable graph has no executable shader root",
             dependency_path=["graph", "shader"],
         )
+    if bloom_layout and len(dispatch_passes)!=1:
+        raise ExportError("colored-bloom film requires one canonical render invocation")
+    bloom_shader_ids={s.shader_id for s in shader_records if s.entry_point in film_bloom.STAGES}
+
 
     last_dispatch_output_id: int | None = None
     prepared_done=False
@@ -2899,7 +2910,7 @@ def _build_graph_derived_package(
                                                       particle_groups=particle_grid))
             prepared_done=True
         for execution in executions:
-            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
+            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id) or int(execution["shader_id"]) in bloom_shader_ids:
                 continue
             frame.extend(
                 [
@@ -2923,6 +2934,9 @@ def _build_graph_derived_package(
                     ),
                 ]
             )
+        if bloom_layout:
+            # The final barrier is emitted alongside the canonical present.
+            frame.extend(nwp.film_bloom_commands(shader_records,bloom_layout,output_id)[:-1])
 
     present_target: int | None = None
     for node in document.nodes.values():
