@@ -41,26 +41,100 @@ class ScalarMap:
         return ((1-b)*((1-a)*self.texel(i,j)+a*self.texel(i+1,j))+
                 b*((1-a)*self.texel(i,j+1)+a*self.texel(i+1,j+1)))
 
-    def shader(self,name):
-        padded=self.data+bytes((-len(self.data))%4)
-        words=[str(w[0])+"u" for w in struct.iter_unpack("<I",padded)]
-        rows=",\n".join(",".join(words[i:i+16]) for i in range(0,len(words),16))
+    def shader(self,name,slot):
         lanes=4//self.stride
         return f"""
-static const uint {name}Words[{len(words)}] = {{
-{rows}
-}};
-float {name}Texel(uint2 p) {{
+float {name}Texel(uint base,uint2 p) {{
     uint i=(p.y%{self.height}u)*{self.width}u+(p.x%{self.width}u);
-    return float(({name}Words[i/{lanes}u] >> ((i%{lanes}u)*{8*self.stride}u)) & {self.maximum}u)/{self.maximum}.0;
+    return float((sceneWords[base+i/{lanes}u] >> ((i%{lanes}u)*{8*self.stride}u)) & {self.maximum}u)/{self.maximum}.0;
 }}
 float {name}Sample(float2 uv) {{
+    uint base=scalarMapWords({slot}u,uint3({self.width}u,{self.height}u,{self.stride}u));
+    if(base==0xffffffffu)return 0.0;
     float2 p=frac(uv)*float2({self.width},{self.height})-0.5;
     uint2 at=(uint2)((int2)floor(p)+int2({self.width},{self.height}));
     float2 w=frac(p);
-    return lerp(lerp({name}Texel(at),{name}Texel(at+uint2(1,0)),w.x),
-                lerp({name}Texel(at+uint2(0,1)),{name}Texel(at+1),w.x),w.y);
+    return lerp(lerp({name}Texel(base,at),{name}Texel(base,at+uint2(1,0)),w.x),
+                lerp({name}Texel(base,at+uint2(0,1)),{name}Texel(base,at+1),w.x),w.y);
 }}
+"""
+
+
+# NFS version 2 appends exactly two optional, implicitly placed scalar maps.
+# Format: little-endian SFM1 tag, then (width,height,stride) for field and height.
+SCALAR_MAP_DIRECTORY = struct.Struct("<7I")
+SCALAR_MAP_MAGIC = 0x314d4653
+
+
+def scalar_maps(config):
+    if not config:
+        return None,None
+    field, height = config["field"]["texture"], config.get("deformation")
+    return field["map"] if field else None,height["map"] if height else None
+
+
+def padded_bytes(length):
+    return (length+3)&~3
+
+
+def scalar_map_tail_size(config):
+    maps=tuple(m for m in scalar_maps(config) if m is not None)
+    return SCALAR_MAP_DIRECTORY.size+sum(padded_bytes(len(m.data)) for m in maps) if maps else 0
+
+
+def pack_scalar_map_tail(config):
+    maps=scalar_maps(config)
+    if not any(maps):
+        return b""
+    header=SCALAR_MAP_DIRECTORY.pack(SCALAR_MAP_MAGIC,*(v for m in maps
+        for v in ((m.width,m.height,m.stride) if m else (0,0,0))))
+    return header+b"".join(m.data+bytes((-len(m.data))%4) for m in maps if m)
+
+
+def valid_scalar_map_tail(data,start):
+    if start+SCALAR_MAP_DIRECTORY.size>len(data):
+        return False
+    marker,wf,hf,sf,wh,hh,sh=SCALAR_MAP_DIRECTORY.unpack_from(data,start)
+    if marker!=SCALAR_MAP_MAGIC or not any((wf,hf,sf,wh,hh,sh)):
+        return False
+    offset=start+SCALAR_MAP_DIRECTORY.size
+    for w,h,stride in ((wf,hf,sf),(wh,hh,sh)):
+        if (w,h,stride)==(0,0,0):
+            continue
+        if not 1<=w<=16384 or not 1<=h<=16384 or stride not in (1,2):
+            return False
+        size=w*h*stride
+        end=offset+padded_bytes(size)
+        if end>len(data) or any(data[offset+size:end]):
+            return False
+        if stride==2 and any(value&128 for value in memoryview(data)[offset+1:offset+size:2]):
+            return False
+        offset=end
+    return offset==len(data)
+
+
+# Dynamic offsets refer only to the authenticated, bounded typed scene SRV.
+# An unrelated legacy table or mismatched descriptor never indexes a map.
+SCALAR_MAP_HLSL = """
+uint scalarMapWords(uint slot,uint3 expected) {
+    uint count;sceneWords.GetDimensions(count);
+    if(count<30u || slot>1u)return 0xffffffffu;
+    if(word(4)!=2u)return 0xffffffffu;
+    uint start=(word(112)>>2u)+word(116);
+    if(start>count || count-start<7u)return 0xffffffffu;
+    uint base=start*4u;
+    if(word(base)!=0x314d4653u)return 0xffffffffu;
+    if(any(word3(base+4u+12u*slot)!=expected))return 0xffffffffu;
+    uint packed=start+7u;
+    if(slot==1u) {
+        uint3 field=word3(base+4u);
+        if(any(field.xy>16384u) || field.z>2u)return 0xffffffffu;
+        packed+=(field.x*field.y*field.z+3u)>>2u;
+    }
+    uint required=(expected.x*expected.y*expected.z+3u)>>2u;
+    if(packed>count || required>count-packed)return 0xffffffffu;
+    return packed;
+}
 """
 
 

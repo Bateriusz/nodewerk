@@ -147,6 +147,15 @@ std::uint64_t first_present_filetime = 0u;
 #endif
 namespace nw::player {
 namespace {
+#if defined(_WIN32) && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+std::string PipelineFailureDetails(HRESULT hr, ID3D12Device* device) {
+    char report[80]{};
+    std::snprintf(report, sizeof(report), "HRESULT=0x%08lX device_removed=0x%08lX",
+                  static_cast<unsigned long>(hr),
+                  static_cast<unsigned long>(device->GetDeviceRemovedReason()));
+    return report;
+}
+#endif
 
 constexpr std::uint32_t kMaxFramesInFlight = 3u;
 #if defined(_WIN32)
@@ -3327,12 +3336,12 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         display_pso.CS.pShaderBytecode = nw::shaders::kDisplayFixtureDxil;
         display_pso.CS.BytecodeLength =
             sizeof(nw::shaders::kDisplayFixtureDxil);
-        if (FAILED(state->device->CreateComputePipelineState(
-                &display_pso, IID_PPV_ARGS(&state->display_pipeline))) ||
-            state->display_pipeline == nullptr) {
+        const HRESULT display_hr = state->device->CreateComputePipelineState(
+                &display_pso, IID_PPV_ARGS(&state->display_pipeline));
+        if (FAILED(display_hr) || state->display_pipeline == nullptr) {
             return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                         "display_pipeline_failed", "pipeline",
-                        "fullscreen display", "creation failed", "swapchain",
+                        "fullscreen display", PipelineFailureDetails(display_hr, state->device), "swapchain",
                         "could not create the fullscreen display pipeline");
         }
     }
@@ -4135,14 +4144,15 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 std::fflush(stderr);
             }
 #endif
-            if (FAILED(state->device->CreateComputePipelineState(
-                    &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state))) ||
-                pipeline.pipeline_state == nullptr) {
+            const HRESULT compute_hr = state->device->CreateComputePipelineState(
+                    &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state));
+            if (FAILED(compute_hr) || pipeline.pipeline_state == nullptr) {
                 return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                             "compute_pso_failed", "pipeline",
-                            std::to_string(shader_id), "creation failed",
+                            std::to_string(shader_id), PipelineFailureDetails(compute_hr, state->device),
                             "init.create_pipeline",
-                            "CreateComputePipelineState failed for offline DXIL");
+                            "CreateComputePipelineState failed for offline DXIL entry " +
+                                shader->entry_point + " (" + shader->target + ")");
             }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
             if (config_.profile_gpu_stages && config_.headless) {

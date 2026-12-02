@@ -695,14 +695,16 @@ def specialize(source, config, literal, entry_point):
         constants.append(f"#define SURFACE_PHASE_KEYS {count}")
         constants.append("static const uint surfacePhaseTicks[SURFACE_PHASE_KEYS]={"+",".join(str(t)+"u" for t in f["phase_ticks"])+"};")
         constants.append("static const float surfacePhaseOffsets[SURFACE_PHASE_KEYS]={"+",".join(literal(x) for x in f["phase_offsets"])+"};")
+    if any(film_heightfield.scalar_maps(config)):
+        constants.append(film_heightfield.SCALAR_MAP_HLSL)
     if f["texture"]:
         tex=f["texture"]
-        constants.extend([tex["map"].shader("fieldMap"),"#define SURFACE_TEXTURE 1",
+        constants.extend([tex["map"].shader("fieldMap",0),"#define SURFACE_TEXTURE 1",
                           "#define FIELD_UV "+literal(tex["uv_scale"]),
                           "#define FIELD_TEX_AMP "+literal(tex["amplitude"])])
     deform=config.get("deformation")
     if deform:
-        constants.extend([deform["map"].shader("heightMap"), "#define HEIGHT_CELLS "+str(deform["cells"])])
+        constants.extend([deform["map"].shader("heightMap",1), "#define HEIGHT_CELLS "+str(deform["cells"])])
         for key, macro in (("size","SIZE"),("time_range","TIME"),("rotation_turns","TURNS"),
                            ("uv_scale","UV_SCALE"),("gain","GAIN")):
             constants.append("#define HEIGHT_"+macro+" "+literal(deform[key]))
