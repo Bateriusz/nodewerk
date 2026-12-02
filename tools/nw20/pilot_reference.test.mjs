@@ -54,3 +54,16 @@ test("regenerate checked-in report",()=>{
   for(const k of ["maxPositionError","maxTargetError","maxBasisError","maxEncodedPositionError","maxEncodedTargetError","maxEncodedBasisError"])
     assert.ok(Math.abs(actual.camera[k]-committed.camera[k])<1e-10,k);
 });
+
+test("checked-in native camera input regenerates",()=>{
+  const actual=makeCameraShot(model).shot;
+  const committed=JSON.parse(readFileSync(new URL("../../docs/nw20/pilot-camera.json",import.meta.url),"utf8"));
+  function compare(a,b,path){
+    if(typeof a==="number"){assert.ok(typeof b==="number"&&Math.abs(a-b)<1e-10,path);return;}
+    if(a&&typeof a==="object"){
+      assert.deepEqual(Object.keys(a),Object.keys(b),path);
+      for(const k of Object.keys(a))compare(a[k],b[k],path+"."+k);
+    }else assert.equal(a,b,path);
+  }
+  compare(actual,committed,"camera");
+});

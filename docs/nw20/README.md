@@ -1,8 +1,12 @@
-# NW-20 — reference-first reconstruction, checkpoint 1
+# NW-20 — reference-first reconstruction, checkpoints 1–2
 
-Status: initial reference inspection and pilot semantic analysis. **Not a completed
-recreation, an engine change, a render result, or an approval.** This checkpoint
-exists so the analysis can be reviewed before choosing an implementation.
+Status: original-reference extraction, detailed pilot semantic witnesses, full
+serialized clip schedule and initial native camera authoring input. **Not a
+completed recreation, a render result, or an approval.** See the current
+[checkpoint 2 mapping and evidence](pilot-semantics.md), [timeline](timeline.json),
+and [camera input](pilot-camera.json). The original checkpoint 1 analysis below
+is retained for context; checkpoint 2 supersedes its provisional camera and
+light mapping and corrects the Camera input slot.
 
 ## Baseline and evidence
 
@@ -170,20 +174,19 @@ coverage. Derive the target using the actual NW-18 interfaces.
 - **Stage 1:** static original document extraction implemented and checked
   on the pinned original bytes; effective runtime dependencies and text
   chains still require checks.
-- **Stage 2:** pilot source-control analysis initiated; partial numerical
-  witnesses and baseline mapping above. Complete its geometry, camera,
-  material, lighting/pass and independent player checks. Request independent
-  review before broad authoring/engine changes.
-- **Stage 3:** reconstruct the pilot through existing Nodewerk functionality
-  where possible, justify only demonstrated gaps, then compare actual
-  exported graph and native captures against the original.
+- **Stage 2:** all 29 pilot records accounted for in the updated mapping;
+  source-derived surface, coverage, camera and material/light/pass controls
+  recorded. Full original-player behavior and independent review remain open.
+- **Stage 3:** initial existing-format camera authoring fragment and compiler
+  regression added. The pilot geometry/material/rendering and native comparison
+  remain open; justify only demonstrated gaps.
 - **Stage 4:** extend verified compositions to remaining scene families,
   independently analyze/reconstruct music and text.
 - **Stage 5:** build complete standalone production, run existing regressions
   and exact CI, compare full playback and obtain owner acceptance.
 
-Do not mark NW-20 complete or merge this checkpoint. The remaining stages
-are not implemented. NW-19/#66 and main are unchanged.
+Do not mark NW-20 complete or merge this checkpoint. The remaining rendering,
+production authoring and qualification stages are not implemented. NW-19/#66 and main are unchanged.
 
 ## Provenance
 
