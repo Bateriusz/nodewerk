@@ -2,7 +2,7 @@
   "format": "nw13.production",
   "version": 1,
   "id": "nw20.c_pre_ab",
-  "title": "the cube - c_pre_ab (surface and lighting pilot)",
+  "title": "the cube - c_pre_ab (visual pilot)",
   "implementation_base": "80db0278eb7389176d3695ad56f654f54fd3206d",
   "graph": "productions/nw20/c_pre_ab.nwgraph",
   "geometry": "productions/nw20/c_pre_ab.geometry.json",
@@ -158,7 +158,49 @@
           0
         ]
       }
-    ]
+    ],
+    "screen": {
+      "ssao": {
+        "minimum": 0.004000000189989805,
+        "maximum": 0.8019999861717224,
+        "radius": 0.21000000834465027,
+        "normal_threshold": 0.8530000448226929,
+        "samples": 8,
+        "intensity": 1,
+        "color": [
+          0,
+          0,
+          0
+        ]
+      },
+      "bloom": {
+        "highlight": [
+          0.8784313725490196,
+          0.8784313725490196,
+          0.8784313725490196
+        ],
+        "mask": [
+          1,
+          0,
+          0
+        ],
+        "mask_amplitude": 1,
+        "mask_bias": 0,
+        "blur_radius": 48,
+        "blur_amplitude": 48,
+        "color": [
+          1,
+          0.5019607843137255,
+          0.18823529411764706
+        ],
+        "amplitude": 0.8349999785423279,
+        "screen": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
   },
   "effects": {},
   "fixed_ticks": [
@@ -176,6 +218,6 @@
   },
   "provenance": {
     "reference": "Farbrausch fr-062: the cube, c_pre_ab, CC BY-SA 3.0",
-    "scope": "Source-derived geometry, material, lighting and camera pilot. Original SSAO/Bloom and music are not included at this checkpoint."
+    "scope": "Source-derived visual pilot: geometry, material, lighting, camera, SSAO and screen bloom. SSAO uses independent deterministic samples and full-resolution depth; original rendering comparison pending. Silent clock only, not reconstructed music."
   }
 }

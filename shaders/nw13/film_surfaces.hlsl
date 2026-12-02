@@ -22,7 +22,8 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,fl
         float component=localRay[axis];
         if(component==0)continue;
         float side=(j%2)==0?-1.0:1.0;
-        float coordinate=s.kind==0?(float(j)-float(s.count-1)*0.5)*s.spacing:side*s.halfSize[axis];
+        uint layer=component>0?j:s.count-1-j;
+        float coordinate=s.kind==0?(float(layer)-float(s.count-1)*0.5)*s.spacing:side*s.halfSize[axis];
         float facing=s.kind==0?-sign(component):side*float(s.facing);
         if(facing*component>=0)continue;
         precise float distance=(coordinate-localOrigin[axis])/component;
@@ -39,6 +40,7 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,fl
         hit.distance=distance;hit.position=point;hit.localHit=local;
         hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
         hit.objectId=i;accepted=true;
+        if(s.kind==0)break; // monotonically increasing world distance
     }
     return accepted;
 }

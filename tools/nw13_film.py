@@ -750,7 +750,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         "" if production else _qualification_particle_code(emitter,scene),
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
-    return film_surfaces.specialize(source,scene.film_surfaces,_literal)
+    return film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
 
 
 def reconstruction_jitter_source():
@@ -773,6 +773,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     path. The caller admits an actual internal-resolution production graph.
     """
     source=emit(document, root, entry_point=entry_point, **dispatch)
+    if "#define SURFACE_CENTER " in source:
+        raise ValueError("analytic surface reconstruction guides not implemented")
     if "#define RAY_SAMPLES " not in source:
         raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
     source=_specialize_once(source, "float3 sceneSample(", reconstruction_jitter_source()+"\nfloat3 sceneSample(")
@@ -848,6 +850,11 @@ class FrameOracle:
         x0,y0,x1,y1 = region or (0, 0, self.width, self.height)
         if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
             raise ValueError("reference crop outside film raster")
+        surface=self.scene.film_surfaces
+        if surface and surface["screen"] is not None:
+            from film_surface_screen import render
+            return render(self.renderer,surface["screen"],tick,action,
+                          scenes.camera_state(self.scene,tick,action_tick=action),(x0,y0,x1,y1))
         radius = self.settings.get("effects", {}).get("bloom", {}).get("radius", 0)
         left,top,right,bottom = (max(0,x0-radius), max(0,y0-radius),
                                  min(self.width,x1+radius), min(self.height,y1+radius))

@@ -2884,9 +2884,12 @@ def _build_graph_derived_package(
             frame.extend(nwp.prepared_scene_commands(prepared_groups,prepare_id,refit_groups=refit_grid,
                                                       particle_groups=particle_grid))
             prepared_done=True
+        screen_ids={s.shader_id for s in shader_records if s.entry_point.startswith("FilmSurface")}
         for execution in executions:
             if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
                 continue
+            if int(execution["shader_id"]) in screen_ids:
+                frame.append(nwp.Instruction("frame.barrier",(nwp.InstructionOperand("u32",4),nwp.InstructionOperand("resource_ref",7))))
             frame.extend(
                 [
                     nwp.Instruction(

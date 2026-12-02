@@ -47,8 +47,8 @@ def test_analytic_pilot_graph_and_exact_visibility(tmp_path):
     assert not film_surfaces.coverage(cfg,0,(0,0,0))[0]
     sky=oracle.renderer.trace((0.,0.,0.),(0.,0.,1.),ignore="grid-z")
     assert sky is not None
-    # A full camera-derived crop must have geometry, not just a solid placeholder.
-    pixels=oracle.render_crop(0,(950,530,954,534))
+    # Exercise raw full-HD geometry separately from the expensive CPU post oracle.
+    pixels,_=oracle.renderer.render_region(0,(950,530,954,534))
     assert len(pixels)==4*4*4
     assert all(math.isfinite(x) for x in pixels)
     shader=nw13_film.emit(doc,root,entry_point="Pilot")
@@ -95,3 +95,26 @@ def test_analytic_shell_and_light_contract():
     assert film_surfaces.shade(lighting,s,0,(1,1,1),(1,0,0),(1,0,0))==(.8,0,0)
     assert film_surfaces.shade(lighting,s,0,(1,1,1),(1,0,0),(0,1,0))==(0,.7,0)
     assert film_surfaces.shade(lighting,s,0,(1,1,1),(1,0,0),(-1,0,0))==(0,0,.6)
+
+
+def test_surface_screen_pipeline(tmp_path):
+    import film_surface_screen as screen
+    docs=documents()
+    docs[2]["rendering"].update(width=64,height=36)
+    doc=graph(tmp_path,docs)
+    root=nw03_compiler._reachable_shader_roots(doc)[0]
+    oracle=nw13_film.FrameOracle(doc,root)
+    cfg=oracle.scene.film_surfaces["screen"]
+    assert cfg["ssao"]["samples"]==8
+    assert cfg["bloom"]["blur_amplitude"]==48
+    source=nw13_film.emit(doc,root,entry_point="Pilot")
+    for entry in screen.ENTRIES:
+        assert "void "+entry+"(" in source
+    assert "ANALYTIC_SURFACE_SCREEN" in source
+    assert screen.scratch_bytes(1920,1080)==37324800
+    image=oracle.render_crop(0,(30,16,34,20))
+    assert len(image)==64 and all(0<=v<=1 for v in image)
+    assert image[3::4]==[1.]*16
+    assert oracle.render_crop(0,(31,17,32,18))==image[20:24]
+    with pytest.raises(ValueError,match="guides"):
+        nw13_film.emit_reconstruction(doc,root,entry_point="Pilot")

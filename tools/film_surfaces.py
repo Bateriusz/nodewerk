@@ -36,7 +36,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    _keys(d, "objects field ambient lights")
+    _keys(d, "objects field ambient lights screen" if isinstance(d,dict) and "screen" in d else "objects field ambient lights")
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
             or r["shadows"] or r["reflection_bounces"] or r["samples"] != 1
@@ -109,8 +109,9 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         else:
             raise ValueError("unsupported analytic surface light")
         lights.append(dict(item, **{c:_vec(light[c],3,0,16) for c in ("front","middle","back")}))
+    from film_surface_screen import compile_screen
     return dict(objects=specs, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
-                duration=scene.duration_ticks)
+                duration=scene.duration_ticks, screen=compile_screen(d["screen"]) if "screen" in d else None)
 
 
 def coverage(config, tick, point):
@@ -139,8 +140,9 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
         a = spec["axis"]
         if local_ray[a] == 0:
             return None
+        order=range(spec["count"]) if local_ray[a]>0 else range(spec["count"]-1,-1,-1)
         candidates = ((a, (i-(spec["count"]-1)*.5)*spec["spacing"],
-                       -1 if local_ray[a] > 0 else 1) for i in range(spec["count"]))
+                       -1 if local_ray[a] > 0 else 1) for i in order)
     else:
         candidates = ((a, sign*half[a], sign*spec["facing"])
                       for a in range(3) for sign in (-1,1))
@@ -160,6 +162,7 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
             continue
         normal = tuple(float(sign) if i == axis else 0. for i in range(3))
         best = (t, local, normal)
+        if spec["kind"]=="stack": break # ordered by world distance
     return best
 
 
@@ -193,11 +196,21 @@ def admit_work(config, workload, rendering, policy):
     candidates = sum(x["count"] for x in config["objects"].values())
     # Conservative weight includes local intersections, coverage and lighting.
     weight = 32*candidates + 32*len(config["lights"])
+    extra={}
+    if config["screen"] is not None:
+        from film_surface_screen import scratch_bytes
+        import nwp_package as nwp
+        scratch=scratch_bytes(rendering["width"],rendering["height"])
+        size=workload["prepared_scene_bytes"]+scratch
+        if size>nwp.MAX_BUFFER_BYTES:
+            raise ValueError("analytic surface screen scratch exceeds package buffer limit")
+        extra=dict(prepared_scene_bytes=size,analytic_screen_scratch_bytes=scratch)
+        weight+=256+config["screen"]["ssao"]["samples"]*16
     required = workload["work_units"] + weight
     if required > policy(rendering)["max_pixel_iterations"]:
         raise ValueError("analytic surface candidates exceed configured per-pixel iteration budget")
     return dict(workload, work_units=required, analytic_surface_candidates=candidates,
-                analytic_surface_lights=len(config["lights"]))
+                analytic_surface_lights=len(config["lights"]),**extra)
 
 
 def _replace(source, old, new):
@@ -206,7 +219,7 @@ def _replace(source, old, new):
     return source.replace(old,new)
 
 
-def specialize(source, config, literal):
+def specialize(source, config, literal, entry_point):
     """Lower the opt-in geometry into the existing Common/DXR trace function.
 
     All existing generated shaders are unchanged when the feature is absent.
@@ -264,4 +277,7 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
     if(tinted)base=SURFACE_TINT;
     float3 response=SURFACE_AMBIENT;
 """+"\n".join(lights)+"\n    return saturate(base*response);\n}\n"+source[b:]
+    if config["screen"] is not None:
+        from film_surface_screen import specialize as screen_specialize
+        return screen_specialize(source,config["screen"],literal,entry_point)
     return source

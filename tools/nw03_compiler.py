@@ -3179,6 +3179,9 @@ def _build_package(
         _, recipes, bounds, scene, film_settings, _ = film.read_film(document, film_root)
         scene_bytes = film.packed_scene(scene, recipes, bounds, film_settings["rendering"]["epsilon"])
         prepared_layout = film.scene_table.prepared_layout_from_blob(scene_bytes,False)
+        if scene.film_surfaces and scene.film_surfaces["screen"] is not None:
+            from film_surface_screen import scratch_bytes
+            prepared_layout=(prepared_layout[0]+scratch_bytes(film_dispatch.width,film_dispatch.height),prepared_layout[1])
         bindings += (RootBinding("input","srv",0,0,2),
                      RootBinding("film_prepared","uav",1,0,3))
     root_blob = nwp_package.make_root_signature_blob(PASS_FAMILY, bindings)
@@ -3328,6 +3331,9 @@ def _build_package(
         )
         if prepared_layout is not None and shader.entry_point in {"FilmPrepare","FilmRefit","FilmParticles"}:
             continue # already scheduled once, before the actual raster passes
+        if shader.entry_point.startswith("FilmSurface"):
+            for resource_id in (2,7):
+                frame.append(Instruction("frame.barrier",(InstructionOperand("u32",4),InstructionOperand("resource_ref",resource_id))))
         frame.append(
             Instruction(
                 "frame.dispatch",
@@ -3551,6 +3557,11 @@ def compile_package(
         if has_particles:
             generated.append(replace(sample,specialization_id=sample.specialization_id+".sprites",
                                      entry_point="FilmParticles",execution_order=2))
+        surface=film_data[3].film_surfaces
+        if surface and surface["screen"] is not None:
+            from film_surface_screen import ENTRIES
+            generated.extend(replace(sample,specialization_id=sample.specialization_id+"."+entry,
+                                     entry_point=entry,execution_order=3+i) for i,entry in enumerate(ENTRIES))
     if semantic_digest_override is not None:
         semantic_digest = semantic_digest_override
         test_semantic_digest = (

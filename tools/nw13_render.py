@@ -272,10 +272,11 @@ class Renderer:
                     continue
                 local_distance, local_point = march
                 world_distance = local_distance / scale
-                normal = self._local_normal(obj.node, local_point)
             key = (world_distance, self.object_indices[obj.object_id])
             if not world_distance < limit or key >= best_key:
                 continue
+            if surface is None:
+                normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
             world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
             position = (
