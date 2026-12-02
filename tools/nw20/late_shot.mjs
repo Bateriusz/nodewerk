@@ -129,17 +129,23 @@ export function lateShot(name,root="."){
     camera=first?t=>orbit(vec(c,0),0,.02*t+.35,0,f(c[10]),f(c[7])):
       ()=>({eye:reflect(vec(c,3)),target:reflect(vec(c,0)),zoom:f(c[7])});
     production.rendering.resource_budget={max_pixel_iterations:14000000};
-  }else if(name==="c_post_c"){
+  }else if(["c_post_c","c_post_d"].includes(name)){
     assert.equal(params("Phong")[1],7); // diffuse front/middle/back, no specular lobe
     assert.deepEqual(params("ModMaterial").slice(0,2),[17,6]);
     cfg.layer_blend="addsmooth";delete cfg.objects["sky-shell"];scene.objects=scene.objects.filter(o=>o.id!=="sky-shell");
     field.controls.tint_low=[hi-f(m[22])];field.controls.tint_high=[hi];
-    centers[2].position[0]=0;centers[2].motion=[{axis:0,amplitude:-10,cycles:1,phase_turns:0}];
+    if(name==="c_post_c"){
+      centers[2].position[0]=0;centers[2].motion=[{axis:0,amplitude:-10,cycles:1,phase_turns:0}];
+    }else{
+      for(const spec of Object.values(cfg.objects))if(spec.kind==="stack")Object.assign(spec,{count:16,spacing:2});
+      field.bias=[32*time(0)+.7,32*time(1)+.7];
+    }
     field.controls.texture_gain=seq(129,u=>.25*u*u*(3-2*u));
     const scale=f(params("Tex2DSurround")[2]);
     field.texture={coordinates:"model_triplanar",map:cellMap(params("Cell")),uv_scale:[-scale,scale],amplitude:[0,.25]};
     cfg.lights[0].position[0]=0;cfg.lights[0].motion_x=[-10,1,0];
     rotation=t=>[t*.5,0,0];camera=t=>orbit(vec(c,0),0,t*.5,f(c[16]),18-15*t,f(c[7]));
+    if(name==="c_post_d")camera=t=>orbit(vec(c,0),2.2*t+.2,2.5*t,f(c[16]),20,f(c[7]));
   }else throw Error("unmapped original cue "+name);
   for(const obj of scene.objects){
     if(obj.id.includes("sky"))continue;
@@ -151,6 +157,17 @@ export function lateShot(name,root="."){
   Object.assign(shot,{id:name,end_tick:duration,position:pose.eye,target:pose.target,up:pose.up??[0,1,0],
     projection:{fov_degrees:2*Math.atan(1/pose.zoom)*180/Math.PI,near:f(c[8]),far:f(c[9]),aspect:16/9},
     position_track:track("transform.position",t=>camera(t).eye),target_track:track("transform.position",t=>camera(t).target)});
+  // An ordinary shot has a fixed up vector. Use short arcs through both
+  // poles, preserving the original Euler frame and continuous eye position.
+  if(name==="c_post_d"){
+    scene.cameras[0].shots=Array.from({length:512},(_,i)=>{
+      const start=Math.round(duration*i/512),end=Math.round(duration*(i+1)/512);
+      const keys=[start,end].map(tick=>({tick,value:camera(time(tick/duration)).eye,interpolation:"linear"}));
+      const {target_track,...arc}=shot;
+      return {...arc,id:name+"-"+i,start_tick:start,end_tick:end,position:keys[0].value,
+        up:camera(time((start+end)/(2*duration))).up,position_track:{...shot.position_track,keys}};
+    });
+  }
   scene.duration_ticks=duration;
   const prefix="productions/nw20/"+name;production.id="nw20."+name;production.title="the cube - "+name;
   for(const k of ["geometry","song","scene"])production[k]=prefix+"."+k+".json";
