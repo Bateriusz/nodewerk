@@ -31,9 +31,12 @@ PRODUCTION = "fixtures/nw13/hotel_corridor.production.json"
 
 @pytest.fixture(scope="module")
 def prepared(tmp_path_factory):
-    dir = tmp_path_factory.mktemp("nw13-physical-film")
+    return _prepare_bundle(tmp_path_factory.mktemp("nw13-physical-film"))
+
+
+def _prepare_bundle(dir, *, colored_bloom=False):
     repo = dir / "repo"
-    repo.mkdir()
+    repo.mkdir(parents=True)
     production = nw13_production.load_production(ROOT, PRODUCTION)
     files = [PRODUCTION, production["graph"], production["song"], "tools/nw13/run-film.ps1"]
     files += [f"tools/{name}" for name in handoff.HELPERS]
@@ -41,6 +44,26 @@ def prepared(tmp_path_factory):
         to = repo / relative
         to.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, to)
+    if colored_bloom:
+        from nw13_film import import_graph
+        from nw15.model import World, box, camera
+
+        world = World("Isolated handoff post fixture", 6)
+        panel = world.material("panel", (0, 0, 0), specular=0, emission=(.25, .75, .75))
+        world.add("panel", panel, box(1, .8, 1))
+        world.shots.append(camera("selected", 0, 6, (0, 0, -5), (0, 0, 0)))
+        production["rendering"].update(width=49, work_profile="production-v1", max_steps=64,
+                                       shadows=False, reflection_bounces=0)
+        production["fixed_ticks"] = [0, 96000, 192000]
+        production["effects"] = {"shot_atmosphere": [{"shot": "selected", "transfer": "direct-linear",
+            "colored_bloom": {"highlight": [.125, .25, .125], "tint": [0, 1, .5], "gain": .375}}]}
+        for optional in ("audio_cue_bindings", "flash", "particles", "transport_script"):
+            production.pop(optional, None)
+        geometry, scene = world.documents()
+        (repo / production["graph"]).write_text(import_graph(geometry, scene, production,
+            source_name=production["graph"]), encoding="utf-8", newline="\n")
+        (repo / PRODUCTION).write_text(json.dumps({k: v for k, v in production.items() if k != "_path"}),
+                                      encoding="utf-8", newline="\n")
     def git(*command):
         return subprocess.run(["git", *command], check=True, capture_output=True, text=True, cwd=repo).stdout.strip()
     git("init")
@@ -49,8 +72,8 @@ def prepared(tmp_path_factory):
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "exact sources")
     revision = git("rev-parse", "HEAD")
     production["revision"] = revision
-    graph = nw03_compiler.load_graph(ROOT / production["graph"])
-    song = nw13_production.playback_song(ROOT, production, graph=graph)
+    graph = nw03_compiler.load_graph(repo / production["graph"])
+    song = nw13_production.playback_song(repo, production, graph=graph)
     pe = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"])
     template, probe = dir / "template.exe", dir / "probe.exe"
     template.write_bytes(pe)
@@ -62,9 +85,11 @@ def prepared(tmp_path_factory):
     size = [production["rendering"][key] for key in ("width", "height")]
     # Exercise the real package codec, real PE trailer and real hosted record
     # without pretending the fixture ran a real renderer or needed an SDK.
-    exported = nw05_export.export_graph(ROOT / production["graph"], dir / "codec",
+    exported = nw05_export.export_graph(repo / production["graph"], dir / "codec",
         allow_test_payloads=True, dxc_executable=dxc)
-    package = nwp.encode_package(replace(exported.artifacts[nwp.COMMON_PROFILE_ID].package, audio_song=song))
+    model = replace(exported.artifacts[nwp.COMMON_PROFILE_ID].package, audio_song=song)
+    assert any(p.name == "nw13.film.colored_bloom.v1" for p in model.parameters) is colored_bloom
+    package = nwp.encode_package(model)
     for name, path in handoff.ARMS.items():
         link = {"package_sha256": handoff.digest(package), "present_geometry": dict(zip(("width", "height"), size))}
         if name == "dxr":
@@ -213,12 +238,12 @@ def test_simulated_run_records_independent_axes(tmp_path, prepared, monkeypatch,
     assert "adapter_luid" not in capabilities
 
 
-def packaged_cli(tmp_path, bundle, name, *args):
+def packaged_cli(tmp_path, bundle, name, *args, expected_returncode=0):
     env = {key: value for key, value in os.environ.items() if key.upper() != "PYTHONPATH"}
     completed = subprocess.run([sys.executable, "-I", "-B", bundle / "tools" / name, *args],
                                cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
-    assert completed.returncode == 0, completed.stderr
-    return completed.stdout
+    assert completed.returncode == expected_returncode, completed.stderr
+    return completed.stdout if expected_returncode == 0 else completed.stderr
 
 
 def verify_packaged_cli(tmp_path, root, ids):
@@ -232,6 +257,23 @@ def test_staged_isolated_tools_verify_without_checkout_or_pythonpath(tmp_path, p
     root, ids = unpack(tmp_path, prepared)
     assert verify_packaged_cli(tmp_path, root, ids)["revision"] == ids["revision"]
     assert "--help" in packaged_cli(tmp_path, root, "audio_physical_validation.py", "--help")
+
+
+def test_staged_isolated_tools_verify_colored_bloom_and_require_exact_helper(tmp_path):
+    # Exercise the normal archive producer plus its release-mode NWP decoder,
+    # using a synthetic PE/shader fixture, never a renderer or private checkout.
+    root, ids = unpack(tmp_path, _prepare_bundle(tmp_path / "active", colored_bloom=True))
+    elsewhere = tmp_path / "clean-room"
+    elsewhere.mkdir()
+    assert verify_packaged_cli(elsewhere, root, ids)["render_size"] == [49, 27]
+    path = root / "tools/film_bloom.py"
+    original = path.read_bytes()
+    assert original == handoff.source_bytes(tmp_path / "active/repo", ids["revision"], "tools/film_bloom.py")
+    path.write_bytes(original + b"\n# Changed after staging.\n")
+    error = packaged_cli(elsewhere, root, "nw13_physical_film.py", "verify",
+                         "--root", root, "--index-sha", ids["index_sha"], "--revision", ids["revision"],
+                         "--tree", ids["tree"], expected_returncode=2)
+    assert "missing, additional, or modified bundle files" in error
 
 
 def test_physical_preflight_never_runs_renderer_on_virtual_host(tmp_path, prepared, monkeypatch):

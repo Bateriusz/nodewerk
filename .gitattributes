@@ -51,10 +51,11 @@ docs/scalability/limit-register-v1.md text eol=lf
 docs/scalability/audio.md text eol=lf
 docs/architecture/0012-production-scale.md text eol=lf
 docs/scalability/measurement-protocol.md text eol=lf
-# The NFS1 portable reader is also delivered verbatim in isolated handoffs.
+# Package and NFS1 readers are also delivered verbatim in isolated handoffs.
 tools/film_numeric.py text eol=lf
 tools/film_wire_numeric.py text eol=lf
 tools/film_scene_table.py text eol=lf
+tools/film_bloom.py text eol=lf
 tools/nw13_physical_film.py text eol=lf
 src/package/film_scene_wire.h text eol=lf
 tests/test_nw13_film_numeric.py text eol=lf
