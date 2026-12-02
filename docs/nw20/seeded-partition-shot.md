@@ -27,7 +27,16 @@ ticks, 256 sampled intervals limited the angular difference from the ideal
 source matrix to 0.000916° and eye position difference to 0.000380 scene units.
 This is geometry evidence, not a native player observation.
 
-Existing admission limits remain in force. Full-HD work is 4,120,564 of
+The same handedness conversion applies to the actual packed cut geometry,
+not just camera and translation. Trace in original partition coordinates
+with reflected local X and transform the result back. Orthogonal
+reflection preserves the plane equation's signed sides and ray parameter;
+the selected normal is reflected before its usual inverse-transpose.
+Keeping the raw plane and replica order also preserves exact seam
+tie priority. Known interior cuts, exterior winding and seam hits are
+checked against the independent pinned source-space interval evaluator.
+
+Existing admission limits remain in force. Full-HD work is 4,120,628 of
 4,194,304 units, including the independent 130,560 padded depth lanes and
 59,097,968 prepared bytes. No lighting, work or crop thresholds were relaxed.
 The old target declarations remain registered alongside this new target.

@@ -65,7 +65,7 @@ export function splitterShot(root,referenceRoot=root){
   production.graph=PREFIX+".nwgraph";
   production.analytic_surfaces={
     objects:{splitter:{kind:"partition",masked:true,flat:false},sky:{kind:"shell",facing:"inward",masked:false,flat:true}},
-    partition:{half,replicas,plane_count:model.planes.length,planes_le:stream.toString("base64")},
+    partition:{half,replicas,plane_count:model.planes.length,planes_le:stream.toString("base64"),reflection:"x"},
     camera_reference:"right",
     field:{centers,time_range:[u(0),u(duration)],reciprocal_sum:true,waveform:"fractional",
            amplitude:f(m[18]),bias:[.3+2*u(0),.3+2*u(duration)],visible:[f(m[19]),upper],

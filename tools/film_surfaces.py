@@ -59,11 +59,18 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
     partition=None
+    partition_reflect_x=False
     if "partition" in d:
         import film_resources
         import nwp_package as nwp
         budget=min(film_resources.policy(r)["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
-        partition=film_partition.parse(d["partition"],budget)
+        raw_partition=d["partition"]
+        if isinstance(raw_partition,dict) and "reflection" in raw_partition:
+            if raw_partition["reflection"]!="x":
+                raise ValueError("analytic partition reflection must be x")
+            partition_reflect_x=True
+            raw_partition={k:v for k,v in raw_partition.items() if k!="reflection"}
+        partition=film_partition.parse(raw_partition,budget)
     deformation = None
     if "deformation" in d:
         raw = d["deformation"]
@@ -261,6 +268,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     from film_surface_screen import compile_screen
     return dict(objects=specs, deformation=deformation, partition=partition, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
                 fog=fog, duration=scene.duration_ticks, camera_reference=reference,
+                partition_reflect_x=partition_reflect_x,
                 screen=compile_screen(d["screen"]) if "screen" in d else None)
 
 
@@ -385,7 +393,8 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
     if spec["kind"]=="partition":
         def accepted(point):
             return not spec["masked"] or coverage(config,tick,point)[0]
-        return film_partition.intersect(config["partition"],local_origin,local_ray,origin,ray,begin,end,accepted)
+        return film_partition.intersect(config["partition"],local_origin,local_ray,origin,ray,begin,end,accepted,
+                                        reflect_x=config["partition_reflect_x"])
     half = spec["half"]
     if spec["kind"] == "stack":
         a = spec["axis"]
@@ -497,7 +506,8 @@ def admit_work(config, workload, rendering, policy):
         point_cost+=40 if field["aperture"] else 0
         point_cost+=8*len(field["phase_ticks"]).bit_length()+8 if field["phase_ticks"] else 0
         point_cost+=80 if field["texture"] else 0
-        per_tile=film_partition.TILE_WORK+len(partition.planes)*film_partition.TRAVERSAL_WORK
+        per_tile=(film_partition.TILE_WORK+len(partition.planes)*film_partition.TRAVERSAL_WORK
+                  +(8 if config["partition_reflect_x"] else 0))
         partition_work=sum(partition.replica_count*(per_tile+
             ((1+len(partition.planes))*point_cost if s["masked"] else 0))
             for s in config["objects"].values() if s["kind"]=="partition")
@@ -644,7 +654,9 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
                       f"+saturate(-cosine)*{literal(l['back'])});"+"}")
     defs = definitions + Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surfaces.hlsl").read_text(encoding="utf-8")
     if part:=config["partition"]:
-        defs=_replace(defs,"bool traceObject(ObjectFrame pose",film_partition.emit(part,literal)+"\nbool traceObject(ObjectFrame pose")
+        defs=_replace(defs,"bool traceObject(ObjectFrame pose",
+                      film_partition.emit(part,literal,reflect_x=config["partition_reflect_x"])
+                      +"\nbool traceObject(ObjectFrame pose")
         defs=_replace(defs,"    uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));",
                       "    uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));\n"
                       "    if(s.kind==3)return tracePartition(pose,s,i,tick,origin,ray,localOrigin,localRay,begin,rayEnd,hit);")

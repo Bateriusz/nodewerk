@@ -20,4 +20,5 @@ test("regenerate the isolated c_pre_d shot from every pinned source branch",()=>
   assert.equal(s.screen.bloom.composition,"add");
   assert.deepEqual(s.field.centers[2].linear,{axis:0,rate:-4});
   assert.equal(s.partition.plane_count,2990);
+  assert.equal(s.partition.reflection,"x");
 });

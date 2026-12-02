@@ -99,7 +99,7 @@ def test_authored_c_pre_d_retains_source_matrix_bounds_and_action_field(tmp_path
     _,dispatch,work=film.admit_film(doc,root)
     assert dispatch.extent==(1920,1080)
     assert work["analytic_partition_records"]==2990
-    assert work["work_units"]==4120564<work["work_limit"]==4194304
+    assert work["work_units"]==4120628<work["work_limit"]==4194304
     assert work["depth_of_field_depth_samples"]==130560
     oracle=film.FrameOracle(doc,root)
     config=oracle.scene.film_surfaces
@@ -126,3 +126,46 @@ def test_authored_c_pre_d_retains_source_matrix_bounds_and_action_field(tmp_path
     hlsl=film.emit(doc,root,entry_point="CSMain")
     assert "center.x+=-4.0*localTime;" in hlsl
     assert "void FilmSurfaceDofDepth" in hlsl
+
+
+def test_reflected_partition_preserves_source_hits_winding_and_seams():
+    import base64
+    import hashlib
+    import film_surfaces as surface
+    s=ROOT/"productions/nw20/c_pre_d"
+    g,scene,prod=[json.loads(s.with_suffix("."+n+".json").read_bytes())for n in ("geometry","scene","production")]
+    raw=prod["analytic_surfaces"]["partition"]
+    assert raw["reflection"]=="x"
+    assert hashlib.sha256(base64.b64decode(raw["planes_le"])).hexdigest()==(
+        "dff2a14e370a55c725505f2b729656bb02a35950cfa556c21299279de13384fa")
+    doc,errors=compiler.parse_graph_text(film.import_graph(g,scene,prod,source_name=prod["graph"]))
+    assert doc and not errors
+    root=doc.nodes["film"]
+    cfg=film.FrameOracle(doc,root).scene.film_surfaces
+    si=cfg["objects"]["splitter"]|{"masked":False}
+    scale=9.34000015258789
+    reflect=lambda a:(-a[0],a[1],a[2])
+    expected=(
+        ((.2,-.4,.7),(1,.15,.4),.0626443345063255,(-.399008184671402,.7959689497947693,-.4552208185195923)),
+        ((-.25,1.1,2.1),(-.65,-.3,1),.1192452404137431,(.06211337819695473,-.3324635326862335,-.9410685300827026)),
+        ((0,0,0),(1,0,0),0.,(-1,0,0)),
+        ((1.1,2.2,-.9),(.334,.66,.032),.2943100836612366,(-.8712708353996277,-.004137326497584581,-.4907852113246918)),
+        ((-18,0,0),(1,0,0),8.65999984741211,(-1,0,0)),
+        ((0,-18,-18),(0,1,1),8.65999984741211,(0,-1,0)),
+    )
+    different=0
+    for eye,ray,distance,normal in expected:
+        eye,ray=reflect(eye),reflect(ray)
+        local,r=tuple(x/scale for x in eye),tuple(x/scale for x in ray)
+        hit=surface.intersect(cfg,si,0,local,r,eye,ray,0,40)
+        assert hit[0]==pytest.approx(distance,abs=2e-12)
+        assert hit[1]==pytest.approx(tuple(x+distance*y for x,y in zip(local,r,strict=True)),abs=2e-12)
+        assert hit[2]==pytest.approx(reflect(normal),abs=2e-9)
+        assert sum(a*b for a,b in zip(hit[2],r,strict=True))<0
+        old=surface.intersect(cfg|{"partition_reflect_x":False},si,0,local,r,eye,ray,0,40)
+        different+=old is None or abs(old[0]-distance)>1e-8
+    assert different>=2
+    source=film.emit(doc,root,entry_point="CSMain")
+    assert "float3(-localOrigin.x,localOrigin.yz)" in source
+    assert "float3(-localRay.x,localRay.yz)" in source
+    assert "normal.x=-normal.x;" in source

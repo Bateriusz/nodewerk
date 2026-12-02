@@ -102,8 +102,21 @@ def _dot(a,b):
     return sum(x*y for x,y in zip(a,b))
 
 
-def intersect(part,local_origin,local_ray,origin,ray,begin,end,covered):
+def _reflect_x(vector):
+    return -vector[0],vector[1],vector[2]
+
+
+def intersect(part,local_origin,local_ray,origin,ray,begin,end,covered,*,reflect_x=False):
     """Return the nearest covered true surface, never the outer proxy hit."""
+    if reflect_x:
+        # Keep the original source plane, child and replica order. Flipping
+        # only plane normals would exchange replica tie priority on a seam.
+        answer=intersect(part,_reflect_x(local_origin),_reflect_x(local_ray),
+                         origin,ray,begin,end,covered)
+        if answer is None:
+            return None
+        t,local,normal=answer
+        return t,_reflect_x(local),_reflect_x(normal)
     if not (math.isfinite(begin) and math.isfinite(end) and begin<end):
         return None
     best=None
@@ -172,7 +185,15 @@ def intersect(part,local_origin,local_ray,origin,ray,begin,end,covered):
         return key[0],local,normal
 
 
-def emit(part,literal):
+def emit(part,literal,*,reflect_x=False):
+    shader=TEMPLATE.read_text(encoding="utf-8")
+    if reflect_x:
+        for old,new in (("float3 o=localOrigin-", "float3 o=float3(-localOrigin.x,localOrigin.yz)-"),
+                        ("float3 d=localRay;", "float3 d=float3(-localRay.x,localRay.yz);"),
+                        ("    hit.normal=normalize", "    normal.x=-normal.x;\n    hit.normal=normalize")):
+            if shader.count(old)!=1:
+                raise ValueError("partition reflection anchor changed")
+            shader=shader.replace(old,new)
     p=[literal(v[:4]) for v in part.planes]
     child=[f"int2({a},{b})" for *_,a,b in part.planes]
     count=len(p)
@@ -183,4 +204,4 @@ def emit(part,literal):
             f"static const float3 partitionHalf={literal(part.half)};\n"
             f"static const float4 partitionPlanes[{count}]={{"+",\n".join(p)+"};\n"
             f"static const int2 partitionChildren[{count}]={{"+",\n".join(child)+"};\n"
-            +TEMPLATE.read_text(encoding="utf-8"))
+            +shader)
