@@ -66,6 +66,26 @@ def test_partition_real_cpu_visible_cut_and_proxy_preserved():
     assert "tracePartition(pose,s,i,tick" in shader and "PARTITION_COUNT 1u" in shader
     assert "if(links.y>=0)" in shader and "t>=begin && t<rayEnd" in shader
 
+    # Exercise both box and cut events, a replica offset, and the exact
+    # local normal after reflection. The callback rejects the nearer
+    # face; the returned cut must retain those same world/model frames.
+    part=film_partition.parse(pack(),4096)
+    for reflected in (False,True):
+        sign=-1. if reflected else 1.
+        seen=[]
+        def textured(world,local,normal):
+            seen.append((world,local,normal))
+            return local==(-.5*sign,.125,-.25) and normal==(-sign,0.,0.)
+        answer=film_partition.intersect(
+            part,(-2*sign,.125,-.25),(sign,0.,0.),
+            (10.,20.,30.),(2.,0.,0.),0.,4.,textured,
+            reflect_x=reflected,model_coordinates=True)
+        assert answer==(1.5,(-.5*sign,.125,-.25),(-sign,0.,0.))
+        assert seen==[
+            ((12.,20.,30.),(-sign,.125,-.25),(-sign,0.,0.)),
+            ((13.,20.,30.),(-.5*sign,.125,-.25),(-sign,0.,0.)),
+        ]
+
 
 def test_partition_admission_validates_exact_bounds_and_work():
     d,root=shot(); _,_,work=film.admit_film(d,root)

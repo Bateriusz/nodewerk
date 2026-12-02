@@ -147,8 +147,11 @@ def intersect(part,local_origin,local_ray,origin,ray,begin,end,covered,*,reflect
             if not (begin<=t<end) or (best and key>=best[0]):
                 return
             point=tuple(o+t*v for o,v in zip(origin,ray,strict=True))
-            if covered(point):
-                local=tuple(o+t*v for o,v in zip(local_origin,local_ray,strict=True))
+            # The texture uses whole-object model coordinates, not
+            # replica-relative slice coordinates. The reflection wrapper
+            # restores both the position and the face/cut normal.
+            local=tuple(o+t*v for o,v in zip(local_origin,local_ray,strict=True))
+            if (covered(point,local,normal) if model_coordinates else covered(point)):
                 best=(key,local,normal)
 
         if enter>=begin and k0>=0:

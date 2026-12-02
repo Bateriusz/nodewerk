@@ -145,6 +145,43 @@ def test_dof_binary_schedule_agrees_in_both_real_readers(tmp_path,monkeypatch,na
     assert screen.scratch_bytes(65,37,True)-screen.scratch_bytes(65,37)==32*33*19+40*17*10
     valid,issues=nwp.validate_package_bytes(out.read_bytes(),allow_dev=True)
     assert valid and not issues
+
+    # The production NW-05 entrypoint rebuilds the frame program from the
+    # optimized graph after NW-03 compilation. Exercise that *second*
+    # lowering as well: successful direct compilation alone missed the
+    # hosted c_pre_d regression. No Windows link or adapter is needed to
+    # run both real wire validators here.
+    import nw05_export as export
+    import nw09_export
+    # The release exporter intentionally refuses a developer DXC version;
+    # use its explicit portable wire mode here. The direct/Inline compile
+    # above and below still use real developer DXC whenever available.
+    with monkeypatch.context() as portable:
+        portable.setenv("NODEWERK_NW03_TEST_DIGEST","1")
+        result=export.export_graph(path,tmp_path/"optimized-export",allow_test_payloads=True,
+                                  dxc_executable=nw09_export._test_dxc(tmp_path/"optimized-dxc"))
+    exported=result.artifacts[nwp.COMMON_PROFILE_ID].package_bytes
+    exported_path=tmp_path/"optimized-native.nwp"
+    native_reader(exported_path,exported,True)
+    optimized=nwp.decode_package(exported,allow_dev=True)
+    shader_entries={s.shader_id:s.entry_point for s in optimized.shaders}
+    expected_grids={
+        "FilmSurfaceDofDepth":(3,2,1),"FilmSurfaceDofMedium":(5,3,1),
+        "FilmSurfaceDofQuarter":(3,2,1),"FilmSurfaceDofBlur":(3,2,1),
+    }
+    observed={}
+    for i,op in enumerate(optimized.frame):
+        if op.opcode!="frame.dispatch":
+            continue
+        entry=shader_entries[op.operands[3].value]
+        if entry.startswith("FilmSurface"):
+            assert entry not in observed
+            observed[entry]=tuple(a.value for a in op.operands[:3])
+            assert {(v.opcode,tuple(a.value for a in v.operands)) for v in optimized.frame[i-2:i]}=={
+                ("frame.barrier",(4,2)),("frame.barrier",(4,7))}
+    assert tuple(observed)==entries
+    assert observed=={entry:expected_grids.get(entry,(9,5,1)) for entry in entries}
+
     def validate_changes(package,label):
         assert any(item["code"]=="package_film_prepared_scene" for item in nwp.validate_package_model(package))
         # Construct a correctly checksummed malformed package only for the test,
@@ -186,8 +223,8 @@ def test_dof_binary_schedule_agrees_in_both_real_readers(tmp_path,monkeypatch,na
     script=("import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); "
             "from nw13_physical_film import nwp; "
             "out=[nwp.decode_package(Path(p).read_bytes()) for p in sys.argv[2:]]; "
-            "assert len(out[1].shaders)>len(out[0].shaders)")
-    call=[sys.executable,"-I","-c",script,str(helpers),str(old_out),str(out)]
+            "assert len(out[1].shaders)==len(out[2].shaders)>len(out[0].shaders)")
+    call=[sys.executable,"-I","-c",script,str(helpers),str(old_out),str(out),str(exported_path)]
     passed=subprocess.run(call,cwd=archive,text=True,capture_output=True,check=False)
     assert passed.returncode==0,passed.stderr
     (helpers/"film_surface_screen.py").unlink()
