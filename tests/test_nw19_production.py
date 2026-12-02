@@ -138,6 +138,36 @@ def test_cube_tilt_authored_camera_carrier_and_optional_atmosphere_match_source_
     assert resources["work_limit"]==4_194_304 and resources["work_units"]<resources["work_limit"]
 
 
+def test_cube_tilt_preview_adds_cyan_only_in_the_authored_cut():
+    # Regenerate the very same editable production at a small preview size.
+    # This exercises active optics without expanding historical fallback
+    # coordinates into four HD halo renders. The native proof stays Full HD.
+    name=BASE+".nwgraph"
+    graph,issues=nw03_compiler.parse_graph_text(authored(96,54)[name],source_name=name)
+    assert graph is not None and not issues
+    with_bloom=nw13_film.FrameOracle(graph,graph.nodes["film"])
+    control=deepcopy(graph)
+    shader=control.nodes["film"]
+    settings=json.loads(shader.params["production"][0])
+    optics,=settings["effects"]["shot_atmosphere"]
+    optics.pop("colored_bloom")
+    shader.params["production"]=[json.dumps(settings)]
+    no_bloom=nw13_film.FrameOracle(control,shader)
+
+    # This aperture truly receives cyan light; merely parsing the flag or
+    # selecting an empty/dark crop would not detect a broken composite.
+    rect=(80,30,84,34)
+    tick=at_beat(76)
+    lit,depth,view=with_bloom.sample(tick,rect)
+    bare,bare_depth,bare_view=no_bloom.sample(tick,rect)
+    assert view.shot_id=="tilt" and view==bare_view and depth==bare_depth
+    assert lit[0::4]==bare[0::4] and lit[3::4]==bare[3::4]==[1.0]*16
+    assert any(lit[i+1]>bare[i+1]+.1 and lit[i+2]>bare[i+2]+.1 for i in range(0,len(lit),4))
+    for tick in (at_beat(64)-1,at_beat(96)):
+        actual=with_bloom.sample(tick,rect)
+        assert actual[2].shot_id!="tilt" and actual==no_bloom.sample(tick,rect)
+
+
 def test_cube_designated_title_and_credit_crops_really_contain_letters():
     from nw19.evidence import regions_for
     doc=nw13_production.load_production(ROOT,BASE+".production.json")

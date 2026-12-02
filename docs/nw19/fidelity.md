@@ -186,7 +186,11 @@ thickness, fogged miss and quantized bloom are explicit approximations.
 Original screen-space AO (`p09/s037`, before Bloom) is **not implemented**.
 No original media or code is included. The four former Tilt watchdog crops also
 retain a standalone fixture of the previous bent/CSG geometry and camera;
-checking the new shot does not replace those original renderer witnesses.
+checking the new shot does not replace those original renderer witnesses. The
+portable watchdog keeps the remaining live non-Tilt cases and uses a focused
+96×54 authored preview to verify active Tilt cyan and inactive cut boundaries.
+The ordinary native production proof independently keeps its Full HD raster,
+all 32 ticks, and the same strict crop reader.
 
 ### Paired diagnostics, not acceptance
 

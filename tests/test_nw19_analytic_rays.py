@@ -241,8 +241,10 @@ def test_cube_fallback_proof_witnesses_are_resolved_at_original_watchdog(tmp_pat
     graph=nw03_compiler.load_graph(ROOT/"productions/nw19/the-cube.nwgraph")
     oracle=nw13_film.FrameOracle(graph,graph.nodes["film"])
     assert oracle.renderer.max_steps==112
-    regions=[(t,(952,536,968,544)) for t in (1316574,1481146,5060582,6253728)]
-    regions += [(1645717,(1439,270,1440,271)),(1316574,(960,540,964,544))]
+    # The four old Tilt coordinates guard the historical carrier below.
+    # The live Tilt's wide post belongs to the full-HD production proof and
+    # a focused authoring preview control, not these fallback-only crops.
+    regions=[(t,(952,536,968,544)) for t in (5060582,6253728)]
     regions += [(t,(960,720,964,724)) for t in (4608010,5060582,6253728)]
     regions += [(6253728,(1084,996,1086,998))]
     regions += [(740573,(1440,540,1444,544))]  # uncertainty on the infinite line lies behind this ray
