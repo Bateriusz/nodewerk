@@ -93,3 +93,8 @@ shaders/nw13/film_surface_screen.hlsl text eol=lf
 tests/test_nw13_film_numeric.py text eol=lf
 tools/film_heightfield.py text eol=lf
 shaders/nw13/film_heightfield.hlsl text eol=lf
+
+# Seeded partition and independent source witness checkout bytes.
+tools/film_partition.py text eol=lf
+tests/test_nw13_film_partition.py text eol=lf
+docs/nw20/splitter-semantics.md text eol=lf

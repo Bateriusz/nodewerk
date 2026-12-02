@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import struct
 import film_heightfield
+import film_partition
 from bisect import bisect_right
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    optional = [k for k in ("screen", "fog", "deformation") if isinstance(d, dict) and k in d]
+    optional = [k for k in ("screen", "fog", "deformation", "partition") if isinstance(d, dict) and k in d]
     _keys(d, "objects field ambient lights" + "".join(" "+k for k in optional))
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
@@ -48,6 +49,12 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         raise ValueError("analytic surfaces v1 need production-v1, one primary sample, explicit surface lights and no solid effects")
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
+    partition=None
+    if "partition" in d:
+        import film_resources
+        import nwp_package as nwp
+        budget=min(film_resources.policy(r)["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
+        partition=film_partition.parse(d["partition"],budget)
     deformation = None
     if "deformation" in d:
         raw = d["deformation"]
@@ -74,6 +81,8 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             _keys(spec, "kind axis count spacing masked flat")
         elif kind == "shell":
             _keys(spec, "kind facing masked flat")
+        elif kind == "partition":
+            _keys(spec, "kind masked flat")
         else:
             raise ValueError("unknown analytic surface kind")
         if type(spec["masked"]) is not bool or type(spec["flat"]) is not bool:
@@ -111,13 +120,19 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             if count > 1 and spacing < max(half)*2**-23:
                 raise ValueError("plane spacing below float32 coordinate resolution")
             specs[id] = dict(spec, half=half, spacing=spacing, facing=0)
-        else:
+        elif kind == "shell":
             if spec["facing"] not in ("outward", "inward"):
                 raise ValueError("shell facing must be outward or inward")
             specs[id] = dict(spec, half=half, axis=0, count=6, spacing=0.,
                              facing=1 if spec["facing"] == "outward" else -1)
+        else:
+            if partition is None or any(a>b for a,b in zip(partition.cluster_half,half,strict=True)):
+                raise ValueError("analytic partition exceeds or lacks its conservative box envelope")
+            specs[id] = dict(spec,half=half,axis=0,count=partition.replica_count,spacing=0.,facing=0)
     if deformation and not any(s["kind"]=="height_stack" for s in specs.values()):
         raise ValueError("orphaned stack deformation")
+    if partition and not any(s["kind"]=="partition" for s in specs.values()):
+        raise ValueError("orphaned analytic partition")
     f = d["field"]
     multi = isinstance(f, dict) and "centers" in f
     optional = [k for k in (("phase_track","reciprocal_sum","texture","center_scale","upper_end") if multi else ("radial_mode", "phase_track"))
@@ -226,7 +241,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         fog = dict(near=_number(raw["near"],0), range=_number(raw["range"],.001),
                    density=_number(raw["density"],0,1), color=_vec(raw["color"],3,0,1))
     from film_surface_screen import compile_screen
-    return dict(objects=specs, deformation=deformation, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
+    return dict(objects=specs, deformation=deformation, partition=partition, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
                 fog=fog, duration=scene.duration_ticks,
                 screen=compile_screen(d["screen"]) if "screen" in d else None)
 
@@ -346,6 +361,10 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
     """
     if spec["kind"]=="height_stack":
         return film_heightfield.intersect(config,spec,tick,local_origin,local_ray,origin,ray,begin,end,coverage)
+    if spec["kind"]=="partition":
+        def accepted(point):
+            return not spec["masked"] or coverage(config,tick,point)[0]
+        return film_partition.intersect(config["partition"],local_origin,local_ray,origin,ray,begin,end,accepted)
     half = spec["half"]
     if spec["kind"] == "stack":
         a = spec["axis"]
@@ -437,6 +456,28 @@ def admit_work(config, workload, rendering, policy):
         controls=extra*(evaluations+1)  # and material tint at the shaded winner
     if deformation and deformation["falling"]:
         controls+=16*sum(s["kind"]=="height_stack" for s in config["objects"].values())
+    partition=config["partition"]
+    summary={}
+    if partition:
+        # Up to one finite crossing per node and a front box face per
+        # tile. All copies count, including a ray lying on an exact seam.
+        point_cost=32+32*len(centers)+16*sum(len(c["motion"]) for c in centers)
+        field=config["field"]
+        point_cost+=8+8*len(centers) if field["center_scale"] else 0
+        point_cost+=40 if field["aperture"] else 0
+        point_cost+=8*len(field["phase_ticks"]).bit_length()+8 if field["phase_ticks"] else 0
+        point_cost+=80 if field["texture"] else 0
+        per_tile=film_partition.TILE_WORK+len(partition.planes)*film_partition.TRAVERSAL_WORK
+        partition_work=sum(partition.replica_count*(per_tile+
+            ((1+len(partition.planes))*point_cost if s["masked"] else 0))
+            for s in config["objects"].values() if s["kind"]=="partition")
+        weight+=partition_work
+        import nwp_package as nwp
+        limit=min(policy(rendering)["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
+        if workload["scene_table_bytes"]+partition.constant_bytes>limit:
+            raise ValueError("analytic partition and scene table exceed the immutable scene budget")
+        summary=dict(analytic_partition_records=len(partition.planes),analytic_partition_stack=partition.stack+1,
+                     analytic_partition_constant_bytes=partition.constant_bytes,analytic_partition_work=partition_work)
     weight+=controls
     if config["fog"] is not None:
         weight+=32
@@ -457,7 +498,7 @@ def admit_work(config, workload, rendering, policy):
     if required > policy(rendering)["max_pixel_iterations"]:
         raise ValueError("analytic surface candidates exceed configured per-pixel iteration budget")
     return dict(workload, work_units=required, analytic_surface_candidates=candidates,
-                analytic_surface_lights=len(config["lights"]),**extra)
+                analytic_surface_lights=len(config["lights"]),**summary,**extra)
 
 
 def _replace(source, old, new):
@@ -532,7 +573,7 @@ def specialize(source, config, literal, entry_point):
             constants.append("#define HEIGHT_"+macro+" "+literal(deform[key]))
     cases = []
     for i, spec in enumerate(config["objects"].values()):
-        kind={"stack":0,"shell":1,"height_stack":2}[spec["kind"]]
+        kind={"stack":0,"shell":1,"height_stack":2,"partition":3}[spec["kind"]]
         cases.append(f"case {i}u: s.kind={kind}u;"
                      f"s.axis={spec['axis']}u;s.count={spec['count']}u;"
                      f"s.spacing={literal(spec['spacing'])};s.halfSize={literal(spec['half'])};"
@@ -554,6 +595,11 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
                       f"saturate(cosine)*{literal(l['front'])}+saturate(1-abs(cosine))*{literal(l['middle'])}"
                       f"+saturate(-cosine)*{literal(l['back'])});"+"}")
     defs = definitions + Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surfaces.hlsl").read_text(encoding="utf-8")
+    if part:=config["partition"]:
+        defs=_replace(defs,"bool traceObject(ObjectFrame pose",film_partition.emit(part,literal)+"\nbool traceObject(ObjectFrame pose")
+        defs=_replace(defs,"    uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));",
+                      "    uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));\n"
+                      "    if(s.kind==3)return tracePartition(pose,s,i,tick,origin,ray,localOrigin,localRay,begin,rayEnd,hit);")
     if f["aperture"]:
         lower,first,last,width,slope=map(literal,f["aperture"])
         # Modify only the opted-in emitter, leaving all older generated HLSL
