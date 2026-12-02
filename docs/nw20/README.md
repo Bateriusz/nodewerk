@@ -33,8 +33,9 @@ The first four of these shots declare higher per-shot work budgets for their
 partition or displacement traversal.
 
 The [assembly inputs](score.md) bind all fifteen visual graphs to the continuous
-score. The eight source overlays, visible Nodewerk credit, single-player assembly,
-and aligned native A/V verification are pending.
+score. The [standalone player](playback.md) adds eight timed source overlays, plays one
+continuous score, and presents the two-second Nodewerk credit. Physical A/V
+verification and owner acceptance remain open.
 
 ## Baseline and evidence
 
