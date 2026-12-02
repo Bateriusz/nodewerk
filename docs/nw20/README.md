@@ -14,6 +14,19 @@ The pilot `c_pre_ab` at revision `5aa306fa3165f7e6c776d16530c1f2ddecb68d2b` pass
 
 Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_pre_b`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The latter uses moving potential centers, animated native transforms, distance fog and additive Bloom. The opening overlays and soundtrack are pending. See [regular-grid checkpoint](regular-grid-shots.md).
 
+The separate tessellated compositions are `c_pre_c` and
+[`c_pre_f`](falling-morph-shot.md). The latter reuses the established
+displacement pipeline with its own source-derived UV transform, falling displacement,
+widening coverage aperture, camera and pass parameters.
+
+[`c_pre_d`](seeded-partition-shot.md) is the first isolated seeded partition
+shot. It follows the original full pitch orbit and ordered Bloom, SSAO and DoF.
+The production still uses a silent procedural clock.
+
+There are now seven registered independent visual shots. The remaining eight,
+the eight source overlays, procedural soundtrack, full assembly and aligned A/V
+verification are still open.
+
 ## Baseline and evidence
 
 Fresh branch from the merged NW-18 main revision
@@ -197,7 +210,10 @@ coverage. Derive the target using the actual NW-18 interfaces.
   and exact CI, compare full playback and obtain owner acceptance.
 
 Do not mark NW-20 complete or merge this checkpoint. The remaining rendering,
-production authoring and qualification stages are not implemented. NW-19/#66 and main are unchanged.
+production authoring and qualification stages are not implemented. Work now
+continues on draft PR #66 from the exact published PR #68 snapshot. The
+previous NW-19 work remains in its first-parent history, not in the active
+implementation baseline; main and the original PR #68 are unchanged.
 
 ## Provenance
 

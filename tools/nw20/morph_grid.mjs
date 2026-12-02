@@ -67,7 +67,9 @@ function perlinTexture(words, frequencyExpected, octavesExpected) {
   return pixels;
 }
 
-export function loadMorphGrid(root = process.cwd()) {
+export function loadMorphGrid(root = process.cwd(), shot = 'c_pre_c') {
+  assert.ok(['c_pre_c','c_pre_f'].includes(shot));
+  const falling=shot==='c_pre_f';
   const {docs, catalog} = readPinned(root);
   const graph = bindStatic(docs[0], catalog);
   const node = id => graph.byId.get(id);
@@ -98,8 +100,37 @@ export function loadMorphGrid(root = process.cwd()) {
   assert.deepEqual(inputs("p10/s031"), ["p10/s011"]);
   assert.equal(docs[0].options.textureQuality, 0);
   assert.deepEqual(node("p10/s031").parameters.slice(0,4), [3,2,1,0]);
-  const pixels = perlinTexture(node("p10/s000").parameters, 3, 3);
-  const maskPixels = Uint8Array.from(perlinTexture(node("p10/s011").parameters, 1, 2),
+  let size=32, scale=1, stackCount=3;
+  if(falling) {
+    // The second shot reuses texture generation only after proving both
+    // independent serialized chains and their parameters match.
+    assert.equal(graph.stores.get("c_pre_f"),"p10/s032");
+    assert.deepEqual(inputs("p10/s047"),["p10/s045","p10/s050","p10/s034"]);
+    for(const [a,b] of [["034","001"],["035","002"],["036","003"],["033","000"],["061","031"],["044","011"]])
+      assert.deepEqual(node("p10/s"+a).parameters,node("p10/s"+b).parameters);
+    for(const [a,b] of [["034","036"],["036","035"],["035","033"],["050","061"],["061","044"]])
+      assert.deepEqual(inputs("p10/s"+a),["p10/s"+b]);
+    assert.deepEqual(inputs("p06/s047"),["p06/s043"]);
+    assert.deepEqual(inputs("p06/s043"),["p06/s045","p06/s046"]);
+    assert.deepEqual(inputs("p06/s045"),["p06/s044"]);
+    assert.deepEqual(inputs("p06/s046"),["p06/s044"]);
+    assert.deepEqual(node("p06/s046").parameters.slice(0,9).map(floatWord),[1,1,1,.25,0,0,0,0,0]);
+    assert.deepEqual(node("p06/s044").parameters,multiply);
+    assert.deepEqual(inputs("p06/s044"),["p06/s049"]);
+    assert.deepEqual(inputs("p06/s049"),["p06/s048"]);
+    const gz=node("p06/s048").parameters,uv=node("p06/s049").parameters;
+    size=floatWord(gz[3]);stackCount=2;scale=floatWord(uv[0]);
+    assert.deepEqual([...gz.slice(0,3),size],[64,64,2,24]);
+    // TransformEx low/high nibbles select UV0 as both source and target.
+    assert.deepEqual([uv[9],...uv.slice(0,9).map(floatWord)],[51,scale,scale,scale,0,0,0,0,0,0]);
+    assert.equal(scale,1.3299999237060547);
+    const miscF=node("p10/s062");
+    assert.deepEqual(miscF.parameters.slice(42,51).map(floatWord),[.25,.25,.25,0,0,0,0,0,0]);
+    assert.equal(miscF.strings[0].split(/\r?\n/).map(x=>x.split("#")[0]).join("").replace(/\s/g,"").toLowerCase(),
+      "rot0.z=time/4;rot0.y=time/8;vector7=(1-time*time)*24;");
+  }
+  const pixels = perlinTexture(node("p10/s"+(falling?"033":"000")).parameters, 3, 3);
+  const maskPixels = Uint8Array.from(perlinTexture(node("p10/s"+(falling?"044":"011")).parameters, 1, 2),
     red => Math.round(red*32767) >> 7);
   function texel(x,y) { return pixels[(y & 255)*256+(x & 255)]; }
   function sample(u,v) {
@@ -110,17 +141,18 @@ export function loadMorphGrid(root = process.cwd()) {
   // Coordinates use original WZ4 axes. Apply the source-to-native reflection
   // only when lowering the geometry, together with the winding change.
   function vertex(stack, layer, back, i, j, time) {
-    assert.ok([stack,layer,i,j].every(Number.isInteger) && stack>=0 && stack<3 &&
+    assert.ok([stack,layer,i,j].every(Number.isInteger) && stack>=0 && stack<stackCount &&
       layer>=0 && layer<32 && i>=0 && i<=64 && j>=0 && j<=64 && typeof back==="boolean" && time>=0 && time<=1);
     const u=i/64, v=1-j/64, sign=back?-1:1;
-    const x=sign*(32*u-16), y=layer-15.5, z=16-32*v;
+    const x=sign*(size*u-size/2), y=layer-15.5, z=size/2-size*v;
     const position=[[x,y,z],[x,-z,y],[-y,x,z]][stack];
     const normal=[[0,sign,0],[0,0,sign],[-sign,0,0]][stack];
     // ModMisc Matrix0 rotates the UV lookup, not the mesh. Scale0 is 1/4.
     const ry=time*Math.PI/4, rz=time*Math.PI/2;
     const rx=Math.cos(ry)*u, rotatedU=(Math.cos(rz)*rx-Math.sin(rz)*v)/4;
     const rotatedV=(Math.sin(rz)*rx+Math.cos(rz)*v)/4;
-    const offset=(sample(rotatedU,rotatedV)-0.5)*24*time*time;
+    const red=sample(rotatedU*scale,rotatedV*scale)-0.5;
+    const offset=falling ? red*24*(1-time*time) : red*24*time*time;
     return {position:position.map((a,k)=>a+normal[k]*offset), normal, uv:[u,v]};
   }
   // MakeGrid face order, indexed within one oriented side (65 x 65 vertices).
@@ -129,5 +161,5 @@ export function loadMorphGrid(root = process.cwd()) {
     const a=j*65+i;
     return [a,a+65,a+66,a+1];
   }
-  return {pixels, maskPixels, vertex, quad};
+  return {pixels, maskPixels, vertex, quad, size, stackCount, uvScale:scale/4};
 }

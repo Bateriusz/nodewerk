@@ -6,7 +6,9 @@ in this opt-in mode. Independent of any particular production or legacy API.
 from __future__ import annotations
 
 import math
+import struct
 import film_heightfield
+import film_partition
 from bisect import bisect_right
 from pathlib import Path
 
@@ -38,25 +40,53 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    optional = [k for k in ("screen", "fog", "deformation") if isinstance(d, dict) and k in d]
+    optional = [k for k in ("screen", "fog", "deformation", "partition", "camera_reference") if isinstance(d, dict) and k in d]
     _keys(d, "objects field ambient lights" + "".join(" "+k for k in optional))
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
             or r["shadows"] or r["reflection_bounces"] or r["samples"] != 1
             or scene.lights or settings.get("effects")):
         raise ValueError("analytic surfaces v1 need production-v1, one primary sample, explicit surface lights and no solid effects")
+    reference=d.get("camera_reference")
+    if "camera_reference" in d:
+        if reference!="right":
+            raise ValueError("analytic camera_reference must be right when present")
+        # The packed up slot is a unit reference-right vector in this
+        # explicitly opted-in profile. The existing camera wire checks
+        # already prove transverse support through all track intervals.
+        if any(abs(math.hypot(*shot.up)-1.0)>2e-6 for shot in scene.shots):
+            raise ValueError("analytic camera reference right must be a unit direction")
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
+    partition=None
+    partition_reflect_x=False
+    if "partition" in d:
+        import film_resources
+        import nwp_package as nwp
+        budget=min(film_resources.policy(r)["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
+        raw_partition=d["partition"]
+        if isinstance(raw_partition,dict) and "reflection" in raw_partition:
+            if raw_partition["reflection"]!="x":
+                raise ValueError("analytic partition reflection must be x")
+            partition_reflect_x=True
+            raw_partition={k:v for k,v in raw_partition.items() if k!="reflection"}
+        partition=film_partition.parse(raw_partition,budget)
     deformation = None
     if "deformation" in d:
         raw = d["deformation"]
-        _keys(raw, "size cells map gain time_range uv_scale rotation_turns")
+        falloff = isinstance(raw,dict) and "gain_falloff" in raw
+        _keys(raw, "size cells map gain time_range uv_scale rotation_turns"+(" gain_falloff" if falloff else ""))
+        if falloff and raw["gain_falloff"]!="falling-square":
+            raise ValueError("unknown analytic heightfield falloff")
         cells=raw["cells"]
         if type(cells) is not int or not 1<=cells<=16384:
             raise ValueError("invalid heightfield subdivision count")
         deformation=dict(size=_number(raw["size"],1e-6),cells=cells,map=film_heightfield.ScalarMap(raw["map"]),
                          gain=_number(raw["gain"]),time_range=_vec(raw["time_range"],2,0,1.001),
-                         uv_scale=_number(raw["uv_scale"]),rotation_turns=_vec(raw["rotation_turns"],2))
+                         uv_scale=_number(raw["uv_scale"]),rotation_turns=_vec(raw["rotation_turns"],2),
+                         falling=falloff)
+        if falloff and not 0<=deformation["time_range"][0]<=deformation["time_range"][1]<=1:
+            raise ValueError("falling heightfield requires ordered time_range within [0,1]")
     specs = {}
     for id, obj in scene.objects.items():
         spec = d["objects"][id]
@@ -67,6 +97,8 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             _keys(spec, "kind axis count spacing masked flat")
         elif kind == "shell":
             _keys(spec, "kind facing masked flat")
+        elif kind == "partition":
+            _keys(spec, "kind masked flat")
         else:
             raise ValueError("unknown analytic surface kind")
         if type(spec["masked"]) is not bool or type(spec["flat"]) is not bool:
@@ -87,7 +119,15 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             if kind=="height_stack":
                 if deformation is None:
                     raise ValueError("height stack requires deformation")
-                displacement=.5*abs(deformation["gain"])*max(deformation["time_range"])**2
+                a,b=deformation["time_range"]
+                gain=abs(deformation["gain"])
+                if deformation["falling"]:
+                    # The whole admitted domain [0,1] bounds the falling
+                    # factor by one. Do not rely on the current time or a
+                    # tighter endpoint that can round down in shader math.
+                    displacement=.5*max(gain,_float32(gain))
+                else:
+                    displacement=.5*gain*max(a,b)**2
                 if ((count-1)*spacing/2+displacement>half[axis] or
                         any(half[i]<deformation["size"]/2 for i in range(3) if i!=axis)):
                     raise ValueError("height stack exceeds its conservative envelope")
@@ -96,16 +136,22 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             if count > 1 and spacing < max(half)*2**-23:
                 raise ValueError("plane spacing below float32 coordinate resolution")
             specs[id] = dict(spec, half=half, spacing=spacing, facing=0)
-        else:
+        elif kind == "shell":
             if spec["facing"] not in ("outward", "inward"):
                 raise ValueError("shell facing must be outward or inward")
             specs[id] = dict(spec, half=half, axis=0, count=6, spacing=0.,
                              facing=1 if spec["facing"] == "outward" else -1)
+        else:
+            if partition is None or any(a>b for a,b in zip(partition.cluster_half,half,strict=True)):
+                raise ValueError("analytic partition exceeds or lacks its conservative box envelope")
+            specs[id] = dict(spec,half=half,axis=0,count=partition.replica_count,spacing=0.,facing=0)
     if deformation and not any(s["kind"]=="height_stack" for s in specs.values()):
         raise ValueError("orphaned stack deformation")
+    if partition and not any(s["kind"]=="partition" for s in specs.values()):
+        raise ValueError("orphaned analytic partition")
     f = d["field"]
     multi = isinstance(f, dict) and "centers" in f
-    optional = [k for k in (("phase_track","reciprocal_sum","texture") if multi else ("radial_mode", "phase_track"))
+    optional = [k for k in (("phase_track","reciprocal_sum","texture","center_scale","upper_end") if multi else ("radial_mode", "phase_track"))
                 if isinstance(f, dict) and k in f]
     required = "centers time_range waveform" if multi else "center"
     _keys(f, required+" amplitude bias visible tint_interval tint" + "".join(" "+k for k in optional))
@@ -141,7 +187,16 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         if not isinstance(f["centers"], list) or not f["centers"]:
             raise ValueError("analytic field requires nonempty centers")
         for center in f["centers"]:
-            _keys(center, "position strength motion")
+            linear=isinstance(center,dict) and "linear" in center
+            _keys(center, "position strength motion"+(" linear" if linear else ""))
+            drift=None
+            if linear:
+                linear_decl=center["linear"]
+                _keys(linear_decl,"axis rate")
+                axis=linear_decl["axis"]
+                if type(axis) is not int or axis not in range(3):
+                    raise ValueError("invalid analytic linear center axis")
+                drift=(axis,_number(linear_decl["rate"]))
             if not isinstance(center["motion"], list):
                 raise ValueError("analytic center motion must be a list")
             motion = []
@@ -152,12 +207,29 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                 motion.append(dict(axis=h["axis"], amplitude=_number(h["amplitude"]),
                                    cycles=_number(h["cycles"]), phase_turns=_number(h["phase_turns"])))
             centers.append(dict(position=_vec(center["position"],3),
-                                strength=_number(center["strength"]), motion=tuple(motion)))
+                                strength=_number(center["strength"]), motion=tuple(motion),linear=drift))
     field = dict(center=(0.,0.,0.) if multi else _vec(f["center"],3),
                  centers=tuple(centers), time_range=time_range, waveform=waveform,
                  amplitude=_number(f["amplitude"]),
                  bias=_vec(f["bias"],2), visible=v, tint_interval=t, tint=_vec(f["tint"],3,0,1),
                  radial_mode=mode, phase_ticks=tuple(ticks), phase_offsets=tuple(offsets))
+    center_scale=_vec(f["center_scale"],2,0,1) if "center_scale" in f else None
+    aperture=None
+    if "upper_end" in f:
+        # Keep the lower endpoint anchored and the strict tint follows the
+        # upper edge. Canonicalize the opted-in comparison window, not any
+        # historical field or window. A noncollapsed width and final values
+        # are required on the whole interpolated interval.
+        a,b,c=map(_float32,(v[0],v[1],_number(f["upper_end"],-16,16)))
+        width=_float32(t[1]-t[0])
+        max_ulp=max(_f32_down_gap(b),_f32_down_gap(c))
+        if (waveform!="fractional" or ticks or t[1]!=v[1] or width<=max_ulp*.5
+                or not a<min(b,c) or _float32(min(b,c)-width)<a):
+            raise ValueError("analytic upper_end requires a fixed lower bound and a noncollapsed attached tint band")
+        slope=_float32((c-b)/scene.duration_ticks)
+        if b!=c and not slope:
+            raise ValueError("analytic upper_end slope collapses in binary32")
+        aperture=(a,b,c,width,slope)
     texture=f.get("texture")
     if "texture" in f:
         _keys(texture,"map uv_scale amplitude")
@@ -166,7 +238,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     reciprocal=f.get("reciprocal_sum",False)
     if type(reciprocal) is not bool:
         raise ValueError("reciprocal_sum must be boolean")
-    field.update(texture=texture,reciprocal_sum=reciprocal)
+    field.update(texture=texture,reciprocal_sum=reciprocal,center_scale=center_scale,aperture=aperture)
     lights = []
     if not isinstance(d["lights"], list):
         raise ValueError("analytic surface lights must be a list")
@@ -194,9 +266,38 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         fog = dict(near=_number(raw["near"],0), range=_number(raw["range"],.001),
                    density=_number(raw["density"],0,1), color=_vec(raw["color"],3,0,1))
     from film_surface_screen import compile_screen
-    return dict(objects=specs, deformation=deformation, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
-                fog=fog, duration=scene.duration_ticks,
+    return dict(objects=specs, deformation=deformation, partition=partition, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
+                fog=fog, duration=scene.duration_ticks, camera_reference=reference,
+                partition_reflect_x=partition_reflect_x,
                 screen=compile_screen(d["screen"]) if "screen" in d else None)
+
+
+def _float32(value):
+    try:
+        result,=struct.unpack("<f",struct.pack("<f",value))
+    except OverflowError:
+        return math.copysign(math.inf,value)
+    return 0. if abs(result)<2**-126 else result
+
+
+def _f32_down_gap(value):
+    if not value:
+        return 2**-149
+    bits,=struct.unpack("<I",struct.pack("<f",value))
+    below,=struct.unpack("<f",struct.pack("<I",bits+(1 if value<0 else -1)))
+    return value-below
+
+
+def _window(config,tick):
+    lower,first,last,width,slope=config["field"]["aperture"]
+    if tick<=0:
+        upper=first
+    elif tick>=config["duration"]:
+        upper=last
+    else:
+        upper=max(min(first,last),min(max(first,last),
+                    _float32(first+_float32(_float32(tick)*slope))))
+    return lower,_float32(upper-width),upper
 
 
 def phase_at(field, tick):
@@ -221,10 +322,17 @@ def field_value(config, tick, point):
         a,b = f["time_range"]
         t = a+(b-a)*u
         potential = 0.
+        center_scale=f["center_scale"]
+        factor=center_scale[0]+(center_scale[1]-center_scale[0])*u if center_scale else None
         for center in f["centers"]:
             position = list(center["position"])
+            if center["linear"] is not None:
+                axis,rate=center["linear"]
+                position[axis]+=rate*t
             for h in center["motion"]:
                 position[h["axis"]] += h["amplitude"]*math.sin(math.tau*(h["cycles"]*t+h["phase_turns"]))
+            if factor is not None:
+                position=[x*factor for x in position]
             radius = math.dist(position, point)
             # Even a zero-strength coincident source has undefined 0/0.
             if radius == 0:
@@ -249,6 +357,11 @@ def field_value(config, tick, point):
         return None
     if f["waveform"]=="sine":
         return math.sin(math.tau*value)
+    if f["aperture"]:
+        value=_float32(value)
+        if not math.isfinite(value):
+            return None
+        return _float32(value-math.floor(value))
     return value-math.floor(value)
 
 
@@ -258,6 +371,10 @@ def coverage(config, tick, point):
     value = field_value(config,tick,point)
     if value is None:
         return False, False
+    if f["aperture"]:
+        lower,tint_lower,upper=_window(config,tick)
+        phase=_float32(value)
+        return lower<=phase<=upper, tint_lower<phase<upper
     if f["phase_ticks"]:
         phase=phase_at(f,tick)
         return f["visible"][0]+phase <= value <= f["visible"][1]+phase, f["tint_interval"][0]+phase < value < f["tint_interval"][1]+phase
@@ -273,6 +390,11 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
     """
     if spec["kind"]=="height_stack":
         return film_heightfield.intersect(config,spec,tick,local_origin,local_ray,origin,ray,begin,end,coverage)
+    if spec["kind"]=="partition":
+        def accepted(point):
+            return not spec["masked"] or coverage(config,tick,point)[0]
+        return film_partition.intersect(config["partition"],local_origin,local_ray,origin,ray,begin,end,accepted,
+                                        reflect_x=config["partition_reflect_x"])
     half = spec["half"]
     if spec["kind"] == "stack":
         a = spec["axis"]
@@ -345,6 +467,10 @@ def admit_work(config, workload, rendering, policy):
     candidates = sum(x["count"] for x in config["objects"].values())
     # Conservative weight includes local intersections, coverage and lighting.
     weight = 32*candidates + 32*len(config["lights"])
+    if config["camera_reference"]=="right":
+        # Camera preparation adds two normalizations and one cross product.
+        # Charge a full per-pixel allowance although preparation is shared.
+        weight+=32
     deformation=config.get("deformation")
     if deformation:
         cells=deformation["cells"]
@@ -352,27 +478,82 @@ def admit_work(config, workload, rendering, policy):
         weight+=sum((2*cells+1)*2*(64+2*s["count"]*32)
                     for s in config["objects"].values() if s["kind"]=="height_stack")
     centers=config["field"]["centers"]
+    linear_cost=4*sum(c["linear"] is not None for c in centers)
     weight+=candidates*(32*len(centers)+16*sum(len(c["motion"]) for c in centers))
+    # One scalar multiply/add; charge it for every possible coverage test
+    # (including displaced candidates), plus the final shaded sample.
+    evaluations=sum(s["count"] * ((2*deformation["cells"]+1)*4 if s["kind"]=="height_stack" else 1)
+                    for s in config["objects"].values() if s["masked"]) if linear_cost else 0
+    controls=linear_cost*(evaluations+1)
+    if config["field"]["center_scale"] or config["field"]["aperture"]:
+        extra=(8+8*len(centers) if config["field"]["center_scale"] else 0)+(
+            40 if config["field"]["aperture"] else 0)
+        # Each candidate may sample coverage; a displaced stack tests every
+        # layer in both triangles of each crossed cell and on both sides.
+        evaluations=sum(s["count"] * ((2*deformation["cells"]+1)*4 if s["kind"]=="height_stack" else 1)
+                        for s in config["objects"].values() if s["masked"])
+        controls+=extra*(evaluations+1)  # and material tint at the shaded winner
+    if deformation and deformation["falling"]:
+        controls+=16*sum(s["kind"]=="height_stack" for s in config["objects"].values())
+    partition=config["partition"]
+    summary={}
+    if partition:
+        # Up to one finite crossing per node and a front box face per
+        # tile. All copies count, including a ray lying on an exact seam.
+        point_cost=32+32*len(centers)+16*sum(len(c["motion"]) for c in centers)+linear_cost
+        field=config["field"]
+        point_cost+=8+8*len(centers) if field["center_scale"] else 0
+        point_cost+=40 if field["aperture"] else 0
+        point_cost+=8*len(field["phase_ticks"]).bit_length()+8 if field["phase_ticks"] else 0
+        point_cost+=80 if field["texture"] else 0
+        per_tile=(film_partition.TILE_WORK+len(partition.planes)*film_partition.TRAVERSAL_WORK
+                  +(8 if config["partition_reflect_x"] else 0))
+        partition_work=sum(partition.replica_count*(per_tile+
+            ((1+len(partition.planes))*point_cost if s["masked"] else 0))
+            for s in config["objects"].values() if s["kind"]=="partition")
+        weight+=partition_work
+        import nwp_package as nwp
+        limit=min(policy(rendering)["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
+        if workload["scene_table_bytes"]+partition.constant_bytes>limit:
+            raise ValueError("analytic partition and scene table exceed the immutable scene budget")
+        summary=dict(analytic_partition_records=len(partition.planes),analytic_partition_stack=partition.stack+1,
+                     analytic_partition_constant_bytes=partition.constant_bytes,analytic_partition_work=partition_work)
+    weight+=controls
     if config["fog"] is not None:
         weight+=32
     key_count=len(config["field"]["phase_ticks"])
     if key_count:
         weight+=key_count+candidates*(8*key_count.bit_length()+8)
-    extra={}
+    extra={"analytic_surface_control_work":controls} if controls else {}
     if config["screen"] is not None:
-        from film_surface_screen import scratch_bytes
+        from film_surface_screen import scratch_bytes,entry_groups
         import nwp_package as nwp
-        scratch=scratch_bytes(rendering["width"],rendering["height"])
+        width,height=rendering["width"],rendering["height"]
+        depth=bool(config["screen"]["depth_of_field"])
+        scratch=scratch_bytes(width,height,depth)
         size=workload["prepared_scene_bytes"]+scratch
         if size>nwp.MAX_BUFFER_BYTES:
             raise ValueError("analytic surface screen scratch exceeds package buffer limit")
-        extra=dict(prepared_scene_bytes=size,analytic_screen_scratch_bytes=scratch)
+        extra.update(prepared_scene_bytes=size,analytic_screen_scratch_bytes=scratch)
         weight+=256+config["screen"]["ssao"]["samples"]*16
+        if depth:
+            # The independent quarter-depth pass performs one real scene
+            # ray per output texel. Its per-ray work is bounded by the same
+            # admitted primary trace. Count its dispatch separately as
+            # well as the bounded depth-dependent filter work.
+            groups=entry_groups("FilmSurfaceDofDepth",width,height)
+            additional=math.prod(groups)*64
+            steps=workload["dispatch_groups"]
+            primary=math.prod(steps)*64
+            if primary+additional>policy(rendering)["max_dispatch_samples"]:
+                raise ValueError("analytic depth of field exceeds dispatch shading sample budget")
+            weight+=2304
+            extra.update(depth_of_field_depth_samples=additional,depth_of_field_filter_work=2304)
     required = workload["work_units"] + weight
     if required > policy(rendering)["max_pixel_iterations"]:
         raise ValueError("analytic surface candidates exceed configured per-pixel iteration budget")
     return dict(workload, work_units=required, analytic_surface_candidates=candidates,
-                analytic_surface_lights=len(config["lights"]),**extra)
+                analytic_surface_lights=len(config["lights"]),**summary,**extra)
 
 
 def _replace(source, old, new):
@@ -411,9 +592,15 @@ def specialize(source, config, literal, entry_point):
               f"float localTime=lerp({literal(a)},{literal(b)},saturate(float(tick)/FILM_DURATION_TICKS));"]
         for center in f["centers"]:
             code.append("{float3 center="+literal(center["position"])+";")
+            if center["linear"] is not None:
+                axis,rate=center["linear"]
+                code.append(f"center.{'xyz'[axis]}+={literal(rate)}*localTime;")
             for h in center["motion"]:
                 axis="xyz"[h["axis"]]
                 code.append(f"center.{axis}+={literal(h['amplitude'])}*sin(6.283185307179586*({literal(h['cycles'])}*localTime+{literal(h['phase_turns'])}));")
+            if f["center_scale"]:
+                start,end=f["center_scale"]
+                code.append(f"center*=lerp({literal(start)},{literal(end)},saturate(float(tick)/FILM_DURATION_TICKS));")
             code.append(f"float r=length(p-center);if(r==0)return false;value+={literal(center['strength'])}/r;}}")
         if f["reciprocal_sum"]:
             code.append("if(value==0)return false;value=1/value;")
@@ -444,7 +631,7 @@ def specialize(source, config, literal, entry_point):
             constants.append("#define HEIGHT_"+macro+" "+literal(deform[key]))
     cases = []
     for i, spec in enumerate(config["objects"].values()):
-        kind={"stack":0,"shell":1,"height_stack":2}[spec["kind"]]
+        kind={"stack":0,"shell":1,"height_stack":2,"partition":3}[spec["kind"]]
         cases.append(f"case {i}u: s.kind={kind}u;"
                      f"s.axis={spec['axis']}u;s.count={spec['count']}u;"
                      f"s.spacing={literal(spec['spacing'])};s.halfSize={literal(spec['half'])};"
@@ -466,9 +653,40 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
                       f"saturate(cosine)*{literal(l['front'])}+saturate(1-abs(cosine))*{literal(l['middle'])}"
                       f"+saturate(-cosine)*{literal(l['back'])});"+"}")
     defs = definitions + Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surfaces.hlsl").read_text(encoding="utf-8")
+    if part:=config["partition"]:
+        defs=_replace(defs,"bool traceObject(ObjectFrame pose",
+                      film_partition.emit(part,literal,reflect_x=config["partition_reflect_x"])
+                      +"\nbool traceObject(ObjectFrame pose")
+        defs=_replace(defs,"    uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));",
+                      "    uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));\n"
+                      "    if(s.kind==3)return tracePartition(pose,s,i,tick,origin,ray,localOrigin,localRay,begin,rayEnd,hit);")
+    if f["aperture"]:
+        lower,first,last,width,slope=map(literal,f["aperture"])
+        # Modify only the opted-in emitter, leaving all older generated HLSL
+        # untouched (including preprocessor text and line endings).
+        defs=_replace(defs,"    tinted=value>SURFACE_TINT_INTERVAL.x && value<SURFACE_TINT_INTERVAL.y;\n"
+                           "    return value>=SURFACE_VISIBLE.x && value<=SURFACE_VISIBLE.y;",
+                      f"""    precise float advance=surfaceApertureFlush(float(tick)*({slope}));
+    precise float interior=surfaceApertureFlush(({first})+advance);
+    precise float upper=tick>=FILM_DURATION_TICKS?({last}):clamp(interior,min({first},{last}),max({first},{last}));
+    precise float tintLower=surfaceApertureFlush(upper-({width}));
+    value=surfaceApertureFlush(value);
+    tinted=value>tintLower && value<upper;
+    return value>=({lower}) && value<=upper;""")
+        defs=_replace(defs,"bool surfaceCoverage(float3 p,uint tick,out bool tinted) {",
+                      "float surfaceApertureFlush(float v){return (asuint(v)&0x7f800000u)==0u?0.0:v;}\n"
+                      "bool surfaceCoverage(float3 p,uint tick,out bool tinted) {")
+        defs=_replace(defs,"    value=frac(value);",
+                      "    precise float finite=surfaceApertureFlush(value);\n"
+                      "    precise float wrapped=finite-floor(finite);\n"
+                      "    value=surfaceApertureFlush(wrapped);")
     if deform:
         height_shader=Path(__file__).resolve().parents[1]/"shaders/nw13/film_heightfield.hlsl"
-        defs=_replace(defs,"// @heightfield",height_shader.read_text(encoding="utf-8"))
+        height_source=height_shader.read_text(encoding="utf-8")
+        if deform["falling"]:
+            height_source=_replace(height_source,"float gain=facing*HEIGHT_GAIN*time*time;",
+                                  "float gain=facing*HEIGHT_GAIN*(1.0-time*time);")
+        defs=_replace(defs,"// @heightfield",height_source)
     a,b = source.index("bool traceObject("),source.index("bool trace(", source.index("bool traceObject("))
     source = source[:a]+defs+"\n"+source[b:]
     a=source.index("    uint i=hit.objectId;\n    ObjectFrame pose=FILM_OBJECT(i);")
@@ -491,6 +709,13 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
                         "if(s.flat)return surfaceFog(base,length(hit.position-readPreparedCamera(stateBase).eye));")
         source=_replace(source,"return saturate(base*response);",
                         "return surfaceFog(base*response,length(hit.position-readPreparedCamera(stateBase).eye));")
+    if config["camera_reference"]=="right":
+        # Reinterpret the packed axis only after evaluating the actual
+        # interpolated camera pose, before prepare or the quarter-depth pass.
+        source=_replace(source,
+            "c.eye=lerp(prev.eye,c.eye,w);c.target=lerp(prev.target,c.target,w);\n    } return c;",
+            "c.eye=lerp(prev.eye,c.eye,w);c.target=lerp(prev.target,c.target,w);\n    }\n"
+            "    c.up=normalize(cross(c.up,normalize(c.target-c.eye)));\n    return c;")
     if config["screen"] is not None:
         from film_surface_screen import specialize as screen_specialize
         return screen_specialize(source,config["screen"],literal,entry_point)

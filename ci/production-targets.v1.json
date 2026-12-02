@@ -198,6 +198,34 @@
           "role": "reference-metadata"
         }
       ]
+    },
+    "nw20.c_pre_d": {
+      "manifest": "productions/nw20/c_pre_d.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "tools/nw20/splitter_reference.mjs",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/splitter_shot.mjs",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_pre_f": {
+      "manifest": "productions/nw20/c_pre_f.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "tools/nw20/morph_grid.mjs",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/morph_shot.mjs",
+          "role": "reference-metadata"
+        }
+      ]
     }
   },
   "reference_sources": [
