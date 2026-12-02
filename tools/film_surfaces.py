@@ -6,6 +6,7 @@ in this opt-in mode. Independent of any particular production or legacy API.
 from __future__ import annotations
 
 import math
+import film_heightfield
 from bisect import bisect_right
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if "analytic_surfaces" not in settings:
         return None
     d = settings["analytic_surfaces"]
-    optional = [k for k in ("screen", "fog") if isinstance(d, dict) and k in d]
+    optional = [k for k in ("screen", "fog", "deformation") if isinstance(d, dict) and k in d]
     _keys(d, "objects field ambient lights" + "".join(" "+k for k in optional))
     r = settings["rendering"]
     if (dispatch.profile != "production-v1" or emitter is not None or feedback is not None
@@ -46,13 +47,23 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         raise ValueError("analytic surfaces v1 need production-v1, one primary sample, explicit surface lights and no solid effects")
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
+    deformation = None
+    if "deformation" in d:
+        raw = d["deformation"]
+        _keys(raw, "size cells map gain time_range uv_scale rotation_turns")
+        cells=raw["cells"]
+        if type(cells) is not int or not 1<=cells<=16384:
+            raise ValueError("invalid heightfield subdivision count")
+        deformation=dict(size=_number(raw["size"],1e-6),cells=cells,map=film_heightfield.ScalarMap(raw["map"]),
+                         gain=_number(raw["gain"]),time_range=_vec(raw["time_range"],2,0,1.001),
+                         uv_scale=_number(raw["uv_scale"]),rotation_turns=_vec(raw["rotation_turns"],2))
     specs = {}
     for id, obj in scene.objects.items():
         spec = d["objects"][id]
         if not isinstance(spec, dict):
             raise ValueError("analytic object declaration must be an object")
         kind = spec.get("kind")
-        if kind == "stack":
+        if kind in ("stack","height_stack"):
             _keys(spec, "kind axis count spacing masked flat")
         elif kind == "shell":
             _keys(spec, "kind facing masked flat")
@@ -67,12 +78,19 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         mat = scene.materials[obj.material]
         if mat.metallic or mat.specular or any(mat.emission):
             raise ValueError("analytic diffuse/flat material cannot silently ignore solid response")
-        if kind == "stack":
+        if kind in ("stack","height_stack"):
             axis, count = spec["axis"], spec["count"]
             spacing = _number(spec["spacing"], 1e-6)
             if (type(axis) is not int or axis not in range(3) or type(count) is not int
                     or not 1 <= count <= 16777216 or (count-1)*spacing/2 > half[axis]):
                 raise ValueError("plane stack exceeds its conservative envelope")
+            if kind=="height_stack":
+                if deformation is None:
+                    raise ValueError("height stack requires deformation")
+                displacement=.5*abs(deformation["gain"])*max(deformation["time_range"])**2
+                if ((count-1)*spacing/2+displacement>half[axis] or
+                        any(half[i]<deformation["size"]/2 for i in range(3) if i!=axis)):
+                    raise ValueError("height stack exceeds its conservative envelope")
             # A centered stack consists of distinct, zero-thickness rectangles.
             # Exclude nonrepresentable layer separations at the authored scale.
             if count > 1 and spacing < max(half)*2**-23:
@@ -83,9 +101,11 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                 raise ValueError("shell facing must be outward or inward")
             specs[id] = dict(spec, half=half, axis=0, count=6, spacing=0.,
                              facing=1 if spec["facing"] == "outward" else -1)
+    if deformation and not any(s["kind"]=="height_stack" for s in specs.values()):
+        raise ValueError("orphaned stack deformation")
     f = d["field"]
     multi = isinstance(f, dict) and "centers" in f
-    optional = [k for k in (("phase_track",) if multi else ("radial_mode", "phase_track"))
+    optional = [k for k in (("phase_track","reciprocal_sum","texture") if multi else ("radial_mode", "phase_track"))
                 if isinstance(f, dict) and k in f]
     required = "centers time_range waveform" if multi else "center"
     _keys(f, required+" amplitude bias visible tint_interval tint" + "".join(" "+k for k in optional))
@@ -138,6 +158,15 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                  amplitude=_number(f["amplitude"]),
                  bias=_vec(f["bias"],2), visible=v, tint_interval=t, tint=_vec(f["tint"],3,0,1),
                  radial_mode=mode, phase_ticks=tuple(ticks), phase_offsets=tuple(offsets))
+    texture=f.get("texture")
+    if "texture" in f:
+        _keys(texture,"map uv_scale amplitude")
+        texture=dict(map=film_heightfield.ScalarMap(texture["map"]),uv_scale=_vec(texture["uv_scale"],2),
+                     amplitude=_vec(texture["amplitude"],2))
+    reciprocal=f.get("reciprocal_sum",False)
+    if type(reciprocal) is not bool:
+        raise ValueError("reciprocal_sum must be boolean")
+    field.update(texture=texture,reciprocal_sum=reciprocal)
     lights = []
     if not isinstance(d["lights"], list):
         raise ValueError("analytic surface lights must be a list")
@@ -165,7 +194,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
         fog = dict(near=_number(raw["near"],0), range=_number(raw["range"],.001),
                    density=_number(raw["density"],0,1), color=_vec(raw["color"],3,0,1))
     from film_surface_screen import compile_screen
-    return dict(objects=specs, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
+    return dict(objects=specs, deformation=deformation, field=field, lights=lights, ambient=_vec(d["ambient"],3,0,16),
                 fog=fog, duration=scene.duration_ticks,
                 screen=compile_screen(d["screen"]) if "screen" in d else None)
 
@@ -201,6 +230,9 @@ def field_value(config, tick, point):
             if radius == 0:
                 return None
             potential += center["strength"]/radius
+        if f["reciprocal_sum"]:
+            if potential==0:return None
+            potential=1/potential
         radial = f["amplitude"]*potential
     else:
         radius = math.dist(f["center"], point)
@@ -208,6 +240,11 @@ def field_value(config, tick, point):
             return None
         radial = f["amplitude"]*radius if f["radial_mode"]=="distance" else f["amplitude"]/radius
     value = radial + f["bias"][0] + (f["bias"][1]-f["bias"][0])*u
+    texture=f["texture"]
+    if texture:
+        x,y=texture["uv_scale"]
+        a,b=texture["amplitude"]
+        value+=texture["map"].sample(point[0]*x,point[1]*y)*(a+(b-a)*u)
     if not math.isfinite(value):
         return None
     if f["waveform"]=="sine":
@@ -234,6 +271,8 @@ def intersect(config, spec, tick, local_origin, local_ray, origin, ray, begin, e
     breaks exact within-object ties; the renderer applies the authored object
     tie-break independently. No marching epsilon moves an actual surface.
     """
+    if spec["kind"]=="height_stack":
+        return film_heightfield.intersect(config,spec,tick,local_origin,local_ray,origin,ray,begin,end,coverage)
     half = spec["half"]
     if spec["kind"] == "stack":
         a = spec["axis"]
@@ -306,6 +345,12 @@ def admit_work(config, workload, rendering, policy):
     candidates = sum(x["count"] for x in config["objects"].values())
     # Conservative weight includes local intersections, coverage and lighting.
     weight = 32*candidates + 32*len(config["lights"])
+    deformation=config.get("deformation")
+    if deformation:
+        cells=deformation["cells"]
+        # At most 2*cells+1 projected cells, two sides and two triangles.
+        weight+=sum((2*cells+1)*2*(64+2*s["count"]*32)
+                    for s in config["objects"].values() if s["kind"]=="height_stack")
     centers=config["field"]["centers"]
     weight+=candidates*(32*len(centers)+16*sum(len(c["motion"]) for c in centers))
     if config["fog"] is not None:
@@ -370,6 +415,8 @@ def specialize(source, config, literal, entry_point):
                 axis="xyz"[h["axis"]]
                 code.append(f"center.{axis}+={literal(h['amplitude'])}*sin(6.283185307179586*({literal(h['cycles'])}*localTime+{literal(h['phase_turns'])}));")
             code.append(f"float r=length(p-center);if(r==0)return false;value+={literal(center['strength'])}/r;}}")
+        if f["reciprocal_sum"]:
+            code.append("if(value==0)return false;value=1/value;")
         code.append("return isfinite(value);}")
         constants.extend(code)
     if config["fog"] is not None:
@@ -384,9 +431,21 @@ def specialize(source, config, literal, entry_point):
         constants.append(f"#define SURFACE_PHASE_KEYS {count}")
         constants.append("static const uint surfacePhaseTicks[SURFACE_PHASE_KEYS]={"+",".join(str(t)+"u" for t in f["phase_ticks"])+"};")
         constants.append("static const float surfacePhaseOffsets[SURFACE_PHASE_KEYS]={"+",".join(literal(x) for x in f["phase_offsets"])+"};")
+    if f["texture"]:
+        tex=f["texture"]
+        constants.extend([tex["map"].shader("fieldMap"),"#define SURFACE_TEXTURE 1",
+                          "#define FIELD_UV "+literal(tex["uv_scale"]),
+                          "#define FIELD_TEX_AMP "+literal(tex["amplitude"])])
+    deform=config.get("deformation")
+    if deform:
+        constants.extend([deform["map"].shader("heightMap"), "#define HEIGHT_CELLS "+str(deform["cells"])])
+        for key, macro in (("size","SIZE"),("time_range","TIME"),("rotation_turns","TURNS"),
+                           ("uv_scale","UV_SCALE"),("gain","GAIN")):
+            constants.append("#define HEIGHT_"+macro+" "+literal(deform[key]))
     cases = []
     for i, spec in enumerate(config["objects"].values()):
-        cases.append(f"case {i}u: s.kind={int(spec['kind']=='shell')}u;"
+        kind={"stack":0,"shell":1,"height_stack":2}[spec["kind"]]
+        cases.append(f"case {i}u: s.kind={kind}u;"
                      f"s.axis={spec['axis']}u;s.count={spec['count']}u;"
                      f"s.spacing={literal(spec['spacing'])};s.halfSize={literal(spec['half'])};"
                      f"s.facing={spec['facing']};s.masked={str(spec['masked']).lower()};"
@@ -407,6 +466,9 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
                       f"saturate(cosine)*{literal(l['front'])}+saturate(1-abs(cosine))*{literal(l['middle'])}"
                       f"+saturate(-cosine)*{literal(l['back'])});"+"}")
     defs = definitions + Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surfaces.hlsl").read_text(encoding="utf-8")
+    if deform:
+        height_shader=Path(__file__).resolve().parents[1]/"shaders/nw13/film_heightfield.hlsl"
+        defs=_replace(defs,"// @heightfield",height_shader.read_text(encoding="utf-8"))
     a,b = source.index("bool traceObject("),source.index("bool trace(", source.index("bool traceObject("))
     source = source[:a]+defs+"\n"+source[b:]
     a=source.index("    uint i=hit.objectId;\n    ObjectFrame pose=FILM_OBJECT(i);")

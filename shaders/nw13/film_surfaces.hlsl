@@ -27,6 +27,9 @@ bool surfaceCoverage(float3 p,uint tick,out bool tinted) {
     float value=SURFACE_AMP/radius+lerp(SURFACE_BIAS.x,SURFACE_BIAS.y,saturate(float(tick)/FILM_DURATION_TICKS));
 #endif
 #endif
+#ifdef SURFACE_TEXTURE
+    value+=fieldMapSample(p.xy*FIELD_UV)*lerp(FIELD_TEX_AMP.x,FIELD_TEX_AMP.y,saturate(float(tick)/FILM_DURATION_TICKS));
+#endif
     if(!isfinite(value))return false;
 #ifdef SURFACE_WAVE_SINE
     value=sin(6.283185307179586*value);
@@ -43,11 +46,15 @@ bool surfaceCoverage(float3 p,uint tick,out bool tinted) {
 #endif
 }
 
+// @heightfield
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit) {
     SurfaceSpec s=surfaceSpec(i);
     float3 localOrigin=mul(pose.inverse,float4(origin,1)).xyz;
     float3 localRay=mul(pose.inverse,float4(ray,0)).xyz;
     uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));
+#ifdef HEIGHT_CELLS
+    if(s.kind==2)return traceHeight(pose,s,i,tick,origin,ray,localOrigin,localRay,begin,rayEnd,hit);
+#endif
     bool accepted=false;
     [loop] for(uint j=0;j<s.count;++j) {
         uint axis=s.kind==0?s.axis:j/2;

@@ -184,6 +184,20 @@
           "role": "reference-metadata"
         }
       ]
+    },
+    "nw20.c_pre_c": {
+      "manifest": "productions/nw20/c_pre_c.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "tools/nw20/morph_grid.mjs",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/morph_shot.mjs",
+          "role": "reference-metadata"
+        }
+      ]
     }
   },
   "reference_sources": [

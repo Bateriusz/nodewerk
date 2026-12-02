@@ -140,3 +140,27 @@ test("c_pre_c reproduces the source R32F displacement texture and two-sided morp
     for(let k=0;k<3;k++) assert.ok(Math.abs(back.position[k]-rest.position[k]+moved.position[k]-front.position[k])<1e-12);
   }
 });
+
+test("regenerate the fifth native shot and check its independent slicer texture", async () => {
+  const {morphShot}=await import("./morph_shot.mjs");
+  const {createHash}=await import("node:crypto");
+  const output=morphShot(process.cwd());
+  const mask=Buffer.from(output.production.analytic_surfaces.field.texture.map.data,"base64");
+  assert.equal(createHash("sha256").update(mask).digest("hex"),
+    "6dc94b50d62cf86e472482974325eb9682edec2bf2120d066c0a9cee1a4d7d48");
+  for(const [suffix,actual] of Object.entries(output)){
+    const expected=JSON.parse(readFileSync(new URL("../../productions/nw20/c_pre_c."+suffix+".json",import.meta.url),"utf8"));
+    // The orbit is evaluated with the platform's trigonometric implementation.
+    if(suffix==="scene"){
+      const a=actual.cameras[0].shots[0], b=expected.cameras[0].shots[0];
+      for(const [index,key] of a.position_track.keys.entries()){
+        const reference=b.position_track.keys[index];
+        assert.ok(key.value.every((v,k)=>Math.abs(v-reference.value[k])<1e-12));
+        key.value=reference.value;
+      }
+      assert.ok(a.position.every((v,k)=>Math.abs(v-b.position[k])<1e-12));
+      a.position=b.position;
+    }
+    assert.deepEqual(JSON.parse(JSON.stringify(actual)),expected);
+  }
+});

@@ -598,7 +598,7 @@ def test_derived_studies_are_native_targets_with_tracked_authority():
     targets,_=select([])
     indexed={t["id"]:t for t in targets}
     for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra",
-                       "nw20.c_pre_ab","nw20.c_intro","nw20.c_pre_aa","nw20.c_pre_b"):
+                       "nw20.c_pre_ab","nw20.c_intro","nw20.c_pre_aa","nw20.c_pre_b","nw20.c_pre_c"):
         t=indexed[identifier]
         d=json.loads((ROOT/t["manifest"]).read_text())
         assert t["graph_authority"]=="derived-from-tracked-json"

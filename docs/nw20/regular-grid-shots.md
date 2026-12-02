@@ -111,3 +111,30 @@ offline authoring. Production integration still requires rendering the
 deformed primitives, evaluating the textured slicer at intersections,
 and applying the scene camera, lights and screen chain. The count of
 native shots is still four.
+
+### Native c_pre_c shot
+
+The fifth isolated shot now imports from `productions/nw20/c_pre_c.*.json`
+through the existing derived graph and native export path. Regenerate its
+four inputs with `node tools/nw20/morph_shot.mjs` from the repository root.
+Common and inline DXR share the tessellated sheet intersection and the
+existing conservative instance bounds. Rays traverse cells in the projected
+grid. Each of the two triangles has an affine height and is repeated at
+the authored spacing, allowing candidate layers to be selected by their
+range within that cell. Shading preserves the source vertex normals.
+The second Perlin uses the implicit ARGB8888 conversion (texture quality
+zero), model XY coordinates, and a negative time-varying contribution
+before fractional coverage. Its 65,536 red bytes match the pinned original
+Perlin kernel and bitmap conversion. Both texture paths use wrapped bilinear
+level-zero sampling; historical pixel-stage mip selection remains unverified.
+The shot includes the source orbit, two lights, distance fog, SSAO and
+screen Bloom. Original-player matched frames and native Ada captures for
+this shot remain pending.
+
+The pinned source directory contains paniq's stereo Vorbis master
+`sopho (edited).ogg` (44,100 Hz, 215.968413 seconds), referenced directly
+by the original project. Its SHA-256 is
+`cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7`.
+The original directory's CC BY-SA 3.0 attribution covers music and data.
+No instrument sequence is present there. Isolated visual shots retain
+the silent validation clock.

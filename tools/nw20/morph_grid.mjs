@@ -25,10 +25,10 @@ function gradientTable() {
 
 // Reproduce the active integer row path of GenBitmap::Perlin. Only the
 // grayscale, unit gamma/amplification, mode-zero records of this shot apply.
-function displacementTexture(words) {
+function perlinTexture(words, frequencyExpected, octavesExpected) {
   const [size, frequency, octaves, fade, seed, mode, amp, gamma, black, white] = words;
   assert.deepEqual([size, frequency, octaves, mode, floatWord(amp), floatWord(gamma), black, white],
-    [0x808, 3, 3, 0, 1, 1, 0xff000000, 0xffffffff]);
+    [0x808, frequencyExpected, octavesExpected, 0, 1, 1, 0xff000000, 0xffffffff]);
   const width = 256, gradient = gradientTable(), pixels = new Float32Array(width*width);
   const ease = t => f32(f32(f32(t*t)*t) * f32(10 + f32(t*f32(6*t-15))));
   const row = new Int32Array(width);
@@ -94,7 +94,13 @@ export function loadMorphGrid(root = process.cwd()) {
   for (const [id,rotation] of [["p06/s007",[.25,0,0]], ["p06/s003",[0,0,.25]]]) {
     assert.deepEqual(node(id).parameters.slice(0,9).map(floatWord), [1,1,1,...rotation,0,0,0]);
   }
-  const pixels = displacementTexture(node("p10/s000").parameters);
+  assert.deepEqual(inputs("p10/s018"), ["p10/s031"]);
+  assert.deepEqual(inputs("p10/s031"), ["p10/s011"]);
+  assert.equal(docs[0].options.textureQuality, 0);
+  assert.deepEqual(node("p10/s031").parameters.slice(0,4), [3,2,1,0]);
+  const pixels = perlinTexture(node("p10/s000").parameters, 3, 3);
+  const maskPixels = Uint8Array.from(perlinTexture(node("p10/s011").parameters, 1, 2),
+    red => Math.round(red*32767) >> 7);
   function texel(x,y) { return pixels[(y & 255)*256+(x & 255)]; }
   function sample(u,v) {
     const x = u*256-0.5, y = v*256-0.5, i = Math.floor(x), j = Math.floor(y);
@@ -123,5 +129,5 @@ export function loadMorphGrid(root = process.cwd()) {
     const a=j*65+i;
     return [a,a+65,a+66,a+1];
   }
-  return {pixels, vertex, quad};
+  return {pixels, maskPixels, vertex, quad};
 }

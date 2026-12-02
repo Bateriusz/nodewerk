@@ -234,3 +234,28 @@ def test_surface_multicenter_rejects_invalid_controls(tmp_path):
         doc=graph(tmp_path,docs)
         with pytest.raises(ValueError):
             nw13_film.admit_film(doc,nw03_compiler._reachable_shader_roots(doc)[0])
+
+
+def test_morph_shot_native_graph_and_deformed_hits(tmp_path):
+    base=ROOT/"productions/nw20/c_pre_c"
+    docs=[json.loads(base.with_suffix("."+s+".json").read_bytes()) for s in ("geometry","scene","production")]
+    docs[2]["rendering"].update(width=64,height=36)
+    doc=graph(tmp_path,docs)
+    root=nw03_compiler._reachable_shader_roots(doc)[0]
+    oracle=nw13_film.FrameOracle(doc,root)
+    cfg=oracle.scene.film_surfaces
+    assert len(cfg["objects"])==4
+    spec=cfg["objects"]["grid-y"]|{"masked":False}
+    # Independent vertex witness from the source mesh. Shoot from just above
+    # the front face so the neighboring layer cannot win.
+    time0,time1=cfg["deformation"]["time_range"]
+    tick=round((.5-time0)/(time1-time0)*cfg["duration"])
+    origin=(4,-8.4,9.5)
+    hit=film_surfaces.intersect(cfg,spec,tick,origin,(0,-1,0),origin,(0,-1,0),0,.1)
+    assert hit and hit[1][1]==pytest.approx(-8.445903897626172,abs=.00001)
+    assert hit[2]==(0,1,0)
+    # Exercise the actual clipped scene with the post chain and the shader emitter.
+    rgba=oracle.render_crop(tick,(32,18,33,19))
+    assert len(rgba)==4 and all(math.isfinite(x) for x in rgba) and rgba[3]==1
+    shader=nw13_film.emit(doc,root,entry_point="Morph")
+    assert "traceHeight(pose" in shader and "fieldMapSample(p.xy" in shader
