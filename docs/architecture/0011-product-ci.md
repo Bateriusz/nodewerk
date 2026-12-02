@@ -18,7 +18,7 @@ receipts. Do not infer a physical PASS from a hosted export or WARP result.
 | Presentation | Geometry and size policy | Generic/frozen native fixtures; exported aspect cases exercised at three window sizes, not fabricated matrices |
 | Compact | Codec, deterministic A/B evidence regeneration, parser, stripping | Decoder-ON and decoder-OFF distinct; shared canonical A/B, intro, packaged decoder fuzz/parity, closure/PE ledger; hardware transfer profiles only on demand |
 | GPU | Schema, capability, graph/cost and stripping contracts | Two independently configured variant builds; exact canonical package binding; one WARP group for common/fallback/optional commands; absent optional capability is not a PASS on hardware |
-| Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds/crops. Work Graphs remains a rejected isolated experiment, never a production lowering |
+| Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds; native CPU crops run only on manual Artifact Delivery. Work Graphs remains a rejected isolated experiment, never a production lowering |
 
 See `ci/test-ownership.v1.json` for file ownership, the portable collection artifact
 for actual node IDs and dispositions, and the workflow's native commands for exact
@@ -38,13 +38,32 @@ Edit graph/song/production sources; an ordinary native-only production iteration
 selects one Windows provisioning and exports the actual specialized standalone player.
 Download `current-production-<tested SHA>` after **ci-verdict** succeeds. Verify
 its file hashes against `ci-payload.json`; `build.json` identifies the graph, song,
-render extent and independent arms. The ordinary download retains the independently exported Common, Fallback and DXR PE/package/manifest sets and the full-raster CPU reference crops (not a 320×180 preview). Size for this general production is informational.
-Register new native manifests by their production ID in `ci/production-targets.v1.json`. A plan selects every independently edited native target and every consumer of a shared source; comprehensive plans select every registered native program. Each declared graph, song, scene, geometry and additional input is bound by Git blob identity and has an explicit role, including sources under documentation paths (never a docs-only skip). For `graph_authority: imported` final admission regenerates the editable graph from the packaged scene, geometry and manifest and requires exact agreement. For genuinely hand-authored graphs declare `authored-graph-with-reference-only-scene-and-geometry`: then the graph and song are runtime inputs; external scene/geometry and any additional `reference-metadata` are not claimed to affect the executable. Shared infrastructure mixed with any authored edit still tests all affected native programs. Each selected manifest is exported independently in `targets/<production-id>/`; `production-index.json` records all roles and digests. The root launcher is the registered current target when selected, otherwise first by ID. The final job verifies every required target, its pinned sources, each arm, embedded payloads, and every crop rather than trusting a single default player. New unowned production declarations fail explicitly. Classify non-production example sources as references, not as a new runnable target.
+render extent and independent arms. The ordinary download retains the independently exported Common, Fallback and DXR PE/package/manifest sets. Its `build.json` explicitly reports `native_independent_builds_no_cpu_reference`; it is runnable, but is not a crop-qualified physical handoff. Size for this general production is informational.
+Register new native manifests by their production ID in `ci/production-targets.v1.json`. A plan selects every independently edited native target and every consumer of a shared source; comprehensive plans select every registered native program. Each declared graph, song, scene, geometry and additional input is bound by Git blob identity and has an explicit role, including sources under documentation paths (never a docs-only skip). For `graph_authority: imported` final admission regenerates the editable graph from the packaged scene, geometry and manifest and requires exact agreement. For genuinely hand-authored graphs declare `authored-graph-with-reference-only-scene-and-geometry`: then the graph and song are runtime inputs; external scene/geometry and any additional `reference-metadata` are not claimed to affect the executable. Shared infrastructure mixed with any authored edit still tests all affected native programs. Each selected manifest is exported independently in `targets/<production-id>/`; `production-index.json` records all roles and digests. The root launcher is the registered current target when selected, otherwise first by ID. The final job verifies every required target, its pinned sources, each arm and embedded payload rather than trusting a single default player. A full reference run additionally verifies every required crop. New unowned production declarations fail explicitly. Classify non-production example sources as references, not as a new runnable target.
 
 For an offline inspection or hardware package, dispatch **Artifact Delivery** on
 trusted main, choose a profile and an exact reviewed commit reachable from main (40 hex characters).
 The trusted control checkout rejects revisions that predate the product-CI v1 marker or lack its producer files. For pre-migration sources, use their original run and immutable artifact; do not mix old source with an incompatible verifier.
-For a candidate not on main, run normal PR CI with the appropriate `deliver:<profile>` label (for example `deliver:film-native`). All integration gates for the changed source still apply. After its green verdict, dispatch Artifact Delivery **on main** with that run ID, profile, and its **tested synthetic merge SHA** from the plan, not just the topic head. The trusted job executes no candidate code. It binds API run, attempt, the exact successful verdict step naming the tested merge SHA and tree, and same-repository PR parents, streams/verifies each GitHub artifact archive against its service-issued SHA-256 digest, and links the original immutable download(s) with a receipt.
+For a candidate not on main, run normal PR CI with the appropriate `deliver:<profile>` label (except native CPU reference delivery, below). All integration gates for the changed source still apply. After its green verdict, dispatch Artifact Delivery **on main** with that run ID, profile, and its **tested synthetic merge SHA** from the plan, not just the topic head. The trusted job executes no candidate code. It binds API run, attempt, the exact successful verdict step naming the tested merge SHA and tree, and same-repository PR parents, streams/verifies each GitHub artifact archive against its service-issued SHA-256 digest, and links the original immutable download(s) with a receipt.
+### Manual native CPU reference
+
+Native production CPU crops are generated only by the manually dispatched
+**Artifact Delivery** workflow with `profile=film-native` and no
+`qualified_run`. Select the exact source branch in the workflow UI and pass
+its full HEAD SHA. The dispatch rejects a moved or mismatched revision.
+For example, before merging a same-repository PR:
+
+```sh
+gh workflow run artifact-delivery.yml --ref <source-branch> -f source=<full-head-sha> -f profile=film-native
+```
+
+This run rebuilds the same independent arms, generates all planned native Full
+HD CPU crops, verifies them, and packages the crop-bearing physical handoff.
+It does not run physical hardware. Use the resulting revision and tree for
+validation; a subsequent source change requires new evidence. PR labels and
+ordinary CI do not generate or promote this handoff. A retained historical
+`film-native` PR artifact can still be verified through `qualified_run`.
+
 The separate `clean-system` profile can only redeliver an existing qualified NW‑01 **Full** physical campaign for that exact main SHA (current Physical Validation dispatch or historical trusted Core push/dispatch with the real Full validation, deployment upload and enforcement steps), with its original artifact digest; if no such campaign exists it fails explicitly. It never manufactures a clean-system verdict or starts the hardware job. It is not the NW-10 compact package.
 Keep the artifact ID, separate receipt, revision and tree; check file hashes
 before running. The delivery workflow cannot reach self-hosted jobs. Full film

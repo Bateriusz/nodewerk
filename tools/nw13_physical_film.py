@@ -36,6 +36,7 @@ INSPECTION_INPUT = "inspection-build.v1.json"
 INSPECTION_PROFILE = "inspection-v1"
 NATIVE_PROFILE = "production-v1"
 CROPS = "native_grouped_graph_cpu_crops_and_physical_full_frames"
+BUILD_ONLY = "native_independent_builds_no_cpu_reference"
 ORACLE = "hosted_cpu_oracle_checked_readback"
 PEER = "matched_physical_common_only"
 PROBE = "bin/nw11_capability_probe.exe"
@@ -357,6 +358,8 @@ def stage(*, repo: Path, emitted: Path, probe: Path, python_root: Path, output: 
     sources = hosted["measured_sources"]
     song_sha = hash_value(sources["song"]["nwas_sha256"])
     if inspection:
+        if hosted.get("image_reference") == BUILD_ONLY:
+            raise HandoffError("build-only production lacks manual native CPU reference crops")
         if (hosted.get("format") != "nw13.inspection-build" or hosted.get("tree") != tree
                 or hosted.get("hosted_execution") != "not_run" or hosted.get("image_reference") not in (PEER, CROPS)):
             raise HandoffError("inspection must be an exact build-only CI input")

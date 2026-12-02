@@ -75,7 +75,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
         or any(fnmatchcase(path, pattern) for path in paths for pattern in RECONSTRUCTION_INPUTS)
     )
     # A content-only iteration on the native production changes neither the historical small
-    # graph nor the 320x180 inspection graph. Its own export, independent builds/crops and
+    # graph nor the 320x180 inspection graph. Its own export, independent builds and
     # the full portable suite remain mandatory. A shared song/scene is *not* isolated.
     if event == "pull_request" and set(paths)&native_inputs and only_authored_or_docs and (set(paths)&target_inputs)<=native_inputs and not bad_diff and not result.fail_safe and not result.full_regression:
         groups["native"]=True

@@ -46,7 +46,7 @@ def retain_arm_members(directory: Path, measured: dict) -> None:
 
 def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: Path, revision: str, *,
           windows: bool = os.name == "nt", export=measurement._export, describe=measurement._description,
-          derived_graph: bool = False) -> None:
+          derived_graph: bool = False, build_only: bool = False) -> None:
     if not windows:
         raise handoff.HandoffError("the inspection build requires the exact native Windows toolchain")
     repo, output, template, dxc = (path.resolve() for path in (repo, output, template, dxc))
@@ -89,8 +89,8 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
         required_dxr = film.select_lowering("dxr_inline_ray_query",
                     {"d3d_feature_level": "12_0", "highest_shader_model": "6_5", "raytracing_tier": 1.1})
         dxr = {**required_dxr, "capability_provenance": "compile_target_only_not_observed"}
-        reference = handoff.CROPS if native else handoff.PEER
-        if native:
+        reference = (handoff.BUILD_ONLY if build_only else handoff.CROPS) if native else handoff.PEER
+        if native and not build_only:
             oracle = nw13_film.FrameOracle(graph_document, shader)
             # Never render a tiny frame and call it a native reference. Each
             # crop uses the original full raster, bloom halo, and History.
@@ -99,6 +99,7 @@ def build(repo: Path, production_path: Path, output: Path, template: Path, dxc: 
                     for i, rect in enumerate(handoff.crop_layout((oracle.width, oracle.height))):
                         pixels = oracle.render_crop(tick, rect)
                         handoff.copy_member(output, handoff.crop_name(tick, i), struct.pack(f"<{len(pixels)}f", *pixels))
+                    print(f"[native-reference] {document['id']}: finished tick {tick}", flush=True)
         arms = {}
         export_seconds = {}
         for name, path in handoff.ARMS.items():
