@@ -12,7 +12,7 @@ light mapping and corrects the Camera input slot.
 
 The pilot `c_pre_ab` at revision `5aa306fa3165f7e6c776d16530c1f2ddecb68d2b` passed physical fixed-tick Common/DXR comparison on Ada (eight captures, including a repeat). See [Common evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338009174) and [DXR evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338091610). This is not a new native qualification of subsequent revisions.
 
-Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_pre_b`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The latter uses moving potential centers, animated native transforms, distance fog and additive Bloom. The opening overlays and soundtrack are pending. See [regular-grid checkpoint](regular-grid-shots.md).
+Three more authored shots, the opening background `c_intro`, `c_pre_aa` and `c_pre_b`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The latter uses moving potential centers, animated native transforms, distance fog and additive Bloom. The opening overlays and full-film playback are pending. See [regular-grid checkpoint](regular-grid-shots.md).
 
 The separate tessellated compositions are `c_pre_c` and
 [`c_pre_f`](falling-morph-shot.md). The latter reuses the established
@@ -23,9 +23,11 @@ widening coverage aperture, camera and pass parameters.
 shot. It follows the original full pitch orbit and ordered Bloom, SSAO and DoF.
 The production still uses a silent procedural clock.
 
-There are now seven registered independent visual shots. The remaining eight,
-the eight source overlays, procedural soundtrack, full assembly and aligned A/V
-verification are still open.
+There are now seven registered independent visual shots. The unified
+[authoring inputs](score.md) bind the accepted procedural soundtrack to the
+source timeline without changing those shot players. The remaining eight
+shots, eight source overlays, visible Nodewerk credit, one-player assembly,
+and aligned A/V verification are still open.
 
 ## Baseline and evidence
 
