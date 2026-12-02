@@ -495,6 +495,7 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t) {
     float4 mask=sampleFilmSurfaceMask(word(sceneObject(hit.objectId)+8),hit.position,preparedScene.Load(stateBase+56));
     m.base=lerp(m.base,mask.xyz,max(0,mask.w));
 #endif
+    /* FILM_DIFFUSE_LOBES */
     float3 color=0.025+m.base*0.04+m.emission;
 // @film-production-only
 #if FILM_DIRECT_LIGHTS

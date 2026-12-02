@@ -18,6 +18,7 @@ import nw13_audio
 from nw15.model import World, ball, box, join, move, repeated, ring, scale as resize, shape, turn
 from nw19.clock import BEAT_Q16, DURATION, END_BEAT, MUSIC_BEATS, RATE, SECTIONS, at_beat
 from nw19.sopho_score import build as score
+from nw19 import source_lattice
 
 
 BASE = "productions/nw19/the-cube"
@@ -51,7 +52,7 @@ PALETTES = {
 DESIGN = (
     ("entry","amber",.34,-.32,21.0,7.3,.30,"sine",1.48,[-.61,.67],7),
     ("lobed","amber",.30,1.3,10.4,8.2,.27,"repeat",2.16,[.13,.61],3),
-    ("lobed","mint",-.37,.78,7.1,5.5,.20,"repeat",2.42,[.18,.67],5),
+    ("source_lattice","mint",-.37,.78,7.1,5.5,.20,"repeat",2.42,[.18,.67],5),
     ("wound","mint",.34,2.05,9.4,5.9,.22,"sine",1.93,[-.27,.53],4),
     ("sway","ivory",-.85,1.76,8.9,9.7,.32,"sine",1.65,[-.35,.61],6),
     ("fractured","crimson",.75,2.72,7.1,6.1,.69,"sine",2.16,[-.37,.64],4),
@@ -77,6 +78,8 @@ def _position(base, x=0, y=0, z=0):
 
 
 def _slabs(kind):
+    if kind=="source_lattice":
+        return tuple(source_lattice.carrier())
     cross=3.0
     if kind in ("entry","lobed","wound","halo"):
         profile=resize(ball(1),3.7,2.64,3.3)
@@ -140,6 +143,16 @@ def _field(kind, z, mode, scale, interval, period, tint):
 
 
 def _camera(id, start, end, cell, theta0, theta1, radius0, radius1, lift, kind):
+    if kind=="source_lattice":
+        keys=tuple(source_lattice.camera_keys(start,end,cell))
+        projection=source_lattice.projection()
+        source_lattice.prove_inside_culled_box(((x,y,z-cell) for _,(x,y,z),_ in keys),
+                                               projection["near"],projection["aspect"],projection["fov_degrees"])
+        return {"id":id,"start_tick":keys[0][0],"end_tick":keys[-1][0],
+                "position":list(keys[0][1]),"target":list(keys[0][2]),"up":[0,1,0],
+                "position_track":_track((t,eye,"linear") for t,eye,_ in keys),
+                "target_track":_track((t,aim,"linear") for t,_,aim in keys),
+                "projection":projection}
     eyes=[]
     aims=[]
     for i in range(13):
@@ -228,12 +241,26 @@ def _mappings():
     base="wz4:altona_wz4/wz4/wz4frlib/"
     def rule(feature,refs,operator,*,samples=(),audio_tracks=()):
         return {"feature":feature,"provenance":"independently_authored","source_page":REF_SOURCE,
-                "shot":refs[0],"reachable_dependencies":list(refs),"catalog_entries":[operator],
+                "shot":refs[0],"reachable_dependencies":list(refs),
+                "catalog_entries":[operator] if isinstance(operator,str) else list(operator),
                 "scene_objects":list(samples),"audio_tracks":list(audio_tracks),"license":"CC-BY-SA-3.0"}
     return [rule("World-space coverage and moving tint edge",("p08/s024","p11/s008","p12/s017"),
                  base+"fr062_ops.ops:ModShader.SphereSlicer",samples=("approach_web_00","cavern_web_00")),
             rule("Animated field phase in editable material",("p08/s012","p11/s000","p12/s024"),
                  base+"fr062_ops.ops:Wz4Render.ModSlice",samples=("fractured_pivot_web_02",)),
+            rule("Reference-informed regular carrier and centered lattice_b layers",
+                 ("p06/s018","p06/s019","p06/s022","p06/s020","p06/s024","p06/s032"),
+                 ("wz4:altona_wz4/altona/main/wz4lib/basic_ops.ops:AnyType.Store",
+                  *(base+"wz4_mesh_ops.ops:Wz4Mesh."+n for n in ("Grid","Multiply","Transform","Cube"))),
+                 samples=("lattice_b_web_00","lattice_b_web_02")),
+            rule("Reference-informed lattice_b camera and field phase",("p09/s015","p09/s022","p09/s018","p09/s028"),
+                 (base+"wz4_demo2_ops.ops:Wz4Render.Clip",base+"wz4_demo2_ops.ops:Wz4Render.Camera",
+                  base+"fr062_ops.ops:Wz4Render.ModSlice",base+"fr062_ops.ops:ModShader.SphereSlicer"),
+                 samples=("lattice_b_web_01",)),
+            rule("Reference-informed unshadowed front, middle and back diffuse lighting",
+                 ("p09/s026","p09/s063","p09/s023"),
+                 (base+"wz4_demo2_ops.ops:Wz4Render.Render",base+"wz4_modmtrl_ops.ops:Wz4Render.ModLight",
+                  base+"wz4_modmtrlmod_ops.ops:ModShader.Phong"),samples=("lattice_b_web_00",)),
             rule("Depth and cell silhouettes via bounded geometry displacement",("p12/s032",),
                  base+"wz4_modmtrlmod_ops.ops:ModShader.Displace",samples=("cavern_web_00","cavern_web_02")),
             rule("Original procedural normalized lettering",
@@ -324,11 +351,17 @@ def documents(width=1920,height=1080):
         color,tint=PALETTES[palette]
         mat=world.material(id+"_carrier",color,roughness=.43 if kind!="cave" else .64,
                            metallic=.12, specular=.30,emission=tuple(.003+(.13 if kind=="cave" else .42)*c for c in color))
-        world.materials[-1]["surface_mask"]=_field(kind,z,mode,scale,interval,period,tint)
+        if kind=="source_lattice":
+            world.materials[-1].update(base_color=[1.,1.,1.,1.],emission=[0.,0.,0.],
+                                       metallic=0.,specular=0.,
+                                       diffuse_lobes=source_lattice.lighting(z,id,world),
+                                       surface_mask=source_lattice.surface_mask(z,start,stop))
+        else:
+            world.materials[-1]["surface_mask"]=_field(kind,z,mode,scale,interval,period,tint)
         solids = _slabs(kind)
         for j,solid in enumerate(solids):
             name=f"{id}_web_{j:02}"
-            world.add(name,mat,solid,_position(z),rotation=(3,8,2),
+            world.add(name,mat,solid,_position(z),rotation=(0,0,0) if kind=="source_lattice" else (3,8,2),
                       size=(.86,)*3 if i in (0,len(SECTIONS)-1) else (1,)*3)
             if kind in ("wound","sway","fractured","cave"):
                 world.objects[-1]["tracks"].append(_track([
@@ -346,7 +379,9 @@ def documents(width=1920,height=1080):
             guide=turn(ring(1.02 if kind=="lobed" else .72,.043),"x",70 if kind=="lobed" else 90)
             world.add(id+"_luminous_ring",lamp_shape,guide,_position(z,0,.10,.55))
         warm=palette in ("amber","crimson","salmon")
-        if kind=="cave":
+        if kind=="source_lattice":
+            pass  # The source-backed model bound its named lights above.
+        elif kind=="cave":
             world.lamp(id+"_key",_position(z,2.9,1.0,-3.15),[1,.31,.033],118,12)
             world.lights[-1]["position_track"]=_track([
                 (at_beat(start),_position(z,2.9,1.0,-3.15),"linear"),

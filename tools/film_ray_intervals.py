@@ -100,7 +100,7 @@ def _mask_potential(mask, points, tick):
         core = _box(source.core)
         attenuation = _positive_divide(core,(max(core[0],dist[0]),max(core[1],dist[1])))
         potential = _add(potential,_mul(_box(source.strength),attenuation))
-    return _add(_mul(potential,_box(mask.scale)),_box(mask.bias))
+    return _add(_mul(potential,_box(mask.scale)),_box(mask_math.bias_at(mask,tick)))
 
 
 def _mask_disposition(mask,points,tick):
@@ -285,8 +285,9 @@ def eligible(env):
 
 def emit(scene,fields,literal):
     """Generate data-driven bounds for the same admitted fields and sources."""
-    masks=[(index,material.surface_mask) for index,material in enumerate(scene.materials.values())
-           if material.surface_mask and material.surface_mask.mode in ("linear","repeat")]
+    used={obj.material for obj in scene.objects.values()}
+    masks=[(index,material.surface_mask) for index,(name,material) in enumerate(scene.materials.items())
+           if name in used and material.surface_mask and material.surface_mask.mode in ("linear","repeat")]
     rows=["int proofMaskDisposition(uint material,uint tick,float2 px,float2 py,float2 pz){switch(material){"]
     for index,mask in masks:
         rows.append(f"case {index}u:{{float2 accum=float2(0.0,0.0);")
@@ -302,7 +303,7 @@ def emit(scene,fields,literal):
             rows.append(f"accum=proofAdd(accum,proofPotential(px,py,pz,{','.join(center)},"
                         f"{literal(source.core)},{literal(source.strength)}));")
         rows.append(f"float2 range=proofAdd(proofMul(accum,proofPoint({literal(mask.scale)})),"
-                    f"proofPoint({literal(mask.bias)}));")
+                    f"proofPoint({mask_math.bias_expression(mask,'tick',literal)}));")
         lo,hi=map(literal,mask.window)
         rows.append("if(!all(isfinite(range)))return 0;")
         rows.append(f"float2 outer=proofRange({lo},{hi}),inner=float2(proofOut({lo},true),proofOut({hi},false));")

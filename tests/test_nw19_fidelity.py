@@ -58,7 +58,7 @@ def test_visual_closures_cross_match_cues_and_canonical_assets():
             assert a<sample["beat"]<b
             assert sample["child_time"]==pytest.approx(e.child_time(clip,sample["beat"]),abs=2e-12)
     assert reachable==records.keys() and len(reachable)==346
-    assert sum(bool(row["word_layout"]) for row in records.values())==142
+    assert sum(bool(row["word_layout"]) for row in records.values())==187
     assert flags==[6,14,6,5,14,14,53,14,30,14,14,14,6,13,39]
 
 
@@ -138,18 +138,42 @@ def test_lattice_actual_graph_and_independent_center_ray_discriminate_inputs():
     assert first["field_phase"]==pytest.approx(potential%1)
 
     actual=w["nodewerk"]
-    assert actual["camera_pose"]["shot_id"]=="lattice_b" and actual["camera_pose"]["fov_degrees"]==44
-    assert len(actual["surface_mask"]["sources"])==4
-    assert actual["surface_mask"]["window"]==pytest.approx((.18,.67))
-    for obj in actual["carrier_objects"]:
+    cam=actual["camera_pose"]
+    assert cam["shot_id"]=="lattice_b" and cam["fov_degrees"]==pytest.approx(p["fov_y_degrees"])
+    assert cam["position"]==pytest.approx((-p["eye"][0],p["eye"][1],p["eye"][2]+192),abs=4e-4)
+    mapped_forward=(-p["forward"][0],p["forward"][1],p["forward"][2])
+    assert cam["forward"]==pytest.approx(mapped_forward,abs=4e-5)
+    # Nodewerk display-right is cross(forward, world_up); the reflection
+    # maps the original display-right, not just the center ray.
+    a,b,c=cam["forward"]; lateral=math.hypot(a,c)
+    assert (-c/lateral,0.,a/lateral)==pytest.approx((-p["right"][0],p["right"][1],p["right"][2]),abs=4e-5)
+    assert (cam["near"],cam["far"])==tuple(p["near_far"])
+    mask=actual["surface_mask"]
+    assert len(mask["sources"])==1 and math.prod((mask["scale"],mask["sources"][0]["core"]))==pytest.approx(15.025)
+    assert mask["window"]==pytest.approx((.08,.185))
+    assert mask["tint_window"]==pytest.approx((.165,.185)) and not mask["edge_width"]
+    assert mask["bias_ramp"]=={"start_tick":987431,"end_tick":1316574,"start_value":.5,"end_value":0.}
+    assert len(actual["carrier_objects"])==3
+    for axis,obj in zip((2,1,0),actual["carrier_objects"],strict=True):
         top=obj["geometry"]
-        assert top["operator"]=="nw.geom.intersection"
-        repeat,ellipsoid=top["children"]
-        if repeat["operator"]=="nw.geom.rotate":
-            repeat=repeat["children"][0]
-        assert repeat["operator"]=="nw.geom.repeat" and math.prod(repeat["parameters"]["counts"])==13
-        assert repeat["children"][0]["operator"]=="nw.geom.box"
-        assert ellipsoid["operator"]=="nw.geom.scale" and ellipsoid["children"][0]["operator"]=="nw.geom.sphere"
+        assert top["operator"]=="nw.geom.translate"
+        assert top["parameters"]["offset"]==[.5 if i==axis else 0. for i in range(3)]
+        repeat=top["children"][0]
+        assert repeat["operator"]=="nw.geom.repeat"
+        assert repeat["parameters"]["counts"]==[32 if i==axis else 1 for i in range(3)]
+        cell=repeat["children"][0]
+        assert cell["operator"]=="nw.geom.box"
+        assert cell["parameters"]["half_extents"]==[.003 if i==axis else 16.4375 for i in range(3)]
+    lobes=actual["diffuse_lobes"]
+    assert lobes["ambient"]==pytest.approx((4/255,36/255,40/255))
+    assert lobes["bindings"][0]["linear_range"]==pytest.approx(84.27499389648438)
+    toward=(-1.,.690000057220459,.09000000357627869)
+    assert lobes["bindings"][1]["toward"]==pytest.approx(tuple(v/math.hypot(*toward) for v in toward))
+    hit=actual["center_ray"]["first_accepted_geometric_crossing"]
+    assert not actual["center_ray"]["unresolved"]
+    assert hit["object_id"]=="lattice_b_web_00"
+    assert hit["position"]==pytest.approx((-q[0],q[1],q[2]+192),abs=.004)
+    assert hit["eye_distance"]==pytest.approx(t0,abs=.005)
 
 
 def test_carrier_witness_rejects_modified_source_or_coplanar_ray():
@@ -229,3 +253,127 @@ def test_scoped_spline_uses_nearest_ancestor_and_not_siblings():
     records["sibling"]=node("Spline",("camera",),"shared")
     with pytest.raises(ValueError,match="no unique active provider"):
         fidelity._scoped_spline("clip",records,"camera","shared")
+def test_mask_ramp_and_independent_tint_through_scene_sampler_and_proof(tmp_path):
+    import film_ray_intervals
+    import film_surface_mask as mask_math
+    import nw03_compiler
+    import nw13_film
+    from nw15.model import World,box,camera
+
+    ramp={"start_tick":4,"end_tick":12,"start_value":.125,"end_value":.625}
+    edit={"sources":[{"center":[0,0,1],"core":1,"strength":0}],"mode":"repeat",
+        "scale":1,"bias":.125,"window":[.125,.5],"edge_width":0.,"edge_tint":[1.,0.,1.],
+        "bias_ramp":ramp,"tint_window":[.25,.375]}
+    world=World("Independent time bias/tint controls",1)
+    mat=world.material("used",(.5,.2,.1),specular=0)
+    world.materials[0]["surface_mask"]=edit
+    world.add("solid",mat,box(1,1,1))
+    world.shots.append(camera("proof",0,1,(0,0,-5),(0,0,0)))
+    geom,scene=world.documents()
+    prod={"rendering":{"width":47,"height":27,"work_profile":"production-v1","samples":1,"max_steps":112,
+          "max_distance":20,"shadows":False,"reflection_bounces":0,"epsilon":.002,"miss_radiance":[0.,0.,0.]}}
+    path=tmp_path/"proof.nwgraph"
+    path.write_text(nw13_film.import_graph(geom,scene,prod,source_name=str(path)),encoding="utf-8")
+    graph=nw03_compiler.load_graph(path)
+    root=graph.nodes["film"]
+    oracle=nw13_film.FrameOracle(graph,root)
+    m=oracle.scene.materials[mat].surface_mask
+    assert [mask_math.bias_at(m,t) for t in (0,4,6,7,8,10,12,100)]==[.125,.125,.25,.3125,.375,.5,.625,.625]
+    assert [mask_math.weight(m,(0,0,-1),t) for t in (4,6,7,8,10,12)]==[0.,0.,1.,0.,0.,None]
+    p=((0,0),(0,0),(-1,-1))
+    assert [film_ray_intervals._mask_disposition(m,p,t) for t in (6,7,8,12)]==[1,1,1,-1]
+    renderer=oracle.renderer
+    for tick in (4,7,10,12):
+        renderer.action_tick=tick
+        result=renderer.trace((0.,0.,-5),(0.,0.,1.))
+        assert (result is not None)==(tick!=12)
+    assert renderer.unresolved_rays==0
+    hlsl=nw13_film.emit(graph,root,entry_point="Main")
+    assert "maskBiasRamp(a,4u,12u,0.125,0.625)" in hlsl
+    assert "proofPoint(maskBiasRamp(tick,4u,12u,0.125,0.625))" in hlsl
+    assert "f>(0.25) && f<(0.375)" in hlsl
+
+
+def test_new_material_fields_fail_closed_without_changing_legacy():
+    import film_surface_mask as mask_math
+    base={"sources":[{"center":[0,0,0],"core":1,"strength":.5}],"mode":"repeat",
+        "scale":2,"bias":.25,"window":[0.,1.],"edge_width":.1,"edge_tint":[1.,0.,1.]}
+    legacy=mask_math.parse(base)
+    assert legacy.bias_ramp is legacy.tint_window is None
+    assert mask_math.bias_at(legacy,372)==.25
+    assert mask_math.weight(legacy,(0,0,-1),120)==0
+    for alteration,text in [
+        ({"tint_window":[.25,.375]},"mutually exclusive"),
+        ({"edge_width":0,"tint_window":[.375,.25]},"endpoints"),
+        ({"edge_width":0,"tint_window":[-.125,.5]},"endpoints"),
+        ({"bias_ramp":{"start_tick":4,"end_tick":4,"start_value":0,"end_value":1}},"strictly ordered"),
+        ({"bias_ramp":{"start_tick":4.0,"end_tick":8,"start_value":0,"end_value":1}},"strictly ordered"),
+        ({"bias_ramp":{"start_tick":4,"end_tick":8,"start_value":0,"end_value":2**20}},"numerical envelope"),
+    ]:
+        with pytest.raises(ValueError,match=text):
+            mask_math.parse(base|alteration)
+
+
+def test_named_diffuse_lobes_use_linear_point_and_directed_back_response(tmp_path):
+    import film_diffuse_lobes as lobes
+    import nw03_compiler
+    import nw13_film
+    import nw13_scene
+    from nw15.model import World,box,camera
+
+    world=World("Named light response control",1)
+    mat=world.material("used",(.5,.25,.125),specular=0)
+    world.add("solid",mat,box(1,1,1))
+    world.shots.append(camera("proof",0,1,(0,0,-5),(0,0,0)))
+    # The ordinary photometric radius intentionally does not define the
+    # separate bounded linear point dropoff of the opted-in material.
+    world.lamp("point",(0,0,-3),(1.,0.,0.),1.,1.)
+    world.lamp("direction",(0,0,0),(0.,0.,.75),1.,1.)
+    model={"ambient":[.125,.125,.25],"bindings":[
+        {"light":"point","middle":[0.,.25,0.],"back":[0.,0.,0.],"linear_range":4},
+        {"light":"direction","middle":[0.,0.,0.],"back":[0.,.5,0.],"toward":[0.,0.,1.]}]}
+    world.materials[0]["diffuse_lobes"]=model
+    geom,scene=world.documents()
+    prod={"rendering":{"width":47,"height":27,"work_profile":"production-v1","samples":1,"max_steps":112,
+          "max_distance":20,"shadows":True,"reflection_bounces":0,"epsilon":.002,"miss_radiance":[0.,0.,0.]}}
+    path=tmp_path/"proof.nwgraph"
+    path.write_text(nw13_film.import_graph(geom,scene,prod,source_name=str(path)),encoding="utf-8")
+    graph=nw03_compiler.load_graph(path);root=graph.nodes["film"];oracle=nw13_film.FrameOracle(graph,root)
+    renderer=oracle.renderer
+    ray=(0.,0.,1.)
+    hit=renderer.trace((0.,0.,-5),ray)
+    assert hit.normal==pytest.approx((0,0,-1))
+    assert renderer.shade(hit,ray)==pytest.approx((.3125,.15625,.03125),abs=2e-4)
+    # A source gate drives the same ordinary named intensity, including
+    # directional light in the unshadowed response.
+    renderer.light_gain={"direction":0.}
+    assert renderer.shade(hit,ray)==pytest.approx((.3125,.03125,.03125),abs=2e-4)
+    model_cpu=oracle.scene.materials[mat].diffuse_lobes
+    middle=lobes.evaluate(model_cpu,oracle.scene.lights,(0,0,-1),(0,1,0),0,{"direction":0.},.002)
+    assert middle==pytest.approx((.125,.25,.25))
+    hlsl=nw13_film.emit(graph,root,entry_point="Main")
+    assert "readPreparedLight(stateBase,0u)" in hlsl and "readPreparedLight(stateBase,1u)" in hlsl
+    assert "float reach=4.0;" in hlsl and "return m.base*lobes+m.emission;" in hlsl
+    assert "if (SHADOWS && trace(" in hlsl  # never globally bypasses ordinary shadowing
+    invalid=deepcopy(scene)
+    invalid["materials"][0]["diffuse_lobes"]["bindings"][1]["light"]="missing"
+    with pytest.raises(nw13_scene.SceneError,match="light 'missing'"):
+        nw13_scene.compile_scene(invalid)
+    invalid=deepcopy(scene)
+    invalid["materials"][0]["specular"]=.5
+    with pytest.raises(nw13_scene.SceneError,match="zero specular and metallic"):
+        nw13_scene.compile_scene(invalid)
+    invalid=deepcopy(model)
+    invalid["bindings"][0]["toward"]=[0.,0.,1.]
+    with pytest.raises(ValueError,match="exactly one"):
+        lobes.parse(invalid)
+
+
+def test_lattice_outward_cube_culling_covers_baked_edge_and_near_ray():
+    from nw19 import source_lattice
+    projection=source_lattice.projection()
+    options=(projection["near"],projection["aspect"],projection["fov_degrees"])
+    keys=tuple(eye for _,eye,_ in source_lattice.camera_keys(48,64,0.))
+    source_lattice.prove_inside_culled_box(keys,*options)
+    with pytest.raises(ValueError,match="source cube front face"):
+        source_lattice.prove_inside_culled_box((*keys,(16.45,0.,0.)),*options)

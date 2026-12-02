@@ -21,6 +21,7 @@ import nw13_geometry as geometry
 import nw13_particles as particles
 import nw13_scene as scene_module
 import film_surface_mask
+import film_diffuse_lobes
 import film_ray_analytic
 import film_ray_intervals
 
@@ -444,6 +445,10 @@ class Renderer:
         if mask := material.surface_mask:
             blend = film_surface_mask.weight(mask, hit.position, self.action_tick) or 0
             base = tuple(a+(b-a)*blend for a,b in zip(base,mask.edge_tint))
+        if model:=material.diffuse_lobes:
+            energy=film_diffuse_lobes.evaluate(model,self.scene.lights,hit.position,normal,
+                                               self.presentation_tick,self.light_gain,self.epsilon)
+            return [a*b+c for a,b,c in zip(base,energy,material.emission,strict=True)]
         color = [self.ambient_floor + channel * 0.04 for channel in base]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)

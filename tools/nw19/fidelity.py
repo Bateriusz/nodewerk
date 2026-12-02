@@ -58,6 +58,20 @@ SCHEMA={
     "Wz4Mesh.Transform":(10,(*SRT,("selection","Selection",9,"u"))),
     "Wz4Mesh.TransformEx":(11,(*SRT,("flags","Flags",9,"u"),("selection","Selection",10,"u"))),
     "Wz4Render.Transform":(10,(*SRT,("render_pass","Renderpass",9,"i"))),
+    "Wz4Render.ModLight":(227,(("environment","Index",0,"i"),("render_pass","Renderpass",1,"i"),
+           ("ambient","Ambient",2,"rgba"),
+           *((f"light_{i}_{key}",f"{member}{i}",3+28*i+offset,kind) for i in range(8)
+             for key,member,offset,kind in (
+                 ("mode","Mode",0,"u"),("front","Front",1,"rgba"),("front_amp","FrontAmp",2,"f"),
+                 ("middle","Middle",3,"rgba"),("middle_amp","MiddleAmp",4,"f"),
+                 ("back","Back",5,"rgba"),("back_amp","BackAmp",6,"f"),("position","Pos",7,"f3"),
+                 ("direction","Dir",10,"f3"),("range","Range",13,"f"))))),
+    "ModMtrl.ModMaterial":(10,(("flags","Flags",0,"u"),("blend","Blend",1,"u"),("alpha_test","AlphaTest",2,"u"),
+                               ("light_bits","AllowLight",6,"u"),("shadow_bits","AllowShadow",7,"u"),
+                               ("features","AllowFeatures",8,"u"),("feature_flags","FeatureFlags",9,"u"))),
+    "ModShader.Phong":(3,(("specular_power","Specular",0,"f"),("light_lobes","Light",1,"u"),
+                          ("specularity_map","SpecularityMap",2,"u"))),
+    "ModShader.Flat":(1,(("color","Color",0,"rgba"),)),
     "Wz4BSP.FromMesh":(1,(("plane_thickness_code","PlaneThickness",0,"u"),)),
     "Wz4BSP.SliceAndDice":(5,(("min_edge","MinSize",0,"f"),("max_edge","MaxSize",1,"f"),
                               ("random_planes_at_min","RandomPlanesAtMin",2,"f"),
@@ -92,6 +106,10 @@ SOURCE_ANCHORS={
     "camera_spline_slot":REF+"wz4/wz4frlib/wz4_demo2_ops.ops#L250-L258",
     "spline_name_slot":REF+"wz4/wz4frlib/wz4_demo2_ops.ops#L975-L981",
     "spline_scope":REF+"wz4/wz4frlib/wz4_demo2nodes.cpp#L1303-L1312",
+    "light_environment":REF+"wz4/wz4frlib/wz4_modmtrl.cpp#L1863-L1957",
+    "point_attenuation":REF+"wz4/wz4frlib/wz4_modmtrlmod.cpp#L54-L79",
+    "three_diffuse_lobes":REF+"wz4/wz4frlib/wz4_modmtrlmod.cpp#L237-L295",
+    "material_sides":REF+"wz4/wz4frlib/wz4_modmtrl_ops.ops#L84-L109",
 }
 CARRIERS={"p06/s018":"regulargrid","p06/s034":"regulargridhalf","p06/s008":"morphgrid",
           "p06/s047":"morphgrid_small","p06/s017":"splittercube"}
@@ -316,11 +334,16 @@ def _nw_evidence(scene,cue):
     use={o["material"] for o in scene_objects}
     mats=[{"id":m["id"],"mode":m["surface_mask"]["mode"]}
           for m in scene["materials"] if m["id"] in use and m.get("surface_mask")]
+    state={"clock":"exact authored cue boundary","in_shot_behavior":"unverified approximation",
+           "camera_pose":"independently authored","carrier_and_material":"independently authored",
+           "post":"not a source AO/DOF kernel reproduction"}
+    if sid=="lattice_b" and mats and any(m["id"]=="lattice_b_carrier" and
+            m["surface_mask"].get("bias_ramp") for m in scene["materials"] if m.get("surface_mask")):
+        state["camera_pose"]="source-derived nominal FOV and sampled analytic pose"
+        state["carrier_and_material"]="source-derived panel positions and timed clipping; finite plates, not exact original shading"
     return {"camera":shots[0]["id"],"scene_objects":[o["id"] for o in scene_objects],
             "masked_materials":mats,"lights":[l["id"] for l in scene["lights"] if l["id"].startswith(sid+"_")],
-            "state":{"clock":"exact authored cue boundary","in_shot_behavior":"unverified approximation",
-                     "camera_pose":"independently authored","carrier_and_material":"independently authored",
-                     "post":"not a source AO/DOF kernel reproduction"}}
+            "state":state}
 
 
 def _ordered(rows,key,operator,producers):
@@ -393,20 +416,33 @@ def _lattice_comparison(root,rows,witness):
         raise ValueError("authored film does not select the witness shot")
     _,recipes=nw13_film.graph_geometry(graph,film)
     objects=[]
-    for key in ("lattice_b_web_00","lattice_b_web_01","lattice_b_web_02"):
+    for key in sorted(k for k in oracle.scene.objects if k.startswith("lattice_b_web_")):
         geometry=oracle.scene.objects[key].geometry
         def recipe(row):
             return {k:row[k] for k in ("id","operator","parameters")} | {"children":[recipe(child) for child in row["children"]]}
         objects.append({"id":key,"geometry":recipe(recipes[geometry])})
-    current_mask=oracle.scene.materials["lattice_b_carrier"].surface_mask
+    material=oracle.scene.materials["lattice_b_carrier"]
+    current_mask=material.surface_mask
     if current_mask is None:
         raise ValueError("missing authored lattice surface mask")
+    renderer=oracle.renderer
+    renderer.action_tick=oracle.timing.at(tick)["action_tick"]
+    ray=tuple(a+b*camera.near for a,b in zip(camera.position,camera.forward,strict=True))
+    hit=renderer.trace(ray,camera.forward,max_distance=camera.far-camera.near)
+    current_hit=({"object_id":hit.object_id,"position":hit.position,"eye_distance":hit.distance+camera.near}
+                 if hit is not None else None)
     return _rounded({"tick":tick,"seconds":tick/clock.RATE,
             "reference":{"carrier_families":families,"sky_store":"p06/s031",
+                         "lighting_records":["p09/s063","p09/s023","p09/s025"],
+                         "sky_color":rows["p06/s026"]["stored"]["color"],
                          "camera_pose":pose,"field":witness["field"],
                          "center_ray":{"geometric_crossings":len(events),"coverage_accepted_crossings":len(accepted),
                                        "first_accepted_geometric_crossing":accepted[0]}},
-            "nodewerk":{"camera_pose":asdict(camera),"carrier_objects":objects,"surface_mask":asdict(current_mask)},
+            "nodewerk":{"camera_pose":asdict(camera),"carrier_objects":objects,"surface_mask":asdict(current_mask),
+                        "coordinate_mapping":"reflect the source X axis and translate into the shot cell" if material.diffuse_lobes else None,
+                        "diffuse_lobes":asdict(material.diffuse_lobes) if material.diffuse_lobes else None,
+                        "center_ray":{"first_accepted_geometric_crossing":current_hit,
+                                      "unresolved":bool(renderer.unresolved_rays)}},
             "comparison_scope":"Source geometric crossing before culling, shading, post and sky; current graph compiled independently. "
                 "Structural/temporal witnesses at the same tick, not comparing coordinate units, pixel colors or visibility."})
 

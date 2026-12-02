@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 import film_surface_mask
+import film_diffuse_lobes
 
 
 FORMAT = "nw13.scene"
@@ -212,6 +213,7 @@ class Material:
     specular: float
     emission: tuple[float, float, float]
     surface_mask: film_surface_mask.SurfaceMask | None = None
+    diffuse_lobes: film_diffuse_lobes.DiffuseLobes | None = None
 
 
 @dataclass(frozen=True)
@@ -374,6 +376,10 @@ def compile_scene(
         except ValueError as exc:
             raise SceneError(f"material {identifier}: {exc}",
                              [_diagnostic("scene_invalid_surface_mask", str(exc), material_id=identifier)]) from exc
+        try:
+            lobes=film_diffuse_lobes.parse(entry["diffuse_lobes"]) if "diffuse_lobes" in entry else None
+        except ValueError as exc:
+            raise SceneError(f"material {identifier}: {exc}") from exc
         materials[identifier] = Material(
             id=identifier,
             base_color=(base[0], base[1], base[2], alpha),
@@ -382,7 +388,10 @@ def compile_scene(
             specular=_finite(entry.get("specular", 0.5), f"material {identifier}.specular"),
             emission=_vec3(entry.get("emission", [0, 0, 0]), f"material {identifier}.emission"),
             surface_mask=mask,
+            diffuse_lobes=lobes,
         )
+        if lobes and (materials[identifier].metallic or materials[identifier].specular):
+            raise SceneError(f"material {identifier}: diffuse_lobes requires zero specular and metallic")
         if not 0.0 <= materials[identifier].roughness <= 1.0 or not 0.0 <= materials[identifier].metallic <= 1.0 or not 0.0 <= materials[identifier].specular <= 1.0:
             raise SceneError(f"material {identifier} reflectance values must be in [0, 1]")
 
@@ -407,6 +416,13 @@ def compile_scene(
             range=light_range,
             position_track=_parse_track("transform.position",entry["position_track"],duration) if "position_track" in entry else None,
         )
+
+    for identifier,material in materials.items():
+        if material.diffuse_lobes:
+            try:
+                film_diffuse_lobes.validate(material.diffuse_lobes,lights)
+            except ValueError as exc:
+                raise SceneError(f"material {identifier}: {exc}") from exc
 
     objects_doc = document.get("objects", [])
     if not isinstance(objects_doc, list) or not objects_doc:

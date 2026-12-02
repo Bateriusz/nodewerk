@@ -61,6 +61,14 @@ class Source:
 
 
 @dataclass(frozen=True)
+class BiasRamp:
+    start_tick: int
+    end_tick: int
+    start_value: float
+    end_value: float
+
+
+@dataclass(frozen=True)
 class SurfaceMask:
     sources: tuple[Source, ...]
     mode: str
@@ -69,16 +77,20 @@ class SurfaceMask:
     window: tuple[float, float]
     edge_width: float
     edge_tint: tuple[float, float, float]
+    bias_ramp: BiasRamp | None = None
+    tint_window: tuple[float, float] | None = None
 
     @property
     def operations(self):
         # Charge a conservative per-possible-surface-contact upper bound.
-        return 40+sum(72 + (45 if source.motion else 0) for source in self.sources)
+        return (40+sum(72 + (45 if source.motion else 0) for source in self.sources)
+                +(20 if self.bias_ramp else 0)+(4 if self.tint_window else 0))
 
 
 def parse(doc):
     keys = {"sources", "mode", "scale", "bias", "window", "edge_width", "edge_tint"}
-    if not isinstance(doc, Mapping) or set(doc) != keys:
+    optional={"bias_ramp","tint_window"}
+    if not isinstance(doc, Mapping) or not keys<=set(doc)<=keys|optional:
         raise ValueError("surface_mask requires sources, mode, scale, bias, window, edge_width and edge_tint")
     if doc["mode"] not in ("linear", "sine", "repeat"):
         raise ValueError("surface_mask mode must be linear, sine or repeat")
@@ -109,7 +121,18 @@ def parse(doc):
         sources.append(Source(center, core, _scalar(value["strength"], "surface_mask strength"), motion))
     scale = _scalar(doc["scale"], "surface_mask scale")
     bias = _scalar(doc["bias"], "surface_mask bias")
-    if abs(bias) + abs(scale)*sum(abs(p.strength) for p in sources) > LIMIT:
+    ramp=None
+    if "bias_ramp" in doc:
+        r=doc["bias_ramp"]
+        if not isinstance(r,Mapping) or set(r)!={"start_tick","end_tick","start_value","end_value"}:
+            raise ValueError("surface_mask bias_ramp requires exact start/end ticks and values")
+        start,end=r["start_tick"],r["end_tick"]
+        if type(start) is not int or type(end) is not int or not 0<=start<end<=0xfffffffe:
+            raise ValueError("surface_mask bias_ramp ticks must be strictly ordered uint32 action ticks")
+        a,b=(_scalar(r[k],"surface_mask bias_ramp value") for k in ("start_value","end_value"))
+        ramp=BiasRamp(start,end,a,b)
+    max_bias=max(abs(bias),abs(ramp.start_value),abs(ramp.end_value)) if ramp else abs(bias)
+    if max_bias + abs(scale)*sum(abs(p.strength) for p in sources) > LIMIT:
         raise ValueError("surface_mask potential leaves the numerical envelope")
     window = doc["window"]
     if not isinstance(window, list) or len(window) != 2:
@@ -125,7 +148,37 @@ def parse(doc):
     tint = _vector(doc["edge_tint"], "surface_mask edge_tint")
     if any(not 0 <= x <= 1 for x in tint):
         raise ValueError("surface_mask edge tint must be in [0,1]")
-    return SurfaceMask(tuple(sources), doc["mode"], scale, bias, (lo, hi), edge, tint)
+    color_window=None
+    if "tint_window" in doc:
+        window=doc["tint_window"]
+        if edge:
+            raise ValueError("surface_mask tint_window and nonzero edge_width are mutually exclusive")
+        if not isinstance(window,list) or len(window)!=2:
+            raise ValueError("surface_mask tint_window must have two ordered endpoints")
+        a,b=(_scalar(x,"surface_mask tint_window") for x in window)
+        if not lower<=a<b<=upper:
+            raise ValueError("surface_mask tint_window endpoints are outside the mode or collapsed")
+        color_window=(a,b)
+    return SurfaceMask(tuple(sources), doc["mode"], scale, bias, (lo, hi), edge, tint,ramp,color_window)
+
+
+def bias_at(mask: SurfaceMask, tick):
+    """The same rounded affine action-time value used by point and proof."""
+    r=mask.bias_ramp
+    if r is None:return mask.bias
+    at=int(tick)
+    if at<=r.start_tick:return r.start_value
+    if at>=r.end_tick:return r.end_value
+    fraction=_f32(_f32(at-r.start_tick)/_f32(r.end_tick-r.start_tick))
+    bias=_f32(r.start_value+_f32(_f32(r.end_value-r.start_value)*fraction))
+    return min(max(r.start_value,r.end_value),max(min(r.start_value,r.end_value),bias))
+
+
+def bias_expression(mask, tick, literal):
+    r=mask.bias_ramp
+    if r is None:return literal(mask.bias)
+    return (f"maskBiasRamp({tick},{r.start_tick}u,{r.end_tick}u,"
+            f"{literal(r.start_value)},{literal(r.end_value)})")
 
 
 def source_center(source: Source, tick):
@@ -153,7 +206,7 @@ def weight(mask: SurfaceMask, point, tick):
         distance = _f32(math.sqrt(_f32(_f32(x+y)+z)))
         attenuation = _f32(source.core/max(source.core,distance))
         potential = _f32(potential + _f32(source.strength*attenuation))
-    value = _f32(_f32(potential*mask.scale)+mask.bias)
+    value = _f32(_f32(potential*mask.scale)+bias_at(mask,tick))
     if mask.mode == "sine":
         value = _f32(math.sin(_f32(tau * _f32(value-math.floor(value)))))
     elif mask.mode == "repeat":
@@ -161,6 +214,8 @@ def weight(mask: SurfaceMask, point, tick):
     lo, hi = mask.window
     if not lo <= value <= hi:
         return None
+    if mask.tint_window:
+        return float(mask.tint_window[0]<value<mask.tint_window[1])
     if not mask.edge_width:
         return 0.0
     edge = min(_f32(value-lo), _f32(hi-value))
@@ -186,6 +241,13 @@ def emit(scene, literal):
     rows.extend(f"case {index}u:" for index, _ in active)
     rows.append("return true;default:return false;}}")
     rows.append("float maskFlush(float v){return (asuint(v)&0x7f800000u)==0u?0.0:v;}")
+    if any(m.bias_ramp for _,m in active):
+        rows.append("float maskBiasRamp(uint tick,uint first,uint last,float a,float b){"
+                    "if(tick<=first)return a;if(tick>=last)return b;"
+                    "precise float fraction=maskFlush(float(tick-first)/float(last-first));"
+                    "precise float slope=maskFlush(b-a);"
+                    "precise float v=maskFlush(a+maskFlush(slope*fraction));"
+                    "return clamp(v,min(a,b),max(a,b));}")
     rows.append("float maskWrap(float v){precise float lo=floor(v),r=v-lo;return maskFlush(r);}")
     rows.append("float3 maskFlush3(float3 v){return float3(maskFlush(v.x),maskFlush(v.y),maskFlush(v.z));}")
     rows.append("[noinline] float maskTimedSin(float phase){"
@@ -210,7 +272,7 @@ def emit(scene, literal):
             rows.append(f"precise float3 center{i}=maskFlush3({expression});"
                         f"precise float gain{i}=maskFlush({core}/max({core},filmMaskDistance(p,center{i})));"
                         f"f=maskFlush(f+maskFlush(({strength})*gain{i}));")
-        rows.append(f"f=maskFlush(maskFlush(f*({literal(mask.scale)}))+({literal(mask.bias)}));")
+        rows.append(f"f=maskFlush(maskFlush(f*({literal(mask.scale)}))+({bias_expression(mask,'a',literal)}));")
         if mask.mode == "sine":
             rows.append("f=maskFlush(sin(maskFlush(6.28318530718*maskWrap(f))));")
         elif mask.mode == "repeat":
@@ -219,6 +281,9 @@ def emit(scene, literal):
         rows.append(f"if(!(f>=({lo}) && f<=({hi})))return float4(0,0,0,-1);")
         edge = (f"saturate(maskFlush(1-maskFlush(min(maskFlush(f-({lo})),maskFlush(({hi})-f))/{literal(mask.edge_width)})))"
                 if mask.edge_width > 0 else "0")
+        if mask.tint_window:
+            start,end=map(literal,mask.tint_window)
+            edge=f"((f>({start}) && f<({end}))?1.0:0.0)"
         rows.append(f"return float4({literal(mask.edge_tint)},{edge});}}")
     rows.append("default:return float4(0,0,0,0);}}")
     return "\n".join(rows)

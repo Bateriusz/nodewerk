@@ -441,6 +441,77 @@
       "license": "CC-BY-SA-3.0"
     },
     {
+      "feature": "Reference-informed regular carrier and centered lattice_b layers",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p06/s018",
+      "reachable_dependencies": [
+        "p06/s018",
+        "p06/s019",
+        "p06/s022",
+        "p06/s020",
+        "p06/s024",
+        "p06/s032"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/altona/main/wz4lib/basic_ops.ops:AnyType.Store",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_mesh_ops.ops:Wz4Mesh.Grid",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_mesh_ops.ops:Wz4Mesh.Multiply",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_mesh_ops.ops:Wz4Mesh.Transform",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_mesh_ops.ops:Wz4Mesh.Cube"
+      ],
+      "scene_objects": [
+        "lattice_b_web_00",
+        "lattice_b_web_02"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Reference-informed lattice_b camera and field phase",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p09/s015",
+      "reachable_dependencies": [
+        "p09/s015",
+        "p09/s022",
+        "p09/s018",
+        "p09/s028"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Clip",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Camera",
+        "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:Wz4Render.ModSlice",
+        "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:ModShader.SphereSlicer"
+      ],
+      "scene_objects": [
+        "lattice_b_web_01"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Reference-informed unshadowed front, middle and back diffuse lighting",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p09/s026",
+      "reachable_dependencies": [
+        "p09/s026",
+        "p09/s063",
+        "p09/s023"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Render",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_modmtrl_ops.ops:Wz4Render.ModLight",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_modmtrlmod_ops.ops:ModShader.Phong"
+      ],
+      "scene_objects": [
+        "lattice_b_web_00"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
       "feature": "Depth and cell silhouettes via bounded geometry displacement",
       "provenance": "independently_authored",
       "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",

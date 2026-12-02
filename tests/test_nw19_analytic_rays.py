@@ -118,15 +118,55 @@ def original_ray(oracle,tick,x,y,name):
     return subject,o,d,(far-near)*scale,covered
 
 
-def test_original_cube_K_against_independent_analytic_interval_truth():
+def _frozen_r14_lattice_k(tmp_path):
+    """Compile the two original R14 lattice objects with their exact test pose.
+
+    The new source-derived production shot deliberately changes these.
+    These values are the prior public graph's editable recipe, material and
+    interpolated camera at the witness, never validation captures or results.
+    """
+    from nw15.model import World, ball, box, camera, repeated, scale, shape, turn
+    world=World("R14 lattice K geometry control",28)
+    material=world.material("carrier",(.41,.63,.048),roughness=.43,metallic=.12,specular=.30)
+    offsets=((-2.5,1.6,192.7),(2.3,-1.4,190.2),(.3,2.7,194.1),(.2,-1.6,194.2))
+    directions=((1.3,-.4,.8),(.7,.82,-1.2),(1.2,.45,.83),(-.78,-.31,1.44))
+    strengths=(1.1,.84,-.32,1.07)
+    source_specs=[{"center":list(p),"core":1.+.12*(i%3),"strength":strengths[i],
+                  "motion":{"amplitude":list(directions[i]),"period_ticks":102857 if i%2==0 else 123429,
+                            "phase_turns":i*.25}} for i,p in enumerate(offsets)]
+    world.materials[0]["surface_mask"]={"sources":source_specs,"mode":"repeat","scale":2.42,"bias":.13,
+                                       "window":[.18,.67],"edge_width":.05,"edge_tint":[.81,.98,.18]}
+    for id,axis,angle in (("lattice_b_web_01","x",85),("lattice_b_web_02","y",90)):
+        plates=repeated(box(4.,3.3,.028),(1,1,13),(1.,1.,.52))
+        clip=scale(ball(1),3.7,2.64,3.3)
+        world.add(id,material,shape("intersection",turn(plates,axis,angle),clip),(0,0,192),rotation=(3,8,2))
+    pose=camera("lattice_b",0,28,(-.31230293715535223,1.788418391592752,185.36445126134183),
+                (.29662451041206067,.04030440322568179,192.1780768372723),fov=44)
+    pose["projection"].update(near=.04,far=50,aspect=1.777777778)
+    world.shots.append(pose)
+    geometry,scene=world.documents()
+    scene["bounds"]={"minimum":[-26,-40,164],"maximum":[26,28,220]}
+    production={"rendering":{"width":1920,"height":1080,"work_profile":"production-v1","samples":1,
+          "max_steps":112,"max_distance":50,"shadows":False,"reflection_bounces":0,"epsilon":.002,
+          "miss_radiance":[.0,.0,.0]}}
+    path=tmp_path/"r14-lattice-k.nwgraph"
+    path.write_text(nw13_film.import_graph(geometry,scene,production,source_name=str(path)),encoding="utf-8")
+    graph=nw03_compiler.load_graph(path)
+    return nw13_film.FrameOracle(graph,graph.nodes["film"])
+
+
+def test_original_cube_K_against_independent_analytic_interval_truth(tmp_path):
     doc=nw03_compiler.load_graph(ROOT/"productions/nw19/the-cube.nwgraph")
-    oracle=nw13_film.FrameOracle(doc,doc.nodes["film"]);r=oracle.renderer
-    assert r.max_steps==112
+    approach=nw13_film.FrameOracle(doc,doc.nodes["film"])
+    lattice=_frozen_r14_lattice_k(tmp_path)
     # Public original witnesses, not the enlarged validation-J geometry.
     cases=((480000,748,300,"approach_web_00",9.514165025453083,9.51506131931941),
            (1080000,1084,996,"lattice_b_web_02",7.805410541584872,7.818500929548292),
            (1080000,1144,996,"lattice_b_web_01",8.03974721851308,None))
     for tick,x,y,name,sdf_hit,expected in cases:
+        oracle=approach if name.startswith("approach_") else lattice
+        r=oracle.renderer
+        assert r.max_steps==112
         subject,o,d,limit,coverage=original_ray(oracle,tick,x,y,name)
         assert r._march_bounded(subject.node,o,d,limit,coverage=coverage)==(None,True)
         for steps in (448,8192):

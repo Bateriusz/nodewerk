@@ -401,159 +401,96 @@
     {
       "id": "lattice_b_carrier",
       "base_color": [
-        0.41,
-        0.63,
-        0.048,
-        1
+        1.0,
+        1.0,
+        1.0,
+        1.0
       ],
       "roughness": 0.43,
-      "metallic": 0.12,
-      "specular": 0.3,
+      "metallic": 0.0,
+      "specular": 0.0,
       "emission": [
-        0.1752,
-        0.2676,
-        0.02316
+        0.0,
+        0.0,
+        0.0
       ],
+      "diffuse_lobes": {
+        "ambient": [
+          0.015686275,
+          0.141176471,
+          0.156862745
+        ],
+        "bindings": [
+          {
+            "light": "lattice_b_key",
+            "middle": [
+              0.021686275,
+              0.007686275,
+              0.015921569
+            ],
+            "back": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "linear_range": 84.274993896
+          },
+          {
+            "light": "lattice_b_fill",
+            "middle": [
+              0.149019608,
+              0.0,
+              0.0
+            ],
+            "back": [
+              0.211764706,
+              0.062745098,
+              0.0
+            ],
+            "toward": [
+              -1.0,
+              0.690000057,
+              0.090000004
+            ]
+          }
+        ]
+      },
       "surface_mask": {
         "sources": [
           {
             "center": [
-              -2.5,
-              1.6,
-              192.7
+              0.0,
+              0.0,
+              192
             ],
-            "core": 1.0,
-            "strength": 1.1,
-            "motion": {
-              "amplitude": [
-                1.3,
-                -0.4,
-                0.8
-              ],
-              "period_ticks": 102857,
-              "phase_turns": 0.0
-            }
-          },
-          {
-            "center": [
-              2.3,
-              -1.4,
-              190.2
-            ],
-            "core": 1.12,
-            "strength": 0.84,
-            "motion": {
-              "amplitude": [
-                0.7,
-                0.82,
-                -1.2
-              ],
-              "period_ticks": 123429,
-              "phase_turns": 0.25
-            }
-          },
-          {
-            "center": [
-              0.3,
-              2.7,
-              194.1
-            ],
-            "core": 1.24,
-            "strength": -0.32,
-            "motion": {
-              "amplitude": [
-                1.2,
-                0.45,
-                0.83
-              ],
-              "period_ticks": 102857,
-              "phase_turns": 0.5
-            }
-          },
-          {
-            "center": [
-              0.2,
-              -1.6,
-              194.2
-            ],
-            "core": 1.0,
-            "strength": 1.07,
-            "motion": {
-              "amplitude": [
-                -0.78,
-                -0.31,
-                1.44
-              ],
-              "period_ticks": 123429,
-              "phase_turns": 0.75
-            }
+            "core": 0.001953125,
+            "strength": 1.0
           }
         ],
         "mode": "repeat",
-        "scale": 2.42,
-        "bias": 0.13,
+        "scale": 7692.800292969,
+        "bias": 0.5,
+        "bias_ramp": {
+          "start_tick": 987431,
+          "end_tick": 1316574,
+          "start_value": 0.5,
+          "end_value": 0.0
+        },
         "window": [
-          0.18,
-          0.67
+          0.079999998,
+          0.185000002
         ],
-        "edge_width": 0.05,
+        "tint_window": [
+          0.165000003,
+          0.185000002
+        ],
+        "edge_width": 0.0,
         "edge_tint": [
-          0.81,
-          0.98,
-          0.18
+          0.643137255,
+          0.0,
+          0.454901961
         ]
       }
-    },
-    {
-      "id": "lattice_b_hoops",
-      "base_color": [
-        0.11,
-        0.26,
-        0.23,
-        1
-      ],
-      "roughness": 0.65,
-      "metallic": 0,
-      "specular": 0.24,
-      "emission": [
-        0.0381,
-        0.0846,
-        0.0753
-      ]
-    },
-    {
-      "id": "lattice_b_core",
-      "base_color": [
-        0.2,
-        0.41,
-        0.06,
-        1
-      ],
-      "roughness": 0.58,
-      "metallic": 0,
-      "specular": 0.22,
-      "emission": [
-        0.19,
-        0.3895,
-        0.057
-      ]
-    },
-    {
-      "id": "lattice_b_glint",
-      "base_color": [
-        0.9,
-        0.4,
-        0.11,
-        1
-      ],
-      "roughness": 0.59,
-      "metallic": 0,
-      "specular": 0.24,
-      "emission": [
-        0.3,
-        0.09,
-        0.013
-      ]
     },
     {
       "id": "tilt_carrier",
@@ -2135,33 +2072,33 @@
       "id": "lattice_b_key",
       "type": "point",
       "position": [
-        2.4,
-        3.1,
-        188.2
+        0.774999976,
+        -0.969999969,
+        171.585000992
       ],
       "color": [
-        0.71,
-        1,
-        0.92
+        1.304999948,
+        0.593647035,
+        0.092117643
       ],
-      "intensity": 73,
-      "range": 20
+      "intensity": 1.0,
+      "range": 1.0
     },
     {
       "id": "lattice_b_fill",
       "type": "point",
       "position": [
-        -4.8,
-        1.7,
-        188.7
+        0.0,
+        0.0,
+        192
       ],
       "color": [
-        0.3,
-        0.52,
-        1
+        0.141176471,
+        0.250980392,
+        0.250980392
       ],
-      "intensity": 29,
-      "range": 17
+      "intensity": 1.0,
+      "range": 1.0
     },
     {
       "id": "tilt_key",
@@ -3813,9 +3750,9 @@
           192
         ],
         "rotation": [
-          3,
-          8,
-          2
+          0,
+          0,
+          0
         ],
         "scale": [
           1,
@@ -3837,9 +3774,9 @@
           192
         ],
         "rotation": [
-          3,
-          8,
-          2
+          0,
+          0,
+          0
         ],
         "scale": [
           1,
@@ -3859,270 +3796,6 @@
           0,
           0,
           192
-        ],
-        "rotation": [
-          3,
-          8,
-          2
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_00",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          0.0,
-          0.1,
-          190.58
-        ],
-        "rotation": [
-          0,
-          4,
-          0.0
-        ],
-        "scale": [
-          1.0,
-          1.0,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_01",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          0.116207032,
-          0.054030231,
-          191.25
-        ],
-        "rotation": [
-          4,
-          7,
-          -0.7
-        ],
-        "scale": [
-          1.077474486,
-          1.077474486,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_02",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          0.1891568,
-          -0.041614684,
-          191.98
-        ],
-        "rotation": [
-          8,
-          10,
-          -1.4
-        ],
-        "scale": [
-          1.141482193,
-          1.141482193,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_03",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          0.191694257,
-          -0.09899925,
-          192.88
-        ],
-        "rotation": [
-          12,
-          13,
-          -2.1
-        ],
-        "scale": [
-          1.180897165,
-          1.180897165,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_04",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          0.122874852,
-          -0.065364362,
-          193.98
-        ],
-        "rotation": [
-          16,
-          16,
-          -2.8
-        ],
-        "scale": [
-          1.188868208,
-          1.188868208,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_05",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          0.008316132,
-          0.028366219,
-          195.2
-        ],
-        "rotation": [
-          20,
-          19,
-          -3.5
-        ],
-        "scale": [
-          1.16400978,
-          1.16400978,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_06",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          -0.109338209,
-          0.096017029,
-          196.68
-        ],
-        "rotation": [
-          24,
-          22,
-          -4.2
-        ],
-        "scale": [
-          1.110642823,
-          1.110642823,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_07",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          -0.186292159,
-          0.075390225,
-          198.15
-        ],
-        "rotation": [
-          28,
-          25,
-          -4.9
-        ],
-        "scale": [
-          1.038043697,
-          1.038043697,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_hoop_08",
-      "parent": null,
-      "material": "lattice_b_hoops",
-      "geometry": "cube_back_hoop",
-      "transform": {
-        "position": [
-          -0.19390014,
-          -0.014550003,
-          200.0
-        ],
-        "rotation": [
-          32,
-          28,
-          -5.6
-        ],
-        "scale": [
-          0.958831735,
-          0.958831735,
-          1
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_warm_seed",
-      "parent": null,
-      "material": "lattice_b_core",
-      "geometry": "cube_core_seed",
-      "transform": {
-        "position": [
-          0,
-          0.03,
-          192
-        ],
-        "rotation": [
-          0,
-          0,
-          0
-        ],
-        "scale": [
-          1.55,
-          1.28,
-          1.48
-        ]
-      },
-      "tracks": []
-    },
-    {
-      "id": "lattice_b_luminous_ring",
-      "parent": null,
-      "material": "lattice_b_glint",
-      "geometry": "lattice_b_luminous_ring",
-      "transform": {
-        "position": [
-          0,
-          0.1,
-          192.55
         ],
         "rotation": [
           0,
@@ -10722,13 +10395,13 @@
           "start_tick": 987431,
           "end_tick": 1316574,
           "position": [
-            -2.567469567,
-            1.42,
-            185.380475846
+            -9.884484771,
+            -10.286241915,
+            181.863916532
           ],
           "target": [
             0.0,
-            0.25,
+            0.0,
             192.0
           ],
           "up": [
@@ -10743,117 +10416,585 @@
               {
                 "tick": 987431,
                 "value": [
-                  -2.567469567,
-                  1.42,
-                  185.380475846
+                  -9.884484771,
+                  -10.286241915,
+                  181.863916532
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1014859,
+                "tick": 992574,
                 "value": [
-                  -1.886188925,
-                  1.555612875,
-                  185.293530304
+                  -9.615187853,
+                  -10.089686231,
+                  181.609654764
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1042288,
+                "tick": 997716,
                 "value": [
-                  -1.212162171,
-                  1.674166667,
-                  185.27503849
+                  -9.336861311,
+                  -9.892839312,
+                  181.363804231
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1002859,
+                "value": [
+                  -9.049818522,
+                  -9.69574771,
+                  181.12674699
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1008002,
+                "value": [
+                  -8.754388757,
+                  -9.498458823,
+                  180.898854874
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1013145,
+                "value": [
+                  -8.450916888,
+                  -9.301020917,
+                  180.680488906
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1018288,
+                "value": [
+                  -8.139763077,
+                  -9.103483157,
+                  180.471998733
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1023431,
+                "value": [
+                  -7.821302451,
+                  -8.905895638,
+                  180.273722062
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1028574,
+                "value": [
+                  -7.495924752,
+                  -8.708309412,
+                  180.085984107
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1033717,
+                "value": [
+                  -7.164033981,
+                  -8.510776522,
+                  179.909097056
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1038859,
+                "value": [
+                  -6.826048014,
+                  -8.313350037,
+                  179.743359538
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1044002,
+                "value": [
+                  -6.482398211,
+                  -8.11608409,
+                  179.589056112
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1049145,
+                "value": [
+                  -6.133529006,
+                  -7.919033914,
+                  179.44645676
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1054288,
+                "value": [
+                  -5.779897484,
+                  -7.722255882,
+                  179.315816403
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1059431,
+                "value": [
+                  -5.421972941,
+                  -7.525807553,
+                  179.197374423
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1064574,
+                "value": [
+                  -5.060236435,
+                  -7.329747712,
+                  179.091354204
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1069717,
                 "value": [
-                  -0.552123188,
-                  1.766385389,
-                  185.322788008
+                  -4.695180324,
+                  -7.134136424,
+                  178.997962683
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1097145,
+                "tick": 1074859,
                 "value": [
-                  0.087552961,
-                  1.825154347,
-                  185.433917028
+                  -4.327307788,
+                  -6.939035079,
+                  178.917389923
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1124574,
+                "tick": 1080002,
                 "value": [
-                  0.700911448,
-                  1.84593772,
-                  185.60496279
+                  -3.957132345,
+                  -6.744506447,
+                  178.849808691
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1085145,
+                "value": [
+                  -3.585177357,
+                  -6.550614734,
+                  178.795374066
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1090288,
+                "value": [
+                  -3.211975521,
+                  -6.357425644,
+                  178.754223045
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1095431,
+                "value": [
+                  -2.838068356,
+                  -6.165006438,
+                  178.726474183
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1100574,
+                "value": [
+                  -2.464005686,
+                  -5.973426003,
+                  178.712227238
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1105717,
+                "value": [
+                  -2.090345107,
+                  -5.782754922,
+                  178.711562831
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1110860,
+                "value": [
+                  -1.717651458,
+                  -5.59306555,
+                  178.724542136
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1116002,
+                "value": [
+                  -1.346496279,
+                  -5.404432091,
+                  178.751206571
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1121145,
+                "value": [
+                  -0.977457275,
+                  -5.216930685,
+                  178.791577513
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1126288,
+                "value": [
+                  -0.611117765,
+                  -5.030639493,
+                  178.845656032
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1131431,
+                "value": [
+                  -0.248066144,
+                  -4.845638799,
+                  178.913422638
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1136574,
+                "value": [
+                  0.111104669,
+                  -4.662011102,
+                  178.994837039
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1141717,
+                "value": [
+                  0.465797772,
+                  -4.479841231,
+                  179.089837931
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1146860,
+                "value": [
+                  0.815412824,
+                  -4.299216451,
+                  179.198342785
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1152003,
                 "value": [
-                  1.282473107,
-                  1.827,
-                  185.831915798
+                  1.159346584,
+                  -4.120226592,
+                  179.320247665
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1179431,
+                "tick": 1157145,
                 "value": [
-                  1.827283342,
-                  1.769422167,
-                  186.110279008
+                  1.496993447,
+                  -3.942964171,
+                  179.45542705
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1206860,
+                "tick": 1162288,
                 "value": [
-                  2.330954087,
-                  1.676918461,
-                  186.435131254
+                  1.827745971,
+                  -3.767524535,
+                  179.603733679
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1167431,
+                "value": [
+                  2.150995399,
+                  -3.594006001,
+                  179.764998406
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1172574,
+                "value": [
+                  2.46613217,
+                  -3.42251002,
+                  179.939030067
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1177717,
+                "value": [
+                  2.772546424,
+                  -3.253141335,
+                  180.125615366
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1182860,
+                "value": [
+                  3.069628488,
+                  -3.086008164,
+                  180.324518767
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1188003,
+                "value": [
+                  3.356769357,
+                  -2.921222388,
+                  180.535482399
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1193145,
+                "value": [
+                  3.633361149,
+                  -2.758899755,
+                  180.758225973
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1198288,
+                "value": [
+                  3.898797555,
+                  -2.599160096,
+                  180.992446708
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1203431,
+                "value": [
+                  4.152474257,
+                  -2.442127558,
+                  181.237819258
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1208574,
+                "value": [
+                  4.393789337,
+                  -2.287930854,
+                  181.493995657
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1213717,
+                "value": [
+                  4.622143655,
+                  -2.136703527,
+                  181.76060526
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1218860,
+                "value": [
+                  4.836941202,
+                  -1.98858424,
+                  182.037254689
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1224003,
+                "value": [
+                  5.037589429,
+                  -1.843717082,
+                  182.323527782
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1229146,
+                "value": [
+                  5.223499541,
+                  -1.7022519,
+                  182.618985541
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1234288,
                 "value": [
-                  2.789698459,
-                  1.555473701,
-                  186.801194127
+                  5.394086766,
+                  -1.56434465,
+                  182.923166077
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1261717,
+                "tick": 1239431,
                 "value": [
-                  3.20035785,
-                  1.412833333,
-                  187.202901494
+                  5.548770573,
+                  -1.430157789,
+                  183.235584543
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1289146,
+                "tick": 1244574,
                 "value": [
-                  3.560421261,
-                  1.257887923,
-                  187.634470835
+                  5.686974869,
+                  -1.299860677,
+                  183.555733075
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1249717,
+                "value": [
+                  5.808128138,
+                  -1.173630031,
+                  183.883080702
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1254860,
+                "value": [
+                  5.911663548,
+                  -1.051650398,
+                  184.217073254
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1260003,
+                "value": [
+                  5.997018991,
+                  -0.93411468,
+                  184.557133251
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1265146,
+                "value": [
+                  6.063637091,
+                  -0.821224689,
+                  184.902659764
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1270288,
+                "value": [
+                  6.11096513,
+                  -0.713191762,
+                  185.253028253
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1275431,
+                "value": [
+                  6.138454928,
+                  -0.610237411,
+                  185.607590376
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1280574,
+                "value": [
+                  6.145562648,
+                  -0.512594045,
+                  185.965673751
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1285717,
+                "value": [
+                  6.13174852,
+                  -0.42050574,
+                  186.326581691
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1290860,
+                "value": [
+                  6.096476495,
+                  -0.334229086,
+                  186.689592873
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1296003,
+                "value": [
+                  6.0392138,
+                  -0.254034102,
+                  187.053960957
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1301146,
+                "value": [
+                  5.959430399,
+                  -0.180205239,
+                  187.418914144
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1306289,
+                "value": [
+                  5.856598352,
+                  -0.113042472,
+                  187.78365465
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1311431,
+                "value": [
+                  5.730191053,
+                  -0.052862489,
+                  188.147358101
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1316574,
                 "value": [
-                  3.868036806,
-                  1.1,
-                  188.089975541
+                  5.579682341,
+                  0.0,
+                  188.509172829
                 ],
                 "interpolation": "linear"
               }
@@ -10867,125 +11008,593 @@
                 "tick": 987431,
                 "value": [
                   0.0,
-                  0.25,
+                  0.0,
                   192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1014859,
+                "tick": 992574,
                 "value": [
-                  0.098961584,
-                  0.228610767,
-                  192.065438939
+                  0.03125,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1042288,
+                "tick": 997716,
                 "value": [
-                  0.191770215,
-                  0.168103061,
-                  192.123673961
+                  0.0625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1002859,
+                "value": [
+                  0.09375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1008002,
+                "value": [
+                  0.125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1013145,
+                "value": [
+                  0.15625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1018288,
+                "value": [
+                  0.1875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1023431,
+                "value": [
+                  0.21875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1028574,
+                "value": [
+                  0.25,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1033717,
+                "value": [
+                  0.28125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1038859,
+                "value": [
+                  0.3125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1044002,
+                "value": [
+                  0.34375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1049145,
+                "value": [
+                  0.375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1054288,
+                "value": [
+                  0.40625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1059431,
+                "value": [
+                  0.4375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1064574,
+                "value": [
+                  0.46875,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1069717,
                 "value": [
-                  0.272655504,
-                  0.078830591,
-                  192.168294197
+                  0.5,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1097145,
+                "tick": 1074859,
                 "value": [
-                  0.336588394,
-                  -0.023930887,
-                  192.19438758
+                  0.53125,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1124574,
+                "tick": 1080002,
                 "value": [
-                  0.379593848,
-                  -0.122597458,
-                  192.199081592
+                  0.5625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1085145,
+                "value": [
+                  0.59375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1090288,
+                "value": [
+                  0.625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1095431,
+                "value": [
+                  0.65625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1100574,
+                "value": [
+                  0.6875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1105717,
+                "value": [
+                  0.71875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1110860,
+                "value": [
+                  0.75,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1116002,
+                "value": [
+                  0.78125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1121145,
+                "value": [
+                  0.8125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1126288,
+                "value": [
+                  0.84375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1131431,
+                "value": [
+                  0.875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1136574,
+                "value": [
+                  0.90625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1141717,
+                "value": [
+                  0.9375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1146860,
+                "value": [
+                  0.96875,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1152003,
                 "value": [
-                  0.398997995,
-                  -0.200285904,
-                  192.181859485
+                  1.0,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1179431,
+                "tick": 1157145,
                 "value": [
-                  0.393594379,
-                  -0.243702654,
-                  192.144617176
+                  1.03125,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1206860,
+                "tick": 1162288,
                 "value": [
-                  0.363718971,
-                  -0.245418501,
-                  192.091454525
+                  1.0625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1167431,
+                "value": [
+                  1.09375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1172574,
+                "value": [
+                  1.125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1177717,
+                "value": [
+                  1.15625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1182860,
+                "value": [
+                  1.1875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1188003,
+                "value": [
+                  1.21875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1193145,
+                "value": [
+                  1.25,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1198288,
+                "value": [
+                  1.28125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1203431,
+                "value": [
+                  1.3125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1208574,
+                "value": [
+                  1.34375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1213717,
+                "value": [
+                  1.375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1218860,
+                "value": [
+                  1.40625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1224003,
+                "value": [
+                  1.4375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1229146,
+                "value": [
+                  1.46875,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1234288,
                 "value": [
-                  0.311229279,
-                  -0.205139839,
-                  192.028224002
+                  1.5,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1261717,
+                "tick": 1239431,
                 "value": [
-                  0.239388858,
-                  -0.129758906,
-                  191.961886407
+                  1.53125,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
-                "tick": 1289146,
+                "tick": 1244574,
                 "value": [
-                  0.152664397,
-                  -0.032174425,
-                  191.89974459
+                  1.5625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1249717,
+                "value": [
+                  1.59375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1254860,
+                "value": [
+                  1.625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1260003,
+                "value": [
+                  1.65625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1265146,
+                "value": [
+                  1.6875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1270288,
+                "value": [
+                  1.71875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1275431,
+                "value": [
+                  1.75,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1280574,
+                "value": [
+                  1.78125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1285717,
+                "value": [
+                  1.8125,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1290860,
+                "value": [
+                  1.84375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1296003,
+                "value": [
+                  1.875,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1301146,
+                "value": [
+                  1.90625,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1306289,
+                "value": [
+                  1.9375,
+                  0.0,
+                  192.0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 1311431,
+                "value": [
+                  1.96875,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               },
               {
                 "tick": 1316574,
                 "value": [
-                  0.056448003,
-                  0.070915546,
-                  191.848639501
+                  2.0,
+                  0.0,
+                  192.0
                 ],
                 "interpolation": "linear"
               }
             ]
           },
           "projection": {
-            "fov_degrees": 44,
-            "near": 0.04,
-            "far": 50,
+            "fov_degrees": 67.380135052,
+            "near": 0.125,
+            "far": 1024.0,
             "aspect": 1.777777778
           }
         },

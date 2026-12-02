@@ -61,7 +61,7 @@
       "start_tick": 987431,
       "end_tick": 1316574,
       "sample_tick": 1069717,
-      "carrier": "lobed",
+      "carrier": "source_lattice",
       "palette": "mint",
       "phase_remap": "repeat",
       "cut": true

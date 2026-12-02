@@ -17,6 +17,7 @@ import nw13_particles as particles
 import nw13_scene as scenes
 import nwp_package as nwp
 import film_surface_mask
+import film_diffuse_lobes
 import film_ray_analytic
 import film_ray_intervals
 import film_title_layers
@@ -809,6 +810,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     if titles:
         composite+="    color=filmTitlePixel(color,pixel.xy,t);\n"
     template=template.replace("/* FILM_TITLE_COMPOSITE */",composite)
+    template=_specialize_once(template,"    /* FILM_DIFFUSE_LOBES */\n",film_diffuse_lobes.emit(scene,_literal,production))
     return template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],

@@ -81,3 +81,38 @@ clipped nearer surface to a farther accepted surface, and checks other-object
 and color behavior. Its ordinary compile/export shader and Guide/DXR
 lowerings are covered. Real hosted Windows playback, reconstruction and
 artistic sphere/cell appearance remain separate evidence.
+
+
+## Authored bias ramp and independent tint
+
+An optional `bias_ramp` introduces a bounded linear transition between
+`start_tick` and `end_tick` in **action** ticks. It uses
+`start_value` before, and `end_value` after the transition. Values and
+interpolation follow the existing binary32 contract. The point sampler
+and conservative interval certificate resolve the same ramp at the same
+tick. Static `bias` without a ramp is unchanged. The parser bounds
+the numerical envelope for both ramp endpoints and the base bias.
+
+With `edge_width: 0`, an optional `tint_window: [lo, hi]` selects full
+tint strictly inside its interval, independently of the inclusive
+visibility window. Coverage does not widen or narrow. A nonzero
+`edge_width` and a separate tint interval are mutually exclusive.
+
+## Optional diffuse light response
+
+A material can select `diffuse_lobes` with an RGB `ambient` and up to
+eight unique named `bindings`. Every binding uses the front color and
+intensity of an ordinary scene light, plus separate RGB `middle` and
+`back` values. Choose exactly one of `toward` (a world-space direction
+toward the source, without a position track) and `linear_range` (a point
+light with linear distance fade and normal position-track handling).
+The material response is a clamped-cosine blend of front, middle and
+back, multiplied by the tinted diffuse base. This deliberately
+unshadowed, diffuse-only mode requires zero specular and metallic.
+Other material paths retain the historical attenuation and shadowing.
+
+Bindings still inherit the named light's frame-prepared intensity and
+presentation-time gates. The material's separate linear range does not
+expand the ordinary light's inverse-square influence or shadow BVH.
+The source is resolved directly in a bounded list, with no added rays
+and no change to the prepared light record or native ABI.
