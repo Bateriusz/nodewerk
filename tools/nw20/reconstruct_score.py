@@ -124,7 +124,7 @@ def main():
         write_song(args.full, slice_score(notes, 0, timeline["durationTicks"]))
         return
     for cue in timeline["primary"]:
-        prefix = ROOT / "productions/nw20" / cue["store"]
+        prefix = ROOT / "productions/nw20" / ("c_outro" if cue["store"] == "; outro" else cue["store"])
         if prefix.with_suffix(".production.json").exists():
             write_song(prefix.with_suffix(".song.json"), slice_score(notes, cue["startTick"], cue["endTick"]))
 

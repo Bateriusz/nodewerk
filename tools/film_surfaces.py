@@ -62,7 +62,20 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if not isinstance(d["objects"], dict) or set(d["objects"]) != set(scene.objects):
         raise ValueError("every analytic object must declare its visible surface")
     layer_blend=d.get("layer_blend")
-    if "layer_blend" in d and layer_blend!="addsmooth":raise ValueError("unsupported surface layer blend")
+    if isinstance(layer_blend,dict):
+        _keys(layer_blend,"mode order alpha diffuse gain")
+        order=layer_blend["order"]
+        if (layer_blend["mode"]!="premultiplied" or not isinstance(order,list)
+                or any(not isinstance(name,str) for name in order)
+                or len(order)!=len(d["objects"]) or set(order)!=set(d["objects"])):
+            raise ValueError("invalid premultiplied layer order")
+        for key in ("alpha","diffuse","gain"):
+            samples=layer_blend[key]
+            if not isinstance(samples,list) or not 1<=len(samples)<=4097:
+                raise ValueError("invalid premultiplied layer samples")
+            for sample in samples:_number(sample,0,1)
+    elif "layer_blend" in d and layer_blend!="addsmooth":
+        raise ValueError("unsupported surface layer blend")
     partition=None
     partition_reflect_x=False
     if "partition" in d:
@@ -192,7 +205,7 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
     if multi:
         time_range = _vec(f["time_range"],2)
         waveform = f["waveform"]
-        if time_range[0]>time_range[1] or waveform not in ("fractional","sine"):
+        if time_range[0]>time_range[1] or waveform not in ("fractional","sine","half_sine"):
             raise ValueError("invalid analytic center time range or waveform")
         if not isinstance(f["centers"], list) or not f["centers"]:
             raise ValueError("analytic field requires nonempty centers")
@@ -395,8 +408,10 @@ def field_value(config, tick, point, local=None, normal=None):
         value+=red*(curves.value(amp,u) if amp else a+(b-a)*u)
     if not math.isfinite(value):
         return None
-    if f["waveform"]=="sine":
-        return (1-math.sin(math.tau*value)) if f["invert_wave"] else math.sin(math.tau*value)
+    if f["waveform"] in ("sine","half_sine"):
+        wave=math.sin(math.tau*value)
+        if f["waveform"]=="half_sine":wave=max(0.,wave)
+        return 1-wave if f["invert_wave"] else wave
     if f["aperture"]:
         value=_float32(value)
         if not math.isfinite(value):
@@ -644,7 +659,7 @@ def specialize(source, config, literal, entry_point):
         constants.append("#define SURFACE_RADIAL_DISTANCE 1")
     if f["centers"]:
         constants.append("#define SURFACE_MULTICENTER 1")
-        if f["waveform"]=="sine":
+        if f["waveform"] in ("sine","half_sine"):
             constants.append("#define SURFACE_WAVE_SINE 1")
         a,b=f["time_range"]
         code=["bool surfacePotential(float3 p,uint tick,out float value){",
@@ -787,7 +802,10 @@ SurfaceSpec surfaceSpec(uint i) { SurfaceSpec s=(SurfaceSpec)0; switch(i) {
                          ("lower","SURFACE_VISIBLE.x"),("upper","SURFACE_VISIBLE.y"),
                          ("tint_low","SURFACE_TINT_INTERVAL.x"),("tint_high","SURFACE_TINT_INTERVAL.y")):
             if key in f["controls"]:defs=defs.replace(expr,"slice_"+key+"(tick)")
-        if f["invert_wave"]:defs=defs.replace("value=sin(", "value=1-sin(")
+        wave="sin(6.283185307179586*value)"
+        if f["waveform"]=="half_sine":wave="saturate("+wave+")"
+        if f["invert_wave"]:wave="1-"+wave
+        defs=defs.replace("value=sin(6.283185307179586*value);","value="+wave+";")
         if f["invert_tint"]:defs=defs.replace("return value>=", "tinted=!tinted;return value>=")
     a,b = source.index("bool traceObject("),source.index("bool trace(", source.index("bool traceObject("))
     source = source[:a]+defs+"\n"+source[b:]
@@ -817,6 +835,16 @@ float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase) {
         source=source.replace("float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase)",
                               "float3 singleSurface(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase)")
         layers=Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surface_layers.hlsl").read_text()
+        blend=config["layer_blend"]
+        if isinstance(blend,dict):
+            ids=list(config["objects"])
+            order=",".join(str(ids.index(name))+"u" for name in blend["order"])
+            prefix=f"static const uint drawOrder[{len(ids)}]={{{order}}};\n"
+            prefix+="\n".join(curves.shader("layer_"+k,blend[k],literal) for k in ("alpha","diffuse","gain"))
+            layers=prefix+"\n"+layers.replace("uint id=0;id<SURFACE_LAYER_OBJECTS;id++","uint slot=0;slot<SURFACE_LAYER_OBJECTS;slot++")
+            layers=layers.replace("ObjectFrame frame=","uint id=drawOrder[slot];ObjectFrame frame=")
+            layers=layers.replace("accumulated+=pixel*(1-accumulated);","accumulated=pixel*layer_diffuse(actionAt(t))+accumulated*(1-layer_alpha(actionAt(t)));")
+            layers=layers.replace("return accumulated;","return accumulated*layer_gain(actionAt(t));")
         source=source.replace("float3 sceneSample(",f"#define SURFACE_LAYER_OBJECTS {len(config['objects'])}u\n"+layers+"\nfloat3 sceneSample(")
     if config["camera_reference"]=="right":
         # Reinterpret the packed axis only after evaluating the actual

@@ -21,13 +21,20 @@ widening coverage aperture, camera and pass parameters.
 
 [`c_pre_d`](seeded-partition-shot.md) is the first isolated seeded partition
 shot. It follows the original full pitch orbit and ordered Bloom, SSAO and DoF.
-The production still uses a silent procedural clock.
 
-There are now seven registered independent visual shots. The unified
-[authoring inputs](score.md) bind the accepted procedural soundtrack to the
-source timeline without changing those shot players. The remaining eight
-shots, eight source overlays, visible Nodewerk credit, one-player assembly,
-and aligned A/V verification are still open.
+All fifteen primary cues now have individual 1080p production manifests and
+cue-aligned excerpts of the accepted score. The last eight are `c_pre_e`,
+`c_break`, `c_post_aa`, `c_post_ab`, `c_post_c`, `c_post_d`, `c_post_e`
+and `c_outro` (source store `; outro`). Their authoring inputs can be
+regenerated with `node tools/nw20/late_shot.mjs <name>` from the pinned
+reference checkout. The camera up vector in `c_post_d` is sampled over 512
+short arcs; high-resolution cellular masks use a 256-square filtered mip.
+The first four of these shots declare higher per-shot work budgets for their
+partition or displacement traversal.
+
+The [assembly inputs](score.md) bind all fifteen visual graphs to the continuous
+score. The eight source overlays, visible Nodewerk credit, single-player assembly,
+and aligned native A/V verification are pending.
 
 ## Baseline and evidence
 

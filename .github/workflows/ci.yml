@@ -250,7 +250,7 @@ jobs:
         for doc in fr-062_party.wz4 fr-062_texts_kb.wz4; do
           git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
         done
-        node --test tools/nw20/{inspect_reference,pilot_reference,timeline}.test.mjs
+        node --test tools/nw20/*.test.mjs
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt

@@ -58,7 +58,7 @@ def test_accepted_procedural_score_cli_and_graph_inputs(isolated):
     assert receipt["score"]["license"] == "CC-BY-SA-3.0" and "paniq" in receipt["score"]["attribution"]
     assert len(receipt["clips"]) == 15 and len(receipt["overlays"]) == 8
     bound = [c for c in receipt["clips"] if c["manifest"]]
-    assert len(bound) == 14 and len({c["graph_sha256"] for c in bound}) == 14
+    assert len(bound) == 15 and len({c["graph_sha256"] for c in bound}) == 15
     assert all(c["manifest"] is None and c["graph_sha256"] is None for c in receipt["overlays"])
     assert receipt["coda"] == {
         "id": "nodewerk-remake-credit", "frame_begin": 10_368_023, "frame_end": 10_464_023,

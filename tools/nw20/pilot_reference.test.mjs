@@ -213,7 +213,7 @@ test("every registered NW-20 shot carries audible music inside its original cue"
   const cues=read("docs/nw20/timeline.json").primary;
   for(const [id,target] of Object.entries(catalog.native)){
     if(!id.startsWith("nw20."))continue;
-    const cue=cues.find(c=>c.store===id.slice(5));
+    const cue=cues.find(c=>(c.store==="; outro"?"c_outro":c.store)===id.slice(5));
     assert.ok(cue,id);
     const production=read(target.manifest);
     const song=read(production.song);

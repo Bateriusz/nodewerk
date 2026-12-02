@@ -40,7 +40,7 @@ function spline(record,channel,t){
 
 export function lateShot(name,root="."){
   const {docs,catalog}=readPinned(root),g=bindStatic(docs[0],catalog),clock=docs[0].options;
-  const cue=timeline(g,clock).primary.find(q=>q.store===(name==="outro"?"; outro":name));
+  const cue=timeline(g,clock).primary.find(q=>q.store===(name==="c_outro"?"; outro":name));
   const closure=g.closure(cue.id),nodes=closure.map(id=>g.byId.get(id));
   assert.ok(closure.every(id=>!g.issues.has(id)));
   const by=n=>nodes.find(r=>r.name===n), params=n=>by(n)?.parameters;
@@ -156,10 +156,24 @@ export function lateShot(name,root="."){
     field.texture={coordinates:"model_triplanar",map:cellMap(params("Cell")),uv_scale:[-scale,scale],amplitude:[f(m[25]),f(m[25])]};
     cfg.screen.ssao.minimum_fade_ticks=[Math.round(.9*duration),duration];
     rotation=t=>[t,0,0];camera=t=>orbit(vec(c,0),...vec(c,14),(25+10*t)*.5,f(c[7]));
+  }else if(name==="c_outro"){
+    assert.equal(flags,39);assert.deepEqual(params("ModMaterial").slice(0,2),[16,1]);
+    delete cfg.objects["sky-shell"];scene.objects=scene.objects.filter(o=>o.id!=="sky-shell");
+    field.waveform="half_sine";
+    const axes=[[0,1,-1],[0,1,1],[0,-1,-1],[1,1,-1]];
+    centers.forEach((center,i)=>{
+      center.motion=reflect(axes[i]).flatMap((a,axis)=>a?[{axis,amplitude:1.5*a,cycles:4,phase_turns:(i+1)/4}]:[]);
+    });
+    const sf=by("Spline"),misc=params("ModMisc");
+    const envelope=u=>spline(sf,0,16*time(u));
+    cfg.layer_blend={mode:"premultiplied",order:["grid-y","grid-z","grid-x","outer-shell"],
+      alpha:seq(1025,u=>1-envelope(u)),diffuse:seq(1025,u=>1+(rgb(misc[8])[0]-1)*envelope(u)),
+      gain:seq(257,u=>{const x=Math.max(0,Math.min(1,2*time(u)-1));return 1-x*x*(3-2*x);})};
+    camera=()=>orbit(vec(c,0),...vec(c,14),f(c[10]),f(c[7]));rotation=t=>[t,.2*t,0];
   }else throw Error("unmapped original cue "+name);
   for(const obj of scene.objects){
     if(obj.id.includes("sky"))continue;
-    if(template==="c_pre_ab")obj.transform.scale=vec(tr,0).map(v=>name==="c_post_e"?v*.25:v);
+    if(template==="c_pre_ab")obj.transform.scale=vec(tr,0).map(v=>["c_post_e","c_outro"].includes(name)?v*.25:v);
     obj.transform.position=reflect(vec(tr,6));const degrees=t=>rotation(t).map((x,i)=>x*360*(i===0?1:-1));
     obj.transform.rotation=degrees(time(0));obj.tracks=[track("transform.rotation",degrees,2)];
   }

@@ -34,7 +34,8 @@
     "c_post_ab": "productions/nw20/c_post_ab.production.json",
     "c_post_c": "productions/nw20/c_post_c.production.json",
     "c_post_d": "productions/nw20/c_post_d.production.json",
-    "c_post_e": "productions/nw20/c_post_e.production.json"
+    "c_post_e": "productions/nw20/c_post_e.production.json",
+    "; outro": "productions/nw20/c_outro.production.json"
   },
   "coda": {
     "id": "nodewerk-remake-credit",

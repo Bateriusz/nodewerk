@@ -28,10 +28,10 @@ python tools/nw20_film_assembly.py --out build/nw20/assembly-inputs
 ```
 
 The staged files are the compiled `score.nwas` and an authoring receipt with
-the source-ordered scene intervals, graph hashes for the seven bound inputs,
+the source-ordered scene intervals, graph hashes for the fifteen bound inputs,
 eight unbound overlay schedules, and the silent coda. The regular scene targets
 and deliverables are unchanged. This command does not make a Windows player,
-render the credit, complete missing shots, or establish native A/V pacing or
+render the credit, or establish native A/V pacing or
 RTX validation.
 
 To regenerate the source, use a separate checkout of the exact PR #68

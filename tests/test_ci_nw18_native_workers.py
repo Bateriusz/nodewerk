@@ -33,6 +33,7 @@ EXPECTED_NATIVE_TARGETS = {
     "nw20.c_post_c",
     "nw20.c_post_d",
     "nw20.c_post_e",
+    "nw20.c_outro",
 }
 
 
