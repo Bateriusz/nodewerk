@@ -1,0 +1,29 @@
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { readPinned, readWz4, report, verify, pilotSample } from "./inspect_reference.mjs";
+
+const {raw,docs,catalog}=readPinned(process.cwd());
+const value=report(docs[0],docs[1],catalog);
+test("pinned files decode to EOF and recover explicit dependencies",()=>verify(value));
+test("invalid header and truncation fail closed",()=>{
+  for(const bytes of raw){
+    const bad=Buffer.from(bytes);bad[0]^=1;
+    assert.throws(()=>readWz4(bad));
+    assert.throws(()=>readWz4(bytes.subarray(0,bytes.length-1)));
+    assert.throws(()=>readWz4(Buffer.concat([bytes,Buffer.from([0])])));
+  }
+});
+test("pilot controls differ within the same cut",()=>{
+  const params=value.pilot.parameters;
+  const a=pilotSample(params,48,[5,0,0]), b=pilotSample(params,60,[5,0,0]);
+  assert.equal(a.field.visible,false);
+  assert.equal(b.field.visible,true);
+  assert.notEqual(a.camera.distance,b.camera.distance);
+  assert.equal(pilotSample(params,64,[5,0,0]).active,false);
+  assert.equal(pilotSample(params,48,[0,0,0]).field.status,"singular");
+});
+test("checked-in evidence can be regenerated",()=>{
+  const expected=JSON.parse(readFileSync(new URL("../../docs/nw20/reference-inspection.json",import.meta.url),"utf8"));
+  assert.deepEqual({...value},Object.fromEntries(Object.entries(expected).filter(([k])=>k!=="identity")));
+});
