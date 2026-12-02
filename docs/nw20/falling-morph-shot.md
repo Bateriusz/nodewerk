@@ -42,8 +42,7 @@ node --test tools/nw20/inspect_reference.test.mjs tools/nw20/pilot_reference.tes
 python -m pytest -q tests/test_nw13_analytic_surfaces.py
 ```
 
-Native CI uses the normal derived target `nw20.c_pre_f`. The current silent
-procedural clock only binds the isolated artifact to its cue. No original
+Native CI uses the normal derived target `nw20.c_pre_f`. The isolated artifact now uses the [procedural score excerpt](score.md) for its source cue. No original
 Ogg, other media, or legacy executable/code is shipped by this checkpoint.
 This does not qualify whole-demo timing, optical parity, playback on
 Windows/Ada, or perceived equivalence. The original source production is

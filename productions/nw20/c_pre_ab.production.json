@@ -218,6 +218,6 @@
   },
   "provenance": {
     "reference": "Farbrausch fr-062: the cube, c_pre_ab, CC BY-SA 3.0",
-    "scope": "Source-derived visual pilot: geometry, material, lighting, camera, SSAO and screen bloom. SSAO uses independent deterministic samples and full-resolution depth; original rendering comparison pending. Silent clock only, not reconstructed music."
+    "scope": "Source-derived visual pilot: geometry, material, lighting, camera, SSAO and screen bloom. SSAO uses independent deterministic samples and full-resolution depth; original rendering comparison pending. Procedural score excerpt from the source timeline."
   }
 }

@@ -136,9 +136,8 @@ export function generateRegularGrid(g,clock,timeline,templates) {
     for(const kind of ["geometry","scene","song"])production[kind]=path+"."+kind+".json";production.graph=path+".nwgraph";
     production.analytic_surfaces={objects:surfaceObjects,field,ambient:rgb(l[2]),lights,screen:{ssao,bloom}};
     production.fixed_ticks=[0,Math.floor(duration/4),Math.floor(duration/2),Math.floor(duration*3/4),duration-1];
-    production.provenance={reference:scene.provenance.reference,scope:"Source-derived isolated visual shot; original-player comparison pending. Silent procedural clock, not the original music."+(intro?" Opening text overlays are intentionally pending. Original graph has no SSAO.":"")};
-    const song=copy(templates.song);song.duration_ticks=duration;song.tracks[0].notes[0].duration=duration;
-    for(const [suffix,doc] of Object.entries({geometry,scene,production,song}))output[path+"."+suffix+".json"]=doc;
+    production.provenance={reference:scene.provenance.reference,scope:"Source-derived isolated visual shot; original-player comparison pending. Procedural score excerpt from the source timeline."+(intro?" Opening text overlays are intentionally pending. Original graph has no SSAO.":"")};
+    for(const [suffix,doc] of Object.entries({geometry,scene,production}))output[path+"."+suffix+".json"]=doc;
     const testSamples=[0,Math.floor(duration/4),Math.floor(duration/2),Math.floor(duration*3/4),duration-1].map(t=>({tick:t,sourceTime:sourceTime(t),cameraDistance:pose(t).distance,intervalShift:intro?shift(t):0,bias:intro?field.bias[0]:sourceTime(t)*1.9}));
     const firstLayer=Array.from({length:16},(_,i)=>i+.5).find(r=>{const q=(intro?field.amplitude/r:field.amplitude*r)+field.bias[0];const z=q-Math.floor(q);return z>=clipStart&&z<=clipEnd});
     expect(firstLayer===(intro?13.5:1.5),"first visible layer");
@@ -220,9 +219,8 @@ export function generateMovingGrid(g,clock,timeline,templates) {
   for(const kind of ["geometry","scene","song"])production[kind]=path+"."+kind+".json";production.graph=path+".nwgraph";
   production.analytic_surfaces={objects:copy(templates.production.analytic_surfaces.objects),field,ambient:rgb(l[2]),lights,fog,screen:{ssao,bloom}};
   production.fixed_ticks=[0,Math.floor(duration/4),Math.floor(duration/2),Math.floor(duration*3/4),duration-1];
-  production.provenance={reference:scene.provenance.reference,scope:"Source-derived isolated visual shot; original-player comparison pending. Silent procedural clock, not the original music."};
-  const song=copy(templates.song);song.duration_ticks=duration;song.tracks[0].notes[0].duration=duration;
-  const outputs={};for(const [suffix,doc] of Object.entries({geometry,scene,production,song}))outputs[path+"."+suffix+".json"]=doc;
+  production.provenance={reference:scene.provenance.reference,scope:"Source-derived isolated visual shot; original-player comparison pending. Procedural score excerpt from the source timeline."};
+  const outputs={};for(const [suffix,doc] of Object.entries({geometry,scene,production}))outputs[path+"."+suffix+".json"]=doc;
   // Independent source expressions at concrete world points, not re-evaluation
   // of the generated harmonic descriptions.
   const samples=production.fixed_ticks.map(t=>{
@@ -246,7 +244,7 @@ export function loadRegularGrid(root=process.cwd()){
   const read=p=>JSON.parse(readFileSync(join(root,p),"utf8"));
   const pilot="productions/nw20/c_pre_ab";
   const templates={production:read(pilot+".production.json"),geometry:read(pilot+".geometry.json"),
-    scene:read(pilot+".scene.json"),song:read(pilot+".song.json")};
+    scene:read(pilot+".scene.json")};
   const timeline=read("docs/nw20/timeline.json"),clock=docs[0].options.beatFrequencyQ16;
   const output=generateRegularGrid(g,clock,timeline,templates);
   const moving=generateMovingGrid(g,clock,timeline,templates);

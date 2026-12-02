@@ -32,7 +32,7 @@ export function splitterShot(root,referenceRoot=root){
   const duration=clip.endTick-clip.startTick;
   const u=t=>Math.max(0,Math.min(1,((clip.startTick+t)*options.beatFrequencyQ16/(65536*48000)-128)/32));
   const read=s=>JSON.parse(readFileSync(join(root,"productions/nw20/c_pre_ab."+s+".json"),"utf8"));
-  const production=read("production"),scene=read("scene"),song=read("song");
+  const production=read("production"),scene=read("scene");
   const spec=readSplitter(referenceRoot),model=construct(spec),stream=planeStream(model);
   const planeDigest=createHash("sha256").update(stream).digest("hex");
   assert.equal(model.planes.length,2990);
@@ -102,10 +102,9 @@ export function splitterShot(root,referenceRoot=root){
     projection:{fov_degrees:2*Math.atan(1/f(c[7]))*180/Math.PI,near:f(c[8]),far:f(c[9]),aspect:16/9},
     position_track:makeTrack(cameraTicks,eye),target_track:makeTrack(cameraTicks,target)});
   scene.provenance={reference:"Farbrausch fr-062: the cube, "+NAME+", CC BY-SA 3.0",source_revision:rev};
-  production.provenance={reference:scene.provenance.reference,scope:"Isolated source-derived visual shot with silent clock; original-player comparison pending."};
+  production.provenance={reference:scene.provenance.reference,scope:"Isolated source-derived visual shot with a procedural score excerpt; original-player comparison pending."};
   production.fixed_ticks=[0,Math.floor(duration/4),Math.floor(duration/2),Math.floor(duration*3/4),duration-1];
-  song.duration_ticks=duration;song.tracks[0].notes[0].duration=duration;
-  return {geometry,scene,production,song};
+  return {geometry,scene,production};
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){

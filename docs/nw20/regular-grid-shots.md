@@ -136,5 +136,4 @@ The pinned source directory contains paniq's stereo Vorbis master
 by the original project. Its SHA-256 is
 `cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7`.
 The original directory's CC BY-SA 3.0 attribution covers music and data.
-No instrument sequence is present there. Isolated visual shots retain
-the silent validation clock.
+No instrument sequence is present there. Isolated shots now use [cue-aligned procedural music](score.md).
