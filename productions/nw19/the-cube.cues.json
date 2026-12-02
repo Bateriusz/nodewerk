@@ -74,7 +74,7 @@
       "start_tick": 1316574,
       "end_tick": 1974861,
       "sample_tick": 1481146,
-      "carrier": "wound",
+      "carrier": "source_tilt",
       "palette": "mint",
       "phase_remap": "sine",
       "cut": true

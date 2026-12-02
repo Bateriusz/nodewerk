@@ -18,7 +18,7 @@ import nw13_audio
 from nw15.model import World, ball, box, join, move, repeated, ring, scale as resize, shape, turn
 from nw19.clock import BEAT_Q16, DURATION, END_BEAT, MUSIC_BEATS, RATE, SECTIONS, at_beat
 from nw19.sopho_score import build as score
-from nw19 import source_lattice
+from nw19 import source_lattice, source_tilt
 
 
 BASE = "productions/nw19/the-cube"
@@ -53,7 +53,7 @@ DESIGN = (
     ("entry","amber",.34,-.32,21.0,7.3,.30,"sine",1.48,[-.61,.67],7),
     ("lobed","amber",.30,1.3,10.4,8.2,.27,"repeat",2.16,[.13,.61],3),
     ("source_lattice","mint",-.37,.78,7.1,5.5,.20,"repeat",2.42,[.18,.67],5),
-    ("wound","mint",.34,2.05,9.4,5.9,.22,"sine",1.93,[-.27,.53],4),
+    ("source_tilt","mint",.34,2.05,9.4,5.9,.22,"sine",1.93,[-.27,.53],4),
     ("sway","ivory",-.85,1.76,8.9,9.7,.32,"sine",1.65,[-.35,.61],6),
     ("fractured","crimson",.75,2.72,7.1,6.1,.69,"sine",2.16,[-.37,.64],4),
     ("fractured","crimson",2.55,5.08,8.2,6.1,.41,"repeat",2.37,[.12,.64],9),
@@ -80,6 +80,8 @@ def _position(base, x=0, y=0, z=0):
 def _slabs(kind):
     if kind=="source_lattice":
         return tuple(source_lattice.carrier())
+    if kind=="source_tilt":
+        return tuple(source_tilt.carrier())
     cross=3.0
     if kind in ("entry","lobed","wound","halo"):
         profile=resize(ball(1),3.7,2.64,3.3)
@@ -153,6 +155,14 @@ def _camera(id, start, end, cell, theta0, theta1, radius0, radius1, lift, kind):
                 "position_track":_track((t,eye,"linear") for t,eye,_ in keys),
                 "target_track":_track((t,aim,"linear") for t,_,aim in keys),
                 "projection":projection}
+    if kind=="source_tilt":
+        begin,finish=at_beat(start),at_beat(end)
+        source_tilt.prove_omitted_surfaces(cell)
+        eye,target,final=source_tilt.pose(cell)
+        return {"id":id,"start_tick":begin,"end_tick":finish,"position":list(eye),"target":list(target),"up":[0,1,0],
+                "position_track":_track([(begin,eye,"linear"),(finish,eye,"linear")]),
+                "target_track":_track([(begin,target,"linear"),(finish,final,"linear")]),
+                "projection":source_tilt.projection()}
     eyes=[]
     aims=[]
     for i in range(13):
@@ -261,6 +271,16 @@ def _mappings():
                  ("p09/s026","p09/s063","p09/s023"),
                  (base+"wz4_demo2_ops.ops:Wz4Render.Render",base+"wz4_modmtrl_ops.ops:Wz4Render.ModLight",
                   base+"wz4_modmtrlmod_ops.ops:ModShader.Phong"),samples=("lattice_b_web_00",)),
+            rule("Tilt carrier transform, target camera and three-center coverage",
+                 ("p09/s030","p09/s033","p09/s038","p09/s034","p09/s044"),
+                 (base+"wz4_demo2_ops.ops:Wz4Render.Clip",base+"wz4_demo2_ops.ops:Wz4Render.Transform",
+                  base+"wz4_demo2_ops.ops:Wz4Render.Camera",base+"fr062_ops.ops:Wz4Render.ModSlice",
+                  base+"fr062_ops.ops:ModShader.SphereSlicer"),samples=("tilt_web_00","tilt_web_01","tilt_web_02")),
+            rule("Tilt diffuse lobes, camera fog and cyan bloom approximation",
+                 ("p09/s043","p09/s066","p09/s036","p06/s028","p09/s010"),
+                 (base+"wz4_modmtrl_ops.ops:Wz4Render.ModLight",base+"wz4_modmtrlmod_ops.ops:ModShader.Lambert",
+                  base+"wz4_modmtrl_ops.ops:Wz4Render.ModLightEnv",base+"wz4_mesh_ops.ops:Wz4Mesh.Cube",
+                  base+"tron_ops.ops:Wz4Render.Bloom"),samples=("tilt_web_00",)),
             rule("Depth and cell silhouettes via bounded geometry displacement",("p12/s032",),
                  base+"wz4_modmtrlmod_ops.ops:ModShader.Displace",samples=("cavern_web_00","cavern_web_02")),
             rule("Original procedural normalized lettering",
@@ -356,14 +376,26 @@ def documents(width=1920,height=1080):
                                        metallic=0.,specular=0.,
                                        diffuse_lobes=source_lattice.lighting(z,id,world),
                                        surface_mask=source_lattice.surface_mask(z,start,stop))
+        elif kind=="source_tilt":
+            world.materials[-1].update(base_color=[1.,1.,1.,1.],emission=[0.,0.,0.],
+                                       metallic=0.,specular=0.,diffuse_lobes=source_tilt.lighting(z,id,world),
+                                       surface_mask=source_tilt.surface_mask(z,at_beat(start),at_beat(stop)))
         else:
             world.materials[-1]["surface_mask"]=_field(kind,z,mode,scale,interval,period,tint)
         solids = _slabs(kind)
         for j,solid in enumerate(solids):
             name=f"{id}_web_{j:02}"
-            world.add(name,mat,solid,_position(z),rotation=(0,0,0) if kind=="source_lattice" else (3,8,2),
-                      size=(.86,)*3 if i in (0,len(SECTIONS)-1) else (1,)*3)
-            if kind in ("wound","sway","fractured","cave"):
+            world.add(name,mat,solid,_position(z),rotation=(0,0,0) if kind in ("source_lattice","source_tilt") else (3,8,2),
+                      size=((source_tilt.SCALE,)*3 if kind=="source_tilt" else
+                            (1,)*3 if i not in (0,len(SECTIONS)-1) else (.86,)*3))
+            if kind=="source_tilt":
+                # p09/s033 child time drives one X turn and one unit of
+                # world translation (reflected X). This is not a clock edit.
+                begin,finish=at_beat(start),at_beat(stop)
+                world.objects[-1]["tracks"].extend((
+                    _track([(begin,(0.,0.,z),"linear"),(finish,(source_tilt.TRAVEL_X,0.,z),"linear")]),
+                    _track([(begin,(0.,0.,0.),"linear"),(finish,(360.,0.,0.),"linear")],"transform.rotation")))
+            elif kind in ("wound","sway","fractured","cave"):
                 world.objects[-1]["tracks"].append(_track([
                     (at_beat(start),(3,8,2),"linear"),
                     (at_beat(Fraction(start+stop,2)),(10,11+3*math.sin(j),4.3*math.cos(j)),"smoothstep"),
@@ -379,7 +411,7 @@ def documents(width=1920,height=1080):
             guide=turn(ring(1.02 if kind=="lobed" else .72,.043),"x",70 if kind=="lobed" else 90)
             world.add(id+"_luminous_ring",lamp_shape,guide,_position(z,0,.10,.55))
         warm=palette in ("amber","crimson","salmon")
-        if kind=="source_lattice":
+        if kind in ("source_lattice","source_tilt"):
             pass  # The source-backed model bound its named lights above.
         elif kind=="cave":
             world.lamp(id+"_key",_position(z,2.9,1.0,-3.15),[1,.31,.033],118,12)
@@ -411,13 +443,14 @@ def documents(width=1920,height=1080):
               "title":world.name,"implementation_base":REV,**file_names,
               "rendering":{"width":width,"height":height,"work_profile":"production-v1",
                            "samples":1,"max_steps":112,"max_distance":50,"epsilon":.002,
+                           "prepare_mask_centers":True,
                            "shadows":True,"reflection_bounces":0,"miss_radiance":[.0007,.00045,.001],
                            "environment":{"sky_radiance":[0,0,0],"ambient_floor":.003},
                            "tolerances":{"max_abs_channel_error":.035,"rmse":.013},
                            "regions":[{"name":"carrier","rect":[.22,.15,.78,.85],
                                        "minimum_luma":0,"maximum_luma":1.5}]},
               "flashes":flashes,
-              "effects":{"title_layers":_titles(),"scene_fade":{"start_tick":at_beat(500),"end_tick":DURATION},"bloom":{"threshold":.28,"intensity":.46,"radius":max(1,round(width/640))},
+              "effects":{"shot_atmosphere":[source_tilt.atmosphere("tilt")],"title_layers":_titles(),"scene_fade":{"start_tick":at_beat(500),"end_tick":DURATION},"bloom":{"threshold":.28,"intensity":.46,"radius":max(1,round(width/640))},
                          "tonemap":{"exposure":1.15,"gamma":1.82,"operator":"reinhard"}},
               "fixed_ticks":cues["fixed_evidence_ticks"],
               "mappings":_mappings(),"optional_requests":["dxr_inline_ray_query"],

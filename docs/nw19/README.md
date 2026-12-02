@@ -21,7 +21,8 @@ Ogg/WAV, decode a captured video, or run the original player.
   custom textual edit can instead be an independently imported graph/score.
 - `python tools/nw19/author.py --check` rebuilds and checks all tracked
   projections. Edit `DESIGN`, light gates, transforms or `_titles()` in
-  `tools/nw19/author.py`, and `PATCHES`, arrangement and gain curves in
+  `tools/nw19/author.py`, source-bound Tilt controls in
+  `tools/nw19/source_tilt.py`, and `PATCHES`, arrangement and gain curves in
   `tools/nw19/sopho_score.py`, then run `python tools/nw19/author.py` to
   reimport and edit/preview the resulting graph. Import regenerates the normal
   geometry graph and editable film parameters; there is no NW-19 runtime
@@ -90,6 +91,11 @@ sky term, adjustable ambient floor and ordinary lights, not a raster plate.
 
 The 408–440-beat sweep uses ordinary carrier/light rotation tracks for
 its visible roll, not a bespoke camera or a post-import rendered image.
+The 64–96-beat Tilt shot uses the pinned reference camera, animated
+regular sheets, three-center material field, radial fog, and a bounded
+cyan bloom approximation. The original source SSAO is not implemented.
+[Paired Tilt diagnostics](fidelity.md#second-implementation-slice-tilt)
+separate in-shot geometry from optical and timing gaps.
 
 `effects.title_layers` is ordered post-tone composition at exact raster
 pixel centers. Each element declares a unique ID, original lowercase glyph

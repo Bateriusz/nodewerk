@@ -16,6 +16,7 @@
     "max_steps": 112,
     "max_distance": 50,
     "epsilon": 0.002,
+    "prepare_mask_centers": true,
     "shadows": true,
     "reflection_bounces": 0,
     "miss_radiance": [
@@ -202,6 +203,36 @@
     }
   ],
   "effects": {
+    "shot_atmosphere": [
+      {
+        "shot": "tilt",
+        "transfer": "direct-linear",
+        "fog": {
+          "near": 3.985000134,
+          "span": 26.25,
+          "density": 0.937999964,
+          "color": [
+            0.705882353,
+            1,
+            1
+          ],
+          "miss": "saturated"
+        },
+        "colored_bloom": {
+          "highlight": [
+            0.654901961,
+            0.654901961,
+            0.654901961
+          ],
+          "tint": [
+            0,
+            1,
+            1
+          ],
+          "gain": 5.328000069
+        }
+      }
+    ],
     "title_layers": [
       {
         "id": "group",
@@ -507,6 +538,58 @@
       ],
       "scene_objects": [
         "lattice_b_web_00"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Tilt carrier transform, target camera and three-center coverage",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p09/s030",
+      "reachable_dependencies": [
+        "p09/s030",
+        "p09/s033",
+        "p09/s038",
+        "p09/s034",
+        "p09/s044"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Clip",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Transform",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_demo2_ops.ops:Wz4Render.Camera",
+        "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:Wz4Render.ModSlice",
+        "wz4:altona_wz4/wz4/wz4frlib/fr062_ops.ops:ModShader.SphereSlicer"
+      ],
+      "scene_objects": [
+        "tilt_web_00",
+        "tilt_web_01",
+        "tilt_web_02"
+      ],
+      "audio_tracks": [],
+      "license": "CC-BY-SA-3.0"
+    },
+    {
+      "feature": "Tilt diffuse lobes, camera fog and cyan bloom approximation",
+      "provenance": "independently_authored",
+      "source_page": "https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube",
+      "shot": "p09/s043",
+      "reachable_dependencies": [
+        "p09/s043",
+        "p09/s066",
+        "p09/s036",
+        "p06/s028",
+        "p09/s010"
+      ],
+      "catalog_entries": [
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_modmtrl_ops.ops:Wz4Render.ModLight",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_modmtrlmod_ops.ops:ModShader.Lambert",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_modmtrl_ops.ops:Wz4Render.ModLightEnv",
+        "wz4:altona_wz4/wz4/wz4frlib/wz4_mesh_ops.ops:Wz4Mesh.Cube",
+        "wz4:altona_wz4/wz4/wz4frlib/tron_ops.ops:Wz4Render.Bloom"
+      ],
+      "scene_objects": [
+        "tilt_web_00"
       ],
       "audio_tracks": [],
       "license": "CC-BY-SA-3.0"

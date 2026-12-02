@@ -448,8 +448,8 @@
     {
       "id": "depth_and_glow",
       "state": "approximation",
-      "behavior": "shared bloom and tone plus normal visibility/shadow rays, real geometry layering, framing and authored brightness. No original screen-space AO or defocus kernel.",
-      "proof": "108 reference previews and derived shape/lighting; soft focus and texture remain direct native/artistic comparison points",
+      "behavior": "Tilt uses a source-shaped additive half-resolution cyan bloom and camera fog; other shots retain their usual shared tone/bloom. No original screen-space AO or defocus kernel.",
+      "proof": "108 reference previews and separate Tilt first-hit/raster controls; original AO, soft focus, capture registration and device output remain open",
       "record_ids": [
         "p08/s016",
         "p08/s057",

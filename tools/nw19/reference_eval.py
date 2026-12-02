@@ -272,6 +272,15 @@ def camera_pose(mode,parameters,aspect=16/9):
             "zoom_xy":(zx,zy),"fov_y_degrees":math.degrees(2*math.atan(1./zy)),
             "near_far":(parameters["near"],parameters["far"])}
 
+def radial_fog_gain(distance, parameters):
+    """One enabled source radial fog, before post and with no ground fog."""
+    if not math.isfinite(distance) or distance<0:
+        raise ValueError("unadmitted reference fog distance")
+    span=max(.001,parameters["fog_span"])
+    f=min(1.,max(0.,(distance-parameters["fog_near"])/span))
+    return min(1.,(2*f-f*f)*parameters["fog_density"])
+
+
 def panel_intersections(families, origin, direction, near, far):
     """Geometric intersections of bounded axis panels, before cull/shading.
 

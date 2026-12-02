@@ -1,0 +1,86 @@
+{
+  "format": "nw19.historical-tilt-regression",
+  "source_commit": "4cf6c75717c960300ec7ceff05317cb059270668",
+  "source_graph_sha256": "3d0eaf6271567d874e032600194ff20b91676b99b5e2bdb7d8e7b2a60c93c599",
+  "production": {
+    "rendering": {"width":1920,"height":1080,"work_profile":"production-v1","samples":1,"max_steps":112,"max_distance":50,"epsilon":0.002,"shadows":true,"reflection_bounces":0,"miss_radiance":[0.0007,0.00045,0.001],"environment":{"sky_radiance":[0,0,0],"ambient_floor":0.003},"tolerances":{"max_abs_channel_error":0.035,"rmse":0.013},"regions":[{"name":"carrier","rect":[0.22,0.15,0.78,0.85],"minimum_luma":0,"maximum_luma":1.5}]},
+    "effects": {"title_layers":[{"id":"group","text":"farbrausch","rect":[0.03,0.711,0.3074475,0.787],"color":[0.91,0.96,1,1],"start_tick":82286,"end_tick":329144,"fade_in_ticks":20571,"fade_out_ticks":41143},{"id":"title","text":"fr-062: the cube","rect":[0.03,0.825,0.50025,0.905],"color":[0.91,0.96,1,1],"start_tick":164572,"end_tick":658287,"fade_in_ticks":20571,"fade_out_ticks":41143},{"id":"credit_chaos","text":"chaos","rect":[0.03,0.47,0.146634375,0.535],"color":[0.91,0.96,1,1],"start_tick":9709735,"end_tick":10285737,"fade_in_ticks":20572,"fade_out_ticks":82286},{"id":"credit_ryg","text":"ryg","rect":[0.03,0.549,0.098371875,0.614],"color":[0.91,0.96,1,1],"start_tick":9750878,"end_tick":10285737,"fade_in_ticks":20572,"fade_out_ticks":82286},{"id":"credit_paniq","text":"paniq","rect":[0.03,0.628,0.146634375,0.693],"color":[0.91,0.96,1,1],"start_tick":9792021,"end_tick":10285737,"fade_in_ticks":20572,"fade_out_ticks":82286},{"id":"credit_kb","text":"kb","rect":[0.03,0.707,0.074240625,0.772],"color":[0.91,0.96,1,1],"start_tick":9833164,"end_tick":10285737,"fade_in_ticks":20572,"fade_out_ticks":82286},{"id":"credit_fiver2","text":"fiver2","rect":[0.03,0.786,0.170765625,0.851],"color":[0.91,0.96,1,1],"start_tick":9874307,"end_tick":10285737,"fade_in_ticks":20572,"fade_out_ticks":82286},{"id":"recreation","text":"nodewerk / independently authored","rect":[0.03,0.874,0.54195375,0.916],"color":[0.91,0.96,1,0.86],"start_tick":9956593,"end_tick":10285737,"fade_in_ticks":20572,"fade_out_ticks":61715}],"scene_fade":{"start_tick":10285737,"end_tick":10368023},"bloom":{"threshold":0.28,"intensity":0.46,"radius":3},"tonemap":{"exposure":1.15,"gamma":1.82,"operator":"reinhard"}},
+    "flashes": [
+      {"light":"tilt_key","cue":"tilt","duration_ticks":658287},
+      {"light":"tilt_fill","cue":"tilt","duration_ticks":658287}
+    ]
+  },
+  "geometry": {
+    "format": "nw13.geometry",
+    "schema_version": 1,
+    "budget": {"max_nodes":512,"max_depth":32,"max_repetition_instances":4096,"max_generated_primitives":131072,"max_evaluation_steps":1048576,"max_memory_bytes":67108864},
+    "root": {
+      "id": "all",
+      "operator": "nw.geom.union",
+      "version": "1.0.0",
+      "children": [
+        {"id":"cube_back_hoop","operator":"nw.geom.rotate","version":"1.0.0","parameters":{"axis":"x","degrees":90},"children":[{"id":"solid_002","operator":"nw.geom.torus","version":"1.0.0","parameters":{"major_radius":5.2,"minor_radius":0.122}}]},
+        {"id":"cube_core_seed","operator":"nw.geom.intersection","version":"1.0.0","children":[{"id":"solid_004","operator":"nw.geom.sphere","version":"1.0.0","parameters":{"radius":1}},{"id":"solid_005","operator":"nw.geom.repeat","version":"1.0.0","parameters":{"counts":[1,1,7],"spacing":[1,1,0.28]},"children":[{"id":"solid_006","operator":"nw.geom.box","version":"1.0.0","parameters":{"half_extents":[1.05,1.05,0.068]}}]}]},
+        {"id":"tilt_luminous_ring","operator":"nw.geom.rotate","version":"1.0.0","parameters":{"axis":"x","degrees":90},"children":[{"id":"solid_079","operator":"nw.geom.torus","version":"1.0.0","parameters":{"major_radius":0.72,"minor_radius":0.043}}]},
+        {"id":"tilt_web_00","operator":"nw.geom.intersection","version":"1.0.0","children":[{"id":"solid_059","operator":"nw.geom.bend","version":"1.0.0","parameters":{"half_width":3.0,"max_degrees":24},"children":[{"id":"solid_060","operator":"nw.geom.repeat","version":"1.0.0","parameters":{"counts":[1,1,13],"spacing":[1,1,0.52]},"children":[{"id":"solid_061","operator":"nw.geom.box","version":"1.0.0","parameters":{"half_extents":[4.0,3.3,0.028]}}]}]},{"id":"solid_062","operator":"nw.geom.scale","version":"1.0.0","parameters":{"scale":[3.7,2.64,3.3]},"children":[{"id":"solid_063","operator":"nw.geom.sphere","version":"1.0.0","parameters":{"radius":1}}]}]},
+        {"id":"tilt_web_01","operator":"nw.geom.intersection","version":"1.0.0","children":[{"id":"solid_065","operator":"nw.geom.rotate","version":"1.0.0","parameters":{"axis":"x","degrees":85},"children":[{"id":"solid_066","operator":"nw.geom.bend","version":"1.0.0","parameters":{"half_width":3.0,"max_degrees":24},"children":[{"id":"solid_067","operator":"nw.geom.repeat","version":"1.0.0","parameters":{"counts":[1,1,13],"spacing":[1,1,0.52]},"children":[{"id":"solid_068","operator":"nw.geom.box","version":"1.0.0","parameters":{"half_extents":[4.0,3.3,0.028]}}]}]}]},{"id":"solid_069","operator":"nw.geom.scale","version":"1.0.0","parameters":{"scale":[3.7,2.64,3.3]},"children":[{"id":"solid_070","operator":"nw.geom.sphere","version":"1.0.0","parameters":{"radius":1}}]}]},
+        {"id":"tilt_web_02","operator":"nw.geom.intersection","version":"1.0.0","children":[{"id":"solid_072","operator":"nw.geom.rotate","version":"1.0.0","parameters":{"axis":"y","degrees":90},"children":[{"id":"solid_073","operator":"nw.geom.bend","version":"1.0.0","parameters":{"half_width":3.0,"max_degrees":24},"children":[{"id":"solid_074","operator":"nw.geom.repeat","version":"1.0.0","parameters":{"counts":[1,1,13],"spacing":[1,1,0.52]},"children":[{"id":"solid_075","operator":"nw.geom.box","version":"1.0.0","parameters":{"half_extents":[4.0,3.3,0.028]}}]}]}]},{"id":"solid_076","operator":"nw.geom.scale","version":"1.0.0","parameters":{"scale":[3.7,2.64,3.3]},"children":[{"id":"solid_077","operator":"nw.geom.sphere","version":"1.0.0","parameters":{"radius":1}}]}]}
+      ]
+    }
+  },
+  "scene": {
+    "format": "nw13.scene",
+    "version": 1,
+    "tick_rate_hz": 48000,
+    "duration_ticks": 10368023,
+    "bounds": {"minimum":[-26,-40,-27],"maximum":[26,28,1372]},
+    "materials": [
+      {"id":"tilt_carrier","base_color":[0.41,0.63,0.048,1],"roughness":0.43,"metallic":0.12,"specular":0.3,"emission":[0.1752,0.2676,0.02316],"surface_mask":{"sources":[{"center":[-2.5,1.6,288.7],"core":1.0,"strength":1.1,"motion":{"amplitude":[1.3,-0.4,0.8],"period_ticks":82286,"phase_turns":0.0}},{"center":[2.3,-1.4,286.2],"core":1.12,"strength":0.84,"motion":{"amplitude":[0.7,0.82,-1.2],"period_ticks":102857,"phase_turns":0.25}},{"center":[0.3,2.7,290.1],"core":1.24,"strength":-0.32,"motion":{"amplitude":[1.2,0.45,0.83],"period_ticks":82286,"phase_turns":0.5}},{"center":[0.2,-1.6,290.2],"core":1.0,"strength":1.07,"motion":{"amplitude":[-0.78,-0.31,1.44],"period_ticks":102857,"phase_turns":0.75}}],"mode":"sine","scale":1.93,"bias":0.13,"window":[-0.27,0.53],"edge_width":0.05,"edge_tint":[0.81,0.98,0.18]}},
+      {"id":"tilt_hoops","base_color":[0.11,0.26,0.23,1],"roughness":0.65,"metallic":0,"specular":0.24,"emission":[0.0381,0.0846,0.0753]},
+      {"id":"tilt_core","base_color":[0.2,0.41,0.06,1],"roughness":0.58,"metallic":0,"specular":0.22,"emission":[0.19,0.3895,0.057]},
+      {"id":"tilt_glint","base_color":[0.44,0.74,0.15,1],"roughness":0.59,"metallic":0,"specular":0.24,"emission":[0.08,0.15,0.02]}
+    ],
+    "lights": [
+      {"id":"tilt_key","type":"point","position":[2.4,3.1,284.2],"color":[0.71,1,0.92],"intensity":73,"range":20},
+      {"id":"tilt_fill","type":"point","position":[-4.8,1.7,284.7],"color":[0.3,0.52,1],"intensity":29,"range":17}
+    ],
+    "objects": [
+      {"id":"tilt_web_00","parent":null,"material":"tilt_carrier","geometry":"tilt_web_00","transform":{"position":[0,0,288],"rotation":[3,8,2],"scale":[1,1,1]},"tracks":[{"channel":"transform.rotation","value_type":"vec3","keys":[{"tick":1316574,"value":[3,8,2],"interpolation":"linear"},{"tick":1645718,"value":[10,11.0,4.3],"interpolation":"smoothstep"},{"tick":1974861,"value":[3,14,2],"interpolation":"smoothstep"}]}]},
+      {"id":"tilt_web_01","parent":null,"material":"tilt_carrier","geometry":"tilt_web_01","transform":{"position":[0,0,288],"rotation":[3,8,2],"scale":[1,1,1]},"tracks":[{"channel":"transform.rotation","value_type":"vec3","keys":[{"tick":1316574,"value":[3,8,2],"interpolation":"linear"},{"tick":1645718,"value":[10,13.524412954,2.323299915],"interpolation":"smoothstep"},{"tick":1974861,"value":[3,14,2],"interpolation":"smoothstep"}]}]},
+      {"id":"tilt_web_02","parent":null,"material":"tilt_carrier","geometry":"tilt_web_02","transform":{"position":[0,0,288],"rotation":[3,8,2],"scale":[1,1,1]},"tracks":[{"channel":"transform.rotation","value_type":"vec3","keys":[{"tick":1316574,"value":[3,8,2],"interpolation":"linear"},{"tick":1645718,"value":[10,13.72789228,-1.789431397],"interpolation":"smoothstep"},{"tick":1974861,"value":[3,14,2],"interpolation":"smoothstep"}]}]},
+      {"id":"tilt_hoop_00","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[0.0,0.1,286.58],"rotation":[0,4,0.0],"scale":[1.0,1.0,1]},"tracks":[]},
+      {"id":"tilt_hoop_01","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[0.116207032,0.054030231,287.25],"rotation":[4,7,-0.7],"scale":[1.077474486,1.077474486,1]},"tracks":[]},
+      {"id":"tilt_hoop_02","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[0.1891568,-0.041614684,287.98],"rotation":[8,10,-1.4],"scale":[1.141482193,1.141482193,1]},"tracks":[]},
+      {"id":"tilt_hoop_03","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[0.191694257,-0.09899925,288.88],"rotation":[12,13,-2.1],"scale":[1.180897165,1.180897165,1]},"tracks":[]},
+      {"id":"tilt_hoop_04","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[0.122874852,-0.065364362,289.98],"rotation":[16,16,-2.8],"scale":[1.188868208,1.188868208,1]},"tracks":[]},
+      {"id":"tilt_hoop_05","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[0.008316132,0.028366219,291.2],"rotation":[20,19,-3.5],"scale":[1.16400978,1.16400978,1]},"tracks":[]},
+      {"id":"tilt_hoop_06","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[-0.109338209,0.096017029,292.68],"rotation":[24,22,-4.2],"scale":[1.110642823,1.110642823,1]},"tracks":[]},
+      {"id":"tilt_hoop_07","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[-0.186292159,0.075390225,294.15],"rotation":[28,25,-4.9],"scale":[1.038043697,1.038043697,1]},"tracks":[]},
+      {"id":"tilt_hoop_08","parent":null,"material":"tilt_hoops","geometry":"cube_back_hoop","transform":{"position":[-0.19390014,-0.014550003,296.0],"rotation":[32,28,-5.6],"scale":[0.958831735,0.958831735,1]},"tracks":[]},
+      {"id":"tilt_warm_seed","parent":null,"material":"tilt_core","geometry":"cube_core_seed","transform":{"position":[0,0.03,288],"rotation":[0,0,0],"scale":[1.55,1.28,1.48]},"tracks":[]},
+      {"id":"tilt_luminous_ring","parent":null,"material":"tilt_glint","geometry":"tilt_luminous_ring","transform":{"position":[0,0.1,288.55],"rotation":[0,0,0],"scale":[1,1,1]},"tracks":[]}
+    ],
+    "cameras": [
+      {"id":"presentation","shots":[{"id":"tilt","start_tick":0,"end_tick":10368023,"position":[3.134778666,2.068,279.138106144],"target":[0.0,0.25,288.0],"up":[0,1,0],"position_track":{"channel":"transform.position","value_type":"vec3","keys":[{"tick":1316574,"value":[3.134778666,2.068,279.138106144],"interpolation":"linear"},{"tick":1371432,"value":[4.226223106,2.216000246,279.931494911],"interpolation":"linear"},{"tick":1426289,"value":[5.158607623,2.336416667,280.850008496],"interpolation":"linear"},{"tick":1481146,"value":[5.919233909,2.418027678,281.8649943],"interpolation":"linear"},{"tick":1536003,"value":[6.500247457,2.453058158,282.946826663],"interpolation":"linear"},{"tick":1590861,"value":[6.898643437,2.437562151,284.065690891],"interpolation":"linear"},{"tick":1645718,"value":[7.116149755,2.3715,285.192347482],"interpolation":"linear"},{"tick":1700575,"value":[7.158993273,2.258517712,286.298857809],"interpolation":"linear"},{"tick":1755432,"value":[7.037557968,2.105458823,287.359253854],"interpolation":"linear"},{"tick":1810290,"value":[6.765946316,1.92165836,288.350136336],"interpolation":"linear"},{"tick":1865147,"value":[6.361457429,1.718083333,289.251187633],"interpolation":"linear"},{"tick":1920004,"value":[5.843997303,1.50639358,290.045588336],"interpolation":"linear"},{"tick":1974861,"value":[5.235437975,1.298,290.720328879],"interpolation":"linear"}]},"target_track":{"channel":"transform.position","value_type":"vec3","keys":[{"tick":1316574,"value":[0.0,0.25,288.0],"interpolation":"linear"},{"tick":1371432,"value":[0.098961584,0.228610767,288.065438939],"interpolation":"linear"},{"tick":1426289,"value":[0.191770215,0.168103061,288.123673961],"interpolation":"linear"},{"tick":1481146,"value":[0.272655504,0.078830591,288.168294197],"interpolation":"linear"},{"tick":1536003,"value":[0.336588394,-0.023930887,288.19438758],"interpolation":"linear"},{"tick":1590861,"value":[0.379593848,-0.122597458,288.199081592],"interpolation":"linear"},{"tick":1645718,"value":[0.398997995,-0.200285904,288.181859485],"interpolation":"linear"},{"tick":1700575,"value":[0.393594379,-0.243702654,288.144617176],"interpolation":"linear"},{"tick":1755432,"value":[0.363718971,-0.245418501,288.091454525],"interpolation":"linear"},{"tick":1810290,"value":[0.311229279,-0.205139839,288.028224002],"interpolation":"linear"},{"tick":1865147,"value":[0.239388858,-0.129758906,287.961886407],"interpolation":"linear"},{"tick":1920004,"value":[0.152664397,-0.032174425,287.89974459],"interpolation":"linear"},{"tick":1974861,"value":[0.056448003,0.070915546,287.848639501],"interpolation":"linear"}]},"projection":{"fov_degrees":44,"near":0.04,"far":50,"aspect":1.777777778}}]}
+    ],
+    "cuts": [658287,987431,1316574,1974861,2633149,3291436,3949723,4608010,6418300,7076587,7734874,8393161,9051448,9709735],
+    "cues": [
+      {"id":"approach","tick":0},
+      {"id":"lattice_a","tick":658287},
+      {"id":"lattice_b","tick":987431},
+      {"id":"tilt","tick":1316574},
+      {"id":"sway","tick":1974861},
+      {"id":"fractured_pivot","tick":2633149},
+      {"id":"fractured_path","tick":3291436},
+      {"id":"near_grid","tick":3949723},
+      {"id":"cavern","tick":4608010},
+      {"id":"return","tick":6418300},
+      {"id":"fractured_return","tick":7076587},
+      {"id":"inner_lattice","tick":7734874},
+      {"id":"orbit","tick":8393161},
+      {"id":"departure","tick":9051448},
+      {"id":"credits","tick":9709735}
+    ],
+    "provenance": {"authored":"fr-062: the cube | nodewerk","clean_room":"Original procedural nodewerk scene."}
+  }
+}

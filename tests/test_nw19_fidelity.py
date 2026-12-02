@@ -58,7 +58,7 @@ def test_visual_closures_cross_match_cues_and_canonical_assets():
             assert a<sample["beat"]<b
             assert sample["child_time"]==pytest.approx(e.child_time(clip,sample["beat"]),abs=2e-12)
     assert reachable==records.keys() and len(reachable)==346
-    assert sum(bool(row["word_layout"]) for row in records.values())==187
+    assert sum(bool(row["word_layout"]) for row in records.values())==214
     assert flags==[6,14,6,5,14,14,53,14,30,14,14,14,6,13,39]
 
 
@@ -493,3 +493,56 @@ def test_qualification_lobes_require_static_unflashed_named_sources():
     assert len(actual.onsets)==256
     assert actual.sample(0,(23,13,24,14))[0][0]>.4
     assert actual.sample(40,(23,13,24,14))[0][0]==0.
+
+
+def test_tilt_source_transform_panel_and_material_fog_witness():
+    report=_report()
+    rows=report["records"]
+    audit=report["tilt_source_audit"]
+    transform=rows[audit["animated_carrier"]]["stored"]
+    assert transform["rotation_turns"][0]==pytest.approx(.17)
+    assert transform["translation"][0]==pytest.approx(-.35)
+    assert audit["ordered_render"]=="p09/s042" and audit["regular_carrier"]=="p06/s018"
+    assert audit["carrier_panels_two_sided"] and audit["outer_carrier_cube_culled_at_center_ray_origins"]
+    assert audit["fog_materials"]==["p09/s041","p06/s027"]
+    assert audit["post_source_outer_to_inner"]==["p09/s010","p09/s037"]
+    assert audit["bloom_screen_only"] and audit["omitted_original_ao"]=="p09/s037"
+    bloom=rows["p09/s010"]["stored"]
+    assert bloom["highlight"]["rgba8"]==[167,167,167,0]
+    assert bloom["bloom_color"]["rgba8"]==[0,255,255,255]
+    assert (bloom["blur_radius"],bloom["blur_amplitude"],bloom["bloom_amplitude"])==pytest.approx((50.,2.,5.3280000687))
+    ao=rows["p09/s037"]["stored"]
+    assert (ao["minimum"],ao["maximum"],ao["sample_radius"],ao["quality"])==pytest.approx((.116,1.,.213,2))
+    fog_id=audit["radial_fog"]; fog=rows[fog_id]["stored"]
+    assert [edge["producer"] for edge in rows[audit["ordered_render"]]["inputs"]]==[
+        "p09/s034",fog_id,"p09/s043","p09/s033","p09/s031"]
+    assert (fog["environment"],fog["features"])==(0,1)
+    assert all(rows[key]["stored"]["features"]&1 for key in audit["fog_materials"])
+    assert fog["fog_color"]["rgba8"][:3]==[180,255,255]
+    near,span,density=(fog[f"fog_{x}"] for x in ("near","span","density"))
+    assert (near,span,density)==pytest.approx((3.985,26.25,.938))
+    for distance,expected in [(0.,0.),(near,0.),(near+span/2,.75*density),
+                              (near+span,density),(2*(near+span),density)]:
+        assert e.radial_fog_gain(distance,fog)==pytest.approx(expected)
+    assert audit["sky_saturated_fog_gain"]==pytest.approx(density)
+    assert [w["child_time"] for w in audit["witnesses"]]==[.25,.5,.75]
+    for part in audit["witnesses"]:
+        u=part["child_time"]
+        assert part["transform"]["rot"]==part["transform"]["trans"]==[u,0.,0.]
+        assert part["transform"]["scale"]==pytest.approx([.36]*3)
+    assert [w["center_ray"]["panel_crossings"] for w in audit["witnesses"]]==[48,41,30]
+    assert [w["center_ray"]["covered_crossings"] for w in audit["witnesses"]]==[21,13,6]
+    c=next(c for c in report["clips"] if c["id"]=="tilt")
+    p=c["witnesses"][0]["camera_pose"]
+    event=audit["witnesses"][0]["center_ray"]["first"]
+    # Rot.x=1/4 maps local Y to world Z at the first event; Trans.x cannot
+    # affect that exact world Z plane. Derive the ray distance without the
+    # audit implementation and recompute the potential at that point.
+    d=(5.5*transform["scale"][0]-p["eye"][2])/p["forward"][2]
+    q=tuple(x+dx*d for x,dx in zip(p["eye"],p["forward"],strict=True))
+    potential=sum(x["strength"]/math.dist(q,x["center"]) for x in c["witnesses"][0]["field"]["sources"])*.30000001192092896
+    assert (event["family"],event["axis"],event["local_center"])==("p06/s023",1,5.5)
+    assert event["world_point"]==pytest.approx(q) and event["eye_distance"]==pytest.approx(d)
+    assert event["phase"]==pytest.approx(math.sin(math.tau*potential)) and not event["tint_enabled"]
+    assert event["radial_fog_gain"]==pytest.approx(e.radial_fog_gain(d,fog))
+    assert audit["witnesses"][-1]["center_ray"]["first"]["radial_fog_gain"]==0.

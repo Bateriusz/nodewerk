@@ -69,6 +69,10 @@ SCHEMA={
     "ModMtrl.ModMaterial":(10,(("flags","Flags",0,"u"),("blend","Blend",1,"u"),("alpha_test","AlphaTest",2,"u"),
                                ("light_bits","AllowLight",6,"u"),("shadow_bits","AllowShadow",7,"u"),
                                ("features","AllowFeatures",8,"u"),("feature_flags","FeatureFlags",9,"u"))),
+    "Wz4Render.ModLightEnv":(36,(("environment","Index",0,"i"),("render_pass","Renderpass",1,"i"),
+        ("features","Features",2,"u"),("fog_near","FogNear",3,"f"),("fog_span","FogFar",4,"f"),
+        ("fog_density","FogDensity",5,"f"),("fog_color","FogColor",6,"rgba"))),
+    "ModShader.Lambert":(1,(("light_lobes","Light",0,"u"),)),
     "ModShader.Phong":(3,(("specular_power","Specular",0,"f"),("light_lobes","Light",1,"u"),
                           ("specularity_map","SpecularityMap",2,"u"))),
     "ModShader.Flat":(1,(("color","Color",0,"rgba"),)),
@@ -84,9 +88,14 @@ SCHEMA={
                              ("maximum","MaxOcclude",2,"f"),("sample_radius","SampleRadius",3,"f"),
                              ("normal_threshold","NormalThreshold",4,"f"),("output","Output",5,"u"),
                              ("color","Color",6,"rgba"),("quality","Quality",7,"u"))),
-    "Wz4Render.Bloom":(None,(("blur_radius","BlurRadius",19,"f"),("blur_amplitude","BlurAmp",20,"f"),
+    "Wz4Render.Bloom":(None,(("screen_mask","CalcMaskFromScreen",0,"u"),("highlight","HighlightCol",1,"rgba"),
+                               ("mask_color","MaskCol",2,"rgba"),("mask_amplitude","MaskAmp",3,"f"),("mask_bias","MaskBias",4,"f"),
+                               ("use_alpha","UseAlpha",5,"u"),("use_depth","UseZBuf",8,"u"),
+                               ("multiply_screen","MultiplyScreenCol",11,"u"),
+                               ("blur_radius","BlurRadius",19,"f"),("blur_amplitude","BlurAmp",20,"f"),
                                ("bloom_color","CompBloomCol",21,"rgba"),("bloom_amplitude","CompBloomAmp",22,"f"),
-                               ("screen_color","CompScreenCol",23,"rgba"),("screen_amplitude","CompScreenAmp",24,"f"))),
+                               ("screen_color","CompScreenCol",23,"rgba"),("screen_amplitude","CompScreenAmp",24,"f"),
+                               ("composite","CompFormula",25,"u"),("debug","DebugShow",26,"u"))),
 }
 POST={"Wz4Render.Bloom","Wz4Render.SSAO","Wz4Render.DepthOfField2"}
 # Source semantics by capability, not copied C++/script text.
@@ -110,6 +119,14 @@ SOURCE_ANCHORS={
     "point_attenuation":REF+"wz4/wz4frlib/wz4_modmtrlmod.cpp#L54-L79",
     "three_diffuse_lobes":REF+"wz4/wz4frlib/wz4_modmtrlmod.cpp#L237-L295",
     "material_sides":REF+"wz4/wz4frlib/wz4_modmtrl_ops.ops#L84-L109",
+    "fog_state":REF+"wz4/wz4frlib/wz4_modmtrl.cpp#L2053-L2074",
+    "fog_material_gate":REF+"wz4/wz4frlib/wz4_modmtrl.cpp#L1075-L1079",
+    "fog_radial_response":REF+"wz4/wz4frlib/wz4_modmtrlmod.cpp#L1479-L1504",
+    "fog_composite":REF+"wz4/wz4frlib/wz4_modmtrl.cpp#L1270-L1274",
+    "bloom_fields":REF+"wz4/wz4frlib/tron_ops.ops#L302-L358",
+    "bloom_pipeline":REF+"wz4/wz4frlib/tron.cpp#L765-L867",
+    "bloom_response":REF+"wz4/wz4frlib/tron_shader.asc#L260-L306",
+    "bloom_mix":REF+"wz4/wz4frlib/tron_shader.asc#L482-L486",
 }
 CARRIERS={"p06/s018":"regulargrid","p06/s034":"regulargridhalf","p06/s008":"morphgrid",
           "p06/s047":"morphgrid_small","p06/s017":"splittercube"}
@@ -218,7 +235,8 @@ def _record_projection(node,records):
         body=b"".join(struct.pack(f"<{len(r)}I",*r) for r in rows)
         row["array"]={"rows":len(rows),"lanes_stored_per_row":len(rows[0]),"payload_sha256":_digest(body),
                       "state":"typed interpolation and row values not exported"}
-    if node["strings"] and _type(node) in ("Wz4Render.Camera","Wz4Render.ModSlice"):
+    if node["strings"] and _type(node) in ("Wz4Render.Camera","Wz4Render.ModSlice",
+                                             "Wz4Render.ModLightEnv","Wz4Render.Transform"):
         row["script_slot_0_sha256"]=_digest(node["strings"][0].encode("utf-8"))
     return row
 
@@ -341,6 +359,10 @@ def _nw_evidence(scene,cue):
             m["surface_mask"].get("bias_ramp") for m in scene["materials"] if m.get("surface_mask")):
         state["camera_pose"]="source-derived nominal FOV and sampled analytic pose"
         state["carrier_and_material"]="source-derived panel positions and timed clipping; finite plates, not exact original shading"
+    if sid=="tilt" and cue["carrier"]=="source_tilt":
+        state.update(camera_pose="source-derived target/camera projection with X reflected",
+            carrier_and_material="source-derived regular animated panels, three-center sine coverage and diffuse lobes",
+            post="source-shaped radial fog and cyan bloom approximation; original SSAO is not implemented")
     return {"camera":shots[0]["id"],"scene_objects":[o["id"] for o in scene_objects],
             "masked_materials":mats,"lights":[l["id"] for l in scene["lights"] if l["id"].startswith(sid+"_")],
             "state":state}
@@ -361,6 +383,13 @@ def _lattice_panels(rows):
     _ordered(rows,"p09/s024","Wz4Mesh.SetMaterial",("p09/s019","p09/s025"))
     _ordered(rows,"p09/s019","AnyType.Load",("p06/s018",))
     _ordered(rows,"p09/s029","AnyType.Load",("p06/s031",))
+    if (render["scale"]!=[1.]*3 or render["rotation_turns"]!=[0.]*3 or render["translation"]!=[0.]*3 or
+            render["render_pass"]!=0):
+        raise ValueError("unadmitted lattice_b render transform")
+    return _regular_panel_families(rows)
+
+
+def _regular_panel_families(rows):
     _ordered(rows,"p06/s018","AnyType.Store",("p06/s021",))
     _ordered(rows,"p06/s021","Wz4Mesh.Add",("p06/s023","p06/s024","p06/s020","p06/s032"))
     _ordered(rows,"p06/s023","AnyType.Nop",("p06/s022",))
@@ -369,8 +398,7 @@ def _lattice_panels(rows):
     mult=_ordered(rows,"p06/s022","Wz4Mesh.Multiply",("p06/s019",))
     grid=_ordered(rows,"p06/s019","Wz4Mesh.Grid",())
     cube=_ordered(rows,"p06/s032","Wz4Mesh.Cube",())
-    if (render["scale"]!=[1.]*3 or render["rotation_turns"]!=[0.]*3 or render["translation"]!=[0.]*3 or
-            render["render_pass"]!=0 or mult["flags"]!=1 or mult["scale"]!=[1.]*3 or mult["rotation_turns"]!=[0.]*3 or
+    if (mult["flags"]!=1 or mult["scale"]!=[1.]*3 or mult["rotation_turns"]!=[0.]*3 or
             mult["translation"][0]!=0. or mult["translation"][2]!=0. or mult["translation"][1]<=0. or
             not 1<=mult["copies"]<=64 or grid["sides"]!=2 or grid["tessellation"]!=[1,1] or
             grid["size"]<=0. or cube["tessellation"]!=[1,1,1] or min(cube["side_lengths"])<=0.):
@@ -448,6 +476,85 @@ def _lattice_comparison(root,rows,witness):
 
 
 
+def _tilt_audit(nodes, rows, witnesses):
+    """Trace the source's in-shot geometry without inventing post effects."""
+    _ordered(rows,"p09/s042","Wz4Render.Render",("p09/s034","p09/s036","p09/s043","p09/s033","p09/s031"))
+    bloom=_ordered(rows,"p09/s010","Wz4Render.Bloom",("p09/s037",))
+    _ordered(rows,"p09/s037","Wz4Render.SSAO",("p09/s042",))
+    if (len(nodes["p09/s010"]["words"])!=27 or nodes["p09/s010"]["strings"]!=[""]
+            or bloom["screen_mask"]!=1 or any(bloom[k] for k in ("use_alpha","use_depth","multiply_screen","composite","debug"))
+            or bloom["mask_color"]["argb"]!="ffffffff" or bloom["mask_amplitude"]!=1 or bloom["mask_bias"]!=0
+            or bloom["screen_color"]["argb"]!="ffffffff" or bloom["screen_amplitude"]!=1):
+        raise ValueError("unadmitted Tilt bloom threshold, inputs or blend")
+    render=_ordered(rows,"p09/s033","Wz4Render.Transform",("p09/s040",))
+    _ordered(rows,"p09/s040","Wz4Mesh.SetMaterial",("p09/s035","p09/s041"))
+    _ordered(rows,"p09/s035","AnyType.Load",("p06/s018",))
+    _ordered(rows,"p09/s031","AnyType.Load",("p06/s031",))
+    _ordered(rows,"p06/s031","AnyType.Store",("p06/s030",))
+    _ordered(rows,"p06/s030","Wz4Mesh.SetMaterial",("p06/s029","p06/s027"))
+    _ordered(rows,"p06/s029","Wz4Mesh.Invert",("p06/s028",))
+    sky=_ordered(rows,"p06/s028","Wz4Mesh.Cube",())
+    carrier=_ordered(rows,"p09/s041","ModMtrl.ModMaterial",("p09/s066","p09/s044"))
+    sky_mat=_ordered(rows,"p06/s027","ModMtrl.ModMaterial",("p06/s026",))
+    lobes=_ordered(rows,"p09/s066","ModShader.Lambert",())
+    fog=_ordered(rows,"p09/s036","Wz4Render.ModLightEnv",())
+    if (render["render_pass"]!=0 or fog["environment"]!=0 or fog["render_pass"]!=0 or fog["features"]!=1
+            or not all(mat["features"]&1 and mat["feature_flags"]==0 and mat["flags"]==19
+                       for mat in (carrier,sky_mat)) or lobes["light_lobes"]!=7
+            or nodes["p09/s036"]["strings"]!=[""]):
+        raise ValueError("unadmitted tilt fog, diffuse or material state")
+    families=_regular_panel_families(rows)
+    panels,outer=families[:3],families[3:]
+    audited=[]
+    for witness in witnesses:
+        source=nodes["p09/s033"]
+        if len(source["strings"])!=1:
+            raise ValueError("missing tilt transform program")
+        active=evaluator.evaluate_script(source["strings"][0],
+            {"scale":render["scale"],"rot":render["rotation_turns"],"trans":render["translation"]},witness["child_time"])
+        params=active["effective"]
+        sx,sy,sz=params["scale"]
+        angle,pitch,yaw=params["rot"]
+        if (active["unresolved"] or not 0<sx==sy==sz or pitch or yaw or
+                active["writes"]!=["rot.x","trans.x"]):
+            raise ValueError("unadmitted tilt transform behavior")
+        pose=witness["camera_pose"]
+        if pose is None:
+            raise ValueError("missing tilt perspective camera pose")
+        eye=pose["eye"];direction=pose["forward"];near,far=pose["near_far"]
+        local=lambda v:evaluator._rotate_basis(v,(-angle,0.,0.))
+        origin=tuple(p/sx for p in local(tuple(a-b for a,b in zip(eye,params["trans"],strict=True))))
+        ray=local(direction)
+        # The outward source box cannot contribute from an inside ray origin.
+        # The separate inward black sky is so distant that its same fog is
+        # saturated before the closest face, not evaluated at TRACE_LIMIT.
+        sky_radius=math.hypot(*(h/2+abs(p) for h,p in zip(sky["side_lengths"],eye,strict=True)))
+        if (any(abs(a+near*b/sx)>=max(f["centers"]) for a,b,f in zip(origin,ray,outer,strict=True))
+                or min(h/2-abs(p) for h,p in zip(sky["side_lengths"],eye,strict=True))
+                   <=fog["fog_near"]+fog["fog_span"] or not sky_radius<far):
+            raise ValueError("tilt culling or sky saturation not established")
+        events=evaluator.panel_intersections(panels,origin,ray,near/sx,far/sx)
+        accepted=[]
+        for d,axis,center,_,pid in events:
+            distance=d*sx
+            point=tuple(a+distance*b for a,b in zip(eye,direction,strict=True))
+            phase,covered,tint=evaluator.evaluate_field(witness["field"],point)
+            if covered:
+                accepted.append({"family":pid,"axis":axis,"local_center":center,"eye_distance":distance,
+                                 "world_point":point,"phase":phase,"tint_enabled":tint,
+                                 "radial_fog_gain":evaluator.radial_fog_gain(distance,fog)})
+        audited.append({"child_time":witness["child_time"],"transform":params,
+                        "camera_eye":eye,"center_ray":{"panel_crossings":len(events),
+                            "covered_crossings":len(accepted),"first":next(iter(accepted),None)}})
+    return _rounded({"ordered_render":"p09/s042","animated_carrier":"p09/s033","regular_carrier":"p06/s018",
+        "carrier_panels_two_sided":True,"outer_carrier_cube_culled_at_center_ray_origins":True,
+        "radial_fog":"p09/s036","fog_materials":["p09/s041","p06/s027"],"sky":"p06/s031",
+        "sky_saturated_fog_gain":evaluator.radial_fog_gain(sys.float_info.max,fog),
+        "post_source_outer_to_inner":["p09/s010","p09/s037"],
+        "bloom_screen_only":True,"omitted_original_ao":"p09/s037",
+        "witnesses":audited,"unmodeled":["raster shading and original post chain","Nodewerk graph still independently authored"]})
+
+
 def _rounded(value):
     # Stable stored fields keep their input binary32 representation. Only
     # derived arithmetic witnesses are rounded for reproducible JSON bytes.
@@ -521,7 +628,9 @@ def report(source,root=ROOT):
                                "graph_sha256":_digest((root/(BASE+".nwgraph")).read_bytes())},
             "evidence_level":"typed static playback graph and independently evaluated mathematical witnesses, not raster equivalence",
             "clips":shots,"records":{k:projected[k] for k in sorted(projected)},
-            "lattice_b_comparison":_lattice_comparison(root,projected,witness)}
+            "lattice_b_comparison":_lattice_comparison(root,projected,witness),
+            "tilt_source_audit":_tilt_audit(nodes,projected,
+                next(c["witnesses"] for c in shots if c["id"]=="tilt"))}
 
 
 def encode(report_value):

@@ -108,6 +108,14 @@
           "role": "reference-metadata"
         },
         {
+          "path": "docs/nw19/fidelity.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw19/fidelity-semantics.v1.json",
+          "role": "reference-metadata"
+        },
+        {
           "path": "tools/nw19/coverage.py",
           "role": "reference-metadata"
         },
@@ -117,6 +125,14 @@
         },
         {
           "path": "tools/nw19/author.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/source_lattice.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw19/source_tilt.py",
           "role": "reference-metadata"
         },
         {

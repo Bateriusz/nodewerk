@@ -30,7 +30,7 @@ GROUPS=(
                                "Wz4Render.ModMisc","Wz4Render.Render"),
      "independent-composition", "typed film material/emission/response, light timing and spatial tracks, shadow rays, exact admission and ordinary Common/DXR lowering", "moving amber cave hotspot, two concurrent light windows, no shader code or raster material imports"),
     ("depth_and_glow",("Wz4Render.Bloom","Wz4Render.SSAO","Wz4Render.DepthOfField2"),
-     "approximation", "shared bloom and tone plus normal visibility/shadow rays, real geometry layering, framing and authored brightness. No original screen-space AO or defocus kernel.", "108 reference previews and derived shape/lighting; soft focus and texture remain direct native/artistic comparison points"),
+     "approximation", "Tilt uses a source-shaped additive half-resolution cyan bloom and camera fog; other shots retain their usual shared tone/bloom. No original screen-space AO or defocus kernel.", "108 reference previews and separate Tilt first-hit/raster controls; original AO, soft focus, capture registration and device output remain open"),
     ("title_and_credits",("Texture2D.Import","Wz4Render.Layer2D"),
      "shared-extension", "post-tone ordered display text, original procedural glyphs, fixed-point pixel membership and exact display fades; no original font or bitmap", "title/credit edits and verified nonempty glyph controls at Full HD crop coordinates"),
 )

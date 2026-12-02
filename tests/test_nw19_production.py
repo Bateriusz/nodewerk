@@ -95,6 +95,49 @@ def test_cube_reference_driven_camera_lattice_and_cave_controls_are_authored():
     assert set(traced["runtime_text_links"]["p15/s057"]["reference_writers_by_document"])=={"party"}
 
 
+def test_cube_tilt_authored_camera_carrier_and_optional_atmosphere_match_source_witnesses():
+    import math
+    import nw13_scene
+
+    doc=nw13_production.load_production(ROOT,BASE+".production.json")
+    graph,(_,_,_,scene,settings,_)=nw13_production.film_graph(ROOT,doc)
+    oracle=nw13_film.FrameOracle(graph,graph.nodes["film"])
+    renderer=oracle.renderer
+    audit=json.loads((ROOT/"docs/nw19/fidelity-semantics.v1.json").read_bytes())["tilt_source_audit"]
+    # The source mathematical witnesses are decoded from WZ4, not derived
+    # from these authoring data or from the Nodewerk first-hit query.
+    objects={name for name in scene.objects if name.startswith("tilt_")}
+    assert objects=={"tilt_web_00","tilt_web_01","tilt_web_02"}
+    assert settings["rendering"]["prepare_mask_centers"] is True
+    shot=next(row for row in scene.shots if row.id=="tilt")
+    assert (shot.start_tick,shot.end_tick)==(at_beat(64),at_beat(96))
+    atmosphere,=settings["effects"]["shot_atmosphere"]
+    assert atmosphere["shot"]=="tilt" and atmosphere["transfer"]=="direct-linear"
+    assert atmosphere["fog"]["near"]==pytest.approx(3.9850001335)
+    assert atmosphere["fog"]["miss"]=="saturated"
+    assert atmosphere["colored_bloom"]["highlight"]==pytest.approx([167/255]*3)
+    assert atmosphere["colored_bloom"]["tint"]==[0,1,1]
+    for beat,source in zip((72,80,88),audit["witnesses"],strict=True):
+        tick=at_beat(beat)
+        renderer.action_tick=oracle.timing.at(tick)["action_tick"]
+        renderer.presentation_tick=tick
+        camera=nw13_scene.camera_state(scene,tick,action_tick=renderer.action_tick)
+        expected_eye=source["camera_eye"]
+        assert camera.position==pytest.approx((-expected_eye[0],expected_eye[1],288+expected_eye[2]))
+        forward=tuple(x/math.hypot(*camera.forward) for x in camera.forward)
+        near=tuple(x+camera.near*d for x,d in zip(camera.position,forward,strict=True))
+        hit=renderer.trace(near,forward,max_distance=renderer.max_distance-camera.near)
+        expected=source["center_ray"]["first"]
+        assert hit and not renderer.unresolved_rays
+        assert hit.object_id==f"tilt_web_{2-expected['axis']:02d}"
+        x,y,z=expected["world_point"]
+        assert math.dist(hit.position,(-x,y,288+z))<.005
+        assert abs(hit.distance+camera.near-expected["eye_distance"])<.005
+    _,_,resources=nw13_film.admit_film(graph,graph.nodes["film"])
+    assert resources["colored_bloom_output_bytes"]==37_324_800
+    assert resources["work_limit"]==4_194_304 and resources["work_units"]<resources["work_limit"]
+
+
 def test_cube_designated_title_and_credit_crops_really_contain_letters():
     from nw19.evidence import regions_for
     doc=nw13_production.load_production(ROOT,BASE+".production.json")
@@ -153,4 +196,9 @@ def test_cube_uses_the_existing_exact_source_delivery_registry():
     assert only["input_roles"][BASE+".nwgraph"]=="runtime-graph"
     assert only["input_roles"][BASE+".song.json"]=="runtime-song"
     assert only["input_roles"][BASE+".cues.json"]=="reference-metadata"
+    for source in ("tools/nw19/source_lattice.py","tools/nw19/source_tilt.py",
+                   "docs/nw19/fidelity.md","docs/nw19/fidelity-semantics.v1.json"):
+        assert source in inputs and only["input_roles"][source]=="reference-metadata"
+    tilt, _=production_targets.select(["tools/nw19/source_tilt.py"])
+    assert tilt==targets
     assert not any(input.endswith((".ogg",".wav",".wz4",".wz4tex",".ttf")) for input in inputs)

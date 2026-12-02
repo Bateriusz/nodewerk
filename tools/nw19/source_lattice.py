@@ -22,10 +22,10 @@ PLATE_HALF_THICKNESS=.003
 CUBE_SIDE=33.
 
 
-def carrier():
+def carrier(*, half_thickness=PLATE_HALF_THICKNESS):
     for axis in (2,1,0):
         extent=[PLANE_SPAN/2]*3
-        extent[axis]=PLATE_HALF_THICKNESS
+        extent[axis]=half_thickness
         copies=[1]*3
         copies[axis]=LAYER_COUNT
         # The regular repeat's even-count centers are -16..15; translate

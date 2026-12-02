@@ -256,6 +256,32 @@ def test_cube_fallback_proof_witnesses_are_resolved_at_original_watchdog(tmp_pat
         assert len(handoff.read_frame(output,[rect[2]-rect[0],rect[3]-rect[1]]))==len(pixels)
 
 
+def test_original_b1a_tilt_fallback_crops_keep_the_old_carrier(tmp_path):
+    import json
+    import struct
+    import nw13_physical_film as handoff
+
+    # These are original bent/repeated/CSG objects and their original absolute
+    # tracks, not the current source-derived thin Tilt carrier. Unrelated
+    # cells are omitted and the one camera covers this test's whole clock.
+    raw=(ROOT/"tests/fixtures/nw19/b1a-tilt-crop.json").read_bytes()
+    snapshot=json.loads(raw)
+    assert snapshot["format"]=="nw19.historical-tilt-regression"
+    path=tmp_path/"b1a-tilt-crop.nwgraph"
+    text=nw13_film.import_graph(snapshot["geometry"],snapshot["scene"],snapshot["production"],source_name=str(path))
+    path.write_text(text,encoding="utf-8",newline="\n")
+    graph=nw03_compiler.load_graph(path)
+    assert all(graph.nodes[key].operator_id=="nw.geom.intersection" for key in ("tilt_web_00","tilt_web_01","tilt_web_02"))
+    oracle=nw13_film.FrameOracle(graph,graph.nodes["film"])
+    assert oracle.renderer.max_steps==112
+    for i,(tick,rect) in enumerate(((1316574,(952,536,968,544)),(1481146,(952,536,968,544)),
+                                  (1645717,(1439,270,1440,271)),(1316574,(960,540,964,544)))):
+        pixels=oracle.render_crop(tick,rect)
+        output=tmp_path/f"previous-tilt-{i}.rgba32f"
+        output.write_bytes(struct.pack(f"<{len(pixels)}f",*pixels))
+        handoff.read_frame(output,[rect[2]-rect[0],rect[3]-rect[1]])
+
+
 def test_certified_bends_refuse_bad_projection_and_unresolved_repetition():
     primitive=node("plate","box",{"half_extents":[4,3.3,.028]})
     repeat=node("repeat","repeat",{"counts":[1,1,13],"spacing":[1.,1.,.52]},primitive)
