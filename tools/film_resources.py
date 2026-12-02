@@ -253,7 +253,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                          for o,m in zip(objects,masks,strict=True)),reach)
     interval_proof_work=cohort(boxes,(
         (film_ray_intervals.CELL_LIMIT*280+film_ray_intervals.VISIT_LIMIT*
-         (2*m.operations+16*len(envelopes[o.geometry].leaf.transforms)))
+         (2*m.operations+16*len(envelopes[o.geometry].leaf.transforms))+
+         film_ray_intervals.BRACKET_PROBES*(2*m.operations+32*len(envelopes[o.geometry].leaf.transforms)))
         if m and m.mode in ("linear","repeat") and o.geometry in envelopes and film_ray_intervals.eligible(envelopes[o.geometry])
         else 0 for o,m in zip(objects,masks,strict=True)),reach)
     steps += rendering["samples"]*rays*(analytic_work+envelope_work+interval_proof_work)

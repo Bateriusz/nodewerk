@@ -25,6 +25,10 @@ class Coplanar(Indeterminate):
     """A ray can overlap a continuous face instead of crossing an isolated root."""
 
 
+class UncertainSphere(Indeterminate):
+    """An isolated sphere event is not numerically distinguished from a miss."""
+
+
 @dataclass(frozen=True)
 class Leaf:
     shape: str
@@ -240,14 +244,14 @@ def _coplanar_box(origin,ray,half):
                for o,d,h in zip(origin,ray,half,strict=True))
 
 
-def _primitive(leaf, origin, ray):
+def _primitive(leaf, origin, ray, *, forward_only=False):
     if not any(ray) or not all(math.isfinite(x) for x in (*origin,*ray)):
         raise Indeterminate("nonrepresentable analytic primitive ray")
     if leaf.shape == "box":
         return _slabs(origin,ray,tuple(-v for v in leaf.dimensions),leaf.dimensions)
     length = _dot(ray,ray)
     if not 2**-122<=length<math.inf:
-        raise Indeterminate("invalid analytic sphere direction")
+        raise UncertainSphere("invalid analytic sphere direction")
     center = -_dot(origin,ray)/length
     # Use perpendicular projection to avoid cancelling |origin|^2 against a
     # similarly large b*b on distant nearly axial rays.
@@ -267,20 +271,41 @@ def _primitive(leaf, origin, ray):
     unit=2**-22
     extent=max(radius,*map(abs,origin),*map(abs,shifted))
     if not (extent<=2**60 and math.isfinite(gap)):
-        raise Indeterminate("sphere projection sign is unresolved")
+        raise UncertainSphere("sphere projection sign is unresolved")
     center_error=8*unit*(sum(abs(o*d) for o,d in zip(origin,ray,strict=True))/length+abs(center))
     position_error=tuple(abs(d)*center_error+4*unit*(abs(o)+abs(s))
                          for o,d,s in zip(origin,ray,shifted,strict=True))
     guard=sum((2*abs(p)+e)*e for p,e in zip(perpendicular,position_error,strict=True))
     guard+=8*unit*(radius**2+_dot(perpendicular,perpendicular))
     if not abs(gap)>guard:
-        raise Indeterminate("sphere projection sign is unresolved")
+        origin2=_dot(origin,origin)
+        radial=_dot(origin,ray)
+        # If the origin is robustly outside and squared distance is
+        # already increasing, infinite-line ambiguity cannot affect a
+        # search restricted to nonnegative ray distances.
+        if (forward_only and origin2-radius**2>8*unit*(origin2+radius**2) and
+                radial>8*unit*sum(abs(o*d) for o,d in zip(origin,ray,strict=True))):
+            return None
+        # A second, independent condition number uses the line's
+        # perpendicular determinant: r²|d|² - |o×d|², without projection
+        # division. Propagate product/subtraction error for each cross
+        # component; accept its sign only outside that entire bound.
+        products=tuple((origin[j]*ray[k],origin[k]*ray[j]) for j,k in ((1,2),(2,0),(0,1)))
+        cross=tuple(a-b for a,b in products)
+        cross_error=tuple(3*unit*(abs(a)+abs(b)) for a,b in products)
+        cross2=_dot(cross,cross)
+        numerator=radius**2*length-cross2
+        residual_guard=sum((2*abs(x)+e)*e for x,e in zip(cross,cross_error,strict=True))
+        residual_guard+=8*unit*(radius**2*length+cross2)
+        if not (math.isfinite(numerator) and abs(numerator)>residual_guard):
+            raise UncertainSphere("sphere projection sign is unresolved")
+        gap=numerator/length
     if gap<0:
         return None
     half=math.sqrt(gap/length)
     near,far=center-half,center+half
     if not math.isfinite(near) or not math.isfinite(far) or not near<far:
-        raise Indeterminate("sphere roots are unresolved")
+        raise UncertainSphere("sphere roots are unresolved")
     return near,far
 
 
@@ -309,7 +334,7 @@ def _repeat(leaf, origin, ray, cursor, limit, clip, exclusive):
     last=-math.inf
     for _ in range(leaf.visits):
         z=tuple(o-s*a for o,s,a in zip(origin,leaf.spacing,cell))
-        pair=_primitive(leaf,z,ray)
+        pair=_primitive(leaf,z,ray,forward_only=cursor>=0.)
         if pair:
             a,b=max(pair[0],clip[0]),min(pair[1],clip[1])
             if a<=b and a<limit and (b>cursor or not exclusive and b==cursor):
@@ -341,7 +366,7 @@ def _branch(branch, origin, ray, cursor, limit, exclusive):
         if leaf.repeated:
             repeated=(leaf,o,d)
             continue
-        interval=_primitive(leaf,o,d)
+        interval=_primitive(leaf,o,d,forward_only=cursor>=0.)
         if interval is None:
             return None
         clip=max(clip[0],interval[0]),min(clip[1],interval[1])
@@ -448,7 +473,7 @@ def emit(plans, fields, literal):
                     repeated=(f"float2 solved=analyticRepeat({args},{counts},{literal(leaf.spacing)},"
                               f"cursor,limit,clip,exclusive,{leaf.visits}u);")
                 else:
-                    lines.extend((f"float2 hit{i}=analyticPrimitive({args});",
+                    lines.extend((f"float2 hit{i}=analyticPrimitive({args},cursor>=0.0);",
                                   f"if(hit{i}.x>hit{i}.y)return hit{i};",
                                   f"clip=float2(max(clip.x,hit{i}.x),min(clip.y,hit{i}.y));",
                                   "if(clip.x>clip.y || clip.x>=limit || clip.y<cursor)return ANALYTIC_MISS;"))

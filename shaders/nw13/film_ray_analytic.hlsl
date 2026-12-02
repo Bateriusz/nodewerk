@@ -3,6 +3,7 @@
 #define ANALYTIC_MISS float2(1.0,0.0)
 #define ANALYTIC_UNKNOWN float2(2.0,0.0)
 #define ANALYTIC_CONTACT float2(3.0,0.0)
+#define ANALYTIC_UNCERTAIN_SPHERE float2(4.0,0.0)
 #define ANALYTIC_INFINITY asfloat(0x7f800000u)
 
 float2 analyticSlabs(float3 o,float3 d,float3 low,float3 high) {
@@ -18,11 +19,11 @@ float2 analyticSlabs(float3 o,float3 d,float3 low,float3 high) {
     return enter<=leave?float2(enter,leave):ANALYTIC_MISS;
 }
 
-float2 analyticPrimitive(bool sphere,float3 size,float3 o,float3 d) {
+float2 analyticPrimitive(bool sphere,float3 size,float3 o,float3 d,bool forwardOnly) {
     if(!all(isfinite(o)) || !all(isfinite(d)) || all(d==0.0))return ANALYTIC_UNKNOWN;
     if(!sphere)return analyticSlabs(o,d,-size,size);
     precise float magnitude=dot(d,d);
-    if(!(magnitude>=asfloat(0x02800000u)) || !isfinite(magnitude))return ANALYTIC_UNKNOWN; // 2^-122
+    if(!(magnitude>=asfloat(0x02800000u)) || !isfinite(magnitude))return ANALYTIC_UNCERTAIN_SPHERE; // 2^-122
     precise float center=-dot(o,d)/magnitude;
     precise float3 shifted=d*center,perpendicular=o+shifted;
     precise float gap=size.x*size.x-dot(perpendicular,perpendicular);
@@ -33,17 +34,32 @@ float2 analyticPrimitive(bool sphere,float3 size,float3 o,float3 d) {
     if(moving==1u && sides==1u && nonzero==1u && isfinite(center))return float2(center,center);
     precise float3 largest=max(abs(o),abs(shifted));
     precise float extent=max(size.x,max(largest.x,max(largest.y,largest.z)));
-    if(!isfinite(gap) || !(extent<=1152921504606846976.0))return ANALYTIC_UNKNOWN;
+    if(!isfinite(gap) || !(extent<=1152921504606846976.0))return ANALYTIC_UNCERTAIN_SPHERE;
     const float roundoff=2.384185791015625e-7; // 2^-22, above one IEEE roundoff.
     precise float centerError=8.0*roundoff*(dot(abs(o),abs(d))/magnitude+abs(center));
     precise float3 positionError=abs(d)*centerError+4.0*roundoff*(abs(o)+abs(shifted));
     precise float uncertainty=dot(2.0*abs(perpendicular)+positionError,positionError)
                               +8.0*roundoff*(size.x*size.x+dot(perpendicular,perpendicular));
-    if(!(abs(gap)>uncertainty))return ANALYTIC_UNKNOWN;
+    if(!(abs(gap)>uncertainty)){
+        precise float origin2=dot(o,o),radius2=size.x*size.x;
+        precise float radial=dot(o,d);
+        if(forwardOnly && origin2-radius2>8.0*roundoff*(origin2+radius2) &&
+           radial>8.0*roundoff*dot(abs(o),abs(d)))return ANALYTIC_MISS;
+        // Independent cross-product comparison: no projection division.
+        precise float3 a=o.yzx*d.zxy,b=o.zxy*d.yzx;
+        precise float3 perpendicularArea=a-b;
+        precise float3 areaError=3.0*roundoff*(abs(a)+abs(b));
+        precise float area2=dot(perpendicularArea,perpendicularArea),radiusTerm=radius2*magnitude;
+        precise float numerator=radiusTerm-area2;
+        precise float residualGuard=dot(2.0*abs(perpendicularArea)+areaError,areaError)
+                                     +8.0*roundoff*(radiusTerm+area2);
+        if(!isfinite(numerator) || !(abs(numerator)>residualGuard))return ANALYTIC_UNCERTAIN_SPHERE;
+        gap=numerator/magnitude;
+    }
     if(gap<0.0)return ANALYTIC_MISS;
     precise float halfSpan=sqrt(gap/magnitude);
     precise float entry=center-halfSpan,leave=center+halfSpan;
-    return (isfinite(entry) && isfinite(leave) && entry<leave)?float2(entry,leave):ANALYTIC_UNKNOWN;
+    return (isfinite(entry) && isfinite(leave) && entry<leave)?float2(entry,leave):ANALYTIC_UNCERTAIN_SPHERE;
 }
 
 bool analyticCoplanarBox(float3 o,float3 d,float3 halfSize) {
@@ -87,9 +103,9 @@ float2 analyticRepeat(bool sphere,float3 size,float3 o,float3 d,int3 count,float
     precise float previous=-ANALYTIC_INFINITY;
     [loop] for(uint visit=0;visit<visits;++visit){
         precise float3 shifted=o-spacing*float3(cell);
-        float2 candidate=analyticPrimitive(sphere,size,shifted,d);
+        float2 candidate=analyticPrimitive(sphere,size,shifted,d,cursor>=0.0);
         if(candidate.x>candidate.y){
-            if(candidate.x==2.0)return ANALYTIC_UNKNOWN;
+            if(candidate.x>=2.0)return candidate;
         }else{
             candidate=float2(max(clip.x,candidate.x),min(clip.y,candidate.y));
             if(analyticEligible(candidate,cursor,limit,exclusive)){

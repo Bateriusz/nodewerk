@@ -205,6 +205,8 @@ def test_cube_fallback_proof_witnesses_are_resolved_at_original_watchdog(tmp_pat
     regions += [(1645717,(1439,270,1440,271)),(1316574,(960,540,964,544))]
     regions += [(t,(960,720,964,724)) for t in (4608010,5060582,6253728)]
     regions += [(6253728,(1084,996,1086,998))]
+    regions += [(740573,(1440,540,1444,544))]  # uncertainty on the infinite line lies behind this ray
+    regions += [(6253728,(800,450,801,451))]  # independent determinant decides the repeated clipping sphere
     regions += [(6253728,(x,y,x+1,y+1)) for x,y in
                 ((1518,90),(1520,90),(1522,90),(1520,270),(1520,450),(1500,228),(1500,252))]
     for i,(tick,rect) in enumerate(regions):
@@ -330,6 +332,7 @@ def test_actual_admission_retains_bounded_fallback_after_plan_budget_drop(tmp_pa
 
 
 def test_unresolved_distance_uses_certified_interval_instead_of_broad_slab(tmp_path):
+    import json
     from nw15.model import World, box, camera, shape, turn
     origin,ray=((-1.,0.,-5.),(0.,0.,1.))
     for z,expected in ((-1,1.),(3,-1.)):
@@ -339,7 +342,13 @@ def test_unresolved_distance_uses_certified_interval_instead_of_broad_slab(tmp_p
         world.add("filtered",masked,turn(shape("displace",box(2,1,.12),seed=12,amplitude=.07,frequency=30),"y",45))
         world.add("opaque",opaque,box(.2,.2,.2),(-1,0,z))
         world.shots.append(camera("proof",0,1,origin,(-1,0,0)))
-        graph,root=masked_graph(tmp_path,world,8);oracle=nw13_film.FrameOracle(graph,root);r=oracle.renderer
+        graph,root=masked_graph(tmp_path,world,8)
+        # Keep this a true unresolved test after adding the certified root
+        # path: sine is a valid point mask but not an interval certificate.
+        fixture=json.loads(root.params["scene"][0])
+        fixture["materials"][0]["surface_mask"].update(mode="sine",bias=.125,window=[0.,1.])
+        root.params["scene"]=[json.dumps(fixture)]
+        oracle=nw13_film.FrameOracle(graph,root);r=oracle.renderer
         subject=next(x for x in r._objects_at(0) if x.object_id=="filtered")
         o,d=r._local_ray(subject,origin,ray)
         hit,lower=r._masked_search(subject.node,o,d,20.,lambda _:True)
@@ -508,3 +517,113 @@ def test_nonaxial_sphere_tangent_cannot_be_silently_classified_as_miss(tmp_path)
     assert analytic.intersection(program,(1,0,-2),(0,0,1),0.,20.,lambda _:True)==2.
     hlsl=nw13_film.emit(graph,root,entry_point="Main")
     assert "abs(gap)>uncertainty" in hlsl and "return ANALYTIC_UNKNOWN" in hlsl
+
+
+def test_ambiguous_sphere_does_not_promote_or_discard_an_epsilon_contact(tmp_path):
+    import json
+    from nw15.model import World, camera, shape
+    world=World("Uncertain tangent admission",1)
+    m=world.material("visible",(.5,.2,.1),specular=0)
+    world.add("sphere",m,shape("sphere",radius=1.))
+    world.shots.append(camera("proof",0,1,(2,1,0),(-1,-3,0)))
+    graph,root=masked_graph(tmp_path,world,epsilon=.02)
+    src=json.loads(root.params["scene"][0])
+    mat=src["materials"][0]["surface_mask"]
+    mat.update(sources=[{"center":[.8,-.6,0],"strength":1,"core":.001}],bias=0,window=[.75,1.])
+    root.params["scene"]=[json.dumps(src)]
+    oracle=nw13_film.FrameOracle(graph,root)
+    r=oracle.renderer
+    mask=r.scene.materials["visible"].surface_mask
+    assert film_surface_mask.weight(mask,(.8,-.6,0.),0)==0. # exact rational tangent
+    assert r.trace((2.,1.,0.),(-3.,-4.,0.)) is None
+    assert r.unresolved_rays==1 and r.incomplete_ray_searches==1
+    src=json.loads(root.params["scene"][0]);src["materials"][0]["surface_mask"].update(
+        sources=[{"center":[0,0,1],"strength":0,"core":1}],bias=.5,window=[0,1])
+    root.params["scene"]=[json.dumps(src)]
+    r=nw13_film.FrameOracle(graph,root).renderer
+    # Every exact point of this line is outside the unit sphere, despite
+    # intersecting the fallback EPS band at some admissible samples.
+    z=1.+2**-23
+    assert r.trace((-3.,-4.,z),(.6,.8,0.)) is None
+    assert r.unresolved_rays==1 and r.incomplete_ray_searches==1
+    hlsl=nw13_film.emit(graph,root,entry_point="Main")
+    assert "MASK_ANALYTIC_UNCERTAIN_SPHERE" in hlsl
+
+
+def test_ordered_contour_proof_recovers_actual_cavern_crossings(tmp_path,monkeypatch):
+    import struct
+    import film_ray_intervals as cert
+    import nw13_physical_film as handoff
+    graph=nw03_compiler.load_graph(ROOT/"productions/nw19/the-cube.nwgraph")
+    oracle=nw13_film.FrameOracle(graph,graph.nodes["film"]);r=oracle.renderer
+    original=r._masked_search;hits=[]
+    def record(node,origin,ray,limit,covered,**kwargs):
+        result=original(node,origin,ray,limit,covered,**kwargs)
+        if isinstance(result[0],cert.RootBracket):
+            assert result[1] is None
+            hits.append((node,origin,ray,covered,result[0]))
+        return result
+    monkeypatch.setattr(r,"_masked_search",record)
+    pixels=oracle.render_crop(6253728,(1447,165,1454,173))
+    frame=tmp_path/"cavern.rgba32f"
+    frame.write_bytes(struct.pack(f"<{len(pixels)}f",*pixels))
+    assert len(handoff.read_frame(frame,[7,8]))==len(pixels)
+    assert r.max_steps==112 and hits
+    times=set()
+    for node,o,d,covered,bracket in hits:
+        assert node["id"]=="cavern_web_00"
+        def field(t):
+            return nw13_geometry.evaluate_node(node,tuple(a+b*t for a,b in zip(o,d)))
+        a,b=bracket.low,bracket.high
+        assert field(a)*field(b)<0 and all(covered(a+(b-a)*k/4) for k in range(5))
+        assert 0<b-a<=r.epsilon/8
+        left=a
+        for _ in range(20):
+            mid=(a+b)*.5
+            if field(left)*field(mid)>0:
+                a=mid
+            else:
+                b=mid
+        times.add(round((a+b)*.5,5))
+    for want in (3.89563,3.89926):
+        assert min(abs(t-want) for t in times)<5e-5
+
+
+def test_ordered_contour_and_world_bracket_overlap_preserve_first_hit(tmp_path,monkeypatch):
+    import film_ray_intervals as cert
+    from nw15.model import World, box, camera, shape
+    primitive=node("box","box",{"half_extents":[1.,.5,.5]})
+    field=node("noisy","displace",{"amplitude":.001,"frequency":4.,"seed":658},primitive)
+    env=analytic.fallback_envelope(field);o,d=(-1.4,0.,0.),(1.,0.,0.)
+    first=cert.first_covered_contour(env,o,d,0.,3.,.02,lambda *_:1)
+    assert isinstance(first,cert.RootBracket) and .398<first.distance<.402
+    later=cert.first_covered_contour(env,o,d,0.,3.,.02,
+                                    lambda a,b:-1 if b<.8 else 1 if a>.8 else 0)
+    assert isinstance(later,cert.RootBracket) and 2.398<later.distance<2.402
+    # No admissibility proof across a mathematical crossing is not a hit.
+    assert cert.first_covered_contour(env,o,d,0.,3.,.02,lambda *_:0) is False
+    # Two disconnected true events INSIDE the same noise cell: nearest
+    # point is determined by covered ray order, not by cell visitation.
+    corner=node("corner","box",{"half_extents":[1.,1.,.2]})
+    tiny=node("cell","displace",{"amplitude":.001,"frequency":.4,"seed":612},corner)
+    env=analytic.fallback_envelope(tiny);o,d=(.6,1.2,.1),(1.,-1.,0.)
+    a=cert.first_covered_contour(env,o,d,0.,.6,.02,lambda *_:1)
+    b=cert.first_covered_contour(env,o,d,0.,.6,.02,lambda a,b:-1 if b<.3 else 1 if a>.3 else 0)
+    assert isinstance(a,cert.RootBracket) and isinstance(b,cert.RootBracket)
+    assert a.distance==pytest.approx(.2,abs=.002) and b.distance==pytest.approx(.4,abs=.002)
+    assert all(tuple(math.floor((x+v*event.distance)*.4) for x,v in zip(o,d))==(0,0,0) for event in (a,b))
+
+    w=World("Exact-point versus interval root ordering",1)
+    filtered=w.material("filtered",(.5,.2,.1),specular=0)
+    opaque=w.material("opaque",(.1,.4,.5),specular=0)
+    w.add("filtered",filtered,shape("displace",box(.5,.5,.5),amplitude=.001,frequency=4.,seed=658))
+    w.add("opaque",opaque,box(.25,.25,.25))
+    w.shots.append(camera("proof",0,1,(0,0,-4),(0,0,0)))
+    graph,root=masked_graph(tmp_path,w);r=nw13_film.FrameOracle(graph,root).renderer
+    origin,ray=(0.,0.,-4.),(0.,0.,1.)
+    rigid=r.trace(origin,ray,ignore="filtered").distance
+    monkeypatch.setattr(r,"_masked_search",lambda *args,**kwargs:(cert.RootBracket(rigid-.0001,rigid+.0001),None))
+    assert r.trace(origin,ray) is not None and r.unresolved_rays==1
+    assert r.trace(origin,ray,occlusion=True) is not None and r.unresolved_rays==1
+    monkeypatch.setattr(r,"_masked_search",lambda *args,**kwargs:(cert.RootBracket(rigid+.001,rigid+.0011),None))
+    assert r.trace(origin,ray).object_id=="opaque" and r.unresolved_rays==1

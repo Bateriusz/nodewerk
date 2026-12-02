@@ -556,8 +556,14 @@ the bounded SDF when its ray lies on a whole interval of possible contacts.
 An expanded epsilon entrance is not an authorized coplanar contact: only
 a zero sample can be accepted. If the first actual contact is rejected or
 the interval only produced fringe samples, the result remains unresolved.
-Non-axial sphere tangencies with cancellation-dominated discriminants
-also use the bounded fallback; a genuine separation is still a miss.
+A cancellation-dominated sphere discriminant remains unresolved rather
+than authorizing a nearby epsilon sample or an unproved miss. A genuine
+separation is still a miss and a structurally exact axial tangent is a
+single analytic event. A robustly exterior ray that is already moving
+away may prove a miss over nonnegative distances even if the infinite
+line discriminant was uncertain. An independently bounded cross-product
+determinant can also establish a definite sign without projection
+division; if both comparisons are ambiguous the geometry stays unresolved.
 Isolated contact is visited once, starting inside exposes the exit and the
 caller’s ray end stays exclusive.
 The existing world-distance/author-ID comparison resolves object ties.
@@ -589,7 +595,14 @@ with outward rounded envelopes: the material proves the inclusive linear
 or repeated window cannot be reached anywhere in a segment, or the signed
 box plus quintic noise excludes zero throughout the segment. This exact
 typed certificate resolves only an otherwise inconclusive search; it
-never removes any concluded legacy epsilon-band result. Neighboring noise cells are considered on both sides of a lattice
+never removes any concluded legacy epsilon-band result. It can also
+establish the earliest covered contour within a short bracket: exclude
+every preceding interval, enclose opposite endpoint signs, and prove the
+entire bracket lies inside the authored material window. The existence
+proof does not assume a unique root at tangencies. The displayed point is
+the bracket midpoint (width at most one eighth of the authored epsilon),
+but visibility compares the full outward world-distance bracket. Overlap
+with a competing hit or the exclusive ray end remains unresolved. Neighboring noise cells are considered on both sides of a lattice
 plane. The material uses the same timed centers as point shading, and the
 point and interval evaluators share the fixed rotation coefficients. A
 separate bounded proof budget charges interval/source operations and actual
@@ -629,9 +642,9 @@ latter two, material coverage can overlap the old positive epsilon band.
 The exact fallback may only discard a previously unresolved ray after
 covering it with a proof that no valid material sample can meet a true
 zero; it continues to report unclassified tangencies or crossings. A
-separate contiguous CPU raster near (1450,169) at this tick still has 56
-unresolved outputs propagated from actual covered displaced-box
-sign-changing rays. That region needs an ordered earliest-root proof,
-not a more permissive miss, and remains a blocker to full-screen handoff. These CPU and shader
+separate contiguous CPU raster near (1450,169) at this tick exercises
+actual covered displaced-box sign-changing rays, not a second miss:
+the earliest-root proof encloses local crossings near 3.89563 and
+3.89926 without altering the 112-step SDF watchdog. These CPU and shader
 compiler controls do not establish native performance, artistic fidelity,
 or resolution of the separate Hotel Corridor hosted DXR mismatch.

@@ -25,7 +25,7 @@ struct Hit { float distance; float3 position, normal; uint objectId; };
 struct Hit {
     float distance; float3 position, normal, localHit; uint objectId;
 #if FILM_SURFACE_MASKS
-    float incompleteFrom;
+    float incompleteFrom,rootLower,rootUpper;
 #endif
 };
 // @film-profile-end
@@ -149,6 +149,7 @@ static bool filmSearchIncomplete=false;
 #define MASK_INCOMPLETE -2.0
 #define MASK_ANALYTIC_UNAVAILABLE -3.0
 #define MASK_ANALYTIC_CONTACT -4.0
+#define MASK_ANALYTIC_UNCERTAIN_SPHERE -5.0
 float intersectMaskedField(ObjectFrame pose,uint material,float3 o,float3 d,
                            float3 origin,float3 ray,uint action,float begin,float scale,float rayEnd) {
     const uint intervals=analyticIntervalBound(pose.fieldId);
@@ -162,7 +163,11 @@ float intersectMaskedField(ObjectFrame pose,uint material,float3 o,float3 d,
     [loop] for(uint interval=0;interval<intervals;++interval){
         float2 band;
         analyticNextInterval(pose.fieldId,o.x,o.y,o.z,d.x,d.y,d.z,cursor,end,exclusive,band.x,band.y);
-        if(band.x>band.y)return band.x==3.0?MASK_ANALYTIC_CONTACT:(band.x==2.0?MASK_ANALYTIC_UNAVAILABLE:MASK_MISS);
+        if(band.x>band.y){
+            if(band.x==4.0)return MASK_ANALYTIC_UNCERTAIN_SPHERE;
+            if(band.x==3.0)return MASK_ANALYTIC_CONTACT;
+            return band.x==2.0?MASK_ANALYTIC_UNAVAILABLE:MASK_MISS;
+        }
         [unroll] for(uint side=0;side<2;++side){
             float t=band[side];
             if(side && t==band.x)break;
@@ -255,6 +260,7 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
     // The local interval starts at a nonnegative ray distance. The selected
     // geometry is invariant during the march; only the sample point changes.
 #if FILM_SURFACE_MASKS
+    float proofLower=0.0,proofUpper=0.0;
     uint maskMaterial=word(sceneObject(i)+8);
     if(hasFilmSurfaceMask(maskMaterial)){
         // The padded slabs constrain the numerical fallback only; they
@@ -272,11 +278,25 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
             }else if(entry==1.0){return false;}
             t=marchMaskedField(pose,maskMaterial,localOrigin,dir,origin,ray,action,t,end,scale,rayEnd,
                                nox,noy,noz,ndx,ndy,ndz,frequency,noise,fieldScale,seed,exact==MASK_ANALYTIC_CONTACT);
-            // Keep every settled SDF hit/miss and its authored tolerance.
-            // Only an unresolved typed field can use a true-contour proof.
-            if(t==MASK_INCOMPLETE && noise>0.0 &&
-               proofMaskedNoContour(pose.fieldId,maskMaterial,action,origin.x,origin.y,origin.z,ray.x,ray.y,ray.z,
-                               localOrigin.x,localOrigin.y,localOrigin.z,dir.x,dir.y,dir.z,scale,start,end))t=MASK_MISS;
+            // Keep settled SDF results and their authored tolerance.
+            // Use the shadow/primary ray's exclusive limit for the bracket.
+            if(t==MASK_INCOMPLETE && noise>0.0){
+                float disposition,low,high;
+                proofMaskedContour(pose.fieldId,maskMaterial,action,origin.x,origin.y,origin.z,ray.x,ray.y,ray.z,
+                                  localOrigin.x,localOrigin.y,localOrigin.z,dir.x,dir.y,dir.z,scale,start,end,
+                                  disposition,low,high);
+                if(disposition==1.0)t=MASK_MISS;
+                if(disposition==2.0){
+                    float2 world=proofPositiveDivide(proofRange(low,high),proofPoint(scale));
+                    if(world.y<rayEnd){
+                        precise float midpoint=low+(high-low)*.5;
+                        t=midpoint;proofLower=world.x;proofUpper=world.y;
+                    }else start=low;
+                }
+            }
+        }else if(exact==MASK_ANALYTIC_UNCERTAIN_SPHERE){
+            // A near-zero SDF outside the sphere does not certify a root.
+            t=(start<=end && worldRayDistance(start,scale)<rayEnd)?MASK_INCOMPLETE:MASK_MISS;
         }else t=exact;
         if(t==MASK_INCOMPLETE)hit.incompleteFrom=min(hit.incompleteFrom,worldRayDistance(start,scale));
     }else
@@ -286,10 +306,21 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,in
     if(t<0.0)return false;
     float candidate=worldRayDistance(t,scale);
     if(!(candidate<rayEnd))return false;
-    // Exact lexicographic minimum of (computed world distance, authored ID).
-    // Only the result comparison, never the candidate's interval, uses hit.
+#if FILM_SURFACE_MASKS
+    if(proofLower==proofUpper)proofLower=proofUpper=candidate;
+    if(hit.objectId!=0xffffffffu && (proofLower!=proofUpper || hit.rootLower!=hit.rootUpper) &&
+       proofLower<=hit.rootUpper && hit.rootLower<=proofUpper){
+        hit.incompleteFrom=min(hit.incompleteFrom,min(proofLower,hit.rootLower));
+    }
+#endif
+    // For exact points, the existing lexicographic (distance, ID) order.
+    // For proven disjoint brackets their midpoints preserve that order;
+    // competing brackets above remain unresolved rather than authorize it.
     if(candidate>hit.distance || (candidate==hit.distance && i>=hit.objectId))return false;
     hit.distance=candidate;
+#if FILM_SURFACE_MASKS
+    hit.rootLower=proofLower;hit.rootUpper=proofUpper;
+#endif
     hit.position=origin+ray*hit.distance;
     float3 p=localOrigin+dir*t;
     hit.localHit=p;

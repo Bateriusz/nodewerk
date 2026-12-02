@@ -6,6 +6,7 @@ march tolerance/budget, or decide a ray without a complete interval cover.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 import itertools
 import math
@@ -16,6 +17,7 @@ import film_surface_mask as mask_math
 VISIT_LIMIT = 95
 STACK_LIMIT = 31
 CELL_LIMIT = 248
+BRACKET_PROBES = 16
 MIN_NORMAL = 2**-126
 UNBOUNDED = (-math.inf, math.inf)
 
@@ -88,10 +90,7 @@ def _moving_center(source,tick):
     return tuple(_box(x) for x in mask_math.source_center(source,tick))
 
 
-def mask_rejects_box(mask, points, tick):
-    """Prove every quantized material sample in a world segment is rejected."""
-    if mask.mode not in ("linear","repeat"):
-        return False
+def _mask_potential(mask, points, tick):
     potential=(0.,0.)
     for source in mask.sources:
         if source.strength == 0:
@@ -101,22 +100,46 @@ def mask_rejects_box(mask, points, tick):
         core = _box(source.core)
         attenuation = _positive_divide(core,(max(core[0],dist[0]),max(core[1],dist[1])))
         potential = _add(potential,_mul(_box(source.strength),attenuation))
-    a,b = _add(_mul(potential,_box(mask.scale)),_box(mask.bias))
+    return _add(_mul(potential,_box(mask.scale)),_box(mask.bias))
+
+
+def _mask_disposition(mask,points,tick):
+    """-1 certainly rejected; 1 completely accepted; 0 unresolved."""
+    if mask.mode not in ("linear","repeat"):
+        return 0
+    a,b=_mask_potential(mask,points,tick)
     if not all(map(math.isfinite,(a,b))):
-        return False
-    lo,hi = (_out(mask.window[0],False),_out(mask.window[1],True))
+        return 0
+    lo,hi=mask.window
+    outer_lo,outer_hi=_out(lo,False),_out(hi,True)
     if mask.mode=="linear":
-        return b<lo or a>hi
-    # The wrapped range is a union over all possible integer periods,
-    # including intervals on either side of a seam (and binary32 wrapping).
-    return math.ceil(_out(a-hi,False))>math.floor(_out(b-lo,True))
+        if b<outer_lo or a>outer_hi:
+            return -1
+    else:
+        # The wrapped range is a union across all potential integer
+        # periods; a seam cannot certify complete material admission.
+        if math.ceil(_out(a-outer_hi,False))>math.floor(_out(b-outer_lo,True)):
+            return -1
+        cell=math.floor(a)
+        if cell!=math.floor(b):
+            return 0
+        a,b=_sub((a,b),_box(cell))
+    return int(a>=_out(lo,True) and b<=_out(hi,False))
+
+
+def mask_rejects_box(mask,points,tick):
+    return _mask_disposition(mask,points,tick)<0
+
+
+def mask_disposition(mask,origin,ray,scale,tick,start,end):
+    if not (0<scale<math.inf):
+        return 0
+    t=_positive_divide(_box(start,end),_box(scale))
+    return _mask_disposition(mask,_ray_box(origin,ray,*t),tick)
 
 
 def mask_rejects_segment(mask,origin,ray,scale,tick,start,end):
-    if not (0<scale<math.inf):
-        return False
-    t=_positive_divide(_box(start,end),_box(scale))
-    return mask_rejects_box(mask,_ray_box(origin,ray,*t),tick)
+    return mask_disposition(mask,origin,ray,scale,tick,start,end)<0
 
 
 def _preimage(leaf,points):
@@ -171,31 +194,70 @@ def _noise_interval(points, frequency, seed, allowance):
     return _box(2*low-1-2**-14,2*high-1+2**-14)
 
 
-def displaced_box_outside(env, origin, ray, start, end, radius, allowance):
+def _displaced_interval(env, origin, ray, start, end, allowance):
     if not eligible(env):
-        return False
+        return UNBOUNDED
     points=_preimage(env.leaf, _ray_box(origin,ray,start,end))
     deltas=tuple(_sub(_abs(p),_box(h)) for p,h in zip(points,env.leaf.dimensions,strict=True))
     outside=_length(tuple(max(0.,x) for x in pair) for pair in deltas)
     inside=min(0.,max(x[0] for x in deltas)),min(0.,max(x[1] for x in deltas))
     sdf=_add(outside,inside)
-    field=_add(sdf,_mul(_box(env.amplitude),_noise_interval(points,env.frequency,env.seed,allowance)))
+    return _add(sdf,_mul(_box(env.amplitude),_noise_interval(points,env.frequency,env.seed,allowance)))
+
+
+def displaced_box_outside(env, origin, ray, start, end, radius, allowance):
+    field=_displaced_interval(env,origin,ray,start,end,allowance)
     limit=_out(radius,True) if radius else 0.
     return field[0]>limit or field[1]<-limit
 
 
-def proves_interval_disjoint(env, geometry_origin, geometry_ray, start, end, radius, reject_material):
-    """Bounded depth-first complete cover, never a handful of point samples."""
+@dataclass(frozen=True)
+class RootBracket:
+    low: float
+    high: float
+
+    @property
+    def distance(self):
+        return self.low+(self.high-self.low)*.5
+
+    def world_bounds(self,scale):
+        return _positive_divide(_box(self.low,self.high),_box(scale))
+
+
+def _interval_result(env, origin, ray, start, end, radius, classify, epsilon=0.):
+    """Return True for a complete miss, an ordered root bracket, or False.
+
+    DFS processes the lower half first; every skipped prefix segment is
+    independently proven free of covered zeros. To prove existence, select
+    a tight closed bracket with strictly opposite endpoint signs and prove
+    the entire bracket admits the material. No uniqueness assumption is
+    needed: the first covered zero occupies this bracket, and consumers
+    compare the full bracket (not its display midpoint) against rivals.
+    """
     if not (eligible(env) and all(map(math.isfinite,(start,end))) and start<=end):
         return False
     pending=[(start,end)]
     allowance=[CELL_LIMIT]
+    tries=BRACKET_PROBES if epsilon else 0
     for _ in range(VISIT_LIMIT):
         if not pending:
             return True
         a,b=pending.pop()
-        if reject_material(a,b) or displaced_box_outside(env,geometry_origin,geometry_ray,a,b,radius,allowance):
+        if classify(a,b)<0 or displaced_box_outside(env,origin,ray,a,b,radius,allowance):
             continue
+        if tries:
+            width=min(epsilon/8.,max(1.,abs(a))*2**-14)
+            if b-a<=width*.5:
+                tries-=1
+                # Slightly overlap the already certified prefix to include
+                # a definite endpoint even beside a rounded zero. No
+                # earlier admissible root can exist in that prefix.
+                low=max(start,a-width*.25);high=min(end,low+width)
+                if high>=b and low<high and classify(low,high)>0:
+                    x=_displaced_interval(env,origin,ray,low,low,allowance)
+                    y=_displaced_interval(env,origin,ray,high,high,allowance)
+                    if (x[0]>0.>y[1]) or (x[1]<0.<y[0]):
+                        return RootBracket(low,high)
         m=a+(b-a)*.5
         if not a<m<b or len(pending)+2>STACK_LIMIT:
             return False
@@ -203,9 +265,18 @@ def proves_interval_disjoint(env, geometry_origin, geometry_ray, start, end, rad
     return not pending
 
 
-def proves_no_covered_contour(env, geometry_origin, geometry_ray, start, end, reject_material):
+def proves_interval_disjoint(env, origin, ray, start, end, radius, reject_material):
+    return _interval_result(env,origin,ray,start,end,radius,
+                            lambda a,b:-1 if reject_material(a,b) else 0) is True
+
+
+def proves_no_covered_contour(env, origin, ray, start, end, reject_material):
     """Only for a previously unresolved ray: prove there is no real surface."""
-    return proves_interval_disjoint(env,geometry_origin,geometry_ray,start,end,0.,reject_material)
+    return proves_interval_disjoint(env,origin,ray,start,end,0.,reject_material)
+
+
+def first_covered_contour(env, origin, ray, start, end, epsilon, classify):
+    return _interval_result(env,origin,ray,start,end,0.,classify,epsilon)
 
 
 def eligible(env):
@@ -216,7 +287,7 @@ def emit(scene,fields,literal):
     """Generate data-driven bounds for the same admitted fields and sources."""
     masks=[(index,material.surface_mask) for index,material in enumerate(scene.materials.values())
            if material.surface_mask and material.surface_mask.mode in ("linear","repeat")]
-    rows=["bool proofMaskRejects(uint material,uint tick,float2 px,float2 py,float2 pz){switch(material){"]
+    rows=["int proofMaskDisposition(uint material,uint tick,float2 px,float2 py,float2 pz){switch(material){"]
     for index,mask in masks:
         rows.append(f"case {index}u:{{float2 accum=float2(0.0,0.0);")
         for i,source in enumerate(mask.sources):
@@ -233,15 +304,18 @@ def emit(scene,fields,literal):
         rows.append(f"float2 range=proofAdd(proofMul(accum,proofPoint({literal(mask.scale)})),"
                     f"proofPoint({literal(mask.bias)}));")
         lo,hi=map(literal,mask.window)
-        rows.append("if(!all(isfinite(range)))return false;")
-        rows.append(f"float2 window=proofRange({lo},{hi});")
+        rows.append("if(!all(isfinite(range)))return 0;")
+        rows.append(f"float2 outer=proofRange({lo},{hi}),inner=float2(proofOut({lo},true),proofOut({hi},false));")
         if mask.mode=="linear":
-            rows.append("return range.y<window.x || range.x>window.y;}")
+            rows.append("if(range.y<outer.x || range.x>outer.y)return -1;")
         else:
-            rows.append("precise float lo=range.x-window.y,hi=range.y-window.x;"
-                        "return ceil(proofOut(lo,false))>floor(proofOut(hi,true));}")
-    rows.append("default:return false;}}")
-    rows.append("bool proofFieldOutsideContour(uint field,float2 px,float2 py,float2 pz,inout uint allowance){switch(field){")
+            rows.append("precise float lo=range.x-outer.y,hi=range.y-outer.x;"
+                        "if(ceil(proofOut(lo,false))>floor(proofOut(hi,true)))return -1;"
+                        "precise float cell=floor(range.x);if(cell!=floor(range.y))return 0;"
+                        "range=proofSub(range,proofPoint(cell));")
+        rows.append("return range.x>=inner.x && range.y<=inner.y?1:0;}")
+    rows.append("default:return 0;}}")
+    rows.append("float2 proofFieldInterval(uint field,float2 px,float2 py,float2 pz,inout uint allowance){switch(field){")
     for key,env in sorted(scene.film_mask_envelopes.items()):
         if not eligible(env):
             continue
@@ -257,10 +331,9 @@ def emit(scene,fields,literal):
                 rows.append(f"float2 s{i}=proofPoint({literal(math.sin(angle))}),c{i}=proofPoint({literal(math.cos(angle))});")
                 rows.append(f"float2 mixA{i}=proofSub(proofMul(c{i},p{a}),proofMul(s{i},p{b})),"
                             f"mixB{i}=proofAdd(proofMul(s{i},p{a}),proofMul(c{i},p{b}));p{a}=mixA{i};p{b}=mixB{i};")
-        rows.append(f"float2 bounds=proofDisplaced(px,py,pz,{literal(env.leaf.dimensions)},"
-                    f"{literal(env.amplitude)},{literal(env.frequency)},{env.seed}u,allowance);"
-                    "return bounds.x>0.0 || bounds.y<0.0;}")
-    rows.append("default:return false;}}")
+        rows.append(f"return proofDisplaced(px,py,pz,{literal(env.leaf.dimensions)},"
+                    f"{literal(env.amplitude)},{literal(env.frequency)},{env.seed}u,allowance);}}")
+    rows.append("default:return float2(-ANALYTIC_INFINITY,ANALYTIC_INFINITY);}}")
     rows.append("bool proofCanCertify(uint field,uint material){switch(field){")
     for key,env in sorted(scene.film_mask_envelopes.items()):
         if eligible(env):
@@ -273,20 +346,41 @@ def emit(scene,fields,literal):
         rows.append("default:return false;}")
     rows.append("default:return false;}}")
     rows.append(f"""
-[noinline] bool proofMaskedNoContour(uint field,uint material,uint tick,float wx,float wy,float wz,float vx,float vy,float vz,
-                                float ox,float oy,float oz,float dx,float dy,float dz,float scale,float begin,float end) {{
-    if(!proofCanCertify(field,material) || !isfinite(begin) || !isfinite(end) || !(end>=begin))return false;
+[noinline] void proofMaskedContour(uint field,uint material,uint tick,float wx,float wy,float wz,float vx,float vy,float vz,
+                                float ox,float oy,float oz,float dx,float dy,float dz,float scale,float begin,float end,
+                                out float decision,out float low,out float high) {{
+    decision=0.0;low=0.0;high=0.0;
+    if(!proofCanCertify(field,material) || !isfinite(begin) || !isfinite(end) || !(end>=begin))return;
     float lows[{STACK_LIMIT}],highs[{STACK_LIMIT}];
-    lows[0]=begin;highs[0]=end;uint n=1,allowance={CELL_LIMIT}u;
+    lows[0]=begin;highs[0]=end;uint n=1,allowance={CELL_LIMIT}u,tries={BRACKET_PROBES}u;
     [loop] for(uint i=0;i<{VISIT_LIMIT}u && n>0u;++i){{
         --n;float a=lows[n],b=highs[n];float2 local=proofRange(a,b);
         float2 t=proofPositiveDivide(local,proofPoint(scale));
-        if(proofMaskRejects(material,tick,proofRayAxis(wx,vx,t),proofRayAxis(wy,vy,t),proofRayAxis(wz,vz,t))
-           || proofFieldOutsideContour(field,proofRayAxis(ox,dx,local),proofRayAxis(oy,dy,local),proofRayAxis(oz,dz,local),allowance))continue;
+        if(proofMaskDisposition(material,tick,proofRayAxis(wx,vx,t),proofRayAxis(wy,vy,t),proofRayAxis(wz,vz,t))<0)continue;
+        float2 fieldRange=proofFieldInterval(field,proofRayAxis(ox,dx,local),proofRayAxis(oy,dy,local),
+                                             proofRayAxis(oz,dz,local),allowance);
+        if(fieldRange.x>0.0 || fieldRange.y<0.0)continue;
+        precise float width=min(EPS/8.0,max(1.0,abs(a))*6.103515625e-5);
+        if(tries>0u && b-a<=width*.5){{
+            --tries;
+            precise float l=max(begin,a-width*.25),h=min(end,l+width);
+            if(h>=b && l<h){{
+                float2 world=proofPositiveDivide(proofRange(l,h),proofPoint(scale));
+                if(proofMaskDisposition(material,tick,proofRayAxis(wx,vx,world),proofRayAxis(wy,vy,world),
+                                        proofRayAxis(wz,vz,world))>0){{
+                    float2 lPoint=proofPoint(l),hPoint=proofPoint(h);
+                    float2 x=proofFieldInterval(field,proofRayAxis(ox,dx,lPoint),proofRayAxis(oy,dy,lPoint),
+                                                 proofRayAxis(oz,dz,lPoint),allowance);
+                    float2 y=proofFieldInterval(field,proofRayAxis(ox,dx,hPoint),proofRayAxis(oy,dy,hPoint),
+                                                 proofRayAxis(oz,dz,hPoint),allowance);
+                    if((x.x>0.0 && y.y<0.0) || (x.y<0.0 && y.x>0.0)){{decision=2.0;low=l;high=h;return;}}
+                }}
+            }}
+        }}
         precise float mid=a+(b-a)*.5;
-        if(!(mid>a && mid<b) || n+1u>={STACK_LIMIT}u)return false;
+        if(!(mid>a && mid<b) || n+1u>={STACK_LIMIT}u)return;
         lows[n]=mid;highs[n]=b;lows[n+1u]=a;highs[n+1u]=mid;n+=2u;
     }}
-    return n==0u;
+    if(n==0u)decision=1.0;
 }}""")
     return "\n".join(rows)

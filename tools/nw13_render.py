@@ -285,7 +285,7 @@ class Renderer:
     def _trace_masked_object(self,node,origin,direction,limit,coverage):
         return self._masked_search(node,origin,direction,limit,coverage)[0]
 
-    def _masked_search(self,node,origin,direction,limit,coverage,*,reject_material=None):
+    def _masked_search(self,node,origin,direction,limit,coverage,*,classify_material=None):
         """Return (known hit, earliest possibly unresolved local distance)."""
         coplanar=False
         if (plan:=self.analytic_plans.get(node["id"])) is not None:
@@ -293,6 +293,12 @@ class Renderer:
                 distance=film_ray_analytic.intersection(plan,origin,direction,0.,limit,coverage)
             except film_ray_analytic.Coplanar:
                 coplanar=True
+            except film_ray_analytic.UncertainSphere:
+                slab=geometry.ray_interval(self.field_domains[node["id"]],origin,direction,0.,limit)
+                if slab is None:
+                    return None,None
+                self.incomplete_ray_searches+=1
+                return None,slab[0]  # an EPS-band sample cannot disambiguate the isolated root
             except film_ray_analytic.Indeterminate:
                 pass  # The bounded SDF path may still resolve the ray.
             else:
@@ -316,12 +322,16 @@ class Renderer:
         start,end=slab
         if certified is not None:
             start,end=max(start,certified[0]),min(end,certified[1])
-        # Never override a concluded legacy hit or change its epsilon: the
-        # specialization here only proves absence of an actual covered zero
-        # when the original bounded march had no conclusion.
-        if (local and reject_material and film_ray_intervals.proves_no_covered_contour(
-                local[0],origin,direction,start,end,reject_material)):
-            return None,None
+        # Never override a concluded legacy hit or change its epsilon.
+        # An unresolved typed field may prove a complete absence or an
+        # ordered bracket of real, covered crossings.
+        if local and classify_material:
+            proof=film_ray_intervals.first_covered_contour(
+                local[0],origin,direction,start,end,self.epsilon,classify_material)
+            if proof is True:
+                return None,None
+            if isinstance(proof,film_ray_intervals.RootBracket):
+                return proof,None
         self.incomplete_ray_searches+=1
         return None,start
 
@@ -334,6 +344,7 @@ class Renderer:
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
         best: Hit | None = None
         best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
+        best_bounds = (limit,limit)
         incomplete_from = limit
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
@@ -353,19 +364,31 @@ class Renderer:
                 def covered(local_distance):
                     world = tuple(a + b*(local_distance/scale) for a,b in zip(origin, ray))
                     return film_surface_mask.weight(mask, world, self.action_tick) is not None
-                def reject(a,b):
-                    return film_ray_intervals.mask_rejects_segment(mask,origin,ray,scale,self.action_tick,a,b)
+                def classify(a,b):
+                    return film_ray_intervals.mask_disposition(mask,origin,ray,scale,self.action_tick,a,b)
                 march,unresolved = self._masked_search(obj.node,local_origin,local_direction,local_limit,covered,
-                                                      reject_material=reject if mask.mode in ("linear","repeat") else None)
+                                                      classify_material=classify if mask.mode in ("linear","repeat") else None)
                 if unresolved is not None:
                     incomplete_from=min(incomplete_from,unresolved/scale)
             else:
                 march = self._march_node(obj.node, local_origin, local_direction, local_limit)
             if march is None:
                 continue
-            local_distance, local_point = march
+            if isinstance(march,film_ray_intervals.RootBracket):
+                bounds=march.world_bounds(scale)
+                if not bounds[1]<limit:
+                    incomplete_from=min(incomplete_from,bounds[0])
+                    continue
+                local_distance=march.distance
+                local_point=tuple(o+d*local_distance for o,d in zip(local_origin,local_direction))
+            else:
+                local_distance, local_point = march
+                bounds=(local_distance/scale,)*2
             world_distance = local_distance / scale
             key = (world_distance, self.object_indices[obj.object_id])
+            if best is not None and (bounds[0]!=bounds[1] or best_bounds[0]!=best_bounds[1]):
+                if bounds[0]<=best_bounds[1] and best_bounds[0]<=bounds[1]:
+                    incomplete_from=min(incomplete_from,bounds[0],best_bounds[0])
             if not world_distance < limit or key >= best_key:
                 continue
             normal = self._local_normal(obj.node, local_point)
@@ -378,6 +401,7 @@ class Renderer:
             )
             best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
             best_key = key
+            best_bounds = bounds
         if incomplete_from<limit and incomplete_from<=best_key[0] and not (occlusion and best is not None):
             self.unresolved_rays+=1
         return best
