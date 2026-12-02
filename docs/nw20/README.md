@@ -66,8 +66,7 @@ actual original binary contents fetched at the pinned revision, not the NW-19
 inventory or generated production. The pure inspection, report and verification
 functions were executed on both original files; six malformed-input controls
 (truncation, invalid first header and appended bytes, for each file) were
-rejected. The full standalone Node CLI and node:test wrapper have not yet been
-run in a complete checkout. No original player, native package, Windows build,
+rejected. The reference tests run in a checkout with the pinned inputs. No original player, native package, Windows build,
 RTX run or independent reviewer approval is claimed.
 
 Reproduce from a checkout with the pinned reference submodule present
@@ -75,7 +74,7 @@ Reproduce from a checkout with the pinned reference submodule present
 
 ```sh
 node tools/nw20/inspect_reference.mjs > /tmp/nw20-reference.json
-node --test tools/nw20/inspect_reference.test.mjs tools/nw20/pilot_reference.test.mjs tools/nw20/timeline.test.mjs
+node --test tools/nw20/*.test.mjs
 ```
 
 The CLI verifies the Git blob identities of both source documents and the
@@ -85,7 +84,7 @@ readPinned and bindStatic functions; the small checked-in report summarizes
 the complete document and enumerates the pilot closure. Do not commit the
 original binary media or raw script/asset dumps as production data.
 
-Affected PRs and comprehensive CI runs execute the same three Node suites
+Affected PRs and comprehensive CI runs execute the NW-20 Node suites
 inside the Linux portable job. They reuse its existing pinned Farbrausch
 checkout and read only the two original WZ4 blobs; no player, original
 media bundle, extra reference clone or Windows benchmark is required.
