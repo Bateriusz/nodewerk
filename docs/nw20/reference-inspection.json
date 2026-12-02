@@ -1,0 +1,668 @@
+{
+  "identity": {
+    "referenceRevision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "baseline": "80db0278eb7389176d3695ad56f654f54fd3206d",
+    "catalogGitBlob": "6bf22a368da6ff70137edf4132001ac3f9a2311b",
+    "inputs": [
+      {
+        "name": "fr-062_party.wz4",
+        "gitBlob": "4c0cbb4dc02a0726c52fe56b4b78afda4da24d66",
+        "bytes": 222280
+      },
+      {
+        "name": "fr-062_texts_kb.wz4",
+        "gitBlob": "3051fd24eb56fd20d7f8ca0fffe91ea24084c6e1",
+        "bytes": 8464
+      }
+    ]
+  },
+  "scope": "static serialized records and source-derived pilot controls; no WZ4 script execution, type-conversion synthesis, render or target equivalence claim",
+  "party": {
+    "bytes": 222280,
+    "pages": 16,
+    "placed": 883,
+    "includingEmbeddedDefaults": 899,
+    "includes": 0,
+    "root": "p05/s018",
+    "staticReachable": 395,
+    "beats": 504,
+    "beatFrequencyQ16": 152917,
+    "unresolvedExplicitBindings": []
+  },
+  "textProject": {
+    "bytes": 8464,
+    "pages": 1,
+    "placed": 37,
+    "includingEmbeddedDefaults": 46,
+    "includes": 0,
+    "playbackRoot": null
+  },
+  "pilot": {
+    "root": "p09/s015",
+    "reachable": 29,
+    "parameters": {
+      "clip": {
+        "startBeat": 48,
+        "lengthBeats": 16,
+        "flags": 1,
+        "time0": 0,
+        "time1": 1
+      },
+      "geometry": {
+        "grid": {
+          "tessellation": [
+            1,
+            1
+          ],
+          "sides": 2,
+          "size": 32.875
+        },
+        "repeat": {
+          "count": 32,
+          "centered": true,
+          "translation": [
+            0,
+            1,
+            0
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotationTurns": [
+            0,
+            0,
+            0
+          ]
+        },
+        "outerCube": [
+          33,
+          33,
+          33
+        ],
+        "skyCube": [
+          1024,
+          1024,
+          1024
+        ]
+      },
+      "field": {
+        "flags": 6,
+        "center": [
+          0,
+          0,
+          0
+        ],
+        "strength": 1,
+        "amplitude": 15.02500057220459,
+        "clipStart": 0.07999999821186066,
+        "clipWidth": 0.10500000417232513,
+        "colorWidth": 0.019999999552965164,
+        "storedBias": 3.4200000762939453,
+        "textureAmplitude": 1
+      },
+      "camera": {
+        "mode": 2,
+        "scriptControls": [
+          "distance",
+          "target X",
+          "rotation X/Y deltas"
+        ]
+      }
+    },
+    "nodes": [
+      {
+        "id": "p06/s018",
+        "offset": 72884,
+        "operator": "AnyType.Store",
+        "store": "regulargrid",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s021",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p06/s019",
+        "offset": 73036,
+        "operator": "Wz4Mesh.Grid",
+        "store": "",
+        "edges": [],
+        "parameterWords": 4
+      },
+      {
+        "id": "p06/s020",
+        "offset": 73164,
+        "operator": "Wz4Mesh.Transform",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s022",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 10
+      },
+      {
+        "id": "p06/s021",
+        "offset": 73340,
+        "operator": "Wz4Mesh.Add",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s023",
+            "mode": "stack"
+          },
+          {
+            "slot": 1,
+            "source": "p06/s024",
+            "mode": "variadic"
+          },
+          {
+            "slot": 2,
+            "source": "p06/s020",
+            "mode": "variadic"
+          },
+          {
+            "slot": 3,
+            "source": "p06/s032",
+            "mode": "variadic"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p06/s022",
+        "offset": 73464,
+        "operator": "Wz4Mesh.Multiply",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s019",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 11
+      },
+      {
+        "id": "p06/s023",
+        "offset": 73640,
+        "operator": "AnyType.Nop",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s022",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p06/s024",
+        "offset": 73764,
+        "operator": "Wz4Mesh.Transform",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s022",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 10
+      },
+      {
+        "id": "p06/s026",
+        "offset": 74088,
+        "operator": "ModShader.Flat",
+        "store": "",
+        "edges": [],
+        "parameterWords": 1
+      },
+      {
+        "id": "p06/s027",
+        "offset": 74208,
+        "operator": "ModMtrl.ModMaterial",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s026",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 10
+      },
+      {
+        "id": "p06/s028",
+        "offset": 74388,
+        "operator": "Wz4Mesh.Cube",
+        "store": "",
+        "edges": [],
+        "parameterWords": 6
+      },
+      {
+        "id": "p06/s029",
+        "offset": 74524,
+        "operator": "Wz4Mesh.Invert",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s028",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 1
+      },
+      {
+        "id": "p06/s030",
+        "offset": 74656,
+        "operator": "Wz4Mesh.SetMaterial",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s029",
+            "mode": "stack"
+          },
+          {
+            "slot": 1,
+            "source": "p06/s027",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 2
+      },
+      {
+        "id": "p06/s031",
+        "offset": 74816,
+        "operator": "AnyType.Store",
+        "store": "sky",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s030",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p06/s032",
+        "offset": 74952,
+        "operator": "Wz4Mesh.Cube",
+        "store": "",
+        "edges": [],
+        "parameterWords": 6
+      },
+      {
+        "id": "p09/s015",
+        "offset": 109768,
+        "operator": "Wz4Render.Clip",
+        "store": "c_pre_ab",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s022",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 8
+      },
+      {
+        "id": "p09/s017",
+        "offset": 110192,
+        "operator": "Wz4Render.Transform",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s024",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 10
+      },
+      {
+        "id": "p09/s018",
+        "offset": 110440,
+        "operator": "Wz4Render.ModSlice",
+        "store": "",
+        "edges": [],
+        "parameterWords": 26
+      },
+      {
+        "id": "p09/s019",
+        "offset": 110912,
+        "operator": "AnyType.Load",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s018",
+            "mode": "named"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p09/s020",
+        "offset": 111060,
+        "operator": "Wz4Render.ModLightEnv",
+        "store": "",
+        "edges": [],
+        "parameterWords": 36
+      },
+      {
+        "id": "p09/s021",
+        "offset": 111352,
+        "operator": "Wz4Render.SSAO",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s026",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 8
+      },
+      {
+        "id": "p09/s022",
+        "offset": 111516,
+        "operator": "Wz4Render.Camera",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s065",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 19
+      },
+      {
+        "id": "p09/s023",
+        "offset": 111940,
+        "operator": "ModShader.Phong",
+        "store": "",
+        "edges": [],
+        "parameterWords": 3
+      },
+      {
+        "id": "p09/s024",
+        "offset": 112084,
+        "operator": "Wz4Mesh.SetMaterial",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s019",
+            "mode": "stack"
+          },
+          {
+            "slot": 1,
+            "source": "p09/s025",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 2
+      },
+      {
+        "id": "p09/s025",
+        "offset": 112244,
+        "operator": "ModMtrl.ModMaterial",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s023",
+            "mode": "stack"
+          },
+          {
+            "slot": 1,
+            "source": "p09/s028",
+            "mode": "variadic"
+          }
+        ],
+        "parameterWords": 10
+      },
+      {
+        "id": "p09/s026",
+        "offset": 112424,
+        "operator": "Wz4Render.Render",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s018",
+            "mode": "stack"
+          },
+          {
+            "slot": 1,
+            "source": "p09/s020",
+            "mode": "variadic"
+          },
+          {
+            "slot": 2,
+            "source": "p09/s063",
+            "mode": "variadic"
+          },
+          {
+            "slot": 3,
+            "source": "p09/s017",
+            "mode": "variadic"
+          },
+          {
+            "slot": 4,
+            "source": "p09/s029",
+            "mode": "variadic"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p09/s028",
+        "offset": 113604,
+        "operator": "ModShader.SphereSlicer",
+        "store": "",
+        "edges": [],
+        "parameterWords": 25
+      },
+      {
+        "id": "p09/s029",
+        "offset": 113848,
+        "operator": "AnyType.Load",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p06/s031",
+            "mode": "named"
+          }
+        ],
+        "parameterWords": 0
+      },
+      {
+        "id": "p09/s063",
+        "offset": 123892,
+        "operator": "Wz4Render.ModLight",
+        "store": "",
+        "edges": [],
+        "parameterWords": 227
+      },
+      {
+        "id": "p09/s065",
+        "offset": 125184,
+        "operator": "Wz4Render.Bloom",
+        "store": "",
+        "edges": [
+          {
+            "slot": 0,
+            "source": "p09/s021",
+            "mode": "stack"
+          }
+        ],
+        "parameterWords": 27
+      }
+    ],
+    "samples": [
+      {
+        "beat": 48,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": true,
+        "time": 0,
+        "camera": {
+          "distance": 17.5,
+          "targetX": 0,
+          "rotationXDeltaTurns": -0.1,
+          "rotationYDeltaTurns": 0
+        },
+        "field": {
+          "status": "finite",
+          "bias": 0.5,
+          "value": 0.505000114440918,
+          "visible": false,
+          "tinted": false
+        }
+      },
+      {
+        "beat": 52,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": true,
+        "time": 0.25,
+        "camera": {
+          "distance": 15.714285714285714,
+          "targetX": -0.5,
+          "rotationXDeltaTurns": -0.07500000000000001,
+          "rotationYDeltaTurns": 0.0625
+        },
+        "field": {
+          "status": "finite",
+          "bias": 0.375,
+          "value": 0.38000011444091797,
+          "visible": false,
+          "tinted": false
+        }
+      },
+      {
+        "beat": 56,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": true,
+        "time": 0.5,
+        "camera": {
+          "distance": 13.333333333333332,
+          "targetX": -1,
+          "rotationXDeltaTurns": -0.05,
+          "rotationYDeltaTurns": 0.125
+        },
+        "field": {
+          "status": "finite",
+          "bias": 0.25,
+          "value": 0.25500011444091797,
+          "visible": false,
+          "tinted": false
+        }
+      },
+      {
+        "beat": 58.4,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": true,
+        "time": 0.6499999999999999,
+        "camera": {
+          "distance": 11.481481481481481,
+          "targetX": -1.2999999999999998,
+          "rotationXDeltaTurns": -0.03500000000000001,
+          "rotationYDeltaTurns": 0.16249999999999998
+        },
+        "field": {
+          "status": "finite",
+          "bias": 0.17500000000000004,
+          "value": 0.1800001144409178,
+          "visible": true,
+          "tinted": true
+        }
+      },
+      {
+        "beat": 60,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": true,
+        "time": 0.75,
+        "camera": {
+          "distance": 10,
+          "targetX": -1.5,
+          "rotationXDeltaTurns": -0.025,
+          "rotationYDeltaTurns": 0.1875
+        },
+        "field": {
+          "status": "finite",
+          "bias": 0.125,
+          "value": 0.13000011444091797,
+          "visible": true,
+          "tinted": false
+        }
+      },
+      {
+        "beat": 63.999,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": true,
+        "time": 0.9999375000000001,
+        "camera": {
+          "distance": 5.001562402349851,
+          "targetX": -1.9998750000000003,
+          "rotationXDeltaTurns": -0.000006249999999985434,
+          "rotationYDeltaTurns": 0.24998437500000004
+        },
+        "field": {
+          "status": "finite",
+          "bias": 0.00003124999999992717,
+          "value": 0.005031364440918118,
+          "visible": false,
+          "tinted": false
+        }
+      },
+      {
+        "beat": 64,
+        "point": [
+          5,
+          0,
+          0
+        ],
+        "active": false
+      }
+    ]
+  }
+}
