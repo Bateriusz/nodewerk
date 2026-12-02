@@ -486,14 +486,29 @@ def admit_work(config, workload, rendering, policy):
         weight+=key_count+candidates*(8*key_count.bit_length()+8)
     extra={"analytic_surface_control_work":controls} if controls else {}
     if config["screen"] is not None:
-        from film_surface_screen import scratch_bytes
+        from film_surface_screen import scratch_bytes,entry_groups
         import nwp_package as nwp
-        scratch=scratch_bytes(rendering["width"],rendering["height"])
+        width,height=rendering["width"],rendering["height"]
+        depth=bool(config["screen"]["depth_of_field"])
+        scratch=scratch_bytes(width,height,depth)
         size=workload["prepared_scene_bytes"]+scratch
         if size>nwp.MAX_BUFFER_BYTES:
             raise ValueError("analytic surface screen scratch exceeds package buffer limit")
         extra.update(prepared_scene_bytes=size,analytic_screen_scratch_bytes=scratch)
         weight+=256+config["screen"]["ssao"]["samples"]*16
+        if depth:
+            # The independent quarter-depth pass performs one real scene
+            # ray per output texel. Its per-ray work is bounded by the same
+            # admitted primary trace. Count its dispatch separately as
+            # well as the bounded depth-dependent filter work.
+            groups=entry_groups("FilmSurfaceDofDepth",width,height)
+            additional=math.prod(groups)*64
+            steps=workload["dispatch_groups"]
+            primary=math.prod(steps)*64
+            if primary+additional>policy(rendering)["max_dispatch_samples"]:
+                raise ValueError("analytic depth of field exceeds dispatch shading sample budget")
+            weight+=2304
+            extra.update(depth_of_field_depth_samples=additional,depth_of_field_filter_work=2304)
     required = workload["work_units"] + weight
     if required > policy(rendering)["max_pixel_iterations"]:
         raise ValueError("analytic surface candidates exceed configured per-pixel iteration budget")

@@ -3849,18 +3849,24 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         error();return
     r,s=resources[0],shaders[0]
     if post:
-        from film_surface_screen import ENTRIES,scratch_bytes
+        from film_surface_screen import entry_groups,known_sequence,scratch_bytes
+        ordered_post=sorted(post,key=lambda q:q.shader_id)
+        entries=tuple(q.entry_point for q in ordered_post)
+        try:
+            depth=known_sequence(entries)
+        except ValueError:
+            error();return
         def dimension(name):
             pp=[p for p in package.parameters if p.name==name and p.type=="uint" and p.component_count==1 and len(p.value)==4]
             return struct.unpack("<I",pp[0].value)[0] if len(pp)==1 else 0
         width,height=dimension("nw05.present.width"),dimension("nw05.present.height")
         if (package.history or particles or not refit or not 1<=width<=MAX_TEXTURE_2D_DIMENSION or
             not 1<=height<=MAX_TEXTURE_2D_DIMENSION or
-            [(q.entry_point,q.shader_id,q.root_signature_id,q.thread_group_x,q.thread_group_y,q.thread_group_z)
-             for q in sorted(post,key=lambda q:q.shader_id)]!=[(e,4+i,1,8,8,1) for i,e in enumerate(ENTRIES)] or
+            [(q.shader_id,q.root_signature_id,q.thread_group_x,q.thread_group_y,q.thread_group_z)
+             for q in ordered_post]!=[(4+i,1,8,8,1) for i in range(len(entries))] or
             not any(q.resource_id==2 and q.size_bytes==16*width*height for q in package.resources)):
             error();return
-        size+=scratch_bytes(width,height)
+        size+=scratch_bytes(width,height,depth)
     if (r.resource_id!=7 or r.kind!="buffer" or r.format!="DXGI_FORMAT_R32_UINT" or
         r.pass_family!="compute.math_noise" or r.usage!="uav" or r.binding_slot!=1 or
         r.binding_space!=0 or r.size_bytes!=size or not 0<size<=MAX_BUFFER_BYTES or
@@ -3899,11 +3905,12 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         if particle_calls!=[starts[0]+6] or dispatches[2]!=starts[0]+6:
             error();return
     if post:
-        expected=[2,3,1]+list(range(4,4+len(ENTRIES)))
+        expected=[2,3,1]+list(range(4,4+len(entries)))
         if len(dispatches)!=len(expected):error();return
         for i,shader_id in zip(dispatches[2:],expected[2:]):
             op=frame[i]
-            if op.opcode!="frame.dispatch" or tuple((a.type,a.value) for a in op.operands)!=(("u32",(width+7)//8),("u32",(height+7)//8),("u32",1),("shader_ref",shader_id)):
+            grid=entry_groups(entries[shader_id-4],width,height) if shader_id>=4 else ((width+7)//8,(height+7)//8,1)
+            if op.opcode!="frame.dispatch" or tuple((a.type,a.value) for a in op.operands)!=(*[("u32",j) for j in grid],("shader_ref",shader_id)):
                 error();return
             if shader_id>=4:
                 barriers={(op.opcode,tuple((a.type,a.value) for a in op.operands)) for op in frame[i-2:i]}

@@ -3221,12 +3221,16 @@ bool ValidatePackage(const Package& package,
     const bool particles=particle_shader_count!=0;
     const bool prepared_history=!package.history.empty();
     auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
-    constexpr std::string_view screen_entries[]={"FilmSurfaceAO","FilmSurfaceAOFilter","FilmSurfaceMask",
+    constexpr std::string_view ao_entries[]={"FilmSurfaceAO","FilmSurfaceAOFilter"};
+    constexpr std::string_view bloom_entries[]={"FilmSurfaceMask",
         "FilmSurfaceBlurFirst","FilmSurfaceBlurX1","FilmSurfaceBlurY1","FilmSurfaceBlurX2","FilmSurfaceBlurY2",
         "FilmSurfaceBlurX3","FilmSurfaceBlurY3","FilmSurfaceComposite"};
-    constexpr std::size_t screen_count=sizeof(screen_entries)/sizeof(screen_entries[0]);
+    constexpr std::string_view dof_entries[]={"FilmSurfaceDofDepth","FilmSurfaceDofSeed","FilmSurfaceDofMedium",
+        "FilmSurfaceDofQuarter","FilmSurfaceDofBlur","FilmSurfaceDofComposite"};
     const auto post_count=std::count_if(package.shaders.begin(),package.shaders.end(),
         [](const ShaderRecord& v){return v.entry_point.starts_with("FilmSurface");});
+    const auto screen_count=static_cast<std::size_t>(post_count);
+    std::vector<std::string_view> screen_order;
     std::uint32_t screen_w=0,screen_h=0;
     bool screen_valid=true;
     if(post_count){
@@ -3239,17 +3243,35 @@ bool ValidatePackage(const Package& package,
             return count==1?value:0u;
         };
         screen_w=dimension("nw05.present.width");screen_h=dimension("nw05.present.height");
+        bool depth_aware=false;
+        auto check_order=[&](std::initializer_list<unsigned> groups,bool depth){
+            std::vector<std::string_view> trial;
+            auto append=[&](const auto& range){ trial.insert(trial.end(),std::begin(range),std::end(range)); };
+            for(const auto item:groups){
+                if(item==0u)append(ao_entries);
+                else if(item==1u)append(bloom_entries);
+                else append(dof_entries);
+            }
+            if(depth)trial.emplace_back("FilmSurfaceFinalize");
+            if(trial.size()!=screen_count)return false;
+            for(std::size_t j=0;j<trial.size();++j){
+                if(std::count_if(package.shaders.begin(),package.shaders.end(),[&](const ShaderRecord& v){
+                    return v.entry_point==trial[j] && v.shader_id==4u+j && v.root_signature_id==1u &&
+                        v.thread_group_x==8u && v.thread_group_y==8u && v.thread_group_z==1u;
+                })!=1)return false;
+            }
+            screen_order=std::move(trial);depth_aware=depth;
+            return true;
+        };
         screen_valid=prepared && !prepared_history && refit && !particles && scene_table &&
-            static_cast<std::size_t>(post_count)==screen_count && screen_w>0 && screen_h>0 && screen_w<=8192 && screen_h<=8192;
-        for(std::size_t j=0;j<screen_count;++j){
-            screen_valid=screen_valid && std::count_if(package.shaders.begin(),package.shaders.end(),[&](const ShaderRecord& v){
-                return v.entry_point==screen_entries[j] && v.shader_id==4u+j && v.root_signature_id==1u &&
-                    v.thread_group_x==8u && v.thread_group_y==8u && v.thread_group_z==1u;
-            })==1;
-        }
+            screen_w>0 && screen_h>0 && screen_w<=8192 && screen_h<=8192 &&
+            (check_order({0u,1u},false) || check_order({1u,0u,2u},true) ||
+             check_order({0u,1u,2u},true) || check_order({0u,2u,1u},true));
         if(screen_valid){
             const auto pixels=std::uint64_t(screen_w)*screen_h;
-            prepared_layout.bytes+=16*pixels+8*std::uint64_t((screen_w+1)/2)*((screen_h+1)/2);
+            const auto half=std::uint64_t((screen_w+1)/2)*((screen_h+1)/2);
+            const auto quarter=std::uint64_t((screen_w+3)/4)*((screen_h+3)/4);
+            prepared_layout.bytes+=16*pixels+8*half+(depth_aware?32*half+40*quarter:0u);
             screen_valid=std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& v){
                 return v.resource_id==2u && v.size_bytes==16*pixels;
             });
@@ -3331,7 +3353,14 @@ bool ValidatePackage(const Package& package,
                 valid=valid && output_bound;
                 if(dispatches>=2){
                     const auto id=dispatches==2?1u:static_cast<unsigned>(dispatches+1);
-                    valid=valid && matches(i,"frame.dispatch",{{Type::U32,(screen_w+7)/8},{Type::U32,(screen_h+7)/8},{Type::U32,1u},{Type::ShaderRef,id}});
+                    unsigned span=8u;
+                    if(id>=4u && id-4u<screen_order.size()){
+                        const auto entry=screen_order[id-4u];
+                        if(entry=="FilmSurfaceDofDepth" || entry=="FilmSurfaceDofQuarter" || entry=="FilmSurfaceDofBlur")span=32u;
+                        if(entry=="FilmSurfaceDofMedium")span=16u;
+                    }
+                    valid=valid && matches(i,"frame.dispatch",{{Type::U32,(screen_w+span-1)/span},
+                        {Type::U32,(screen_h+span-1)/span},{Type::U32,1u},{Type::ShaderRef,id}});
                     if(dispatches>2){
                         auto barrier=[&](std::size_t at,unsigned r){return matches(at,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,r}});};
                         valid=valid && i>=2 && ((barrier(i-2,2)&&barrier(i-1,7))||(barrier(i-2,7)&&barrier(i-1,2)));

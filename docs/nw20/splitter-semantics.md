@@ -84,8 +84,32 @@ change or uniform fullscreen blur is not its equivalent. See
 [the original pass setup](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz4_ipp.cpp#L738-L816)
 and the
 [pinned CoC and composite shader definitions](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz4_ipp_shader.asc).
-The compact geometry does not claim that stage, change the existing
-AO/Bloom defaults, or waive these camera and shading requirements.
+The optional ordered post path implements that dataflow with three explicit
+sequences: Bloom → SSAO → DoF, SSAO → Bloom → DoF, and SSAO → DoF → Bloom.
+It computes linear view depth from independently traced quarter-raster camera
+rays, rather than deriving it from the image. Full color/depth, half color/CoC,
+and quarter color/CoC and Z banks remain separate. The full RGB copy reuses
+the normal bank only after the final AO stage in all allowed sequences.
+Presentation alpha is finalized after the last stage.
+
+The post uses a bounded half/quarter radial bilinear filter and a binary32
+focal band. It preserves sharp foreground when the quarter-depth field falls
+behind it and blends small, medium and large images as CoC grows. This maps
+the source stage and resource dependencies; it does not claim exact old
+hardware sampler or pixel equivalence. CPU crops still evaluate the full
+raster dependency footprint. The optional profile charges one admitted
+geometry ray per quarter-raster lane and 2,304 additional per-pixel filter
+work units, within the existing work and dispatch limits. Scratch is
+`32 × half-pixels + 40 × quarter-pixels` bytes beyond the existing post
+allocation; package readers require exact stage order, grid and barriers.
+Existing opt-out shaders, graphs, work and post sequence are unchanged.
+
+No authored shot activates DoF at this engine checkpoint. The actual
+camera, authoring, visual and pinned Windows/Ada requirements remain
+open. For the transport proof, run
+`python -m pytest -q tests/test_nw13_film_depth_of_field.py`.
+The physical helper archive must include the same ordered post wire
+contract without relying on repository imports.
 
 Reproduce the construction from the pinned submodule with:
 

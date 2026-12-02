@@ -3181,7 +3181,8 @@ def _build_package(
         prepared_layout = film.scene_table.prepared_layout_from_blob(scene_bytes,False)
         if scene.film_surfaces and scene.film_surfaces["screen"] is not None:
             from film_surface_screen import scratch_bytes
-            prepared_layout=(prepared_layout[0]+scratch_bytes(film_dispatch.width,film_dispatch.height),prepared_layout[1])
+            depth=bool(scene.film_surfaces["screen"]["depth_of_field"])
+            prepared_layout=(prepared_layout[0]+scratch_bytes(film_dispatch.width,film_dispatch.height,depth),prepared_layout[1])
         bindings += (RootBinding("input","srv",0,0,2),
                      RootBinding("film_prepared","uav",1,0,3))
     root_blob = nwp_package.make_root_signature_blob(PASS_FAMILY, bindings)
@@ -3331,14 +3332,17 @@ def _build_package(
         )
         if prepared_layout is not None and shader.entry_point in {"FilmPrepare","FilmRefit","FilmParticles"}:
             continue # already scheduled once, before the actual raster passes
+        groups=film_dispatch.groups if film_dispatch else DISPATCH_GROUPS
         if shader.entry_point.startswith("FilmSurface"):
+            from film_surface_screen import entry_groups
+            groups=entry_groups(shader.entry_point,film_dispatch.width,film_dispatch.height)
             for resource_id in (2,7):
                 frame.append(Instruction("frame.barrier",(InstructionOperand("u32",4),InstructionOperand("resource_ref",resource_id))))
         frame.append(
             Instruction(
                 "frame.dispatch",
                 (
-                    *(InstructionOperand("u32", group) for group in (film_dispatch.groups if film_dispatch else DISPATCH_GROUPS)),
+                    *(InstructionOperand("u32", group) for group in groups),
                     InstructionOperand("shader_ref", shader.shader_id),
                 ),
             )
@@ -3559,9 +3563,10 @@ def compile_package(
                                      entry_point="FilmParticles",execution_order=2))
         surface=film_data[3].film_surfaces
         if surface and surface["screen"] is not None:
-            from film_surface_screen import ENTRIES
+            from film_surface_screen import ordered_entries
+            entries=ordered_entries(surface["screen"]["order"])
             generated.extend(replace(sample,specialization_id=sample.specialization_id+"."+entry,
-                                     entry_point=entry,execution_order=3+i) for i,entry in enumerate(ENTRIES))
+                                     entry_point=entry,execution_order=3+i) for i,entry in enumerate(entries))
     if semantic_digest_override is not None:
         semantic_digest = semantic_digest_override
         test_semantic_digest = (

@@ -9,15 +9,51 @@ from pathlib import Path
 ENTRIES=("FilmSurfaceAO","FilmSurfaceAOFilter","FilmSurfaceMask","FilmSurfaceBlurFirst",
          "FilmSurfaceBlurX1","FilmSurfaceBlurY1","FilmSurfaceBlurX2","FilmSurfaceBlurY2",
          "FilmSurfaceBlurX3","FilmSurfaceBlurY3","FilmSurfaceComposite")
+BASE_ORDER=("ao","bloom")
+DEPTH_ORDERS=(("bloom","ao","dof"),("ao","bloom","dof"),("ao","dof","bloom"))
+DOF_ENTRIES=("FilmSurfaceDofDepth","FilmSurfaceDofSeed","FilmSurfaceDofMedium",
+             "FilmSurfaceDofQuarter","FilmSurfaceDofBlur","FilmSurfaceDofComposite")
+STAGE_ENTRIES={"ao":ENTRIES[:2],"bloom":ENTRIES[2:],"dof":DOF_ENTRIES}
 
 
-def scratch_bytes(width,height):
-    return 16*width*height+8*((width+1)//2)*((height+1)//2)
+def ordered_entries(order=BASE_ORDER):
+    base=tuple(name for stage in order for name in STAGE_ENTRIES[stage])
+    return (*base,"FilmSurfaceFinalize") if "dof" in order else base
+
+
+def known_sequence(names):
+    if names==ENTRIES:
+        return False
+    if any(names==ordered_entries(order) for order in DEPTH_ORDERS):
+        return True
+    raise ValueError("unrecognized film surface sequence")
+
+
+def scratch_bytes(width,height,depth_aware=False):
+    half=((width+1)//2)*((height+1)//2)
+    quarter=((width+3)//4)*((height+3)//4)
+    return 16*width*height+8*half+(32*half+40*quarter if depth_aware else 0)
+
+
+def entry_groups(entry,width,height):
+    div=4 if entry in ("FilmSurfaceDofDepth","FilmSurfaceDofQuarter","FilmSurfaceDofBlur") else (
+        2 if entry=="FilmSurfaceDofMedium" else 1)
+    span=div*8
+    return (width+span-1)//span,(height+span-1)//span,1
 
 
 def compile_screen(raw):
     from film_surfaces import _keys,_number,_vec
-    _keys(raw,"ssao bloom")
+    depth_aware=isinstance(raw,dict) and ("depth_of_field" in raw or "order" in raw)
+    _keys(raw,"ssao bloom"+(" depth_of_field order" if depth_aware else ""))
+    post_order=BASE_ORDER
+    depth_of_field=None
+    if depth_aware:
+        from film_depth_of_field import parse
+        if not isinstance(raw["order"],list) or tuple(raw["order"]) not in DEPTH_ORDERS:
+            raise ValueError("depth-aware film requires an admitted ordered post path")
+        post_order=tuple(raw["order"])
+        depth_of_field=parse(raw["depth_of_field"])
     a,b=raw["ssao"],raw["bloom"]
     ao_enabled=a is not None
     if not ao_enabled:
@@ -46,7 +82,8 @@ def compile_screen(raw):
     def vector(scale):
         z=rng.uniform(-1,1); phi=rng.uniform(0,2*math.pi); r=math.sqrt(max(0,1-z*z))
         return (scale*r*math.cos(phi),scale*r*math.sin(phi),scale*z)
-    return dict(ssao=ao,ao_enabled=ao_enabled,bloom=bloom,randoms=tuple(vector(1) for _ in range(16)),
+    return dict(ssao=ao,ao_enabled=ao_enabled,bloom=bloom,order=post_order,depth_of_field=depth_of_field,
+                randoms=tuple(vector(1) for _ in range(16)),
                 samples=tuple(vector(.5+.5*rng.random()) for _ in range(ao["samples"])))
 
 
@@ -84,13 +121,42 @@ def specialize(source,config,literal,entry_point):
         defines+="#define SURFACE_BLOOM_ADD 1\n"
     defines+="static const float3 aoRandom[16]={"+",".join(literal(v) for v in config["randoms"])+"};\n"
     defines+="static const float3 aoDirections[AO_SAMPLES]={"+",".join(literal(v) for v in config["samples"])+"};\n"
-    shader=Path(__file__).resolve().parents[1].joinpath("shaders/nw13/film_surface_screen.hlsl").read_text(encoding="utf-8")
+    templates=Path(__file__).resolve().parents[1]/"shaders/nw13"
+    shader=(templates/"film_surface_screen.hlsl").read_text(encoding="utf-8")
     start=source.index("float3 sceneSample(")
     primary=source.index("[numthreads(GROUP_X,GROUP_Y,1)]\nvoid "+entry_point+"(",start)
     end=source.index("    int2 corner=",primary)
     # Preserve the group-local camera, BVH and object-cache setup/barriers.
     setup=source[primary:end]
-    return source[:start]+defines+shader.split("// PRIMARY BODY\n")[0]+setup+shader.split("// PRIMARY BODY\n")[1]
+    declarations,body=shader.split("// PRIMARY BODY\n")
+    depth_source=""
+    if profile:=config["depth_of_field"]:
+        from film_depth_of_field import kernel
+        medium=kernel(profile.medium_radius*.5)
+        large=kernel(profile.large_radius*.25)
+        # Pad both arrays, since an optimized dynamic selector in the
+        # shared sampler may be evaluated before selecting the tap bank.
+        taps=max(len(medium),len(large))
+        definitions={"DOF_FOCAL":literal(profile.focal_depth),"DOF_FOCUS":literal(profile.focus_range),
+                     "DOF_UNFOCUS":literal(profile.unfocus_range),"DOF_MEDIUM_TAPS":str(len(medium))+"u",
+                     "DOF_LARGE_TAPS":str(len(large))+"u"}
+        defines+="".join("#define "+k+" "+v+"\n" for k,v in definitions.items())
+        def array(name,values):
+            vectors=[literal((x,y,w,float(c))) for x,y,w,c in values]
+            vectors.extend(["float4(0,0,0,0)"]*(taps-len(vectors)))
+            return f"static const float4 {name}[{taps}]={{"+",".join(vectors)+"};\n"
+        defines+=array("dofMedium",medium)+array("dofLarge",large)
+        # Depth remains live through ordered Bloom and AO until the
+        # dedicated finalization pass writes the presentation alpha.
+        from film_surfaces import _replace
+        declarations=_replace(declarations,"float3 a=screenRead(p).rgb*SCREEN_COLOR,b=glow*SCREEN_BLOOM_COLOR*SCREEN_BLOOM_GAIN;",
+                              "float4 source=screenRead(p);float3 a=source.rgb*SCREEN_COLOR,b=glow*SCREEN_BLOOM_COLOR*SCREEN_BLOOM_GAIN;")
+        declarations=_replace(declarations,"float4(saturate(a+b),1)","float4(saturate(a+b),source.w)")
+        declarations=_replace(declarations,"float4(saturate(a+b-a*b),1)","float4(saturate(a+b-a*b),source.w)")
+        declarations+=(templates/"film_surface_dof.hlsl").read_text(encoding="utf-8")+"\n"
+        depth_source=setup.replace("void "+entry_point+"(","void FilmSurfaceDofDepth(",1)+(
+            templates/"film_surface_dof_depth.hlsl").read_text(encoding="utf-8")
+    return source[:start]+defines+declarations+setup+body+depth_source
 
 
 def render(renderer, config, tick, action, camera, region):
@@ -108,14 +174,13 @@ def render(renderer, config, tick, action, camera, region):
     up=_normalize(_cross(right,forward))
     tangent=math.tan(math.radians(camera.fov_degrees)*.5)
     tx,ty=tangent*camera.aspect,tangent
-    def q(x,y):
-        return ((2*(x+.5)/w-1)*tx,(1-2*(y+.5)/h)*ty)
+    def q(x,y,ew=w,eh=h):
+        return ((2*(x+.5)/ew-1)*tx,(1-2*(y+.5)/eh)*ty)
     def clamp(x,n):
         return max(0,min(n-1,x))
 
-    @lru_cache(None)
-    def raw(x,y):
-        nx,ny=q(x,y)
+    def trace_at(x,y,ew,eh):
+        nx,ny=q(x,y,ew,eh)
         ray=_normalize(tuple(forward[i]+nx*right[i]+ny*up[i] for i in range(3)))
         projection=_dot(ray,forward)
         near=camera.near/projection
@@ -125,6 +190,10 @@ def render(renderer, config, tick, action, camera, region):
             return renderer._miss(ray),camera.far,(0.,0.,0.)
         normal=tuple(_dot(hit.normal,v) for v in (right,up,forward))
         return renderer.shade(hit,ray),(hit.distance+near)*projection,normal
+
+    @lru_cache(None)
+    def raw(x,y):
+        return trace_at(x,y,w,h)
 
     @lru_cache(None)
     def ao(x,y):
@@ -149,10 +218,10 @@ def render(renderer, config, tick, action, camera, region):
         return _sat(1-a["intensity"]*total/a["samples"])
 
     @lru_cache(None)
-    def filtered(x,y):
-        color,_,n=raw(x,y)
+    def ao_factor(x,y):
+        _,_,n=raw(x,y)
         if not config["ao_enabled"]:
-            return color
+            return 1.
         weight=total=0.
         for dy in range(-3,4):
             for dx in range(-3,4):
@@ -161,22 +230,17 @@ def render(renderer, config, tick, action, camera, region):
                 normal_weight=_sat((_dot(n,raw(xx,yy)[2])-a["normal_threshold"])/(1-a["normal_threshold"]))
                 k=kernel*normal_weight
                 if k: total+=ao(xx,yy)*k;weight+=k
-        factor=total/weight if weight else ao(x,y)
-        return tuple(a["color"][i]+(color[i]-a["color"][i])*factor for i in range(3))
+        return total/weight if weight else ao(x,y)
 
-    @lru_cache(None)
-    def mask(x,y):
-        colors=[filtered(clamp(x*2+dx,w),clamp(y*2+dy,h)) for dy in range(2) for dx in range(2)]
-        rgb=tuple(sum(c[i] for c in colors)/4 for i in range(3))
-        return _q8(_dot(tuple(rgb[i]-b["highlight"][i] for i in range(3)),b["mask"])*b["mask_amplitude"]/3+b["mask_bias"])
+    def ambient(source):
+        if not config["ao_enabled"]:
+            return source
+        @lru_cache(None)
+        def result(x,y):
+            color=source(x,y);factor=ao_factor(x,y)
+            return tuple(a["color"][i]+(color[i]-a["color"][i])*factor for i in range(3))
+        return result
 
-    r0,*radii=_stages(b["blur_radius"],h)
-    kernel=[(dx,dy,max(0.,r0-math.hypot(dx,dy))) for dy in range(-3,4) for dx in range(-3,4)]
-    norm=sum(k for _,_,k in kernel)
-    @lru_cache(None)
-    def first(x,y):
-        return _q8(b["blur_amplitude"]*sum(k*mask(clamp(x+dx,hw),clamp(y+dy,hh))
-                    for dx,dy,k in kernel if k)/norm)
     def bilinear(sample,x,y):
         ix,iy=math.floor(x),math.floor(y)
         fx,fy=x-ix,y-iy
@@ -190,19 +254,45 @@ def render(renderer, config, tick, action, camera, region):
                                                y+i*radius/4 if axis==1 else y)
                            for i in range(-4,5))/25)
         return result
-    blur=first
-    for radius in radii:
-        blur=line(line(blur,radius,0),radius,1)
+    def bloom(source):
+        @lru_cache(None)
+        def mask(x,y):
+            colors=[source(clamp(x*2+dx,w),clamp(y*2+dy,h)) for dy in range(2) for dx in range(2)]
+            rgb=tuple(sum(c[i] for c in colors)/4 for i in range(3))
+            return _q8(_dot(tuple(rgb[i]-b["highlight"][i] for i in range(3)),b["mask"])*b["mask_amplitude"]/3+b["mask_bias"])
+        r0,*radii=_stages(b["blur_radius"],h)
+        weights=[(dx,dy,max(0.,r0-math.hypot(dx,dy))) for dy in range(-3,4) for dx in range(-3,4)]
+        norm=sum(k for _,_,k in weights)
+        @lru_cache(None)
+        def first(x,y):
+            return _q8(b["blur_amplitude"]*sum(k*mask(clamp(x+dx,hw),clamp(y+dy,hh))
+                        for dx,dy,k in weights if k)/norm)
+        blur=first
+        for radius in radii:
+            blur=line(line(blur,radius,0),radius,1)
+        @lru_cache(None)
+        def result(x,y):
+            color=source(x,y)
+            glow=bilinear(blur,(x+.5)*hw/w-.5,(y+.5)*hh/h-.5)
+            shifted=zip((color[i]*b["screen"][i] for i in range(3)),
+                        (glow*b["color"][i]*b["amplitude"] for i in range(3)),strict=True)
+            return tuple(_sat(c+g if b["composition"]=="add" else c+g-c*g) for c,g in shifted)
+        return result
+
+    def depth_of_field(source):
+        from film_depth_of_field import compose
+        qw,qh=(w+3)//4,(h+3)//4
+        return compose(config["depth_of_field"],w,h,source,lambda x,y:raw(x,y)[1],
+                       lambda x,y:trace_at(x,y,qw,qh)[1])
+
+    source=lambda x,y:raw(x,y)[0]
+    operations={"ao":ambient,"bloom":bloom,"dof":depth_of_field}
+    for stage in config["order"]:
+        source=operations[stage](source)
     pixels,depth=[],[]
     x0,y0,x1,y1=region
     for y in range(y0,y1):
         for x in range(x0,x1):
-            color=filtered(x,y)
-            glow=bilinear(blur,(x+.5)*hw/w-.5,(y+.5)*hh/h-.5)
-            for i in range(3):
-                c=color[i]*b["screen"][i]
-                g=glow*b["color"][i]*b["amplitude"]
-                pixels.append(_sat(c+g if b["composition"]=="add" else c+g-c*g))
-            pixels.append(1.)
+            pixels.extend((*source(x,y),1.))
             depth.append(raw(x,y)[1])
     return pixels,depth,camera
