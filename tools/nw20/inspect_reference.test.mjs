@@ -1,5 +1,7 @@
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readPinned, readWz4, bindStatic, report, verify, pilotSample } from "./inspect_reference.mjs";
 
@@ -25,7 +27,10 @@ test("pilot controls differ within the same cut",()=>{
 });
 test("checked-in evidence can be regenerated",()=>{
   const expected=JSON.parse(readFileSync(new URL("../../docs/nw20/reference-inspection.json",import.meta.url),"utf8"));
-  assert.deepEqual({...value},Object.fromEntries(Object.entries(expected).filter(([k])=>k!=="identity")));
+  // Compare the published JSON contract, including provenance. JSON encodes
+  // the source expression -2*u as 0 (not JavaScript's -0) at the first beat.
+  const cli=fileURLToPath(new URL("./inspect_reference.mjs",import.meta.url));
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath,[cli],{encoding:"utf8"})),expected);
 });
 
 test("current link declarations supersede old serialized selectors",()=>{

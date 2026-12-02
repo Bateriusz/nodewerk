@@ -43,11 +43,11 @@ run in a complete checkout. No original player, native package, Windows build,
 RTX run or independent reviewer approval is claimed.
 
 Reproduce from a checkout with the pinned reference submodule present
-(Node.js 18+ as an optional developer-only interpreter, no npm dependencies):
+(Node.js 18+ for the reference tools only; no npm or production dependency):
 
 ```sh
 node tools/nw20/inspect_reference.mjs > /tmp/nw20-reference.json
-node --test tools/nw20/inspect_reference.test.mjs
+node --test tools/nw20/inspect_reference.test.mjs tools/nw20/pilot_reference.test.mjs tools/nw20/timeline.test.mjs
 ```
 
 The CLI verifies the Git blob identities of both source documents and the
@@ -56,6 +56,11 @@ edge map, stores and closure are accessible through the exported readWz4,
 readPinned and bindStatic functions; the small checked-in report summarizes
 the complete document and enumerates the pilot closure. Do not commit the
 original binary media or raw script/asset dumps as production data.
+
+Affected PRs and comprehensive CI runs execute the same three Node suites
+inside the Linux portable job. They reuse its existing pinned Farbrausch
+checkout and read only the two original WZ4 blobs; no player, original
+media bundle, extra reference clone or Windows benchmark is required.
 
 ## Stage 1 — actual original graph
 

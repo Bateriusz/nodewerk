@@ -30,6 +30,12 @@ RECONSTRUCTION_INPUTS = (
     "tools/nw08_preview.py", "tools/nw08_studio.py", "tools/nw08_gui.py", "tools/nw13_*.py", "tools/nw17_*.py", "tools/film_*.py",
     "productions/nw15/**", "tests/nw17_*", "tests/test_nw17_*.py",
 )
+NW20_REFERENCE_INPUTS = (
+    "tools/nw20/**", "docs/nw20/*.json", "tests/test_nw13_nw20_camera.py",
+    "tools/nw13_scene.py", "tools/schema_validator.py", "schemas/nw13-scene.v1.json",
+    "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
+    ".gitmodules", ".gitattributes",
+)
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -52,7 +58,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     if bad_diff or result.full_regression or not only_authored_or_docs:
         targets,_=production_targets.select([])
     scopes = set(result.scopes)
-    docs = result.docs_only and not bad_diff
+    nw20_reference = bool(bad_diff or result.full_regression or result.fail_safe) or any(
+        fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
+    )
+    docs = result.docs_only and not bad_diff and not nw20_reference
     if bad_diff or not docs and not scopes: scopes = set(impact.SCOPES)
     groups = {"portable": not docs, "cpu": "nw13" in scopes,
               "canonical": bool(scopes & {"nw07","nw08a","nw10","nw11"}),
@@ -88,6 +97,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu"})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
+              "nw20_reference":nw20_reference,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record

@@ -41,18 +41,37 @@ test("Nodewerk-compatible camera track has a checked per-sample error",()=>{
   assert.equal(shot.position_track.keys.at(-1).tick,shot.end_tick);
   assert.equal(shot.target_track.keys.length,shot.position_track.keys.length);
 });
-test("regenerate checked-in report",()=>{
-  const committed=JSON.parse(readFileSync(new URL("../../docs/nw20/pilot-semantics.json",import.meta.url),"utf8"));
-  const actual=makePilotReport(model);
-  // V8 versions may vary by a final bit in transcendental values. Exact
-  // source/geometry/material words and discrete ray decisions remain exact.
-  assert.deepEqual(actual.model,committed.model);
-  assert.deepEqual(actual.surfaces,committed.surfaces);
-  assert.deepEqual(actual.ray,committed.ray);
-  assert.equal(actual.camera.keys,committed.camera.keys);
-  assert.equal(actual.camera.ticks,committed.camera.ticks);
-  for(const k of ["maxPositionError","maxTargetError","maxBasisError","maxEncodedPositionError","maxEncodedTargetError","maxEncodedBasisError"])
-    assert.ok(Math.abs(actual.camera[k]-committed.camera[k])<1e-10,k);
+// Allow only documented libm-sensitive results to vary between Node versions.
+// Everything else, including new fields, source words, timing, annotations,
+// pose targets and projection near/far/aspect, defaults to exact equality.
+const derivedFloat=/^camera\.(?:max(?:Encoded)?(?:Position|Basis|Target)Error|projection\.fov_degrees|poseSamples\.\d+\.(?:position|forward|up|right)\.[012])$/;
+function compareReport(actual,expected,path=""){
+  if(derivedFloat.test(path)){
+    assert.ok(Number.isFinite(actual)&&Number.isFinite(expected)&&Math.abs(actual-expected)<1e-10,path);
+  }else if(actual!==null&&typeof actual==="object"){
+    assert.ok(expected!==null&&typeof expected==="object",path);
+    assert.equal(Array.isArray(actual),Array.isArray(expected),path);
+    assert.deepEqual(Object.keys(actual).sort(),Object.keys(expected).sort(),path);
+    for(const key of Object.keys(actual))compareReport(actual[key],expected[key],path?path+"."+key:key);
+  }else assert.strictEqual(actual,expected,path);
+}
+const committedReport=JSON.parse(readFileSync(new URL("../../docs/nw20/pilot-semantics.json",import.meta.url),"utf8"));
+test("regenerate the entire checked-in pilot report",()=>{
+  compareReport(JSON.parse(JSON.stringify(makePilotReport(model))),committedReport);
+});
+test("reject altered pilot report evidence, including discrete and derived camera fields",()=>{
+  for(const change of [
+    r=>{r.camera.poseSamples[2].position[0]+=.01;},
+    r=>{r.camera.projection.fov_degrees+=1;},
+    r=>{r.camera.startTick+=1;},r=>{r.camera.endTick-=1;},
+    r=>{r.camera.projection.near+=1e-12;},
+    r=>{delete r.camera.poseSamples[0].target;},
+    r=>{r.ray.firstVisible.tinted=!r.ray.firstVisible.tinted;},
+    r=>{r.scope+="!";},
+  ]){
+    const changed=structuredClone(committedReport);change(changed);
+    assert.throws(()=>compareReport(committedReport,changed),assert.AssertionError);
+  }
 });
 
 test("checked-in native camera input regenerates",()=>{

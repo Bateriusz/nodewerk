@@ -218,6 +218,25 @@ jobs:
         git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
         git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
         python tools/operator_catalog.py check --reference-root "$reference"
+    - uses: actions/setup-node@v4
+      if: fromJSON(needs.plan.outputs.plan).nw20_reference
+      with:
+        node-version: '24'
+    - name: Verify NW-20 reference evidence against the pinned source
+      if: fromJSON(needs.plan.outputs.plan).nw20_reference
+      shell: bash
+      run: |
+        set -euo pipefail
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        submodule=references/farbrausch/fr_public
+        pin=$(git rev-parse "HEAD:$submodule")
+        test "$pin" = "$(git -C "$reference" rev-parse HEAD)"
+        source_dir=altona_wz4/demos/the_cube
+        mkdir -p "$submodule/$source_dir"
+        for doc in fr-062_party.wz4 fr-062_texts_kb.wz4; do
+          git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
+        done
+        node --test tools/nw20/{inspect_reference,pilot_reference,timeline}.test.mjs
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt

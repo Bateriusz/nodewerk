@@ -1,4 +1,4 @@
-// NW-20 isolated, read-only inspection. No runtime or CI dependency.
+// NW-20 isolated, read-only inspection for developers and portable CI; no player dependency.
 // Serialization evidence: pinned altona/main/wz4lib/doc.cpp
 // (wDocument::Serialize_, wOp::Serialize_, wDocOptions::Serialize_, ConnectStack)
 // and build.cpp (wBuilder::ParseR). The pinned declaration catalogue is used
