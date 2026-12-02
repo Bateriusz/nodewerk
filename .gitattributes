@@ -75,3 +75,9 @@ shaders/nw13/nw17_film_guides.hlsl text eol=lf
 shaders/nw13/nw17_film_jitter.hlsl text eol=lf
 shaders/nw17/reconstruction_io.hlsl text eol=lf
 tools/nw17_reconstruction.py text eol=lf
+
+# NW-20 reference identity and regenerable authoring inputs must retain LF.
+references/operator_catalog/werkkzeug4.json text eol=lf
+tools/nw20/*.mjs text eol=lf
+docs/nw20/*.json text eol=lf
+tests/test_nw13_nw20_camera.py text eol=lf
