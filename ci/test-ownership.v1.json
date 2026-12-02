@@ -156,6 +156,14 @@
       ],
       "broad_gate": "ci.yml:portable-contracts",
       "platform_gate": "ci.yml:ci-verdict"
+    },
+    {
+      "name": "nw20",
+      "patterns": [
+        "tests/test_nw20_*.py"
+      ],
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-production"
     }
   ]
 }
