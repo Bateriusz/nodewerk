@@ -87,6 +87,7 @@ void FilmSurfaceBlurFirst(uint3 pixel:SV_DispatchThreadID){
 }
 void blurLine(uint2 p,float2 step,uint inputBank,uint outputBank){
     if(!inHalf(p))return;
+    if(all(step==0)){preparedScene.Store(maskAddress(p,outputBank),asuint(maskRead(int2(p),inputBank)));return;}
     float sum=0;
     [unroll] for(int i=-4;i<=4;++i)sum+=(5-abs(i))*maskSample(float2(p)+step*i,inputBank);
     preparedScene.Store(maskAddress(p,outputBank),asuint(q8(sum/25)));

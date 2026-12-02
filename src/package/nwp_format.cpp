@@ -3240,7 +3240,7 @@ bool ValidatePackage(const Package& package,
         };
         screen_w=dimension("nw05.present.width");screen_h=dimension("nw05.present.height");
         screen_valid=prepared && !prepared_history && refit && !particles && scene_table &&
-            post_count==screen_count && screen_w>0 && screen_h>0 && screen_w<=8192 && screen_h<=8192;
+            static_cast<std::size_t>(post_count)==screen_count && screen_w>0 && screen_h>0 && screen_w<=8192 && screen_h<=8192;
         for(std::size_t j=0;j<screen_count;++j){
             screen_valid=screen_valid && std::count_if(package.shaders.begin(),package.shaders.end(),[&](const ShaderRecord& v){
                 return v.entry_point==screen_entries[j] && v.shader_id==4u+j && v.root_signature_id==1u &&

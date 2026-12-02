@@ -86,3 +86,8 @@ tests/test_nw13_nw20_camera.py text eol=lf
 productions/nw20/*.json text eol=lf
 tools/film_surfaces.py text eol=lf
 tests/test_nw13_analytic_surfaces.py text eol=lf
+
+# NW-20 surface post source and native wire regression
+tools/film_surface_screen.py text eol=lf
+shaders/nw13/film_surface_screen.hlsl text eol=lf
+tests/test_nw13_film_numeric.py text eol=lf

@@ -3828,7 +3828,6 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
     particle_shaders=[s for s in package.shaders if s.entry_point=="FilmParticles"]
-    from film_surface_screen import ENTRIES,scratch_bytes
     post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
@@ -3850,6 +3849,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         error();return
     r,s=resources[0],shaders[0]
     if post:
+        from film_surface_screen import ENTRIES,scratch_bytes
         def dimension(name):
             pp=[p for p in package.parameters if p.name==name and p.type=="uint" and p.component_count==1 and len(p.value)==4]
             return struct.unpack("<I",pp[0].value)[0] if len(pp)==1 else 0
