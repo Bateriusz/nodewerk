@@ -1,0 +1,76 @@
+# Regular-grid reconstruction checkpoint
+
+Reference: pinned original Farbrausch WZ4 project, not NW-19. The complete static
+clip dependency inventory and the authored-control checks are in
+[regular-grid-semantics.json](regular-grid-semantics.json). The pinned
+[generator](../../tools/nw20/regular_grid_shots.mjs) verifies the relevant
+record types, edges, source scripts, material flags and geometry premises,
+then writes editable native authoring inputs. No original player wrapper or
+historical script interpreter is used at runtime.
+
+| Shot | Original beats | Visible geometry | Control |
+|---|---|---|---|
+| c_intro (background only) | 0–32 | 96 sheets + 6 outer + 6 inward sky faces | reciprocal-radius frac; animated clip/tint phase; exponential-ease camera |
+| c_pre_aa | 32–48 | 96 sheets + 6 outer faces; no sky mesh | distance-based frac; bias 1.9 × source-local time; orbit camera |
+| c_pre_ab | 48–64 | validated pilot, unchanged authored input | reciprocal-radius frac; decreasing bias |
+
+The original loader supplies the runtime field parameters from ModSlice.
+For c_pre_aa, flags 14 select environment + reciprocal-of-potential + frac.
+For the single nonzero source centered at the origin this reduces away from
+the singularity to frac(0.15000000596 × radius + 1.9 × time). The local time
+is remapped by the Clip to [0, 0.8289999961853027], not [0,1]. In particular
+the first visible positive-X transverse intersection at the start is 1.5
+units, not the pilot's 9.5. Lambert's three enabled lobes have the same
+diffuse response as the pilot's Phong without specular. All light controls,
+SSAO parameters and Bloom color/gain are read from this shot's records.
+
+For c_intro, the single reciprocal-radius field uses source amplitude ×
+source strength. The clip phase is -0.32 - 0.06 × sin(pi ×
+clamp((expease(time,3)-0.5)×2,0,1)); tint shifts with it. The source spline
+binds cs, but the camera is mode 2 and neither active expression consumes cs.
+The camera travels from distance 75 toward 5 with the original orbit.
+No SSAO operator is reachable here: the existing screen ABI runs an explicitly
+disabled AO pass and identity filter. The opening titles are separate overlays,
+not yet implemented.
+
+Source evidence: [SphereSlicer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/fr062_ops.ops#L79-L118),
+[ExpEase and script dispatch](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/altona/main/wz4lib/script.cpp#L19-L32),
+[Camera/Clip/Spline](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz4_demo2nodes.cpp),
+[Lambert](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/wz4_modmtrlmod.cpp#L167-L203)
+and [Bloom](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/wz4/wz4frlib/tron_shader.asc#L445-L495).
+
+## Reusable changes and checks
+
+* Analytic surfaces admit distance or reciprocal-distance potentials, and a
+  strict editable tick-key interval-offset track (applies equally to clip
+  and tint). The original branch remains the default. The binary-search work
+  is accounted for in the existing per-pixel budget. Negative fractional
+  interval endpoints preserve the source comparison rather than silently
+  moving the tint. Singular samples retain the existing explicit rejection.
+* Screen Bloom accepts finite positive gain above unity and performs the
+  existing screen composition before final clamping; AO can explicitly be
+  absent. Neither new shot needs a different renderer, package ABI or BVH.
+* The generator executed on the pinned original bytes. Source math versus
+  authored camera checked on every integer sample, using ideal source clock
+  and a float32 output estimate: max position error <0.001 world units.
+  The adaptive opening phase track has 281 keys and verified max error
+  below 1e-6 on the sample lattice. These checks are not a D3D9 raster or
+  HLSL execution proof.
+* Regeneration is included in the already-run pilot Node suite; portable
+  graph, ray witness, screen and malformed-track tests are registered.
+  The current environment does not run a full local Nodewerk checkout or
+  DXC; hosted CI and owner captures must qualify the published revision.
+
+## Delivery / next gaps
+
+The two new manifests are isolated authoring checkpoints, not additional
+deliverable demos or permanent CI production targets. The pilot remains
+registered as the native regression. They can be exported through the same
+derived-graph route used for c_pre_ab; integrate into one production after
+the required shot controls are implemented. The original 15 clips share
+regular-grid, morph-grid, splitter and texture subgraphs. c_pre_b already
+requires moving multiple potential centers, sine field, animated transforms,
+fog and additive Bloom. Later shots require additional source-specific
+analysis. No placeholder scenes or copied pilot visuals are used. The
+full timeline, opening/ending text, soundtrack and native integration remain
+open. Known SSAO/blur sampling differences from the pilot remain disclosed.

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { loadRegularGrid } from "./regular_grid_shots.mjs";
 import { loadPilot, sourceSurfaces, sourcePose, coverage, rayWitness, makeCameraShot, makePilotReport } from "./pilot_reference.mjs";
 
 const model=loadPilot(), surfaces=sourceSurfaces(model);
@@ -85,4 +86,31 @@ test("checked-in native camera input regenerates",()=>{
     }else assert.equal(a,b,path);
   }
   compare(actual,committed,"camera");
+});
+
+
+test("reproduce the authored opening background and c_pre_aa from pinned original graphs",()=>{
+  const actual=loadRegularGrid();
+  function compare(a,b,path){
+    const derived=/\.scene\.json\.cameras\.\d+\.shots\.\d+\.(?:position\.\d+|position_track\.keys\.\d+\.value\.\d+|projection\.fov_degrees)$/.test(path)||
+        /\.production\.json\.analytic_surfaces\.field\.phase_track\.\d+\.offset$/.test(path)||
+        /regular-grid-semantics\.json\.shots\.\d+\.(?:cameraMaxSampleError|phaseMaxSampleError|samples\.\d+\.(?:cameraDistance|intervalShift))$/.test(path);
+    if(derived){
+      assert.ok(Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<1e-9,path);
+    }else if(a!==null&&typeof a==="object"){
+      assert.ok(b!==null&&typeof b==="object",path);
+      assert.equal(Array.isArray(a),Array.isArray(b),path);
+      assert.deepEqual(Object.keys(a).sort(),Object.keys(b).sort(),path);
+      for(const k of Object.keys(a))compare(a[k],b[k],path+"."+k);
+    }else assert.strictEqual(a,b,path);
+  }
+  assert.equal(Object.keys(actual).length,9);
+  for(const [path,value] of Object.entries(actual)){
+    const expected=JSON.parse(readFileSync(new URL("../../"+path,import.meta.url),"utf8"));
+    compare(JSON.parse(JSON.stringify(value)),expected,path);
+  }
+  const r=actual["docs/nw20/regular-grid-semantics.json"];
+  assert.equal(r.sceneFamilies.length,15);
+  assert.deepEqual(r.shots.map(s=>s.firstVisiblePositiveXAtStart),[13.5,1.5]);
+  assert.ok(r.shots.every(s=>s.cameraMaxSampleError<.001&&s.phaseMaxSampleError<=1e-6));
 });

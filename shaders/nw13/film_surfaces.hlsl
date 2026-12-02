@@ -1,14 +1,36 @@
 // Visible planar surfaces in the ordinary prepared-film trace. Box recipes
 // are only broad-phase envelopes. All candidate distances are world distances.
+#ifdef SURFACE_PHASE_KEYS
+float surfacePhase(uint tick) {
+    if(tick>=surfacePhaseTicks[SURFACE_PHASE_KEYS-1])return surfacePhaseOffsets[SURFACE_PHASE_KEYS-1];
+    uint lo=0,hi=SURFACE_PHASE_KEYS-1;
+    [loop] while(hi-lo>1) {
+        uint mid=lo+(hi-lo)/2;
+        if(tick<surfacePhaseTicks[mid])hi=mid;else lo=mid;
+    }
+    float alpha=float(tick-surfacePhaseTicks[lo])/float(surfacePhaseTicks[hi]-surfacePhaseTicks[lo]);
+    return lerp(surfacePhaseOffsets[lo],surfacePhaseOffsets[hi],alpha);
+}
+#endif
 bool surfaceCoverage(float3 p,uint tick,out bool tinted) {
     tinted=false;
     float radius=length(p-SURFACE_CENTER);
     if(radius==0)return false;
+#ifdef SURFACE_RADIAL_DISTANCE
+    float value=SURFACE_AMP*radius+lerp(SURFACE_BIAS.x,SURFACE_BIAS.y,saturate(float(tick)/FILM_DURATION_TICKS));
+#else
     float value=SURFACE_AMP/radius+lerp(SURFACE_BIAS.x,SURFACE_BIAS.y,saturate(float(tick)/FILM_DURATION_TICKS));
+#endif
     if(!isfinite(value))return false;
     value=frac(value);
+#ifdef SURFACE_PHASE_KEYS
+    float phase=surfacePhase(tick);
+    tinted=value>SURFACE_TINT_INTERVAL.x+phase && value<SURFACE_TINT_INTERVAL.y+phase;
+    return value>=SURFACE_VISIBLE.x+phase && value<=SURFACE_VISIBLE.y+phase;
+#else
     tinted=value>SURFACE_TINT_INTERVAL.x && value<SURFACE_TINT_INTERVAL.y;
     return value>=SURFACE_VISIBLE.x && value<=SURFACE_VISIBLE.y;
+#endif
 }
 
 bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,float rayEnd,inout Hit hit) {

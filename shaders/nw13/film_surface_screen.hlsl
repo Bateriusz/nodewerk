@@ -27,6 +27,9 @@ bool inHalf(uint2 p){return p.x<SW && p.y<SH;}
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FilmSurfaceAO(uint3 pixel:SV_DispatchThreadID){
     uint2 p=pixel.xy;if(!inFull(p))return;
+#ifdef SURFACE_AO_DISABLED
+    preparedScene.Store(aoAddress(p),asuint(1.0));
+#else
     Camera cam=readPreparedCamera(0);
     float z=screenRead(p).w;float3 n=normalRead(p);
     float ao=1;
@@ -51,9 +54,11 @@ void FilmSurfaceAO(uint3 pixel:SV_DispatchThreadID){
         ao=saturate(1-AO_INTENSITY*sum/AO_SAMPLES);
     }
     preparedScene.Store(aoAddress(p),asuint(ao));
+#endif
 }
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FilmSurfaceAOFilter(uint3 pixel:SV_DispatchThreadID){
+#ifndef SURFACE_AO_DISABLED
     uint2 p=pixel.xy;if(!inFull(p))return;
     float3 n=normalRead(p);float total=0,weight=0;
     [loop] for(int dy=-3;dy<=3;++dy)[loop] for(int dx=-3;dx<=3;++dx){
@@ -64,6 +69,7 @@ void FilmSurfaceAOFilter(uint3 pixel:SV_DispatchThreadID){
     float4 color=screenRead(p);
     color.rgb=lerp(AO_COLOR,color.rgb,weight>0?total/weight:aoRead(p));
     outputImage.Store4(screenIndex(p)*16,asuint(color));
+#endif
 }
 [numthreads(GROUP_X,GROUP_Y,1)]
 void FilmSurfaceMask(uint3 pixel:SV_DispatchThreadID){

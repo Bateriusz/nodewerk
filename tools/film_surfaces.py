@@ -6,6 +6,7 @@ in this opt-in mode. Independent of any particular production or legacy API.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from pathlib import Path
 
 
@@ -82,13 +83,33 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
             specs[id] = dict(spec, half=half, axis=0, count=6, spacing=0.,
                              facing=1 if spec["facing"] == "outward" else -1)
     f = d["field"]
-    _keys(f, "center amplitude bias visible tint_interval tint")
-    v = _vec(f["visible"], 2, 0, 1)
-    t = _vec(f["tint_interval"], 2, 0, 1)
+    optional = [k for k in ("radial_mode", "phase_track") if isinstance(f, dict) and k in f]
+    _keys(f, "center amplitude bias visible tint_interval tint" + "".join(" "+k for k in optional))
+    # A fractional potential can have an authored interval extending beyond
+    # [0,1]. Preserve the real endpoints instead of clamping the band width.
+    v = _vec(f["visible"], 2, -16, 16)
+    t = _vec(f["tint_interval"], 2, -16, 16)
     if not v[0] <= t[0] <= t[1] <= v[1] or v[0] == v[1]:
         raise ValueError("invalid fractional coverage/tint intervals")
+    mode = f.get("radial_mode", "reciprocal")
+    if mode not in ("reciprocal", "distance"):
+        raise ValueError("invalid analytic radial mode")
+    phase = f.get("phase_track", [])
+    if not isinstance(phase, list) or ("phase_track" in f and len(phase)<2):
+        raise ValueError("phase track needs ordered endpoint keys")
+    ticks, offsets = [], []
+    for key in phase:
+        _keys(key, "tick offset")
+        tick = key["tick"]
+        if type(tick) is not int or not 0<=tick<=scene.duration_ticks or (ticks and tick<=ticks[-1]):
+            raise ValueError("phase track ticks must increase within the scene")
+        ticks.append(tick)
+        offsets.append(_number(key["offset"], -16, 16))
+    if ticks and (ticks[0]!=0 or ticks[-1]!=scene.duration_ticks):
+        raise ValueError("phase track must span the scene")
     field = dict(center=_vec(f["center"],3), amplitude=_number(f["amplitude"]),
-                 bias=_vec(f["bias"],2), visible=v, tint_interval=t, tint=_vec(f["tint"],3,0,1))
+                 bias=_vec(f["bias"],2), visible=v, tint_interval=t, tint=_vec(f["tint"],3,0,1),
+                 radial_mode=mode, phase_ticks=tuple(ticks), phase_offsets=tuple(offsets))
     lights = []
     if not isinstance(d["lights"], list):
         raise ValueError("analytic surface lights must be a list")
@@ -114,6 +135,20 @@ def compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback):
                 duration=scene.duration_ticks, screen=compile_screen(d["screen"]) if "screen" in d else None)
 
 
+def phase_at(field, tick):
+    ticks, offsets = field["phase_ticks"], field["phase_offsets"]
+    if not ticks:
+        return 0.
+    if tick<=ticks[0]:
+        return offsets[0]
+    if tick>=ticks[-1]:
+        return offsets[-1]
+    hi=bisect_right(ticks,tick)
+    lo=hi-1
+    alpha=(tick-ticks[lo])/(ticks[hi]-ticks[lo])
+    return offsets[lo]+(offsets[hi]-offsets[lo])*alpha
+
+
 def coverage(config, tick, point):
     """Return (visible,tinted). Undefined singular samples are rejected."""
     f = config["field"]
@@ -121,10 +156,14 @@ def coverage(config, tick, point):
     if radius == 0:
         return False, False
     u = min(1., max(0., tick/config["duration"]))
-    value = f["amplitude"]/radius + f["bias"][0] + (f["bias"][1]-f["bias"][0])*u
+    radial = f["amplitude"]*radius if f["radial_mode"]=="distance" else f["amplitude"]/radius
+    value = radial + f["bias"][0] + (f["bias"][1]-f["bias"][0])*u
     if not math.isfinite(value):
         return False, False
     value -= math.floor(value)
+    if f["phase_ticks"]:
+        phase=phase_at(f,tick)
+        return f["visible"][0]+phase <= value <= f["visible"][1]+phase, f["tint_interval"][0]+phase < value < f["tint_interval"][1]+phase
     return f["visible"][0] <= value <= f["visible"][1], f["tint_interval"][0] < value < f["tint_interval"][1]
 
 
@@ -196,6 +235,9 @@ def admit_work(config, workload, rendering, policy):
     candidates = sum(x["count"] for x in config["objects"].values())
     # Conservative weight includes local intersections, coverage and lighting.
     weight = 32*candidates + 32*len(config["lights"])
+    key_count=len(config["field"]["phase_ticks"])
+    if key_count:
+        weight+=key_count+candidates*(8*key_count.bit_length()+8)
     extra={}
     if config["screen"] is not None:
         from film_surface_screen import scratch_bytes
@@ -237,6 +279,13 @@ def specialize(source, config, literal, entry_point):
         f"#define SURFACE_TINT {literal(f['tint'])}",
         f"#define SURFACE_AMBIENT {literal(config['ambient'])}",
     ]
+    if f["radial_mode"]=="distance":
+        constants.append("#define SURFACE_RADIAL_DISTANCE 1")
+    if f["phase_ticks"]:
+        count=len(f["phase_ticks"])
+        constants.append(f"#define SURFACE_PHASE_KEYS {count}")
+        constants.append("static const uint surfacePhaseTicks[SURFACE_PHASE_KEYS]={"+",".join(str(t)+"u" for t in f["phase_ticks"])+"};")
+        constants.append("static const float surfacePhaseOffsets[SURFACE_PHASE_KEYS]={"+",".join(literal(x) for x in f["phase_offsets"])+"};")
     cases = []
     for i, spec in enumerate(config["objects"].values()):
         cases.append(f"case {i}u: s.kind={int(spec['kind']=='shell')}u;"

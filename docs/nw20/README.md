@@ -1,4 +1,4 @@
-# NW-20 — reference-first reconstruction, checkpoints 1–2
+# NW-20 — reference-first reconstruction
 
 Status: original-reference extraction, detailed pilot semantic witnesses, full
 serialized clip schedule and initial native camera authoring input. **Not a
@@ -7,6 +7,12 @@ completed recreation, a render result, or an approval.** See the current
 and [camera input](pilot-camera.json). The original checkpoint 1 analysis below
 is retained for context; checkpoint 2 supersedes its provisional camera and
 light mapping and corrects the Camera input slot.
+
+## Current reconstruction checkpoint
+
+The pilot `c_pre_ab` at revision `5aa306fa3165f7e6c776d16530c1f2ddecb68d2b` passed physical fixed-tick Common/DXR comparison on Ada (eight captures, including a repeat). See [Common evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338009174) and [DXR evidence](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338091610). This is not a new native qualification of subsequent revisions.
+
+Two more authored shots, the opening background `c_intro` and `c_pre_aa`, now use the same analytic grid geometry, with their own source-derived field, camera, light and screen controls. The opening overlays and soundtrack are pending. See [regular-grid checkpoint](regular-grid-shots.md).
 
 ## Baseline and evidence
 

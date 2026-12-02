@@ -118,3 +118,59 @@ def test_surface_screen_pipeline(tmp_path):
     assert oracle.render_crop(0,(31,17,32,18))==image[20:24]
     with pytest.raises(ValueError,match="guides"):
         nw13_film.emit_reconstruction(doc,root,entry_point="Pilot")
+
+
+@pytest.mark.parametrize("name,first_hit,rectangles",[
+    ("c_intro",13.5,108),("c_pre_aa",1.5,102)
+])
+def test_nw20_regular_grid_shot(tmp_path,name,first_hit,rectangles):
+    base=ROOT/"productions/nw20"/name
+    docs=[json.loads(base.with_suffix("."+s+".json").read_text(encoding="utf-8"))
+          for s in ("geometry","scene","production")]
+    # Use the same graph compiler and screen pass lowering; the small raster
+    # is a portable execution check, not a reference frame for the original.
+    docs[2]["rendering"].update(width=64,height=36)
+    doc=graph(tmp_path,docs)
+    root=nw03_compiler._reachable_shader_roots(doc)[0]
+    oracle=nw13_film.FrameOracle(doc,root)
+    cfg=oracle.scene.film_surfaces
+    assert sum(o["count"] for o in cfg["objects"].values())==rectangles
+    hit=oracle.renderer.trace((0.,0.,0.),(1.,0.,0.))
+    assert hit.object_id=="grid-x" and hit.distance==pytest.approx(first_hit)
+    assert not film_surfaces.coverage(cfg,0,(0,0,0))[0]
+    assert film_surfaces.coverage(cfg,0,(first_hit,0,0))[0]
+    source=nw13_film.emit(doc,root,entry_point="Pilot")
+    if name=="c_intro":
+        assert not cfg["screen"]["ao_enabled"]
+        assert cfg["screen"]["bloom"]["amplitude"]==1.5
+        assert film_surfaces.phase_at(cfg["field"],0)==0
+        assert film_surfaces.phase_at(cfg["field"],oracle.scene.duration_ticks//2)==pytest.approx(-.053337309127407195,abs=1e-6)
+        assert "#define SURFACE_PHASE_KEYS " in source
+        assert "#define SURFACE_AO_DISABLED 1" in source
+        assert "grid-x" in cfg["objects"] and "sky-shell" in cfg["objects"]
+    else:
+        assert cfg["screen"]["ao_enabled"]
+        assert cfg["field"]["radial_mode"]=="distance"
+        assert "#define SURFACE_RADIAL_DISTANCE 1" in source
+        assert "sky-shell" not in cfg["objects"]
+        assert cfg["field"]["bias"][1]==pytest.approx(1.575099992752075)
+        # Different from the reciprocal field at the same world location.
+        assert not film_surfaces.coverage(cfg,0,(9.5,0,0))[0]
+    image=oracle.render_crop(oracle.scene.duration_ticks//2,(30,16,34,20))
+    assert len(image)==64 and all(0<=v<=1 for v in image)
+    assert image[3::4]==[1.]*16
+
+
+def test_surface_phase_track_rejects_bad_endpoints_and_modes(tmp_path):
+    for change in ("bad-mode","missing-end","duplicate-tick","nonfinite-offset"):
+        docs=documents()
+        field=docs[2]["analytic_surfaces"]["field"]
+        end=docs[1]["duration_ticks"]
+        field["phase_track"]=[{"tick":0,"offset":0},{"tick":end,"offset":.05}]
+        if change=="bad-mode": field["radial_mode"]="unknown"
+        elif change=="missing-end": field["phase_track"][1]["tick"]=end-1
+        elif change=="duplicate-tick": field["phase_track"][1]["tick"]=0
+        else: field["phase_track"][0]["offset"]=float("nan")
+        with pytest.raises(ValueError):
+            doc=graph(tmp_path,docs)
+            nw13_film.admit_film(doc,nw03_compiler._reachable_shader_roots(doc)[0])
