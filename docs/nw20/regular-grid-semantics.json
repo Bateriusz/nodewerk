@@ -1,5 +1,5 @@
 {
-  "scope": "Static dependency inventory for all primary clips and source-derived authoring checks for two regular-grid shots. Not a complete runtime interpreter or original-player comparison.",
+  "scope": "Static dependency inventory for all primary clips and source-derived authoring checks for three regular-grid shots. Not a complete runtime interpreter or original-player comparison.",
   "sourceRevision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
   "shots": [
     {
@@ -368,6 +368,594 @@
       ],
       "ssao": true,
       "overlayStatus": "none"
+    },
+    {
+      "name": "c_pre_b",
+      "sourceClip": "p09/s030",
+      "sourceStartTick": 1316575,
+      "duration": 658287,
+      "sourceTimeEnd": 1,
+      "staticRecords": [
+        {
+          "id": "p06/s018",
+          "operator": "AnyType.Store",
+          "offset": 72884
+        },
+        {
+          "id": "p06/s019",
+          "operator": "Wz4Mesh.Grid",
+          "offset": 73036
+        },
+        {
+          "id": "p06/s020",
+          "operator": "Wz4Mesh.Transform",
+          "offset": 73164
+        },
+        {
+          "id": "p06/s021",
+          "operator": "Wz4Mesh.Add",
+          "offset": 73340
+        },
+        {
+          "id": "p06/s022",
+          "operator": "Wz4Mesh.Multiply",
+          "offset": 73464
+        },
+        {
+          "id": "p06/s023",
+          "operator": "AnyType.Nop",
+          "offset": 73640
+        },
+        {
+          "id": "p06/s024",
+          "operator": "Wz4Mesh.Transform",
+          "offset": 73764
+        },
+        {
+          "id": "p06/s026",
+          "operator": "ModShader.Flat",
+          "offset": 74088
+        },
+        {
+          "id": "p06/s027",
+          "operator": "ModMtrl.ModMaterial",
+          "offset": 74208
+        },
+        {
+          "id": "p06/s028",
+          "operator": "Wz4Mesh.Cube",
+          "offset": 74388
+        },
+        {
+          "id": "p06/s029",
+          "operator": "Wz4Mesh.Invert",
+          "offset": 74524
+        },
+        {
+          "id": "p06/s030",
+          "operator": "Wz4Mesh.SetMaterial",
+          "offset": 74656
+        },
+        {
+          "id": "p06/s031",
+          "operator": "AnyType.Store",
+          "offset": 74816
+        },
+        {
+          "id": "p06/s032",
+          "operator": "Wz4Mesh.Cube",
+          "offset": 74952
+        },
+        {
+          "id": "p09/s010",
+          "operator": "Wz4Render.Bloom",
+          "offset": 108560
+        },
+        {
+          "id": "p09/s030",
+          "operator": "Wz4Render.Clip",
+          "offset": 113980
+        },
+        {
+          "id": "p09/s031",
+          "operator": "AnyType.Load",
+          "offset": 114160
+        },
+        {
+          "id": "p09/s033",
+          "operator": "Wz4Render.Transform",
+          "offset": 114536
+        },
+        {
+          "id": "p09/s034",
+          "operator": "Wz4Render.ModSlice",
+          "offset": 114780
+        },
+        {
+          "id": "p09/s035",
+          "operator": "AnyType.Load",
+          "offset": 115408
+        },
+        {
+          "id": "p09/s036",
+          "operator": "Wz4Render.ModLightEnv",
+          "offset": 115556
+        },
+        {
+          "id": "p09/s037",
+          "operator": "Wz4Render.SSAO",
+          "offset": 115848
+        },
+        {
+          "id": "p09/s038",
+          "operator": "Wz4Render.Camera",
+          "offset": 116012
+        },
+        {
+          "id": "p09/s040",
+          "operator": "Wz4Mesh.SetMaterial",
+          "offset": 116464
+        },
+        {
+          "id": "p09/s041",
+          "operator": "ModMtrl.ModMaterial",
+          "offset": 116624
+        },
+        {
+          "id": "p09/s042",
+          "operator": "Wz4Render.Render",
+          "offset": 116804
+        },
+        {
+          "id": "p09/s043",
+          "operator": "Wz4Render.ModLight",
+          "offset": 116936
+        },
+        {
+          "id": "p09/s044",
+          "operator": "ModShader.SphereSlicer",
+          "offset": 117984
+        },
+        {
+          "id": "p09/s066",
+          "operator": "ModShader.Lambert",
+          "offset": 125428
+        }
+      ],
+      "fieldMode": "moving reciprocal sum, sine",
+      "sourceFlags": 5,
+      "geometryRectangles": 108,
+      "cameraKeys": 2,
+      "phaseKeys": 0,
+      "ssao": true,
+      "samples": [
+        {
+          "tick": 0,
+          "sourceTime": 0.0000010656813782539132,
+          "centers": [
+            [
+              -0.29999999999103305,
+              0.29999999999103305,
+              0
+            ],
+            [
+              -0.21000000834465027,
+              0.00004017524146667844,
+              0
+            ],
+            [
+              -8.999999999981842,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "cameraTarget": [
+            -2.899997004891333,
+            -1.6899974849598545,
+            0
+          ],
+          "gridTranslation": [
+            -0.0000010656813782539132,
+            0,
+            0
+          ],
+          "gridRotationDegrees": [
+            0.00038364529617140875,
+            0,
+            0
+          ],
+          "fieldSamples": [
+            {
+              "point": [
+                0.5,
+                0,
+                0
+              ],
+              "value": -0.3762844096183538,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                1,
+                1,
+                1
+              ],
+              "value": 0.9995104268796262,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                3,
+                0,
+                0
+              ],
+              "value": 0.7851651446619796,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                -4,
+                0.5,
+                2
+              ],
+              "value": 0.7046688083481175,
+              "visible": true,
+              "tinted": true
+            }
+          ]
+        },
+        {
+          "tick": 164571,
+          "sourceTime": 0.24999986968437815,
+          "centers": [
+            [
+              -0.10000000000013409,
+              0.10000000000013409,
+              0
+            ],
+            [
+              -0.21000000834465027,
+              0.0000049127832032801925,
+              0
+            ],
+            [
+              -8.019059721355674,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "cameraTarget": [
+            -2.1750004494408897,
+            -1.1425001494925981,
+            0
+          ],
+          "gridTranslation": [
+            -0.24999986968437815,
+            0,
+            0
+          ],
+          "gridRotationDegrees": [
+            89.99995308637614,
+            0,
+            0
+          ],
+          "fieldSamples": [
+            {
+              "point": [
+                0.5,
+                0,
+                0
+              ],
+              "value": -0.959974273032647,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                1,
+                1,
+                1
+              ],
+              "value": 0.9978051874571241,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                3,
+                0,
+                0
+              ],
+              "value": 0.8116772401380016,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                -4,
+                0.5,
+                2
+              ],
+              "value": 0.7089682666347764,
+              "visible": false,
+              "tinted": false
+            }
+          ]
+        },
+        {
+          "tick": 329143,
+          "sourceTime": 0.5000001927812896,
+          "centers": [
+            [
+              -0.29999999999970656,
+              0.29999999999970656,
+              0
+            ],
+            [
+              -0.21000000834465027,
+              0.000007267683398350665,
+              0
+            ],
+            [
+              -5.290064624776189,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "cameraTarget": [
+            -1.4499994886179577,
+            -0.5949994872099507,
+            0
+          ],
+          "gridTranslation": [
+            -0.5000001927812896,
+            0,
+            0
+          ],
+          "gridRotationDegrees": [
+            180.00006940126426,
+            0,
+            0
+          ],
+          "fieldSamples": [
+            {
+              "point": [
+                0.5,
+                0,
+                0
+              ],
+              "value": -0.4194343579112405,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                1,
+                1,
+                1
+              ],
+              "value": 0.9975222418797204,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                3,
+                0,
+                0
+              ],
+              "value": 0.801005024556714,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                -4,
+                0.5,
+                2
+              ],
+              "value": 0.8074300460013613,
+              "visible": false,
+              "tinted": false
+            }
+          ]
+        },
+        {
+          "tick": 493715,
+          "sourceTime": 0.7500005158782006,
+          "centers": [
+            [
+              -0.1000000000021013,
+              0.1000000000021013,
+              0
+            ],
+            [
+              -0.21000000834465027,
+              -0.0000194481499798777,
+              0
+            ],
+            [
+              -1.4079015414414713,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "cameraTarget": [
+            -0.7249985277950269,
+            -0.04749882492730417,
+            0
+          ],
+          "gridTranslation": [
+            -0.7500005158782006,
+            0,
+            0
+          ],
+          "gridRotationDegrees": [
+            270.0001857161522,
+            0,
+            0
+          ],
+          "fieldSamples": [
+            {
+              "point": [
+                0.5,
+                0,
+                0
+              ],
+              "value": -0.9999999793318656,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                1,
+                1,
+                1
+              ],
+              "value": 0.97142796963426,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                3,
+                0,
+                0
+              ],
+              "value": 0.8633887023201796,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                -4,
+                0.5,
+                2
+              ],
+              "value": 0.7474476783292717,
+              "visible": false,
+              "tinted": false
+            }
+          ]
+        },
+        {
+          "tick": 658286,
+          "sourceTime": 0.9999993198812009,
+          "centers": [
+            [
+              -0.29999999999634774,
+              0.29999999999634774,
+              0
+            ],
+            [
+              -0.21000000834465027,
+              -0.000025639874672570032,
+              0
+            ],
+            [
+              2.781141976135793,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "cameraTarget": [
+            -0.000001972344582125984,
+            0.4999985105399533,
+            0
+          ],
+          "gridTranslation": [
+            -0.9999993198812009,
+            0,
+            0
+          ],
+          "gridRotationDegrees": [
+            359.99975515723236,
+            0,
+            0
+          ],
+          "fieldSamples": [
+            {
+              "point": [
+                0.5,
+                0,
+                0
+              ],
+              "value": -0.5794937882183834,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                1,
+                1,
+                1
+              ],
+              "value": 0.9640676684040761,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                3,
+                0,
+                0
+              ],
+              "value": -0.7770370522846151,
+              "visible": false,
+              "tinted": false
+            },
+            {
+              "point": [
+                -4,
+                0.5,
+                2
+              ],
+              "value": 0.6826642894885455,
+              "visible": true,
+              "tinted": false
+            }
+          ]
+        }
+      ],
+      "fog": {
+        "near": 3.9850001335144043,
+        "range": 26.25,
+        "density": 0.937999963760376,
+        "color": [
+          0.7058823529411765,
+          1,
+          1
+        ]
+      },
+      "composition": "add"
     }
   ],
   "sceneFamilies": [

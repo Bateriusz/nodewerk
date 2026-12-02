@@ -150,13 +150,107 @@ export function generateRegularGrid(g,clock,timeline,templates) {
   return output;
 }
 
+export function generateMovingGrid(g,clock,timeline,templates) {
+  const expect=(condition,message)=>{if(!condition)throw Error("moving grid source: "+message)};
+  const word=x=>{const b=new ArrayBuffer(4),v=new DataView(b);v.setUint32(0,x,true);return v.getFloat32(0,true)};
+  const f=(a,i)=>word(a[i]),vec=(a,i,n)=>a.slice(i,i+n).map(word);
+  const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b),copy=x=>JSON.parse(JSON.stringify(x));
+  const active=s=>s.split(/\r?\n/).map(x=>x.split("#")[0].split("//")[0].trim()).filter(Boolean).join("").replace(/\s/g,"").toLowerCase();
+  const get=(id,type,count)=>{const n=g.byId.get(id);expect(n&&`${n.type}.${n.name}`===type&&n.parameters.length===count,id);return n};
+  const edges=(id,sources)=>expect(eq(g.edges.get(id).map(e=>e.source),sources),"edges "+id);
+  const rgb=(w,amp=1)=>[16,8,0].map(shift=>((w>>>shift)&255)/255*amp);
+  expect(clock===152917,"clock");
+  const clip=get("p09/s030","Wz4Render.Clip",8).parameters,c=get("p09/s038","Wz4Render.Camera",19),m=get("p09/s034","Wz4Render.ModSlice",26),s=get("p09/s044","ModShader.SphereSlicer",25),tr=get("p09/s033","Wz4Render.Transform",10);
+  const l=get("p09/s043","Wz4Render.ModLight",227).parameters,env=get("p09/s036","Wz4Render.ModLightEnv",36).parameters,a=get("p09/s037","Wz4Render.SSAO",8).parameters,b=get("p09/s010","Wz4Render.Bloom",27).parameters;
+  expect(clip[3]===1&&clip[7]===1&&clip[5]===0&&f(clip,6)===1,"clip");
+  expect(c.parameters[13]===0&&c.parameters[17]===3&&c.parameters[6]===0,"look-at camera");
+  expect(active(c.strings[0])==="target=target*(1-time);target.y=target.y+0.5;","camera script");
+  expect(s.parameters[17]===5&&m.parameters[0]===0&&m.parameters[1]===0,"sine environment field");
+  expect(active(m.strings[0])==="colphase=clipphase+clipsize-colsize;pos1.y=sin(time*pi*4)*3;pos0.x=cos(time*pi*4)*0.1+0.2;pos0.y=cos(time*pi*4)*0.1+0.2;pos2.x=cos(time*pi*0.6)*9;","field script");
+  expect(active(tr.strings[0])==="rot.x=time;trans.x=time;"&&tr.parameters[4]===0&&tr.parameters[5]===0&&tr.parameters[7]===0&&tr.parameters[8]===0&&tr.parameters[9]===0,"transform script");
+  expect(get("p09/s066","ModShader.Lambert",1).parameters[0]===7,"diffuse");
+  expect(eq(get("p09/s041","ModMtrl.ModMaterial",10).parameters,[19,0,7,0,0,0,4294967295,4294967295,1,0]),"material");
+  expect(env[0]===0&&env[1]===0&&env[2]===1,"distance fog");
+  expect(a[0]===0&&a[5]===0&&a[7]===2,"SSAO quality");
+  expect(b[0]===1&&b[5]===0&&b[8]===0&&b[11]===0&&b[25]===0&&b[26]===0,"additive bloom");
+  edges("p09/s030",["p09/s038"]);edges("p09/s038",["p09/s010"]);edges("p09/s010",["p09/s037"]);edges("p09/s037",["p09/s042"]);
+  edges("p09/s042",["p09/s034","p09/s036","p09/s043","p09/s033","p09/s031"]);
+  edges("p09/s033",["p09/s040"]);edges("p09/s040",["p09/s035","p09/s041"]);edges("p09/s035",["p06/s018"]);edges("p09/s031",["p06/s031"]);edges("p09/s041",["p09/s066","p09/s044"]);
+  const closure=g.closure("p09/s030");expect(closure.length===29&&closure.every(id=>!g.issues.has(id)),"closure");
+  const tm=timeline.primary.find(q=>q.id==="p09/s030"),start=tm.startTick,duration=tm.endTick-start;
+  const sourceTime=t=>Math.max(0,Math.min(1,((start+t)*clock/(65536*48000)-f(clip,0))/f(clip,1)));
+  const reflect=p=>[-p[0],p[1],p[2]],keys=(channel,fn)=>({channel,value_type:"vec3",keys:[0,duration].map(t=>({tick:t,value:fn(sourceTime(t)),interpolation:"linear"}))});
+  const p=m.parameters;
+  expect(p.slice(14,18).every(x=>x===0),"zero fourth center");
+  const motion=(axis,amplitude,cycles,phase_turns)=>({axis,amplitude,cycles,phase_turns});
+  const centers=[
+    {position:[-.2,.2,f(p,4)],strength:f(p,5),motion:[motion(0,-.1,2,.25),motion(1,.1,2,.25)]},
+    {position:[-f(p,6),0,f(p,8)],strength:f(p,9),motion:[motion(1,3,2,0)]},
+    {position:[0,f(p,11),f(p,12)],strength:f(p,13),motion:[motion(0,-9,.3,.25)]},
+    {position:reflect(vec(p,14,3)),strength:f(p,17),motion:[]}
+  ];
+  const intervalEnd=f(p,19)+f(p,20);
+  const field={centers,time_range:[sourceTime(0),sourceTime(duration)],waveform:"sine",amplitude:f(p,18),bias:[f(p,24),f(p,24)],visible:[f(p,19),intervalEnd],tint_interval:[intervalEnd-f(p,22),intervalEnd],tint:rgb(p[23])};
+  const lights=[];
+  for(let i=0;i<8;i++){
+    const at=3+i*28,mode=l[at];if((mode&15)===0)continue;
+    expect(mode===2,"point light without shadows");
+    lights.push({kind:"point",position:reflect(vec(l,at+7,3)),range:f(l,at+13),front:rgb(l[at+1],f(l,at+2)),middle:rgb(l[at+3],f(l,at+4)),back:rgb(l[at+5],f(l,at+6))});
+  }
+  expect(lights.length===2,"lights");
+  const ssao={minimum:f(a,1),maximum:f(a,2),radius:f(a,3),normal_threshold:f(a,4),samples:16,intensity:1,color:rgb(a[6])};
+  const bloom={highlight:rgb(b[1]),mask:rgb(b[2]),mask_amplitude:f(b,3),mask_bias:f(b,4),blur_radius:f(b,19),blur_amplitude:f(b,20),color:rgb(b[21]),amplitude:f(b,22),screen:rgb(b[23],f(b,24)),composition:"add"};
+  const fog={near:f(env,3),range:f(env,4),density:f(env,5),color:rgb(env[6])};
+  const scene=copy(templates.scene),geometry=copy(templates.geometry);
+  scene.duration_ticks=duration;
+  const pos=u=>[-u,f(tr.parameters,7),f(tr.parameters,8)],rot=u=>[360*u,0,0];
+  for(const obj of scene.objects)if(obj.id!=="sky-shell"){
+    obj.transform={position:pos(sourceTime(0)),rotation:rot(sourceTime(0)),scale:vec(tr.parameters,0,3)};
+    obj.tracks=[keys("transform.position",pos),keys("transform.rotation",rot)];
+  }
+  const target=u=>[-f(c.parameters,0)*(1-u),f(c.parameters,1)*(1-u)+.5,f(c.parameters,2)*(1-u)];
+  const cameraPos=reflect(vec(c.parameters,3,3));
+  scene.cameras=[{id:"pilot",shots:[{id:"c_pre_b",start_tick:0,end_tick:duration,position:cameraPos,target:target(sourceTime(0)),up:[0,1,0],projection:{fov_degrees:2*Math.atan(1/f(c.parameters,7))*180/Math.PI,near:f(c.parameters,8),far:f(c.parameters,9),aspect:16/9},target_track:keys("transform.position",target),transition:"cut",transition_ticks:0}]}];
+  scene.provenance={reference:"Farbrausch fr-062: the cube, c_pre_b, CC BY-SA 3.0",source_revision:"8c8f82c2ae01133370e649bbc05916e7aceecadd",geometry_note:"Box graph nodes are conservative envelopes only. The analytic surface declarations determine all visible intersections."};
+  const production=copy(templates.production),path="productions/nw20/c_pre_b";
+  production.id="nw20.c_pre_b";production.title="the cube - c_pre_b (visual shot)";
+  for(const kind of ["geometry","scene","song"])production[kind]=path+"."+kind+".json";production.graph=path+".nwgraph";
+  production.analytic_surfaces={objects:copy(templates.production.analytic_surfaces.objects),field,ambient:rgb(l[2]),lights,fog,screen:{ssao,bloom}};
+  production.fixed_ticks=[0,Math.floor(duration/4),Math.floor(duration/2),Math.floor(duration*3/4),duration-1];
+  production.provenance={reference:scene.provenance.reference,scope:"Source-derived isolated visual shot; original-player comparison pending. Silent procedural clock, not the original music."};
+  const song=copy(templates.song);song.duration_ticks=duration;song.tracks[0].notes[0].duration=duration;
+  const outputs={};for(const [suffix,doc] of Object.entries({geometry,scene,production,song}))outputs[path+"."+suffix+".json"]=doc;
+  // Independent source expressions at concrete world points, not re-evaluation
+  // of the generated harmonic descriptions.
+  const samples=production.fixed_ticks.map(t=>{
+    const u=sourceTime(t),points=[[.5,0,0],[1,1,1],[3,0,0],[-4,.5,2]];
+    const original=[[(.2+.1*Math.cos(u*Math.PI*4)),(.2+.1*Math.cos(u*Math.PI*4)),f(p,4)],[f(p,6),3*Math.sin(u*Math.PI*4),f(p,8)],[9*Math.cos(u*Math.PI*.6),f(p,11),f(p,12)],vec(p,14,3)];
+    const values=points.map(point=>{
+      const radii=original.map(q=>Math.hypot(...q.map((x,j)=>x-reflect(point)[j])));
+      expect(radii.every(r=>r>0),"non-singular witness");
+      const potential=radii.reduce((sum,r,i)=>sum+f(p,5+i*4)/r,0);
+      const value=Math.sin((potential*f(p,18)+f(p,24))*2*Math.PI);
+      return {point,value,visible:value>=field.visible[0]&&value<=field.visible[1],tinted:value>field.tint_interval[0]&&value<field.tint_interval[1]};
+    });
+    return {tick:t,sourceTime:u,centers:original.map(reflect),cameraTarget:target(u),gridTranslation:pos(u),gridRotationDegrees:rot(u),fieldSamples:values};
+  });
+  const report={name:"c_pre_b",sourceClip:"p09/s030",sourceStartTick:start,duration,sourceTimeEnd:1,staticRecords:closure.map(id=>({id,operator:g.byId.get(id).type+"."+g.byId.get(id).name,offset:g.byId.get(id).offset})),fieldMode:"moving reciprocal sum, sine",sourceFlags:5,geometryRectangles:108,cameraKeys:2,phaseKeys:0,ssao:true,samples,fog,composition:"add"};
+  return {outputs,report};
+}
+
 export function loadRegularGrid(root=process.cwd()){
   const {docs,catalog}=readPinned(root),g=bindStatic(docs[0],catalog);
   const read=p=>JSON.parse(readFileSync(join(root,p),"utf8"));
   const pilot="productions/nw20/c_pre_ab";
-  return generateRegularGrid(g,docs[0].options.beatFrequencyQ16,read("docs/nw20/timeline.json"),{
-    production:read(pilot+".production.json"),geometry:read(pilot+".geometry.json"),
-    scene:read(pilot+".scene.json"),song:read(pilot+".song.json")});
+  const templates={production:read(pilot+".production.json"),geometry:read(pilot+".geometry.json"),
+    scene:read(pilot+".scene.json"),song:read(pilot+".song.json")};
+  const timeline=read("docs/nw20/timeline.json"),clock=docs[0].options.beatFrequencyQ16;
+  const output=generateRegularGrid(g,clock,timeline,templates);
+  const moving=generateMovingGrid(g,clock,timeline,templates);
+  Object.assign(output,moving.outputs);
+  output["docs/nw20/regular-grid-semantics.json"].shots.push(moving.report);
+  output["docs/nw20/regular-grid-semantics.json"].scope="Static dependency inventory for all primary clips and source-derived authoring checks for three regular-grid shots. Not a complete runtime interpreter or original-player comparison.";
+  return output;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   const outputs=loadRegularGrid();

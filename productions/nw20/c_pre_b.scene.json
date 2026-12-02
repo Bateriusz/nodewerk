@@ -1,0 +1,423 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 658287,
+  "bounds": {
+    "minimum": [
+      -513,
+      -513,
+      -513
+    ],
+    "maximum": [
+      513,
+      513,
+      513
+    ]
+  },
+  "materials": [
+    {
+      "id": "sliced",
+      "base_color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "roughness": 1,
+      "metallic": 0,
+      "specular": 0
+    },
+    {
+      "id": "black",
+      "base_color": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "roughness": 1,
+      "metallic": 0,
+      "specular": 0
+    }
+  ],
+  "lights": [],
+  "objects": [
+    {
+      "id": "grid-y",
+      "geometry": "grid-y-bound",
+      "material": "sliced",
+      "transform": {
+        "position": [
+          -0.0000010656813782539132,
+          0,
+          0
+        ],
+        "rotation": [
+          0.00038364529617140875,
+          0,
+          0
+        ],
+        "scale": [
+          0.36000001430511475,
+          0.36000001430511475,
+          0.36000001430511475
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -0.0000010656813782539132,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                -1,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.00038364529617140875,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                360,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "grid-z",
+      "geometry": "grid-z-bound",
+      "material": "sliced",
+      "transform": {
+        "position": [
+          -0.0000010656813782539132,
+          0,
+          0
+        ],
+        "rotation": [
+          0.00038364529617140875,
+          0,
+          0
+        ],
+        "scale": [
+          0.36000001430511475,
+          0.36000001430511475,
+          0.36000001430511475
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -0.0000010656813782539132,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                -1,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.00038364529617140875,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                360,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "grid-x",
+      "geometry": "grid-x-bound",
+      "material": "sliced",
+      "transform": {
+        "position": [
+          -0.0000010656813782539132,
+          0,
+          0
+        ],
+        "rotation": [
+          0.00038364529617140875,
+          0,
+          0
+        ],
+        "scale": [
+          0.36000001430511475,
+          0.36000001430511475,
+          0.36000001430511475
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -0.0000010656813782539132,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                -1,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.00038364529617140875,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                360,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "outer-shell",
+      "geometry": "outer-shell-bound",
+      "material": "sliced",
+      "transform": {
+        "position": [
+          -0.0000010656813782539132,
+          0,
+          0
+        ],
+        "rotation": [
+          0.00038364529617140875,
+          0,
+          0
+        ],
+        "scale": [
+          0.36000001430511475,
+          0.36000001430511475,
+          0.36000001430511475
+        ]
+      },
+      "tracks": [
+        {
+          "channel": "transform.position",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                -0.0000010656813782539132,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                -1,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        },
+        {
+          "channel": "transform.rotation",
+          "value_type": "vec3",
+          "keys": [
+            {
+              "tick": 0,
+              "value": [
+                0.00038364529617140875,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            },
+            {
+              "tick": 658287,
+              "value": [
+                360,
+                0,
+                0
+              ],
+              "interpolation": "linear"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sky-shell",
+      "geometry": "sky-shell-bound",
+      "material": "black",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "pilot",
+      "shots": [
+        {
+          "id": "c_pre_b",
+          "start_tick": 0,
+          "end_tick": 658287,
+          "position": [
+            0,
+            0,
+            -2.990000009536743
+          ],
+          "target": [
+            -2.899997004891333,
+            -1.6899974849598545,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 67.41541192212952,
+            "near": 0.125,
+            "far": 1024,
+            "aspect": 1.7777777777777777
+          },
+          "target_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  -2.899997004891333,
+                  -1.6899974849598545,
+                  0
+                ],
+                "interpolation": "linear"
+              },
+              {
+                "tick": 658287,
+                "value": [
+                  0,
+                  0.5,
+                  0
+                ],
+                "interpolation": "linear"
+              }
+            ]
+          },
+          "transition": "cut",
+          "transition_ticks": 0
+        }
+      ]
+    }
+  ],
+  "cuts": [],
+  "cues": [],
+  "provenance": {
+    "reference": "Farbrausch fr-062: the cube, c_pre_b, CC BY-SA 3.0",
+    "source_revision": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "geometry_note": "Box graph nodes are conservative envelopes only. The analytic surface declarations determine all visible intersections."
+  }
+}
