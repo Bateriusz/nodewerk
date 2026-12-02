@@ -114,16 +114,20 @@ export function lateShot(name,root="."){
     rotation=t=>[t,0,0];
     camera=t=>({eye:reflect([0,1,2].map(i=>spline(cs,i,t))),target:reflect([3,4,5].map(i=>spline(cs,i,t))),zoom:spline(cs,6,t)});
     production.rendering.resource_budget={max_pixel_iterations:18000000};
-  }else if(name==="c_post_aa"){
-    assert.equal(flags,14);assert.deepEqual([f(clip[5]),f(clip[6])].map(x=>x.toFixed(1)),["-0.4","0.6"]);
+  }else if(["c_post_aa","c_post_ab"].includes(name)){
+    const first=name==="c_post_aa";
+    assert.equal(flags,14);assert.equal(c[13],first?2:0);
     field.controls.tint_low=[hi-f(m[22])];field.controls.tint_high=[hi];
-    centers[2].position[0]=0;
-    centers[2].motion=[{axis:0,amplitude:-10,cycles:4/tau,phase_turns:.25}];
+    if(first){
+      centers[2].position[0]=0;
+      centers[2].motion=[{axis:0,amplitude:-10,cycles:4/tau,phase_turns:.25}];
+    }else field.bias=[2*time(0)+.2,2*time(1)+.2];
     const scale=f(params("Tex2DSurround")[2])*scene.objects[0].transform.scale[0];
     const rotate=params("Rotate");
     assert.deepEqual(rotate.slice(1,8).map(f),[.5,.5,0,1,1,.5,.5]);
     field.texture={coordinates:"model_triplanar",map:cellMap(params("Cell")),uv_scale:[-scale,scale],amplitude:[f(m[25]),f(m[25])]};
-    camera=t=>orbit(vec(c,0),0,.02*t+.35,0,f(c[10]),f(c[7]));
+    camera=first?t=>orbit(vec(c,0),0,.02*t+.35,0,f(c[10]),f(c[7])):
+      ()=>({eye:reflect(vec(c,3)),target:reflect(vec(c,0)),zoom:f(c[7])});
     production.rendering.resource_budget={max_pixel_iterations:14000000};
   }else throw Error("unmapped original cue "+name);
   for(const obj of scene.objects){

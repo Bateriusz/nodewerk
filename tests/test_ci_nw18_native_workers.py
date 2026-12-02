@@ -29,6 +29,7 @@ EXPECTED_NATIVE_TARGETS = {
     "nw20.c_pre_e",
     "nw20.c_break",
     "nw20.c_post_aa",
+    "nw20.c_post_ab",
 }
 
 
