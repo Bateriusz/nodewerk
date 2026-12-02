@@ -3220,14 +3220,48 @@ bool ValidatePackage(const Package& package,
         [](const ShaderRecord& s){return s.entry_point=="FilmParticles";});
     const bool particles=particle_shader_count!=0;
     const bool prepared_history=!package.history.empty();
-    const auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
-    if(prepared || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count))){
+    auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
+    constexpr std::string_view screen_entries[]={"FilmSurfaceAO","FilmSurfaceAOFilter","FilmSurfaceMask",
+        "FilmSurfaceBlurFirst","FilmSurfaceBlurX1","FilmSurfaceBlurY1","FilmSurfaceBlurX2","FilmSurfaceBlurY2",
+        "FilmSurfaceBlurX3","FilmSurfaceBlurY3","FilmSurfaceComposite"};
+    constexpr std::size_t screen_count=sizeof(screen_entries)/sizeof(screen_entries[0]);
+    const auto post_count=std::count_if(package.shaders.begin(),package.shaders.end(),
+        [](const ShaderRecord& v){return v.entry_point.starts_with("FilmSurface");});
+    std::uint32_t screen_w=0,screen_h=0;
+    bool screen_valid=true;
+    if(post_count){
+        auto dimension=[&](std::string_view name){
+            std::uint32_t value=0;unsigned count=0;
+            for(const auto& p:package.parameters)if(p.name==name && p.type=="uint" && p.component_count==1 && p.value.size()==4){
+                ++count;value=std::uint32_t(p.value[0])|(std::uint32_t(p.value[1])<<8)|
+                    (std::uint32_t(p.value[2])<<16)|(std::uint32_t(p.value[3])<<24);
+            }
+            return count==1?value:0u;
+        };
+        screen_w=dimension("nw05.present.width");screen_h=dimension("nw05.present.height");
+        screen_valid=prepared && !prepared_history && refit && !particles && scene_table &&
+            post_count==screen_count && screen_w>0 && screen_h>0 && screen_w<=8192 && screen_h<=8192;
+        for(std::size_t j=0;j<screen_count;++j){
+            screen_valid=screen_valid && std::count_if(package.shaders.begin(),package.shaders.end(),[&](const ShaderRecord& v){
+                return v.entry_point==screen_entries[j] && v.shader_id==4u+j && v.root_signature_id==1u &&
+                    v.thread_group_x==8u && v.thread_group_y==8u && v.thread_group_z==1u;
+            })==1;
+        }
+        if(screen_valid){
+            const auto pixels=std::uint64_t(screen_w)*screen_h;
+            prepared_layout.bytes+=16*pixels+8*std::uint64_t((screen_w+1)/2)*((screen_h+1)/2);
+            screen_valid=std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& v){
+                return v.resource_id==2u && v.size_bytes==16*pixels;
+            });
+        }
+    }
+    if(prepared || post_count || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count))){
         const auto r=std::find_if(package.resources.begin(),package.resources.end(),
             [](const ResourceDescriptor& v){return v.name=="film_prepared";});
         const auto s=std::find_if(package.shaders.begin(),package.shaders.end(),
             [](const ShaderRecord& v){return v.entry_point=="FilmPrepare";});
         const std::uint32_t shader_id=prepared_history?3u:2u;
-        bool valid=prepared_count==1 && prepared_shader_count==1 && scene_table &&
+        bool valid=screen_valid && prepared_count==1 && prepared_shader_count==1 && scene_table &&
             prepared_layout.bytes && prepared_layout.bytes<=kMaxBufferBytes &&
             prepared_layout.groups_x && prepared_layout.groups_x<=65535u &&
             r->resource_id==7u && r->kind=="buffer" && r->format=="DXGI_FORMAT_R32_UINT" &&
@@ -3269,16 +3303,17 @@ bool ValidatePackage(const Package& package,
         };
         std::size_t dispatches=0,preparations=0,refits=0,particle_calls=0;
         std::uint32_t root_id=0;
-        bool bound=false,scene_bound=false,constants_bound=false;
+        bool bound=false,scene_bound=false,constants_bound=false,output_bound=false;
         for(std::size_t i=0;i<package.frame.size();++i){
             const auto& op=package.frame[i];
             if(op.opcode=="frame.set_root_signature" && op.operands.size()==1u){
                 const auto next=op.operands[0].u32;
-                if(next!=root_id){bound=false;scene_bound=false;constants_bound=false;}
+                if(next!=root_id){bound=false;scene_bound=false;constants_bound=false;output_bound=false;}
                 if(!prepared_history && preparations && next!=root_id)valid=false;
                 root_id=next;
             }
             if(op.opcode=="frame.set_descriptor_table" && op.operands.size()==3u){
+                if(op.operands[0].u32==1u)output_bound=matches(i,"frame.set_descriptor_table",{{Type::U32,1u},{Type::String,0u,"cbv_srv_uav"},{Type::ResourceRef,2u}});
                 if(op.operands[0].u32==(root_id==2u?5u:3u))
                     bound=matches(i,"frame.set_descriptor_table",{{Type::U32,root_id==2u?5u:3u},{Type::String,0u,"cbv_srv_uav"},{Type::ResourceRef,7u}});
                 if(op.operands[0].u32==2u)
@@ -3292,6 +3327,17 @@ bool ValidatePackage(const Package& package,
             if(op.opcode!="frame.dispatch" && op.opcode!="frame.simulation_step")continue;
             valid=valid && bound && scene_bound && constants_bound &&
                 (root_id==1u || (prepared_history && root_id==2u));
+            if(post_count){
+                valid=valid && output_bound;
+                if(dispatches>=2){
+                    const auto id=dispatches==2?1u:static_cast<unsigned>(dispatches+1);
+                    valid=valid && matches(i,"frame.dispatch",{{Type::U32,(screen_w+7)/8},{Type::U32,(screen_h+7)/8},{Type::U32,1u},{Type::ShaderRef,id}});
+                    if(dispatches>2){
+                        auto barrier=[&](std::size_t at,unsigned r){return matches(at,"frame.barrier",{{Type::U32,4u},{Type::ResourceRef,r}});};
+                        valid=valid && i>=2 && ((barrier(i-2,2)&&barrier(i-1,7))||(barrier(i-2,7)&&barrier(i-1,2)));
+                    }
+                }
+            }
             if(op.operands.size()>3 && op.operands[3].type==Type::ShaderRef && op.operands[3].u32==shader_id){
                 ++preparations;
                 valid=valid && dispatches==0 && i>=2 &&
@@ -3322,7 +3368,8 @@ bool ValidatePackage(const Package& package,
             ++dispatches;
         }
         if(!valid || preparations!=1u || refits!=(refit?1u:0u) || particle_calls!=(particles?1u:0u) ||
-           dispatches<2u+static_cast<unsigned>(refit)+static_cast<unsigned>(particles))
+           dispatches<2u+static_cast<unsigned>(refit)+static_cast<unsigned>(particles) ||
+           (post_count && dispatches!=3u+screen_count))
             AddDiagnostic(diagnostics,"package_film_prepared_scene",
                 "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",std::string(kSectionFrame));
     }
