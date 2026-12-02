@@ -33,11 +33,11 @@ bool traceObject(ObjectFrame pose,uint i,float3 origin,float3 ray,float begin,fl
         bool inside=true;
         [unroll] for(uint k=0;k<3;++k)if(k!=axis && abs(local[k])>s.halfSize[k])inside=false;
         if(!inside)continue;
-        float3 point=origin+distance*ray;
+        float3 worldHit=origin+distance*ray;
         bool tinted;
-        if(s.masked && !surfaceCoverage(point,tick,tinted))continue;
+        if(s.masked && !surfaceCoverage(worldHit,tick,tinted))continue;
         float3 normal=0;normal[axis]=facing;
-        hit.distance=distance;hit.position=point;hit.localHit=local;
+        hit.distance=distance;hit.position=worldHit;hit.localHit=local;
         hit.normal=normalize(mul(normal,(float3x3)pose.inverse));
         hit.objectId=i;accepted=true;
         if(s.kind==0)break; // monotonically increasing world distance
