@@ -130,6 +130,60 @@
           "role": "reference-metadata"
         }
       ]
+    },
+    "nw20.c_intro": {
+      "manifest": "productions/nw20/c_intro.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/regular-grid-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/regular-grid-shots.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/regular_grid_shots.mjs",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_pre_aa": {
+      "manifest": "productions/nw20/c_pre_aa.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/regular-grid-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/regular-grid-shots.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/regular_grid_shots.mjs",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw20.c_pre_b": {
+      "manifest": "productions/nw20/c_pre_b.production.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "docs/nw20/regular-grid-semantics.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw20/regular-grid-shots.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw20/regular_grid_shots.mjs",
+          "role": "reference-metadata"
+        }
+      ]
     }
   },
   "reference_sources": [

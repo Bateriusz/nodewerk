@@ -79,8 +79,10 @@ and [Bloom](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649b
 ## Delivery / next gaps
 
 The three new manifests are isolated authoring checkpoints, not additional
-deliverable demos or permanent CI production targets. The pilot remains
-registered as the native regression. They can be exported through the same
+final deliverable demos. Each is registered with the existing native CI
+planner, as required for production-v1 inputs. The pilot remains registered
+as a native regression. Consolidate the interim targets when the integrated
+production replaces them; do not bypass the registration gate. They can be exported through the same
 derived-graph route used for c_pre_ab; integrate into one production after
 the required shot controls are implemented. The original 15 clips share
 regular-grid, morph-grid, splitter and texture subgraphs. The next visual

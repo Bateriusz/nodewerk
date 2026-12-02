@@ -31,7 +31,7 @@ RECONSTRUCTION_INPUTS = (
     "productions/nw15/**", "tests/nw17_*", "tests/test_nw17_*.py",
 )
 NW20_REFERENCE_INPUTS = (
-    "tools/nw20/**", "docs/nw20/*.json", "tests/test_nw13_nw20_camera.py",
+    "tools/nw20/**", "docs/nw20/*.json", "tests/test_nw13_nw20_camera.py", "productions/nw20/**",
     "tools/nw13_scene.py", "tools/schema_validator.py", "schemas/nw13-scene.v1.json",
     "references/operator_catalog/werkkzeug4.json", "references/farbrausch/fr_public",
     ".gitmodules", ".gitattributes",
