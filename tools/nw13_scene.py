@@ -272,6 +272,7 @@ class Scene:
     film_emitter_schedule: tuple = ((), ())
     film_tree: tuple | None = None
     film_light_tree: tuple | None = None
+    film_surfaces: dict | None = None
 
     @cached_property
     def contiguous_shots(self):

@@ -81,3 +81,8 @@ references/operator_catalog/werkkzeug4.json text eol=lf
 tools/nw20/*.mjs text eol=lf
 docs/nw20/*.json text eol=lf
 tests/test_nw13_nw20_camera.py text eol=lf
+
+# NW-20 native authored sources and analytic surface lowering.
+productions/nw20/*.json text eol=lf
+tools/film_surfaces.py text eol=lf
+tests/test_nw13_analytic_surfaces.py text eol=lf

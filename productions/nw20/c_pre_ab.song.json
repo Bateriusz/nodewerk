@@ -1,0 +1,45 @@
+{
+  "format": "nw13.instrument-sequence",
+  "version": 2,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 329144,
+  "instruments": [
+    {
+      "id": "silent-clock",
+      "waveform": "sine",
+      "seed": 0,
+      "gain": 0,
+      "pan": 0,
+      "envelope": {
+        "attack_ticks": 0,
+        "decay_ticks": 0,
+        "sustain": 0,
+        "release_ticks": 0
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 1000
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": "pilot-clock",
+      "bus": "music",
+      "notes": [
+        {
+          "id": "clock",
+          "tick": 0,
+          "duration": 329144,
+          "frequency_millihz": 440000,
+          "velocity": 1,
+          "instrument": "silent-clock"
+        }
+      ]
+    }
+  ],
+  "budget": {
+    "max_voices": 1,
+    "max_memory_bytes": 1048576
+  }
+}

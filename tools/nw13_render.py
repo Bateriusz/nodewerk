@@ -18,6 +18,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 
 import nw13_geometry as geometry
+import film_surfaces
 import nw13_particles as particles
 import nw13_scene as scene_module
 
@@ -258,15 +259,23 @@ class Renderer:
             raw_local = transform_direction(obj.inverse, ray)
             scale = _length(raw_local)
             local_limit = min(limit * scale, sphere[1] * scale + 1.0)
-            march = self._march_node(obj.node, local_origin, local_direction, local_limit)
-            if march is None:
-                continue
-            local_distance, local_point = march
-            world_distance = local_distance / scale
+            surface = self.scene.film_surfaces
+            if surface is not None:
+                intersection = film_surfaces.intersect(surface, surface["objects"][obj.object_id],
+                    self.action_tick, local_origin, raw_local, origin, ray, 0., limit)
+                if intersection is None:
+                    continue
+                world_distance, local_point, normal = intersection
+            else:
+                march = self._march_node(obj.node, local_origin, local_direction, local_limit)
+                if march is None:
+                    continue
+                local_distance, local_point = march
+                world_distance = local_distance / scale
+                normal = self._local_normal(obj.node, local_point)
             key = (world_distance, self.object_indices[obj.object_id])
             if not world_distance < limit or key >= best_key:
                 continue
-            normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
             world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
             position = (
@@ -286,6 +295,8 @@ class Renderer:
         return _normalize((dx, dy, dz))
 
     def _miss(self, direction: Sequence[float]) -> tuple[float, float, float]:
+        if self.scene.film_surfaces is not None:
+            return self.miss_radiance
         # A stable directional sky component makes reflection misses measurable.
         up = max(0.0, direction[1])
         return (
@@ -313,6 +324,10 @@ class Renderer:
     def _direct(self,hit,view_direction):
         material = self.scene.materials[hit.material]
         normal = hit.normal
+        if self.scene.film_surfaces is not None:
+            config = self.scene.film_surfaces
+            return film_surfaces.shade(config,config["objects"][hit.object_id],self.action_tick,
+                                       material.base_color,hit.position,normal)
         color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
