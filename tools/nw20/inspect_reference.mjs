@@ -101,69 +101,72 @@ export function readWz4(data) {
   return {version:11,byteLength:data.length,options,pages,includes,pageOrder};
 }
 
+// Link methods independently verified for the five link-bearing declarations
+// encountered in these original documents. The pinned catalogue omits the
+// method/explicit offset; use source declarations (basic_ops.ops:203,
+// wz4_demo2_ops.ops:217,1049, wz4_mesh_ops.ops:757, wz4_mtrl2_ops.ops:143).
+// doc.cpp:1189,1888 and wz4ops/parse.cpp:610,684,861 define load behavior.
+const LINK_METHODS = {
+  "AnyType.Load": {
+    "0": "link"
+  },
+  "Wz4Render.Camera": {
+    "0": "link"
+  },
+  "Wz4Render.Layer2D": {
+    "1": "both"
+  },
+  "Wz4Mesh.SetMaterial": {
+    "1": "both"
+  },
+  "SimpleMtrl.SimpleMaterial": {
+    "2": "link"
+  }
+};
+
 export function bindStatic(doc,catalog) {
   if(doc.includes.length||doc.pages.some(p=>p.tree&&p.nodes.length))throw new Error("external includes/tree layouts require a separate resolver");
-  const declarations=new Map(catalog.operators.map(d=>[`${d.output_type}.${d.name}`,d]));
-  const byId=new Map(),stores=new Map(),layout=new Map(),edges=new Map(),issues=new Map();
-  function add(n) {
-    if(byId.has(n.id))throw new Error(`duplicate record ${n.id}`);
-    byId.set(n.id,n);
-    const d=declarations.get(`${n.type}.${n.name}`);
-    if(!d)throw new Error(`unknown declaration ${n.id}: ${n.type}.${n.name}`);
-    if(n.store&&/^[a-zA-Z_-][a-zA-Z0-9_.:-]*$/.test(n.store)&&!d.declared_flags.includes("comment")){
-      if(stores.has(n.store))throw new Error(`duplicate store ${n.store}`);
-      stores.set(n.store,n.id);
-    }
+  const declarations=new Map(catalog.operators.map(d=>[`${d.output_type}.${d.name}`,d])),byId=new Map(),stores=new Map(),layout=new Map(),edges=new Map(),issues=new Map(),bindings=new Map();
+  function add(n){
+    if(byId.has(n.id))throw Error(`duplicate record ${n.id}`);byId.set(n.id,n);
+    const key=`${n.type}.${n.name}`,d=declarations.get(key);
+    if(!d)throw Error(`unknown declaration ${n.id}: ${key}`);
+    const namedFields=d.parameters.fields.filter(f=>f.type==="link");
+    if(namedFields.length!==Object.keys(LINK_METHODS[key]||{}).length)throw Error(`unreviewed declaration link methods: ${key}`);
+    if(n.store&&/^[a-zA-Z_-][a-zA-Z0-9_.:-]*$/.test(n.store)&&!d.declared_flags.includes("comment")){if(stores.has(n.store))throw Error(`duplicate store ${n.store}`);stores.set(n.store,n.id);}
     for(const l of n.inputs)if(l.default)add(l.default);
   }
-  for(const p of doc.pages)for(const n of p.nodes)add(n);
-  for(const p of doc.pages){
-    const active=p.nodes.filter(n=>!declarations.get(`${n.type}.${n.name}`).declared_flags.includes("comment"));
-    for(const dst of active){
-      const t=dst.layout;
-      const candidates=active.filter(src=>{
-        const s=src.layout;
-        return !s.hidden&&s.y+s.h===t.y&&s.x<t.x+t.w&&t.x<s.x+s.w;
-      }).sort((a,b)=>a.layout.x-b.layout.x||a.id.localeCompare(b.id));
-      layout.set(dst.id,candidates.map(s=>s.id));
-    }
+  for(const page of doc.pages)for(const n of page.nodes)add(n);
+  for(const page of doc.pages){
+    const active=page.nodes.filter(n=>!declarations.get(`${n.type}.${n.name}`).declared_flags.includes("comment"));
+    for(const dst of active){const t=dst.layout;layout.set(dst.id,active.filter(src=>{const s=src.layout;return !s.hidden&&s.y+s.h===t.y&&s.x<t.x+t.w&&t.x<s.x+s.w;}).sort((a,b)=>a.layout.x-b.layout.x||a.id.localeCompare(b.id)).map(s=>s.id));}
   }
-  function unbypass(id,seen=new Set()){
-    if(!id)return null;
-    if(seen.has(id))throw new Error(`bypass cycle ${id}`);
-    const n=byId.get(id);
-    if(!n.layout?.bypass)return id;
-    seen.add(id);
-    return unbypass(layout.get(id)?.[0],seen);
-  }
+  function unbypass(id,seen=new Set()){if(!id)return null;if(seen.has(id))throw Error(`bypass cycle ${id}`);const n=byId.get(id);if(!n.layout?.bypass)return id;seen.add(id);return unbypass(layout.get(id)?.[0],seen);}
   for(const n of byId.values()){
-    const d=declarations.get(`${n.type}.${n.name}`), es=[],errs=[];
+    const key=`${n.type}.${n.name}`,d=declarations.get(key),es=[],errs=[],slots=[];
     const position=(layout.get(n.id)||[]).map(id=>unbypass(id)).filter(Boolean);
     let cursor=0;
-    for(const l of n.inputs){
+    for(let slot=0;slot<d.inputs.length;slot++){
+      const port=d.inputs[slot],l=n.inputs[slot],method=LINK_METHODS[key]?.[slot]||"stack";
+      // wOp::Init initializes current declaration slots, including those absent
+      // from older serialized records. Only BOTH/CHOOSE preserve saved Select.
+      const selector=method==="link"||method==="anim"?1:method==="both"||method==="choose"?(l?.selector??(method==="choose"?2:0)):0;
       let src=null,mode="none";
-      if(l.selector===0){src=cursor<position.length?position[cursor++]:null;mode="stack";}
-      else if(l.selector===1){src=unbypass(stores.get(l.label));mode="named";if(l.label&&!src)errs.push(`slot ${l.slot}: missing named source ${l.label}`);}
-      else if(l.selector>=3){src=position[l.selector-3]||null;mode="selected-stack";if(!src)errs.push(`slot ${l.slot}: selected stack absent`);}
-      if(!src&&l.default){src=l.default.id;mode="default";}
-      if(src)es.push({slot:l.slot,source:src,mode});
-      else if(d.inputs[l.slot]?.connection==="required")errs.push(`slot ${l.slot}: required input absent`);
+      if(selector===0){src=cursor<position.length?position[cursor++]:null;mode="stack";}
+      else if(selector===1){src=unbypass(stores.get(l?.label));mode="named";if(l?.label&&!src)errs.push(`slot ${slot}: missing named source ${l.label}`);}
+      else if(selector>=3){src=position[selector-3]||null;mode="selected-stack";if(!src)errs.push(`slot ${slot}: selected stack absent`);}
+      if(!src&&l?.default){src=l.default.id;mode="default";}
+      else if(!src&&port.default_operator&&!l?.default){errs.push(`slot ${slot}: implicit declaration default not decoded`);}
+      slots.push({slot,type:port.type,method,storedSelector:l?.selector??null,effectiveSelector:selector,source:src});
+      if(src)es.push({slot,source:src,mode});
+      else if(port.connection==="required")errs.push(`slot ${slot}: required input absent`);
     }
-    if(d.inputs.some(port=>port.variadic)){
-      for(let extra=0;cursor<position.length;cursor++,extra++)es.push({slot:n.inputs.length+extra,source:position[cursor],mode:"variadic"});
-    }else if(cursor<position.length&& !n.inputs.some(l=>l.selector>=3))errs.push(`unconsumed stack input(s): ${position.length-cursor}`);
-    edges.set(n.id,es);if(errs.length)issues.set(n.id,errs);
+    if(d.inputs.some(port=>port.variadic)){for(let extra=0;cursor<position.length;cursor++,extra++)es.push({slot:d.inputs.length+extra,source:position[cursor],mode:"variadic"});}
+    else if(cursor<position.length&&!slots.some(l=>l.effectiveSelector>=3))errs.push(`unconsumed stack input(s): ${position.length-cursor}`);
+    edges.set(n.id,es);bindings.set(n.id,slots);if(errs.length)issues.set(n.id,errs);
   }
-  function closure(root){
-    if(!byId.has(root))throw new Error(`missing root ${root}`);
-    const seen=new Set(),pending=[root];
-    while(pending.length){
-      const id=pending.pop();if(seen.has(id))continue;
-      seen.add(id);for(const e of edges.get(id)||[])pending.push(e.source);
-    }
-    return [...seen].sort();
-  }
-  return {byId,stores,layout,edges,issues,closure};
+  function closure(root){if(!byId.has(root))throw Error(`missing root ${root}`);const seen=new Set(),pending=[root];while(pending.length){const id=pending.pop();if(seen.has(id))continue;seen.add(id);for(const e of edges.get(id)||[])pending.push(e.source);}return [...seen].sort();}
+  return {byId,stores,layout,edges,issues,bindings,closure};
 }
 
 export function floatWord(x) {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { readPinned, readWz4, report, verify, pilotSample } from "./inspect_reference.mjs";
+import { readPinned, readWz4, bindStatic, report, verify, pilotSample } from "./inspect_reference.mjs";
 
 const {raw,docs,catalog}=readPinned(process.cwd());
 const value=report(docs[0],docs[1],catalog);
@@ -26,4 +26,15 @@ test("pilot controls differ within the same cut",()=>{
 test("checked-in evidence can be regenerated",()=>{
   const expected=JSON.parse(readFileSync(new URL("../../docs/nw20/reference-inspection.json",import.meta.url),"utf8"));
   assert.deepEqual({...value},Object.fromEntries(Object.entries(expected).filter(([k])=>k!=="identity")));
+});
+
+test("current link declarations supersede old serialized selectors",()=>{
+  const graph=bindStatic(docs[0],catalog);
+  assert.deepEqual(graph.bindings.get("p09/s022"),[
+    {slot:0,type:"Rendertarget2D",method:"link",storedSelector:0,effectiveSelector:1,source:null},
+    {slot:1,type:"Wz4Render",method:"stack",storedSelector:null,effectiveSelector:0,source:"p09/s065"}
+  ]);
+  assert.deepEqual(graph.edges.get("p09/s022"),[{slot:1,source:"p09/s065",mode:"stack"}]);
+  assert.equal(graph.closure("p05/s018").length,395);
+  assert.equal(graph.closure("p09/s015").length,29);
 });
