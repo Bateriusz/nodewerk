@@ -3,6 +3,76 @@
 [CmdletBinding()]param([string]$PresentMon = '',[switch]$KeepFullFrames)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# Own the live process and redirected handles. Windows PowerShell 5.1's
+# Start-Process -PassThru can return a Process whose ExitCode is blank despite
+# a completed callback and intact output. Do not infer success from stdout.
+function Start-NW21ProbeChild([string]$File,[string[]]$Arguments,[string]$Directory,[string]$Out,[string]$Err) {
+    $psi=[Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName=$File
+    $psi.WorkingDirectory=$Directory
+    # Framework ProcessStartInfo has no ArgumentList. These are controlled
+    # single tokens; executable and working paths are separate properties.
+    if(@($Arguments | Where-Object { [string]::IsNullOrEmpty($_) -or $_ -match '[\s"]' }).Count -ne 0) { throw 'Nonliteral probe argument' }
+    $psi.Arguments=$Arguments -join ' '
+    $psi.UseShellExecute=$false
+    $psi.CreateNoWindow=$true
+    $psi.RedirectStandardOutput=$true
+    $psi.RedirectStandardError=$true
+    $p=[Diagnostics.Process]::new()
+    $p.StartInfo=$psi
+    $child=[pscustomobject]@{
+        Process=$p; Started=$false; Out=$null; Err=$null; OutCopy=$null; ErrCopy=$null
+    }
+    try {
+        # Avoid holding small partial crash/timeout logs in a managed buffer.
+        $child.Out=[IO.FileStream]::new($Out,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read,1,$true)
+        $child.Err=[IO.FileStream]::new($Err,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read,1,$true)
+        if(-not $p.Start()) { throw 'Could not start probe process' }
+        $child.Started=$true
+        $null=$p.Handle # keep the launch handle until after reading ExitCode
+        $child.OutCopy=$p.StandardOutput.BaseStream.CopyToAsync($child.Out)
+        $child.ErrCopy=$p.StandardError.BaseStream.CopyToAsync($child.Err)
+        return $child
+    } catch {
+        Stop-NW21ProbeChild $child
+        throw
+    }
+}
+function Complete-NW21ProbeChild($Child,[ValidateRange(1,600000)][int]$TimeoutMs,[string]$Case) {
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    if(-not $Child.Process.WaitForExit($TimeoutMs)) { throw "$Case timed out waiting for the child process" }
+    $code=$Child.Process.ExitCode
+    if($code -isnot [int]) { throw "$Case returned no numeric native exit code" }
+    $left=[int][Math]::Max(1,$TimeoutMs-$deadline.ElapsedMilliseconds)
+    $streams=[Threading.Tasks.Task[]]@($Child.OutCopy,$Child.ErrCopy)
+    if(-not [Threading.Tasks.Task]::WaitAll($streams,$left)) { throw "$Case timed out draining child logs" }
+    $Child.Out.Flush()
+    $Child.Err.Flush()
+    return $code
+}
+function Stop-NW21ProbeChild($Child) {
+    if($null -eq $Child) { return }
+    # Called on every path, including a failed observer launch or deadline.
+    try {
+        if($Child.Started -and -not $Child.Process.HasExited) {
+            $Child.Process.Kill()
+            $null=$Child.Process.WaitForExit(2000)
+        }
+    } catch {
+        Write-Warning "Unable to terminate a probe child: $_"
+    } finally {
+        if($Child.Started -and $Child.OutCopy -and $Child.ErrCopy) {
+            try { $null=[Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($Child.OutCopy,$Child.ErrCopy),2000) } catch {
+                Write-Warning "A probe log could not be fully drained: $_"
+            }
+        }
+        try { $Child.Process.Dispose() } finally {
+            if($Child.Out) { $Child.Out.Dispose() }
+            if($Child.Err) { $Child.Err.Dispose() }
+        }
+    }
+}
+
 $root = $PSScriptRoot
 $receiptPath=Join-Path $root 'build-receipt.json'
 $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
@@ -24,24 +94,29 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
     $out = Join-Path $return "$Case.log"
     $err = Join-Path $return "$Case.stderr.log"
     Write-Host "Running $Case"
-    $p = Start-Process -FilePath $bin -ArgumentList $Arguments -WorkingDirectory $work -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
-    $pm = $null
+    $cube=$null
+    $pm=$null
     try {
+        $cube=Start-NW21ProbeChild $bin $Arguments $work $out $err
         if($PresentMon -and $CollectPresent) {
-            # Output name relative to controlled working dir avoids quoting arbitrary local paths.
-            $csvName = "$Case.presentmon.csv"
-            $pm = Start-Process -FilePath $PresentMon -WorkingDirectory $return -ArgumentList @('--process_id',"$($p.Id)",'--timed','300','--terminate_after_timed','--terminate_on_proc_exit','--output_file',$csvName,'--v2_metrics','--no_console_stats','--qpc_time_ms','--session_name',("NW21-"+$p.Id)) -PassThru -RedirectStandardOutput (Join-Path $work "$Case.pm.out") -RedirectStandardError (Join-Path $work "$Case.pm.err")
+            $pidOfCube=$cube.Process.Id
+            $csvName="$Case.presentmon.csv"
+            $pmArgs=@('--process_id',"$pidOfCube",'--timed','300','--terminate_after_timed','--terminate_on_proc_exit','--output_file',$csvName,'--v2_metrics','--no_console_stats','--qpc_time_ms','--session_name',"NW21-$pidOfCube")
+            $pm=Start-NW21ProbeChild $PresentMon $pmArgs $return (Join-Path $return "$Case.presentmon.log") (Join-Path $return "$Case.presentmon.stderr.log")
         }
-        if(-not $p.WaitForExit(360000)) { throw "$Case timed out" }
-        $p.WaitForExit()
-        if($p.ExitCode -ne 0) { throw "$Case exited $($p.ExitCode): $(Get-Content -LiteralPath $err -Tail 4)" }
-        if($pm -and (-not $pm.WaitForExit(20000) -or $pm.ExitCode -ne 0 -or -not (Test-Path (Join-Path $return $csvName)))) { throw 'PresentMon collection did not finish normally' }
+        $code=Complete-NW21ProbeChild $cube 360000 $Case
+        if($code -ne 0) { throw "$Case exited ${code}: $((Get-Content -LiteralPath $err -Tail 4) -join ' ')" }
+        if($pm) {
+            $pmCode=Complete-NW21ProbeChild $pm 20000 "$Case PresentMon"
+            if($pmCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $return $csvName) -PathType Leaf)) {
+                throw "$Case PresentMon did not finish normally (exit $pmCode)"
+            }
+        }
         $lines = @(Get-Content -LiteralPath $out)
         if(-not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=') -or -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1'))) { throw "$Case lacks native-size or variant receipt" }
         return $lines
     } finally {
-        if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit() }
-        if ($pm -and -not $pm.HasExited) { $pm.Kill(); $pm.WaitForExit() }
+        try { Stop-NW21ProbeChild $pm } finally { Stop-NW21ProbeChild $cube }
     }
 }
 function switchWidth([int]$Height) { return @{1080=1920;1440=2560;2160=3840}[$Height] }
@@ -58,8 +133,11 @@ function Get-Capture([int]$H,[string]$Mode,[int]$Tick,[bool]$KeepCrops) {
     $null=New-Item -ItemType Directory -Path (Join-Path $work $case)
     $lines=Invoke-Cube $H $case @('--capture-native-variant',$Mode,"$Tick",$case)
     $readback=@($lines -match '^NW21_READBACK=')
-    if($readback.Count -ne 1 -or $readback[0] -notmatch "tick:$Tick .*rgba8_sha256:([a-f0-9]{64}) ") { throw "$case missing readback" }
-    $hash=$Matches[1]; $image=Join-Path (Join-Path $work $case) "$Tick.ppm"
+    if($readback.Count -ne 1) { throw "$case missing unique readback" }
+    $match=[regex]::Match($readback[0],"tick:$Tick .*rgba8_sha256:([a-f0-9]{64}) ")
+    if(-not $match.Success) { throw "$case invalid readback tick or hash" }
+    $hash=$match.Groups[1].Value
+    $image=Join-Path (Join-Path $work $case) "$Tick.ppm"
     if($KeepCrops) {
         $b=[IO.File]::ReadAllBytes($image); $w=switchWidth $H
         $expected=[Text.Encoding]::ASCII.GetBytes("P6`n$w $H`n255`n")
@@ -150,6 +228,7 @@ try {
 } finally {
     $summary | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $return 'summary.json')
     $zip=Join-Path $root "$runName.zip"
-    Compress-Archive -Path (Join-Path $return '*') -DestinationPath $zip -CompressionLevel Optimal
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($return,$zip)
     Write-Host "Return only: $zip"
 }

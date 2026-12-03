@@ -4,9 +4,11 @@ Use the **separate** `the-cube-nw21-diagnostics-<PR head SHA>` artifact. Extract
 it into a new directory. Its build receipt identifies both the public source
 tree and the linked executables; the three ordinary demo packages remain
 separate. No installation, compiler, administrative rights, CPU reference
-render, or driver changes are needed. Use a display set to **3840×2160**,
-leave it active and keep each probe in the foreground. Smaller controls render
-native pixels in a contained, unscaled window. Run in Windows PowerShell 5.1:
+render, or driver changes are needed. Use a physical desktop at least **3840×2160**, leave it active and keep each
+probe in the foreground. A 4096×2160 desktop is supported: the 3840×2160
+window is centered without scaling (128 pixels of unused width on each side).
+Smaller controls also render in contained, unscaled windows. Run in Windows
+PowerShell 5.1:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\run-nw21-probes.ps1

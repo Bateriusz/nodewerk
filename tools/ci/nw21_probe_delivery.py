@@ -59,9 +59,9 @@ def build(head,dxc):
         shutil.copyfile(exe,out/exe.name)
         profiles[f'{h}p']['probe_exe_sha256']=sha(out/exe.name)
     script='run-nw21-probes.ps1'
-    # Parse with shipped Windows PowerShell, not a Linux approximation.
-    run('parse-owner-script','powershell.exe','-NoProfile','-NonInteractive','-Command',
-        "$ErrorActionPreference='Stop'; $e=$null; $t=$null; [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/run-nw21-probes.ps1'),[ref]$t,[ref]$e); if($e.Count){throw ($e -join [Environment]::NewLine)}")
+    # Real child-process regression with shipped Windows PowerShell 5.1.
+    run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
+        '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
     shutil.copyfile(ROOT/'tools'/script,out/script)
     shutil.copyfile(ROOT/'docs/nw20/nw21-physical-probes.md',out/'README.md')
     shutil.copyfile(ROOT/'docs/nw20/ssao-probe.md',out/'ssao-probe.md')

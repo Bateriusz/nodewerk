@@ -79,3 +79,16 @@ def test_unique_pr_guard_never_profiles_in_ci_or_changes_production_seal():
     assert '--verify-probe-assets' in impl and 'powershell.exe' in impl
     assert '--profile-native-variant' not in impl and '--play-cadence-variant' not in impl
     assert 'git(\'rev-parse\',head+\'^{tree}\')!=tree' in impl
+
+
+def test_owner_probe_checks_numeric_native_exit_and_drains_both_streams():
+    script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
+    assert 'Start-Process -FilePath' not in script
+    assert '[Diagnostics.Process]::new()' in script and 'UseShellExecute=$false' in script
+    assert script.count('.BaseStream.CopyToAsync(')==2
+    assert 'Process.WaitForExit($TimeoutMs)' in script and '$code -isnot [int]' in script
+    assert 'Complete-NW21ProbeChild $cube' in script and 'Complete-NW21ProbeChild $pm' in script
+    assert 'Get-FileHash -LiteralPath $PSCommandPath' in script and 'probe_exe_sha256' in script
+    builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
+    assert builder.index("'winps-5.1-child-regression'") < builder.index("shutil.copyfile(ROOT/'tools'/script")
+    assert "'-File','tests/nw21_probe_process_smoke.ps1'" in builder
