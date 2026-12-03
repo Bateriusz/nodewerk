@@ -73,8 +73,8 @@ def compile_patch(s,arm):
     for e in s["hits"]:
         fields(e,("tick","velocity"))
         hits.append((integer(e["tick"],hits[-1][0]+1 if hits else 0,frames-1),integer(e["velocity"],0,1000)))
-    if arm not in ("candidate","bass"): notes=[]
-    if arm not in ("candidate","drums"): hits=[]
+    if arm not in ("candidate","bass") or not b["level"]: notes=[]
+    if arm not in ("candidate","drums") or not d["level"]: hits=[]
     word=lambda *x:struct.pack("<"+"I"*len(x),*x)
     return b"NX22"+word(1,frames,*vals,len(notes),len(hits))+b"".join(word(*v) for v in [*notes,*hits])
 
@@ -84,8 +84,9 @@ def compile_arm(base,s,arm):
     if s["frames"]!=base["frames"]: raise ValueError("arrangement and base duration differ")
     b=dict(base)
     if arm!="B":
-        notes=s["notes"] if arm in ("candidate","bass") else []
-        hits=s["hits"] if arm in ("candidate","drums") else []
+        # A true mute removes both the voice and its associated subtraction.
+        notes=s["notes"] if arm in ("candidate","bass") and s["bass"]["level"] else []
+        hits=s["hits"] if arm in ("candidate","drums") and s["drum"]["level"] else []
         starts=[n["tick"] for n in notes];attacks=[h["tick"] for h in hits]
         tone=[]
         for i,row in enumerate(base["tone_keys"]):

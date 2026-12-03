@@ -4,7 +4,8 @@ Disable playback normalization, EQ, shuffle and crossfade. Loop the same phrase 
 B: unmodified, owner-approved production synth. tune: residual gain and width only.
 bass: tune + resonant bass and corresponding partial reduction.
 drums: tune + synthesized hits and local residual rebalance.
-candidate: both. reference (when requested locally): the original mix.
+candidate: both. The five synthesized versions are in the hosted comparison.
+reference: generate locally from your pinned original with --reference and --include-reference.
 Try 4.3–8.6s (retriggered bass), 10–16s (attacks), and 16.6–24.6s in the
 listening files (overlapping bass articulations, hits and sustained upper tones).
 1. Which version is closer to the original, and where?

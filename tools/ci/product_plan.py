@@ -95,7 +95,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
         fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
     )
     docs = result.docs_only and not bad_diff and not nw20_reference
-    if bad_diff or not docs and not scopes: scopes = set(impact.SCOPES)
+    # Known portable-only data has no historical Windows product owner.
+    # Unknown or unavailable routing data already selects all scopes, fail-safe.
+    if bad_diff: scopes = set(impact.SCOPES)
+    if not docs and not scopes: targets=[]
     groups = {"portable": not docs, "cpu": "nw13" in scopes,
               "canonical": bool(scopes & {"nw07","nw08a","nw10","nw11"}),
               "studio": "nw08" in scopes, "geometry": "nw08a" in scopes,

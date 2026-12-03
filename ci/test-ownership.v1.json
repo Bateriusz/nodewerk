@@ -164,6 +164,14 @@
       ],
       "broad_gate": "ci.yml:portable-contracts",
       "platform_gate": "windows-production"
+    },
+    {
+      "name": "nw22-audition",
+      "patterns": [
+        "tests/test_nw22_articulation.py"
+      ],
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "nw22-sopho-audition.yml:audition"
     }
   ]
 }

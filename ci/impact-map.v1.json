@@ -7,6 +7,9 @@
     "docs/*.md",
     ".github/ISSUE_TEMPLATE/*.md"
   ],
+  "portable_only_paths": [
+    "productions/nw22/sopho-candidate.json"
+  ],
   "ci_infrastructure_patterns": [
     ".github/workflows/**",
     "tools/ci/**",

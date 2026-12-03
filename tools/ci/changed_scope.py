@@ -52,6 +52,12 @@ def load_map(path: Path) -> dict:
     for key in ("docs_patterns", "ci_infrastructure_patterns"):
         if not isinstance(data.get(key), list):
             raise ImpactMapError(f"{key} must be a list")
+    portable=data.get("portable_only_paths", [])
+    if (not isinstance(portable,list) or not all(isinstance(p,str) and p
+            and not p.startswith("/") and not any(c in p for c in ("*", "?", "[", "\\"))
+            and all(part not in ("", ".", "..") for part in p.split("/")) for p in portable)
+            or len(portable)!=len(set(portable))):
+        raise ImpactMapError("portable_only_paths must contain unique exact repository paths")
     return data
 
 def normalize_path(path: str) -> str:
@@ -90,6 +96,9 @@ def classify_paths(paths: Iterable[str], mapping: dict, *, executable_paths=()) 
             for scope in path_scopes:
                 direct.add(scope)
                 reason_parts[scope].append(f"direct:{path}")
+        elif path not in executable_paths and path in mapping.get("portable_only_paths", ()):
+            # An offline-only input cannot shadow a normal scope or registered runnable.
+            matched.add(path)
     unknown = [path for path in changed if path not in matched]
     if unknown:
         return all_scopes("unclassified path(s): " + ", ".join(unknown[:5]), changed, fail_safe=True)

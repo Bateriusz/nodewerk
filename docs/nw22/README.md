@@ -9,7 +9,9 @@ It does not add a package version, change the player, or require new GPU code.
 ## Compare
 
 Download the `NW22-Sopho-listening-<head SHA>` artifact from the NW-22 audio
-workflow. Each stereo FLAC contains 0:00–0:16, a 0.6 s gap, then 2:44–3:00.
+workflow. It contains only the five synthesized arms; hosted CI neither downloads
+nor publishes the original. For the aligned original, use the local command below
+with your own verified source file. Each stereo FLAC contains 0:00–0:16, a 0.6 s gap, then 2:44–3:00.
 Compare **reference → B → tune → candidate**; use **bass** and **drums** to
 isolate the two interventions in context relative to **tune**. They are not
 solos: each includes the corresponding local rebalancing of B. The excerpt
@@ -98,6 +100,12 @@ python -m pytest -q tests/test_nw22_articulation.py
 The audition uses the **committed** editable arrangement by default; pass
 `--score path.json` for another. Use a fresh output directory. Omit
 `--include-reference` for synthetic-only delivery with compatible levels.
+The observer reports counts and JSON null where an edited excerpt lacks paired notes,
+valid upper partials, gate tails, or enough hits. An instrument level of zero mutes
+both its synthesized voice and the matching subtraction from B.
+The hosted command uses `--synth-only` instead: source verification and
+source-dependent metrics are not claimed. For the committed score the five file hashes
+and levels match the locally referenced master.
 Nothing changes the accepted source graph or B controls. To render an edited
 arm **without the recording**, run from the project root (Python standard
 library only plus C++20). This example writes the native PCM16LE stereo stream:
@@ -125,7 +133,7 @@ boundaries and the exclusive 10,368,023-frame endpoint. B's PCM SHA-256
 `c25bbadf9c7a0eef1f668c3cdc85cba2687bdad9ea6c7ca6e9e431d249fef9cc`
 also matches the retained accepted production render on this host. All five
 native renders reported zero clipped samples. Three interleaved full native
-runs to the same sink took median **1.808 s for B** and **1.951 s for candidate**;
+runs to the same sink took median **2.108 s for B** and **1.912 s for candidate**;
 this is offline wall time including PCM packing, not callback timing. B costs
 2,791,841 compiled score bytes; candidate costs 2,796,017 (including its 4,176-byte
 sidecar). There are no new audio samples in either bank.

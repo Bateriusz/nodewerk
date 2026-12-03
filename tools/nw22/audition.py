@@ -59,7 +59,9 @@ def build(reference,out,work,score_path,include_reference):
         raise ValueError("outputs must not include working files")
     if out.exists() and any(out.iterdir()):raise ValueError("choose a fresh output directory")
     out.mkdir(parents=True,exist_ok=True);work.mkdir(parents=True,exist_ok=True)
-    ref=excerpt(decode(reference));score=json.loads(score_path.read_text(encoding="utf-8"))
+    if reference is None and include_reference:raise ValueError("the reference is a local-only input")
+    ref=excerpt(decode(reference)) if reference is not None else None
+    score=json.loads(score_path.read_text(encoding="utf-8"))
     base=read_b();exe=work/"nw22_offline"
     subprocess.run(["c++","-std=c++20","-O3","-DNDEBUG","-I",ROOT/"src",ROOT/"fixtures/audio/nw22_offline.cpp","-o",exe],check=True)
     reports={};arms={}
@@ -85,7 +87,7 @@ def build(reference,out,work,score_path,include_reference):
         clips=[x/32768. for x in excerpt(pcm)]
         reports[arm]=dict(frames=score["frames"],clipped_samples=clipped,render_seconds=elapsed,
             score_bytes=len(bank)+(len(patch) if arm!="B" else 0),bank_sha256=sha(nk),
-            event_bytes=len(patch),event_sha256=sha(pk),pcm_sha256=sha(raw),metrics=measure(ref,clips,score),
+            event_bytes=len(patch),event_sha256=sha(pk),pcm_sha256=sha(raw),metrics=measure(ref,clips,score) if ref is not None else None,
             cue_crossings=[c["startTick"] for c in cuts if 0<c["startTick"]<score["frames"]])
         arms[arm]=clips
     # Fairer cost comparison on the same host: alternate the complete B and candidate
@@ -100,21 +102,26 @@ def build(reference,out,work,score_path,include_reference):
     for arm,times in trials.items():
         reports[arm]["matched_cost_seconds"]={"runs":times,"median":median(times)}
     # The reference is local-only by default: not embedded in or required to render any arm.
-    arms["reference"]=[v.copy() for v in ref]
+    if ref is not None: arms["reference"]=[v.copy() for v in ref]
     levels=master(arms,out,include_reference)
     report=dict(rate=RATE,source="Sopho by paniq, fr-062: the cube (Farbrausch); CC BY-SA 3.0",
         reference_license="https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/LICENSE",
-        source_sha256=SHA256,editable_score_sha256=sha(score_path),sample_ranges=[[a*RATE,b*RATE] for a,b in WINDOWS],
+        source_sha256=SHA256,source_verified_in_this_run=ref is not None,editable_score_sha256=sha(score_path),sample_ranges=[[a*RATE,b*RATE] for a,b in WINDOWS],
         native=reports,listening=levels,owner_closest=None,owner_preference=None)
-    (out/"results.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    (out/"results.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     (out/"README.txt").write_text((ROOT/"docs/nw22/listening.txt").read_text(),encoding="utf-8")
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--reference",type=Path,required=True,help="local exact original Ogg; never put it in a score")
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--reference",type=Path,help="local exact original Ogg; never put it in a score")
+    mode.add_argument("--synth-only",action="store_true",help="render procedural arms only, no original or reference metrics")
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--work",type=Path,required=True)
     p.add_argument("--score",type=Path,default=ROOT/"productions/nw22/sopho-candidate.json")
     p.add_argument("--include-reference",action="store_true",help="also export level-matched original for local listening")
-    a=p.parse_args();build(a.reference.resolve(),a.out.resolve(),a.work.resolve(),a.score.resolve(),a.include_reference)
+    a=p.parse_args()
+    if a.synth_only and a.include_reference:p.error("--include-reference requires a local --reference")
+    build(a.reference.resolve() if a.reference is not None else None,
+          a.out.resolve(),a.work.resolve(),a.score.resolve(),a.include_reference)

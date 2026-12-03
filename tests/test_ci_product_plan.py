@@ -23,6 +23,20 @@ def test_owned_plans():
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
     for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
 
+def test_nw22_audition_score_routes_only_to_portable_and_does_not_hide_shared_changes():
+    score="productions/nw22/sopho-candidate.json"
+    alone=plan([score])
+    assert alone["routing_error"] is None and not alone["docs_only"]
+    assert {k for k,on in alone["jobs"].items() if on}=={"portable-contracts"}
+    assert not alone["cube_player"] and not alone["nw20_reference"]
+    assert alone["targets"]==[]
+    paths=["src/audio/trajectory_bank.h"]
+    combined=plan([score,*paths])
+    assert combined["groups"]==plan(paths)["groups"] and combined["cube_player"]
+    with pytest.raises(ValueError,match="unregistered authored input"):
+        plan(["productions/nw22/unregistered.json"])
+
+
 def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     data=json.loads((ROOT/"ci/production-targets.v1.json").read_bytes())
     registered=data["whole_film"]

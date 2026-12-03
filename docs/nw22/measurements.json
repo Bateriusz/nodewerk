@@ -3,6 +3,7 @@
   "source": "Sopho by paniq, fr-062: the cube (Farbrausch); CC BY-SA 3.0",
   "reference_license": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/LICENSE",
   "source_sha256": "cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7",
+  "source_verified_in_this_run": true,
   "editable_score_sha256": "de4dcdc95b1c4ad6d4b9b1ebfea75ba39d85251bc84b4daa53868543f64d14d8",
   "sample_ranges": [
     [
@@ -18,7 +19,7 @@
     "B": {
       "frames": 10368023,
       "clipped_samples": 0,
-      "render_seconds": 1.929165,
+      "render_seconds": 1.898275,
       "score_bytes": 2791841,
       "bank_sha256": "edd6009fd53fa826f48143808e52626f2d1480f871bd7c46fb34a46a55b4c53d",
       "event_bytes": 88,
@@ -57,6 +58,9 @@
             "side_over_all_rms": 0.18691
           },
           "notes": 39,
+          "pitch_intervals": 38,
+          "peak_movements": 39,
+          "gate_tails": 39,
           "pitch_interval_cents_MAE": 513.158,
           "resonant_peak_movement_cents_MAE": 614.453,
           "gate_tail_dB_MAE": 3.067,
@@ -103,6 +107,9 @@
             "side_over_all_rms": 0.1577
           },
           "notes": 111,
+          "pitch_intervals": 109,
+          "peak_movements": 111,
+          "gate_tails": 111,
           "pitch_interval_cents_MAE": 373.394,
           "resonant_peak_movement_cents_MAE": 788.945,
           "gate_tail_dB_MAE": 1.829,
@@ -136,17 +143,17 @@
       ],
       "matched_cost_seconds": {
         "runs": [
-          1.789729,
-          1.947152,
-          1.808416
+          1.929565,
+          2.159857,
+          2.107691
         ],
-        "median": 1.808416
+        "median": 2.107691
       }
     },
     "tune": {
       "frames": 10368023,
       "clipped_samples": 0,
-      "render_seconds": 2.107666,
+      "render_seconds": 1.860339,
       "score_bytes": 2791929,
       "bank_sha256": "72c3fc2c56af40bad0c2337faaa2b2347a3710b0b8c55d17dda1cd89693dc520",
       "event_bytes": 88,
@@ -185,6 +192,9 @@
             "side_over_all_rms": 0.21024
           },
           "notes": 39,
+          "pitch_intervals": 38,
+          "peak_movements": 39,
+          "gate_tails": 39,
           "pitch_interval_cents_MAE": 515.789,
           "resonant_peak_movement_cents_MAE": 749.315,
           "gate_tail_dB_MAE": 3.323,
@@ -231,6 +241,9 @@
             "side_over_all_rms": 0.18271
           },
           "notes": 111,
+          "pitch_intervals": 109,
+          "peak_movements": 111,
+          "gate_tails": 111,
           "pitch_interval_cents_MAE": 396.33,
           "resonant_peak_movement_cents_MAE": 795.435,
           "gate_tail_dB_MAE": 1.835,
@@ -266,7 +279,7 @@
     "bass": {
       "frames": 10368023,
       "clipped_samples": 0,
-      "render_seconds": 2.044142,
+      "render_seconds": 2.034038,
       "score_bytes": 2794929,
       "bank_sha256": "1fcc7f7f1aae7e804b1520f0c543d0e847f1b8331dddfe204a96a523dc22578d",
       "event_bytes": 3088,
@@ -305,6 +318,9 @@
             "side_over_all_rms": 0.20968
           },
           "notes": 39,
+          "pitch_intervals": 38,
+          "peak_movements": 39,
+          "gate_tails": 39,
           "pitch_interval_cents_MAE": 286.842,
           "resonant_peak_movement_cents_MAE": 1456.189,
           "gate_tail_dB_MAE": 2.695,
@@ -351,6 +367,9 @@
             "side_over_all_rms": 0.18319
           },
           "notes": 111,
+          "pitch_intervals": 109,
+          "peak_movements": 111,
+          "gate_tails": 111,
           "pitch_interval_cents_MAE": 342.202,
           "resonant_peak_movement_cents_MAE": 861.325,
           "gate_tail_dB_MAE": 1.919,
@@ -386,7 +405,7 @@
     "drums": {
       "frames": 10368023,
       "clipped_samples": 0,
-      "render_seconds": 1.926378,
+      "render_seconds": 1.905142,
       "score_bytes": 2793017,
       "bank_sha256": "8ec0b619b6e33ba7053453b0cce05b9634bb1437e5384fdd0f29fc742ca60e46",
       "event_bytes": 1176,
@@ -425,6 +444,9 @@
             "side_over_all_rms": 0.20805
           },
           "notes": 39,
+          "pitch_intervals": 38,
+          "peak_movements": 39,
+          "gate_tails": 39,
           "pitch_interval_cents_MAE": 515.789,
           "resonant_peak_movement_cents_MAE": 749.315,
           "gate_tail_dB_MAE": 3.323,
@@ -471,6 +493,9 @@
             "side_over_all_rms": 0.18144
           },
           "notes": 111,
+          "pitch_intervals": 109,
+          "peak_movements": 111,
+          "gate_tails": 111,
           "pitch_interval_cents_MAE": 378.899,
           "resonant_peak_movement_cents_MAE": 820.301,
           "gate_tail_dB_MAE": 1.818,
@@ -506,7 +531,7 @@
     "candidate": {
       "frames": 10368023,
       "clipped_samples": 0,
-      "render_seconds": 2.0304,
+      "render_seconds": 3.49722,
       "score_bytes": 2796017,
       "bank_sha256": "a8e9d607d467692086e3ac924ca534026c2af3a55d1811d460537133d4843609",
       "event_bytes": 4176,
@@ -545,6 +570,9 @@
             "side_over_all_rms": 0.2075
           },
           "notes": 39,
+          "pitch_intervals": 38,
+          "peak_movements": 39,
+          "gate_tails": 39,
           "pitch_interval_cents_MAE": 286.842,
           "resonant_peak_movement_cents_MAE": 1456.189,
           "gate_tail_dB_MAE": 2.695,
@@ -591,6 +619,9 @@
             "side_over_all_rms": 0.1819
           },
           "notes": 111,
+          "pitch_intervals": 109,
+          "peak_movements": 111,
+          "gate_tails": 111,
           "pitch_interval_cents_MAE": 342.202,
           "resonant_peak_movement_cents_MAE": 866.691,
           "gate_tail_dB_MAE": 1.91,
@@ -624,11 +655,11 @@
       ],
       "matched_cost_seconds": {
         "runs": [
-          1.837681,
-          1.951193,
-          1.986082
+          1.912654,
+          1.904508,
+          1.911947
         ],
-        "median": 1.951193
+        "median": 1.911947
       }
     }
   },

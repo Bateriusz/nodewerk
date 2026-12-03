@@ -115,6 +115,7 @@
     }
   },
   "reference_sources": [
+    "productions/nw22/sopho-candidate.json",
     "fixtures/audio/sync_flash.nwgraph",
     "fixtures/graphs/invalid_bounded_resource.nwgraph",
     "fixtures/graphs/invalid_clamp01_nonfinite_material.nwgraph",

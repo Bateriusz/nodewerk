@@ -79,3 +79,21 @@ def test_native_reuse_reset_and_coverage(tmp_path,exe):
                 candidate[:8]+struct.pack("<I",11999)+candidate[12:],
                 candidate[:80]+b"\xff"*4+candidate[84:]):
         render(bad,expected=3)
+
+
+def test_muting_either_or_both_replacements_keeps_the_matching_tuned_material():
+    s=authored();s["frames"]=4800
+    s["notes"]=[dict(tick=0,gate=4300,midi=45,velocity=850,legato=False)]
+    s["hits"]=[dict(tick=240,velocity=900)]
+    base=dict(format=m.tr.FORMAT,version=1,frames=4800,rate=48000,tone_hop=960,noise_hop=240,slots=48,
+              bands=[[65,200]],tone_keys=[[[0,110000,29000,26000,0]] for _ in range(m.tr.row_count(4800,960))],
+              noise_keys=[[[20000,21000,1000]] for _ in range(m.tr.row_count(4800,240))])
+    tuned=m.compile_arm(base,s,"tune")[0]
+    for voice,other in (("bass","drums"),("drum","bass")):
+        name="bass" if voice=="bass" else "drums"
+        assert m.compile_arm(base,s,name)[0]!=tuned
+        muted={**s,voice:{**s[voice],"level":0}}
+        assert m.compile_arm(base,muted,name)==m.compile_arm(base,muted,"tune")
+        assert m.compile_arm(base,muted,"candidate")==m.compile_arm(base,muted,other)
+    s["bass"]["level"]=s["drum"]["level"]=0
+    assert m.compile_arm(base,s,"candidate")==m.compile_arm(base,s,"tune")
