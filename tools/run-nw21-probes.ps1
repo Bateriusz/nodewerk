@@ -78,7 +78,7 @@ $receiptPath=Join-Path $root 'build-receipt.json'
 $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
 if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '^[a-f0-9]{40}$' -or
    (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
-$focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break'
+$focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
 $heights = if($focus) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"; $bin=Join-Path $root "nw_cube_probe_${h}p.exe"
@@ -193,7 +193,7 @@ function Add-Cadence([string[]]$Lines,[string]$Case) {
         $summary.Add([ordered]@{kind='app_present_return_ms';case=$Case;cue=$cue;count=$n;p50=$v[[int][Math]::Ceiling(.50*$n)-1];p95=$v[[int][Math]::Ceiling(.95*$n)-1];p99=$v[[int][Math]::Ceiling(.99*$n)-1]})
     }
 }
-function Add-BreakTimings([string[]]$Lines) {
+function Add-BreakTimings([string[]]$Lines,[string]$Case) {
     $tickCounts=@{}
     $runs=@{}
     $stages=@{}
@@ -213,26 +213,54 @@ function Add-BreakTimings([string[]]$Lines) {
     }
     foreach($tick in @('4917546','5513701')) {
         if($tickCounts[$tick] -ne 9 -or @($stages["$tick/frame/4294967295/0"]).Count -ne 7 -or
-           @($stages["$tick/dispatch/486/127"]).Count -ne 7) { throw "Missing whole-frame or ordinary primary samples at $tick" }
+           @($stages["$tick/dispatch/482/128"]).Count -ne 7 -or @($stages["$tick/dispatch/486/127"]).Count -ne 7) { throw "Missing whole-frame, prepare or primary samples at $tick" }
     }
     if($tickCounts.Count -ne 2) { throw 'Unexpected c_break tick' }
     $rows=foreach($key in $stages.Keys) {
         $parts=$key.Split('/')
         $v=@($stages[$key] | Sort-Object)
         if($v.Count -ne 7) { throw "Incomplete stage $key" }
-        [ordered]@{kind=$parts[1];tick=[int]$parts[0];instruction=[long]$parts[2];shader=[int]$parts[3];
+        [ordered]@{kind=$parts[1];case=$Case;tick=[int]$parts[0];instruction=[long]$parts[2];shader=[int]$parts[3];
                    count=$v.Count;median_ms=$v[3];min_ms=$v[0];max_ms=$v[6]}
     }
     foreach($row in ($rows | Sort-Object -Property @{Expression={$_.tick}},@{Expression={$_.median_ms};Descending=$true})) {
         $summary.Add($row)
     }
 }
+function Add-BreakParity([string[]]$Baseline,[string[]]$Candidate) {
+    $expected=@(4608010,4608011,4917546,5513701,6418299,6418300,4917546)
+    $a=@($Baseline -match '^NW21_BREAK_HASH=')
+    $b=@($Candidate -match '^NW21_BREAK_HASH=')
+    if($a.Count -ne $expected.Count -or $b.Count -ne $expected.Count) { throw 'Incomplete c_break parity sequence' }
+    $equal=$true
+    for($i=0;$i -lt $expected.Count;$i++) {
+        $pattern="^NW21_BREAK_HASH=index:${i} tick:$($expected[$i]) rgba8_sha256:([a-f0-9]{64})$"
+        $matchA=[regex]::Match($a[$i],$pattern)
+        $matchB=[regex]::Match($b[$i],$pattern)
+        if(-not $matchA.Success -or -not $matchB.Success) { throw "Invalid parity row $i" }
+        $old=$matchA.Groups[1].Value; $new=$matchB.Groups[1].Value
+        $summary.Add([ordered]@{kind='c_break_parity';index=$i;tick=$expected[$i];baseline=$old;candidate=$new;equal=($old -ceq $new)})
+        $equal=$equal -and $old -ceq $new
+    }
+    if(-not $equal -or $a[2].Split(' ')[2] -cne $a[6].Split(' ')[2] -or
+       $b[2].Split(' ')[2] -cne $b[6].Split(' ')[2]) {
+        throw 'Full-frame or re-entry parity failed; no c_break speed comparison accepted'
+    }
+}
 try {
     if($focus) {
         if($PresentMon) { throw 'This artifact needs only fixed-tick GPU data; omit PresentMon' }
-        $lines=Invoke-Cube 2160 'c_break-shipping' @('--profile-c-break')
-        Add-BreakTimings $lines
-        $summary.Add([ordered]@{kind='complete';success=$true;scope='c_break'})
+        $baseline=Invoke-Cube 2160 'parity-break-baseline' @('--verify-c-break-parity','break-baseline')
+        $candidate=Invoke-Cube 2160 'parity-break-height-cache' @('--verify-c-break-parity','break-height-cache')
+        Add-BreakParity $baseline $candidate
+        $round=0
+        foreach($mode in @('break-baseline','break-height-cache','break-height-cache','break-baseline')) {
+            $round++
+            $case="c_break-$round-$mode"
+            $lines=Invoke-Cube 2160 $case @('--profile-c-break',$mode)
+            Add-BreakTimings $lines $case
+        }
+        $summary.Add([ordered]@{kind='complete';success=$true;scope='c_break_ab'})
         return
     }
     foreach($h in $heights) {

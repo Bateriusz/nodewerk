@@ -119,8 +119,34 @@ def test_focus_delivery_uses_shipping_uhd_only():
     builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
     player=(ROOT/'src/cube/main.cpp').read_text()
-    assert "write_header(assets/'nw21_probe_variants.h',package_sha,['near-first'],[])" in builder
-    assert "'scope':'c_break'" in builder and "nw21_shipping_identity.verify(" in builder
+    assert "nw21_break_cache.prepare(assets,assets/'nw21_probe_variants.h',dxc)" in builder
+    assert "'scope':'c_break_ab'" in builder and "nw21_shipping_identity.verify(" in builder
     assert script.index("'--profile-c-break'") < script.rindex("foreach($h in $heights)")
     assert 'nw_cube_probe_2160p' in builder and 'nw_cube_probe_1440p' not in builder
     assert "4'917'546u,5'513'701u" in player
+
+def test_break_cache_reuses_lifetime_and_keeps_real_hit_algorithm():
+    from types import SimpleNamespace
+    import nw21_break_cache as cache
+    _,_,data,scratch,shaders,frame=cache.program()
+    src=shaders[0].hlsl
+    modified=cache.candidate_hlsl(src)
+    a=src[src.index(cache.ANCHOR):src.index('bool traceObject(',src.index(cache.ANCHOR))]
+    b=modified[modified.index(cache.ANCHOR):modified.index('bool traceObject(',modified.index(cache.ANCHOR))]
+    assert b==a.replace(cache.TIME_BASIS,'    const uint cache=heightCacheBase();').replace(cache.GAIN,'').replace(cache.FOUR,cache.LOOKUP)
+    assert 'heightAt(cell,basis,positive,time*0.25)' in modified and 'heightAt(cell,basis,negative,time*0.25)' in modified
+    assert 'prepareHeightCache(lane,action);' in modified
+    p=SimpleNamespace(frame=[None]*474+list(frame),resources=[SimpleNamespace(resource_id=7,size_bytes=scratch)],
+         parameters=[SimpleNamespace(name=name,value=value) for name,value in (
+           ('nw.buffer.init.24',data),('nw05.present.width',(3840).to_bytes(4,'little')),
+           ('nw05.present.height',(2160).to_bytes(4,'little')))])
+    assert cache.check_schedule(p,data,scratch,frame)==99_533_488
+    assert cache.HEIGHT_BYTES==33_800
+    # An altered slot/barrier must not silently become a candidate.
+    p.frame[485]=p.frame[487]
+    with pytest.raises(ValueError,match='ordinary cue program changed'):
+        cache.check_schedule(p,data,scratch,frame)
+    p.frame[485]=frame[485-474]
+    p.resources[0].size_bytes=scratch-1
+    with pytest.raises(ValueError,match='dead-before-AO'):
+        cache.check_schedule(p,data,scratch,frame)

@@ -621,6 +621,27 @@ int profileWarm(Player& player, nw::platform::Win32Window& window, const Media& 
     return static_cast<int>(player.shutdown());
 }
 
+int verifyBreakFrames(Player& player, nw::platform::Win32Window& window, const Media& media) {
+    constexpr std::array<std::uint32_t,7> sequence{
+        4'608'010u,4'608'011u,breakTicks[0],breakTicks[1],6'418'299u,6'418'300u,breakTicks[0]};
+    const auto hwnd=static_cast<HWND>(window.NativeHandle());
+    std::vector<std::uint8_t> pixels;
+    for (std::size_t i=0;i<sequence.size();++i) {
+        const auto tick=sequence[i];
+        if (!window.PumpMessages() || escape(hwnd) || GetForegroundWindow()!=hwnd)
+            return static_cast<int>(Status::PresentationOccluded);
+        const auto code=present(player,hwnd,tick);
+        if (code!=Status::Success) return graphicsFailure(player,"break_parity",code,tick,kSegmentCount);
+        if ((i==0 && !reportNative(player,hwnd,tick,media.loaded.package_sha256)) ||
+            player.readbackDisplayOutput(&pixels)!=Status::Success ||
+            pixels.size()!=kProfile.w*kProfile.h*4u)
+            return static_cast<int>(Status::ComputeVerificationFailed);
+        std::printf("NW21_BREAK_HASH=index:%zu tick:%u rgba8_sha256:%s\n",
+                    i,tick,nw::package::Sha256Hex(pixels).c_str());
+    }
+    return static_cast<int>(player.shutdown());
+}
+
 struct PresentStep { std::uint64_t tick; std::size_t cue; LONGLONG qpc; };
 #endif
 
@@ -808,16 +829,19 @@ int main(int argc, char** argv) {
                       parseTick(argv[2],fixedTick) && argv[3][0]!='\0';
     const bool variantCapture=argc==5 && std::strcmp(argv[1],"--capture-native-variant")==0 &&
                               parseTick(argv[3],fixedTick) && argv[4][0]!='\0';
-    const bool breakProbe=argc==2 && std::strcmp(argv[1],"--profile-c-break")==0 && kHeight==2160u;
+    const bool breakMode=argc==3 && kHeight==2160u &&
+                         (std::strcmp(argv[2],"break-baseline")==0 || std::strcmp(argv[2],"break-height-cache")==0);
+    const bool breakProbe=breakMode && std::strcmp(argv[1],"--profile-c-break")==0;
+    const bool breakParity=breakMode && std::strcmp(argv[1],"--verify-c-break-parity")==0;
     const bool warmProbe=argc==3 && std::strcmp(argv[1],"--profile-native-variant")==0 &&
                          (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"trace-witness")==0 ||
                           std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
     const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
                        (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
 #else
-    constexpr bool warmProbe=false,breakProbe=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
+    constexpr bool warmProbe=false,breakProbe=false,breakParity=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !cadence)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !cadence)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -839,7 +863,7 @@ int main(int argc, char** argv) {
         std::puts("NW21_PROBE_ASSETS=verified hardware:not_run");
         return 0;
     }
-    if (breakProbe && !applyProbe(media,"near-first"))
+    if ((breakProbe || breakParity) && !applyProbe(media,argv[2]))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((variantCapture || warmProbe || cadence) && !applyProbe(media,argv[2]))
         return static_cast<int>(Status::PackageValidationFailed);
@@ -884,7 +908,7 @@ int main(int argc, char** argv) {
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
     config.profile_gpu_stages = native || warmProbe || breakProbe; // real command queue timestamp spans; never normal playback
-    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe;
+    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity;
     Player player(config);
     const auto status = player.initialize(media.loaded.package);
     if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kSegmentCount);
@@ -896,6 +920,7 @@ int main(int argc, char** argv) {
     if (variantCapture) return captureTick(player,window,media,fixedTick,argv[4]);
     if (warmProbe) return profileWarm(player,window,media,probeTicks);
     if (breakProbe) return profileWarm(player,window,media,breakTicks);
+    if (breakParity) return verifyBreakFrames(player,window,media);
     if (cadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);

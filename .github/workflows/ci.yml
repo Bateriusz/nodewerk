@@ -555,7 +555,7 @@ jobs:
         NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
       shell: pwsh
       run: |
-        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
       if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'

@@ -41,7 +41,7 @@ NW20_REFERENCE_INPUTS = (
 # native production lanes. Shared code retains their usual scope in addition
 # to exercising the complete film. The pinned source review is independent.
 NW20_CUBE_ONLY=(
-    "tools/ci/nw21_probe_delivery.py", "tools/ci/nw21_shipping_identity.py", "tools/run-nw21-probes.ps1", "tests/nw21_partition_software.py", "tests/nw21_probe_process_smoke.ps1",
+    "tools/ci/nw21_probe_delivery.py", "tools/ci/nw21_shipping_identity.py", "tools/run-nw21-probes.ps1", "tests/nw21_partition_software.py", "tests/nw21_break_software.py", "tests/nw21_probe_process_smoke.ps1",
     "src/cube/**", "tools/nw21*.py", "tests/test_nw21*.py", "tests/nw21*.cpp", "tools/nw20_composition.py", "tools/nw20_whole_film.py",
     "tools/nw20_player_assets.py", "tools/nw20_film_assembly.py",
     "shaders/nw20/**", "shaders/cube/**", "tests/test_nw20_*.py", "tests/nw20_whole_playback.cpp", "tests/nw20_whole_player.cpp",

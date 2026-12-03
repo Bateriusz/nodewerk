@@ -10,7 +10,7 @@ import sys
 import time
 
 import nw21_shipping_identity
-from nw21_primary_diagnostic import write_header
+import nw21_break_cache
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -23,7 +23,7 @@ def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT,text=True).strip()
 
 
-def build(head):
+def build(head,dxc):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
     if git('rev-parse',head+'^{tree}')!=tree:
@@ -41,14 +41,18 @@ def build(head):
     # Embed the actual shipping UHD export, not a reconstruction or swap.
     assets=ROOT/'build/cube-assets-2160p'
     package_sha=sha(assets/'the_cube.nwp')
-    write_header(assets/'nw21_probe_variants.h',package_sha,['near-first'],[])
+    start=time.monotonic()
+    prototype=nw21_break_cache.prepare(assets,assets/'nw21_probe_variants.h',dxc)
+    timings.append({'stage':'compile-cache-deltas','seconds':round(time.monotonic()-start,3)})
     target='nw_cube_probe_2160p'
     run('configure','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
         '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
     run('link','cmake','--build','--preset','nw07-release','--target',target,'--parallel','2')
     exe=ROOT/'build/nw07-release'/(target+'.exe')
     receipt=run('verify-shipping-uhd',exe,'--verify-probe-assets',capture=True)
-    if 'NW21_PROBE_ASSETS=verified hardware:not_run' not in receipt or package_sha not in receipt:
+    if ('NW21_PROBE_ASSETS=verified hardware:not_run' not in receipt or package_sha not in receipt or
+        'NW21_DIAGNOSTIC_VARIANT=break-height-cache' not in receipt or
+        receipt.count('NW21_SHADER_DELTA=')!=2):
         raise ValueError('missing probe receipt')
     (out/(target+'.identity.txt')).write_text(receipt,encoding='utf-8')
     shutil.copyfile(exe,out/exe.name)
@@ -60,7 +64,7 @@ def build(head):
         '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
     shutil.copyfile(ROOT/'tools'/script,out/script)
     shutil.copyfile(ROOT/'docs/nw20/nw21-c-break-profile.md',out/'README.md')
-    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'c_break',
+    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'c_break_ab','prototype':prototype,
              'shipping_identity':shipping,'script_sha256':sha(out/script),'durations_seconds':timings,'physical_run':False}
     (out/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(receipt),flush=True)
@@ -68,5 +72,5 @@ def build(head):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--head',required=True)
-    a=p.parse_args();build(a.head)
+    p.add_argument('--head',required=True);p.add_argument('--dxc',required=True)
+    a=p.parse_args();build(a.head,a.dxc)
