@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -21,6 +21,11 @@ foreach($name in $names) {
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('NW21 owner experience '+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $temp
 try {
+    $digestFixture=Join-Path $temp 'three bytes.txt'
+    [IO.File]::WriteAllBytes($digestFixture,[byte[]]@(97,98,99))
+    if((Get-NW21Sha256 $digestFixture) -cne 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {
+        throw 'Native .NET SHA-256 receipt fingerprint is wrong'
+    }
     @'
 param([int]$PauseMs=0,[int]$ReturnCode=0,[int]$BlockSize=16)
 [Console]::WriteLine('fixture-start')
@@ -180,8 +185,8 @@ public static class ShippingCadenceFixture {
 "@
     Add-Type -TypeDefinition $entry -OutputAssembly $deliveredExe -OutputType ConsoleApplication
     $manifest=@{schema=1;pr=70;pr_head=('c'*40);scope='c_break_playback';
-        script_sha256=(Get-FileHash -LiteralPath $deliveredScript -Algorithm SHA256).Hash.ToLowerInvariant();
-        profiles=@{'2160p'=@{shipping_exe_sha256=(Get-FileHash -LiteralPath $deliveredExe -Algorithm SHA256).Hash.ToLowerInvariant();
+        script_sha256=(Get-NW21Sha256 $deliveredScript);
+        profiles=@{'2160p'=@{shipping_exe_sha256=(Get-NW21Sha256 $deliveredExe);
             production_nwp_sha256=$sha}};
         shipping_identity=@{score_sha256=$score}}
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $shipping 'build-receipt.json') -Encoding ASCII

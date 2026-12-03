@@ -73,11 +73,23 @@ function Stop-NW21ProbeChild($Child) {
     }
 }
 
+# .NET Framework on Windows PowerShell 5.1 provides this even when the
+# parent PowerShell 7 process has a runner-specific module search path.
+function Get-NW21Sha256([string]$Path) {
+    $algorithm=[Security.Cryptography.SHA256]::Create()
+    try {
+        $file=[IO.File]::OpenRead($Path)
+        try {
+            return ([BitConverter]::ToString($algorithm.ComputeHash($file))).Replace('-','').ToLowerInvariant()
+        } finally { $file.Dispose() }
+    } finally { $algorithm.Dispose() }
+}
+
 $root = $PSScriptRoot
 $receiptPath=Join-Path $root 'build-receipt.json'
 $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
 if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '^[a-f0-9]{40}$' -or
-   (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
+   (Get-NW21Sha256 $PSCommandPath) -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
 $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
 $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_playback'
 $heights = if($focus -or $playback) { @(2160) } else { @(1080,1440,2160) }
@@ -85,7 +97,7 @@ foreach($h in $heights) {
     $profile="${h}p"
     $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
     $digest=if($playback) { $receipt.profiles.$profile.shipping_exe_sha256 } else { $receipt.profiles.$profile.probe_exe_sha256 }
-    if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ine $digest) { throw "$h executable does not match the build receipt" }
+    if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-NW21Sha256 $bin) -ine $digest) { throw "$h executable does not match the build receipt" }
 }
 if($PresentMon) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
 $runName = 'nw21-result-' + [guid]::NewGuid().ToString('N').Substring(0,12)

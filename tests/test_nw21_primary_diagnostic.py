@@ -88,7 +88,8 @@ def test_owner_probe_checks_numeric_native_exit_and_drains_both_streams():
     assert script.count('.BaseStream.CopyToAsync(')==2
     assert 'Process.WaitForExit($TimeoutMs)' in script and '$code -isnot [int]' in script
     assert 'Complete-NW21ProbeChild $cube' in script and 'Complete-NW21ProbeChild $pm' in script
-    assert 'Get-FileHash -LiteralPath $PSCommandPath' in script and 'probe_exe_sha256' in script
+    assert 'Get-NW21Sha256 $PSCommandPath' in script and 'probe_exe_sha256' in script
+    assert 'SHA256]::Create()' in script and '.ComputeHash($file)' in script
     builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     assert builder.index("'winps-5.1-child-regression'") < builder.index("shutil.copyfile(ROOT/'tools'/script")
     assert "'-File','tests/nw21_probe_process_smoke.ps1'" in builder
