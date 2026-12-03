@@ -5,6 +5,9 @@
 
 #include "cube_assets.h"
 #include "whole_playback.h"
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+#include "nw21_probe_variants.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -560,6 +563,65 @@ int verifyNative(Player& player, nw::platform::Win32Window& window,
     return 0;
 }
 
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+bool parseTick(const char* txt, std::uint32_t& result) {
+    const auto* end = txt+std::strlen(txt);
+    const auto parsed = std::from_chars(txt,end,result);
+    return parsed.ec == std::errc{} && parsed.ptr == end && result < presentationEnd;
+}
+
+int captureTick(Player& player, nw::platform::Win32Window& window, const Media& media,
+                std::uint32_t sample, const char* directory) {
+    const auto hwnd=static_cast<HWND>(window.NativeHandle());
+    if (!window.PumpMessages() || escape(hwnd)) return static_cast<int>(Status::PresentationFailed);
+    const auto code=present(player,hwnd,sample);
+    if (code!=Status::Success) return graphicsFailure(player,"capture_tick",code,sample,kSegmentCount);
+    if (!reportNative(player,hwnd,sample,media.loaded.package_sha256) ||
+        !captureNative(player,directory,sample,nullptr)) return static_cast<int>(Status::ComputeVerificationFailed);
+    return static_cast<int>(player.shutdown());
+}
+
+bool applyProbe(Media& media, const char* mode) {
+    if (media.loaded.package_sha256 != nw21probe::packageSha ||
+        std::none_of(std::begin(nw21probe::modes),std::end(nw21probe::modes),
+                     [mode](const char* entry){return std::strcmp(entry,mode)==0;})) return false;
+    auto& shaders=media.loaded.package.shaders;
+    unsigned count=0;
+    for (const auto& change : nw21probe::changes) {
+        if (std::strcmp(change.mode,mode)!=0) continue;
+        auto found=std::find_if(shaders.begin(),shaders.end(),[&](const auto& s){return s.shader_id==change.id;});
+        if (found==shaders.end() || nw::package::Sha256Hex(found->blob)!=change.original ||
+            nw::package::Sha256Hex(change.bytes,change.count)!=change.replaced) return false;
+        found->blob.assign(change.bytes,change.bytes+change.count);
+        std::printf("NW21_SHADER_DELTA=id:%u from:%s to:%s\n",change.id,change.original,change.replaced);
+        ++count;
+    }
+    std::printf("NW21_DIAGNOSTIC_VARIANT=%s baseline_package_sha256:%s modified_shaders:%u\n",
+                mode,nw21probe::packageSha,count);
+    return true;
+}
+
+constexpr std::array<std::uint32_t,7> probeTicks{2'798'143u,2'962'292u,3'126'438u,
+        3'620'240u,6'747'444u,7'405'731u,10'121'165u};
+int profileWarm(Player& player, nw::platform::Win32Window& window, const Media& media) {
+    const auto hwnd=static_cast<HWND>(window.NativeHandle());
+    for (const auto tick:probeTicks) {
+        for (unsigned repeat=0;repeat<9u;++repeat) {
+            if (!window.PumpMessages() || escape(hwnd) || GetForegroundWindow()!=hwnd)
+                return static_cast<int>(Status::PresentationOccluded);
+            const auto code=present(player,hwnd,tick);
+            if (code!=Status::Success) return graphicsFailure(player,"warm_probe",code,tick,kSegmentCount);
+            if (repeat==0u && !reportNative(player,hwnd,tick,media.loaded.package_sha256))
+                return static_cast<int>(Status::PresentationFailed);
+            std::printf("NW21_WARM_SAMPLE=tick:%u index:%u measured:%u\n",tick,repeat,repeat>=2u?1u:0u);
+        }
+    }
+    return static_cast<int>(player.shutdown());
+}
+
+struct PresentStep { std::uint64_t tick; std::size_t cue; LONGLONG qpc; };
+#endif
+
 int verifyGraphics(Player& player, nw::platform::Win32Window& window,
                    std::size_t selection) {
     const auto hwnd = static_cast<HWND>(window.NativeHandle());
@@ -600,8 +662,22 @@ int verifyGraphics(Player& player, nw::platform::Win32Window& window,
     return 0;
 }
 
-int play(Player& player, nw::platform::Win32Window& window, const Media& media) {
+int play(Player& player, nw::platform::Win32Window& window, const Media& media
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+         , bool sampleCadence=false
+#endif
+         ) {
     const auto hwnd = static_cast<HWND>(window.NativeHandle());
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    // Capture only after successful app Presents. No printing or blocking
+    // GPU timestamp queries in the render loop. Not display scanout timing.
+    std::vector<PresentStep> history;
+    LARGE_INTEGER qpcFrequency{}, qpc{};
+    if (sampleCadence) {
+        if (!QueryPerformanceFrequency(&qpcFrequency) || qpcFrequency.QuadPart<=0) return static_cast<int>(Status::ComputeVerificationFailed);
+        history.reserve(262144u);
+    }
+#endif
     cube::PlaybackCursor<Cue> cursor(kSchedule, scoreEnd, presentationEnd, media.closingCaption);
     const auto first = cursor.plan(0);
     if (first.step != cube::Step::Frame)
@@ -664,6 +740,17 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media) 
             result = static_cast<int>(Status::ComputeVerificationFailed);
             break;
         }
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+        if (sampleCadence) {
+            if (GetForegroundWindow()!=hwnd || !QueryPerformanceCounter(&qpc) ||
+                history.size()>=history.capacity()) {
+                result=static_cast<int>(Status::ComputeVerificationFailed);
+                outcome="cadence_capture_incomplete";
+                break;
+            }
+            history.push_back({observed,next.segment,qpc.QuadPart});
+        }
+#endif
         drawn = observed;
         if (segment != next.segment) {
             segment = next.segment;
@@ -678,6 +765,15 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media) 
         outcome = "graphics_shutdown_failed";
         result = graphicsFailure(player, "playback_shutdown", retired, observed, segment);
     }
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    if (sampleCadence) {
+        std::printf("NW21_CADENCE=app_present_return qpc_frequency:%lld count:%zu\n",
+                    static_cast<long long>(qpcFrequency.QuadPart),history.size());
+        for (const auto& step:history)
+            std::printf("NW21_APP_PRESENT=%llu,%zu,%lld\n",static_cast<unsigned long long>(step.tick),step.cue,
+                        static_cast<long long>(step.qpc));
+    }
+#endif
     const auto underruns = audio.observed_underruns();
     const auto discontinuities = audio.clock_discontinuities();
     if (std::strcmp(outcome, "natural") == 0 && (underruns || discontinuities || audio.failed())) {
@@ -703,7 +799,23 @@ int main(int argc, char** argv) {
     const bool software = argc == 4 && std::strcmp(argv[3],"--allow-software-adapter") == 0;
     const bool native = (argc == 3 || software) && std::strcmp(argv[1],"--verify-native") == 0 &&
                         argv[2][0] != '\0';
-    if (argc != 1 && !assetsOnly && !graphics && !native) return static_cast<int>(Status::InvalidArguments);
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    const bool assetsProbe=argc==2 && std::strcmp(argv[1],"--verify-probe-assets")==0;
+    std::uint32_t fixedTick=0;
+    const bool single=argc==4 && std::strcmp(argv[1],"--capture-native-tick")==0 &&
+                      parseTick(argv[2],fixedTick) && argv[3][0]!='\0';
+    const bool variantCapture=argc==5 && std::strcmp(argv[1],"--capture-native-variant")==0 &&
+                              parseTick(argv[3],fixedTick) && argv[4][0]!='\0';
+    const bool warmProbe=argc==3 && std::strcmp(argv[1],"--profile-native-variant")==0 &&
+                         (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"trace-witness")==0 ||
+                          std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
+    const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
+                       (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
+#else
+    constexpr bool warmProbe=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
+#endif
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !cadence)
+        return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
         const auto* end = argv[2] + std::strlen(argv[2]);
@@ -714,6 +826,19 @@ int main(int argc, char** argv) {
     Media media;
     if (!loadMedia(media,native)) return static_cast<int>(Status::PackageValidationFailed);
     if (assetsOnly) return verifyAssets(media);
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    if (assetsProbe) {
+        const auto originals=media.loaded.package.shaders;
+        for (auto mode:nw21probe::modes) {
+            media.loaded.package.shaders=originals;
+            if (!applyProbe(media,mode)) return static_cast<int>(Status::PackageValidationFailed);
+        }
+        std::puts("NW21_PROBE_ASSETS=verified hardware:not_run");
+        return 0;
+    }
+    if ((variantCapture || warmProbe || cadence) && !applyProbe(media,argv[2]))
+        return static_cast<int>(Status::PackageValidationFailed);
+#endif
 
     // Win32 geometry must be physical pixels even at non-100% UI scale. The
     // GUI thread and the window it creates share per-monitor awareness;
@@ -753,14 +878,20 @@ int main(int argc, char** argv) {
     config.presentation_window = hwnd;
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
-    config.profile_gpu_stages = native; // real command queue timestamp spans; never normal playback
-    config.wait_for_gpu_each_frame = graphics || native;
+    config.profile_gpu_stages = native || warmProbe; // real command queue timestamp spans; never normal playback
+    config.wait_for_gpu_each_frame = graphics || native || warmProbe;
     Player player(config);
     const auto status = player.initialize(media.loaded.package);
     if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kSegmentCount);
     media.loaded.package = {}; // PackagePlayer now owns the single decoded program.
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    if (single) return captureTick(player,window,media,fixedTick,argv[3]);
+    if (variantCapture) return captureTick(player,window,media,fixedTick,argv[4]);
+    if (warmProbe) return profileWarm(player,window,media);
+    if (cadence) return play(player,window,media,true);
+#endif
     if (native) return verifyNative(player,window,media,argv[2]);
     return graphics ? verifyGraphics(player, window, selection) : play(player, window, media);
 }

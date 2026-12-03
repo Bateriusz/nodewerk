@@ -615,6 +615,24 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
             nw_add_cube_profile(nw_cube_player "${NW_CUBE_ASSETS}")
             nw_add_cube_profile(nw_cube_player_1440p "${NW_CUBE_ASSETS_1440P}")
             nw_add_cube_profile(nw_cube_player_2160p "${NW_CUBE_ASSETS_2160P}")
+            # Optional measurement EXEs only. Bind their diagnostic baseline NWP
+            # and offline, package-bound DXIL. No run-time compiler or file load.
+            foreach(nw_probe_height IN ITEMS 1080 1440 2160)
+                set(nw_probe_key "NW21_PROBE_${nw_probe_height}P")
+                set(${nw_probe_key} "" CACHE PATH "Directory with nw21_probe_variants.h; empty disables the diagnostic target")
+                if(${nw_probe_key})
+                    # A QHD probe may deliberately embed the prior filter for
+                    # comparison, never the resources from the ordinary player.
+                    set(nw_probe_assets "${${nw_probe_key}}")
+                    if(NOT EXISTS "${nw_probe_assets}/cube_assets.rc" OR
+                       NOT EXISTS "${nw_probe_assets}/nw21_probe_variants.h")
+                        message(FATAL_ERROR "Missing matching diagnostic Cube assets or header")
+                    endif()
+                    set(nw_probe_target "nw_cube_probe_${nw_probe_height}p")
+                    nw_add_cube_profile(${nw_probe_target} "${nw_probe_assets}")
+                    target_compile_definitions(${nw_probe_target} PRIVATE NW21_DIAGNOSTIC_VARIANTS=1)
+                endif()
+            endforeach()
         endif()
         if(NW_GENERATED_PLAYER_AUDIO)
             target_compile_definitions(nw05_generated_player PRIVATE

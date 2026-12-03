@@ -1,0 +1,81 @@
+"""Portable guardrails for optional, fixed-input, non-shipping measurements."""
+from dataclasses import dataclass, replace
+from itertools import product
+from pathlib import Path
+import sys
+import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
+import nw21_primary_diagnostic as probe
+
+
+def test_replica_reorder_retains_tie_ids_grazing_and_all_original_events():
+    source=(ROOT/'shaders/nw13/film_partition.hlsl').read_text()
+    tagged=source+'\nbool traceObject('
+    near=probe.variant_source(tagged,'near-first')
+    assert near[:near.index('bool tracePartition(')]==tagged[:tagged.index('bool tracePartition(')]
+    assert near[near.index('float3 o=localOrigin'):]==tagged[tagged.index('float3 o=localOrigin'):]
+    assert 'replica=cell.y+partitionRepeats.y*(cell.x+partitionRepeats.x*cell.z);' in near
+    # Noncubic dimensions detect transposed axes; +/-0 are grazing and do
+    # not flip. Tied covered boundary hits must retain the original replica ID.
+    dims=(3,2,4);rx,ry,rz=dims
+    for direction in product((1.,-1.,0.,-0.),repeat=3):
+        ordered=[]
+        for i in range(rx*ry*rz):
+            a=((i//ry)%rx,i%ry,i//(rx*ry))
+            x,y,z=(n-1-c if d<0 else c for c,n,d in zip(a,dims,direction,strict=True))
+            ordered.append(y+ry*(x+rx*z))
+        assert sorted(ordered)==list(range(rx*ry*rz))
+        events=[[(2 if n in (1,3,7) else 4,n,k) for k in (0,1)] for n in ordered]
+        assert min(e for tile in events for e in tile)==(2,1,0)
+
+
+def test_trace_witness_removes_only_direct_color_and_keeps_surface_inputs():
+    src='uint sliceTint;\n'+probe.SHADE+'\nwriteDepth(hit.distance); writeNormal(hit.normal);'
+    new=probe.variant_source(src,'trace-witness')
+    assert probe.SHADE not in new and 'hit.position' in new and 'hit.localHit' in new
+    assert 'hit.objectId' in new and 'hit.sliceTint' in new and new.endswith('writeNormal(hit.normal);')
+    with pytest.raises(ValueError): probe.variant_source(src+src,'trace-witness')
+    with pytest.raises(ValueError): probe.variant_source(src,'unsupported')
+
+
+def test_deltas_bound_to_original_shader_id_and_immutable_package_fields(tmp_path):
+    @dataclass(frozen=True)
+    class Shader: shader_id:int;blob:bytes;entry_point:str='fixed'
+    @dataclass(frozen=True)
+    class Cap: compiler_fingerprint:str='x';profile_fingerprint:str='y';features:int=4
+    @dataclass(frozen=True)
+    class Package: shaders:tuple;capability:Cap;resources:tuple
+    base=Package((Shader(83,b'old'),Shader(84,b'keep')),Cap(),('original',))
+    candidate=replace(base,shaders=(Shader(83,b'new'),base.shaders[1]))
+    delta=probe.ao_delta(base,candidate,'orientation')
+    [change]=delta
+    assert change.id==83 and change.original==probe.digest(b'old')
+    header=tmp_path/'nw21_probe_variants.h'
+    probe.write_header(header,'a'*64,('baseline','ao-orientation'),delta)
+    h=header.read_text()
+    assert probe.digest(b'new') in h and probe.digest(b'old') in h and 'a'*64 in h
+    for bad in (replace(candidate,resources=('modified',)),
+                replace(candidate,capability=replace(base.capability,features=0)),
+                replace(candidate,shaders=(Shader(84,b'new'),base.shaders[1])),
+                replace(candidate,shaders=(Shader(83,b'new','other'),base.shaders[1])),
+                replace(candidate,shaders=())):
+        with pytest.raises(ValueError): probe.ao_delta(base,bad,'orientation')
+
+
+def test_unique_pr_guard_never_profiles_in_ci_or_changes_production_seal():
+    yaml=(ROOT/'.github/workflows/ci.yml').read_text()
+    a=yaml.index('    # Separate temporary physical-probe delivery;')
+    b=yaml.index('    - name: Seal native-common payload',a)
+    block=yaml[a:b]
+    guards=[line for line in block.splitlines() if line.strip().startswith('if:')]
+    assert len(guards)==2 and guards[0]==guards[1]
+    assert all(term in guards[0] for term in ("github.event_name == 'pull_request'","number == 70",
+        "github.repository == 'Bateriusz/nodewerk'","head.repo.full_name == github.repository",
+        "github.head_ref == 'nw21/native-cube-resolution-profiles'","cube_target.profiles[0] == '1080p'"))
+    assert yaml.index('    - name: Seal 2160p Cube payload')<a
+    impl=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
+    assert '--verify-probe-assets' in impl and 'powershell.exe' in impl
+    assert '--profile-native-variant' not in impl and '--play-cadence-variant' not in impl
+    assert 'git(\'rev-parse\',head+\'^{tree}\')!=tree' in impl

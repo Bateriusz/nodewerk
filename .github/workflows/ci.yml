@@ -548,6 +548,22 @@ jobs:
         path: build/cube-delivery-2160p/
         if-no-files-found: error
         retention-days: 7
+    # Separate temporary physical-probe delivery; do not profile in hosted CI.
+    - name: Build optional NW-21 physical probes from the sealed profile inputs
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      env:
+        NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      shell: pwsh
+      run: |
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-nw21-diagnostics-${{ github.event.pull_request.head.sha }}
+        path: build/cube-probe-delivery/
+        if-no-files-found: error
+        retention-days: 7
     - name: Seal native-common payload
       run: python tools/ci/payload.py seal native-common "build/current-production"
       id: product
