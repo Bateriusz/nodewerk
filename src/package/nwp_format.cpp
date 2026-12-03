@@ -3310,8 +3310,12 @@ bool ValidateCueFilm(const Package& package) {
         const auto suffix = name.substr(prefix.size());
         if (suffix.empty() || suffix.front() == '0') return false;
         std::uint32_t id = 0u;
-        const auto parsed = std::from_chars(suffix.begin(), suffix.end(), id);
-        if (parsed.ec != std::errc{} || parsed.ptr != suffix.end() || id < 16u ||
+        // from_chars accepts pointers, not the implementation-defined
+        // string_view iterator (which is a wrapper under MSVC).
+        const char* const first = suffix.data();
+        const char* const last = first + suffix.size();
+        const auto parsed = std::from_chars(first, last, id);
+        if (parsed.ec != std::errc{} || parsed.ptr != last || id < 16u ||
             !resource(id, "input", "srv", 0u, "DXGI_FORMAT_R32_UINT", p.value.size()) ||
             !scene.try_emplace(id, &p.value).second) return false;
         upload_ids.insert(id);
