@@ -480,11 +480,11 @@ class StudioWindow:
         timeline_frame = ttk.Frame(graph_frame)
         timeline_frame.pack(fill=tk.X)
         ttk.Label(timeline_frame, text="Timeline").pack(side=tk.LEFT)
-        duration = self.application.session.timeline_duration() or 960_000
+        duration = self.application.session.last_drawable_tick()
         self.timeline = tk.Scale(
             timeline_frame,
             from_=0,
-            to=duration,
+            to=960_000 if duration is None else duration,
             orient=tk.HORIZONTAL,
             resolution=800,
             command=self._on_timeline,
@@ -649,10 +649,14 @@ class StudioWindow:
         # Do not keep the range of the first graph opened at startup.
         from nw20_composition import is_composition
         session = self.application.session
-        end = session.timeline_duration() or 960_000
-        resolution = 1 if is_composition(session.document) else 800
+        endpoint = session.last_drawable_tick()
+        end = 960_000 if endpoint is None else endpoint
+        composition = is_composition(session.document)
+        resolution = 1 if composition else 800
         if float(self.timeline.cget("to")) != end or float(self.timeline.cget("resolution")) != resolution:
             self.timeline.configure(to=end, resolution=resolution)
+        if composition and self.timeline.get() != session.timeline_tick:
+            self.timeline.set(session.timeline_tick)
 
     def refresh(self) -> None:
         self._sync_timeline_extent()

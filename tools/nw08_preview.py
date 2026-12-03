@@ -522,7 +522,7 @@ def _preview_voice_budget(artifact: Any) -> int | None:
 
 
 def _export_preview_identities(
-    artifact: Any,
+    package: Any, manifest: Mapping[str, Any],
 ) -> tuple[str, str, dict[str, str]]:
     """Derive the actual generated shader/binding identities of an export.
 
@@ -530,7 +530,6 @@ def _export_preview_identities(
     model: shader rows are the export manifest's compiled specializations and
     bindings are the emitted package resource/root-signature descriptors.
     """
-    manifest = getattr(artifact, "manifest", {}) or {}
     shader_rows = manifest.get("shaders") or []
     canonical_shaders: list[dict[str, Any]] = []
     node_entries: dict[str, list[str]] = {}
@@ -571,7 +570,6 @@ def _export_preview_identities(
             ),
         }
     )
-    package = getattr(artifact, "package", None)
     resources = (
         [resource.to_dict() for resource in package.resources]
         if package is not None
@@ -756,7 +754,15 @@ class RuntimePackageExporter:
         height: int,
         audio_song_payload: bytes | None = None,
     ) -> PreviewExportBundle:
+        from nw20_composition import is_composition
+
         work_directory.mkdir(parents=True, exist_ok=True)
+        if is_composition(document):
+            if self.mode != "package-host" or audio_song_payload is not None:
+                raise PreviewError(
+                    "whole-film preview requires the native package host and the graph-authored score"
+                )
+            return self._export_composition(document, work_directory / "export")
         graph_path = work_directory / "edited-preview.nwgraph"
         graph_path.write_text(
             emit_graph_text(document), encoding="utf-8", newline="\n"
@@ -778,10 +784,12 @@ class RuntimePackageExporter:
             **({"audio_song_payload": audio_song_payload}
                if audio_song_payload is not None else {}),
         )
-        artifact = result.artifacts[nwp_package.COMMON_PROFILE_ID]
+        artifact = result.artifacts.get(nwp_package.COMMON_PROFILE_ID)
+        if artifact is None:
+            raise PreviewError("preview export did not produce the Common artifact")
         package_sha = hashlib.sha256(artifact.package_bytes).hexdigest()
         shader_identity, binding_identity, node_shader_identities = (
-            _export_preview_identities(artifact)
+            _export_preview_identities(artifact.package, artifact.manifest)
         )
         capture_width, capture_height = _package_capture_dimensions(
             artifact.package,
@@ -822,6 +830,60 @@ class RuntimePackageExporter:
             node_shader_identities=node_shader_identities,
             export_report=result.to_dict(),
             reconstruction_mode=settings.reconstruction_mode,
+        )
+
+    def _export_composition(
+        self, document: nw03_compiler.GraphDocument, output_directory: Path,
+    ) -> PreviewExportBundle:
+        # The edited graph is already a private snapshot. Pass it directly to
+        # normal composition export so relative peers remain bound to its
+        # original project. Do not copy untrusted peers or reopen the old graph.
+        result = nw05_export.export_film_composition(
+            document, output_directory, settings=self.settings,
+            dxc_executable=self.dxc_executable, optimization=self.optimization,
+            cache_dir=self.cache_dir, allow_test_payloads=self.allow_test_payloads,
+        )
+        report = result.report
+        package_path = output_directory / "the_cube.nwp"
+        try:
+            if output_directory.is_symlink() or package_path.is_symlink() or not package_path.is_file():
+                raise OSError("whole-film package is absent or not a regular local artifact")
+            with package_path.open("rb") as stream:
+                data = stream.read(nwp_package.MAX_PACKAGE_BYTES + 1)
+            digest = hashlib.sha256(data).hexdigest()
+            if (
+                len(data) > nwp_package.MAX_PACKAGE_BYTES
+                or report.get("format") != "nwgraph.film-composition-export"
+                or report.get("native_packages") != 1
+                or report.get("standalone_cue_builds") != 0
+                or report.get("package_bytes") != len(data)
+                or report.get("package_sha256") != digest
+                or result.common_artifact_key != digest
+            ):
+                raise ValueError("whole-film package disagrees with the export receipt")
+            package = nwp_package.decode_package(data)
+            if (
+                package.capability.profile_id != nwp_package.COMMON_PROFILE_ID
+                or not any(insn.opcode == "frame.select_cue" for insn in package.frame)
+                or not package.audio_song
+                or hashlib.sha256(package.audio_song).hexdigest() != report.get("score_sha256")
+            ):
+                raise ValueError("whole-film package is not the graph-authored Common production")
+        except (OSError, ValueError) as exc:
+            raise PreviewError(
+                f"invalid whole-film preview artifact: {exc}", getattr(exc, "diagnostics", []),
+            ) from exc
+        shader_identity, binding_identity, node_shader_identities = (
+            _export_preview_identities(package, report)
+        )
+        capture_width, capture_height = _package_capture_dimensions(
+            package, fallback_width=0, fallback_height=0,
+        )
+        return PreviewExportBundle(
+            package_sha256=digest, package_path=package_path,
+            capture_width=capture_width, capture_height=capture_height,
+            shader_identity=shader_identity, binding_identity=binding_identity,
+            node_shader_identities=node_shader_identities, export_report=result.to_dict(),
         )
 
 
@@ -1656,9 +1718,12 @@ class WindowsRuntimePreviewBackend:
         height: int,
         audio_song_payload: bytes | None = None,
     ) -> str:
+        from nw20_composition import is_composition
+        source = document.source_name if is_composition(document) else ""
         return sha256_value(
             {
                 "domain": "nw08.preview.session-document.v1",
+                **({"composition_source": source} if source else {}),
                 **({"song_sha256": hashlib.sha256(audio_song_payload).hexdigest()}
                    if audio_song_payload is not None else {}),
                 "semantic_digest": editor_semantic_digest(document)[0],
@@ -2361,9 +2426,13 @@ class PreviewPipeline:
                 self.queue.note_snapshot(self.session.semantic_digest)
             document = copy.deepcopy(self.session.document)
             token = self.queue.submit(semantic_digest=self.session.semantic_digest)
+            from nw20_composition import is_composition
+            preview_tick = self.session.timeline_tick if tick is None else int(tick)
+            if is_composition(document):
+                preview_tick = self.session.limit_timeline_tick(preview_tick)
             job = _PendingPreviewJob(
                 token=token,
-                tick=self.session.timeline_tick if tick is None else int(tick),
+                tick=preview_tick,
                 width=self.width,
                 height=self.height,
                 backend=backend or self.backend,

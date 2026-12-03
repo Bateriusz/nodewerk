@@ -3,10 +3,6 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 import subprocess
-import sys
-
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import audio_trajectory
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY="ci/production-targets.v1.json"
@@ -96,6 +92,11 @@ def _whole_film(rule, read, index, refs):
     add(rule["graph"],"runtime-graph")
     add(rule["score"],"runtime-score")
     if rule["score"] == "productions/nw20/the_cube_b.song.json":
+        # The trusted legacy delivery bridge overlays only tools/ci onto
+        # historical source trees. Require the v4 helper only for a v4 target.
+        import sys
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+        import audio_trajectory
         for name,_,_,_ in audio_trajectory.chunk_plan(read(rule["score"])):
             add(str(PurePosixPath(rule["score"]).parent / name), "runtime-score-controls")
     add(rule["titles"],"runtime-title-masks")

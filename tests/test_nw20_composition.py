@@ -168,13 +168,18 @@ def test_studio_and_cli_export_receive_the_same_edited_whole_graph(tmp_path, mon
         # A window opened first on a 960k-tick proof must adopt this graph's
         # exact sample range on File/Open and after clip/coda edits.
         from types import SimpleNamespace
-        scale={"to":960000,"resolution":800}
-        window=SimpleNamespace(application=application,timeline=SimpleNamespace(cget=scale.get,configure=scale.update))
+        scale={"to":960000,"resolution":800,"value":0}
+        window=SimpleNamespace(application=application,timeline=SimpleNamespace(
+            cget=scale.get,configure=scale.update,get=lambda:scale["value"],
+            set=lambda tick:scale.update(value=tick)))
         nw08_gui.StudioWindow._sync_timeline_extent(window)
-        assert scale=={"to":108000,"resolution":1}
+        assert scale=={"to":107999,"resolution":1,"value":0}
+        assert application.session.timeline_duration()==108000
+        actions.scrub(108000)
         apply_edits(actions)
         nw08_gui.StudioWindow._sync_timeline_extent(window)
-        assert scale=={"to":92500,"resolution":1}
+        assert scale=={"to":92499,"resolution":1,"value":92499}
+        assert application.session.timeline_duration()==92500
         observed=actions.export_to(tmp_path/"gui")
         assert observed["delivery_state"]=="whole-film-package"
         assert project.read_bytes()==unchanged  # export includes unsaved changes

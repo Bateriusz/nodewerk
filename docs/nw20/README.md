@@ -32,9 +32,11 @@ The first four of these shots declare higher per-shot work budgets for their
 partition or displacement traversal.
 
 The [editable production](assignment-03.md) binds all fifteen cue programs,
-the continuous score, eight timed source overlays and the two-second Nodewerk
-credit into one native package for the [standalone player](playback.md). Physical A/V
-verification and owner acceptance remain open.
+the [continuous score](score.md), eight timed source overlays and the mirrored
+Nodewerk remake credit into one native package for the [standalone player](playback.md).
+The credit shares the original closing caption's exposure; there is no separate
+tail. The owner accepted the revised outro in the earlier A build. Physical
+playback of the rebuild with the selected B score is a separate check.
 
 ## Baseline and evidence
 
@@ -208,8 +210,10 @@ coverage. Derive the target using the actual NW-18 interfaces.
 ## Full-film verification
 
 The complete artifact is delivered from PR #68 for evaluation on the owner's RTX.
-The release workflow verifies the embedded packages and two-second silent tail.
-See the [playback and comparison notes](playback.md) for what was checked offline.
+The release workflow checks one embedded package, the score across cuts 4 and 5,
+the paired closing captions, and the original exclusive endpoint at 10,368,023
+samples without a silent coda. See [playback](playback.md) for offline checks
+and what still needs the target GPU and audio endpoint.
 
 ## Provenance
 

@@ -676,7 +676,9 @@ class GraphEditorSession:
         max_undo: int = 128,
     ):
         self._document = copy.deepcopy(document)
-        self._source_path = Path(source_path) if source_path else None
+        self._source_path = Path(source_path).absolute() if source_path else None
+        if self._source_path is not None:
+            self._document.source_name = str(self._source_path)
         self._max_undo = max(1, int(max_undo))
         self._undo: list[_EditorSnapshot] = []
         self._redo: list[_EditorSnapshot] = []
@@ -853,10 +855,7 @@ class GraphEditorSession:
             raise EditorError("timeline tick must be an integer")
         if tick < 0:
             raise EditorError("timeline tick must be non-negative")
-        duration = self.timeline_duration()
-        if duration is not None and tick > duration:
-            tick = duration
-        self._timeline_tick = tick
+        self._timeline_tick = self.limit_timeline_tick(tick)
         return EditResult(
             valid=True,
             semantic_digest=self._digest,
@@ -1113,6 +1112,18 @@ class GraphEditorSession:
                     continue
         return None
 
+    def last_drawable_tick(self) -> int | None:
+        from nw20_composition import is_composition
+        duration = self.timeline_duration()
+        if duration is not None and is_composition(self._document):
+            # Whole-film cuts use half-open ranges; the endpoint is for transport.
+            return max(0, duration - 1)
+        return duration
+
+    def limit_timeline_tick(self, tick: int) -> int:
+        limit = self.last_drawable_tick()
+        return tick if limit is None else min(tick, limit)
+
     def timeline_state(self) -> TimelineState:
         tick = self._timeline_tick
         duration = self.timeline_duration() or tick
@@ -1173,6 +1184,7 @@ class GraphEditorSession:
             except FileNotFoundError:
                 pass
         self._source_path = destination
+        self._document.source_name = str(destination)
         return destination
 
     # -- export via the existing compiler/export/package path -------------
@@ -1406,6 +1418,7 @@ class GraphEditorSession:
         closure = invalidated_closure(parsed, changed)
         self._push_undo()
         self._document = parsed
+        self._timeline_tick = self.limit_timeline_tick(self._timeline_tick)
         self._hashes = new_hashes
         self._digest = new_digest
         self._digest_provenance = status.provenance
@@ -1440,8 +1453,10 @@ class GraphEditorSession:
 
     def _restore(self, snapshot: _EditorSnapshot) -> EditResult:
         self._document = copy.deepcopy(snapshot.document)
+        if self._source_path is not None:
+            self._document.source_name = str(self._source_path)
         self._selection = tuple(snapshot.selection)
-        self._timeline_tick = snapshot.timeline_tick
+        self._timeline_tick = self.limit_timeline_tick(snapshot.timeline_tick)
         self._hashes = structural_hashes(self._document)
         previous_digest = self._digest
         status = semantic_digest_status(self._document)
