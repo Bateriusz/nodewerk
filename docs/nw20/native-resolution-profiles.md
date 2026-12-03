@@ -60,17 +60,21 @@ readbacks, code and device state add to those numbers.
 ## Native validation and playback
 
 Use a Windows display mode that exposes the complete native profile on one
-monitor. A larger native backbuffer can be **clipped by a smaller desktop**;
-native package shader size, client size, backbuffer size and unobscured
-desktop presentation are distinct. A clipped image is not a successful visual
-comparison. Keep the executable in the foreground during the playback test.
+monitor. The player keeps the primary monitor if it fits, otherwise chooses a
+fitting attached monitor deterministically. It does not downscale: it refuses
+visible playback if no monitor fits, and does not report a clipped client as
+successful native presentation. Package raster, actual client pixels, DXGI
+buffers, and desktop visibility are distinct. Keep the window in the
+foreground during the playback test.
 
 Run the exact extracted executable with `--verify-assets` first. The fixed-tick
 check `--verify-native <existing-output-directory>` runs the embedded package
 at 2,962,292 (`c_pre_d`, depth-aware partition scene) and 10,121,165 (both
-captions visible). It does not open audio. Compare the same ticks across all
-three captures using their native pixels and proportional landmarks, not a
-claim that an upscaled FHD image is the target. An explicit software-adapter
+captions visible). At the second tick the `NW21_CAPTION` checks must pass
+for **both** glyph masks in the actual display texture, not just for a
+nonuniform picture. The diagnostic does not open audio. Compare the same
+ticks across all three captures using native pixels and proportional
+landmarks, not an upscaled FHD image. An explicit software-adapter
 run is a native Direct3D software check only, not an RTX result.
 
 Then run the same exact executable without diagnostic flags. A complete run
@@ -87,3 +91,11 @@ desktop cadence. Record engine allocation bytes, fresh DXGI process-local
 available; do not infer those numbers from the resource descriptors. Hosted
 build/asset checks and portable decoder tests do not establish physical GPU,
 WASAPI or unoccluded desktop playback.
+
+For a developer-only software check of the compositor, run
+`python tests/nw21_compositor_software.py --dxc PATH --packages DIRECTORY`,
+where `DIRECTORY` contains the three ordinary profile export subdirectories
+and `PATH` points to the same DXC used to build them. This exercises the real
+shader math on Mesa llvmpipe over initialized test pixels and compares both
+captions against the real embedded title atlas. It is not Windows presentation
+or physical GPU evidence, and is not run in ordinary CI.

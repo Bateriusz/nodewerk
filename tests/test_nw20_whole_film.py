@@ -75,8 +75,15 @@ def test_native_profiles_preserve_authored_masks_cues_and_normalized_post():
         scale=height/1080
         atlas=whole.overlay_atlas(film,extent)
         assert struct.unpack_from("<7I",atlas)==(whole.ATLAS_MAGIC,9,10368023,10368023,9,width,height)
+        title_shader=whole.overlay_shader(extent).hlsl
+        assert f"id.x>={width}u || id.y>={height}u" in title_shader
+        assert f"id.y*{width}u+id.x" in title_shader
+        assert f"titleAtlas[5]!={width}u || titleAtlas[6]!={height}u" in title_shader
         if name=="1080p":
             assert atlas==reference_atlas
+            assert title_shader==(ROOT/"shaders/nw13/film_composition.hlsl").read_text(encoding="utf-8")
+        else:
+            assert title_shader!=whole.overlay_shader().hlsl
         margins=[]
         for row in (7,8):
             begin,end,x,y,w,h,offset,fade_in,fade_out,_=whole.ATLAS_TITLE.unpack_from(atlas,28+row*40)

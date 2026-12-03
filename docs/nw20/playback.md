@@ -11,8 +11,9 @@ title masks and one remake-credit overlay. The production source is
 The three standalone ZIPs contain `the-cube.exe` (1080p), `the-cube-1440p.exe`
 (QHD), or `the-cube-2160p.exe` (4K UHD). In all commands below, use the actual
 executable name in that ZIP. Use a matching Windows desktop mode and keep its
-window in the foreground. With a smaller desktop the native client can be
-clipped even when the backbuffer has the correct dimensions.
+window in the foreground. The player selects a fitting attached monitor
+(primary when it fits) and refuses visible playback if none fully contains
+the native client; it never stretches a lower-resolution raster.
 
 For the exact-image check, create a fresh evidence folder and run the paired
 fixed ticks on the chosen adapter. For example, from the extracted UHD ZIP:
@@ -26,8 +27,9 @@ $evidence = New-Item -ItemType Directory ("cube-evidence-" + (Get-Date -Format y
 ```
 
 The first command produces `2962292.ppm` (`c_pre_d`) and `10121165.ppm`
-(the paired outro caption), verifies real presents and records the actual
-client/backbuffer/output dimensions, monitor fit and device timings. A run
+(the paired outro caption), verifies real presents and both caption masks,
+and records actual client/backbuffer/output dimensions, monitor fit and
+device timings. A run
 with `--allow-software-adapter` is physical evidence only if the selected
 adapter is in fact a physical GPU; check the logged adapter. The ordinary
 run separately exercises WASAPI and natural completion.

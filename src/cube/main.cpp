@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <iterator>
 #include <optional>
 #include <span>
@@ -141,9 +142,17 @@ std::uint32_t word(const std::vector<std::uint8_t>& bytes, std::size_t index) {
            (std::uint32_t(bytes[i + 2]) << 16u) | (std::uint32_t(bytes[i + 3]) << 24u);
 }
 
+struct GlyphRow {
+    cube::GlyphArea area;
+    std::vector<std::uint8_t> mask;
+};
+using OutroGlyphs = std::array<GlyphRow,2>;
+
 bool verifyAtlasHeader(const nw::package::Package& package,
-                       std::optional<cube::CaptionExposure>* closing = nullptr) {
+                       std::optional<cube::CaptionExposure>* closing = nullptr,
+                       OutroGlyphs* glyphs = nullptr) {
     if (closing) closing->reset();
+    if (glyphs) *glyphs = {};
     const auto descriptor = std::find_if(package.resources.begin(), package.resources.end(),
         [](const auto& x) { return x.resource_id == titleAtlasResource; });
     const auto source = std::find_if(package.parameters.begin(), package.parameters.end(),
@@ -167,6 +176,7 @@ bool verifyAtlasHeader(const nw::package::Package& package,
         if (atlas.size() / 4u < right + 10u) return false;
         for (auto field : {0u, 1u, 7u, 8u})
             if (word(atlas, right + field) != word(atlas, left + field)) return false;
+        std::size_t ordinal = 0;
         for (auto row : {left, right}) {
             const auto start = std::uint64_t(word(atlas, row + 6u)) * 4u;
             const auto pixels = std::uint64_t(word(atlas, row + 4u)) * word(atlas, row + 5u);
@@ -174,6 +184,19 @@ bool verifyAtlasHeader(const nw::package::Package& package,
             const auto mask = std::span(atlas).subspan(static_cast<std::size_t>(start),
                                                        static_cast<std::size_t>(pixels));
             if (std::none_of(mask.begin(), mask.end(), [](auto value) { return value != 0; }))
+                return false;
+            if (glyphs) {
+                auto& g = (*glyphs)[ordinal++];
+                g.area = {word(atlas,row+2u),word(atlas,row+3u),
+                          word(atlas,row+4u),word(atlas,row+5u)};
+                g.mask.assign(mask.begin(),mask.end());
+            }
+        }
+        if (glyphs) {
+            const auto a = (*glyphs)[0].area, b = (*glyphs)[1].area;
+            // Each side must be a distinct stencil, not two aliases for the
+            // same group of pixels that would let one caption count twice.
+            if (std::uint64_t(a.x) + a.width > b.x || a.y != b.y || a.height != b.height)
                 return false;
         }
         const cube::CaptionExposure window{word(atlas, right), word(atlas, right + 1u),
@@ -208,9 +231,10 @@ struct Media {
     nw::player::PackageLoadResult loaded;
     nw::audio::Song song;
     std::optional<cube::CaptionExposure> closingCaption;
+    OutroGlyphs outroGlyphs;
 };
 
-bool loadMedia(Media& media) {
+bool loadMedia(Media& media, bool retainGlyphs = false) {
     const auto bytes = embeddedFilm();
     media.loaded = nw::player::LoadPackageFromBytes(bytes.data(), bytes.size());
     if (media.loaded.exit_code != Status::Success) {
@@ -220,7 +244,8 @@ bool loadMedia(Media& media) {
     }
     const auto& package = media.loaded.package;
     const auto& score = package.audio_song;
-    if (!verifyRenderProfile(package) || !verifyFrameProgram(package) || !verifyAtlasHeader(package, &media.closingCaption) ||
+    if (!verifyRenderProfile(package) || !verifyFrameProgram(package) || !verifyAtlasHeader(package, &media.closingCaption,
+                           retainGlyphs ? &media.outroGlyphs : nullptr) ||
         !score || nw::package::Sha256Hex(*score) != scoreSha256 ||
         !nw::audio::DecodeSong(score->data(), score->size(), media.song) ||
         media.song.duration_ticks != scoreEnd) {
@@ -330,7 +355,60 @@ int graphicsFailure(const Player& player, const char* phase, Status status,
     return static_cast<int>(status);
 }
 
+cube::Bounds bounds(const RECT& r) noexcept { return {r.left,r.top,r.right,r.bottom}; }
+
+struct SelectedMonitor {
+    HMONITOR handle = nullptr;
+    MONITORINFOEXW info{};
+    cube::MonitorViewport viewport{};
+    cube::Bounds client{};
+};
+
+bool attachedDesktopDisplay(const wchar_t* name) {
+    // EnumDisplayMonitors also reports invisible mirroring pseudo-monitors.
+    // Count only an attached display desktop device, not a mirror driver.
+    for (DWORD i = 0;; ++i) {
+        DISPLAY_DEVICEW device{};
+        device.cb = static_cast<DWORD>(sizeof(device));
+        if (!EnumDisplayDevicesW(nullptr,i,&device,0u)) return false;
+        if (std::wcscmp(device.DeviceName,name) == 0)
+            return (device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0 &&
+                   (device.StateFlags & DISPLAY_DEVICE_MIRRORING_DRIVER) == 0;
+    }
+}
+
+BOOL CALLBACK chooseMonitor(HMONITOR handle, HDC, LPRECT, LPARAM context) {
+    auto& chosen = *reinterpret_cast<SelectedMonitor*>(context);
+    MONITORINFOEXW info{};
+    info.cbSize = static_cast<DWORD>(sizeof(info));
+    if (!GetMonitorInfoW(handle,reinterpret_cast<MONITORINFO*>(&info))) return TRUE;
+    const cube::MonitorViewport view{bounds(info.rcMonitor), (info.dwFlags & MONITORINFOF_PRIMARY) != 0,
+                                    attachedDesktopDisplay(info.szDevice)};
+    const auto centered = cube::CenteredNativeClient(view,kProfile);
+    if (!centered) return TRUE;
+    const bool tie = chosen.handle && !cube::PreferMonitor(chosen.viewport,view) &&
+                                     !cube::PreferMonitor(view,chosen.viewport);
+    if (!chosen.handle || cube::PreferMonitor(view,chosen.viewport) ||
+        (tie && std::wcscmp(info.szDevice,chosen.info.szDevice) < 0))
+        chosen = {handle,info,view,*centered};
+    return TRUE;
+}
+
+bool windowFitsMonitor(HWND hwnd) {
+    RECT rect{};
+    MONITORINFO info{};
+    info.cbSize = static_cast<DWORD>(sizeof(info));
+    return GetWindowRect(hwnd,&rect) &&
+           GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONULL),&info) &&
+           cube::FitsMonitor(bounds(rect),bounds(info.rcMonitor));
+}
+
 Status present(Player& player, HWND window, std::uint64_t sample) {
+    if (IsIconic(window) || !IsWindowVisible(window)) return Status::PresentationOccluded;
+    if (!windowFitsMonitor(window)) {
+        std::fputs("NW21_NATIVE_FAILURE=viewport_no_longer_fits_a_monitor\n",stderr);
+        return Status::PresentationFailed;
+    }
     const auto frames = player.frames_presented();
     auto status = player.renderAtTick(sample);
     if (status != Status::Success) return status;
@@ -343,8 +421,8 @@ Status present(Player& player, HWND window, std::uint64_t sample) {
 }
 
 // Observe the package output, the D3D display texture, every flip buffer and
-// the HWND independently. A large borderless window is valid on a smaller
-// desktop; monitor_contains_client is a geometry fact, not a scanout claim.
+// the HWND independently. Visible playback requires the native client to
+// fit its monitor; this validates desktop geometry, not physical scanout.
 bool reportNative(const Player& player, HWND hwnd, std::uint64_t sample,
                   const std::string& digest) {
     nw::player::NativePresentationSnapshot actual;
@@ -394,7 +472,7 @@ bool reportNative(const Player& player, HWND hwnd, std::uint64_t sample,
         std::printf("NW21_DXGI_LOCAL=process_usage_bytes:%llu process_budget_bytes:%llu\n",
                     U64(actual.local_usage),U64(actual.local_budget));
     else std::puts("NW21_DXGI_LOCAL=unavailable");
-    return native;
+    return native && contained;
 }
 
 bool escape(HWND window) {
@@ -404,10 +482,24 @@ bool escape(HWND window) {
 // CREATE_NEW prevents silently replacing a prior evidence frame. P6 is an
 // unscaled lossless RGB view of the copied RGBA8 display texture (not a
 // desktop screenshot). The logged digest covers the original RGBA bytes.
-bool captureNative(Player& player, const char* directory, std::uint32_t sample) {
+bool captureNative(Player& player, const char* directory, std::uint32_t sample,
+                   const OutroGlyphs* glyphs) {
     std::vector<std::uint8_t> pixels;
     if (player.readbackDisplayOutput(&pixels) != Status::Success ||
         pixels.size() != kProfile.w * kProfile.h * 4u) return false;
+    if (glyphs) {
+        bool verified = true;
+        for (std::size_t i = 0; i < glyphs->size(); ++i) {
+            const auto& row = (*glyphs)[i];
+            const auto e = cube::VerifyOpaqueGlyphs(kProfile,row.area,row.mask,pixels);
+            std::printf("NW21_CAPTION=tick:%u row:%s area:%u,%u,%u,%u "
+                        "opaque_white:%u opaque_total:%u clear_contrast:%u clear_total:%u passed:%u\n",
+                        sample,i == 0 ? "left" : "right",row.area.x,row.area.y,row.area.width,row.area.height,
+                        e.opaqueWhite,e.opaque,e.clearContrast,e.clear,e.passed()?1u:0u);
+            verified = verified && e.passed();
+        }
+        if (!verified) return false;
+    }
     const auto rgbaDigest = nw::package::Sha256Hex(pixels);
     bool different = false;
     std::array<std::uint8_t,3> first{pixels[0],pixels[1],pixels[2]};
@@ -451,13 +543,13 @@ int verifyNative(Player& player, nw::platform::Win32Window& window,
         const auto sample = samples[i];
         const auto segment = segments[i];
         if (sample < segmentBegin(segment) || sample >= segmentEnd(segment) ||
-            (i == 1u && (!media.closingCaption || !media.closingCaption->clearly_visible(sample))))
+            (i == 1u && (!media.closingCaption || !media.closingCaption->fully_visible(sample))))
             return static_cast<int>(Status::PackageValidationFailed);
         if (!window.PumpMessages() || escape(hwnd)) return static_cast<int>(Status::PresentationFailed);
         const auto code = present(player,hwnd,sample);
         if (code != Status::Success) return graphicsFailure(player,"native_frame",code,sample,segment);
         if (!reportNative(player,hwnd,sample,media.loaded.package_sha256) ||
-            !captureNative(player,directory,sample))
+            !captureNative(player,directory,sample,i == 1u ? &media.outroGlyphs : nullptr))
             return graphicsFailure(player,"native_readback_or_output",Status::ComputeVerificationFailed,
                                    sample,segment);
     }
@@ -620,7 +712,7 @@ int main(int argc, char** argv) {
             return static_cast<int>(Status::InvalidArguments);
     }
     Media media;
-    if (!loadMedia(media)) return static_cast<int>(Status::PackageValidationFailed);
+    if (!loadMedia(media,native)) return static_cast<int>(Status::PackageValidationFailed);
     if (assetsOnly) return verifyAssets(media);
 
     // Win32 geometry must be physical pixels even at non-100% UI scale. The
@@ -631,6 +723,12 @@ int main(int argc, char** argv) {
                      static_cast<unsigned long>(GetLastError()));
         return static_cast<int>(Status::WindowCreationFailed);
     }
+    SelectedMonitor monitor;
+    if (!EnumDisplayMonitors(nullptr,nullptr,&chooseMonitor,reinterpret_cast<LPARAM>(&monitor)) ||
+        !monitor.handle) {
+        std::fprintf(stderr,"NW21_NATIVE_FAILURE=no_single_monitor_fits requested:%ux%u\n",kWidth,kHeight);
+        return static_cast<int>(Status::WindowCreationFailed);
+    }
     nw::platform::Win32Window window;
     nw::platform::WindowConfig windowConfig;
     windowConfig.width = kWidth;
@@ -639,6 +737,14 @@ int main(int argc, char** argv) {
     windowConfig.borderless = true;
     if (!window.Create(windowConfig)) return static_cast<int>(Status::WindowCreationFailed);
     const auto hwnd = static_cast<HWND>(window.NativeHandle());
+    if (!SetWindowPos(hwnd,nullptr,static_cast<int>(monitor.client.left),static_cast<int>(monitor.client.top),
+                      0,0,SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE) || !windowFitsMonitor(hwnd)) {
+        std::fputs("NW21_NATIVE_FAILURE=monitor_placement_no_longer_fits\n",stderr);
+        return static_cast<int>(Status::WindowCreationFailed);
+    }
+    const auto& screen = monitor.info.rcMonitor;
+    std::printf("NW21_MONITOR=device:%ls primary:%u bounds:%ld,%ld,%ld,%ld\n",
+        monitor.info.szDevice,monitor.viewport.primary?1u:0u,screen.left,screen.top,screen.right,screen.bottom);
     SetWindowTextW(hwnd, kWindowTitle);
 
     nw::player::PlayerConfig config;

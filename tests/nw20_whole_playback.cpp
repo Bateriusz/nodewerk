@@ -1,9 +1,11 @@
 #include "cube/whole_playback.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace {
 struct Cue {
@@ -37,6 +39,56 @@ int run() {
     static_assert(cube::FitsMonitor({-3840,-50,0,2110},{-3840,-50,0,2110}));
     static_assert(!cube::FitsMonitor({-960,-540,2880,1620},{0,0,1920,1080}));
     static_assert(!cube::FitsMonitor({0,0,0,0},{0,0,1920,1080}));
+    constexpr cube::MonitorViewport primary{{0,0,1920,1080}, true,true};
+    constexpr cube::MonitorViewport secondary{{-3840,-50,0,2110},false,true};
+    constexpr cube::MonitorViewport mirror{{0,0,7680,4320},false,false};
+    constexpr cube::MonitorViewport tertiary{{1920,0,5760,2160},false,true};
+    static_assert(cube::PreferMonitor(primary,secondary) && !cube::PreferMonitor(secondary,primary));
+    static_assert(cube::PreferMonitor(secondary,tertiary) && !cube::PreferMonitor(tertiary,secondary));
+    static_assert(cube::CenteredNativeClient(primary,fhd) && !cube::CenteredNativeClient(primary,qhd));
+    static_assert(!cube::CenteredNativeClient(primary,uhd) && !cube::CenteredNativeClient(mirror,uhd));
+    constexpr auto center = cube::CenteredNativeClient(secondary,uhd);
+    constexpr auto small = cube::CenteredNativeClient(secondary,qhd);
+    static_assert(center && center->left == -3840 && center->top == -50 &&
+                  cube::FitsMonitor(*center,secondary.bounds));
+    static_assert(small && small->left == -3200 && small->top == 310);
+    constexpr cube::CaptionExposure exposure{9'956'594u,10'285'737u,0.1f,0.9f};
+    static_assert(exposure.fully_visible(10'121'165u) && !exposure.fully_visible(exposure.begin) &&
+                  !exposure.fully_visible(exposure.end));
+
+    constexpr cube::GlyphArea left{20,900,8,8}, right{1700,900,8,8};
+    std::array<std::uint8_t,64> lhs{}, rhs{};
+    for (std::size_t n=0; n<lhs.size(); ++n) {
+        lhs[n] = (n%2u) ? 255u : 0u;
+        rhs[n] = (n/8u%2u) ? 255u : 0u;
+    }
+    std::vector<std::uint8_t> picture(fhd.w*fhd.h*4u,40u);
+    auto paint = [&picture,fhd](cube::GlyphArea area, auto mask, std::uint8_t ink) {
+        for (std::size_t n=0; n<mask.size(); ++n) {
+            const auto at = 4u*((area.y+n/area.width)*fhd.w+area.x+n%area.width);
+            std::fill_n(picture.begin()+at,3u,mask[n]?ink:40u);
+        }
+    };
+    auto passed = [&](cube::GlyphArea area, auto mask) {
+        return cube::VerifyOpaqueGlyphs(fhd,area,mask,picture).passed();
+    };
+    assert(!passed(left,lhs) && !passed(right,rhs)); // scene without titles
+    paint(left,lhs,255u);
+    assert(passed(left,lhs) && !passed(right,rhs)); // only left drawn
+    paint(right,rhs,255u);
+    assert(passed(left,lhs) && passed(right,rhs));
+    paint(left,lhs,40u);
+    assert(!passed(left,lhs) && passed(right,rhs)); // only right drawn
+    paint(left,rhs,255u); // wrong/stale stencil despite a nonuniform image
+    assert(!passed(left,lhs) && passed(right,rhs));
+    auto rectangle = lhs;
+    rectangle.fill(255u);
+    paint(left,rectangle,255u); // white placeholder rectangle
+    assert(!passed(left,lhs) && passed(right,rhs));
+    assert(!passed(right,rectangle)); // an all-opaque atlas blob is not glyph evidence
+    assert(!passed({1919,900,8,8},rhs));
+    assert(!cube::VerifyOpaqueGlyphs(fhd,right,std::span(rhs).first(63),picture).passed());
+
     using cube::Step;
     cube::PlaybackCursor<Cue> normal(view, 40, end);
     const auto first = normal.plan(0);

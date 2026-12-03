@@ -192,10 +192,24 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
     return data,scratch,shaders,frame
 
 
-def overlay_shader():
+def overlay_shader(render_extent=(WIDTH,HEIGHT)):
+    require(render_extent in RENDER_PROFILES.values(),"unsupported title-compositor raster")
+    source=(ROOT/"shaders/nw13/film_composition.hlsl").read_text(encoding="utf-8")
+    if render_extent!=(WIDTH,HEIGHT):
+        # The legacy source (and therefore the Full HD fingerprint) stays
+        # byte-identical. All three native shape checks must move together:
+        # dispatch clipping, row addressing and exact CFA1 atlas admission.
+        width,height=render_extent
+        for anchor,value in (
+            ("id.x>=1920u || id.y>=1080u",f"id.x>={width}u || id.y>={height}u"),
+            ("id.y*1920u+id.x",f"id.y*{width}u+id.x"),
+            ("titleAtlas[5]!=1920u || titleAtlas[6]!=1080u",
+             f"titleAtlas[5]!={width}u || titleAtlas[6]!={height}u"),
+        ):
+            require(source.count(anchor)==1,"title-compositor native shape anchor changed")
+            source=source.replace(anchor,value)
     return compiler.GeneratedShader(specialization_id="film-composition", entry_point="FilmCompose",
-                target="cs_6_0",family=FAMILY,
-                hlsl=(ROOT/"shaders/nw13/film_composition.hlsl").read_text(encoding="utf-8"),
+                target="cs_6_0",family=FAMILY,hlsl=source,
                 source_map=(),root_expression="whole-film overlay",root_node_ids=(),thread_group=(8,8,1))
 
 
@@ -235,7 +249,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         generated.extend(shaders)
         blocks.append(frame)
     resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
-    generated.append(overlay_shader())
+    generated.append(overlay_shader(render_extent))
 
     selected=nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
                                      nwp.make_root_signature_blob(FAMILY,BINDINGS),BINDINGS)

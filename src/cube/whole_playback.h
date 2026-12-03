@@ -35,6 +35,30 @@ constexpr bool FitsMonitor(Bounds client, Bounds monitor) noexcept {
            client.right <= monitor.right && client.bottom <= monitor.bottom;
 }
 
+// Rank usable single-monitor viewports independent of enumeration order.
+struct MonitorViewport { Bounds bounds; bool primary, physical; };
+constexpr std::optional<Bounds> CenteredNativeClient(MonitorViewport monitor,
+                                                     Extent extent) noexcept {
+    const auto b = monitor.bounds;
+    if (!monitor.physical || !SupportedNativeProfile(extent) ||
+        b.left < INT32_MIN || b.top < INT32_MIN ||
+        b.right > INT32_MAX || b.bottom > INT32_MAX ||
+        b.right <= b.left || b.bottom <= b.top) return {};
+    const auto w = static_cast<std::int64_t>(extent.w), h = static_cast<std::int64_t>(extent.h);
+    if (b.right - b.left < w || b.bottom - b.top < h) return {};
+    const auto x = b.left + (b.right - b.left - w) / 2;
+    const auto y = b.top + (b.bottom - b.top - h) / 2;
+    return Bounds{x,y,x+w,y+h};
+}
+constexpr bool PreferMonitor(MonitorViewport a, MonitorViewport b) noexcept {
+    const auto x = a.bounds, y = b.bounds;
+    if (a.primary != b.primary) return a.primary;
+    if (x.top != y.top) return x.top < y.top;
+    if (x.left != y.left) return x.left < y.left;
+    if (x.bottom != y.bottom) return x.bottom < y.bottom;
+    return x.right < y.right;
+}
+
 template<class Cue>
 constexpr bool ValidTimeline(std::span<const Cue> cueSchedule, std::uint32_t audioEndTick,
                              std::uint32_t filmEndTick) noexcept {
@@ -68,7 +92,53 @@ struct CaptionExposure {
         const float u = static_cast<float>(sample - begin) / static_cast<float>(end - begin);
         return u >= 0.5f * fadeIn && (1.0f - u) >= 0.5f * (1.0f - fadeOut);
     }
+    constexpr bool fully_visible(std::uint64_t sample) const noexcept {
+        if (sample < begin || sample >= end) return false;
+        const float u = static_cast<float>(sample - begin) / static_cast<float>(end - begin);
+        return u >= fadeIn && u <= fadeOut;
+    }
 };
+
+struct GlyphArea {
+    std::uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+struct GlyphEvidence {
+    std::uint32_t opaque = 0, opaqueWhite = 0, clear = 0, clearContrast = 0;
+    constexpr bool passed() const noexcept {
+        return opaque >= 16u && opaque == opaqueWhite && clear >= 16u &&
+               clearContrast >= (clear + 1u) / 2u;
+    }
+};
+
+// FilmCompose's full-fade, fully opaque mask cells produce exact white on
+// the RGBA8 display; transparent mask cells leave the scene untouched. Check
+// the whole opaque stencil AND contrast with its interior/background gaps
+// so a white placeholder rectangle or a stale scene cannot satisfy a row.
+constexpr GlyphEvidence VerifyOpaqueGlyphs(Extent raster, GlyphArea area,
+        std::span<const std::uint8_t> mask, std::span<const std::uint8_t> rgba) noexcept {
+    GlyphEvidence result;
+    if (!SupportedNativeProfile(raster) || area.width == 0 || area.height == 0 ||
+        std::uint64_t(area.x) + area.width > raster.w || std::uint64_t(area.y) + area.height > raster.h ||
+        std::uint64_t(area.width) * area.height != mask.size() ||
+        raster.w * raster.h * 4u != rgba.size()) return result;
+    for (std::size_t y = 0; y < area.height; ++y) {
+        for (std::size_t x = 0; x < area.width; ++x) {
+            const auto ink = mask[y * area.width + x];
+            if (ink != 0u && ink != 255u) continue;
+            const auto at = static_cast<std::size_t>(4u * ((area.y+y) * raster.w + area.x+x));
+            if (ink == 255u) {
+                ++result.opaque;
+                if (rgba[at] == 255u && rgba[at+1] == 255u && rgba[at+2] == 255u)
+                    ++result.opaqueWhite;
+            } else {
+                ++result.clear;
+                if (rgba[at] < 224u || rgba[at+1] < 224u || rgba[at+2] < 224u)
+                    ++result.clearContrast;
+            }
+        }
+    }
+    return result;
+}
 
 enum class Step { Frame, Natural, Skipped, MissedCaption, ClockReversed, InvalidTimeline };
 struct Selection {
