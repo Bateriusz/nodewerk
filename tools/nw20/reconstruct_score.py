@@ -21,11 +21,12 @@ WINDOW = np.hanning(4096)
 PANS = (-0.75, 0.0, 0.75)
 
 
-def decode():
-    if hashlib.sha256(MASTER.read_bytes()).hexdigest() != SHA256:
+def decode(master=None):
+    master = Path(master) if master is not None else MASTER
+    if hashlib.sha256(master.read_bytes()).hexdigest() != SHA256:
         raise ValueError("unexpected reference recording")
     pcm = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-i", str(MASTER), "-ac", "2",
+        "ffmpeg", "-v", "error", "-i", str(master), "-ac", "2",
         "-ar", str(RATE), "-f", "f32le", "-",
     ])
     return np.frombuffer(pcm, dtype="<f4").reshape(-1, 2)
@@ -117,9 +118,30 @@ def write_song(path, song):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", type=Path, help="write the complete 504-beat sequence")
+    parser.add_argument("--experiment", type=Path, help="write editable opt-in partial/noise synthesis data (does not change production)")
+    parser.add_argument("--compile-edited", type=Path, help="compile edited experiment JSON to --bank without opening the reference")
+    parser.add_argument("--bank", type=Path, help="write the native experimental bank alongside --experiment")
+    parser.add_argument("--reference", type=Path, default=MASTER, help="separate copy of the exact pinned offline reference")
     args = parser.parse_args()
+    if args.compile_edited:
+        if not args.bank or args.full or args.experiment:
+            parser.error("--compile-edited takes --bank only")
+        import sopho_trajectory
+        document = json.loads(args.compile_edited.read_text(encoding="utf-8"))
+        args.bank.write_bytes(sopho_trajectory.compile_bank(document))
+        return
+    if (args.bank and not args.experiment) or (args.full and args.experiment):
+        parser.error("--bank requires --experiment; --full and --experiment are exclusive")
     timeline = json.loads((ROOT / "docs/nw20/timeline.json").read_text())
-    notes = transcribe(decode())
+    pcm = decode(args.reference)
+    if args.experiment:
+        import sopho_trajectory
+        score = sopho_trajectory.analyse(pcm, timeline["durationTicks"])
+        sopho_trajectory.write_editable(args.experiment, score)
+        if args.bank:
+            args.bank.write_bytes(sopho_trajectory.compile_bank(score))
+        return
+    notes = transcribe(pcm)
     if args.full:
         write_song(args.full, slice_score(notes, 0, timeline["durationTicks"]))
         return

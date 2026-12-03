@@ -1,6 +1,8 @@
 #include "audio/procedural_audio.h"
+#include "audio/trajectory_bank.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +35,75 @@ double Rms(const std::vector<std::int16_t>& pcm, std::size_t stride,
     }
     return count ? total / double(count) : 0.0;
 }
+int CheckTrajectory() {
+    namespace t = nw::audio::trajectory;
+    t::Score score;
+    score.frames = 106000;
+    score.bands = 2;
+    score.edges[0] = {65, 200};
+    score.edges[1] = {6200, 10500};
+    score.tone.resize((score.frames + t::kToneHop - 1) / t::kToneHop + 1);
+    score.noise.resize((score.frames + t::kNoiseHop - 1) / t::kNoiseHop + 1);
+    for (std::size_t i = 0; i < score.tone.size(); ++i) {
+        const double change = double(i) / double(score.tone.size() - 1);
+        // Sustain for >2 s; do not restart at a non-flat pitch/gain/pan knot.
+        score.tone[i][0] = {440.0 + 80.0 * change, .24 + .12 * change,
+                            .18 - .04 * change, .1 * change};
+    }
+    for (std::size_t i = 0; i < score.noise.size(); ++i) {
+        const double change = double(i) / double(score.noise.size() - 1);
+        score.noise[i][0] = {.01 + .01 * change, .02, -.3};
+        score.noise[i][1] = {.019, .025 * change, .5 * change};
+    }
+    t::Stream full(score), split(score);
+    std::vector<std::int16_t> pcm(score.frames * 2u), changed(pcm.size());
+    CHECK(full.render(pcm.data(), score.frames));
+    CHECK(full.clipped == 0 && full.peak_tones == 1 && full.tone_samples == score.frames);
+    constexpr std::array<std::size_t, 9> blocks{1, 239, 7, 1267, 16, 503, 800, 997, 41};
+    for (std::size_t pos = 0, i = 0; pos < score.frames; ++i) {
+        const auto n = (std::min)(blocks[i % blocks.size()], score.frames - pos);
+        CHECK(split.render(changed.data() + pos * 2, n));
+        pos += n;
+    }
+    CHECK(changed == pcm);
+    CHECK(split.clipped == full.clipped && split.tone_samples == full.tone_samples);
+    CHECK(!split.render(changed.data(), 1));
+
+    // The audition does not seek. Pre-render from sample zero around a non-flat
+    // knot well past one second, and pass the retained state to the excerpt.
+    const std::size_t before_knot = 80u * t::kToneHop - 13u;
+    std::array<std::int16_t, 1000> excerpt{};
+    t::Stream pre_roll(score);
+    CHECK(pre_roll.render(changed.data(), before_knot));
+    CHECK(pre_roll.render(excerpt.data(), excerpt.size() / 2));
+    CHECK(std::equal(excerpt.begin(), excerpt.end(), pcm.begin() + before_knot * 2));
+
+    t::BandState low, high;
+    low.init(65, 200, 0);
+    high.init(6200, 10500, 1);
+    std::array<std::uint32_t, 4> seeds{low.side[0].rng, low.side[1].rng,
+                                        high.side[0].rng, high.side[1].rng};
+    std::sort(seeds.begin(), seeds.end());
+    CHECK(seeds.front() && std::adjacent_find(seeds.begin(), seeds.end()) == seeds.end());
+    const auto response = [](t::BandState::Channel c, double f) {
+        double energy = 0.0;
+        for (std::size_t i = 0; i < 8192; ++i) {
+            const auto y = c.lo.process(c.hi.process(std::sin(2.0 * t::Pi * f * double(i) / t::kRate)));
+            if (i >= 4096) energy += y * y; // let the filters settle
+        }
+        return energy;
+    };
+    CHECK(response(low.side[0], 120) > 100.0 * response(low.side[0], 8000));
+    CHECK(response(high.side[0], 8000) > 100.0 * response(high.side[0], 120));
+    double ll = 0.0, rr = 0.0, lr = 0.0;
+    for (std::size_t i = 0; i < 65536; ++i) {
+        const auto l = high.side[0].step(), r = high.side[1].step();
+        ll += l*l; rr += r*r; lr += l*r;
+    }
+    CHECK(ll > 0.0 && rr > 0.0 && std::abs(lr) / std::sqrt(ll*rr) < .15);
+    return 0;
+}
+
 }
 
 int main() {
@@ -162,5 +233,6 @@ int main() {
     std::array<std::int16_t, 1000> mono{};
     CHECK(RenderPcm(v1, {}, 0, mono.data(), mono.size()));
     CHECK(mono[99] == 0 && mono[100] != 0 && mono[400] == 0);
+    CHECK(CheckTrajectory() == 0);
     return 0;
 }

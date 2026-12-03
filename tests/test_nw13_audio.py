@@ -485,3 +485,38 @@ def test_extended_nwas_clips_curves_and_native_playback(tmp_path):
     d["duration_ticks"]=16000000000
     with pytest.raises(audio.AudioError,match="memory overflow"):
         audio.compile_to_nwas(d)
+
+
+def test_nw20_opt_in_trajectory_synthesis(tmp_path):
+    """Audio controls, native CLI, and malformed envelopes; no original recording."""
+    import wave
+    duration=12000
+    tones=(duration+959)//960+1
+    noise=(duration+239)//240+1
+    raw=bytearray(struct.pack("<4s9I",b"NWAB",1,48000,duration,960,240,48,1,tones,noise))
+    raw.extend(struct.pack("<HH",3300,6500))
+    for i in range(tones):
+        raw.extend(struct.pack("<BBIHHh",1,0,440000,12000+i*180,5000,3072))
+    for i in range(noise):
+        raw.extend(struct.pack("<HHh",0,1000 if 14<=i<=18 else 20,30000))
+    raw=bytes(raw)
+    bank=tmp_path/"B.nwab"
+    bank.write_bytes(raw)
+    exe=_compile_native(tmp_path,"fixtures/audio/offline.cpp","offline_AB")
+    wav=tmp_path/"render.wav"
+    plan=tmp_path/"plan.csv"
+    proc=subprocess.run([exe,"--trajectory",bank,wav,plan],check=True,capture_output=True,text=True)
+    assert "CLIPPED_SAMPLES=0" in proc.stdout
+    with wave.open(str(wav)) as reader:
+        assert (reader.getframerate(),reader.getnchannels(),reader.getnframes())==(48000,2,duration)
+        pcm=struct.unpack("<"+"h"*(duration*2),reader.readframes(duration))
+    assert max(map(abs,pcm[::2]))>1500 and pcm[::2]!=pcm[1::2]
+    first=wav.read_bytes()
+    subprocess.run([exe,"--trajectory",bank,wav,plan],check=True)
+    assert wav.read_bytes()==first
+    # NWAB never masquerades as production NWAS and rejects invalid wire clocks,
+    # truncation, noncanonical extra data, and a damaged marker.
+    assert subprocess.run([exe,bank,wav,plan]).returncode==70
+    for damaged in (raw[:-1],raw+b"x",b"XXXX"+raw[4:],raw[:8]+struct.pack("<I",44100)+raw[12:]):
+        bank.write_bytes(damaged)
+        assert subprocess.run([exe,"--trajectory",bank,wav,plan]).returncode==70
