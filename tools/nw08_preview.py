@@ -28,7 +28,10 @@ import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Protocol, Sequence
+
+if TYPE_CHECKING:
+    from nw20_composition import SourceDependency
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -499,6 +502,13 @@ class PreviewExportBundle:
     export_report: Mapping[str, Any] = field(default_factory=dict)
     audio_voice_budget: int | None = None
     reconstruction_mode: str = "native"
+    composition_sources: tuple[SourceDependency, ...] | None = None
+
+    def sources_match(self, document: nw03_compiler.GraphDocument) -> bool:
+        if self.composition_sources is None:
+            return True
+        from nw20_composition import sources_match
+        return sources_match(document, self.composition_sources)
 
 
 def _preview_voice_budget(artifact: Any) -> int | None:
@@ -838,8 +848,16 @@ class RuntimePackageExporter:
         # The edited graph is already a private snapshot. Pass it directly to
         # normal composition export so relative peers remain bound to its
         # original project. Do not copy untrusted peers or reopen the old graph.
+        dependencies: dict[tuple[str, str], SourceDependency] = {}
+
+        def observe_source(dependency: SourceDependency) -> None:
+            key = dependency.name, dependency.suffix
+            if dependencies.setdefault(key, dependency) != dependency:
+                raise ValueError(f"composition source changed during preview: {dependency.name}")
+
         result = nw05_export.export_film_composition(
             document, output_directory, settings=self.settings,
+            observe_source=observe_source,
             dxc_executable=self.dxc_executable, optimization=self.optimization,
             cache_dir=self.cache_dir, allow_test_payloads=self.allow_test_payloads,
         )
@@ -869,6 +887,8 @@ class RuntimePackageExporter:
                 or hashlib.sha256(package.audio_song).hexdigest() != report.get("score_sha256")
             ):
                 raise ValueError("whole-film package is not the graph-authored Common production")
+            if not dependencies:
+                raise ValueError("whole-film preview captured no source dependencies")
         except (OSError, ValueError) as exc:
             raise PreviewError(
                 f"invalid whole-film preview artifact: {exc}", getattr(exc, "diagnostics", []),
@@ -884,6 +904,7 @@ class RuntimePackageExporter:
             capture_width=capture_width, capture_height=capture_height,
             shader_identity=shader_identity, binding_identity=binding_identity,
             node_shader_identities=node_shader_identities, export_report=result.to_dict(),
+            composition_sources=tuple(dependencies.values()),
         )
 
 
@@ -1752,26 +1773,37 @@ class WindowsRuntimePreviewBackend:
                                diagnostics) from exc
         key = self._document_key(document, width=width, height=height,
                                  audio_song_payload=song)
+        def runtime_key(bundle: PreviewExportBundle) -> str:
+            # One graph key can now describe successive packages as peer
+            # assets change. Force the native session to prepare new bytes.
+            return key if bundle.composition_sources is None else key + ":" + bundle.package_sha256
+
         existing = self._bundles.get(key)
-        if existing is not None:
-            return key, existing, 0.0
+        if existing is not None and existing.sources_match(document):
+            return runtime_key(existing), existing, 0.0
         if self._work_root is None:
             self._work_root = Path(
                 tempfile.mkdtemp(prefix=".nw08-preview-session-")
             )
-        work_directory = self._work_root / f"export-{len(self._bundles):04d}"
-        work_directory.mkdir(parents=True, exist_ok=True)
+        # Do not overwrite any export that the native host may still own.
+        work_directory = Path(tempfile.mkdtemp(prefix="export-", dir=self._work_root))
         export_start = time.perf_counter()
         try:
             bundle = self._exporter.export(
                 document, work_directory, width=width, height=height,
                 **({"audio_song_payload": song} if song is not None else {}),
             )
+            if not bundle.sources_match(document):
+                raise PreviewError("composition sources changed during export; retry Preview")
         except (nw05_export.ExportError, nw03_compiler.CompilerError) as exc:
+            shutil.rmtree(work_directory, ignore_errors=True)
             raise PreviewError(str(exc), getattr(exc, "diagnostics", [])) from exc
+        except PreviewError:
+            shutil.rmtree(work_directory, ignore_errors=True)
+            raise
         export_duration_ms = (time.perf_counter() - export_start) * 1000.0
         self._bundles[key] = bundle
-        return key, bundle, export_duration_ms
+        return runtime_key(bundle), bundle, export_duration_ms
 
     def prepare(
         self,
@@ -2040,6 +2072,8 @@ class WindowsRuntimePreviewBackend:
                         }
                     ],
                 )
+            if not bundle.sources_match(document):
+                raise PreviewError("composition sources changed during rendering; retry Preview")
             image_sha = hashlib.sha256(data).hexdigest()
             stats = self._read_stats(stats_path)
             if not stats and isinstance(response, dict):

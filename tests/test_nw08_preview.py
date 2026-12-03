@@ -1208,6 +1208,7 @@ def test_test_payload_export_keeps_settings_supplied_player_template(
 def test_cube_studio_preview_uses_edited_snapshot_and_native_package(tmp_path, monkeypatch):
     """Real B graph, compiler lowering, package, and GUI action; fake DXIL/readback."""
     import hashlib
+    import json
     import os
     import struct
 
@@ -1272,6 +1273,19 @@ def test_cube_studio_preview_uses_edited_snapshot_and_native_package(tmp_path, m
         assert [struct.unpack_from("<I", atlas, 28 + row * 40)[0] for row in (7, 8)] == [begin, begin]
         assert hashlib.sha256(package.audio_song).hexdigest() == "edd6009fd53fa826f48143808e52626f2d1480f871bd7c46fb34a46a55b4c53d"
         assert project.read_bytes() == before  # edit is genuinely unsaved
+        bundle, = backend._bundles.values()
+        assert bundle.composition_sources is not None
+        expected = {"title-layers.json", "outro-glyphs.json", "the_cube_b.song.json"}
+        expected.update(json.loads((project.parent / "the_cube_b.song.json").read_bytes())["blocks"])
+        for node in app.session.document.nodes.values():
+            if node.operator_id == "nw.film.clip":
+                production, = node.params["production"]
+                stem = production.removesuffix(".production.json")
+                expected.update(stem + "." + kind + ".json" for kind in ("production", "geometry", "scene"))
+        assert {dependency.name for dependency in bundle.composition_sources} == expected
+        for dependency in bundle.composition_sources:
+            peer = (project.parent / dependency.name).read_bytes()
+            assert (dependency.size, dependency.sha256) == (len(peer), hashlib.sha256(peer).hexdigest())
 
         bad_source = replace(app.session.document, source_name=str(tmp_path / project.name))
         assert backend._document_key(bad_source, width=1920, height=1080) != backend._document_key(
@@ -1307,3 +1321,125 @@ def test_whole_film_preview_rejects_unbound_artifact_and_other_mode(tmp_path, mo
     exporter = preview.RuntimePackageExporter()
     with pytest.raises(preview.PreviewError, match="disagrees with the export receipt"):
         exporter.export(doc, tmp_path / "unbound", width=1920, height=1080)
+
+
+def test_whole_film_preview_revalidates_exact_peer_bytes(tmp_path, monkeypatch):
+    """Same-size, same-mtime edits refresh the regular UI preview, not just Export."""
+    import hashlib
+    import os
+    import struct
+
+    import nw03_compiler as compiler
+    import nw04_fixture
+    import nw05_export
+    import nw08_gui
+    import nw08_studio
+    import nwp_package
+    from test_nw20_composition import make_two_clips
+
+    graph = make_two_clips(tmp_path / "source")
+    start = graph.read_bytes()
+    peer = graph.parent / "title-layers.json"
+    previous = peer.read_bytes()
+    edited = previous.replace(b"0.029999999329447746", b"0.049999999329447746", 1)
+    assert edited != previous and len(edited) == len(previous)
+    stat = peer.stat()
+
+    def update_peer(data):
+        peer.write_bytes(data)
+        os.utime(peer, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert peer.stat().st_mtime_ns == stat.st_mtime_ns
+
+    exe = tmp_path / "host.exe"
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(compiler, "resolve_dxc", lambda _: exe)
+    monkeypatch.setattr(compiler, "query_dxc_version",
+                        lambda _: compiler.load_pinned_dxc_version(REPO_ROOT))
+    monkeypatch.setattr(compiler, "compile_generated_shader",
+                        lambda *args, **kwargs: {"blob": nw04_fixture.make_dxil_container()})
+    exports, draws = [], []
+    export = nw05_export.export_film_composition
+    change_after_export = False
+    change_during_draw = False
+
+    def tracked_export(document, output, **kwargs):
+        result = export(document, output, **kwargs)
+        exports.append(result.common_artifact_key)
+        if change_after_export:
+            update_peer(previous)
+        return result
+
+    def get_title_x(path):
+        package = nwp_package.decode_package(path.read_bytes())
+        atlas = next(p.value for p in package.parameters if p.name == "nw.buffer.init.8")
+        return struct.unpack_from("<I", atlas, 28 + 8)[0]
+
+    def runner(command, **_kwargs):
+        def arg(option):
+            return command[command.index(option) + 1]
+
+        path = Path(arg("--package"))
+        draws.append((path, hashlib.sha256(path.read_bytes()).hexdigest(), get_title_x(path)))
+        with (Path(arg("--capture-dir")) / f"tick_{arg('--tick')}.rgba32f").open("wb") as stream:
+            stream.truncate(1920 * 1080 * 16)
+        if change_during_draw:
+            update_peer(previous)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(nw05_export, "export_film_composition", tracked_export)
+    backend = preview.WindowsRuntimePreviewBackend(exe, runner=runner)
+    app = nw08_studio.StudioApplication.create(graph, backend=backend)
+    actions = nw08_gui.GuiActions(app)
+
+    def request(expected=True):
+        assert actions.dispatcher.request(480) is not None
+        actions.dispatcher._thread.join(timeout=120)
+        result = actions.dispatcher.install_latest(actions.dispatcher.drain())
+        assert result is not None and result.accepted is expected, app.pipeline.last_diagnostics
+
+    try:
+        # Keep a genuine unsaved Studio edit while external siblings change.
+        assert actions.set_parameter("title_0", "begin", 320).valid
+        request()
+        request()
+        assert len(exports) == 1 and len(draws) == 2 and draws[-1] == draws[0]
+        assert draws[0][2] == 58
+        graph_key = app.session.semantic_digest
+        verification_key, original, _ = backend._ensure_bundle(app.session.document, width=1920, height=1080)
+
+        update_peer(edited)
+        assert not original.sources_match(app.session.document)
+        request()
+        assert len(exports) == 2 and len(draws) == 3 and draws[2][2] == 96
+        assert draws[2][0] != draws[0][0] and draws[2][1] == exports[1] != exports[0]
+        changed_key, changed, _ = backend._ensure_bundle(app.session.document, width=1920, height=1080)
+        assert changed_key != verification_key and changed.sources_match(app.session.document)
+        actions.export_to(tmp_path / "ordinary")
+        assert draws[2][0].read_bytes() == (tmp_path / "ordinary/the_cube.nwp").read_bytes()
+        assert app.session.semantic_digest == graph_key and graph.read_bytes() == start
+
+        # A missing consumed peer cannot use the old valid binary.
+        peer.unlink()
+        request(False)
+        assert len(draws) == 3 and "missing or linked composition source" in str(app.pipeline.last_diagnostics)
+        update_peer(edited)
+
+        # A source change while the native host is busy does not publish an image.
+        last_valid = app.pipeline.last_valid_preview
+        change_during_draw = True
+        request(False)
+        assert len(draws) == 4 and app.pipeline.last_valid_preview is last_valid
+        assert "changed during rendering" in str(app.pipeline.last_diagnostics)
+        change_during_draw = False
+
+        # Nor may a package compiled just before an input edit be sent to the host.
+        update_peer(edited.replace(b"0.049999999329447746", b"0.059999999329447746", 1))
+        change_after_export = True
+        request(False)
+        assert len(draws) == 4 and app.pipeline.last_valid_preview is last_valid
+        assert "changed during export" in str(app.pipeline.last_diagnostics)
+    finally:
+        actions.close()
+        if actions.dispatcher._thread is not None:
+            actions.dispatcher._thread.join()
+        app.close()

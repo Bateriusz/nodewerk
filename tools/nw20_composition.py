@@ -83,12 +83,48 @@ def _file(folder, name, suffix, *, max_bytes=None):
     path = folder / name
     require(path.is_file() and not path.is_symlink() and path.resolve().parent == folder,
             f"missing or linked composition source: {name}")
-    require(max_bytes is None or path.stat().st_size <= max_bytes, f"oversized composition source: {name}")
-    return path.read_bytes()
+    if max_bytes is None:
+        return path.read_bytes()
+    require(path.stat().st_size <= max_bytes, f"oversized composition source: {name}")
+    with path.open("rb") as stream:
+        data = stream.read(max_bytes + 1)
+    require(len(data) <= max_bytes, f"oversized composition source: {name}")
+    return data
 
 
-def _source_graph(folder, name, width, height):
-    original = _file(folder, name, ".production.json")
+def _source_folder(document):
+    require(not document.source_name.startswith("<"), "save composition in its source project before export")
+    return Path(document.source_name).absolute().parent.resolve(strict=True)
+
+
+@dataclass(frozen=True)
+class SourceDependency:
+    name: str
+    suffix: str
+    size: int
+    sha256: str
+
+
+def sources_match(document, dependencies):
+    """Check prior reads against the same source confinement and exact bytes.
+
+    Only previously consumed peers are needed: a new dependency can be
+    selected only by changing the graph or one of its already tracked inputs.
+    """
+    try:
+        folder = _source_folder(document)
+        for dependency in dependencies:
+            data = _file(folder, dependency.name, dependency.suffix,
+                         max_bytes=dependency.size)
+            if len(data) != dependency.size or sha256(data).hexdigest() != dependency.sha256:
+                return False
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _source_graph(read_peer, name, width, height):
+    original = read_peer(name, ".production.json")
     spec = _json(original)
     stem = name.removesuffix(".production.json")
     identifier = spec.get("id", "")
@@ -104,7 +140,7 @@ def _source_graph(folder, name, width, height):
     rendering = spec.get("rendering", {})
     require((rendering.get("width"), rendering.get("height")) == (width, height),
             f"subgraph canvas differs from composition clock: {name}")
-    geometry, scene = (_file(folder, filenames[k], "." + k + ".json") for k in ("geometry", "scene"))
+    geometry, scene = (read_peer(filenames[k], "." + k + ".json") for k in ("geometry", "scene"))
     # Do not import clip-local audio. The composition's score alone owns sound.
     text = nw13_film.import_graph(_json(geometry), _json(scene), spec, source_name=graph_name)
     document, diagnostics = compiler.parse_graph_text(text, source_name=graph_name)
@@ -156,16 +192,21 @@ class Composition:
     credit: str | None
 
 
-def read(document):
+def read(document, *, observe_source=None):
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
             "composition requires exactly one root and only typed film composition nodes")
     require(document.profile_id == nwp.COMMON_PROFILE_ID
             and document.requirements_digest == nwp.COMMON_REQUIREMENTS_DIGEST,
             "composition currently lowers only to the Common film profile")
-    require(not document.source_name.startswith("<"), "save composition in its source project before export")
-    folder = Path(document.source_name).absolute().parent.resolve(strict=True)
+    folder = _source_folder(document)
     used = set()
+
+    def read_peer(name, suffix, *, max_bytes=None):
+        data = _file(folder, name, suffix, max_bytes=max_bytes)
+        if observe_source is not None:
+            observe_source(SourceDependency(name, suffix, len(data), sha256(data).hexdigest()))
+        return data
 
     def take(node, expected):
         expected_ids = (expected,) if isinstance(expected, str) else expected
@@ -204,7 +245,7 @@ def read(document):
                 and all(0x20 <= ord(c) <= 0x7E for c in label), f"invalid or repeated clip label: {label}")
         labels.add(label)
         if name not in subgraphs:
-            subgraphs[name] = _source_graph(folder, name, width, height)
+            subgraphs[name] = _source_graph(read_peer, name, width, height)
         target, text, source_end, hashes = subgraphs[name]
         length, offset = (int(_param(node,k)) for k in ("duration","local_start"))
         require(0 <= offset < offset+length <= source_end and cursor+length <= END_MAX,
@@ -219,7 +260,7 @@ def read(document):
             require(titles and titles[-1].text is None,
                     f"{node.node_id}: mirrored caption must follow an ordinary title")
             previous = titles[-1]
-            glyphs = _json(_file(folder, _param(node, "source"), ".json"))
+            glyphs = _json(read_peer(_param(node, "source"), ".json"))
             text = _param(node, "text")
             require(glyphs.get("reference_layer") == previous.asset["id"],
                     f"{node.node_id}: caption glyphs do not match the previous title style")
@@ -229,7 +270,7 @@ def read(document):
         source, layer = (_param(node,k) for k in ("source","layer"))
         require(ID.fullmatch(layer) is not None, f"{node.node_id}: invalid title asset ID")
         if source not in entries:
-            raw = _json(_file(folder, source, ".json"))
+            raw = _json(read_peer(source, ".json"))
             found = {item["id"]:item for item in raw["layers"]}
             require(len(found) == len(raw["layers"]), f"{source}: duplicate title layer")
             entries[source] = found
@@ -240,12 +281,12 @@ def read(document):
                 f"{node.node_id}: title interval or fade is out of range")
         titles.append(Title(node.node_id,start,end,fi,fo,entries[source][layer]))
     audio = take(input_of(root, "score"), "score")
-    song = _json(_file(folder, _param(audio, "source"), ".song.json"))
+    song = _json(read_peer(_param(audio, "source"), ".song.json"))
     require(song.get("tick_rate_hz") == rate and song.get("duration_ticks") == cursor,
             "score duration must match the final visual cut exactly")
     if song.get("format") == audio_trajectory.MANIFEST:
         score = audio_trajectory.compile_authored(
-            song, lambda name, limit: _json(_file(folder,name,".json",max_bytes=limit)))
+            song, lambda name, limit: _json(read_peer(name, ".json", max_bytes=limit)))
     else:
         score = nw13_audio.compile_to_nwas(song)
     require(sha256(score).hexdigest() == _param(audio, "sha256")

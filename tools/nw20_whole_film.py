@@ -293,12 +293,12 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
 
 
 def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
-           allow_unpinned_dxc=False,byte_ceiling=None):
+           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None):
     """Emit one native NWP and its resource build files through ordinary export."""
     import nw20_composition as composition
     from nw05_export import _publish_directory
 
-    film=composition.read(document)
+    film=composition.read(document, observe_source=observe_source)
     atlas=overlay_atlas(film)
     out=Path(output_directory)
     require(not out.is_symlink() and not any(c in out.resolve().as_posix() for c in '"\r\n'),
