@@ -205,6 +205,12 @@ public:
     }
     std::uint32_t cursor() const noexcept { return tick_; }
     bool render(std::int16_t* out,std::size_t frames) noexcept {
+        return render_mixed(out, frames, [](std::uint32_t, double&, double&) noexcept {});
+    }
+    // Offline experiments may add synthesized voices before the one PCM conversion.
+    // The production route instantiates a no-op; its score and arithmetic are unchanged.
+    template<class Mixer>
+    bool render_mixed(std::int16_t* out,std::size_t frames,Mixer&& mix) noexcept {
         if(frames>score_.frames-tick_) return false;
         for(std::size_t i=0;i<frames;++i,++tick_){
             if(tick_%kToneHop==0) tonestep();
@@ -223,6 +229,7 @@ public:
                 l+=e.l*x;r+=e.r*(e.c*x+e.w*y);
                 e.l+=e.dl;e.r+=e.dr;e.c+=e.dc;e.w+=e.dw;
             }
+            mix(tick_,l,r);
             const auto pcm=[this](double x){
                 // Common -6.94 dB modelling headroom before PCM16 conversion;
                 // listening masters later receive equal loudness/headroom treatment.

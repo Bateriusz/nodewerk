@@ -146,3 +146,12 @@ docs/nw20/assignment-05.md text eol=lf
 # Owner-selected NW-20 soundtrack source and procedural frame controls.
 productions/nw20/the_cube_b.song.json text eol=lf
 productions/nw20/sopho-b-control-*.json text eol=lf
+
+# NW-22 score provenance, listening receipts and public reproduction.
+productions/nw22/*.json text eol=lf
+docs/nw22/* text eol=lf
+tools/nw22/*.py text eol=lf
+tests/test_nw22_articulation.py text eol=lf
+fixtures/audio/nw22_offline.cpp text eol=lf
+src/audio/articulated_voice.h text eol=lf
+.github/workflows/nw22-sopho-audition.yml text eol=lf

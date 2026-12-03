@@ -1,0 +1,744 @@
+{
+  "rate": 48000,
+  "source": "Sopho by paniq, fr-062: the cube (Farbrausch); CC BY-SA 3.0",
+  "reference_license": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/LICENSE",
+  "source_sha256": "cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7",
+  "editable_score_sha256": "de4dcdc95b1c4ad6d4b9b1ebfea75ba39d85251bc84b4daa53868543f64d14d8",
+  "sample_ranges": [
+    [
+      0,
+      768000
+    ],
+    [
+      7872000,
+      8640000
+    ]
+  ],
+  "native": {
+    "B": {
+      "frames": 10368023,
+      "clipped_samples": 0,
+      "render_seconds": 1.929165,
+      "score_bytes": 2791841,
+      "bank_sha256": "edd6009fd53fa826f48143808e52626f2d1480f871bd7c46fb34a46a55b4c53d",
+      "event_bytes": 88,
+      "event_sha256": "b292646ff007a5dc2edc1837cf84700095ad121fdccf5f1a17c27e402304b8ed",
+      "pcm_sha256": "c25bbadf9c7a0eef1f668c3cdc85cba2687bdad9ea6c7ca6e9e431d249fef9cc",
+      "metrics": [
+        {
+          "hit_examples": [
+            {
+              "tick": 696240,
+              "velocity": 950,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 15.0,
+              "reference_decay_dB": -0.078,
+              "render_decay_dB": 2.884
+            },
+            {
+              "tick": 484800,
+              "velocity": 220,
+              "reference_onset_ms": -10.0,
+              "render_onset_ms": -2.5,
+              "reference_decay_dB": -6.561,
+              "render_decay_dB": -7.907
+            }
+          ],
+          "seconds": [
+            0,
+            16
+          ],
+          "reference": {
+            "relative_treble_dB": -22.344,
+            "side_over_all_rms": 0.24803
+          },
+          "render": {
+            "relative_treble_dB": -20.027,
+            "side_over_all_rms": 0.18691
+          },
+          "notes": 39,
+          "pitch_interval_cents_MAE": 513.158,
+          "resonant_peak_movement_cents_MAE": 614.453,
+          "gate_tail_dB_MAE": 3.067,
+          "representative_hits": {
+            "n": 18,
+            "onset_ms_MAE": 10.0,
+            "late_early_body_dB_MAE": 3.439
+          },
+          "alternate_hits": {
+            "n": 18,
+            "onset_ms_MAE": 13.75,
+            "late_early_body_dB_MAE": 2.91
+          }
+        },
+        {
+          "hit_examples": [
+            {
+              "tick": 8559360,
+              "velocity": 962,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 22.5,
+              "reference_decay_dB": 0.944,
+              "render_decay_dB": 3.346
+            },
+            {
+              "tick": 8332560,
+              "velocity": 220,
+              "reference_onset_ms": 10.0,
+              "render_onset_ms": 0.0,
+              "reference_decay_dB": -2.489,
+              "render_decay_dB": -7.405
+            }
+          ],
+          "seconds": [
+            164,
+            180
+          ],
+          "reference": {
+            "relative_treble_dB": -20.567,
+            "side_over_all_rms": 0.21421
+          },
+          "render": {
+            "relative_treble_dB": -18.007,
+            "side_over_all_rms": 0.1577
+          },
+          "notes": 111,
+          "pitch_interval_cents_MAE": 373.394,
+          "resonant_peak_movement_cents_MAE": 788.945,
+          "gate_tail_dB_MAE": 1.829,
+          "representative_hits": {
+            "n": 49,
+            "onset_ms_MAE": 9.745,
+            "late_early_body_dB_MAE": 3.409
+          },
+          "alternate_hits": {
+            "n": 49,
+            "onset_ms_MAE": 12.296,
+            "late_early_body_dB_MAE": 3.728
+          }
+        }
+      ],
+      "cue_crossings": [
+        658288,
+        987431,
+        1316575,
+        1974862,
+        2633149,
+        3291436,
+        3949723,
+        4608011,
+        6418300,
+        7076587,
+        7734875,
+        8393162,
+        9051449,
+        9709736
+      ],
+      "matched_cost_seconds": {
+        "runs": [
+          1.789729,
+          1.947152,
+          1.808416
+        ],
+        "median": 1.808416
+      }
+    },
+    "tune": {
+      "frames": 10368023,
+      "clipped_samples": 0,
+      "render_seconds": 2.107666,
+      "score_bytes": 2791929,
+      "bank_sha256": "72c3fc2c56af40bad0c2337faaa2b2347a3710b0b8c55d17dda1cd89693dc520",
+      "event_bytes": 88,
+      "event_sha256": "b292646ff007a5dc2edc1837cf84700095ad121fdccf5f1a17c27e402304b8ed",
+      "pcm_sha256": "f28e092dee242371754ff6d6f5afb444b8512f26e750e9660150fd344842f1b6",
+      "metrics": [
+        {
+          "hit_examples": [
+            {
+              "tick": 696240,
+              "velocity": 950,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 15.0,
+              "reference_decay_dB": -0.078,
+              "render_decay_dB": 2.778
+            },
+            {
+              "tick": 484800,
+              "velocity": 220,
+              "reference_onset_ms": -10.0,
+              "render_onset_ms": -2.5,
+              "reference_decay_dB": -6.561,
+              "render_decay_dB": -7.49
+            }
+          ],
+          "seconds": [
+            0,
+            16
+          ],
+          "reference": {
+            "relative_treble_dB": -22.344,
+            "side_over_all_rms": 0.24803
+          },
+          "render": {
+            "relative_treble_dB": -22.19,
+            "side_over_all_rms": 0.21024
+          },
+          "notes": 39,
+          "pitch_interval_cents_MAE": 515.789,
+          "resonant_peak_movement_cents_MAE": 749.315,
+          "gate_tail_dB_MAE": 3.323,
+          "representative_hits": {
+            "n": 18,
+            "onset_ms_MAE": 9.722,
+            "late_early_body_dB_MAE": 3.586
+          },
+          "alternate_hits": {
+            "n": 18,
+            "onset_ms_MAE": 13.472,
+            "late_early_body_dB_MAE": 2.92
+          }
+        },
+        {
+          "hit_examples": [
+            {
+              "tick": 8559360,
+              "velocity": 962,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 22.5,
+              "reference_decay_dB": 0.944,
+              "render_decay_dB": 3.335
+            },
+            {
+              "tick": 8332560,
+              "velocity": 220,
+              "reference_onset_ms": 10.0,
+              "render_onset_ms": -10.0,
+              "reference_decay_dB": -2.489,
+              "render_decay_dB": -7.437
+            }
+          ],
+          "seconds": [
+            164,
+            180
+          ],
+          "reference": {
+            "relative_treble_dB": -20.567,
+            "side_over_all_rms": 0.21421
+          },
+          "render": {
+            "relative_treble_dB": -19.854,
+            "side_over_all_rms": 0.18271
+          },
+          "notes": 111,
+          "pitch_interval_cents_MAE": 396.33,
+          "resonant_peak_movement_cents_MAE": 795.435,
+          "gate_tail_dB_MAE": 1.835,
+          "representative_hits": {
+            "n": 49,
+            "onset_ms_MAE": 9.643,
+            "late_early_body_dB_MAE": 3.432
+          },
+          "alternate_hits": {
+            "n": 49,
+            "onset_ms_MAE": 12.296,
+            "late_early_body_dB_MAE": 3.767
+          }
+        }
+      ],
+      "cue_crossings": [
+        658288,
+        987431,
+        1316575,
+        1974862,
+        2633149,
+        3291436,
+        3949723,
+        4608011,
+        6418300,
+        7076587,
+        7734875,
+        8393162,
+        9051449,
+        9709736
+      ]
+    },
+    "bass": {
+      "frames": 10368023,
+      "clipped_samples": 0,
+      "render_seconds": 2.044142,
+      "score_bytes": 2794929,
+      "bank_sha256": "1fcc7f7f1aae7e804b1520f0c543d0e847f1b8331dddfe204a96a523dc22578d",
+      "event_bytes": 3088,
+      "event_sha256": "14073a19b2b3c4da219f96f6ea350deed24402a4c387c159a2501dedabc6b0ae",
+      "pcm_sha256": "f75e7a92b1538b8b9a4fb9c1e89ca95f4c588326e30bedec32aabfca3d8038a8",
+      "metrics": [
+        {
+          "hit_examples": [
+            {
+              "tick": 696240,
+              "velocity": 950,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 15.0,
+              "reference_decay_dB": -0.078,
+              "render_decay_dB": 2.778
+            },
+            {
+              "tick": 484800,
+              "velocity": 220,
+              "reference_onset_ms": -10.0,
+              "render_onset_ms": -2.5,
+              "reference_decay_dB": -6.561,
+              "render_decay_dB": -7.49
+            }
+          ],
+          "seconds": [
+            0,
+            16
+          ],
+          "reference": {
+            "relative_treble_dB": -22.344,
+            "side_over_all_rms": 0.24803
+          },
+          "render": {
+            "relative_treble_dB": -22.213,
+            "side_over_all_rms": 0.20968
+          },
+          "notes": 39,
+          "pitch_interval_cents_MAE": 286.842,
+          "resonant_peak_movement_cents_MAE": 1456.189,
+          "gate_tail_dB_MAE": 2.695,
+          "representative_hits": {
+            "n": 18,
+            "onset_ms_MAE": 9.722,
+            "late_early_body_dB_MAE": 3.586
+          },
+          "alternate_hits": {
+            "n": 18,
+            "onset_ms_MAE": 13.472,
+            "late_early_body_dB_MAE": 2.92
+          }
+        },
+        {
+          "hit_examples": [
+            {
+              "tick": 8559360,
+              "velocity": 962,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 22.5,
+              "reference_decay_dB": 0.944,
+              "render_decay_dB": 3.335
+            },
+            {
+              "tick": 8332560,
+              "velocity": 220,
+              "reference_onset_ms": 10.0,
+              "render_onset_ms": -10.0,
+              "reference_decay_dB": -2.489,
+              "render_decay_dB": -7.437
+            }
+          ],
+          "seconds": [
+            164,
+            180
+          ],
+          "reference": {
+            "relative_treble_dB": -20.567,
+            "side_over_all_rms": 0.21421
+          },
+          "render": {
+            "relative_treble_dB": -19.809,
+            "side_over_all_rms": 0.18319
+          },
+          "notes": 111,
+          "pitch_interval_cents_MAE": 342.202,
+          "resonant_peak_movement_cents_MAE": 861.325,
+          "gate_tail_dB_MAE": 1.919,
+          "representative_hits": {
+            "n": 49,
+            "onset_ms_MAE": 9.541,
+            "late_early_body_dB_MAE": 3.297
+          },
+          "alternate_hits": {
+            "n": 49,
+            "onset_ms_MAE": 12.5,
+            "late_early_body_dB_MAE": 3.697
+          }
+        }
+      ],
+      "cue_crossings": [
+        658288,
+        987431,
+        1316575,
+        1974862,
+        2633149,
+        3291436,
+        3949723,
+        4608011,
+        6418300,
+        7076587,
+        7734875,
+        8393162,
+        9051449,
+        9709736
+      ]
+    },
+    "drums": {
+      "frames": 10368023,
+      "clipped_samples": 0,
+      "render_seconds": 1.926378,
+      "score_bytes": 2793017,
+      "bank_sha256": "8ec0b619b6e33ba7053453b0cce05b9634bb1437e5384fdd0f29fc742ca60e46",
+      "event_bytes": 1176,
+      "event_sha256": "4a5847eeb2ab12923f4c81f9f8908b51fbac9520c6aa99b1c8cb44e97daf16ee",
+      "pcm_sha256": "dc82dc965d4777884bcd1798a9cb58922497fcf9e16b7c0ce5e3921a82094528",
+      "metrics": [
+        {
+          "hit_examples": [
+            {
+              "tick": 696240,
+              "velocity": 950,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 25.0,
+              "reference_decay_dB": -0.078,
+              "render_decay_dB": 2.038
+            },
+            {
+              "tick": 484800,
+              "velocity": 220,
+              "reference_onset_ms": -10.0,
+              "render_onset_ms": 5.0,
+              "reference_decay_dB": -6.561,
+              "render_decay_dB": -8.45
+            }
+          ],
+          "seconds": [
+            0,
+            16
+          ],
+          "reference": {
+            "relative_treble_dB": -22.344,
+            "side_over_all_rms": 0.24803
+          },
+          "render": {
+            "relative_treble_dB": -22.202,
+            "side_over_all_rms": 0.20805
+          },
+          "notes": 39,
+          "pitch_interval_cents_MAE": 515.789,
+          "resonant_peak_movement_cents_MAE": 749.315,
+          "gate_tail_dB_MAE": 3.323,
+          "representative_hits": {
+            "n": 18,
+            "onset_ms_MAE": 11.389,
+            "late_early_body_dB_MAE": 3.317
+          },
+          "alternate_hits": {
+            "n": 18,
+            "onset_ms_MAE": 12.083,
+            "late_early_body_dB_MAE": 3.359
+          }
+        },
+        {
+          "hit_examples": [
+            {
+              "tick": 8559360,
+              "velocity": 962,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 22.5,
+              "reference_decay_dB": 0.944,
+              "render_decay_dB": 3.614
+            },
+            {
+              "tick": 8332560,
+              "velocity": 220,
+              "reference_onset_ms": 10.0,
+              "render_onset_ms": -10.0,
+              "reference_decay_dB": -2.489,
+              "render_decay_dB": -7.467
+            }
+          ],
+          "seconds": [
+            164,
+            180
+          ],
+          "reference": {
+            "relative_treble_dB": -20.567,
+            "side_over_all_rms": 0.21421
+          },
+          "render": {
+            "relative_treble_dB": -19.881,
+            "side_over_all_rms": 0.18144
+          },
+          "notes": 111,
+          "pitch_interval_cents_MAE": 378.899,
+          "resonant_peak_movement_cents_MAE": 820.301,
+          "gate_tail_dB_MAE": 1.818,
+          "representative_hits": {
+            "n": 49,
+            "onset_ms_MAE": 8.929,
+            "late_early_body_dB_MAE": 3.35
+          },
+          "alternate_hits": {
+            "n": 49,
+            "onset_ms_MAE": 12.194,
+            "late_early_body_dB_MAE": 3.719
+          }
+        }
+      ],
+      "cue_crossings": [
+        658288,
+        987431,
+        1316575,
+        1974862,
+        2633149,
+        3291436,
+        3949723,
+        4608011,
+        6418300,
+        7076587,
+        7734875,
+        8393162,
+        9051449,
+        9709736
+      ]
+    },
+    "candidate": {
+      "frames": 10368023,
+      "clipped_samples": 0,
+      "render_seconds": 2.0304,
+      "score_bytes": 2796017,
+      "bank_sha256": "a8e9d607d467692086e3ac924ca534026c2af3a55d1811d460537133d4843609",
+      "event_bytes": 4176,
+      "event_sha256": "748818b67d700b233cc62899c8e4e57b44beabfbd32953dc7f6160226e078460",
+      "pcm_sha256": "f155a7b26bf827b83c1aa46cb356dd2e077e5ae21df80f3876c55c6517f3a184",
+      "metrics": [
+        {
+          "hit_examples": [
+            {
+              "tick": 696240,
+              "velocity": 950,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 25.0,
+              "reference_decay_dB": -0.078,
+              "render_decay_dB": 2.038
+            },
+            {
+              "tick": 484800,
+              "velocity": 220,
+              "reference_onset_ms": -10.0,
+              "render_onset_ms": 5.0,
+              "reference_decay_dB": -6.561,
+              "render_decay_dB": -8.45
+            }
+          ],
+          "seconds": [
+            0,
+            16
+          ],
+          "reference": {
+            "relative_treble_dB": -22.344,
+            "side_over_all_rms": 0.24803
+          },
+          "render": {
+            "relative_treble_dB": -22.225,
+            "side_over_all_rms": 0.2075
+          },
+          "notes": 39,
+          "pitch_interval_cents_MAE": 286.842,
+          "resonant_peak_movement_cents_MAE": 1456.189,
+          "gate_tail_dB_MAE": 2.695,
+          "representative_hits": {
+            "n": 18,
+            "onset_ms_MAE": 11.389,
+            "late_early_body_dB_MAE": 3.317
+          },
+          "alternate_hits": {
+            "n": 18,
+            "onset_ms_MAE": 12.083,
+            "late_early_body_dB_MAE": 3.359
+          }
+        },
+        {
+          "hit_examples": [
+            {
+              "tick": 8559360,
+              "velocity": 962,
+              "reference_onset_ms": 2.5,
+              "render_onset_ms": 22.5,
+              "reference_decay_dB": 0.944,
+              "render_decay_dB": 3.614
+            },
+            {
+              "tick": 8332560,
+              "velocity": 220,
+              "reference_onset_ms": 10.0,
+              "render_onset_ms": -10.0,
+              "reference_decay_dB": -2.489,
+              "render_decay_dB": -7.467
+            }
+          ],
+          "seconds": [
+            164,
+            180
+          ],
+          "reference": {
+            "relative_treble_dB": -20.567,
+            "side_over_all_rms": 0.21421
+          },
+          "render": {
+            "relative_treble_dB": -19.836,
+            "side_over_all_rms": 0.1819
+          },
+          "notes": 111,
+          "pitch_interval_cents_MAE": 342.202,
+          "resonant_peak_movement_cents_MAE": 866.691,
+          "gate_tail_dB_MAE": 1.91,
+          "representative_hits": {
+            "n": 49,
+            "onset_ms_MAE": 9.184,
+            "late_early_body_dB_MAE": 3.245
+          },
+          "alternate_hits": {
+            "n": 49,
+            "onset_ms_MAE": 11.939,
+            "late_early_body_dB_MAE": 3.666
+          }
+        }
+      ],
+      "cue_crossings": [
+        658288,
+        987431,
+        1316575,
+        1974862,
+        2633149,
+        3291436,
+        3949723,
+        4608011,
+        6418300,
+        7076587,
+        7734875,
+        8393162,
+        9051449,
+        9709736
+      ],
+      "matched_cost_seconds": {
+        "runs": [
+          1.837681,
+          1.951193,
+          1.986082
+        ],
+        "median": 1.951193
+      }
+    }
+  },
+  "listening": {
+    "target_LUFS": -19.0,
+    "files": {
+      "B": {
+        "gain_dB": [
+          -0.4400000000000013,
+          -3.24
+        ],
+        "measured": [
+          {
+            "LUFS": -19.01,
+            "dBTP": -5.02
+          },
+          {
+            "LUFS": -19.0,
+            "dBTP": -5.03
+          }
+        ],
+        "sha256": "3f925417b6ec614e8bccf1cb52f67fadd33301116462a1302b0482cf2b587d9c"
+      },
+      "tune": {
+        "gain_dB": [
+          -0.35999999999999943,
+          -3.0999999999999996
+        ],
+        "measured": [
+          {
+            "LUFS": -19.01,
+            "dBTP": -4.95
+          },
+          {
+            "LUFS": -19.0,
+            "dBTP": -4.95
+          }
+        ],
+        "sha256": "3697d58913b2eaf29917b974fe06505aaa59da4467ecfc2794f85b3fa9cd08a5"
+      },
+      "bass": {
+        "gain_dB": [
+          -0.35999999999999943,
+          -3.0500000000000007
+        ],
+        "measured": [
+          {
+            "LUFS": -19.01,
+            "dBTP": -4.95
+          },
+          {
+            "LUFS": -19.0,
+            "dBTP": -4.9
+          }
+        ],
+        "sha256": "0b1070288ddfa34aecc0f4b783c7f99121baa0776932d52097ea51959dea7c36"
+      },
+      "drums": {
+        "gain_dB": [
+          -0.39000000000000057,
+          -3.08
+        ],
+        "measured": [
+          {
+            "LUFS": -19.0,
+            "dBTP": -5.15
+          },
+          {
+            "LUFS": -19.0,
+            "dBTP": -4.93
+          }
+        ],
+        "sha256": "ba9a745b6f8ab53d6c88e7d1716851505f8f11863b42db98b6b05c16379b4883"
+      },
+      "candidate": {
+        "gain_dB": [
+          -0.39000000000000057,
+          -3.0299999999999994
+        ],
+        "measured": [
+          {
+            "LUFS": -19.0,
+            "dBTP": -5.15
+          },
+          {
+            "LUFS": -19.0,
+            "dBTP": -4.88
+          }
+        ],
+        "sha256": "bfa7a12b5c38571f1371f465a97616232a5b6495bc8e827a75e9aee8e4796bfe"
+      },
+      "reference": {
+        "gain_dB": [
+          -9.54,
+          -12.11
+        ],
+        "measured": [
+          {
+            "LUFS": -18.97,
+            "dBTP": -8.39
+          },
+          {
+            "LUFS": -19.0,
+            "dBTP": -10.44
+          }
+        ],
+        "sha256": "fe449563b8935027a5d276b7d4506bea7b508c670e56ac61464baf77d5c854ad"
+      }
+    }
+  },
+  "owner_closest": null,
+  "owner_preference": null
+}

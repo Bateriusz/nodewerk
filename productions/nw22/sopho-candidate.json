@@ -1,0 +1,1645 @@
+{
+  "format": "nw22.articulation",
+  "version": 1,
+  "frames": 10368023,
+  "rate": 48000,
+  "residual_gain_milli": [
+    1000,
+    1000,
+    980,
+    970,
+    940,
+    690,
+    680
+  ],
+  "correlation_milli": [
+    860,
+    770,
+    760,
+    680,
+    600,
+    550,
+    550
+  ],
+  "bass": {
+    "wave": "saw",
+    "level": 85,
+    "cutoff_hz": 620,
+    "sweep_hz": 370,
+    "resonance_q100": 145,
+    "decay": 3200,
+    "release": 630,
+    "slide": 950,
+    "partial_reduction_milli": 200
+  },
+  "drum": {
+    "level": 210,
+    "start_hz": 164,
+    "end_hz": 50,
+    "pitch_decay": 760,
+    "body_decay": 1750,
+    "noise_hz": 2100,
+    "noise_decay": 575,
+    "noise_mix": 330,
+    "attack": 38,
+    "residual_reduction_milli": 280
+  },
+  "notes": [
+    {
+      "tick": 205714,
+      "gate": 3651,
+      "midi": 34,
+      "velocity": 231,
+      "legato": false
+    },
+    {
+      "tick": 210857,
+      "gate": 4474,
+      "midi": 34,
+      "velocity": 846,
+      "legato": false
+    },
+    {
+      "tick": 216000,
+      "gate": 3587,
+      "midi": 34,
+      "velocity": 183,
+      "legato": false
+    },
+    {
+      "tick": 221143,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 226286,
+      "gate": 3625,
+      "midi": 34,
+      "velocity": 211,
+      "legato": false
+    },
+    {
+      "tick": 231429,
+      "gate": 4322,
+      "midi": 34,
+      "velocity": 733,
+      "legato": false
+    },
+    {
+      "tick": 236571,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 241714,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 246857,
+      "gate": 3679,
+      "midi": 34,
+      "velocity": 252,
+      "legato": false
+    },
+    {
+      "tick": 252000,
+      "gate": 4416,
+      "midi": 34,
+      "velocity": 803,
+      "legato": false
+    },
+    {
+      "tick": 257143,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 262286,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 267429,
+      "gate": 3628,
+      "midi": 34,
+      "velocity": 214,
+      "legato": false
+    },
+    {
+      "tick": 272571,
+      "gate": 4266,
+      "midi": 34,
+      "velocity": 691,
+      "legato": false
+    },
+    {
+      "tick": 277714,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 282857,
+      "gate": 3877,
+      "midi": 53,
+      "velocity": 400,
+      "legato": false
+    },
+    {
+      "tick": 288000,
+      "gate": 3738,
+      "midi": 34,
+      "velocity": 296,
+      "legato": false
+    },
+    {
+      "tick": 293143,
+      "gate": 4411,
+      "midi": 34,
+      "velocity": 799,
+      "legato": false
+    },
+    {
+      "tick": 298286,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 303429,
+      "gate": 3582,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 308571,
+      "gate": 3671,
+      "midi": 34,
+      "velocity": 246,
+      "legato": false
+    },
+    {
+      "tick": 313714,
+      "gate": 4315,
+      "midi": 34,
+      "velocity": 727,
+      "legato": false
+    },
+    {
+      "tick": 318857,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 324000,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 329143,
+      "gate": 3638,
+      "midi": 34,
+      "velocity": 221,
+      "legato": false
+    },
+    {
+      "tick": 334286,
+      "gate": 4541,
+      "midi": 34,
+      "velocity": 896,
+      "legato": false
+    },
+    {
+      "tick": 339429,
+      "gate": 3598,
+      "midi": 34,
+      "velocity": 192,
+      "legato": false
+    },
+    {
+      "tick": 344571,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 349714,
+      "gate": 3613,
+      "midi": 34,
+      "velocity": 202,
+      "legato": false
+    },
+    {
+      "tick": 354857,
+      "gate": 4313,
+      "midi": 34,
+      "velocity": 726,
+      "legato": false
+    },
+    {
+      "tick": 360000,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 365143,
+      "gate": 3602,
+      "midi": 53,
+      "velocity": 194,
+      "legato": false
+    },
+    {
+      "tick": 370286,
+      "gate": 3650,
+      "midi": 34,
+      "velocity": 230,
+      "legato": false
+    },
+    {
+      "tick": 375429,
+      "gate": 4466,
+      "midi": 34,
+      "velocity": 841,
+      "legato": false
+    },
+    {
+      "tick": 380571,
+      "gate": 3603,
+      "midi": 34,
+      "velocity": 195,
+      "legato": false
+    },
+    {
+      "tick": 385714,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 390857,
+      "gate": 3662,
+      "midi": 34,
+      "velocity": 239,
+      "legato": false
+    },
+    {
+      "tick": 396000,
+      "gate": 4295,
+      "midi": 34,
+      "velocity": 712,
+      "legato": false
+    },
+    {
+      "tick": 401143,
+      "gate": 3583,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 7873714,
+      "gate": 3667,
+      "midi": 37,
+      "velocity": 243,
+      "legato": false
+    },
+    {
+      "tick": 7878857,
+      "gate": 3669,
+      "midi": 34,
+      "velocity": 244,
+      "legato": false
+    },
+    {
+      "tick": 7884000,
+      "gate": 3695,
+      "midi": 42,
+      "velocity": 264,
+      "legato": false
+    },
+    {
+      "tick": 7889143,
+      "gate": 3814,
+      "midi": 34,
+      "velocity": 353,
+      "legato": false
+    },
+    {
+      "tick": 7894286,
+      "gate": 4431,
+      "midi": 46,
+      "velocity": 814,
+      "legato": false
+    },
+    {
+      "tick": 7899429,
+      "gate": 3957,
+      "midi": 41,
+      "velocity": 460,
+      "legato": false
+    },
+    {
+      "tick": 7904571,
+      "gate": 3583,
+      "midi": 39,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 7909714,
+      "gate": 3943,
+      "midi": 41,
+      "velocity": 449,
+      "legato": false
+    },
+    {
+      "tick": 7914857,
+      "gate": 3884,
+      "midi": 37,
+      "velocity": 405,
+      "legato": false
+    },
+    {
+      "tick": 7920000,
+      "gate": 4103,
+      "midi": 34,
+      "velocity": 569,
+      "legato": false
+    },
+    {
+      "tick": 7925143,
+      "gate": 3857,
+      "midi": 34,
+      "velocity": 385,
+      "legato": false
+    },
+    {
+      "tick": 7930286,
+      "gate": 3861,
+      "midi": 37,
+      "velocity": 388,
+      "legato": false
+    },
+    {
+      "tick": 7935429,
+      "gate": 4679,
+      "midi": 41,
+      "velocity": 1000,
+      "legato": false
+    },
+    {
+      "tick": 7940571,
+      "gate": 3713,
+      "midi": 34,
+      "velocity": 277,
+      "legato": false
+    },
+    {
+      "tick": 7945714,
+      "gate": 3583,
+      "midi": 46,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 7950857,
+      "gate": 3746,
+      "midi": 41,
+      "velocity": 302,
+      "legato": false
+    },
+    {
+      "tick": 7956000,
+      "gate": 3772,
+      "midi": 37,
+      "velocity": 321,
+      "legato": false
+    },
+    {
+      "tick": 7961143,
+      "gate": 3829,
+      "midi": 41,
+      "velocity": 364,
+      "legato": false
+    },
+    {
+      "tick": 7966286,
+      "gate": 3726,
+      "midi": 34,
+      "velocity": 287,
+      "legato": false
+    },
+    {
+      "tick": 7971429,
+      "gate": 3808,
+      "midi": 41,
+      "velocity": 349,
+      "legato": false
+    },
+    {
+      "tick": 7976571,
+      "gate": 4392,
+      "midi": 46,
+      "velocity": 785,
+      "legato": false
+    },
+    {
+      "tick": 7981714,
+      "gate": 3761,
+      "midi": 41,
+      "velocity": 313,
+      "legato": false
+    },
+    {
+      "tick": 7986857,
+      "gate": 3654,
+      "midi": 34,
+      "velocity": 233,
+      "legato": false
+    },
+    {
+      "tick": 7992000,
+      "gate": 3798,
+      "midi": 34,
+      "velocity": 341,
+      "legato": false
+    },
+    {
+      "tick": 7997143,
+      "gate": 3639,
+      "midi": 38,
+      "velocity": 222,
+      "legato": false
+    },
+    {
+      "tick": 8002286,
+      "gate": 4126,
+      "midi": 34,
+      "velocity": 586,
+      "legato": false
+    },
+    {
+      "tick": 8007429,
+      "gate": 3758,
+      "midi": 41,
+      "velocity": 311,
+      "legato": false
+    },
+    {
+      "tick": 8012571,
+      "gate": 3583,
+      "midi": 37,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8017714,
+      "gate": 4514,
+      "midi": 41,
+      "velocity": 876,
+      "legato": false
+    },
+    {
+      "tick": 8022857,
+      "gate": 3746,
+      "midi": 49,
+      "velocity": 302,
+      "legato": false
+    },
+    {
+      "tick": 8028000,
+      "gate": 3583,
+      "midi": 46,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8033143,
+      "gate": 3892,
+      "midi": 41,
+      "velocity": 411,
+      "legato": false
+    },
+    {
+      "tick": 8038286,
+      "gate": 3701,
+      "midi": 38,
+      "velocity": 268,
+      "legato": false
+    },
+    {
+      "tick": 8043429,
+      "gate": 3955,
+      "midi": 41,
+      "velocity": 459,
+      "legato": false
+    },
+    {
+      "tick": 8048571,
+      "gate": 3760,
+      "midi": 34,
+      "velocity": 312,
+      "legato": false
+    },
+    {
+      "tick": 8053714,
+      "gate": 3829,
+      "midi": 34,
+      "velocity": 364,
+      "legato": false
+    },
+    {
+      "tick": 8058857,
+      "gate": 4482,
+      "midi": 46,
+      "velocity": 852,
+      "legato": false
+    },
+    {
+      "tick": 8064000,
+      "gate": 4054,
+      "midi": 49,
+      "velocity": 532,
+      "legato": false
+    },
+    {
+      "tick": 8069143,
+      "gate": 3583,
+      "midi": 49,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8074286,
+      "gate": 4042,
+      "midi": 41,
+      "velocity": 523,
+      "legato": false
+    },
+    {
+      "tick": 8079429,
+      "gate": 3760,
+      "midi": 37,
+      "velocity": 313,
+      "legato": false
+    },
+    {
+      "tick": 8084571,
+      "gate": 4106,
+      "midi": 34,
+      "velocity": 571,
+      "legato": false
+    },
+    {
+      "tick": 8089714,
+      "gate": 3789,
+      "midi": 34,
+      "velocity": 334,
+      "legato": false
+    },
+    {
+      "tick": 8094857,
+      "gate": 3724,
+      "midi": 37,
+      "velocity": 285,
+      "legato": false
+    },
+    {
+      "tick": 8100000,
+      "gate": 4680,
+      "midi": 41,
+      "velocity": 1000,
+      "legato": false
+    },
+    {
+      "tick": 8105143,
+      "gate": 3662,
+      "midi": 34,
+      "velocity": 239,
+      "legato": false
+    },
+    {
+      "tick": 8110286,
+      "gate": 3583,
+      "midi": 45,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8115429,
+      "gate": 3824,
+      "midi": 34,
+      "velocity": 361,
+      "legato": false
+    },
+    {
+      "tick": 8120571,
+      "gate": 3655,
+      "midi": 37,
+      "velocity": 234,
+      "legato": false
+    },
+    {
+      "tick": 8125714,
+      "gate": 3904,
+      "midi": 49,
+      "velocity": 420,
+      "legato": false
+    },
+    {
+      "tick": 8130857,
+      "gate": 3820,
+      "midi": 34,
+      "velocity": 357,
+      "legato": false
+    },
+    {
+      "tick": 8136000,
+      "gate": 3794,
+      "midi": 41,
+      "velocity": 338,
+      "legato": false
+    },
+    {
+      "tick": 8141143,
+      "gate": 4420,
+      "midi": 46,
+      "velocity": 806,
+      "legato": false
+    },
+    {
+      "tick": 8146286,
+      "gate": 3667,
+      "midi": 41,
+      "velocity": 243,
+      "legato": false
+    },
+    {
+      "tick": 8151429,
+      "gate": 3657,
+      "midi": 35,
+      "velocity": 236,
+      "legato": false
+    },
+    {
+      "tick": 8156571,
+      "gate": 3721,
+      "midi": 34,
+      "velocity": 283,
+      "legato": false
+    },
+    {
+      "tick": 8161714,
+      "gate": 3637,
+      "midi": 44,
+      "velocity": 220,
+      "legato": false
+    },
+    {
+      "tick": 8166857,
+      "gate": 3877,
+      "midi": 34,
+      "velocity": 400,
+      "legato": false
+    },
+    {
+      "tick": 8172000,
+      "gate": 3859,
+      "midi": 34,
+      "velocity": 386,
+      "legato": false
+    },
+    {
+      "tick": 8177143,
+      "gate": 3610,
+      "midi": 37,
+      "velocity": 200,
+      "legato": false
+    },
+    {
+      "tick": 8182286,
+      "gate": 4566,
+      "midi": 41,
+      "velocity": 915,
+      "legato": false
+    },
+    {
+      "tick": 8187429,
+      "gate": 3802,
+      "midi": 34,
+      "velocity": 344,
+      "legato": false
+    },
+    {
+      "tick": 8192571,
+      "gate": 3583,
+      "midi": 46,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8197714,
+      "gate": 3717,
+      "midi": 42,
+      "velocity": 280,
+      "legato": false
+    },
+    {
+      "tick": 8202857,
+      "gate": 3716,
+      "midi": 37,
+      "velocity": 279,
+      "legato": false
+    },
+    {
+      "tick": 8208000,
+      "gate": 3936,
+      "midi": 34,
+      "velocity": 444,
+      "legato": false
+    },
+    {
+      "tick": 8213143,
+      "gate": 3689,
+      "midi": 42,
+      "velocity": 259,
+      "legato": false
+    },
+    {
+      "tick": 8218286,
+      "gate": 3844,
+      "midi": 34,
+      "velocity": 375,
+      "legato": false
+    },
+    {
+      "tick": 8223429,
+      "gate": 5142,
+      "midi": 46,
+      "velocity": 959,
+      "legato": false
+    },
+    {
+      "tick": 8228571,
+      "gate": 4177,
+      "midi": 41,
+      "velocity": 624,
+      "legato": true
+    },
+    {
+      "tick": 8233714,
+      "gate": 3679,
+      "midi": 34,
+      "velocity": 252,
+      "legato": false
+    },
+    {
+      "tick": 8238857,
+      "gate": 3905,
+      "midi": 41,
+      "velocity": 421,
+      "legato": false
+    },
+    {
+      "tick": 8244000,
+      "gate": 3790,
+      "midi": 37,
+      "velocity": 335,
+      "legato": false
+    },
+    {
+      "tick": 8249143,
+      "gate": 3928,
+      "midi": 41,
+      "velocity": 438,
+      "legato": false
+    },
+    {
+      "tick": 8352000,
+      "gate": 3583,
+      "midi": 50,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8357143,
+      "gate": 3662,
+      "midi": 39,
+      "velocity": 239,
+      "legato": false
+    },
+    {
+      "tick": 8362286,
+      "gate": 3784,
+      "midi": 36,
+      "velocity": 330,
+      "legato": false
+    },
+    {
+      "tick": 8367429,
+      "gate": 3625,
+      "midi": 51,
+      "velocity": 212,
+      "legato": false
+    },
+    {
+      "tick": 8372571,
+      "gate": 3971,
+      "midi": 33,
+      "velocity": 470,
+      "legato": false
+    },
+    {
+      "tick": 8377714,
+      "gate": 3655,
+      "midi": 48,
+      "velocity": 234,
+      "legato": false
+    },
+    {
+      "tick": 8382857,
+      "gate": 3583,
+      "midi": 46,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8388000,
+      "gate": 3710,
+      "midi": 48,
+      "velocity": 275,
+      "legato": false
+    },
+    {
+      "tick": 8393143,
+      "gate": 3937,
+      "midi": 34,
+      "velocity": 445,
+      "legato": false
+    },
+    {
+      "tick": 8398286,
+      "gate": 3831,
+      "midi": 41,
+      "velocity": 365,
+      "legato": false
+    },
+    {
+      "tick": 8403429,
+      "gate": 4081,
+      "midi": 34,
+      "velocity": 553,
+      "legato": false
+    },
+    {
+      "tick": 8408571,
+      "gate": 3782,
+      "midi": 38,
+      "velocity": 329,
+      "legato": false
+    },
+    {
+      "tick": 8413714,
+      "gate": 4365,
+      "midi": 34,
+      "velocity": 765,
+      "legato": false
+    },
+    {
+      "tick": 8418857,
+      "gate": 4189,
+      "midi": 34,
+      "velocity": 633,
+      "legato": false
+    },
+    {
+      "tick": 8424000,
+      "gate": 4077,
+      "midi": 37,
+      "velocity": 549,
+      "legato": false
+    },
+    {
+      "tick": 8429143,
+      "gate": 4680,
+      "midi": 41,
+      "velocity": 1000,
+      "legato": false
+    },
+    {
+      "tick": 8434286,
+      "gate": 3737,
+      "midi": 49,
+      "velocity": 295,
+      "legato": false
+    },
+    {
+      "tick": 8439429,
+      "gate": 3582,
+      "midi": 34,
+      "velocity": 180,
+      "legato": false
+    },
+    {
+      "tick": 8444571,
+      "gate": 4094,
+      "midi": 34,
+      "velocity": 562,
+      "legato": false
+    },
+    {
+      "tick": 8449714,
+      "gate": 4101,
+      "midi": 37,
+      "velocity": 567,
+      "legato": false
+    },
+    {
+      "tick": 8454857,
+      "gate": 4245,
+      "midi": 34,
+      "velocity": 675,
+      "legato": false
+    },
+    {
+      "tick": 8460000,
+      "gate": 4048,
+      "midi": 34,
+      "velocity": 528,
+      "legato": false
+    },
+    {
+      "tick": 8465143,
+      "gate": 4059,
+      "midi": 34,
+      "velocity": 536,
+      "legato": false
+    },
+    {
+      "tick": 8470286,
+      "gate": 4680,
+      "midi": 46,
+      "velocity": 1000,
+      "legato": false
+    },
+    {
+      "tick": 8475429,
+      "gate": 3986,
+      "midi": 34,
+      "velocity": 482,
+      "legato": false
+    },
+    {
+      "tick": 8480571,
+      "gate": 3844,
+      "midi": 34,
+      "velocity": 375,
+      "legato": false
+    },
+    {
+      "tick": 8485714,
+      "gate": 4039,
+      "midi": 34,
+      "velocity": 521,
+      "legato": false
+    },
+    {
+      "tick": 8490857,
+      "gate": 3844,
+      "midi": 44,
+      "velocity": 375,
+      "legato": false
+    },
+    {
+      "tick": 8496000,
+      "gate": 5143,
+      "midi": 34,
+      "velocity": 852,
+      "legato": false
+    },
+    {
+      "tick": 8501143,
+      "gate": 4135,
+      "midi": 41,
+      "velocity": 593,
+      "legato": true
+    },
+    {
+      "tick": 8506286,
+      "gate": 4063,
+      "midi": 37,
+      "velocity": 539,
+      "legato": false
+    },
+    {
+      "tick": 8511429,
+      "gate": 4679,
+      "midi": 41,
+      "velocity": 1000,
+      "legato": false
+    },
+    {
+      "tick": 8516571,
+      "gate": 3974,
+      "midi": 49,
+      "velocity": 472,
+      "legato": false
+    },
+    {
+      "tick": 8521714,
+      "gate": 3661,
+      "midi": 46,
+      "velocity": 238,
+      "legato": false
+    },
+    {
+      "tick": 8526857,
+      "gate": 4200,
+      "midi": 34,
+      "velocity": 641,
+      "legato": false
+    },
+    {
+      "tick": 8532000,
+      "gate": 4074,
+      "midi": 37,
+      "velocity": 547,
+      "legato": false
+    },
+    {
+      "tick": 8537143,
+      "gate": 4153,
+      "midi": 34,
+      "velocity": 606,
+      "legato": false
+    }
+  ],
+  "hits": [
+    {
+      "tick": 476880,
+      "velocity": 220
+    },
+    {
+      "tick": 484800,
+      "velocity": 220
+    },
+    {
+      "tick": 497760,
+      "velocity": 220
+    },
+    {
+      "tick": 510240,
+      "velocity": 220
+    },
+    {
+      "tick": 517680,
+      "velocity": 220
+    },
+    {
+      "tick": 531120,
+      "velocity": 220
+    },
+    {
+      "tick": 538800,
+      "velocity": 220
+    },
+    {
+      "tick": 558720,
+      "velocity": 220
+    },
+    {
+      "tick": 566880,
+      "velocity": 220
+    },
+    {
+      "tick": 572160,
+      "velocity": 220
+    },
+    {
+      "tick": 577920,
+      "velocity": 278
+    },
+    {
+      "tick": 584880,
+      "velocity": 220
+    },
+    {
+      "tick": 593520,
+      "velocity": 334
+    },
+    {
+      "tick": 603600,
+      "velocity": 220
+    },
+    {
+      "tick": 609120,
+      "velocity": 314
+    },
+    {
+      "tick": 614400,
+      "velocity": 321
+    },
+    {
+      "tick": 620640,
+      "velocity": 454
+    },
+    {
+      "tick": 629520,
+      "velocity": 594
+    },
+    {
+      "tick": 638160,
+      "velocity": 401
+    },
+    {
+      "tick": 644160,
+      "velocity": 265
+    },
+    {
+      "tick": 650400,
+      "velocity": 826
+    },
+    {
+      "tick": 660240,
+      "velocity": 886
+    },
+    {
+      "tick": 668640,
+      "velocity": 327
+    },
+    {
+      "tick": 674160,
+      "velocity": 220
+    },
+    {
+      "tick": 679680,
+      "velocity": 285
+    },
+    {
+      "tick": 685680,
+      "velocity": 251
+    },
+    {
+      "tick": 696240,
+      "velocity": 950
+    },
+    {
+      "tick": 706800,
+      "velocity": 826
+    },
+    {
+      "tick": 712080,
+      "velocity": 627
+    },
+    {
+      "tick": 718080,
+      "velocity": 264
+    },
+    {
+      "tick": 723840,
+      "velocity": 555
+    },
+    {
+      "tick": 729600,
+      "velocity": 299
+    },
+    {
+      "tick": 734880,
+      "velocity": 921
+    },
+    {
+      "tick": 743040,
+      "velocity": 998
+    },
+    {
+      "tick": 749520,
+      "velocity": 551
+    },
+    {
+      "tick": 758880,
+      "velocity": 256
+    },
+    {
+      "tick": 765840,
+      "velocity": 533
+    },
+    {
+      "tick": 7872240,
+      "velocity": 312
+    },
+    {
+      "tick": 7881840,
+      "velocity": 517
+    },
+    {
+      "tick": 7893840,
+      "velocity": 834
+    },
+    {
+      "tick": 7899840,
+      "velocity": 854
+    },
+    {
+      "tick": 7905840,
+      "velocity": 523
+    },
+    {
+      "tick": 7911120,
+      "velocity": 590
+    },
+    {
+      "tick": 7920960,
+      "velocity": 371
+    },
+    {
+      "tick": 7927440,
+      "velocity": 220
+    },
+    {
+      "tick": 7932720,
+      "velocity": 267
+    },
+    {
+      "tick": 7938960,
+      "velocity": 636
+    },
+    {
+      "tick": 7947120,
+      "velocity": 806
+    },
+    {
+      "tick": 7952880,
+      "velocity": 378
+    },
+    {
+      "tick": 7962000,
+      "velocity": 337
+    },
+    {
+      "tick": 7967760,
+      "velocity": 359
+    },
+    {
+      "tick": 7976640,
+      "velocity": 718
+    },
+    {
+      "tick": 7982880,
+      "velocity": 745
+    },
+    {
+      "tick": 7988160,
+      "velocity": 710
+    },
+    {
+      "tick": 7995600,
+      "velocity": 297
+    },
+    {
+      "tick": 8003520,
+      "velocity": 463
+    },
+    {
+      "tick": 8013120,
+      "velocity": 250
+    },
+    {
+      "tick": 8020320,
+      "velocity": 423
+    },
+    {
+      "tick": 8028480,
+      "velocity": 625
+    },
+    {
+      "tick": 8034000,
+      "velocity": 523
+    },
+    {
+      "tick": 8043120,
+      "velocity": 305
+    },
+    {
+      "tick": 8048640,
+      "velocity": 330
+    },
+    {
+      "tick": 8056800,
+      "velocity": 936
+    },
+    {
+      "tick": 8065200,
+      "velocity": 881
+    },
+    {
+      "tick": 8074320,
+      "velocity": 724
+    },
+    {
+      "tick": 8082960,
+      "velocity": 301
+    },
+    {
+      "tick": 8090160,
+      "velocity": 475
+    },
+    {
+      "tick": 8100720,
+      "velocity": 507
+    },
+    {
+      "tick": 8110800,
+      "velocity": 566
+    },
+    {
+      "tick": 8118480,
+      "velocity": 571
+    },
+    {
+      "tick": 8125440,
+      "velocity": 220
+    },
+    {
+      "tick": 8131440,
+      "velocity": 368
+    },
+    {
+      "tick": 8140080,
+      "velocity": 849
+    },
+    {
+      "tick": 8148240,
+      "velocity": 928
+    },
+    {
+      "tick": 8156640,
+      "velocity": 599
+    },
+    {
+      "tick": 8167680,
+      "velocity": 444
+    },
+    {
+      "tick": 8176800,
+      "velocity": 220
+    },
+    {
+      "tick": 8182800,
+      "velocity": 643
+    },
+    {
+      "tick": 8188560,
+      "velocity": 250
+    },
+    {
+      "tick": 8193840,
+      "velocity": 488
+    },
+    {
+      "tick": 8200800,
+      "velocity": 767
+    },
+    {
+      "tick": 8210160,
+      "velocity": 333
+    },
+    {
+      "tick": 8215440,
+      "velocity": 220
+    },
+    {
+      "tick": 8221920,
+      "velocity": 608
+    },
+    {
+      "tick": 8230800,
+      "velocity": 872
+    },
+    {
+      "tick": 8241120,
+      "velocity": 301
+    },
+    {
+      "tick": 8250000,
+      "velocity": 563
+    },
+    {
+      "tick": 8259360,
+      "velocity": 244
+    },
+    {
+      "tick": 8265120,
+      "velocity": 470
+    },
+    {
+      "tick": 8271360,
+      "velocity": 620
+    },
+    {
+      "tick": 8278320,
+      "velocity": 296
+    },
+    {
+      "tick": 8286240,
+      "velocity": 362
+    },
+    {
+      "tick": 8295840,
+      "velocity": 677
+    },
+    {
+      "tick": 8305200,
+      "velocity": 790
+    },
+    {
+      "tick": 8311200,
+      "velocity": 557
+    },
+    {
+      "tick": 8317200,
+      "velocity": 389
+    },
+    {
+      "tick": 8326800,
+      "velocity": 867
+    },
+    {
+      "tick": 8332560,
+      "velocity": 220
+    },
+    {
+      "tick": 8340000,
+      "velocity": 428
+    },
+    {
+      "tick": 8347680,
+      "velocity": 220
+    },
+    {
+      "tick": 8355120,
+      "velocity": 476
+    },
+    {
+      "tick": 8362800,
+      "velocity": 598
+    },
+    {
+      "tick": 8368560,
+      "velocity": 220
+    },
+    {
+      "tick": 8375040,
+      "velocity": 281
+    },
+    {
+      "tick": 8383680,
+      "velocity": 763
+    },
+    {
+      "tick": 8389200,
+      "velocity": 583
+    },
+    {
+      "tick": 8394480,
+      "velocity": 912
+    },
+    {
+      "tick": 8400000,
+      "velocity": 687
+    },
+    {
+      "tick": 8409120,
+      "velocity": 220
+    },
+    {
+      "tick": 8414640,
+      "velocity": 333
+    },
+    {
+      "tick": 8420640,
+      "velocity": 236
+    },
+    {
+      "tick": 8429760,
+      "velocity": 650
+    },
+    {
+      "tick": 8439840,
+      "velocity": 497
+    },
+    {
+      "tick": 8446560,
+      "velocity": 593
+    },
+    {
+      "tick": 8455440,
+      "velocity": 465
+    },
+    {
+      "tick": 8466240,
+      "velocity": 896
+    },
+    {
+      "tick": 8475840,
+      "velocity": 915
+    },
+    {
+      "tick": 8485680,
+      "velocity": 380
+    },
+    {
+      "tick": 8492400,
+      "velocity": 350
+    },
+    {
+      "tick": 8502480,
+      "velocity": 233
+    },
+    {
+      "tick": 8512080,
+      "velocity": 631
+    },
+    {
+      "tick": 8522160,
+      "velocity": 707
+    },
+    {
+      "tick": 8530560,
+      "velocity": 370
+    },
+    {
+      "tick": 8539920,
+      "velocity": 529
+    },
+    {
+      "tick": 8545680,
+      "velocity": 220
+    },
+    {
+      "tick": 8551920,
+      "velocity": 649
+    },
+    {
+      "tick": 8559360,
+      "velocity": 962
+    },
+    {
+      "tick": 8568720,
+      "velocity": 573
+    },
+    {
+      "tick": 8579040,
+      "velocity": 420
+    },
+    {
+      "tick": 8589840,
+      "velocity": 220
+    },
+    {
+      "tick": 8595600,
+      "velocity": 532
+    },
+    {
+      "tick": 8604720,
+      "velocity": 631
+    },
+    {
+      "tick": 8610240,
+      "velocity": 600
+    },
+    {
+      "tick": 8615760,
+      "velocity": 220
+    },
+    {
+      "tick": 8621520,
+      "velocity": 384
+    },
+    {
+      "tick": 8630160,
+      "velocity": 810
+    }
+  ]
+}

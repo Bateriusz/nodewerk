@@ -1,0 +1,19 @@
+Sopho — NW-22 listening experiment
+First 16 seconds: original time 0:00–0:16. A 0.6s gap, then 2:44–3:00.
+Disable playback normalization, EQ, shuffle and crossfade. Loop the same phrase across files.
+B: unmodified, owner-approved production synth. tune: residual gain and width only.
+bass: tune + resonant bass and corresponding partial reduction.
+drums: tune + synthesized hits and local residual rebalance.
+candidate: both. reference (when requested locally): the original mix.
+Try 4.3–8.6s (retriggered bass), 10–16s (attacks), and 16.6–24.6s in the
+listening files (overlapping bass articulations, hits and sustained upper tones).
+1. Which version is closer to the original, and where?
+2. Which version do you prefer for the demo? These answers need not agree.
+Production remains B until the owner explicitly chooses another version.
+Sopho by paniq for Farbrausch, fr-062: the cube. Procedural adaptations:
+Nodewerk, CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0/
+Source: https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube
+Pinned original music license explicitly includes the music:
+https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/LICENSE
+The reference excerpts are decoded, resampled, cropped, faded and gain-matched;
+the other excerpts are original procedural interpretations of the same composition.

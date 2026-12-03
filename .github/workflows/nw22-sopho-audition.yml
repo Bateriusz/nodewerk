@@ -1,0 +1,51 @@
+name: NW-22 Sopho listening comparison
+'on':
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/nw22-sopho-audition.yml'
+      - 'tools/nw22/**'
+      - 'productions/nw22/**'
+      - 'docs/nw22/**'
+      - 'src/audio/articulated_voice.h'
+      - 'src/audio/trajectory_bank.h'
+      - 'fixtures/audio/nw22_offline.cpp'
+      - 'tests/test_nw22_articulation.py'
+permissions:
+  contents: read
+jobs:
+  audition:
+    if: github.event.pull_request.head.ref == 'dot/nw22-sopho-synthesis' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare offline-only analysis and encoder
+        run: |
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get -qq update; sudo apt-get -yq install ffmpeg; fi
+          python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.17.0 pytest
+      - name: Verify the native controls and create six aligned lossless excerpts
+        run: |
+          python -m pytest -q tests/test_nw22_articulation.py
+          ref="$RUNNER_TEMP/sopho.ogg"
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
+            'https://raw.githubusercontent.com/farbrausch/fr_public/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/sopho%20(edited).ogg' -o "$ref"
+          python tools/nw22/audition.py --reference "$ref" --work "$RUNNER_TEMP/nw22-work" \
+            --out "$RUNNER_TEMP/nw22-audition" --include-reference
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NW22-Sopho-listening-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/nw22-audition/*.flac
+            ${{ runner.temp }}/nw22-audition/results.json
+            ${{ runner.temp }}/nw22-audition/README.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
