@@ -112,200 +112,6 @@
       "manifest": "fixtures/film-scale/detail-umbra.study.json",
       "graph_authority": "derived-from-tracked-json",
       "additional_inputs": []
-    },
-    "nw20.c_pre_ab": {
-      "manifest": "productions/nw20/c_pre_ab.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "docs/nw20/pilot-semantics.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw20/pilot-camera.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw20/pilot-semantics.md",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_intro": {
-      "manifest": "productions/nw20/c_intro.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "docs/nw20/regular-grid-semantics.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw20/regular-grid-shots.md",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw20/regular_grid_shots.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_pre_aa": {
-      "manifest": "productions/nw20/c_pre_aa.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "docs/nw20/regular-grid-semantics.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw20/regular-grid-shots.md",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw20/regular_grid_shots.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_pre_b": {
-      "manifest": "productions/nw20/c_pre_b.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "docs/nw20/regular-grid-semantics.json",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "docs/nw20/regular-grid-shots.md",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw20/regular_grid_shots.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_pre_c": {
-      "manifest": "productions/nw20/c_pre_c.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/morph_grid.mjs",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw20/morph_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_pre_d": {
-      "manifest": "productions/nw20/c_pre_d.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/splitter_reference.mjs",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw20/splitter_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_pre_f": {
-      "manifest": "productions/nw20/c_pre_f.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/morph_grid.mjs",
-          "role": "reference-metadata"
-        },
-        {
-          "path": "tools/nw20/morph_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_pre_e": {
-      "manifest": "productions/nw20/c_pre_e.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_break": {
-      "manifest": "productions/nw20/c_break.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_post_aa": {
-      "manifest": "productions/nw20/c_post_aa.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_post_ab": {
-      "manifest": "productions/nw20/c_post_ab.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_post_c": {
-      "manifest": "productions/nw20/c_post_c.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_post_d": {
-      "manifest": "productions/nw20/c_post_d.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_post_e": {
-      "manifest": "productions/nw20/c_post_e.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
-    },
-    "nw20.c_outro": {
-      "manifest": "productions/nw20/c_outro.production.json",
-      "graph_authority": "derived-from-tracked-json",
-      "additional_inputs": [
-        {
-          "path": "tools/nw20/late_shot.mjs",
-          "role": "reference-metadata"
-        }
-      ]
     }
   },
   "reference_sources": [
@@ -372,7 +178,48 @@
     "fixtures/nw13/hotel_corridor.scene.json",
     "fixtures/nw13/hotel_corridor.song.json",
     "productions/nw20/the_cube.assembly.json",
-    "productions/nw20/the_cube.song.json",
-    "productions/nw20/title-layers.json"
-  ]
+    "productions/nw20/c_break.song.json",
+    "productions/nw20/c_intro.song.json",
+    "productions/nw20/c_outro.song.json",
+    "productions/nw20/c_post_aa.song.json",
+    "productions/nw20/c_post_ab.song.json",
+    "productions/nw20/c_post_c.song.json",
+    "productions/nw20/c_post_d.song.json",
+    "productions/nw20/c_post_e.song.json",
+    "productions/nw20/c_pre_aa.song.json",
+    "productions/nw20/c_pre_ab.song.json",
+    "productions/nw20/c_pre_b.song.json",
+    "productions/nw20/c_pre_c.song.json",
+    "productions/nw20/c_pre_d.song.json",
+    "productions/nw20/c_pre_e.song.json",
+    "productions/nw20/c_pre_f.song.json"
+  ],
+  "whole_film": {
+    "id": "nw20.the_cube",
+    "graph": "productions/nw20/the_cube.nwgraph",
+    "shots": [
+      "productions/nw20/c_break.production.json",
+      "productions/nw20/c_intro.production.json",
+      "productions/nw20/c_outro.production.json",
+      "productions/nw20/c_post_aa.production.json",
+      "productions/nw20/c_post_ab.production.json",
+      "productions/nw20/c_post_c.production.json",
+      "productions/nw20/c_post_d.production.json",
+      "productions/nw20/c_post_e.production.json",
+      "productions/nw20/c_pre_aa.production.json",
+      "productions/nw20/c_pre_ab.production.json",
+      "productions/nw20/c_pre_b.production.json",
+      "productions/nw20/c_pre_c.production.json",
+      "productions/nw20/c_pre_d.production.json",
+      "productions/nw20/c_pre_e.production.json",
+      "productions/nw20/c_pre_f.production.json"
+    ],
+    "score": "productions/nw20/the_cube.song.json",
+    "titles": "productions/nw20/title-layers.json",
+    "evidence": [
+      "docs/nw20/playback.md",
+      "docs/nw20/score.md",
+      "docs/nw20/timeline.json"
+    ]
+  }
 }

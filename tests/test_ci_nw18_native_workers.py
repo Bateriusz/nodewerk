@@ -25,16 +25,13 @@ from production_targets import select
 EXPECTED_NATIVE_TARGETS = {
     "nw14.hotel_corridor.native", "nw15.latchkey", "nw15.umbra",
     "scale.latchkey", "scale.umbra", "detail.latchkey", "detail.umbra",
-    "nw20.c_intro", "nw20.c_pre_aa", "nw20.c_pre_ab", "nw20.c_pre_b", "nw20.c_pre_c", "nw20.c_pre_d", "nw20.c_pre_f",
-    "nw20.c_pre_e",
-    "nw20.c_break",
-    "nw20.c_post_aa",
-    "nw20.c_post_ab",
-    "nw20.c_post_c",
-    "nw20.c_post_d",
-    "nw20.c_post_e",
-    "nw20.c_outro",
 }
+
+
+# Keep the original scheduler stress size even though the Cube now has its own
+# one-film lane. These synthetic targets use mocked work only; they never add
+# production registry entries, independent exports, or CI artifacts.
+HISTORICAL_STRESS_COUNT = 22
 
 
 def assert_full_target_set(p):
@@ -47,6 +44,12 @@ def plan(targets=None, *, delivery="none"):
     if targets is None:
         targets, _ = select([], root=ROOT)
     return {"targets": targets, "revision": "a" * 40, "tree": "b" * 40, "delivery": delivery}
+
+
+def stress_targets(p):
+    real = p["targets"]
+    return real + [dict(real[i % len(real)], id=f"scheduler.fixture.{i:02d}")
+                   for i in range(HISTORICAL_STRESS_COUNT - len(real))]
 
 
 def args(tmp_path, p):
@@ -67,6 +70,8 @@ def install_fake_helper(monkeypatch, log):
 def test_all_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
     p = plan()
     assert_full_target_set(p)
+    p["targets"] = stress_targets(p)
+    assert len(p["targets"]) == HISTORICAL_STRESS_COUNT
     presented = [t["id"] for t in p["targets"]]
     lifecycle = []
     calls = {}
@@ -131,13 +136,14 @@ def test_all_exact_targets_overlap_bounded_and_keep_original_publication_order(t
 
 
 @pytest.mark.parametrize(("workers", "jobs", "scope", "target_count"), [
-    (None, None, "none", len(EXPECTED_NATIVE_TARGETS)), (None, None, "none", 1),
-    ("1", "legacy", "production", len(EXPECTED_NATIVE_TARGETS)),
-    ("2", "legacy", "film-native", len(EXPECTED_NATIVE_TARGETS)),
+    (None, None, "none", HISTORICAL_STRESS_COUNT), (None, None, "none", 1),
+    ("1", "legacy", "production", HISTORICAL_STRESS_COUNT),
+    ("2", "legacy", "film-native", HISTORICAL_STRESS_COUNT),
 ])
 def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatch, workers, jobs, scope, target_count):
     p = plan(delivery=scope)
-    p["targets"] = p["targets"][:target_count]
+    p["targets"] = stress_targets(p)[:target_count]
+    assert len(p["targets"]) == target_count
     recorded = []
     monkeypatch.setattr(native_build, "pinned_digest_helper",
                         lambda *a: pytest.fail("serial path was changed"))

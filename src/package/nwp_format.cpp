@@ -8,6 +8,10 @@
 
 #include <algorithm>
 #include <cctype>
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#include <bit>
+#include <charconv>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -1726,6 +1730,10 @@ std::vector<OperandContract> InstructionContracts() {
         {"frame.set_timeline", "frame",
          {OperandType::U32, OperandType::U64}},
         {"frame.present", "frame", {OperandType::ResourceRef}},
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        {"frame.select_cue", "frame", {OperandType::U32, OperandType::U32, OperandType::U32}},
+        {"frame.global_clock", "frame", {}},
+#endif
     };
 }
 
@@ -1778,6 +1786,12 @@ bool ValidateInstructions(
             continue;
         }
         actual_opcodes.insert(instruction.opcode);
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (instruction.opcode == "frame.select_cue") {
+            has_active_root_signature = false;
+            active_root_signature_id = 0u;
+        }
+#endif
         if (phase != contract->phase) {
             error("package_instruction_phase",
                   "instruction '" + instruction.opcode + "' belongs in " +
@@ -2039,8 +2053,46 @@ bool ValidateInstructions(
     return diagnostics.size() == before;
 }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+struct FilmClock {
+    std::uint32_t score_end = 0u, end = 0u;
+};
+
+// CFA1 is a fixed header followed by contiguous, checked byte-mask rows.
+// Offsets are 32-bit words relative to the beginning of the uploaded SRV.
+std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob) {
+    constexpr std::size_t header = 28u, stride = 40u;
+    if (blob.size() < header || blob.size() > kMaxBlobBytes || blob.size() % 4u) return {};
+    auto u = [&](std::size_t at) { return ReadU32(blob.data() + at); };
+    const auto count = u(4), score = u(8), end = u(12);
+    if (u(0) != 0x31414643u || count > 100u || u(16) != count ||
+        !score || score >= end || end > 0xfffffffeu || u(20) != 1920u || u(24) != 1080u) return {};
+    std::size_t cursor = header + (count + 1u) * stride;
+    if (cursor > blob.size()) return {};
+    for (std::size_t i = 0; i <= count; ++i) {
+        const auto row = header + i * stride;
+        const auto begin = u(row), stop = u(row + 4), x = u(row + 8), y = u(row + 12);
+        const auto w = u(row + 16), h = u(row + 20);
+        const auto fade_in = std::bit_cast<float>(u(row + 28)), fade_out = std::bit_cast<float>(u(row + 32));
+        if (!w || w > 1920u || !h || h > 1080u || x > 1920u - w || y > 1080u - h ||
+            std::uint64_t(u(row + 24)) * 4u != cursor || u(row + 36) ||
+            !(0.0f <= fade_in && fade_in <= fade_out && fade_out <= 1.0f)) return {};
+        if (i == count) {
+            if (begin != score || stop != end || fade_in != 0.0f || fade_out != 1.0f) return {};
+        } else if (begin >= stop || stop > score) return {};
+        const auto stop_mask = cursor + std::size_t(w) * h;
+        cursor = (stop_mask + 3u) & ~std::size_t(3);
+        if (cursor > blob.size() ||
+            std::any_of(blob.begin() + stop_mask, blob.begin() + cursor, [](std::uint8_t b) { return b != 0; })) return {};
+    }
+    if (cursor != blob.size()) return {};
+    return FilmClock{score, end};
+}
+#endif
+
 bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
-                        std::vector<Diagnostic>& diagnostics) {
+                        std::vector<Diagnostic>& diagnostics,
+                        [[maybe_unused]] bool cue_film) {
     const std::size_t before = diagnostics.size();
     std::set<std::uint32_t> ids;
     for (const auto& parameter : parameters) {
@@ -2070,8 +2122,12 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         } else if (parameter.type == "film_scene_v1") {
             expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
-            if(parameter.name!="nw.buffer.init.6" || parameter.phase!="initialization" ||
+            if((!cue_film && parameter.name!="nw.buffer.init.6") || parameter.phase!="initialization" ||
                !filmwire::Valid(parameter.value)) error("package_film_scene_table","invalid immutable scene table");
+        } else if (parameter.type == "film_overlay_v1") {
+            expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
+            if(!cue_film || parameter.name!="nw.buffer.init.8" || parameter.phase!="initialization" ||
+               !FilmOverlayClock(parameter.value)) error("package_film_overlay","invalid initialization overlay atlas");
 #endif
         } else {
             error("package_parameter_type",
@@ -3175,6 +3231,230 @@ constexpr std::uint32_t kSupportedPackageFlags = 1u
     ;
 }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+// Same bounded stateless cue schedule as the Python package reader. This
+// admits one native resource/PSO bank; the mutually exclusive frame ranges
+// never create or validate separately serialized scene packages.
+bool ValidateCueFilm(const Package& package) {
+#if !NW_PACKAGE_AUDIO
+    (void)package;
+    return false;
+#else
+    constexpr std::uint32_t width = 1920u, height = 1080u, max_tick = 0xfffffffeu;
+    constexpr std::string_view family = "compute.math_noise";
+    using Type = OperandType;
+    struct Arg { Type type; std::uint64_t number; std::string_view text = {}; };
+    auto match = [](const Instruction& op, std::string_view code, std::initializer_list<Arg> args) {
+        if (op.opcode != code || op.operands.size() != args.size()) return false;
+        std::size_t n = 0;
+        for (const auto& wanted : args) {
+            const auto& got = op.operands[n++];
+            if (got.type != wanted.type ||
+                (wanted.type == Type::String ? got.string_value != wanted.text :
+                 (wanted.type == Type::U64 ? got.u64 : got.u32) != wanted.number)) return false;
+        }
+        return true;
+    };
+    const auto& frame = package.frame;
+    std::vector<std::size_t> starts;
+    for (std::size_t i = 0; i < frame.size(); ++i)
+        if (frame[i].opcode == "frame.select_cue") starts.push_back(i);
+    if (starts.size() < 2 || starts.size() > 100 || starts.front() != 0 ||
+        package.capability.profile_id != kCommonProfileId || !package.history.empty() ||
+        !package.release_checkpoints.empty() || package.root_signatures.size() != 1 ||
+        package.root_signatures.front().root_signature_id != 1u) return false;
+
+    std::map<std::uint32_t,const ResourceDescriptor*> resources;
+    std::map<std::uint32_t,const ShaderRecord*> shaders;
+    std::map<std::string_view,const ParameterRecord*> params;
+    for (const auto& r : package.resources) if (!resources.try_emplace(r.resource_id, &r).second) return false;
+    for (const auto& s : package.shaders) if (!shaders.try_emplace(s.shader_id, &s).second) return false;
+    for (const auto& p : package.parameters) if (!params.try_emplace(p.name, &p).second) return false;
+    auto param = [&](std::string_view name) -> const ParameterRecord* {
+        const auto it = params.find(name);
+        return it == params.end() ? nullptr : it->second;
+    };
+    auto dimension = [&](std::string_view name, std::uint32_t value) {
+        const auto p = param(name);
+        return p && p->type == "uint" && p->phase == "initialization" &&
+            p->component_count == 1u && p->value.size() == 4u && ReadU32(p->value.data()) == value;
+    };
+    auto resource = [&](std::uint32_t id, std::string_view name, std::string_view usage,
+                        std::uint32_t slot, std::string_view format, std::optional<std::uint64_t> size = {}) {
+        const auto it = resources.find(id);
+        if (it == resources.end()) return false;
+        const auto& r = *it->second;
+        return r.name == name && r.kind == "buffer" && r.usage == usage && r.binding_slot == slot &&
+            r.binding_space == 0u && r.format == format && r.pass_family == family && r.flags == 0u &&
+            (!size || r.size_bytes == *size);
+    };
+    const auto time = param("time"), atlas = param("nw.buffer.init.8");
+    const auto clock = atlas && atlas->type == "film_overlay_v1" ? FilmOverlayClock(atlas->value) : std::nullopt;
+    if (!clock || !time || time->parameter_id != 1u || time->type != "uint" || time->phase != "frame" ||
+        time->component_count != 1u || time->value.size() != 4u || ReadU32(time->value.data()) != 0u ||
+        !dimension("nw05.present.width", width) || !dimension("nw05.present.height", height) ||
+        !dimension("nw13.film.duration_ticks", clock->end) ||
+        !package.audio_song || package.audio_song->size() < 16u ||
+        ReadU64(package.audio_song->data() + 8u) != clock->score_end ||
+        !resource(1u, "params", "cbv", 0u, "DXGI_FORMAT_R32G32B32A32_FLOAT", 64u) ||
+        !resource(2u, "output", "uav", 0u, "DXGI_FORMAT_R32_UINT", 16ull * width * height) ||
+        !resource(7u, "film_prepared", "uav", 1u, "DXGI_FORMAT_R32_UINT") ||
+        !resource(8u, "input", "srv", 0u, "DXGI_FORMAT_R32_UINT", atlas->value.size())) return false;
+
+    constexpr std::string_view prefix = "nw.buffer.init.";
+    std::map<std::uint32_t,const std::vector<std::uint8_t>*> scene;
+    std::set<std::uint32_t> upload_ids{1u, 8u};
+    for (const auto& p : package.parameters) if (p.type == "film_scene_v1") {
+        const std::string_view name = p.name;
+        if (!name.starts_with(prefix)) return false;
+        const auto suffix = name.substr(prefix.size());
+        if (suffix.empty() || suffix.front() == '0') return false;
+        std::uint32_t id = 0u;
+        const auto parsed = std::from_chars(suffix.begin(), suffix.end(), id);
+        if (parsed.ec != std::errc{} || parsed.ptr != suffix.end() || id < 16u ||
+            !resource(id, "input", "srv", 0u, "DXGI_FORMAT_R32_UINT", p.value.size()) ||
+            !scene.try_emplace(id, &p.value).second) return false;
+        upload_ids.insert(id);
+    }
+    if (scene.empty() || params.size() != 5u + scene.size() || resources.size() != 4u + scene.size()) return false;
+
+    bool root_ready = false;
+    std::set<std::uint32_t> created, uploaded, pipelines;
+    for (const auto& op : package.initialization) {
+        const auto& a = op.operands;
+        if (match(op, "init.create_root_signature", {{Type::RootSignatureRef, 1u}}) && !root_ready) {
+            root_ready = true;
+        } else if (op.opcode == "init.create_resource" && a.size() == 1 && a[0].type == Type::ResourceRef &&
+                   resources.count(a[0].u32) && created.insert(a[0].u32).second) {
+            continue;
+        } else if (op.opcode == "init.upload_resource" && a.size() == 1 && a[0].type == Type::ResourceRef &&
+                   created.count(a[0].u32) && upload_ids.count(a[0].u32) && uploaded.insert(a[0].u32).second) {
+            continue;
+        } else if (op.opcode == "init.create_pipeline" && root_ready && a.size() == 2 &&
+                   a[0].type == Type::ShaderRef && shaders.count(a[0].u32) && a[1].type == Type::RootSignatureRef &&
+                   a[1].u32 == 1u && pipelines.insert(a[0].u32).second) {
+            continue;
+        } else return false;
+    }
+    if (!root_ready || created.size() != resources.size() || uploaded != upload_ids || pipelines.size() != shaders.size()) return false;
+
+    auto at = [&](std::size_t i, std::string_view code, std::initializer_list<Arg> args) {
+        return i < frame.size() && match(frame[i], code, args);
+    };
+    auto timeline = [&](std::size_t i) { return at(i, "frame.set_timeline", {{Type::U32, 1u}, {Type::U64, 0u}}); };
+    auto root = [&](std::size_t i) { return at(i, "frame.set_root_signature", {{Type::RootSignatureRef, 1u}}); };
+    auto constants = [&](std::size_t i) { return at(i, "frame.set_root_constants", {{Type::U32, 0u}, {Type::ResourceRef, 1u}, {Type::U32, 4u}}); };
+    auto table = [&](std::size_t i, std::uint32_t slot, std::uint32_t id) {
+        return at(i, "frame.set_descriptor_table", {{Type::U32, slot}, {Type::String, 0u, "cbv_srv_uav"}, {Type::ResourceRef, id}});
+    };
+    auto barrier = [&](std::size_t i, std::uint32_t id) { return at(i, "frame.barrier", {{Type::U32, 4u}, {Type::ResourceRef, id}}); };
+    auto shader = [&](std::size_t i, std::uint32_t gx = 0u, std::uint32_t gy = 0u, std::uint32_t gz = 0u) -> const ShaderRecord* {
+        if (i >= frame.size() || frame[i].opcode != "frame.dispatch") return nullptr;
+        const auto& a = frame[i].operands;
+        if (a.size() != 4 || a[0].type != Type::U32 || a[1].type != Type::U32 || a[2].type != Type::U32 ||
+            a[3].type != Type::ShaderRef || (gx && (a[0].u32 != gx || a[1].u32 != gy || a[2].u32 != gz))) return nullptr;
+        const auto it = shaders.find(a[3].u32);
+        if (it == shaders.end()) return nullptr;
+        const auto s = it->second;
+        return s->target == "cs_6_0" && s->family == family && s->root_signature_id == 1u &&
+            s->thread_group_x == 8u && s->thread_group_y == 8u && s->thread_group_z == 1u && !s->flags ? s : nullptr;
+    };
+    auto entry_is = [](const ShaderRecord* s, std::string_view name) { return s && s->entry_point == name; };
+    constexpr std::string_view ao[]{"FilmSurfaceAO","FilmSurfaceAOFilter"};
+    constexpr std::string_view bloom[]{"FilmSurfaceMask","FilmSurfaceBlurFirst","FilmSurfaceBlurX1","FilmSurfaceBlurY1","FilmSurfaceBlurX2",
+        "FilmSurfaceBlurY2","FilmSurfaceBlurX3","FilmSurfaceBlurY3","FilmSurfaceComposite"};
+    constexpr std::string_view dof[]{"FilmSurfaceDofDepth","FilmSurfaceDofSeed","FilmSurfaceDofMedium",
+        "FilmSurfaceDofQuarter","FilmSurfaceDofBlur","FilmSurfaceDofComposite"};
+
+    std::uint32_t cursor = 0u, compose_id = 0u;
+    std::uint64_t scratch = 0u;
+    std::set<std::uint32_t> used_scenes;
+    for (std::size_t j = 0; j < starts.size(); ++j) {
+        const bool last = j + 1 == starts.size();
+        const auto begin_op = starts[j], stop_op = last ? frame.size() : starts[j + 1];
+        const auto& a = frame[begin_op].operands;
+        if (a.size() != 3 || a[0].type != Type::U32 || a[1].type != Type::U32 || a[2].type != Type::U32 ||
+            stop_op - begin_op < 9u) return false;
+        const auto begin = a[0].u32, end = a[1].u32, local = a[2].u32;
+        if (begin != cursor || end <= begin || end > max_tick || local > max_tick - (end - begin)) return false;
+        cursor = end;
+        const auto o = stop_op - 8u;
+        const auto compose = shader(o+6, (width+7)/8, (height+7)/8, 1u);
+        if (!at(o, "frame.global_clock", {}) || !root(o+1) || !constants(o+2) || !table(o+3,1u,2u) ||
+            !table(o+4,2u,8u) || !barrier(o+5,2u) || !entry_is(compose, "FilmCompose") ||
+            (compose_id && compose_id != compose->shader_id) ||
+            !at(o+7, "frame.present", {{Type::ResourceRef, 2u}})) return false;
+        compose_id = compose->shader_id;
+        const auto b = begin_op + 1u;
+        if (last) {
+            if (o != b + 1 || !timeline(b) || begin != clock->score_end || end != clock->end || local) return false;
+            continue;
+        }
+        if (end > clock->score_end || o - b < 12u || !timeline(b) || !root(b+1) ||
+            !constants(b+2) || !table(b+3,1u,2u) || !table(b+5,3u,7u) ||
+            !barrier(b+6,7u) || !barrier(b+8,7u) || !barrier(b+10,7u)) return false;
+        const auto& bound = frame[b+4].operands;
+        if (bound.size() != 3 || bound[2].type != Type::ResourceRef) return false;
+        const auto id = bound[2].u32;
+        const auto it = scene.find(id);
+        if (it == scene.end() || !table(b+4,2u,id)) return false;
+        const auto& blob = *it->second;
+        // The NFS reader validates the complete table; still bound this raw
+        // access in case parameter validation reports a separate error.
+        if (blob.size() < 120u) return false;
+        const auto shot_base = ReadU32(blob.data()+80);
+        const auto shot_count = ReadU32(blob.data()+84);
+        if (!shot_count || shot_base + std::uint64_t(shot_count)*84u > blob.size() ||
+            local + (end - begin) > ReadU32(blob.data()+shot_base+std::size_t(shot_count-1u)*84u+4u)) return false;
+        used_scenes.insert(id);
+        const bool particles = entry_is(shader(b+11), "FilmParticles");
+        const auto layout = filmwire::Prepared(blob, false, true, particles);
+        if (!layout.bytes || !layout.groups_x || layout.groups_x > 65535u || !layout.refit_x || !layout.refit_y ||
+            layout.refit_x > 65535u || layout.refit_y > 65535u ||
+            !entry_is(shader(b+7, layout.groups_x, 1u, 1u), "FilmPrepare") ||
+            !entry_is(shader(b+9, layout.refit_x, layout.refit_y, 1u), "FilmRefit")) return false;
+        if (particles && (!layout.particle_x || layout.particle_x > 65535u || o - b < 14u ||
+            !entry_is(shader(b+11, layout.particle_x, 1u, 1u), "FilmParticles") || !barrier(b+12,7u))) return false;
+        const auto raster = b + (particles ? 13u : 11u);
+        if (!entry_is(shader(raster, (width+7)/8, (height+7)/8, 1u), "CSMain") ||
+            (o - raster - 1u)%3u || (particles && o != raster + 1u)) return false;
+        std::uint64_t needed = layout.bytes;
+        std::vector<std::string_view> entries;
+        for (auto k = raster + 1; k < o; k += 3) {
+            const auto post = shader(k+2);
+            if (!post || !((barrier(k,2u) && barrier(k+1,7u)) || (barrier(k,7u) && barrier(k+1,2u)))) return false;
+            const std::string_view name = post->entry_point;
+            const auto area = name == "FilmSurfaceDofDepth" || name == "FilmSurfaceDofQuarter" ||
+                name == "FilmSurfaceDofBlur" ? 32u : name == "FilmSurfaceDofMedium" ? 16u : 8u;
+            if (!shader(k+2, (width+area-1u)/area, (height+area-1u)/area, 1u)) return false;
+            entries.push_back(name);
+        }
+        if (!entries.empty()) {
+            auto sequence = [&](std::initializer_list<unsigned> groups, bool depth) {
+                std::vector<std::string_view> expect;
+                auto append = [&](const auto& stages) { expect.insert(expect.end(), std::begin(stages), std::end(stages)); };
+                for (const auto group : groups) {
+                    if (!group) append(ao);
+                    else if (group == 1) append(bloom);
+                    else append(dof);
+                }
+                if (depth) expect.push_back("FilmSurfaceFinalize");
+                return entries == expect;
+            };
+            const bool depth = sequence({1,0,2},true) || sequence({0,1,2},true) || sequence({0,2,1},true);
+            if (!depth && !sequence({0,1},false)) return false;
+            const auto half = std::uint64_t((width+1)/2) * ((height+1)/2);
+            const auto quarter = std::uint64_t((width+3)/4) * ((height+3)/4);
+            needed += 16ull*width*height + 8u*half + (depth ? 32u*half + 40u*quarter : 0u);
+        }
+        scratch = (std::max)(scratch, needed);
+    }
+    return cursor == clock->end && used_scenes.size() == scene.size() && resources.at(7u)->size_bytes == scratch;
+#endif
+}
+#endif
+
+
 bool ValidatePackage(const Package& package,
                      std::vector<Diagnostic>& diagnostics,
                      bool allow_dev) {
@@ -3196,15 +3476,27 @@ bool ValidatePackage(const Package& package,
     ValidateResources(package.resources, diagnostics);
     ValidateTransientBindingReuse(package.resources, package.frame,
                                   diagnostics);
-    ValidateParameters(package.parameters, diagnostics);
+    bool cue_film = false;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    const auto has_opcode = [&](std::string_view code) {
+        return std::any_of(package.frame.begin(), package.frame.end(),
+            [&](const Instruction& op) { return op.opcode == code; });
+    };
+    cue_film = has_opcode("frame.select_cue");
+    if (cue_film ? !ValidateCueFilm(package) : has_opcode("frame.global_clock"))
+        AddDiagnostic(diagnostics, "package_film_cue_schedule",
+            "cue film is not an exact bounded Common scene, overlay and audio schedule",
+            std::string(kSectionFrame));
+#endif
+    ValidateParameters(package.parameters, diagnostics, cue_film);
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     bool has_scene_table=false;
     const ParameterRecord* scene_table=nullptr;
     for(const auto& p:package.parameters) if(p.type=="film_scene_v1"){
-        if(has_scene_table || !std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& r){
+        if(!cue_film && (has_scene_table || !std::any_of(package.resources.begin(),package.resources.end(),[&](const ResourceDescriptor& r){
             return r.resource_id==6u && r.kind=="buffer" && r.usage=="srv" &&
                    r.format=="DXGI_FORMAT_R32_UINT" && r.size_bytes==p.value.size();
-        })) AddDiagnostic(diagnostics,"package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",std::string(kSectionParameters));
+        }))) AddDiagnostic(diagnostics,"package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",std::string(kSectionParameters));
         has_scene_table=true;
         scene_table=&p;
     }
@@ -3220,7 +3512,7 @@ bool ValidatePackage(const Package& package,
         [](const ShaderRecord& s){return s.entry_point=="FilmParticles";});
     const bool particles=particle_shader_count!=0;
     const bool prepared_history=!package.history.empty();
-    auto prepared_layout=scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
+    auto prepared_layout=!cue_film && scene_table?filmwire::Prepared(scene_table->value,prepared_history,refit,particles):filmwire::PreparedLayout{};
     constexpr std::string_view ao_entries[]={"FilmSurfaceAO","FilmSurfaceAOFilter"};
     constexpr std::string_view bloom_entries[]={"FilmSurfaceMask",
         "FilmSurfaceBlurFirst","FilmSurfaceBlurX1","FilmSurfaceBlurY1","FilmSurfaceBlurX2","FilmSurfaceBlurY2",
@@ -3233,7 +3525,7 @@ bool ValidatePackage(const Package& package,
     std::vector<std::string_view> screen_order;
     std::uint32_t screen_w=0,screen_h=0;
     bool screen_valid=true;
-    if(post_count){
+    if(!cue_film && post_count){
         auto dimension=[&](std::string_view name){
             std::uint32_t value=0;unsigned count=0;
             for(const auto& p:package.parameters)if(p.name==name && p.type=="uint" && p.component_count==1 && p.value.size()==4){
@@ -3277,7 +3569,7 @@ bool ValidatePackage(const Package& package,
             });
         }
     }
-    if(prepared || post_count || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count))){
+    if(!cue_film && (prepared || post_count || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count)))){
         const auto r=std::find_if(package.resources.begin(),package.resources.end(),
             [](const ResourceDescriptor& v){return v.name=="film_prepared";});
         const auto s=std::find_if(package.shaders.begin(),package.shaders.end(),

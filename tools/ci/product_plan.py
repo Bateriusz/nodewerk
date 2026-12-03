@@ -37,6 +37,27 @@ NW20_REFERENCE_INPUTS = (
     ".gitmodules", ".gitattributes",
 )
 
+# Cube-only tools are allowed to narrow a PR without affecting the existing
+# native production lanes. Shared code retains their usual scope in addition
+# to exercising the complete film. The pinned source review is independent.
+NW20_CUBE_ONLY=(
+    "src/cube/**", "tools/nw20_composition.py", "tools/nw20_whole_film.py",
+    "tools/nw20_player_assets.py", "tools/nw20_film_assembly.py",
+    "shaders/nw20/**", "shaders/cube/**", "tests/test_nw20_*.py", "tests/nw20_whole_playback.cpp", "tests/nw20_whole_player.cpp",
+)
+NW20_CUBE_SHARED=(
+    "CMakeLists.txt", "CMakePresets.json", "cmake/**", "src/graph/**", "src/package/**",
+    "src/player/**", "src/platform/**", "src/core/**", "src/audio/**", "src/studio/**",
+    "shaders/nw13/**", "shaders/display_fixture.hlsl", "tools/nw02_*", "tools/nw03_*",
+    "tools/nw05_*", "tools/nw07_*", "tools/nw08_*", "tools/nw13_*", "tools/film_*",
+    "tools/nwp_package.py", "tools/nodewerkc.py", "tools/nodewerk-studio", "tools/geometry_dag.py",
+    "tools/audio_*.py", "tools/schema_validator.py", "schemas/nw13*", "benchmarks/toolchain-manifest.v1.json",
+)
+
+def _matches(path,patterns):
+    return any(fnmatchcase(path,pattern) for pattern in patterns)
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
@@ -48,14 +69,26 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
         raise ValueError("invalid checkout identity or profile")
-    targets,native_inputs=production_targets.select(paths)
+    targets,native_inputs,cube=production_targets.resolve(paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
-    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=target_inputs)
-    outside=[p for p in paths if p not in target_inputs]
+    cube_inputs=set(cube["inputs"]) if cube else set()
+    cube_only_paths={p for p in paths if cube and (p in cube_inputs or _matches(p,NW20_CUBE_ONLY))}
+    owned=target_inputs|cube_inputs|cube_only_paths
+    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=owned)
+    outside=[p for p in paths if p not in owned]
     only_authored_or_docs=not outside or impact.classify(event,outside,impact.DEFAULT_MAP).docs_only
+    fallback=bool(bad_diff or result.full_regression or result.fail_safe)
+    ordinary_hits=set(paths)&target_inputs
+    cube_narrow=(event=="pull_request" and not fallback and bool(cube_only_paths)
+                 and not ordinary_hits and only_authored_or_docs)
+    cube_player=cube is not None and (
+        fallback or bool(cube_only_paths) or any(_matches(p,NW20_CUBE_SHARED) for p in paths)
+    )
     # Adding an authored edit must never hide an independently affected program:
     # shared engine/config + one graph is at least as broad as engine/config alone.
-    if bad_diff or result.full_regression or not only_authored_or_docs:
+    if cube_narrow:
+        targets=[]
+    elif ordinary_hits and (fallback or not only_authored_or_docs):
         targets,_=production_targets.select([])
     scopes = set(result.scopes)
     nw20_reference = bool(bad_diff or result.full_regression or result.fail_safe) or any(
@@ -81,23 +114,32 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
         groups["native"]=True
         groups.update(cpu=False, film=False, inspection=False, work_graphs=False)
     # An explicitly registered target outside the old fixture layout still needs its native export.
-    if set(paths)&target_inputs:groups["native"]=True
+    if ordinary_hits:groups["native"]=True
+    if cube_narrow:
+        groups.update(native=False,cpu=False,film=False,inspection=False,work_graphs=False)
     if profile != "none":
         if event not in ("workflow_dispatch", "pull_request"):
             raise ValueError("delivery requires explicit dispatch")
         # Delivery shares producers, not the full historical package matrix.
-        if event == "workflow_dispatch": groups = {k: False for k in groups}
+        if event == "workflow_dispatch":
+            groups = {k: False for k in groups}
+            cube_player=cube is not None and profile in ("production","film-native")
         groups["portable"] = True
         for k in {"production":["native"], "film-small":["film","cpu"], "film-inspection":["inspection"],
                 "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
                 "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
             groups[k] = True
-    groups["release"] = any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
+    # The whole-film CLI/native linker does not need the NW-07 executable
+    # template. If the ordinary release producers are also selected, they
+    # still prepare that template exactly once in this same Windows job.
+    release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
+    groups["release"] = release_template or cube_player
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu"})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
-              "nw20_reference":nw20_reference,
+              "nw20_reference":nw20_reference,"cube_player":cube_player,
+              "cube_target":cube if cube_player else None,"release_template":release_template,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record
@@ -200,6 +242,8 @@ def main():
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
             print(f"Tested `{rev}` / tree `{tree}`; delivery `{plan['delivery']}`",file=f)
             for name,value in plan["groups"].items(): print(f"- {name}: {value}",file=f)
+            if plan["cube_player"]:
+                print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
         return
     plan=json.loads(os.environ["PLAN"]); check(plan)
     if args.command=="receipt":

@@ -1102,6 +1102,9 @@ class GraphEditorSession:
 
     # -- timeline ---------------------------------------------------------
     def timeline_duration(self) -> int | None:
+        from nw20_composition import authored_duration, is_composition
+        if is_composition(self._document):
+            return authored_duration(self._document)
         for key in ("nw07_loop_ticks", "nw06_loop_ticks", "nw06_duration_ticks"):
             if key in self._document.settings:
                 try:
@@ -1214,6 +1217,17 @@ class GraphEditorSession:
         effective_optimization = optimization or self._document.settings.get(
             "optimization", "O2"
         )
+        import nw20_composition
+        if nw20_composition.is_composition(document):
+            if allocation_query is not None:
+                raise EditorError("composition cannot use a single-package allocation query")
+            try:
+                return nw05_export.export_film_composition(
+                    document, output, settings=export_settings, report_path=report_path,
+                    dxc_executable=dxc_executable, optimization=effective_optimization, cache_dir=cache_dir,
+                    allow_unpinned_dxc=allow_unpinned_dxc, allow_test_payloads=allow_test_payloads)
+            except nw05_export.ExportError as exc:
+                raise EditorError(str(exc), exc.diagnostics) from exc
         with tempfile.TemporaryDirectory(
             prefix=".nw08-export-source-", dir=str(output.parent)
         ) as staging:
@@ -1247,6 +1261,8 @@ class GraphEditorSession:
         **kwargs: Any,
     ) -> dict[str, Any]:
         result = self.export(output_directory, **kwargs)
+        if result.report.get("format") == "nwgraph.film-composition-export":
+            return {**result.report, "output_directory": result.output_directory}
         common = result.artifacts[nwp_package.COMMON_PROFILE_ID]
         attribution = estimate_size_attribution(self._document)
         return {

@@ -1,18 +1,22 @@
 # fr-062: the cube — Nodewerk recreation
 
 Run `the-cube.exe` on Windows 11 x64 with Direct3D 12 and a stereo audio endpoint.
-The Common player presents a 1920 × 1080 borderless window. Escape exits.
-The executable contains the fifteen procedural scene packages, the accepted
-editable score compiled to NWAS, and the eight grayscale title masks.
-`the-cube.exe --verify-assets` checks the embedded packages and the silent
-tail without starting graphics or audio. On a Windows desktop with the
-same GPU as playback, `the-cube.exe --verify-graphics 4` initializes the
-embedded Common `c_pre_c` package and presents its first frame without
-opening an audio endpoint. Omit the cue number to check all 15 cues
-independently. Keep the window visible; an occluded/no-present frame is not
-a pass. This does not test preloading or continuous playback. A graphics
-failure reports its actual cue, phase, and tick, plus the shader ID and
-HRESULT for a compute-pipeline creation failure.
+The Common player presents one 1920 × 1080 borderless window. Escape
+cancels the run. The executable contains exactly one native whole-film
+package, with 15 cue programs, one procedural NWAS score, eight licensed
+title masks and the separate silent credit. See the [editable graph and
+ordinary export](assignment-03.md).
+
+`the-cube.exe --verify-assets` checks the single embedded package, its
+timeline and the silent tail without starting graphics or the audio endpoint.
+On a Windows desktop with the intended adapter, `the-cube.exe --verify-graphics 4`
+and `the-cube.exe --verify-graphics 5` render the first global samples for
+`c_pre_c` and `c_pre_d`. Omit the index to render the first and last sample
+of every segment in the same presenter, including the coda. Keep the
+window visible; an occluded frame is not a pass. These are native frame
+checks without WASAPI, not continuous playback. A graphics failure reports
+the active cue, phase and sample, plus the shader ID and HRESULT for a
+compute-pipeline creation failure.
 
 Surface-map samples are unchanged. Their packed bytes are now read from the
 existing typed scene SRV instead of being compiled into large, dynamically
@@ -25,13 +29,15 @@ and child records. The shader reads them through the same SRV, not as
 dynamically indexed DXIL literals. The new transport is not itself evidence
 of physical playback.
 
-The WASAPI device clock selects both the primary scene and its local sample on
-every frame. The next scene initializes in a second hidden presentation window.
-Only the continuous film score goes to the endpoint. After sample 10,368,022
-the player displays “Remake made with Nodewerk” on black for 96,000 silent
-samples. Title positions, masks, compositing and smooth fades follow the
-original Layer2D and Clip nodes. The original title font is absent from the
-reference release; the eight published intensity maps preserve the lettering.
+One WASAPI device clock selects every scene-local sample during normal
+playback. All pipeline states initialize before audio starts; one window,
+device, queue and swapchain remain active. Title/credit pixels are blended
+into the same frame after the scene's renderer. A failed presentation,
+missed cue or missing coda cannot report natural completion. From sample
+10,368,023, the player displays “Remake made with Nodewerk” on black for
+96,000 silent samples. The eight original intensity maps, authored placement
+and fade windows are unchanged; the separate Nodewerk credit uses a
+deterministic built-in lettering face.
 
 ## Rebuild
 
@@ -39,15 +45,15 @@ In the pinned NW-07 Windows build environment, from the repository root:
 
 ```powershell
 $assets = Join-Path $PWD 'build/cube-assets'
-python tools/nw20_player_assets.py --out $assets --dxc (Get-Command dxc.exe).Source
+python tools/nodewerkc.py export productions/nw20/the_cube.nwgraph $assets --dxc (Get-Command dxc.exe).Source
 cmake --preset nw07-release -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
 cmake --build --preset nw07-release --target nw_cube_player --parallel 2
 & ./build/nw07-release/nw_cube_player.exe --verify-assets
 ```
 
-The exporter also accepts `--native-root build/current-production` to reuse
-the verified Common packages produced by CI. Regenerate the title masks from
-the pinned reference with `node tools/nw20/title_layers.mjs`.
+The exporter does not build or consume standalone scene packages. The
+pinned reference title data can be regenerated independently with
+`node tools/nw20/title_layers.mjs`.
 
 ## Credits and license
 

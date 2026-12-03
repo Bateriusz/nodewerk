@@ -84,6 +84,17 @@ def command_validate(args: argparse.Namespace) -> int:
         "node_count": len(document.nodes),
         "diagnostics": diagnostics,
     }
+    import nw20_composition
+    if nw20_composition.is_composition(document):
+        try:
+            film = nw20_composition.read(document)
+        except (KeyError, ValueError, TypeError, OSError, nw03_compiler.CompilerError) as exc:
+            _emit(_error_payload(str(exc), getattr(exc, "diagnostics", [])))
+            return 1
+        payload["composition"] = {"clips": len(film.clips), "titles": len(film.titles),
+                                  "score_end": film.score_end, "presentation_end": film.end}
+        _emit(payload)
+        return 0
     if document is not None and not errors:
         optimized = nw05_optimizer.optimize_graph(document)
         if nw06_export.uses_nw06(optimized):
@@ -152,6 +163,8 @@ def command_compile_package(args: argparse.Namespace) -> int:
                 ],
             )
         if args.quantization_tolerance is not None:
+            if any(n.operator_id in nw03_compiler.FILM_COMPOSITION_OPERATORS for n in graph.nodes.values()):
+                raise nw03_compiler.CompilerError("whole-film authoring does not support a quantization override")
             quantized = nw05_optimizer.quantize_document(
                 graph,
                 graph.settings,
@@ -354,6 +367,11 @@ def command_export(args: argparse.Namespace) -> int:
                 requested_output.stem + ".export"
             )
             requested_file = requested_output
+        if (requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest:
+            import nw20_composition
+            if nw20_composition.is_composition(nw03_compiler.load_graph(args.graph)):
+                raise nw05_export.ExportError(
+                    "whole-film export produces one native .nwp; build the whole-film player target for the Windows executable, not a generic template or link manifest")
         if (
             requested_file is not None
             and requested_file.suffix.lower() == ".exe"
@@ -388,6 +406,17 @@ def command_export(args: argparse.Namespace) -> int:
     except Exception as exc:  # pragma: no cover - defensive CLI boundary
         _emit(_error_payload(f"export failed: {exc}"), stream=sys.stderr)
         return 1
+    if result.report.get("delivery_state") == "whole-film-package":
+        package = Path(result.output_directory) / "the_cube.nwp"
+        if requested_file is not None:
+            # Just like normal explicit-file exports, leave the build inputs in
+            # their export directory and write the requested distributable.
+            nw05_export._write_bytes(requested_file, package.read_bytes())
+        _emit({"ok": True, "valid": True, "output_directory": result.output_directory,
+               "artifact": str(requested_file or package),
+               "common_artifact_key": result.common_artifact_key,
+               "artifacts": [nwp_package.COMMON_PROFILE_ID], "report": result.report})
+        return 0
     if requested_file is not None:
         common = result.artifacts[nwp_package.COMMON_PROFILE_ID]
         if requested_file.suffix.lower() == ".exe":

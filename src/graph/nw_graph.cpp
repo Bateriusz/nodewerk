@@ -694,6 +694,12 @@ std::string_view ToString(LogicalType type) noexcept {
     case LogicalType::Light: return "light";
     case LogicalType::RenderImage: return "render_image";
     case LogicalType::ViewDepth: return "view_depth";
+    case LogicalType::FilmClock: return "film_clock";
+    case LogicalType::FilmClips: return "film_clips";
+    case LogicalType::FilmTitles: return "film_titles";
+    case LogicalType::FilmScore: return "film_score";
+    case LogicalType::FilmCoda: return "film_coda";
+    case LogicalType::FilmComposition: return "film_composition";
     }
     return "scalar";
 }
@@ -715,6 +721,12 @@ std::optional<LogicalType> ParseLogicalType(std::string_view text) {
         {"light", LogicalType::Light},
         {"render_image", LogicalType::RenderImage},
         {"view_depth", LogicalType::ViewDepth},
+        {"film_clock", LogicalType::FilmClock},
+        {"film_clips", LogicalType::FilmClips},
+        {"film_titles", LogicalType::FilmTitles},
+        {"film_score", LogicalType::FilmScore},
+        {"film_coda", LogicalType::FilmCoda},
+        {"film_composition", LogicalType::FilmComposition},
     };
     for (const auto& [name, value] : kValues) {
         if (name == text) {
@@ -1289,6 +1301,9 @@ const std::vector<Frequency>& InitializationFrequency() {
         Frequency::Initialization};
     return frequencies;
 }
+constexpr char kFilmCompositionLowering[] = "nw.lower.film.composition";
+constexpr std::int64_t kMaxFilmEndpoint = 4294967294LL;
+
 const std::vector<Frequency>& HistoryFrequency() {
     static const std::vector<Frequency> frequencies = {Frequency::History};
     return frequencies;
@@ -1298,6 +1313,55 @@ const std::vector<Frequency>& HistoryFrequency() {
 
 OperatorRegistry OperatorRegistry::CreateDefault() {
     OperatorRegistry registry;
+
+    // These are logical authoring values, not frame shaders or GPU handles.
+    {
+        const auto add = [&](const char* id, const char* summary, LogicalType type,
+                             std::vector<PortSpec> inputs,
+                             std::vector<ParamSpec> params) {
+            auto schema = BaseOperator(id, OperatorKind::CpuControl, summary,
+                                       InitializationFrequency(),
+                                       Frequency::Initialization, kFilmCompositionLowering);
+            schema.inputs = std::move(inputs);
+            schema.outputs = {Port("out", type, Residency::Logical)};
+            schema.params = std::move(params);
+            registry.Register(std::move(schema));
+        };
+        const auto required = [](ParamSpec spec) {
+            spec.required = true;
+            spec.default_value.reset();
+            return spec;
+        };
+        const auto logical = [](const char* id, LogicalType type) {
+            return Port(id, type, Residency::Logical);
+        };
+        add("nw.film.clock", "Fixed-rate film clock and canvas", LogicalType::FilmClock, {},
+            {IntParam("rate", 48000, true, 48000, 48000),
+             IntParam("width", 1920, true, 1920, 1920),
+             IntParam("height", 1080, true, 1080, 1080)});
+        add("nw.film.clip_begin", "Empty ordered clip list", LogicalType::FilmClips, {}, {});
+        add("nw.film.clip", "Append an editable production clip", LogicalType::FilmClips,
+            {logical("previous", LogicalType::FilmClips)},
+            {required(StringParam("production", "")), required(StringParam("label", "")),
+             required(IntParam("duration", 0, true, 1, kMaxFilmEndpoint)),
+             required(IntParam("local_start", 0, true, 0, kMaxFilmEndpoint - 1))});
+        add("nw.film.title_begin", "Empty ordered overlay list", LogicalType::FilmTitles, {}, {});
+        add("nw.film.title", "Append a timed title overlay", LogicalType::FilmTitles,
+            {logical("previous", LogicalType::FilmTitles)},
+            {required(StringParam("source", "")), required(StringParam("layer", "")),
+             required(IntParam("begin", 0, true, 0, kMaxFilmEndpoint)),
+             required(IntParam("end", 0, true, 0, kMaxFilmEndpoint)),
+             FloatParam("fade_in", .1, true, 0, 1), FloatParam("fade_out", .9, true, 0, 1)});
+        add("nw.film.score", "Reference an exact procedural film score", LogicalType::FilmScore,
+            {}, {required(StringParam("source", "")), required(StringParam("sha256", ""))});
+        add("nw.film.coda", "Author a silent end credit", LogicalType::FilmCoda, {},
+            {IntParam("duration", 96000, true, 1, kMaxFilmEndpoint),
+             required(StringParam("text", ""))});
+        add("nw.film.compose", "Single editable film composition", LogicalType::FilmComposition,
+            {logical("clock", LogicalType::FilmClock), logical("clips", LogicalType::FilmClips),
+             logical("titles", LogicalType::FilmTitles), logical("score", LogicalType::FilmScore),
+             logical("coda", LogicalType::FilmCoda)}, {});
+    }
 
     // ---- CPU control / math ------------------------------------------------
     {
@@ -3800,6 +3864,17 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
+            if (schema->lowering_hook == kFilmCompositionLowering &&
+                ((spec->type == ParamType::String && values.size() != 1u) ||
+                 (spec->type == ParamType::Float && values.size() == 1u &&
+                  values[0].find_first_not_of("0123456789eE+-.") != std::string::npos))) {
+                result.diagnostics.push_back(MakeDiagnostic(
+                    DiagnosticCode::InvalidParameterType,
+                    "film parameter '" + spec->id + "' requires one quoted string or decimal value",
+                    source));
+                if (line_end == std::string_view::npos) break;
+                continue;
+            }
             auto parsed = ParseParamTokens(
                 *spec, schema->shader_operations, values, source,
                 result.diagnostics);
@@ -4349,6 +4424,57 @@ std::optional<std::uint64_t> FormatBytesPerElement(std::string_view format) {
     return std::nullopt;
 }
 
+void ValidateFilmCompositionParams(const NodeDefinition& node, const OperatorSchema& schema,
+                                   std::vector<Diagnostic>& diagnostics) {
+    if (schema.lowering_hook != kFilmCompositionLowering) return;
+    const auto invalid = [&](const char* name, const char* message) {
+        DiagnosticSource source;
+        source.node_id = node.id;
+        source.operator_id = node.operator_id;
+        source.port_id = name;
+        diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue, message, source));
+    };
+    for (const auto& spec : schema.params) {
+        const auto* value = FindParamValue(node, schema, spec.id);
+        if (spec.type == ParamType::String && value && value->type == ParamType::String &&
+            TrimAsciiWhitespace(value->text).empty()) {
+            invalid(spec.id.c_str(), "film composition text must not be empty");
+        }
+    }
+    if (schema.id == "nw.film.score") {
+        const auto* value = FindParamValue(node, schema, "sha256");
+        if (value && value->type == ParamType::String &&
+            (value->text.size() != 64u ||
+             !std::all_of(value->text.begin(), value->text.end(), [](char c) {
+                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+             }))) {
+            invalid("sha256", "film score SHA-256 must be 64 lowercase hexadecimal digits");
+        }
+    } else if (schema.id == "nw.film.clip") {
+        const auto* start = FindParamValue(node, schema, "local_start");
+        const auto* duration = FindParamValue(node, schema, "duration");
+        if (start && duration && start->type == ParamType::Int && duration->type == ParamType::Int &&
+            start->integer >= 0 && start->integer <= kMaxFilmEndpoint - 1 &&
+            duration->integer >= 1 && duration->integer <= kMaxFilmEndpoint &&
+            start->integer > kMaxFilmEndpoint - duration->integer) {
+            invalid("duration", "film clip local endpoint exceeds the tick range");
+        }
+    } else if (schema.id == "nw.film.title") {
+        const auto* begin = FindParamValue(node, schema, "begin");
+        const auto* end = FindParamValue(node, schema, "end");
+        if (begin && end && begin->type == ParamType::Int && end->type == ParamType::Int &&
+            begin->integer >= end->integer) {
+            invalid("end", "film title end tick must follow its begin tick");
+        }
+        const auto* fade_in = FindParamValue(node, schema, "fade_in");
+        const auto* fade_out = FindParamValue(node, schema, "fade_out");
+        if (fade_in && fade_out && fade_in->type == ParamType::Float &&
+            fade_out->type == ParamType::Float && fade_in->number > fade_out->number) {
+            invalid("fade_out", "film title fade-out must not precede fade-in");
+        }
+    }
+}
+
 void ValidateResourceBounds(const NodeDefinition& node,
                             const OperatorSchema& schema,
                             std::vector<Diagnostic>& diagnostics) {
@@ -4861,6 +4987,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         }
 
         ValidateParams(node, *schema, diagnostics);
+        ValidateFilmCompositionParams(node, *schema, diagnostics);
         ValidateResourceBounds(node, *schema, diagnostics);
 
         std::set<std::string> seen_input_ports;
@@ -6621,6 +6748,22 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
             (*context.next_history_state)[node.id] = current;
         }
         return true;
+    }
+    if (op.rfind("nw.film.", 0) == 0) {
+        const auto* contract = snapshot.OutputContract(node.id);
+        if (contract && contract->size() == 1 && contract->front().id == "out") {
+            const auto type = contract->front().type;
+            if (type >= LogicalType::FilmClock && type <= LogicalType::FilmComposition) {
+                // Canonical structural identity only. Resolving external sources
+                // and rendering are the composition exporter's responsibility.
+                EvaluationValue value;
+                value.type = type;
+                value.residency = Residency::Logical;
+                value.text = snapshot.StructuralHash(node.id);
+                outputs["out"] = std::move(value);
+                return true;
+            }
+        }
     }
     if (op.rfind("nw.geom.", 0) == 0) {
         // Geometry evaluation is an authoring/compiler oracle.  The concrete

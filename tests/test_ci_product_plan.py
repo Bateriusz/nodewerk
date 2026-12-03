@@ -23,18 +23,108 @@ def test_owned_plans():
     assert plan(["src/studio/preview.cpp"])["groups"]["studio"]
     for event in ("push","schedule","workflow_dispatch"): assert all(plan([],event)["groups"].values())
 
-def test_nw20_full_film_score_inputs_are_checked_without_new_native_target():
-    paths = ("productions/nw20/the_cube.assembly.json", "productions/nw20/the_cube.song.json")
-    registry = json.loads((ROOT / "ci/production-targets.v1.json").read_bytes())
-    assert all(path in registry["reference_sources"] for path in paths)
-    expected_targets, _ = pp.production_targets.select([])
-    for path in paths:
-        result = plan([path])
-        assert result["nw20_reference"] and result["jobs"]["portable-contracts"]
-        assert not result["docs_only"] and result["targets"] == expected_targets
-        assert all(path not in target["inputs"] for target in result["targets"])
-    with pytest.raises(ValueError, match="unregistered authored input"):
+def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
+    data=json.loads((ROOT/"ci/production-targets.v1.json").read_bytes())
+    registered=data["whole_film"]
+    assert registered["id"]=="nw20.the_cube" and len(registered["shots"])==15
+    assert not any(name.startswith("nw20.") for name in data["native"])
+    for path in (registered["graph"],registered["score"],registered["titles"],
+                 "productions/nw20/c_pre_d.geometry.json","productions/nw20/c_pre_f.scene.json",
+                 "productions/nw20/c_break.production.json","docs/nw20/playback.md"):
+        p=plan([path])
+        assert p["cube_player"] and p["jobs"]["portable-contracts"] and p["jobs"]["windows-production"],path
+        assert p["targets"]==[] and not p["groups"]["native"] and not p["release_template"],path
+        assert not any(p["groups"][group] for group in ("cpu","film","inspection","work_graphs")),path
+        assert p["cube_target"]["id"]=="nw20.the_cube"
+        actual_oid=subprocess.check_output(["git","rev-parse","HEAD:"+path],cwd=ROOT,text=True).strip()
+        assert p["cube_target"]["inputs"][path]==actual_oid
+        assert not any(k.endswith(".song.json") and k!=registered["score"] for k in p["cube_target"]["inputs"])
+    for path in ("productions/nw20/the_cube.assembly.json","productions/nw20/c_intro.song.json","tools/nw20/timeline.mjs"):
+        reference=plan([path]);assert reference["nw20_reference"] and not reference["cube_player"],path
+    with pytest.raises(ValueError,match="unregistered authored input"):
         plan(["productions/nw20/unknown.song.json"])
+
+
+def test_nw20_shared_dependencies_add_only_one_target_and_keep_other_coverage():
+    for path in ("src/player/package_player.cpp","src/package/nwp_format.cpp",
+                 "src/audio/wasapi_output.cpp","src/graph/nw_graph.cpp","tools/nw03_compiler.py",
+                 "tools/nw05_export.py","tools/film_partition.py","shaders/nw13/film_heightfield.hlsl",
+                 "CMakeLists.txt"):
+        p=plan([path]);assert p["cube_player"] and p["cube_target"]["id"]=="nw20.the_cube",path
+        assert p["jobs"]["windows-production"] and p["release_template"],path
+        assert any(t["id"]=="nw14.hotel_corridor.native" for t in p["targets"])
+        assert all(not t["id"].startswith("nw20.") for t in p["targets"])
+    p=plan(["src/cube/main.cpp"])
+    assert p["targets"]==[] and p["cube_player"] and not p["nw20_reference"]
+    assert not plan(["fixtures/nw14/hotel_corridor.production.json"])["cube_player"]
+    assert not plan([],event="workflow_dispatch",profile="audio")["cube_player"]
+    assert plan([],event="workflow_dispatch",profile="film-native")["cube_player"]
+    assert plan([],event="schedule")["cube_player"]
+
+
+def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    windows=ci.split("\n  windows-production:\n",1)[1].split("\n  windows-authoring:\n",1)[0]
+    verdict=ci.split("\n  ci-verdict:\n",1)[1]
+    command="tools/nodewerkc.py export productions/nw20/the_cube.nwgraph"
+    assert windows.count(command)==1 and windows.count("--target nw_cube_player")==1
+    assert "--native-root" not in ci and "tools/nw20_player_assets.py" not in ci
+    section=windows.split("- name: Export one editable Cube production",1)[1].split("- name: Seal native-common payload",1)[0]
+    assert section.count("if: fromJSON(needs.plan.outputs.plan).cube_player")==4
+    assert "--verify-assets" in section and "tools/ci/cube_delivery.py stage" in section
+    assert "payload.py seal cube-player" in section
+    assert all("name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in value for value in (section,verdict))
+    assert verdict.index("payload.py verify cube-player")<verdict.index("cube_delivery.py verify")<verdict.index("product_plan.py verdict")
+
+
+def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine_coverage(tmp_path):
+    """Run the actual entry point on two independent Actions-style merge parents."""
+    checkout=tmp_path/"repo"
+    local_git={**os.environ,"GIT_AUTHOR_NAME":"CI fixture","GIT_AUTHOR_EMAIL":"ci@example.invalid",
+               "GIT_COMMITTER_NAME":"CI fixture","GIT_COMMITTER_EMAIL":"ci@example.invalid"}
+    subprocess.run(["git","clone","-q","--no-local","--depth","1","--no-checkout",str(ROOT),str(checkout)],
+                   check=True,env=local_git)
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=checkout,env=local_git,text=True).strip()
+    base=git("rev-parse","HEAD")
+    git("-c","core.autocrlf=false","checkout","-q","--detach",base)
+    for i,(path,ordinary) in enumerate((
+        ("productions/nw20/the_cube.nwgraph",False),
+        ("src/player/package_player.cpp",True),
+    )):
+        git("-c","core.autocrlf=false","checkout","-q","--detach",base)
+        with (checkout/path).open("ab") as file:file.write(b"\n")
+        git("add",path)
+        tree=git("write-tree")
+        head=git("commit-tree",tree,"-p",base,"-m","fixture changes one tracked input")
+        merge=git("commit-tree",tree,"-p",base,"-p",head,"-m","fixture Actions merge")
+        git("-c","core.autocrlf=false","checkout","-q","--detach",merge)
+        event=tmp_path/f"event-{i}.json"
+        output=tmp_path/f"output-{i}.txt"
+        summary=tmp_path/f"summary-{i}.md"
+        event.write_text(json.dumps({"action":"synchronize","pull_request":{"base":{"sha":base},
+                                    "head":{"sha":head}}}),encoding="utf-8")
+        env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
+             "GITHUB_SHA":merge,"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
+             "GITHUB_STEP_SUMMARY":str(summary)}
+        command=[sys.executable,"tools/ci/product_plan.py"]
+        subprocess.run([*command,"plan"],cwd=checkout,env=env,check=True)
+        record=json.loads(output.read_text(encoding="utf-8").split("=",1)[1])
+        assert (record["revision"],record["tree"],record["base"],record["paths"])==(merge,tree,base,[path])
+        assert record["routing_error"] is None and record["cube_player"]
+        assert record["cube_target"]["id"]=="nw20.the_cube"
+        assert record["cube_target"]["inputs"]["productions/nw20/the_cube.nwgraph"]==git(
+            "rev-parse",merge+":productions/nw20/the_cube.nwgraph")
+        assert bool(record["targets"])==record["groups"]["native"]==record["release_template"]==ordinary
+        assert all(not target["id"].startswith("nw20.") for target in record["targets"])
+        assert "zero standalone Cube roles" in summary.read_text(encoding="utf-8")
+        subprocess.run([*command,"check"],cwd=checkout,env={**env,"PLAN":json.dumps(record)},check=True)
+        forged={**record,"cube_player":False,"cube_target":None}
+        del forged["id"]
+        forged["id"]=pp.digest(forged)
+        result=subprocess.run([*command,"check"],cwd=checkout,env={**env,"PLAN":json.dumps(forged)},
+                              capture_output=True,text=True)
+        assert result.returncode and "plan disagrees" in result.stderr
 
 
 def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_receipt():
@@ -386,7 +476,10 @@ def test_fresh_native_target_is_bound_to_its_own_tracked_inputs(tmp_path,monkeyp
     with pytest.raises(ValueError,match="unregistered authored"):select(["productions/unknown.png"],tmp_path)
     # Exercise the real Git diff with a second production untouched by the graph edit.
     base=git("rev-parse","HEAD");write("src/player/shared.cpp",{"change":True});write("productions/new.nwgraph",{"edit":True});commit()
-    monkeypatch.chdir(tmp_path);monkeypatch.setattr(pp.production_targets,"select",lambda paths:select(paths,tmp_path))
+    monkeypatch.chdir(tmp_path)
+    resolve=pp.production_targets.resolve
+    monkeypatch.setattr(pp.production_targets,"select",lambda paths:select(paths,tmp_path))
+    monkeypatch.setattr(pp.production_targets,"resolve",lambda paths,root=tmp_path,rev="HEAD":resolve(paths,root,rev))
     rev=git("rev-parse","HEAD");paths=pp.impact.git_changed_paths(base,rev)
     mixed=pp.make("pull_request",paths,rev,git("rev-parse","HEAD^{tree}"),base)
     assert mixed["groups"]["native"] and [t["id"] for t in mixed["targets"]]==["old","new"]
@@ -630,8 +723,7 @@ def test_derived_studies_are_native_targets_with_tracked_authority():
     from production_targets import select
     targets,_=select([])
     indexed={t["id"]:t for t in targets}
-    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra",
-                       "nw20.c_pre_ab","nw20.c_intro","nw20.c_pre_aa","nw20.c_pre_b","nw20.c_pre_c"):
+    for identifier in ("scale.latchkey","scale.umbra","detail.latchkey","detail.umbra"):
         t=indexed[identifier]
         d=json.loads((ROOT/t["manifest"]).read_text())
         assert t["graph_authority"]=="derived-from-tracked-json"

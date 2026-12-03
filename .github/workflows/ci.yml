@@ -322,6 +322,7 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       canonical: ${{ steps.canonical.outputs.digest }}
       product: ${{ steps.product.outputs.digest }}
+      cube: ${{ steps.cube.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -337,8 +338,10 @@ jobs:
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
+      if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
     - name: Build canonical NW-07 release player template
+      if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
         cmake --build --preset nw07-release --target nw_procedural_image_player --parallel 2
@@ -448,25 +451,34 @@ jobs:
         name: scalable-readback
         path: build/scalable-readback/evidence.json
         if-no-files-found: error
-    - name: Assemble complete Cube player from the native production packages
-      if: fromJSON(needs.plan.outputs.plan).nw20_reference && fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Export one editable Cube production through the ordinary compiler CLI
+      if: fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
         $assets = Join-Path $PWD 'build/cube-assets'
-        python tools/nw20_player_assets.py --out $assets --native-root build/current-production --dxc (Get-Command dxc.exe).Source
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        cmake --preset nw07-release -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export productions/nw20/the_cube.nwgraph $assets --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Link one whole-film Cube player and verify the embedded program
+      if: fromJSON(needs.plan.outputs.plan).cube_player
+      shell: pwsh
+      run: |
+        $assets = Join-Path $PWD 'build/cube-assets'
+        cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         cmake --build --preset nw07-release --target nw_cube_player --parallel 2
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & ./build/nw07-release/nw_cube_player.exe --verify-assets
+        $player = Join-Path $PWD 'build/nw07-release/nw_cube_player.exe'
+        & $player --verify-assets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        New-Item -ItemType Directory -Force build/cube-delivery | Out-Null
-        Copy-Item build/nw07-release/nw_cube_player.exe build/cube-delivery/the-cube.exe
-        Copy-Item docs/nw20/playback.md build/cube-delivery/README.md
-        Get-FileHash build/cube-delivery/the-cube.exe | Select-Object -ExpandProperty Hash | Out-File build/cube-delivery/SHA256.txt
+        python tools/ci/cube_delivery.py stage --assets $assets --player $player --out build/cube-delivery
+        exit $LASTEXITCODE
+    - name: Seal whole-film Cube payload
+      if: fromJSON(needs.plan.outputs.plan).cube_player
+      run: python tools/ci/payload.py seal cube-player build/cube-delivery
+      id: cube
     - uses: actions/upload-artifact@v4
-      if: fromJSON(needs.plan.outputs.plan).nw20_reference && fromJSON(needs.plan.outputs.plan).groups.native
+      if: fromJSON(needs.plan.outputs.plan).cube_player
       with:
         name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
         path: build/cube-delivery/
@@ -2831,6 +2843,19 @@ jobs:
       env:
         NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
       if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/download-artifact@v4
+      with:
+        name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/delivered-cube
+      if: fromJSON(needs.plan.outputs.plan).cube_player
+    - name: Authenticate whole-film Cube payload and independently verify its program
+      shell: bash
+      run: |
+        python tools/ci/payload.py verify cube-player build/delivered-cube --expected "$EXPECTED"
+        python tools/ci/cube_delivery.py verify --root build/delivered-cube
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.cube }}
+      if: fromJSON(needs.plan.outputs.plan).cube_player
     - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
       run: python tools/ci/product_plan.py verdict
       env:

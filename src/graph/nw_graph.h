@@ -47,6 +47,12 @@ enum class LogicalType {
     Light,
     RenderImage,
     ViewDepth,
+    FilmClock,
+    FilmClips,
+    FilmTitles,
+    FilmScore,
+    FilmCoda,
+    FilmComposition,
 };
 
 std::string_view ToString(LogicalType type) noexcept;

@@ -1,7 +1,9 @@
 # NW-20 — reference-first reconstruction
 
 The [standalone Windows player](playback.md) reconstructs fifteen source shots
-and eight title layers against one 48 kHz procedural score. This document
+and eight title layers against one 48 kHz procedural score. Open the
+[whole-film Nodewerk graph](assignment-03.md) in Studio or export it using
+the ordinary compiler. This document
 retains the original investigation, [pilot evidence](pilot-semantics.md),
 [source timeline](timeline.json), and [camera mapping](pilot-camera.json).
 
@@ -19,8 +21,8 @@ widening coverage aperture, camera and pass parameters.
 [`c_pre_d`](seeded-partition-shot.md) is the first isolated seeded partition
 shot. It follows the original full pitch orbit and ordered Bloom, SSAO and DoF.
 
-All fifteen primary cues now have individual 1080p production manifests and
-cue-aligned excerpts of the accepted score. The last eight are `c_pre_e`,
+All fifteen primary cues have editable 1080p scene data and operator settings.
+The former isolated score excerpts remain reference data, not CI targets. The last eight are `c_pre_e`,
 `c_break`, `c_post_aa`, `c_post_ab`, `c_post_c`, `c_post_d`, `c_post_e`
 and `c_outro` (source store `; outro`). Their authoring inputs can be
 regenerated with `node tools/nw20/late_shot.mjs <name>` from the pinned
@@ -29,9 +31,9 @@ short arcs; high-resolution cellular masks use a 256-square filtered mip.
 The first four of these shots declare higher per-shot work budgets for their
 partition or displacement traversal.
 
-The [assembly inputs](score.md) bind all fifteen visual graphs to the continuous
-score. The [standalone player](playback.md) adds eight timed source overlays, plays one
-continuous score, and presents the two-second Nodewerk credit. Physical A/V
+The [editable production](assignment-03.md) binds all fifteen cue programs,
+the continuous score, eight timed source overlays and the two-second Nodewerk
+credit into one native package for the [standalone player](playback.md). Physical A/V
 verification and owner acceptance remain open.
 
 ## Baseline and evidence
@@ -39,7 +41,11 @@ verification and owner acceptance remain open.
 Fresh branch from the merged NW-18 main revision
 [`80db0278eb7389176d3695ad56f654f54fd3206d`](https://github.com/Bateriusz/nodewerk/commit/80db0278eb7389176d3695ad56f654f54fd3206d),
 tree `d85d338032c1ffd7286106551dd9d1802f1ff009`. No NW-19 commit is an
-implementation baseline; its graph, features and patches are not incorporated.
+implementation baseline. The scalar-map and partition SRV fixes were
+selectively reused after the corresponding failures were established in this
+film; see the verified [cue 4 diagnosis](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358800556)
+and [cue 5 diagnosis](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7361983689).
+No NW-19 approval or physical acceptance applies to this package.
 The original reference is Farbrausch fr_public at
 [`8c8f82c2ae01133370e649bbc05916e7aceecadd`](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube).
 

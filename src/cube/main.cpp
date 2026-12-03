@@ -1,226 +1,434 @@
 #include "audio/wasapi_output.h"
 #include "platform/win32_window.h"
-#include "player/package_player.h"
 #include "player/package_loader.h"
-#include <cstring>
+#include "player/package_player.h"
+
 #include "cube_assets.h"
-#include "titles.h"
+#include "whole_playback.h"
+
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <charconv>
-#include <system_error>
-#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
-#include <memory>
-#include <thread>
+#include <span>
+#include <string>
+#include <system_error>
+#include <vector>
 
-using Player=nw::player::PackagePlayer;
-using Status=nw::player::ExitCode;
+using Player = nw::player::PackagePlayer;
+using Status = nw::player::ExitCode;
+using Operand = nw::package::OperandType;
 
 namespace {
-struct Slot {
-    nw::platform::Win32Window window;
-    std::unique_ptr<Player> player;
-    Status status=Status::Success;
-    std::uint64_t prepared_at=0;
-    HWND hwnd() const { return static_cast<HWND>(window.NativeHandle()); }
-    void prepare(const Cue& cue) {
-        player.reset();
-        nw::player::PlayerConfig config;
-        config.width=1920; config.height=1080; config.presentation_window=hwnd();
-        config.allow_audio_package=true; // Only the shared WASAPI stream plays.
-        player=std::make_unique<Player>(config);
-        auto package=cube::resource(cue.resource);
-        status=package.data ? player->initialize(package.data,package.size) : Status::PackageValidationFailed;
-    }
+constexpr int kAudioStartFailed = 80;
+constexpr int kAudioFailed = 81;
+constexpr std::uint32_t kAtlasTag = 0x31414643; // CFA1, little endian
+constexpr std::uint32_t kFilmOutput = 2;
+constexpr std::uint32_t kAtlasRootParameter = 2;
+constexpr std::uint32_t kWidth = 1920;
+constexpr std::uint32_t kHeight = 1080;
+constexpr std::size_t kPrimaryCues = 15;
+constexpr std::size_t kTitleOverlays = 8;
+constexpr std::size_t kCoda = std::size(cues);
+constexpr auto kSchedule = std::span<const Cue>(cues);
+constexpr const char* kCodaName = "coda";
+constexpr wchar_t kWindowTitle[] = L"fr-062: the cube - Nodewerk";
+
+struct EmbeddedResourceInventory {
+    unsigned count = 0;
+    bool expected = true;
 };
-int cueFailure(const Slot& slot,const Cue& cue,std::size_t index,const char* phase,
-               std::uint64_t tick,Status status) {
-    std::fprintf(stderr,"NW20_GRAPHICS_FAILURE=cue:%zu name:\"%s\" resource:%d phase:%s "
-                        "tick:%llu cue_start:%u prepared_at:%llu exit:%d(%s)\n",
-                 index,cue.name,cue.resource,phase,static_cast<unsigned long long>(tick),cue.begin,
-                 static_cast<unsigned long long>(slot.prepared_at),static_cast<int>(status),
-                 nw::player::ExitCodeName(status));
-    if (slot.player) {
-        const auto& adapter=slot.player->queried_capabilities();
-        std::fprintf(stderr,"NW20_GRAPHICS_ADAPTER=vendor:%04X device:%04X driver:%s build:%u\n",
-                     static_cast<unsigned>(adapter.vendor_id),static_cast<unsigned>(adapter.device_id),
-                     adapter.driver_version.empty()?"unknown":adapter.driver_version.c_str(),
-                     static_cast<unsigned>(adapter.windows_build_number));
-        std::fprintf(stderr,"NW_PLAYER_DIAGNOSTICS=%s\n",slot.player->diagnostics_json().c_str());
+
+BOOL CALLBACK visitRCDATA(HMODULE, LPCWSTR, LPWSTR name, LONG_PTR context) {
+    auto& inventory = *reinterpret_cast<EmbeddedResourceInventory*>(context);
+    ++inventory.count;
+    inventory.expected = inventory.expected && IS_INTRESOURCE(name) &&
+        reinterpret_cast<ULONG_PTR>(name) == cube::kWholeFilmResource;
+    return TRUE;
+}
+
+std::span<const std::uint8_t> embeddedFilm() {
+    EmbeddedResourceInventory inventory;
+    const auto module = GetModuleHandleW(nullptr);
+    const auto type = MAKEINTRESOURCEW(10); // RT_RCDATA
+    if (!module || !EnumResourceNamesW(module, type, &visitRCDATA,
+                            reinterpret_cast<LONG_PTR>(&inventory)) ||
+        !inventory.expected || inventory.count != 1) return {};
+    const auto item = FindResourceW(module, MAKEINTRESOURCEW(cube::kWholeFilmResource), type);
+    if (!item) return {};
+    const auto handle = LoadResource(module, item);
+    const auto* bytes = handle ? static_cast<const std::uint8_t*>(LockResource(handle)) : nullptr;
+    return bytes ? std::span(bytes, SizeofResource(module, item)) :
+                   std::span<const std::uint8_t>{};
+}
+
+bool verifyFrameProgram(const nw::package::Package& package) {
+    // The full decoder checks instruction syntax and resource/shader references.
+    // Bind its actual marker clocks and atlas use to this executable's metadata.
+    if (!cube::ValidTimeline(kSchedule, scoreEnd, presentationEnd)) return false;
+    std::size_t count = 0;
+    bool global = false, bound = false, presented = false;
+    std::uint32_t sharedOverlay = 0, overlay = 0;
+    for (const auto& instruction : package.frame) {
+        const auto& args = instruction.operands;
+        if (instruction.opcode == "frame.select_cue") {
+            if ((count != 0 && !presented) || count > kCoda || args.size() != 3 ||
+                args[0].type != Operand::U32 || args[1].type != Operand::U32 ||
+                args[2].type != Operand::U32) return false;
+            const std::uint32_t begin = count == kCoda ? scoreEnd : cues[count].begin;
+            const std::uint32_t end = count == kCoda ? presentationEnd : cues[count].end;
+            const std::uint32_t local = count == kCoda ? 0u : cues[count].local_begin;
+            if (args[0].u32 != begin || args[1].u32 != end || args[2].u32 != local) return false;
+            ++count;
+            global = bound = presented = false;
+            overlay = 0;
+        } else if (count == 0 || presented) {
+            return false;
+        } else if (instruction.opcode == "frame.global_clock") {
+            if (global || !args.empty()) return false;
+            global = true;
+        } else if (global && instruction.opcode == "frame.set_descriptor_table") {
+            if (args.size() == 3 && args[0].type == Operand::U32 &&
+                args[0].u32 == kAtlasRootParameter) {
+                bound = args[2].type == Operand::ResourceRef &&
+                        args[2].u32 == titleAtlasResource;
+            }
+        } else if (global && instruction.opcode == "frame.dispatch") {
+            if (!bound || overlay || args.size() != 4 ||
+                args[3].type != Operand::ShaderRef || args[3].u32 == 0) return false;
+            overlay = args[3].u32;
+            if (sharedOverlay != 0 && sharedOverlay != overlay) return false;
+            sharedOverlay = overlay;
+        } else if (instruction.opcode == "frame.present") {
+            if (!global || !overlay || args.size() != 1 ||
+                args[0].type != Operand::ResourceRef || args[0].u32 != kFilmOutput)
+                return false;
+            presented = true;
+        }
     }
+    return count == kCoda + 1u && presented &&
+        std::any_of(package.shaders.begin(), package.shaders.end(),
+            [sharedOverlay](const auto& shader) {
+                return shader.shader_id == sharedOverlay &&
+                       shader.entry_point == "FilmCompose" && shader.target == "cs_6_0";
+            });
+}
+
+std::uint32_t word(const std::vector<std::uint8_t>& bytes, std::size_t index) {
+    const auto i = index * 4u;
+    return std::uint32_t(bytes[i]) | (std::uint32_t(bytes[i + 1]) << 8u) |
+           (std::uint32_t(bytes[i + 2]) << 16u) | (std::uint32_t(bytes[i + 3]) << 24u);
+}
+
+bool verifyAtlasHeader(const nw::package::Package& package) {
+    const auto descriptor = std::find_if(package.resources.begin(), package.resources.end(),
+        [](const auto& x) { return x.resource_id == titleAtlasResource; });
+    const auto source = std::find_if(package.parameters.begin(), package.parameters.end(),
+        [](const auto& x) { return x.name == "nw.buffer.init." + std::to_string(titleAtlasResource); });
+    return descriptor != package.resources.end() && descriptor->kind == "buffer" &&
+           descriptor->usage == "srv" && descriptor->binding_slot == 0u &&
+           descriptor->format == "DXGI_FORMAT_R32_UINT" && descriptor->binding_space == 0u &&
+           source != package.parameters.end() && source->phase == "initialization" &&
+           source->value.size() >= 7u * 4u && source->value.size() == descriptor->size_bytes &&
+           word(source->value, 0) == kAtlasTag && word(source->value, 1) == titleCount &&
+           word(source->value, 2) == scoreEnd && word(source->value, 3) == presentationEnd &&
+           word(source->value, 4) == titleCount && word(source->value, 5) == kWidth &&
+           word(source->value, 6) == kHeight;
+}
+
+struct Media {
+    nw::player::PackageLoadResult loaded;
+    nw::audio::Song song;
+};
+
+bool loadMedia(Media& media) {
+    const auto bytes = embeddedFilm();
+    media.loaded = nw::player::LoadPackageFromBytes(bytes.data(), bytes.size());
+    if (media.loaded.exit_code != Status::Success) {
+        for (const auto& failure : media.loaded.failures)
+            std::fprintf(stderr, "%s: %s\n", failure.code.c_str(), failure.detail.c_str());
+        return false;
+    }
+    const auto& package = media.loaded.package;
+    const auto& score = package.audio_song;
+    if (!verifyFrameProgram(package) || !verifyAtlasHeader(package) ||
+        !score || nw::package::Sha256Hex(*score) != scoreSha256 ||
+        !nw::audio::DecodeSong(score->data(), score->size(), media.song) ||
+        media.song.duration_ticks != scoreEnd) {
+        std::fputs("NW20_ASSET_FAILURE=inconsistent_embedded_whole_film\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+bool verifyAudioAtCut(const nw::audio::Song& song, std::uint32_t tick) {
+    constexpr std::size_t kSide = 1024;
+    auto format = nw::audio::SongPcmFormat(song);
+    if (tick < kSide || tick + kSide > song.duration_ticks ||
+        format.sample_rate != 48'000 || format.channels != 2u) return false;
+    std::array<std::int16_t, 4 * kSide> whole{}, split{};
+    nw::audio::PcmStream a, b;
+    return a.Start(song, format, tick - kSide) &&
+           b.Start(song, format, tick - kSide) &&
+           a.Render(whole.data(), 2 * kSide) &&
+           b.Render(split.data(), kSide) &&
+           b.Render(split.data() + kSide * format.channels, kSide) && whole == split;
+}
+
+bool verifySilentCoda(const nw::audio::Song& song) {
+    nw::audio::PcmStream stream;
+    if (!stream.Start(song, {48'000, 2}, scoreEnd)) return false;
+    std::array<std::int16_t, 2048> pcm{};
+    for (std::uint32_t at = scoreEnd; at < presentationEnd;) {
+        const auto frames = (std::min)(1024u, presentationEnd - at);
+        if (!stream.Render(pcm.data(), frames) ||
+            !std::all_of(pcm.begin(), pcm.begin() + 2 * frames, [](auto v) { return v == 0; }))
+            return false;
+        at += frames;
+    }
+    return true;
+}
+
+int verifyAssets(const Media& media) {
+    if (kCoda != kPrimaryCues || titleCount != kTitleOverlays ||
+        !verifyAudioAtCut(media.song, cues[4].begin) ||
+        !verifyAudioAtCut(media.song, cues[5].begin) || !verifySilentCoda(media.song)) {
+        std::fputs("NW20_ASSET_FAILURE=whole_film_counts_or_pcm\n", stderr);
+        return static_cast<int>(Status::PackageValidationFailed);
+    }
+    std::printf("NW20_VERIFIED_CUES=%zu NW20_VERIFIED_TITLES=%u NW20_SILENT_FRAMES=%u\n",
+                kCoda, titleCount, presentationEnd - scoreEnd);
+    std::printf("NW20_VERIFIED_PACKAGES=1 NW20_OFFLINE_AUDIO_CUTS=4,5 NW20_PACKAGE_SHA256=%s\n",
+                media.loaded.package_sha256.c_str());
+    return 0;
+}
+
+const char* segmentName(std::size_t segment) {
+    return segment < kCoda ? cues[segment].name : kCodaName;
+}
+
+std::uint32_t segmentBegin(std::size_t segment) {
+    return segment < kCoda ? cues[segment].begin : scoreEnd;
+}
+
+std::uint32_t segmentEnd(std::size_t segment) {
+    return segment < kCoda ? cues[segment].end : presentationEnd;
+}
+
+std::uint32_t localTick(std::size_t segment, std::uint64_t sample) {
+    return static_cast<std::uint32_t>(sample - segmentBegin(segment)) +
+           (segment < kCoda ? cues[segment].local_begin : 0u);
+}
+
+int graphicsFailure(const Player& player, const char* phase, Status status,
+                    std::uint64_t sample, std::size_t segment) {
+    if (segment > kCoda) {
+        std::fprintf(stderr, "NW20_GRAPHICS_FAILURE=cue:whole_film resource:%d phase:%s "
+                            "tick:%llu exit:%d(%s)\n", cube::kWholeFilmResource, phase,
+                     static_cast<unsigned long long>(sample), static_cast<int>(status),
+                     nw::player::ExitCodeName(status));
+    } else {
+        std::fprintf(stderr, "NW20_GRAPHICS_FAILURE=cue:%zu name:\"%s\" resource:%d phase:%s "
+                            "tick:%llu cue_start:%u exit:%d(%s)\n",
+                     segment, segmentName(segment), cube::kWholeFilmResource, phase,
+                     static_cast<unsigned long long>(sample), segmentBegin(segment),
+                     static_cast<int>(status), nw::player::ExitCodeName(status));
+    }
+    const auto& adapter = player.queried_capabilities();
+    std::fprintf(stderr, "NW20_GRAPHICS_ADAPTER=vendor:%04X device:%04X driver:%s build:%u\n",
+                 static_cast<unsigned>(adapter.vendor_id), static_cast<unsigned>(adapter.device_id),
+                 adapter.driver_version.empty() ? "unknown" : adapter.driver_version.c_str(),
+                 static_cast<unsigned>(adapter.windows_build_number));
+    std::fprintf(stderr, "NW_PLAYER_DIAGNOSTICS=%s\n", player.diagnostics_json().c_str());
     std::fflush(stderr);
     return static_cast<int>(status);
 }
-nw::platform::WindowConfig cueWindow(bool visible) {
-    nw::platform::WindowConfig window;
-    window.width=1920; window.height=1080; window.visible=visible; window.borderless=true;
-    return window;
-}
-int verifyGraphics(std::size_t first,std::size_t end) {
-    for (auto index=first;index<end;++index) {
-        const auto& cue=cues[index];
-        Slot slot;
-        if (!slot.window.Create(cueWindow(true)))
-            return cueFailure(slot,cue,index,"verify_window",cue.begin,Status::WindowCreationFailed);
-        SetForegroundWindow(slot.hwnd());
-        slot.prepare(cue);
-        if (slot.status!=Status::Success)
-            return cueFailure(slot,cue,index,"verify_initialize",cue.begin,slot.status);
-        const auto frames=slot.player->frames_presented();
-        const auto status=slot.player->renderAtTick(0);
-        if (status!=Status::Success)
-            return cueFailure(slot,cue,index,"verify_frame",cue.begin,status);
-        if (slot.player->frames_presented()!=frames+1)
-            return cueFailure(slot,cue,index,"verify_no_present",cue.begin,Status::PresentationFailed);
-        std::printf("NW20_VERIFIED_GRAPHICS=cue:%zu name:\"%s\" local_tick:0 presented:1\n",
-                    index,cue.name);
-        std::fflush(stdout);
+
+Status present(Player& player, HWND window, std::uint64_t sample) {
+    const auto frames = player.frames_presented();
+    auto status = player.renderAtTick(sample);
+    if (status != Status::Success) return status;
+    if (player.frames_presented() != frames + 1u) {
+        status = IsIconic(window) != FALSE || IsWindowVisible(window) == FALSE ?
+            Status::PresentationOccluded : Status::PresentationFailed;
     }
+    return status;
+}
+
+bool escape(HWND window) {
+    return GetForegroundWindow() == window && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+}
+
+int verifyGraphics(Player& player, nw::platform::Win32Window& window,
+                   std::size_t selection) {
+    const auto hwnd = static_cast<HWND>(window.NativeHandle());
+    std::uint64_t lastSample = 0;
+    std::size_t lastSegment = kCoda + 1u;
+    // The whole-film check executes both sides of each authored cut in the
+    // same presenter, including cues 4/5 and coda. A numeric selection remains
+    // a focused first-frame probe at that exact global clock.
+    const std::size_t first = selection <= kCoda ? selection : 0u;
+    const std::size_t end = selection <= kCoda ? selection + 1u : kCoda + 1u;
+    for (std::size_t i = first; i < end; ++i) {
+        const auto begin = segmentBegin(i);
+        const auto last = segmentEnd(i) - 1u;
+        const std::array<std::uint32_t, 2> samples{begin, last};
+        const auto sampleCount = selection > kCoda && last > begin ? 2u : 1u;
+        for (std::size_t j = 0; j < sampleCount; ++j) {
+            lastSample = samples[j];
+            lastSegment = i;
+            if (!window.PumpMessages() || escape(hwnd)) {
+                std::fputs("NW20_VERIFY_GRAPHICS=cancelled\n", stderr);
+                return static_cast<int>(Status::PresentationFailed);
+            }
+            const auto code = present(player, hwnd, lastSample);
+            if (code != Status::Success)
+                return graphicsFailure(player, "verify_frame", code, lastSample, i);
+            std::printf("NW20_VERIFIED_GRAPHICS=cue:%zu name:\"%s\" local_tick:%u presented:1 global_tick:%llu\n",
+                        i, segmentName(i), localTick(i, lastSample),
+                        static_cast<unsigned long long>(lastSample));
+            std::fflush(stdout);
+        }
+    }
+    const auto retired = player.shutdown();
+    if (retired != Status::Success)
+        return graphicsFailure(player, "verify_shutdown", retired, lastSample, lastSegment);
+    std::printf("NW20_VERIFY_GRAPHICS=success audio_endpoint=not_opened presentations=%llu\n",
+                static_cast<unsigned long long>(player.frames_presented()));
     return 0;
 }
-int titleAlpha(const Title& title,std::uint64_t t) {
-    if (t<title.begin || t>=title.end) return 0;
-    double u=double(t-title.begin)/double(title.end-title.begin);
-    double v=(std::min)(1.,10.*(std::min)(u,1.-u));
-    return static_cast<int>(std::lround(255.*v*v*(3.-2.*v)));
-}
-int play() {
-    Slot slots[2];
-    const auto window=cueWindow(false);
-    for (auto& slot:slots) {
-        if (!slot.window.Create(window)) return 12;
-        SetWindowTextW(slot.hwnd(),L"fr-062: the cube - Nodewerk");
-    }
-    std::array<cube::TitleWindow,std::size(titles)> captions;
-    for (std::size_t i=0;i<captions.size();++i) {
-        const auto& t=titles[i];
-        if (!captions[i].create(t.x,t.y,t.width,t.height,cube::resource(t.resource))) return 12;
-    }
-    cube::TitleWindow coda;
-    if (!coda.create(0,0,1920,1080,{},credit)) return 12;
-    auto bytes=cube::resource(10);
-    nw::audio::Song song{};
-    if (!bytes.data || !nw::audio::DecodeSong(bytes.data,bytes.size,song) || song.duration_ticks!=scoreEnd) return 70;
-    slots[0].prepare(cues[0]);
-    if (slots[0].status!=Status::Success)
-        return cueFailure(slots[0],cues[0],0,"initial_initialize",0,slots[0].status);
-    ShowWindow(slots[0].hwnd(),SW_SHOW); SetForegroundWindow(slots[0].hwnd());
-    auto first=slots[0].player->renderAtTick(0);
-    if (first!=Status::Success)
-        return cueFailure(slots[0],cues[0],0,"initial_frame",0,first);
+
+int play(Player& player, nw::platform::Win32Window& window, const nw::audio::Song& song) {
+    const auto hwnd = static_cast<HWND>(window.NativeHandle());
+    cube::PlaybackCursor<Cue> cursor(kSchedule, scoreEnd, presentationEnd);
+    const auto first = cursor.plan(0);
+    if (first.step != cube::Step::Frame)
+        return static_cast<int>(Status::PackageValidationFailed);
+    const auto code = present(player, hwnd, 0);
+    if (code != Status::Success) return graphicsFailure(player, "initial_frame", code, 0, 0);
+    if (!cursor.accept(0, first.segment)) return static_cast<int>(Status::ComputeVerificationFailed);
+    std::printf("NW20_PRESENTED_CUE=cue:0 name:\"%s\" tick:0\n", segmentName(0));
+    std::fflush(stdout);
+
     nw::audio::WasapiOutput audio;
-    if (!audio.start(song)) return 80;
-    std::size_t index=0;
-    std::thread loader;
-    std::atomic<bool> ready{false};
-    auto preload=[&]() {
-        auto next=index+1;
-        if (next<std::size(cues)) {
-            ready.store(false);
-            loader=std::thread([&,next] {
-                auto& slot=slots[next%2];
-                slot.prepare(cues[next]);
-                slot.prepared_at=audio.now_ticks();
-                ready.store(true);
-            });
+    if (!audio.start(song)) {
+        std::fputs("NW20_PLAYBACK=audio_start_failed\n", stderr);
+        return kAudioStartFailed;
+    }
+    std::uint64_t observed = 0, drawn = 0;
+    std::size_t segment = 0;
+    int result = 0;
+    const char* outcome = "window_closed";
+    for (;;) {
+        if (!window.PumpMessages()) break;
+        if (escape(hwnd)) {
+            outcome = "escape";
+            break;
         }
-    };
-    preload();
-    int result=0;
-    while (slots[index%2].window.PumpMessages() && !(GetAsyncKeyState(VK_ESCAPE)&0x8000)) {
-        auto tick=audio.now_ticks();
-        if (audio.failed()) { result=81; break; }
-        if (tick>=presentationEnd) break;
-        if (tick>=cues[index].end && index+1<std::size(cues)) {
-            if (!ready.load()) { Sleep(1); continue; }
-            loader.join();
-            auto& next=slots[(index+1)%2];
-            if (next.status!=Status::Success) {
-                result=cueFailure(next,cues[index+1],index+1,"preload_initialize",tick,next.status);
-                break;
-            }
-            ShowWindow(next.hwnd(),SW_SHOW); SetForegroundWindow(next.hwnd());
-            ShowWindow(slots[index%2].hwnd(),SW_HIDE);
-            ++index; preload();
-            continue;
+        observed = audio.now_ticks();
+        if (audio.failed()) {
+            outcome = "audio_failed";
+            result = kAudioFailed;
+            break;
         }
-        auto& current=slots[index%2];
-        for (std::size_t i=0;i<captions.size();++i) {
-            if (!captions[i].show(current.hwnd(),titleAlpha(titles[i],tick))) result=35;
+        const auto next = cursor.plan(observed);
+        if (next.step == cube::Step::Natural) {
+            outcome = "natural";
+            break;
         }
-        if (result) break;
-        if (tick>=scoreEnd) {
-            if (!coda.show(current.hwnd(),255)) { result=35; break; }
-            Sleep(1);
-        } else {
-            auto status=current.player->renderAtTick(tick-cues[index].begin);
-            if (status!=Status::Success && status!=Status::PresentationOccluded) {
-                result=cueFailure(current,cues[index],index,"active_frame",tick,status);
-                break;
-            }
+        if (next.step != cube::Step::Frame) {
+            outcome = next.step == cube::Step::Skipped ? "skipped" :
+                      next.step == cube::Step::ClockReversed ? "clock_reversed" :
+                      "invalid_timeline";
+            std::fprintf(stderr, "NW20_TIMELINE_FAILURE=%s next_cue:%zu tick:%llu\n",
+                         outcome, next.segment, static_cast<unsigned long long>(observed));
+            result = static_cast<int>(Status::ComputeVerificationFailed);
+            break;
+        }
+        if (observed == drawn) { Sleep(1); continue; }
+        const auto frame = present(player, hwnd, observed);
+        if (player.window_closed() || IsWindow(hwnd) == FALSE) break;
+        if (frame != Status::Success) {
+            outcome = frame == Status::PresentationOccluded ? "occluded" : "graphics_failed";
+            result = graphicsFailure(player, "active_frame", frame, observed, next.segment);
+            break;
+        }
+        if (!cursor.accept(observed, next.segment)) {
+            outcome = "presentation_receipt_mismatch";
+            result = static_cast<int>(Status::ComputeVerificationFailed);
+            break;
+        }
+        drawn = observed;
+        if (segment != next.segment) {
+            segment = next.segment;
+            std::printf("NW20_PRESENTED_CUE=cue:%zu name:\"%s\" tick:%llu\n",
+                        segment, segmentName(segment), static_cast<unsigned long long>(drawn));
+            std::fflush(stdout);
         }
     }
     audio.stop();
-    // DXGI may send a synchronous message to the HWND owner during startup.
-    if (loader.joinable()) {
-        while (!ready.load()) {
-            MSG message{};
-            while (PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
-                TranslateMessage(&message); DispatchMessageW(&message);
-            }
-            Sleep(1);
-        }
-        loader.join();
+    const auto retired = player.shutdown();
+    if (retired != Status::Success && result == 0) {
+        outcome = "graphics_shutdown_failed";
+        result = graphicsFailure(player, "playback_shutdown", retired, observed, segment);
     }
+    const auto underruns = audio.observed_underruns();
+    const auto discontinuities = audio.clock_discontinuities();
+    if (std::strcmp(outcome, "natural") == 0 && (underruns || discontinuities || audio.failed())) {
+        outcome = "audio_discontinuous";
+        result = kAudioFailed;
+    }
+    std::printf("NW20_PLAYBACK=%s tick:%llu visible_cues:%zu coda:%u\n", outcome,
+                static_cast<unsigned long long>(observed),
+                (std::min)(cursor.presented_segments(), kCoda),
+                cursor.presented_segments() > kCoda ? 1u : 0u);
     std::printf("NW20_LAST_CUE=%zu AUDIO_UNDERRUNS=%llu AUDIO_CLOCK_DISCONTINUITIES=%llu\n",
-                index,static_cast<unsigned long long>(audio.observed_underruns()),
-                static_cast<unsigned long long>(audio.clock_discontinuities()));
+                (std::min)(segment, kCoda - 1u), static_cast<unsigned long long>(underruns),
+                static_cast<unsigned long long>(discontinuities));
     return result;
 }
-}
-int main(int argc,char** argv) {
-    if (argc==1) return play();
-    if (std::strcmp(argv[1],"--verify-graphics")==0) {
-        if (argc==2) return verifyGraphics(0,std::size(cues));
-        if (argc!=3) return 10;
-        const auto* end=argv[2]+std::strlen(argv[2]);
-        std::size_t cue=0;
-        const auto parsed=std::from_chars(argv[2],end,cue);
-        if (parsed.ec!=std::errc{} || parsed.ptr!=end || cue>=std::size(cues)) return 10;
-        return verifyGraphics(cue,cue+1);
+} // namespace
+
+int main(int argc, char** argv) {
+    const bool assetsOnly = argc == 2 && std::strcmp(argv[1], "--verify-assets") == 0;
+    const bool graphics = (argc == 2 || argc == 3) && std::strcmp(argv[1], "--verify-graphics") == 0;
+    if (argc != 1 && !assetsOnly && !graphics) return static_cast<int>(Status::InvalidArguments);
+    std::size_t selection = kCoda + 1u;
+    if (graphics && argc == 3) {
+        const auto* end = argv[2] + std::strlen(argv[2]);
+        const auto parsed = std::from_chars(argv[2], end, selection);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || selection > kCoda)
+            return static_cast<int>(Status::InvalidArguments);
     }
-    if (argc!=2 || std::strcmp(argv[1],"--verify-assets")!=0) return 10;
-    auto score=cube::resource(10);
-    nw::audio::Song song{};
-    if (!score.data || !nw::audio::DecodeSong(score.data,score.size,song) || song.duration_ticks!=scoreEnd) return 70;
-    unsigned cursor=0;
-    for (const auto& cue:cues) {
-        auto bytes=cube::resource(cue.resource);
-        auto loaded=nw::player::LoadPackageFromBytes(bytes.data,bytes.size);
-        if (loaded.exit_code!=Status::Success || cue.begin!=cursor || cue.end<=cursor) {
-            for (const auto& failure:loaded.failures) std::fprintf(stderr,"%s: %s\n",failure.code.c_str(),failure.detail.c_str());
-            return 70;
-        }
-        cursor=cue.end;
-    }
-    for (const auto& title:titles) {
-        auto mask=cube::resource(title.resource);
-        if (!mask.data || mask.size!=static_cast<std::size_t>(title.width)*title.height ||
-            title.begin>=title.end || title.end>cursor) return 70;
-    }
-    nw::audio::PcmStream stream;
-    if (cursor!=scoreEnd || presentationEnd<=scoreEnd || !stream.Start(song,{48000,2},scoreEnd)) return 70;
-    std::array<std::int16_t,2048> pcm{};
-    for (unsigned tick=scoreEnd;tick<presentationEnd;) {
-        unsigned frames=(std::min)(1024u,presentationEnd-tick);
-        if (!stream.Render(pcm.data(),frames) ||
-            !std::all_of(pcm.begin(),pcm.begin()+2*frames,[](auto x){return x==0;})) return 70;
-        tick+=frames;
-    }
-    std::printf("NW20_VERIFIED_CUES=%zu NW20_VERIFIED_TITLES=%zu NW20_SILENT_FRAMES=%u\n",
-                std::size(cues),std::size(titles),presentationEnd-scoreEnd);
-    return 0;
+    Media media;
+    if (!loadMedia(media)) return static_cast<int>(Status::PackageValidationFailed);
+    if (assetsOnly) return verifyAssets(media);
+
+    nw::platform::Win32Window window;
+    nw::platform::WindowConfig windowConfig;
+    windowConfig.width = kWidth;
+    windowConfig.height = kHeight;
+    windowConfig.visible = false;
+    windowConfig.borderless = true;
+    if (!window.Create(windowConfig)) return static_cast<int>(Status::WindowCreationFailed);
+    const auto hwnd = static_cast<HWND>(window.NativeHandle());
+    SetWindowTextW(hwnd, kWindowTitle);
+
+    nw::player::PlayerConfig config;
+    config.width = windowConfig.width;
+    config.height = windowConfig.height;
+    config.presentation_window = hwnd;
+    config.allow_audio_package = true;
+    config.wait_for_gpu_each_frame = graphics;
+    Player player(config);
+    const auto status = player.initialize(media.loaded.package);
+    if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kCoda + 1u);
+    media.loaded.package = {}; // PackagePlayer now owns the single decoded program.
+    ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+    return graphics ? verifyGraphics(player, window, selection) : play(player, window, media.song);
 }

@@ -12,7 +12,7 @@ def safe(p):
         raise ValueError("unsafe production path")
     return p
 
-def select(paths, root=ROOT, rev="HEAD"):
+def resolve(paths, root=ROOT, rev="HEAD"):
     def git(*args):
         return subprocess.check_output(["git",*args],cwd=root)
     index={}
@@ -26,6 +26,10 @@ def select(paths, root=ROOT, rev="HEAD"):
     registry=read(REGISTRY)
     if registry["version"]!=1:raise ValueError("unknown production registry version")
     native={};refs=set(registry["reference_sources"])
+    film=registry.get("whole_film")
+    if film is not None and any(i.startswith("nw20.") for i in registry["native"]):
+        raise ValueError("whole-film inventory must not register standalone Cube roles")
+    cube=_whole_film(film,read,index,refs) if film is not None else None
     for identifier,rule in registry["native"].items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,62}",identifier) or identifier.endswith(".") or identifier.split(".")[0] in {"con","prn","aux","nul",*[f"com{i}" for i in range(1,10)],*[f"lpt{i}" for i in range(1,10)]}:
             raise ValueError("invalid portable production identifier")
@@ -56,15 +60,57 @@ def select(paths, root=ROOT, rev="HEAD"):
     default=registry["current"]
     if default not in native:raise ValueError("current native target is not registered")
     all_inputs={p for item in native.values() for p in item["inputs"]}
-    for path in index.keys()-all_inputs:
+    cube_inputs=set(cube["inputs"]) if cube else set()
+    for path in index.keys()-all_inputs-cube_inputs:
         if path.endswith(".production.json") and (path not in refs or read(path).get("rendering",{}).get("work_profile")=="production-v1"):
             raise ValueError(f"register new production before publishing a runnable: {path}")
     for path in paths:
-        if path not in all_inputs|refs and (path.startswith("productions/") or path.endswith((".nwgraph",".song.json",".production.json"))):
+        if path not in all_inputs|cube_inputs|refs and (path.startswith("productions/") or path.endswith((".nwgraph",".song.json",".production.json"))):
             raise ValueError(f"unregistered authored input (add target or explicitly classify reference): {path}")
     hit=[k for k,v in native.items() if set(paths)&set(v["inputs"])]
     # Include each overlapping native consumer, including changes to inputs shared by
     # two different productions. Only the primary entry gets the legacy root launcher.
     selected=sorted(hit or native,key=lambda k:(k!=default,k))
     targets=[native[k] for k in selected]
-    return targets,set().union(*(set(v["inputs"]) for v in targets))-refs
+    return targets,set().union(*(set(v["inputs"]) for v in targets))-refs,cube
+
+
+def _whole_film(rule, read, index, refs):
+    if (not isinstance(rule,dict) or set(rule)!={"id","graph","shots","score","titles","evidence"}
+            or rule["id"]!="nw20.the_cube" or rule["graph"]!="productions/nw20/the_cube.nwgraph"
+            or rule["score"]!="productions/nw20/the_cube.song.json"
+            or rule["titles"]!="productions/nw20/title-layers.json"
+            or not isinstance(rule["shots"],list) or len(rule["shots"])!=15
+            or rule["evidence"]!=["docs/nw20/playback.md","docs/nw20/score.md","docs/nw20/timeline.json"]):
+        raise ValueError("invalid whole-film production registry")
+    roles={}
+    def add(path,role):
+        if safe(path) not in index or path in roles or path in refs:
+            raise ValueError(f"untracked, repeated or reference-only whole-film input: {path}")
+        roles[path]=role
+    add(rule["graph"],"runtime-graph")
+    add(rule["score"],"runtime-score")
+    add(rule["titles"],"runtime-title-masks")
+    for path in rule["shots"]:
+        if not isinstance(path,str) or not re.fullmatch(r"productions/nw20/c_[a-z0-9_]+\.production\.json",path):
+            raise ValueError("invalid whole-film shot data path")
+        stem=path.removesuffix(".production.json");doc=read(path)
+        # Existing authoring settings and geometry stay reusable inputs only.
+        # The former graph and shot-local score do not generate runnable roles.
+        if (doc.get("format")!="nw13.production" or doc.get("id")!="nw20."+PurePosixPath(stem).name
+                or doc.get("rendering",{}).get("work_profile")!="production-v1"
+                or any(doc.get(kind)!=stem+"."+kind+".json" for kind in ("geometry","scene"))):
+            raise ValueError(f"invalid whole-film shot data: {path}")
+        add(path,"clip-operator-input")
+        for kind in ("geometry","scene"):
+            add(doc[kind],"clip-"+kind)
+    for path in rule["evidence"]:
+        add(path,"reference-evidence")
+    return {"id":rule["id"],"graph":rule["graph"],"inputs":{p:index[p] for p in sorted(roles)},
+            "input_roles":roles}
+
+
+def select(paths, root=ROOT, rev="HEAD"):
+    """Existing standalone native producer interface (never selects a whole film)."""
+    native,inputs,_=resolve(paths,root,rev)
+    return native,inputs

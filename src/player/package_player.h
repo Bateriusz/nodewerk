@@ -332,6 +332,13 @@ private:
     ExitCode RunInitializationInstructions();
     ExitCode ExecuteFrameInstructions(std::uint64_t tick);
     std::uint64_t EffectiveTimelineTick(std::uint64_t tick) const noexcept;
+    struct FrameSelection {
+        std::size_t first = 0u, count = 0u;
+        std::uint64_t tick = 0u;
+        std::uint32_t global_clock_op = UINT32_MAX;
+        bool composed = false;
+    };
+    bool SelectFrameRange(std::uint64_t tick, FrameSelection& selection);
     ExitCode OpenDeviceAndWindow();
     ExitCode CreateSwapChainAndFrames();
     ExitCode RecreateRenderTargets();
