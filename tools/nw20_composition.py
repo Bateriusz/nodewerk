@@ -1,0 +1,410 @@
+"""Read the editable film graph into one compiler IR; never build a scene target.
+
+The global cut clock, title intervals and score are graph inputs. A separate
+silent coda is optional for historical compositions. Sibling recipes supply referenced geometry and animation data, not
+prebuilt packages, executables, or scene-local music. Rendering and packaging
+belong to nw20_whole_film, after the complete program has been read.
+"""
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass
+from hashlib import sha256
+import math
+from pathlib import Path
+import re
+import zlib
+
+import audio_song
+import audio_trajectory
+import nw03_compiler as compiler
+import nwp_package as nwp
+import nw13_audio
+import nw13_film
+from nw20_film_assembly import _json
+
+GRAPH = "productions/nw20/the_cube.nwgraph"
+PREFIX = "nw.film."
+RATE = 48000
+CANVAS = (1920, 1080)
+END_MAX = 0xFFFFFFFE
+ID = re.compile(r"[a-z][a-z0-9_]{0,63}")
+PORTABLE_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}(?:[-.][a-z0-9_]+)*")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def is_composition(document):
+    return any(node.operator_id.startswith(PREFIX) for node in document.nodes.values())
+
+
+def authored_duration(document):
+    """Read the UI timeline extent without opening referenced assets."""
+    roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
+    if len(roots) != 1:
+        return None
+    root = roots[0]
+    try:
+        node = document.nodes[root.inputs["clips"][0]]
+        coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
+        end = int(_param(coda, "duration", 2*RATE)) if coda else 0
+        for _ in range(101):
+            if node.operator_id == PREFIX+"clip_begin":
+                return end if end <= END_MAX else None
+            if node.operator_id != PREFIX+"clip":
+                return None
+            end += int(_param(node,"duration"))
+            node = document.nodes[node.inputs["previous"][0]]
+    except (KeyError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _param(node, name, default=None):
+    values = node.params.get(name, ())
+    if not values and default is not None:
+        return default
+    if name in {"text", "label", "production", "source", "layer", "sha256"} and values:
+        return " ".join(values)
+    require(len(values) == 1, f"{node.node_id}: missing or repeated {name}")
+    return values[0]
+
+
+def _file(folder, name, suffix, *, max_bytes=None):
+    # Asset links are ordinary relative peer paths in a source project. Never
+    # follow a junction/symlink or interpret a runtime path from JSON metadata.
+    require(name.endswith(suffix) and len(name) <= 112 and PORTABLE_NAME.fullmatch(name)
+            and name.split(".")[0] not in {"con", "prn", "aux", "nul",
+            *(f"com{i}" for i in range(1,10)), *(f"lpt{i}" for i in range(1,10))},
+            f"unsafe composition source name: {name}")
+    path = folder / name
+    require(path.is_file() and not path.is_symlink() and path.resolve().parent == folder,
+            f"missing or linked composition source: {name}")
+    if max_bytes is None:
+        return path.read_bytes()
+    require(path.stat().st_size <= max_bytes, f"oversized composition source: {name}")
+    with path.open("rb") as stream:
+        data = stream.read(max_bytes + 1)
+    require(len(data) <= max_bytes, f"oversized composition source: {name}")
+    return data
+
+
+def _source_folder(document):
+    require(not document.source_name.startswith("<"), "save composition in its source project before export")
+    return Path(document.source_name).absolute().parent.resolve(strict=True)
+
+
+@dataclass(frozen=True)
+class SourceDependency:
+    name: str
+    suffix: str
+    size: int
+    sha256: str
+
+
+def sources_match(document, dependencies):
+    """Check prior reads against the same source confinement and exact bytes.
+
+    Only previously consumed peers are needed: a new dependency can be
+    selected only by changing the graph or one of its already tracked inputs.
+    """
+    try:
+        folder = _source_folder(document)
+        for dependency in dependencies:
+            data = _file(folder, dependency.name, dependency.suffix,
+                         max_bytes=dependency.size)
+            if len(data) != dependency.size or sha256(data).hexdigest() != dependency.sha256:
+                return False
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _source_graph(read_peer, name, width, height):
+    original = read_peer(name, ".production.json")
+    spec = _json(original)
+    stem = name.removesuffix(".production.json")
+    identifier = spec.get("id", "")
+    require(spec.get("format") == "nw13.production" and spec.get("version") == 1
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,31}\." + re.escape(stem), identifier),
+            f"invalid production identity: {name}")
+    filenames = {kind: stem + "." + kind + ".json" for kind in ("scene", "geometry", "song")}
+    graph_name = spec.get("graph", "")
+    paths = {kind: Path(spec.get(kind, "")) for kind in filenames}
+    require(Path(graph_name).name == stem + ".nwgraph"
+            and all(path.name == filenames[kind] and path.parent == Path(graph_name).parent
+                    for kind, path in paths.items()), f"unexpected production peer asset binding: {name}")
+    rendering = spec.get("rendering", {})
+    require((rendering.get("width"), rendering.get("height")) == (width, height),
+            f"subgraph canvas differs from composition clock: {name}")
+    geometry, scene = (read_peer(filenames[k], "." + k + ".json") for k in ("geometry", "scene"))
+    # Do not import clip-local audio. The composition's score alone owns sound.
+    text = nw13_film.import_graph(_json(geometry), _json(scene), spec, source_name=graph_name)
+    document, diagnostics = compiler.parse_graph_text(text, source_name=graph_name)
+    require(document is not None and not diagnostics, f"invalid clip graph: {name}")
+    roots = compiler._reachable_shader_roots(document)
+    require(len(roots) == 1 and roots[0].operator_id == nw13_film.OPERATOR,
+            f"expected one film root in {name}")
+    _, _, _, scene_doc, _, _ = nw13_film.read_film(document, roots[0])
+    hashes = dict(zip(("production", "geometry", "scene"),
+                      (sha256(raw).hexdigest() for raw in (original, geometry, scene)), strict=True))
+    return identifier, text, scene_doc.duration_ticks, hashes
+
+
+@dataclass(frozen=True)
+class Clip:
+    node: str
+    label: str
+    target: str
+    start: int
+    end: int
+    local_start: int
+    graph: str
+    sources: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Title:
+    node: str
+    start: int
+    end: int
+    fade_in: float
+    fade_out: float
+    asset: dict
+    text: str | None = None
+    glyphs: dict | None = None
+
+
+@dataclass(frozen=True)
+class Composition:
+    digest: str
+    rate: int
+    width: int
+    height: int
+    clips: tuple[Clip, ...]
+    titles: tuple[Title, ...]
+    score: bytes
+    score_end: int
+    end: int
+    credit: str | None
+
+
+def read(document, *, observe_source=None):
+    roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
+    require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
+            "composition requires exactly one root and only typed film composition nodes")
+    require(document.profile_id == nwp.COMMON_PROFILE_ID
+            and document.requirements_digest == nwp.COMMON_REQUIREMENTS_DIGEST,
+            "composition currently lowers only to the Common film profile")
+    folder = _source_folder(document)
+    used = set()
+
+    def read_peer(name, suffix, *, max_bytes=None):
+        data = _file(folder, name, suffix, max_bytes=max_bytes)
+        if observe_source is not None:
+            observe_source(SourceDependency(name, suffix, len(data), sha256(data).hexdigest()))
+        return data
+
+    def take(node, expected):
+        expected_ids = (expected,) if isinstance(expected, str) else expected
+        require(node.operator_id in {PREFIX + item for item in expected_ids} and node.node_id not in used,
+                f"unexpected or reused composition input: {node.node_id}")
+        used.add(node.node_id)
+        return node
+
+    def input_of(node, port):
+        source, output = node.inputs[port]
+        require(output == "out", f"{node.node_id}: expected composition 'out' port")
+        return document.nodes[source]
+
+    def lane(root, port, kind):
+        current = input_of(root, port)
+        nodes = []
+        while current.operator_id != PREFIX+kind+"_begin":
+            require(len(nodes)<100, f"too many {kind} nodes")
+            allowed = ("title", "title_mirror") if kind == "title" else kind
+            nodes.append(take(current, allowed))
+            current = input_of(current, "previous")
+        take(current, kind+"_begin")
+        return reversed(nodes)
+
+    root = take(roots[0], "compose")
+    clock = take(input_of(root, "clock"), "clock")
+    rate, width, height = (int(_param(clock, k, d)) for k,d in zip(
+        ("rate", "width", "height"), (RATE, *CANVAS), strict=True))
+    require(rate == RATE and (width, height) == CANVAS,
+            "composition requires Common 48 kHz and Full HD")
+    clips, cursor, subgraphs = [], 0, {}
+    labels = set()
+    for node in lane(root, "clips", "clip"):
+        label, name = (_param(node,k) for k in ("label","production"))
+        require(label not in labels and 1 <= len(label) <= 96 and label.isascii()
+                and all(0x20 <= ord(c) <= 0x7E for c in label), f"invalid or repeated clip label: {label}")
+        labels.add(label)
+        if name not in subgraphs:
+            subgraphs[name] = _source_graph(read_peer, name, width, height)
+        target, text, source_end, hashes = subgraphs[name]
+        length, offset = (int(_param(node,k)) for k in ("duration","local_start"))
+        require(0 <= offset < offset+length <= source_end and cursor+length <= END_MAX,
+                f"{node.node_id}: clip window exceeds its subgraph or the sample clock")
+        end = cursor + length
+        clips.append(Clip(node.node_id,label,target,cursor,end,offset,text,hashes))
+        cursor = end
+    require(1 <= len(clips) <= 100, "composition needs 1 to 100 primary clips")
+    titles, entries = [], {}
+    for node in lane(root, "titles", "title"):
+        if node.operator_id == PREFIX + "title_mirror":
+            require(titles and titles[-1].text is None,
+                    f"{node.node_id}: mirrored caption must follow an ordinary title")
+            previous = titles[-1]
+            glyphs = _json(read_peer(_param(node, "source"), ".json"))
+            text = _param(node, "text")
+            require(glyphs.get("reference_layer") == previous.asset["id"],
+                    f"{node.node_id}: caption glyphs do not match the previous title style")
+            titles.append(Title(node.node_id, previous.start, previous.end, previous.fade_in,
+                                previous.fade_out, previous.asset, text, glyphs))
+            continue
+        source, layer = (_param(node,k) for k in ("source","layer"))
+        require(ID.fullmatch(layer) is not None, f"{node.node_id}: invalid title asset ID")
+        if source not in entries:
+            raw = _json(read_peer(source, ".json"))
+            found = {item["id"]:item for item in raw["layers"]}
+            require(len(found) == len(raw["layers"]), f"{source}: duplicate title layer")
+            entries[source] = found
+        require(layer in entries[source], f"{node.node_id}: unseen title layer {layer}")
+        start, end = (int(_param(node,k)) for k in ("begin","end"))
+        fi, fo = (float(_param(node,k,d)) for k,d in (("fade_in",.1),("fade_out",.9)))
+        require(0 <= start < end <= cursor and 0 <= fi <= fo <= 1,
+                f"{node.node_id}: title interval or fade is out of range")
+        titles.append(Title(node.node_id,start,end,fi,fo,entries[source][layer]))
+    audio = take(input_of(root, "score"), "score")
+    song = _json(read_peer(_param(audio, "source"), ".song.json"))
+    require(song.get("tick_rate_hz") == rate and song.get("duration_ticks") == cursor,
+            "score duration must match the final visual cut exactly")
+    if song.get("format") == audio_trajectory.MANIFEST:
+        score = audio_trajectory.compile_authored(
+            song, lambda name, limit: _json(read_peer(name, ".json", max_bytes=limit)))
+    else:
+        score = nw13_audio.compile_to_nwas(song)
+    require(sha256(score).hexdigest() == _param(audio, "sha256")
+            and audio_song.decode_song(score)["duration_ticks"] == cursor,
+            "procedural score fails the authored content identity")
+    end, credit = cursor, None
+    if "coda" in root.inputs:
+        coda = take(input_of(root, "coda"), "coda")
+        end += int(_param(coda, "duration", 2*RATE))
+        credit = _param(coda, "text")
+        require(cursor < end <= END_MAX and 1 <= len(credit) <= 160 and credit.isprintable(),
+                "invalid silent coda duration or text")
+    require(len(used) == len(document.nodes), "composition contains disconnected nodes")
+    return Composition(document.semantic_digest(),rate,width,height,tuple(clips),tuple(titles),score,cursor,end,credit)
+
+
+def _decode_mask(layer, *, max_width=2048, max_height=1024):
+    w, h = layer["extent"]
+    require(type(w) is int and type(h) is int and 0 < w <= max_width and 0 < h <= max_height,
+            "invalid title intensity-map dimensions")
+    decoder = zlib.decompressobj()
+    data = decoder.decompress(base64.b64decode(layer["mask"], validate=True), w*h+1)
+    require(len(data) == w*h and decoder.eof and not decoder.unused_data, "invalid title intensity map")
+    return w, h, data
+
+
+def _placement(layer, w, h):
+    cw, ch = CANVAS
+    scale = min(ch/h, cw/w)
+    center, size = layer["center"], layer["size"]
+    require(len(center) == len(size) == 2 and all(math.isfinite(x) for x in [*center, *size])
+            and all(0 < x <= 4 for x in size), "invalid title layout")
+    dx, dy = (s*k*scale for s, k in zip(size, (w,h), strict=True))
+    return center[0]*cw, center[1]*ch-dy/2, dx, dy
+
+
+def _rasterize(data, w, h, left, top, dx, dy):
+    cw, ch = CANVAS
+    x0,y0=math.ceil(left-.5),math.ceil(top-.5)
+    width,height=math.ceil(left+dx-.5)-x0,math.ceil(top+dy-.5)-y0
+    require(0<=x0<x0+width<=cw and 0<=y0<y0+height<=ch,"title lies outside the authored canvas")
+    def taps(i,offset,span,n):
+        v=max(0.,min(n-1,(i+.5-offset)*n/span-.5))
+        lo=math.floor(v)
+        return lo,min(n-1,lo+1),v-lo
+    xs=[taps(x,left,dx,w) for x in range(x0,x0+width)]
+    mask=bytearray()
+    for y in range(y0,y0+height):
+        a,b,v=taps(y,top,dy,h)
+        for i,j,u in xs:
+            p=data[a*w+i]*(1-u)+data[a*w+j]*u
+            q=data[b*w+i]*(1-u)+data[b*w+j]*u
+            mask.append(round(p*(1-v)+q*v))
+    return (x0,y0,width,height),mask
+
+
+def title_pixels(layer):
+    w, h, data = _decode_mask(layer)
+    return _rasterize(data, w, h, *_placement(layer, w, h))
+
+
+def ink_bounds(rect, mask):
+    """Half-open visible mask bounds (including antialiased edge pixels)."""
+    x, y, w, h = rect
+    left, top, right, bottom = w, h, 0, 0
+    for i, alpha in enumerate(mask):
+        if alpha:
+            yy, xx = divmod(i, w)
+            left, top = min(left, xx), min(top, yy)
+            right, bottom = max(right, xx+1), max(bottom, yy+1)
+    require(left < right and top < bottom, "empty title artwork")
+    return x+left, y+top, x+right, y+bottom
+
+
+def title_output_pixels(title):
+    if title.text is None:
+        return title_pixels(title.asset)
+    atlas = title.glyphs
+    refw, refh, reference = _decode_mask(title.asset)
+    require(isinstance(atlas, dict) and atlas.get("format") == "nw20.outro-glyphs"
+            and atlas.get("version") == 1 and atlas.get("reference_layer") == title.asset["id"]
+            and sha256(reference).hexdigest() == atlas.get("reference_mask_sha256"),
+            "mirrored title glyphs must be bound to the exact original bitmap")
+    tracking, space = (atlas["tracking"], atlas["space"])
+    require(type(tracking) is int and 0 <= tracking <= 64 and type(space) is int and 0 < space <= 128,
+            "invalid mirrored-title glyph spacing")
+    letters = atlas["glyphs"]
+    require(isinstance(letters, dict) and 1 <= len(letters) <= 94
+            and 1 <= len(title.text) <= 160 and title.text == title.text.strip()
+            and all(c == " " or c in letters and c.isascii() and c.isprintable() for c in title.text),
+            "mirrored caption contains a character unavailable in its authored glyph art")
+    loaded = {c:_decode_mask(letters[c], max_width=256, max_height=refh)
+              for c in set(title.text) - {" "}}
+    require(all(glyph[1] == refh for glyph in loaded.values()), "mirrored glyphs must share the source baseline")
+    left, top, dx, dy = _placement(title.asset, refw, refh)
+    pixels_per_texel = dx/refw
+    columns = sum(space if c == " " else loaded[c][0] for c in title.text)+tracking*(len(title.text)-1)
+    require(0 < columns <= CANVAS[0]/pixels_per_texel,
+            "mirrored caption exceeds the authored canvas")
+    strip = bytearray(columns*refh)
+    at = 0
+    for c in title.text:
+        if c == " ":
+            at += space+tracking
+            continue
+        w, _, values = loaded[c]
+        for row in range(refh):
+            strip[row*columns+at:row*columns+at+w] = values[row*w:(row+1)*w]
+        at += w+tracking
+    # Evaluate both on their original vertical/pixel phase. Translate the new
+    # mask an integer number of pixels so the *visible* margins, not transparent
+    # texture padding, match. The white blend/fade is identical for both rows.
+    rect, mask = _rasterize(strip, columns, refh, left % 1, top, columns*pixels_per_texel, dy)
+    x0, y0, w, h = rect
+    old_rect, old_mask = title_pixels(title.asset)
+    old_left, _, old_right, _ = ink_bounds(old_rect, old_mask)
+    new_left, _, new_right, _ = ink_bounds(rect, mask)
+    offset = CANVAS[0] - old_left - new_right
+    require(old_right <= new_left+offset and 0 <= x0+offset and x0+offset+w <= CANVAS[0],
+            "mirrored caption overlaps the original title or leaves the canvas")
+    return (x0+offset, y0, w, h),mask

@@ -1,0 +1,35 @@
+{
+  "format": "nw13.geometry",
+  "schema_version": 1,
+  "root": {
+    "id": "splitter-and-sky",
+    "operator": "nw.geom.union",
+    "version": "1.0.0",
+    "children": [
+      {
+        "id": "splitter-bound",
+        "operator": "nw.geom.box",
+        "version": "1.0.0",
+        "parameters": {
+          "half_extents": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "id": "sky-bound",
+        "operator": "nw.geom.box",
+        "version": "1.0.0",
+        "parameters": {
+          "half_extents": [
+            512,
+            512,
+            512
+          ]
+        }
+      }
+    ]
+  }
+}

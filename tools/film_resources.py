@@ -248,6 +248,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     unique_tracks.update(t.keys for shot in scene.shots for t in (shot.position_track,shot.target_track) if t)
     extra=4*len(scene.film_resets)+BRANCH.size*max(0,2*len(scene.lights)-1)+SHOT.size*len(scene.shots)+LIGHT.size*len(scene.lights)+EMITTER.size*len(emitters)+VELOCITY.size*sum(e.count for e in emitters)+WINDOW.size*sum(len(w) for w in [*enabled.values(),*lights.values()] if w)
     size=extra+HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
+    from film_heightfield import scalar_map_tail_size
+    surfaces=getattr(scene,"film_surfaces",None)
+    partition=surfaces.get("partition") if surfaces else None
+    size+=scalar_map_tail_size(surfaces,directory=partition is not None)
+    if partition: size+=partition.table_bytes
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices

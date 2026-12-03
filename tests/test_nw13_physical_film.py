@@ -507,6 +507,36 @@ def test_real_inspection_source_builds_bound_distinct_arms_without_claiming_host
             (arm/package_filename).write_bytes(b"unexpected second package")
             with pytest.raises(handoff.HandoffError,match="differs from its embedded"):
                 retain_arm_members(arm,observed["arms"]["common"])
+            # Ordinary CI independently builds every arm, but does not even
+            # construct the CPU oracle or qualify as a physical handoff.
+            emitted=tmp_path/"emitted-build-only"
+            calls.clear()
+            with pytest.MonkeyPatch.context() as mp:
+                import nw13_physical_inspection as implementation
+                mp.setattr(implementation.nw13_film,"FrameOracle",
+                           lambda *a,**kw: pytest.fail("build-only constructed an oracle"))
+                build(repo,Path(expected_source),emitted,player,dxc,revision,windows=True,
+                      export=fake_export,describe=lambda report:report,build_only=True)
+            assert [lane for lane,_ in calls]==[*handoff.ARMS.values(),"dxr-copy"]
+            plain=tmp_path/"ordinary-build-only"
+            with pytest.raises(ValueError,match="native Full HD"):
+                qualify(repo,revision,expected_source,emitted,plain)
+            qualify(repo,revision,expected_source,emitted,plain,build_only=True)
+            for key in ("geometry","scene"):
+                path=d[key]
+                handoff.copy_member(plain,"source/"+path,(ROOT/path).read_bytes())
+            mode_plan={"revision":revision,"tree":git("rev-parse","HEAD^{tree}")}
+            assert not (plain/"reference").exists()
+            assert (plain/"nodewerk-player.exe").read_bytes()==(product/"nodewerk-player.exe").read_bytes()
+            verify_role(plain,t,mode_plan,build_only=True)
+            with pytest.raises(ValueError,match="role provenance"):
+                verify_role(plain,t,mode_plan)
+            with pytest.raises(handoff.HandoffError,match="lacks manual native CPU reference crops"):
+                handoff.stage(repo=repo,emitted=emitted,probe=probe,python_root=runtime,
+                              output=tmp_path/"bad-physical.zip",revision=revision,inspection=True)
+            handoff.copy_member(plain,crop,b"unexpected reference")
+            with pytest.raises(ValueError,match="must not contain CPU references"):
+                verify_role(plain,t,mode_plan,build_only=True)
 
 
 def test_reanalyze_entrypoint_binds_legacy_sidecars_without_rewriting_them(tmp_path, prepared, monkeypatch, capsys):

@@ -1,0 +1,66 @@
+name: NW-20 Sopho A/B audition
+'on':
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/nw20-audio-audition.yml'
+      - 'tools/nw20/*sopho*.py'
+      - 'tools/nw20/reconstruct_score.py'
+      - 'src/audio/trajectory_bank.h'
+      - 'src/audio/procedural_audio.*'
+      - 'fixtures/audio/offline.cpp'
+      - 'productions/nw20/the_cube.song.json'
+      - 'docs/nw20/timeline.json'
+permissions:
+  contents: read
+jobs:
+  listening-files:
+    if: github.event.pull_request.number == 68 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify head and provision optional authoring tools
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get -yq install ffmpeg
+          fi
+          ffmpeg -version
+          ffprobe -version
+          c++ --version
+          python -m pip install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
+      - name: Check synthetic controls, then render from the pinned offline reference
+        run: |
+          python tools/nw20/verify_sopho_analysis.py
+          ref="$RUNNER_TEMP/nw20-sopho.ogg"
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
+            'https://raw.githubusercontent.com/farbrausch/fr_public/8c8f82c2ae01133370e649bbc05916e7aceecadd/altona_wz4/demos/the_cube/sopho%20(edited).ogg' -o "$ref"
+          printf '%s  %s\n' cb4e8d108d9c4722140bb9edf5efe7c5d3c6936798c114feb463e348d2aba8d7 "$ref" | sha256sum --check
+          python tools/nw20/build_sopho_audition.py --reference "$ref" \
+            --work "$RUNNER_TEMP/audio-scratch" --out "$RUNNER_TEMP/listening"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NW20-Sopho-AB-${{ github.event.pull_request.head.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/listening/A-current.mp3
+            ${{ runner.temp }}/listening/B-candidate.mp3
+            ${{ runner.temp }}/listening/A-current.flac
+            ${{ runner.temp }}/listening/B-candidate.flac
+            ${{ runner.temp }}/listening/B-editable-score.json.gz
+            ${{ runner.temp }}/listening/README.txt
+            ${{ runner.temp }}/listening/measurements.json
+            ${{ runner.temp }}/listening/provenance.json

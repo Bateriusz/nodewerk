@@ -176,6 +176,52 @@
     "fixtures/nw13/hotel_corridor.nwgraph",
     "fixtures/nw13/hotel_corridor.production.json",
     "fixtures/nw13/hotel_corridor.scene.json",
-    "fixtures/nw13/hotel_corridor.song.json"
-  ]
+    "fixtures/nw13/hotel_corridor.song.json",
+    "productions/nw20/the_cube.assembly.json",
+    "productions/nw20/the_cube.song.json",
+    "productions/nw20/c_break.song.json",
+    "productions/nw20/c_intro.song.json",
+    "productions/nw20/c_outro.song.json",
+    "productions/nw20/c_post_aa.song.json",
+    "productions/nw20/c_post_ab.song.json",
+    "productions/nw20/c_post_c.song.json",
+    "productions/nw20/c_post_d.song.json",
+    "productions/nw20/c_post_e.song.json",
+    "productions/nw20/c_pre_aa.song.json",
+    "productions/nw20/c_pre_ab.song.json",
+    "productions/nw20/c_pre_b.song.json",
+    "productions/nw20/c_pre_c.song.json",
+    "productions/nw20/c_pre_d.song.json",
+    "productions/nw20/c_pre_e.song.json",
+    "productions/nw20/c_pre_f.song.json"
+  ],
+  "whole_film": {
+    "id": "nw20.the_cube",
+    "graph": "productions/nw20/the_cube.nwgraph",
+    "shots": [
+      "productions/nw20/c_break.production.json",
+      "productions/nw20/c_intro.production.json",
+      "productions/nw20/c_outro.production.json",
+      "productions/nw20/c_post_aa.production.json",
+      "productions/nw20/c_post_ab.production.json",
+      "productions/nw20/c_post_c.production.json",
+      "productions/nw20/c_post_d.production.json",
+      "productions/nw20/c_post_e.production.json",
+      "productions/nw20/c_pre_aa.production.json",
+      "productions/nw20/c_pre_ab.production.json",
+      "productions/nw20/c_pre_b.production.json",
+      "productions/nw20/c_pre_c.production.json",
+      "productions/nw20/c_pre_d.production.json",
+      "productions/nw20/c_pre_e.production.json",
+      "productions/nw20/c_pre_f.production.json"
+    ],
+    "score": "productions/nw20/the_cube_b.song.json",
+    "titles": "productions/nw20/title-layers.json",
+    "outro_glyphs": "productions/nw20/outro-glyphs.json",
+    "evidence": [
+      "docs/nw20/playback.md",
+      "docs/nw20/score.md",
+      "docs/nw20/timeline.json"
+    ]
+  }
 }

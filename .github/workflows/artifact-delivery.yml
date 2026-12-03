@@ -33,10 +33,28 @@ jobs:
     with:
       source: ${{ inputs.source }}
       delivery: ${{ inputs.profile }}
-    if: github.ref == 'refs/heads/main' && inputs.qualified_run == '' && inputs.profile != 'clean-system'
+    if: github.ref == 'refs/heads/main' && inputs.qualified_run == '' && inputs.profile != 'clean-system' && inputs.profile != 'film-native'
     permissions:
       contents: read
       actions: read
+  native-cpu-reference:
+    if: inputs.qualified_run == '' && inputs.profile == 'film-native' && inputs.source == github.sha
+    uses: ./.github/workflows/ci.yml
+    with:
+      source: ${{ inputs.source }}
+      delivery: film-native
+      native_cpu_reference: true
+    permissions:
+      contents: read
+      actions: read
+  reject-reference-mismatch:
+    if: inputs.qualified_run == '' && inputs.profile == 'film-native' && inputs.source != github.sha
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+    - name: Require the exact selected source for native CPU reference
+      shell: bash
+      run: echo "Select the source branch and pass its full HEAD SHA as source"; exit 1
   verified-handoff:
     if: github.ref == 'refs/heads/main' && (inputs.qualified_run != '' || inputs.profile == 'clean-system')
     runs-on: ubuntu-latest
@@ -66,7 +84,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   reject-untrusted-control:
-    if: github.ref != 'refs/heads/main'
+    if: github.ref != 'refs/heads/main' && !(inputs.qualified_run == '' && inputs.profile == 'film-native')
     runs-on: ubuntu-latest
     permissions: {}
     steps:

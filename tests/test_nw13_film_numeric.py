@@ -771,3 +771,40 @@ def test_rotation_track_uses_realized_inner_key_angle(tmp_path,native_reader,rig
     raw=film.packed_scene(profile,defs,bounds,opt["rendering"]["epsilon"])
     assert wire.validate(raw)==valid
     native_reader(tmp_path/"rotation-track.nfs",raw,valid)
+
+
+def test_analytic_surface_screen_package_wire(tmp_path,monkeypatch,native_reader):
+    """Compile/export the real schedule and reject malformed scratch/barriers in both readers."""
+    from dataclasses import replace
+    from test_nw13_analytic_surfaces import documents,graph as pilot_graph
+    from film_surface_screen import ENTRIES,scratch_bytes
+    monkeypatch.setenv("NODEWERK_NW03_TEST_DIGEST","1")
+    docs=documents()
+    docs[2]["rendering"].update(width=64,height=36)
+    pilot_graph(tmp_path,docs)
+    good=export.export_graph(tmp_path/"pilot.nwgraph",tmp_path/"good",allow_test_payloads=True,
+        dxc_executable=nw09_export._test_dxc(tmp_path/"dxc")).artifacts[nwp.COMMON_PROFILE_ID].package_bytes
+    model=nwp.decode_package(good)
+    native_reader(tmp_path/"pilot.nwp",good,True)
+    shaders=sorted(model.shaders,key=lambda s:s.shader_id)
+    assert [s.entry_point for s in shaders[3:]]==list(ENTRIES)
+    dispatches=[op for op in model.frame if op.opcode=="frame.dispatch"]
+    assert [op.operands[3].value for op in dispatches]==[2,3,1]+list(range(4,4+len(ENTRIES)))
+    from film_scene_table import prepared_layout_from_blob
+    scene=next(p.value for p in model.parameters if p.type=="film_scene_v1")
+    base,_=prepared_layout_from_blob(scene,False,refit=True,particles=False)
+    prepared=next(r for r in model.resources if r.resource_id==7)
+    assert prepared.size_bytes==base+scratch_bytes(64,36)
+
+    broken_size=replace(model,resources=[replace(r,size_bytes=r.size_bytes-4) if r.resource_id==7 else r
+                                         for r in model.resources])
+    first_post=next(i for i,op in enumerate(model.frame) if op.opcode=="frame.dispatch" and op.operands[3].value==4)
+    broken_barrier=replace(model,frame=list(model.frame[:first_post-1])+list(model.frame[first_post:]))
+    for i,broken in enumerate((broken_size,broken_barrier)):
+        assert any(d["code"]=="package_film_prepared_scene" for d in nwp.validate_package_model(broken))
+        with monkeypatch.context() as unsafe:
+            unsafe.setattr(nwp,"validate_package_model",lambda *a,**kw:[])
+            invalid=nwp.encode_package(broken)
+        with pytest.raises(nwp.PackageValidationError):
+            nwp.decode_package(invalid)
+        native_reader(tmp_path/f"broken-{i}.nwp",invalid,False)

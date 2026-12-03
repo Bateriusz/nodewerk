@@ -1687,7 +1687,9 @@ def test_nw11_renderer_sources_exist_and_declare_required_d3d12_paths() -> None:
         assert token in extension
     for token in ("ExecuteIndirect", "NW11_PRODUCTION_EXPERIMENT", "BuildRayFrame"):
         assert token in production
-    begin = production.index("instrumentation_.BeginFrame(frame_tick)")
+    # Whole-film diagnostics use the authoritative global sample, while the
+    # existing NW-11 and independent package paths still log frame_tick.
+    begin = production.index("instrumentation_.BeginFrame(composed ? tick : frame_tick)")
     submitted = production.index("->ExecuteCommandLists(", begin)
     present = production.index("->Present(", submitted)
     end = production.index("instrumentation_.EndFrame();", present)

@@ -130,7 +130,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1"}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1"}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -302,6 +302,8 @@ INSTRUCTION_CONTRACTS: dict[str, tuple[str, tuple[str, ...]]] = {
     "frame.copy_buffer": ("frame", ("resource_ref", "resource_ref", "u64")),
     "frame.set_timeline": ("frame", ("u32", "u64")),
     "frame.present": ("frame", ("resource_ref",)),
+    "frame.select_cue": ("frame", ("u32", "u32", "u32")),
+    "frame.global_clock": ("frame", ()),
     "frame.set_graphics_pipeline": ("frame", ("shader_ref",)),
     "frame.set_graphics_root_signature": ("frame", ("root_signature_ref",)),
     "frame.set_graphics_root_constants": (
@@ -2681,6 +2683,9 @@ def _validate_instructions(
                     f"instruction '{instruction.opcode}' belongs in {expected_phase}, not {phase_name}",
                 )
             actual.add(instruction.opcode)
+            if instruction.opcode == "frame.select_cue":
+                # A cue never inherits root bindings from a skipped block.
+                active_root_signature_id = None
             if len(instruction.operands) != len(operand_types):
                 error(
                     "package_instruction_operand_count",
@@ -2996,7 +3001,7 @@ def _validate_instructions(
 
 
 def _validate_parameters(
-    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]]
+    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False
 ) -> None:
     seen: set[int] = set()
     for parameter in parameters:
@@ -3034,8 +3039,14 @@ def _validate_parameters(
         if parameter.type == "film_scene_v1":
             import film_scene_table as fst
             expected_components = len(parameter.value)//4
-            if parameter.name != fst.PARAMETER or parameter.phase!="initialization" or not fst.validate(parameter.value):
+            if ((not cue_film and parameter.name != fst.PARAMETER)
+                    or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
+        if parameter.type == "film_overlay_v1":
+            expected_components = len(parameter.value)//4
+            if (not cue_film or parameter.name != "nw.buffer.init.8" or parameter.phase != "initialization"
+                    or _film_overlay_clock(parameter.value) is None):
+                error("package_film_overlay", "invalid initialization overlay atlas")
         if parameter.component_count != expected_components:
             error(
                 "package_parameter_dimensions",
@@ -3722,6 +3733,248 @@ def _validate_cross_references(
 SAMPLED_SCENE_HISTORY_TYPE = "nw.feedback.scene_image.v1"
 
 
+# Whole-film composition remains an ordinary NWP with one set of resources and
+# PSOs. One prepared UAV serves mutually exclusive, stateless blocks.
+# As with NFS, this validates data and commands; DXIL itself is not a sandbox.
+_MAX_FILM_CUES = 100
+_MAX_FILM_TICK = 0xFFFFFFFE
+_FILM_CUE = "frame.select_cue"
+_FILM_GLOBAL_CLOCK = "frame.global_clock"
+_FILM_ATLAS_HEADER = struct.Struct("<7I")
+_FILM_ATLAS_ROW = struct.Struct("<7I2fI")
+
+
+def _film_overlay_clock(blob):
+    if not _FILM_ATLAS_HEADER.size <= len(blob) <= MAX_BLOB_BYTES or len(blob) % 4:
+        return None
+    magic, count, score_end, end, coda, width, height = _FILM_ATLAS_HEADER.unpack_from(blob)
+    if (magic != 0x31414643 or count > 100 or coda != count
+            or not 0 < score_end <= end <= _MAX_FILM_TICK or (width, height) != (1920, 1080)):
+        return None
+    # The legacy coda row exists only when presentation outlasts the score.
+    rows = count + (end > score_end)
+    cursor = _FILM_ATLAS_HEADER.size + rows * _FILM_ATLAS_ROW.size
+    if cursor > len(blob):
+        return None
+    for index in range(rows):
+        begin, stop, x, y, w, h, word, fade_in, fade_out, reserved = _FILM_ATLAS_ROW.unpack_from(
+            blob, _FILM_ATLAS_HEADER.size + index * _FILM_ATLAS_ROW.size)
+        if (not 0 < w <= width or not 0 < h <= height or x > width - w or y > height - h
+                or word * 4 != cursor or reserved or not 0 <= fade_in <= fade_out <= 1):
+            return None
+        if index == coda:
+            if (begin, stop, fade_in, fade_out) != (score_end, end, 0, 1):
+                return None
+        elif not begin < stop <= score_end:
+            return None
+        stop_mask = cursor + w * h
+        cursor = (stop_mask + 3) & ~3
+        if cursor > len(blob) or any(blob[stop_mask:cursor]):
+            return None
+    return (score_end, end) if cursor == len(blob) else None
+
+
+def _validate_cue_film(package, scene_tables, diagnostics):
+    from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
+    from film_surface_screen import entry_groups, known_sequence, scratch_bytes
+
+    def fail():
+        diagnostics.append(package_diagnostic("package_film_cue_schedule",
+            "cue film is not an exact bounded Common scene, overlay and audio schedule",
+            section=SECTION_FRAME))
+
+    def instruction(opcode, *args):
+        return Instruction(opcode, tuple(InstructionOperand(kind, value) for kind, value in args))
+
+    def table(index, resource):
+        return instruction("frame.set_descriptor_table", ("u32", index), ("string", "cbv_srv_uav"),
+                           ("resource_ref", resource))
+
+    def barrier(resource):
+        return instruction("frame.barrier", ("u32", 4), ("resource_ref", resource))
+
+    def ref(op, kind, value):
+        return instruction(op, (kind, value))
+
+    resources = {r.resource_id:r for r in package.resources}
+    shaders = {s.shader_id:s for s in package.shaders}
+    params = {p.name:p for p in package.parameters}
+
+    def dimension(name, value):
+        p = params.get(name)
+        return (p is not None and p.type == "uint" and p.phase == "initialization"
+                and p.component_count == 1 and p.value == struct.pack("<I", value))
+
+    def resource(rid, name, usage, slot, fmt, size=None):
+        r = resources.get(rid)
+        return (r is not None and
+                (r.name,r.kind,r.usage,r.binding_slot,r.binding_space,r.format,r.pass_family,r.flags) ==
+                (name,"buffer",usage,slot,0,fmt,"compute.math_noise",0)
+                and (size is None or r.size_bytes == size))
+
+    atlas = params.get("nw.buffer.init.8")
+    clock = _film_overlay_clock(atlas.value) if atlas is not None and atlas.type == "film_overlay_v1" else None
+    seq = tuple(package.frame)
+    starts = [i for i,op in enumerate(seq) if op.opcode == _FILM_CUE]
+    time = params.get("time")
+    width, height = 1920, 1080
+    if (clock is None or not 1 + (clock[1] > clock[0]) <= len(starts) <= _MAX_FILM_CUES
+            or starts[0] != 0 or not scene_tables or package.history or package.release_checkpoints
+            or package.capability.profile_id != COMMON_PROFILE_ID
+            or len(package.root_signatures) != 1 or package.root_signatures[0].root_signature_id != 1
+            or len(params) != len(package.parameters) or len(params) != 5 + len(scene_tables)
+            or time is None or (time.parameter_id,time.type,time.phase,time.component_count,time.value) != (1,"uint","frame",1,bytes(4))
+            or not dimension("nw05.present.width",width) or not dimension("nw05.present.height",height)
+            or not dimension("nw13.film.duration_ticks",clock[1])
+            or package.audio_song is None or len(package.audio_song) < 16
+            or struct.unpack_from("<Q",package.audio_song,8)[0] != clock[0]
+            or not resource(1,"params","cbv",0,"DXGI_FORMAT_R32G32B32A32_FLOAT",64)
+            or not resource(2,"output","uav",0,"DXGI_FORMAT_R32_UINT",16*width*height)
+            or not resource(7,"film_prepared","uav",1,"DXGI_FORMAT_R32_UINT")
+            or not resource(8,"input","srv",0,"DXGI_FORMAT_R32_UINT",len(atlas.value))):
+        fail(); return
+
+    scene_by_resource = {}
+    prefix = "nw.buffer.init."
+    for p in scene_tables:
+        suffix = p.name.removeprefix(prefix)
+        if (p.name != prefix+suffix or not suffix.isascii() or not suffix.isdecimal() or len(suffix) > 10
+                or not 16 <= (rid := int(suffix)) <= 0xFFFFFFFF or str(rid) != suffix
+                or rid in scene_by_resource or not resource(rid,"input","srv",0,"DXGI_FORMAT_R32_UINT",len(p.value))):
+            fail(); return
+        scene_by_resource[rid] = p.value
+    if set(resources) != {1,2,7,8,*scene_by_resource}:
+        fail(); return
+
+    created, uploaded, pipelines = set(), set(), set()
+    upload_ids = {1,8,*scene_by_resource}
+    root = ref("frame.set_root_signature", "root_signature_ref", 1)
+    end_op = ref("frame.present", "resource_ref", 2)
+    root_ready = False
+    for op in package.initialization:
+        a = op.operands
+        if op == ref("init.create_root_signature", "root_signature_ref", 1) and not root_ready:
+            root_ready = True
+        elif (len(a) == 1 and a[0].type == "resource_ref" and a[0].value in resources
+              and op.opcode == "init.create_resource" and a[0].value not in created):
+            created.add(a[0].value)
+        elif (len(a) == 1 and a[0].type == "resource_ref" and a[0].value in created
+              and op.opcode == "init.upload_resource" and a[0].value in upload_ids
+              and a[0].value not in uploaded):
+            uploaded.add(a[0].value)
+        elif (op.opcode == "init.create_pipeline" and root_ready and len(a) == 2
+              and a[0].type == "shader_ref" and a[0].value in shaders and a[0].value not in pipelines
+              and (a[1].type,a[1].value) == ("root_signature_ref",1)):
+            pipelines.add(a[0].value)
+        else:
+            fail(); return
+    if not root_ready or created != set(resources) or uploaded != upload_ids or pipelines != set(shaders):
+        fail(); return
+
+    def shader_at(op, groups=None):
+        if (op.opcode != "frame.dispatch" or tuple(a.type for a in op.operands) != ("u32","u32","u32","shader_ref")
+                or (groups is not None and tuple(a.value for a in op.operands[:3]) != groups)):
+            return None
+        shader = shaders.get(op.operands[3].value)
+        if (shader is None or (shader.target, shader.family, shader.root_signature_id,
+                shader.thread_group_x, shader.thread_group_y, shader.thread_group_z, shader.flags) !=
+                ("cs_6_0","compute.math_noise",1,8,8,1,0)):
+            return None
+        return shader
+
+    timeline = instruction("frame.set_timeline", ("u32",1), ("u64",0))
+    def constants(n):
+        return instruction("frame.set_root_constants", ("u32",0), ("resource_ref",1), ("u32",n))
+
+    full = ((width+7)//8,(height+7)//8,1)
+    has_coda = clock[1] > clock[0]
+    cursor = scratch = 0
+    used_scenes = set()
+    overlay_shader = None
+    for i, (start, stop) in enumerate(zip(starts,(*starts[1:],len(seq)),strict=True)):
+        block = seq[start+1:stop]
+        args = seq[start].operands
+        last = i + 1 == len(starts)
+        if (tuple(a.type for a in args) != ("u32","u32","u32") or len(block) < 8):
+            fail(); return
+        begin, end, local = (a.value for a in args)
+        if (begin != cursor or not begin < end <= _MAX_FILM_TICK
+                or not 0 <= local <= _MAX_FILM_TICK - (end-begin)):
+            fail(); return
+        cursor = end
+        overlay = block[-8:]
+        shader = shader_at(overlay[-2], full)
+        if (overlay[:6] != (instruction(_FILM_GLOBAL_CLOCK),root,constants(4),table(1,2),table(2,8),barrier(2))
+                or overlay[-1] != end_op or shader is None or shader.entry_point != "FilmCompose"
+                or (overlay_shader is not None and overlay_shader != shader.shader_id)):
+            fail(); return
+        overlay_shader = shader.shader_id
+        body = block[:-8]
+        if last and has_coda:
+            if body != (timeline,) or (begin,end,local) != (*clock,0):
+                fail(); return
+            continue
+        if end > clock[0] or len(body) < 12:
+            fail(); return
+        binding = body[4]
+        rid = binding.operands[-1].value if len(binding.operands) == 3 else None
+        blob = scene_by_resource.get(rid)
+        first = (timeline,root,constants(4),table(1,2))
+        if blob is None or body[:4] != first or body[4:7] != (table(2,rid),table(3,7),barrier(7)):
+            fail(); return
+        # The NFS parser independently validated these spans. Still check
+        # before reading the final camera-shot endpoint from a raw package.
+        if len(blob) < 120:
+            fail(); return
+        shot_base, shot_count = struct.unpack_from("<II",blob,80)
+        if not shot_count or shot_base+shot_count*SHOT.size > len(blob):
+            fail(); return
+        duration, = struct.unpack_from("<I",blob,shot_base+(shot_count-1)*SHOT.size+4)
+        if local + (end-begin) > duration:
+            fail(); return
+        used_scenes.add(rid)
+        prep, refit, third = (shader_at(body[j]) for j in (7,9,11))
+        if (prep is None or prep.entry_point!="FilmPrepare" or refit is None or refit.entry_point!="FilmRefit"
+                or third is None or body[8]!=barrier(7) or body[10]!=barrier(7)):
+            fail(); return
+        particles = third.entry_point == "FilmParticles"
+        try:
+            needed, prepare_groups = prepared_layout_from_blob(blob,False,refit=True,particles=particles)
+            refit_groups = refit_groups_from_blob(blob,False)
+            particle_groups = particle_groups_from_blob(blob,False) if particles else None
+        except ValueError:
+            fail(); return
+        if shader_at(body[7],prepare_groups) is None or shader_at(body[9],refit_groups) is None:
+            fail(); return
+        mesh_at = 11
+        if particles:
+            if (particle_groups is None or shader_at(body[11],particle_groups) is None
+                    or len(body) < 14 or body[12]!=barrier(7)):
+                fail(); return
+            mesh_at = 13
+        mesh = shader_at(body[mesh_at],full)
+        post = body[mesh_at+1:]
+        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or (particles and post):
+            fail(); return
+        entries = []
+        for j in range(0,len(post),3):
+            s = shader_at(post[j+2])
+            if s is None or post[j:j+2] not in ((barrier(2),barrier(7)),(barrier(7),barrier(2))):
+                fail(); return
+            entries.append(s.entry_point)
+        if entries:
+            try:
+                needed += scratch_bytes(width,height,known_sequence(tuple(entries)))
+                for j, entry in enumerate(entries):
+                    if shader_at(post[3*j+2],entry_groups(entry,width,height)) is None:
+                        fail(); return
+            except ValueError:
+                fail(); return
+        scratch = max(scratch,needed)
+    if cursor != clock[1] or used_scenes != set(scene_by_resource) or resources[7].size_bytes != scratch:
+        fail()
+
+
 def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     """Validate a package model and return package-validation diagnostics."""
     diagnostics: list[dict[str, Any]] = []
@@ -3746,13 +3999,19 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         root_signatures=package.root_signatures,
     )
     _validate_resources(package.resources, diagnostics)
-    _validate_parameters(package.parameters, diagnostics)
+    cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
+    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
-    if scene_tables and (len(scene_tables)!=1 or not any(r.resource_id==6 and r.kind=="buffer" and
-            r.usage=="srv" and r.format=="DXGI_FORMAT_R32_UINT" and
-            r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
-        diagnostics.append(package_diagnostic("package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",section=SECTION_PARAMETERS))
-    _validate_prepared_scene(package,scene_tables,diagnostics)
+    if cue_film:
+        _validate_cue_film(package, scene_tables, diagnostics)
+    else:
+        if any(op.opcode == "frame.global_clock" for op in package.frame):
+            diagnostics.append(package_diagnostic("package_film_cue_schedule", "global clock requires a cue film", section=SECTION_FRAME))
+        if scene_tables and (len(scene_tables)!=1 or not any(r.resource_id==6 and r.kind=="buffer" and
+                r.usage=="srv" and r.format=="DXGI_FORMAT_R32_UINT" and
+                r.size_bytes==len(scene_tables[0].value) for r in package.resources)):
+            diagnostics.append(package_diagnostic("package_film_scene_table","film_scene_v1 requires resource 6 as a DXGI_FORMAT_R32_UINT SRV buffer matching its immutable payload",section=SECTION_PARAMETERS))
+        _validate_prepared_scene(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics)
     _check_decoded_blob_budget(
@@ -3828,9 +4087,10 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
     particle_shaders=[s for s in package.shaders if s.entry_point=="FilmParticles"]
+    post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
-    if not resources and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
+    if not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
@@ -3847,6 +4107,25 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     except ValueError:
         error();return
     r,s=resources[0],shaders[0]
+    if post:
+        from film_surface_screen import entry_groups,known_sequence,scratch_bytes
+        ordered_post=sorted(post,key=lambda q:q.shader_id)
+        entries=tuple(q.entry_point for q in ordered_post)
+        try:
+            depth=known_sequence(entries)
+        except ValueError:
+            error();return
+        def dimension(name):
+            pp=[p for p in package.parameters if p.name==name and p.type=="uint" and p.component_count==1 and len(p.value)==4]
+            return struct.unpack("<I",pp[0].value)[0] if len(pp)==1 else 0
+        width,height=dimension("nw05.present.width"),dimension("nw05.present.height")
+        if (package.history or particles or not refit or not 1<=width<=MAX_TEXTURE_2D_DIMENSION or
+            not 1<=height<=MAX_TEXTURE_2D_DIMENSION or
+            [(q.shader_id,q.root_signature_id,q.thread_group_x,q.thread_group_y,q.thread_group_z)
+             for q in ordered_post]!=[(4+i,1,8,8,1) for i in range(len(entries))] or
+            not any(q.resource_id==2 and q.size_bytes==16*width*height for q in package.resources)):
+            error();return
+        size+=scratch_bytes(width,height,depth)
     if (r.resource_id!=7 or r.kind!="buffer" or r.format!="DXGI_FORMAT_R32_UINT" or
         r.pass_family!="compute.math_noise" or r.usage!="uav" or r.binding_slot!=1 or
         r.binding_space!=0 or r.size_bytes!=size or not 0<size<=MAX_BUFFER_BYTES or
@@ -3884,18 +4163,33 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
                         frame[i].operands[3].type=="shader_ref" and frame[i].operands[3].value==ps.shader_id]
         if particle_calls!=[starts[0]+6] or dispatches[2]!=starts[0]+6:
             error();return
+    if post:
+        expected=[2,3,1]+list(range(4,4+len(entries)))
+        if len(dispatches)!=len(expected):error();return
+        for i,shader_id in zip(dispatches[2:],expected[2:]):
+            op=frame[i]
+            grid=entry_groups(entries[shader_id-4],width,height) if shader_id>=4 else ((width+7)//8,(height+7)//8,1)
+            if op.opcode!="frame.dispatch" or tuple((a.type,a.value) for a in op.operands)!=(*[("u32",j) for j in grid],("shader_ref",shader_id)):
+                error();return
+            if shader_id>=4:
+                barriers={(op.opcode,tuple((a.type,a.value) for a in op.operands)) for op in frame[i-2:i]}
+                if barriers!={("frame.barrier",(("u32",4),("resource_ref",2))),("frame.barrier",(("u32",4),("resource_ref",7)))}:
+                    error();return
     root_id=0
     bound=scene_bound=constants_bound=False
+    output_bound=False
     for i,op in enumerate(frame):
         after_prepare=i>prepare_calls[0]
         if op.opcode=="frame.set_root_signature" and len(op.operands)==1:
             next_root=op.operands[0].value
             if next_root!=root_id:
-                bound=scene_bound=constants_bound=False
+                bound=scene_bound=constants_bound=output_bound=False
                 if after_prepare and not package.history:
                     error();return
             root_id=next_root
         if op.opcode=="frame.set_descriptor_table" and len(op.operands)==3:
+            if op.operands[0].value==1:
+                output_bound=tuple((a.type,a.value) for a in op.operands)==(("u32",1),("string","cbv_srv_uav"),("resource_ref",2))
             if op.operands[0].value==(5 if root_id==2 else 3):
                 bound=tuple((a.type,a.value) for a in op.operands)==(("u32",5 if root_id==2 else 3),("string","cbv_srv_uav"),("resource_ref",7))
             if op.operands[0].value==2:
@@ -3907,7 +4201,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
         if op.opcode=="frame.set_timeline" and after_prepare and not package.history:
             error();return
         if op.opcode in {"frame.dispatch","frame.simulation_step"} and (
-                not (bound and scene_bound and constants_bound) or
+                not (bound and scene_bound and constants_bound) or (post and not output_bound) or
                 not (root_id==1 or (package.history and root_id==2))):
             error();return
 

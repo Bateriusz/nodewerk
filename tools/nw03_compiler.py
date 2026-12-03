@@ -124,6 +124,31 @@ SHADER_OPERATIONS = {
     "nw.shader.mix": {"mix"},
 }
 
+# Authored composition graphs use the ordinary logical node/port contract.
+# These types are deliberately not ShaderExpr producers or GPU passes.
+FILM_COMPOSITION_ROOT = "nw.film.compose"
+_FILM_COMPOSITION_TYPES = {
+    "nw.film.clock": ("film_clock", {}),
+    "nw.film.clip_begin": ("film_clips", {}),
+    "nw.film.clip": ("film_clips", {"previous": "film_clips"}),
+    "nw.film.title_begin": ("film_titles", {}),
+    "nw.film.title": ("film_titles", {"previous": "film_titles"}),
+    "nw.film.title_mirror": ("film_titles", {"previous": "film_titles"}),
+    "nw.film.score": ("film_score", {}),
+    "nw.film.coda": ("film_coda", {}),
+    FILM_COMPOSITION_ROOT: ("film_composition", {
+        "clock": "film_clock", "clips": "film_clips", "titles": "film_titles",
+        "score": "film_score", "coda": "film_coda",
+    }),
+}
+FILM_COMPOSITION_OPERATORS = frozenset(_FILM_COMPOSITION_TYPES)
+FILM_COMPOSITION_DEFAULTS = {
+    "nw.film.clock": {"rate": 48000, "width": 1920, "height": 1080},
+    "nw.film.title": {"fade_in": .1, "fade_out": .9},
+    "nw.film.coda": {"duration": 96000},
+}
+_MAX_FILM_ENDPOINT = 4294967294
+
 KNOWN_OPERATORS = {
     "nw.math.scalar_const",
     "nw.math.vec2_const",
@@ -208,13 +233,14 @@ KNOWN_OPERATORS = {
     "nw.geom.twist",
     "nw.geom.bend",
     "nw.geom.displace",
-}
+} | FILM_COMPOSITION_OPERATORS
 
 # Operators whose schema admits the NW-09 `history` frequency.  Ordinary
 # operators remain invalid at that frequency (see `history_not_supported`).
 HISTORY_OPERATORS = {"nw.particles.system", "nw.feedback.image", "nw.feedback.scene_image"}
 
 OPERATOR_INPUTS = {
+    **{op: set(inputs) for op, (_, inputs) in _FILM_COMPOSITION_TYPES.items()},
     "nw.math.add": {"a", "b"},
     "nw.math.mul": {"a", "b"},
     "nw.math.sin": {"x"},
@@ -278,6 +304,7 @@ OPERATOR_INPUTS = {
 }
 
 OUTPUT_PORTS = {
+    **{op: {"out"} for op in FILM_COMPOSITION_OPERATORS},
     "nw.math.add": {"out"},
     "nw.math.mul": {"out"},
     "nw.math.sin": {"out"},
@@ -369,6 +396,10 @@ RESIDENCY_GPU = {"gpu", "readback"}
 # let the standalone Python tool report the same high-level invalid-graph
 # categories without linking a graph parser into the player.
 PORT_SPECS: dict[str, dict[str, dict[str, tuple[str, int, str]]]] = {
+    **{op: {
+        "inputs": {port: (kind, 0, "logical") for port, kind in inputs.items()},
+        "outputs": {"out": (kind, 0, "logical")},
+    } for op, (kind, inputs) in _FILM_COMPOSITION_TYPES.items()},
     "nw.math.scalar_const": {"outputs": {"out": ("scalar", 1, "cpu")}},
     "nw.math.vec2_const": {"outputs": {"out": ("vec2", 2, "cpu")}},
     "nw.math.vec3_const": {"outputs": {"out": ("vec3", 3, "cpu")}},
@@ -658,6 +689,30 @@ PORT_SPECS: dict[str, dict[str, dict[str, tuple[str, int, str]]]] = {
 }
 
 PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
+    "nw.film.clock": {
+        name: {"kind": "int", "min": value, "max": value, "optional": True}
+        for name, value in FILM_COMPOSITION_DEFAULTS["nw.film.clock"].items()
+    },
+    "nw.film.clip": {
+        "production": {"kind": "string"},
+        "label": {"kind": "string"},
+        "duration": {"kind": "int", "min": 1, "max": _MAX_FILM_ENDPOINT},
+        "local_start": {"kind": "int", "min": 0, "max": _MAX_FILM_ENDPOINT - 1},
+    },
+    "nw.film.title": {
+        "source": {"kind": "string"},
+        "layer": {"kind": "string"},
+        "begin": {"kind": "int", "min": 0, "max": _MAX_FILM_ENDPOINT},
+        "end": {"kind": "int", "min": 0, "max": _MAX_FILM_ENDPOINT},
+        "fade_in": {"kind": "float", "min": 0, "max": 1, "optional": True},
+        "fade_out": {"kind": "float", "min": 0, "max": 1, "optional": True},
+    },
+    "nw.film.title_mirror": {"source": {"kind": "string"}, "text": {"kind": "string"}},
+    "nw.film.score": {"source": {"kind": "string"}, "sha256": {"kind": "string"}},
+    "nw.film.coda": {
+        "duration": {"kind": "int", "min": 1, "max": _MAX_FILM_ENDPOINT, "optional": True},
+        "text": {"kind": "string"},
+    },
     "nw.shader.film": {"scene": {"kind": "string"}, "production": {"kind": "string"}},
     "nw.feedback.scene_image": {
         "weight": {"kind": "float", "min": 0.0, "max": 0.5},
@@ -1106,13 +1161,24 @@ def parse_graph_text(
                 continue
             node_id = tokens[1]
             operator_id, version = tokens[2].split("@", 1)
-            frequency = "frame"
-            residency = "cpu"
+            film_composition = operator_id in FILM_COMPOSITION_OPERATORS
+            frequency = "initialization" if film_composition else "frame"
+            residency = "logical" if film_composition else "cpu"
+            film_seed: str | None = None
             for attribute in tokens[3:]:
                 if attribute.startswith("frequency="):
                     frequency = attribute.split("=", 1)[1]
+                    if film_composition and frequency == "init":
+                        frequency = "initialization"
                 elif attribute.startswith("residency="):
                     residency = attribute.split("=", 1)[1]
+                elif film_composition and attribute.startswith("seed="):
+                    film_seed = attribute.split("=", 1)[1]
+                elif film_composition:
+                    diagnostics.append(_diagnostic(
+                        "parse_error", f"unknown node attribute '{attribute}'",
+                        node_id=node_id, operator_id=operator_id, line=line_number,
+                    ))
             if node_id in nodes:
                 diagnostics.append(
                     _diagnostic(
@@ -1129,6 +1195,8 @@ def parse_graph_text(
                 frequency=frequency,
                 residency=residency,
             )
+            if film_seed is not None:
+                node.params["__seed__"] = [film_seed]
             nodes[node_id] = node
             current = node
             continue
@@ -1166,7 +1234,13 @@ def parse_graph_text(
                     )
                 )
                 continue
-            current.params[tokens[1]] = tokens[2:]
+            if current.operator_id in FILM_COMPOSITION_OPERATORS and tokens[1] == "__seed__":
+                diagnostics.append(_diagnostic(
+                    "unknown_parameter", "use a seed directive, not a __seed__ parameter",
+                    node_id=current.node_id, operator_id=current.operator_id, line=line_number,
+                ))
+            else:
+                current.params[tokens[1]] = tokens[2:]
         elif keyword == "input":
             if len(tokens) != 3 or "." not in tokens[2]:
                 diagnostics.append(
@@ -1179,9 +1253,24 @@ def parse_graph_text(
                 )
                 continue
             source_node, source_port = tokens[2].rsplit(".", 1)
+            if current.operator_id in FILM_COMPOSITION_OPERATORS and not (source_node and source_port):
+                diagnostics.append(_diagnostic(
+                    "parse_error", "input source must be '<source-node>.<source-port>'",
+                    node_id=current.node_id, operator_id=current.operator_id, line=line_number,
+                ))
+                continue
+            if current.operator_id in FILM_COMPOSITION_OPERATORS and tokens[1] in current.inputs:
+                diagnostics.append(_diagnostic(
+                    "duplicate_input_port", f"input '{tokens[1]}' connected more than once",
+                    node_id=current.node_id, operator_id=current.operator_id, port_id=tokens[1],
+                    line=line_number,
+                ))
             current.inputs[tokens[1]] = (source_node, source_port)
         elif keyword == "seed":
-            current.params.setdefault("__seed__", tokens[1:])
+            if current.operator_id in FILM_COMPOSITION_OPERATORS:
+                current.params["__seed__"] = tokens[1:]
+            else:
+                current.params.setdefault("__seed__", tokens[1:])
         elif keyword == "history":
             if len(tokens) < 3 or (len(tokens) - 1) % 2 != 0:
                 diagnostics.append(
@@ -1506,7 +1595,78 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
                 pass
 
 
+def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
+    rules = PARAM_RULES.get(node.operator_id, {})
+    values = dict(FILM_COMPOSITION_DEFAULTS.get(node.operator_id, {}))
+    diagnostics: list[dict[str, Any]] = []
+
+    def error(code: str, name: str, message: str) -> None:
+        diagnostics.append(_diagnostic(code, message, node_id=node.node_id,
+                                       operator_id=node.operator_id, port_id=name))
+
+    for name in sorted(set(node.params) - set(rules) - {"__seed__"}):
+        error("unknown_parameter", name, f"unknown composition parameter '{name}'")
+    for name, rule in rules.items():
+        tokens = node.params.get(name)
+        if tokens is None:
+            if not rule.get("optional"):
+                error("missing_parameter", name, f"missing composition parameter '{name}'")
+            continue
+        kind = rule["kind"]
+        if kind == "string":
+            if len(tokens) != 1:
+                error("invalid_parameter_type", name, f"expected one string value for '{name}'")
+                continue
+            value = tokens[0]
+            if not value.strip(" \t\r\n\v\f"):
+                error("invalid_parameter_value", name, "film composition text must not be empty")
+                continue
+            if name == "sha256" and not re.fullmatch(r"[0-9a-f]{64}", value):
+                error("invalid_parameter_value", name, "film score SHA-256 must be 64 lowercase hexadecimal digits")
+                continue
+        else:
+            try:
+                if len(tokens) != 1:
+                    raise ValueError
+                token = tokens[0]
+                if kind == "int":
+                    if not re.fullmatch(r"[+-]?[0-9]+", token):
+                        raise ValueError
+                    value = int(token, 10)
+                    if not -(1 << 63) <= value < 1 << 63:
+                        raise ValueError
+                else:
+                    if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", token):
+                        raise ValueError
+                    value = float(token)
+            except (ValueError, OverflowError):
+                error("invalid_parameter_type", name, f"expected one {kind} value for '{name}'")
+                continue
+            if kind == "float" and not math.isfinite(value):
+                error("non_finite_parameter", name, f"parameter '{name}' must be finite")
+                continue
+            if not rule["min"] <= value <= rule["max"]:
+                error("parameter_out_of_range", name, f"parameter '{name}' is outside its declared range")
+                continue
+        values[name] = value
+
+    if "__seed__" in node.params and node.params["__seed__"] != ["none"]:
+        error("unsupported_seed_behavior", "seed", "film composition values cannot be seeded")
+    if diagnostics:
+        return diagnostics
+    if node.operator_id == "nw.film.clip" and values["local_start"] + values["duration"] > _MAX_FILM_ENDPOINT:
+        error("invalid_parameter_value", "duration", "film clip local endpoint exceeds the tick range")
+    elif node.operator_id == "nw.film.title":
+        if values["begin"] >= values["end"]:
+            error("invalid_parameter_value", "end", "film title end tick must follow its begin tick")
+        if values["fade_in"] > values["fade_out"]:
+            error("invalid_parameter_value", "fade_out", "film title fade-out must not precede fade-in")
+    return diagnostics
+
+
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if node.operator_id in FILM_COMPOSITION_OPERATORS:
+        return _validate_film_composition_params(node)
     diagnostics: list[dict[str, Any]] = []
     rules = PARAM_RULES.get(node.operator_id, {})
     for name, rule in rules.items():
@@ -1954,7 +2114,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     operator_id=node.operator_id,
                 )
             )
-        if node.residency not in residency_rank:
+        elif node.operator_id in FILM_COMPOSITION_OPERATORS and node.frequency != "initialization":
+            diagnostics.append(_diagnostic(
+                "unsupported_frequency", "film composition values run at initialization",
+                node_id=node.node_id, operator_id=node.operator_id,
+            ))
+        if node.residency not in residency_rank or (
+            node.operator_id in FILM_COMPOSITION_OPERATORS and node.residency != "logical"
+        ):
             diagnostics.append(
                 _diagnostic(
                     "invalid_residency",
@@ -1982,7 +2149,10 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
-        for missing in sorted(set(input_specs) - set(node.inputs)):
+        required_inputs = set(input_specs)
+        if node.operator_id == FILM_COMPOSITION_ROOT:
+            required_inputs.discard("coda")  # score-end is an ordinary film ending
+        for missing in sorted(required_inputs - set(node.inputs)):
             diagnostics.append(
                 _diagnostic(
                     "missing_input_port",
@@ -1993,7 +2163,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 )
             )
         for port, (source_node, source_port) in node.inputs.items():
-            if input_specs and port not in input_specs:
+            if (input_specs or node.operator_id in FILM_COMPOSITION_OPERATORS) and port not in input_specs:
                 diagnostics.append(
                     _diagnostic(
                         "unknown_input_port",
@@ -3179,6 +3349,10 @@ def _build_package(
         _, recipes, bounds, scene, film_settings, _ = film.read_film(document, film_root)
         scene_bytes = film.packed_scene(scene, recipes, bounds, film_settings["rendering"]["epsilon"])
         prepared_layout = film.scene_table.prepared_layout_from_blob(scene_bytes,False)
+        if scene.film_surfaces and scene.film_surfaces["screen"] is not None:
+            from film_surface_screen import scratch_bytes
+            depth=bool(scene.film_surfaces["screen"]["depth_of_field"])
+            prepared_layout=(prepared_layout[0]+scratch_bytes(film_dispatch.width,film_dispatch.height,depth),prepared_layout[1])
         bindings += (RootBinding("input","srv",0,0,2),
                      RootBinding("film_prepared","uav",1,0,3))
     root_blob = nwp_package.make_root_signature_blob(PASS_FAMILY, bindings)
@@ -3328,11 +3502,17 @@ def _build_package(
         )
         if prepared_layout is not None and shader.entry_point in {"FilmPrepare","FilmRefit","FilmParticles"}:
             continue # already scheduled once, before the actual raster passes
+        groups=film_dispatch.groups if film_dispatch else DISPATCH_GROUPS
+        if shader.entry_point.startswith("FilmSurface"):
+            from film_surface_screen import entry_groups
+            groups=entry_groups(shader.entry_point,film_dispatch.width,film_dispatch.height)
+            for resource_id in (2,7):
+                frame.append(Instruction("frame.barrier",(InstructionOperand("u32",4),InstructionOperand("resource_ref",resource_id))))
         frame.append(
             Instruction(
                 "frame.dispatch",
                 (
-                    *(InstructionOperand("u32", group) for group in (film_dispatch.groups if film_dispatch else DISPATCH_GROUPS)),
+                    *(InstructionOperand("u32", group) for group in groups),
                     InstructionOperand("shader_ref", shader.shader_id),
                 ),
             )
@@ -3466,6 +3646,29 @@ def compile_package(
     output_path = Path(output_path)
     if document is None:
         document = load_graph(graph_path)
+    if any(n.operator_id in FILM_COMPOSITION_OPERATORS for n in document.nodes.values()):
+        from nw20_whole_film import export as export_whole_film
+        if (allow_test_payloads or film_reconstruction or
+                any(value is not None for value in (dev_sidecar_path, semantic_digest_override,
+                    semantic_digest_test_identity, shader_thread_group, dispatch_groups,
+                    image_width, image_height, generated_shaders_override))):
+            raise CompilerError("whole-film compilation cannot use a single-scene sidecar or compiler overrides")
+        # Same whole-program backend as Studio/normal export. compile-package
+        # publishes only the requested package and optional caller report.
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix=".nw03-whole-film-", dir=output_path.parent) as temp:
+                directory = Path(temp) / "export"
+                report = export_whole_film(document, directory, dxc=dxc_executable,
+                         cache_dir=cache_dir, optimization=optimization,
+                         allow_unpinned_dxc=allow_unpinned_dxc)
+                _atomic_write(output_path, (directory / "the_cube.nwp").read_bytes())
+            if report_path is not None:
+                _atomic_write(Path(report_path), (json.dumps(report, indent=2, sort_keys=True) + "\n").encode())
+            return report
+        except (KeyError, ValueError, TypeError, OSError) as exc:
+            raise CompilerError(f"whole-film package admission failed: {exc}",
+                                getattr(exc, "diagnostics", ())) from exc
     film_dispatch = None
     film_workload = None
     film_roots = [root for root in _reachable_shader_roots(document) if root.operator_id == "nw.shader.film"]
@@ -3551,6 +3754,12 @@ def compile_package(
         if has_particles:
             generated.append(replace(sample,specialization_id=sample.specialization_id+".sprites",
                                      entry_point="FilmParticles",execution_order=2))
+        surface=film_data[3].film_surfaces
+        if surface and surface["screen"] is not None:
+            from film_surface_screen import ordered_entries
+            entries=ordered_entries(surface["screen"]["order"])
+            generated.extend(replace(sample,specialization_id=sample.specialization_id+"."+entry,
+                                     entry_point=entry,execution_order=3+i) for i,entry in enumerate(entries))
     if semantic_digest_override is not None:
         semantic_digest = semantic_digest_override
         test_semantic_digest = (

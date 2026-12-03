@@ -279,7 +279,7 @@ void WasapiOutput::run() noexcept {
             progress.last = tick;
             progress.submitted_until = tick;
             tick_.store(tick);
-            if (!stream.Seek(cursor) || FAILED(client->Reset()) ||
+            if (!stream.RecoverAt(cursor) || FAILED(client->Reset()) ||
                 FAILED(clock->GetPosition(&base_position, nullptr)) ||
                 !fill(capacity) || FAILED(client->Start())) { fail(); break; }
         } else if (!fill(capacity - padding)) { fail(); break; }

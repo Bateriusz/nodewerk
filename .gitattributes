@@ -75,3 +75,74 @@ shaders/nw13/nw17_film_guides.hlsl text eol=lf
 shaders/nw13/nw17_film_jitter.hlsl text eol=lf
 shaders/nw17/reconstruction_io.hlsl text eol=lf
 tools/nw17_reconstruction.py text eol=lf
+
+# NW-20 reference identity and regenerable authoring inputs must retain LF.
+references/operator_catalog/werkkzeug4.json text eol=lf
+tools/nw20/*.mjs text eol=lf
+docs/nw20/*.json text eol=lf
+tests/test_nw13_nw20_camera.py text eol=lf
+
+# NW-20 native authored sources and analytic surface lowering.
+productions/nw20/*.json text eol=lf
+tools/film_surfaces.py text eol=lf
+tests/test_nw13_analytic_surfaces.py text eol=lf
+
+# NW-20 surface post source and native wire regression
+tools/film_surface_screen.py text eol=lf
+shaders/nw13/film_surface_screen.hlsl text eol=lf
+tests/test_nw13_film_numeric.py text eol=lf
+tools/film_heightfield.py text eol=lf
+shaders/nw13/film_heightfield.hlsl text eol=lf
+
+# Seeded partition and independent source witness checkout bytes.
+tools/film_partition.py text eol=lf
+tests/test_nw13_film_partition.py text eol=lf
+docs/nw20/splitter-semantics.md text eol=lf
+
+# Ordered analytic post passes and their package transport kernels.
+shaders/nw13/film_surface_dof.hlsl text eol=lf
+shaders/nw13/film_surface_dof_depth.hlsl text eol=lf
+tools/film_depth_of_field.py text eol=lf
+tests/test_nw13_film_depth_of_field.py text eol=lf
+tests/test_nw13_film_right_reference.py text eol=lf
+tools/film_slice_controls.py text eol=lf
+shaders/nw13/film_surface_layers.hlsl text eol=lf
+tools/film_surface_layers.py text eol=lf
+
+# Unified Cube score and checked offline assembly sources retain LF.
+tools/nw20_film_assembly.py text eol=lf
+tests/test_nw13_nw20_film_assembly.py text eol=lf
+docs/nw20/score.md text eol=lf
+docs/nw20/README.md text eol=lf
+src/cube/*.cpp text eol=lf
+src/cube/*.h text eol=lf
+tools/nw20_player_assets.py text eol=lf
+docs/nw20/playback.md text eol=lf
+tests/test_nw20_player_assets.py text eol=lf
+
+# Packed film scalar-map wire tests are byte-sensitive on Windows.
+tests/test_nw13_scalar_map_srv.py text eol=lf
+src/package/film_scalar_map_wire.h text eol=lf
+
+# Packed film partition tests and validator are byte-sensitive.
+src/package/film_partition_wire.h text eol=lf
+tests/test_nw13_partition_srv.py text eol=lf
+
+# One authoritative editable Cube graph, shader, and whole-film transport.
+productions/nw20/the_cube.nwgraph text eol=lf
+tools/nw20_composition.py text eol=lf
+tools/nw20_whole_film.py text eol=lf
+shaders/nw13/film_composition.hlsl text eol=lf
+tests/test_nw20_composition.py text eol=lf
+tests/test_nw20_whole_film.py text eol=lf
+docs/nw20/assignment-03.md text eol=lf
+
+# Paired outro glyph source and reproducible offline frame evidence.
+productions/nw20/outro-glyphs.json text eol=lf
+tools/nw20/reconstruct_outro_glyphs.py text eol=lf
+tools/nw20/outro_evidence.py text eol=lf
+docs/nw20/assignment-05.md text eol=lf
+
+# Owner-selected NW-20 soundtrack source and procedural frame controls.
+productions/nw20/the_cube_b.song.json text eol=lf
+productions/nw20/sopho-b-control-*.json text eol=lf

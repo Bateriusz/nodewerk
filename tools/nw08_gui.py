@@ -480,11 +480,11 @@ class StudioWindow:
         timeline_frame = ttk.Frame(graph_frame)
         timeline_frame.pack(fill=tk.X)
         ttk.Label(timeline_frame, text="Timeline").pack(side=tk.LEFT)
-        duration = self.application.session.timeline_duration() or 960_000
+        duration = self.application.session.last_drawable_tick()
         self.timeline = tk.Scale(
             timeline_frame,
             from_=0,
-            to=duration,
+            to=960_000 if duration is None else duration,
             orient=tk.HORIZONTAL,
             resolution=800,
             command=self._on_timeline,
@@ -644,7 +644,22 @@ class StudioWindow:
         self._on_node_select()
         return True
 
+    def _sync_timeline_extent(self) -> None:
+        # File → Open, edits to clip/coda duration, and Undo reuse this window.
+        # Do not keep the range of the first graph opened at startup.
+        from nw20_composition import is_composition
+        session = self.application.session
+        endpoint = session.last_drawable_tick()
+        end = 960_000 if endpoint is None else endpoint
+        composition = is_composition(session.document)
+        resolution = 1 if composition else 800
+        if float(self.timeline.cget("to")) != end or float(self.timeline.cget("resolution")) != resolution:
+            self.timeline.configure(to=end, resolution=resolution)
+        if composition and self.timeline.get() != session.timeline_tick:
+            self.timeline.set(session.timeline_tick)
+
     def refresh(self) -> None:
+        self._sync_timeline_extent()
         self._sync_node_list()
         self.refresh_parameters()
         self.refresh_curve()
@@ -1332,6 +1347,11 @@ class StudioWindow:
             report = self.actions.export_to(directory)
         except Exception as exc:  # pragma: no cover - export backend boundary
             self.status.configure(text=f"export failed: {exc}")
+            return
+        if report.get("delivery_state") == "whole-film-package":
+            self.status.configure(text=f"exported one film package ({report['package_bytes']} bytes, "
+                                       f"{report['clip_count']} clips, {report['title_count']} titles)")
+            self.refresh_state()
             return
         self.status.configure(
             text=(

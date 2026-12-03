@@ -16,6 +16,7 @@ struct WindowConfig {
     bool resizable = true;
     bool borderless = false;
     bool maximized = false;
+    void* borrowed_handle = nullptr;
 };
 
 class Win32Window {
@@ -56,6 +57,7 @@ public:
                    bool minimized) noexcept;
 
 private:
+    bool borrowed_ = false;
     bool created_ = false;
     bool closed_ = false;
     bool minimized_ = false;

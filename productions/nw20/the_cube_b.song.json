@@ -1,0 +1,50 @@
+{
+  "format": "nw20.procedural-trajectory-score",
+  "version": 1,
+  "duration_ticks": 10368023,
+  "tick_rate_hz": 48000,
+  "bank_sha256": "270c718729cad9ebb0d2d5a438615f4d6f2f63deef694c41404727b25c756c8a",
+  "bands": [
+    [
+      65,
+      200
+    ],
+    [
+      200,
+      520
+    ],
+    [
+      520,
+      1350
+    ],
+    [
+      1350,
+      3300
+    ],
+    [
+      3300,
+      6200
+    ],
+    [
+      6200,
+      10500
+    ],
+    [
+      10500,
+      20500
+    ]
+  ],
+  "blocks": [
+    "sopho-b-control-00.json",
+    "sopho-b-control-01.json",
+    "sopho-b-control-02.json",
+    "sopho-b-control-03.json",
+    "sopho-b-control-04.json",
+    "sopho-b-control-05.json",
+    "sopho-b-control-06.json",
+    "sopho-b-control-07.json",
+    "sopho-b-control-08.json",
+    "sopho-b-control-09.json"
+  ],
+  "attribution": "Sopho by paniq (Farbrausch fr-062: the cube); procedural adaptation CC-BY-SA-3.0"
+}

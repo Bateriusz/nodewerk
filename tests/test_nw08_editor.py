@@ -602,3 +602,48 @@ def test_studio_cli_and_nodewerkc_cli_are_byte_identical(
             tmp_path / "nodewerkc-export" / f"{stem}{suffix}"
         ).read_bytes()
 
+
+
+def test_cube_timeline_hides_transport_endpoint_and_reclamps_edits():
+    from types import SimpleNamespace
+    import nw08_gui
+    import nw20_composition
+
+    session = editor.GraphEditorSession.open(REPO_ROOT / nw20_composition.GRAPH)
+    assert session.timeline_duration() == 10_368_023
+    assert session.last_drawable_tick() == 10_368_022
+    session.scrub(10_368_023)
+    assert session.timeline_tick == 10_368_022
+
+    class Timeline:
+        def __init__(self):
+            self.options = {"to": 960_000, "resolution": 800}
+            self.value = 0
+
+        def cget(self, key):
+            return self.options[key]
+
+        def configure(self, **options):
+            self.options.update(options)
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+
+    timeline = Timeline()
+    window = SimpleNamespace(application=SimpleNamespace(session=session), timeline=timeline)
+    nw08_gui.StudioWindow._sync_timeline_extent(window)
+    assert timeline.options == {"to": 10_368_022, "resolution": 1}
+    assert timeline.value == 10_368_022
+
+    final_clip = int(session.parameter("clip_14", "duration")[0])
+    assert session.set_parameter("clip_14", "duration", final_clip - 10).valid
+    assert (session.timeline_duration(), session.timeline_tick) == (10_368_013, 10_368_012)
+    nw08_gui.StudioWindow._sync_timeline_extent(window)
+    assert (timeline.options["to"], timeline.value) == (10_368_012, 10_368_012)
+    session.undo()
+    assert (session.timeline_duration(), session.timeline_tick) == (10_368_023, 10_368_022)
+    session.redo()
+    assert (session.timeline_duration(), session.timeline_tick) == (10_368_013, 10_368_012)

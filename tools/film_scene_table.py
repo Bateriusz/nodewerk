@@ -266,11 +266,18 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
     for table in tables:
         offsets.append(offset)
         offset += len(table)
+    from film_heightfield import pack_scalar_map_tail
+    from film_partition import pack_table
+    surfaces=getattr(scene,"film_surfaces",None)
+    partition=surfaces.get("partition") if surfaces else None
+    maps=pack_scalar_map_tail(surfaces,directory=partition is not None)
+    tail=maps+(pack_table(partition) if partition else b"")
+    offset+=len(tail)
     if offset > 0xffffffff:
         raise ValueError(f"film scene table requires {offset} bytes; addressable 4294967295. Split the scene.")
-    return HEADER.pack(0x3153464e,1,len(objects),len(fields)//FIELD.size,len(material_ids),
+    return HEADER.pack(0x3153464e,3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
                        len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets[:5],
-                       *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)
+                       *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)+tail
 
 
 def _blend_track_segment(pose, slot, tick, key):
@@ -417,14 +424,24 @@ def validate(data):
         return False
     magic,ver,n,g,m,b,k,*sections=HEADER.unpack_from(data)
     starts=sections[:5]+sections[5::2]; extra=sections[6::2]
-    if (magic,ver)!=(0x3153464e,1) or not n or not g or not m or b!=2*n-1:
+    if magic!=0x3153464e or ver not in (1,2,3) or not n or not g or not m or b!=2*n-1:
         return False
     sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k,*(fmt.size*c for fmt,c in zip((LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET),extra)))
     at=HEADER.size
     for start,size in zip(starts,sizes,strict=True):
         if start!=at: return False
         at+=size
-    if at!=len(data): return False
+    if ver==1:
+        if at!=len(data): return False
+    else:
+        from film_heightfield import scalar_map_end
+        end=scalar_map_end(data,at,allow_empty=ver==3)
+        if end is None: return False
+        if ver==2:
+            if end!=len(data): return False
+        else:
+            from film_partition import valid_table
+            if not valid_table(data,end): return False
     from array import array
     def rows(fmt,section):
         return fmt.iter_unpack(memoryview(data)[starts[section]:starts[section]+sizes[section]])

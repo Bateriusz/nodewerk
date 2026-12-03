@@ -28,4 +28,8 @@ def authorize(source, *, profile=None, run=subprocess.run):
     marker=git("show",source+":"+MARKER)
     if marker.returncode or json.loads(marker.stdout)!={"format":"nodewerk-product-ci","version":1,"control":"source-bound-parallel-production-v1"}:
         raise ValueError("incompatible delivery contract; use a supported main revision")
+    if profile == "production":
+        native = git("show",source+":tools/ci/native_production.py")
+        if native.returncode or '"--build-only"' not in native.stdout:
+            raise ValueError("revision predates build-only production delivery; use its retained immutable artifact")
 if __name__=="__main__":authorize(sys.argv[1], profile=sys.argv[2])

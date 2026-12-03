@@ -428,17 +428,22 @@ class StudioApplication:
             merged = supplied
         else:
             merged = dict(self.export_settings)
+        # A generic preview/player template may be configured at Studio startup.
+        # The whole-film target links its own player; it must not inherit that
+        # implicit single-scene template (explicit incompatible settings still fail).
+        from nw20_composition import is_composition
+        inherit_template = bool(self.player_template) and not is_composition(self.session.document)
         if (
             isinstance(merged, Mapping)
             and not merged.get("player_template")
-            and self.player_template
+            and inherit_template
         ):
             merged = dict(merged)
             merged["player_template"] = self.player_template
         elif (
             isinstance(merged, nw05_export.ExportSettings)
             and not merged.player_template
-            and self.player_template
+            and inherit_template
         ):
             merged = replace(merged, player_template=self.player_template)
         if "dxc_executable" not in kwargs and self.dxc_executable:
@@ -457,6 +462,8 @@ class StudioApplication:
         **kwargs: Any,
     ) -> dict[str, Any]:
         result = self.export(output_directory, **kwargs)
+        if result.report.get("format") == "nwgraph.film-composition-export":
+            return {**result.report, "output_directory": result.output_directory}
         common = result.artifacts[nwp_package.COMMON_PROFILE_ID]
         return {
             "format": "nw08-studio-export",

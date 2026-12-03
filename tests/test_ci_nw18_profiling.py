@@ -231,6 +231,10 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(ROOT / path, target)
+    # This profile fixture models an admitted source that predates the
+    # whole-film producer and carries only the native inputs copied above.
+    registry.pop("whole_film", None)
+    (repo / registry_path).write_text(json.dumps(registry) + "\n", encoding="utf-8")
     (repo / ".github/actions/windows-build/action.yml").write_text(
         "name: Historical pinned Windows build\n"
         "runs:\n  using: composite\n  steps:\n"
@@ -276,6 +280,7 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
     env["PLAN"] = output.read_text(encoding="utf-8").split("=", 1)[1]
     planning = json.loads(env["PLAN"])
     assert planning["delivery"] == profile
+    assert not planning["cube_player"] and planning["cube_target"] is None
     assert planning["revision"] == revision and planning["tree"] == git("rev-parse", "HEAD^{tree}")
     assert all(planning["jobs"][j] for j in ("windows-native-proofs", "generated-ready", "generated-runtime"))
     subprocess.run([*command, "check"], cwd=repo, env=env, check=True)

@@ -889,12 +889,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
     cpp = replace_once(
         cpp,
         r"""    // NW08 overlay insertion point: per-frame pass timing begins here.
-    for (const auto& op : frame_ops_) {""",
+    for (const auto& op : operations) {""",
         r"""#if NW08_AUTHORING_RUNTIME
     authoring_pass_timings_.clear();
 #endif
     // NW08 overlay insertion point: per-frame pass timing begins here.
-    for (const auto& op : frame_ops_) {
+    for (const auto& op : operations) {
 #if NW08_AUTHORING_RUNTIME
         const auto authoring_pass_begin = std::chrono::steady_clock::now();
 #endif""",

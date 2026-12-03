@@ -1,0 +1,218 @@
+{
+  "scope": "Serialized reachable Clip intervals; 48 kHz authoring boundaries use ceil of the ideal Q16 beat-to-sample conversion. Original playback clock quantization and text content not validated.",
+  "sampleRate": 48000,
+  "beatFrequencyQ16": 152917,
+  "beats": 504,
+  "durationTicks": 10368023,
+  "primary": [
+    {
+      "id": "p08/s052",
+      "store": "c_intro",
+      "line": 5,
+      "startBeat": 0,
+      "endBeat": 32,
+      "startTick": 0,
+      "endTick": 658288
+    },
+    {
+      "id": "p09/s048",
+      "store": "c_pre_aa",
+      "line": 5,
+      "startBeat": 32,
+      "endBeat": 48,
+      "startTick": 658288,
+      "endTick": 987431
+    },
+    {
+      "id": "p09/s015",
+      "store": "c_pre_ab",
+      "line": 5,
+      "startBeat": 48,
+      "endBeat": 64,
+      "startTick": 987431,
+      "endTick": 1316575
+    },
+    {
+      "id": "p09/s030",
+      "store": "c_pre_b",
+      "line": 5,
+      "startBeat": 64,
+      "endBeat": 96,
+      "startTick": 1316575,
+      "endTick": 1974862
+    },
+    {
+      "id": "p10/s029",
+      "store": "c_pre_c",
+      "line": 5,
+      "startBeat": 96,
+      "endBeat": 128,
+      "startTick": 1974862,
+      "endTick": 2633149
+    },
+    {
+      "id": "p11/s014",
+      "store": "c_pre_d",
+      "line": 5,
+      "startBeat": 128,
+      "endBeat": 160,
+      "startTick": 2633149,
+      "endTick": 3291436
+    },
+    {
+      "id": "p11/s015",
+      "store": "c_pre_e",
+      "line": 5,
+      "startBeat": 160,
+      "endBeat": 192,
+      "startTick": 3291436,
+      "endTick": 3949723
+    },
+    {
+      "id": "p10/s032",
+      "store": "c_pre_f",
+      "line": 5,
+      "startBeat": 192,
+      "endBeat": 224,
+      "startTick": 3949723,
+      "endTick": 4608011
+    },
+    {
+      "id": "p12/s000",
+      "store": "c_break",
+      "line": 5,
+      "startBeat": 224,
+      "endBeat": 312,
+      "startTick": 4608011,
+      "endTick": 6418300
+    },
+    {
+      "id": "p13/s021",
+      "store": "c_post_aa",
+      "line": 5,
+      "startBeat": 312,
+      "endBeat": 344,
+      "startTick": 6418300,
+      "endTick": 7076587
+    },
+    {
+      "id": "p13/s045",
+      "store": "c_post_ab",
+      "line": 5,
+      "startBeat": 344,
+      "endBeat": 376,
+      "startTick": 7076587,
+      "endTick": 7734875
+    },
+    {
+      "id": "p14/s002",
+      "store": "c_post_c",
+      "line": 5,
+      "startBeat": 376,
+      "endBeat": 408,
+      "startTick": 7734875,
+      "endTick": 8393162
+    },
+    {
+      "id": "p14/s029",
+      "store": "c_post_d",
+      "line": 5,
+      "startBeat": 408,
+      "endBeat": 440,
+      "startTick": 8393162,
+      "endTick": 9051449
+    },
+    {
+      "id": "p08/s081",
+      "store": "c_post_e",
+      "line": 5,
+      "startBeat": 440,
+      "endBeat": 472,
+      "startTick": 9051449,
+      "endTick": 9709736
+    },
+    {
+      "id": "p08/s018",
+      "store": "; outro",
+      "line": 5,
+      "startBeat": 472,
+      "endBeat": 504,
+      "startTick": 9709736,
+      "endTick": 10368023
+    }
+  ],
+  "overlays": [
+    {
+      "id": "p15/s038",
+      "store": "c_txt_fr",
+      "line": 8,
+      "startBeat": 4,
+      "endBeat": 16,
+      "startTick": 82286,
+      "endTick": 329144
+    },
+    {
+      "id": "p15/s043",
+      "store": "c_txt_062",
+      "line": 7,
+      "startBeat": 8,
+      "endBeat": 32,
+      "startTick": 164572,
+      "endTick": 658288
+    },
+    {
+      "id": "p15/s058",
+      "store": "c_txt_cr0",
+      "line": 6,
+      "startBeat": 472,
+      "endBeat": 500,
+      "startTick": 9709736,
+      "endTick": 10285737
+    },
+    {
+      "id": "p15/s047",
+      "store": "c_txt_cr1",
+      "line": 7,
+      "startBeat": 474,
+      "endBeat": 500,
+      "startTick": 9750879,
+      "endTick": 10285737
+    },
+    {
+      "id": "p15/s049",
+      "store": "c_txt_cr2",
+      "line": 8,
+      "startBeat": 476,
+      "endBeat": 500,
+      "startTick": 9792022,
+      "endTick": 10285737
+    },
+    {
+      "id": "p15/s051",
+      "store": "c_txt_cr3",
+      "line": 9,
+      "startBeat": 478,
+      "endBeat": 500,
+      "startTick": 9833165,
+      "endTick": 10285737
+    },
+    {
+      "id": "p15/s053",
+      "store": "c_txt_cr4",
+      "line": 10,
+      "startBeat": 480,
+      "endBeat": 500,
+      "startTick": 9874308,
+      "endTick": 10285737
+    },
+    {
+      "id": "p15/s059",
+      "store": "c_txt_cr5",
+      "line": 11,
+      "startBeat": 484,
+      "endBeat": 500,
+      "startTick": 9956594,
+      "endTick": 10285737
+    }
+  ]
+}

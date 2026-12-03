@@ -22,10 +22,34 @@ from ci.profiling import record_to
 from production_targets import select
 
 
+EXPECTED_NATIVE_TARGETS = {
+    "nw14.hotel_corridor.native", "nw15.latchkey", "nw15.umbra",
+    "scale.latchkey", "scale.umbra", "detail.latchkey", "detail.umbra",
+}
+
+
+# Keep the original scheduler stress size even though the Cube now has its own
+# one-film lane. These synthetic targets use mocked work only; they never add
+# production registry entries, independent exports, or CI artifacts.
+HISTORICAL_STRESS_COUNT = 22
+
+
+def assert_full_target_set(p):
+    ids = [t["id"] for t in p["targets"]]
+    assert len(ids) == len(EXPECTED_NATIVE_TARGETS)
+    assert set(ids) == EXPECTED_NATIVE_TARGETS
+
+
 def plan(targets=None, *, delivery="none"):
     if targets is None:
         targets, _ = select([], root=ROOT)
     return {"targets": targets, "revision": "a" * 40, "tree": "b" * 40, "delivery": delivery}
+
+
+def stress_targets(p):
+    real = p["targets"]
+    return real + [dict(real[i % len(real)], id=f"scheduler.fixture.{i:02d}")
+                   for i in range(HISTORICAL_STRESS_COUNT - len(real))]
 
 
 def args(tmp_path, p):
@@ -43,9 +67,11 @@ def install_fake_helper(monkeypatch, log):
     monkeypatch.setattr(native_build, "pinned_digest_helper", helper)
 
 
-def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
+def test_all_exact_targets_overlap_bounded_and_keep_original_publication_order(tmp_path, monkeypatch):
     p = plan()
-    assert len(p["targets"]) == 7
+    assert_full_target_set(p)
+    p["targets"] = stress_targets(p)
+    assert len(p["targets"]) == HISTORICAL_STRESS_COUNT
     presented = [t["id"] for t in p["targets"]]
     lifecycle = []
     calls = {}
@@ -110,12 +136,14 @@ def test_seven_exact_targets_overlap_bounded_and_keep_original_publication_order
 
 
 @pytest.mark.parametrize(("workers", "jobs", "scope", "target_count"), [
-    (None, None, "none", 7), (None, None, "none", 1), ("1", "legacy", "production", 7),
-    ("2", "legacy", "film-native", 7),
+    (None, None, "none", HISTORICAL_STRESS_COUNT), (None, None, "none", 1),
+    ("1", "legacy", "production", HISTORICAL_STRESS_COUNT),
+    ("2", "legacy", "film-native", HISTORICAL_STRESS_COUNT),
 ])
 def test_serial_default_and_explicit_delivery_remain_legacy(tmp_path, monkeypatch, workers, jobs, scope, target_count):
     p = plan(delivery=scope)
-    p["targets"] = p["targets"][:target_count]
+    p["targets"] = stress_targets(p)[:target_count]
+    assert len(p["targets"]) == target_count
     recorded = []
     monkeypatch.setattr(native_build, "pinned_digest_helper",
                         lambda *a: pytest.fail("serial path was changed"))
@@ -356,7 +384,8 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
         contexts.append(pp.facts())
     assert contexts[0] == contexts[1] == ("workflow_dispatch", revision, None, None, "none")
     p = pp.make("workflow_dispatch", [], revision, tree, None)
-    assert len(p["targets"]) == 7 and all(p["groups"].values())
+    assert_full_target_set(p)
+    assert all(p["groups"].values())
 
     monkeypatch.setattr(prod, "build_native_target", lambda *a: None)
     monkeypatch.setattr(prod, "assemble", lambda *a: None)
@@ -369,7 +398,7 @@ def test_same_source_manual_selector_preserves_plan_identity_and_records_actual_
             prod.build_native_set(*args(repo, p), requested_workers=value)
             assert lifecycle == ["warm", "cold"]
         announced = capsys.readouterr().out
-        assert f"offline native production: {value} worker(s), 7 planned target(s)" in announced
+        assert f"offline native production: {value} worker(s), {len(EXPECTED_NATIVE_TARGETS)} planned target(s)" in announced
         assert "controlled, CMake --parallel 2" in announced
 
 

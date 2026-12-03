@@ -2829,6 +2829,12 @@ def _build_graph_derived_package(
             dependency_path=["graph", "shader"],
         )
 
+    screen_entries={s.shader_id:s.entry_point for s in shader_records if s.entry_point.startswith("FilmSurface")}
+    screen_grids={}
+    if screen_entries:
+        from film_surface_screen import entry_groups
+        screen_grids={shader_id:entry_groups(entry,width,height) for shader_id,entry in screen_entries.items()}
+
     last_dispatch_output_id: int | None = None
     prepared_done=False
     for render_node_id, spec in dispatch_passes:
@@ -2885,8 +2891,14 @@ def _build_graph_derived_package(
                                                       particle_groups=particle_grid))
             prepared_done=True
         for execution in executions:
-            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
+            shader_id=int(execution["shader_id"])
+            if shader_id in (prepare_id,refit_id,particle_id):
                 continue
+            # The output remains full sized; each post kernel nevertheless
+            # has its own admitted raster launch (full, half, or quarter).
+            groups=screen_grids.get(shader_id,dispatch_groups)
+            if shader_id in screen_grids:
+                frame.append(nwp.Instruction("frame.barrier",(nwp.InstructionOperand("u32",4),nwp.InstructionOperand("resource_ref",7))))
             frame.extend(
                 [
                     nwp.Instruction(
@@ -2899,12 +2911,8 @@ def _build_graph_derived_package(
                     nwp.Instruction(
                         "frame.dispatch",
                         (
-                            nwp.InstructionOperand("u32", dispatch_groups[0]),
-                            nwp.InstructionOperand("u32", dispatch_groups[1]),
-                            nwp.InstructionOperand("u32", dispatch_groups[2]),
-                            nwp.InstructionOperand(
-                                "shader_ref", int(execution["shader_id"])
-                            ),
+                            *(nwp.InstructionOperand("u32", group) for group in groups),
+                            nwp.InstructionOperand("shader_ref", shader_id),
                         ),
                     ),
                 ]
@@ -3451,6 +3459,30 @@ def profile_memory_budget(document, *, default=DEFAULT_MEMORY_BUDGET, retained_i
     return default
 
 
+def export_film_composition(
+    document: nw03.GraphDocument,
+    output_directory: str | os.PathLike[str],
+    *, settings: ExportSettings, report_path=None, dxc_executable=None, optimization="O2",
+    cache_dir=None, allow_unpinned_dxc=False, allow_test_payloads=False, observe_source=None,
+) -> ExportResult:
+    """Export a complete editable film to its single native package."""
+    from nw20_whole_film import export as export_whole_film
+    supported = replace(ExportSettings(), byte_ceiling=settings.byte_ceiling,
+                        requirements_digest=settings.requirements_digest)
+    if (settings != supported or settings.requirements_digest not in ("", nwp.COMMON_REQUIREMENTS_DIGEST)
+            or allow_test_payloads):
+        raise ExportError("whole-film export supports native Common settings and an optional byte ceiling; use the whole-film build target for the player")
+    try:
+        report = export_whole_film(document, output_directory, dxc=dxc_executable,
+                     optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,
+                     byte_ceiling=settings.byte_ceiling, observe_source=observe_source)
+    except (KeyError, ValueError, TypeError, OSError, nw03.CompilerError) as exc:
+        raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["composition"]) from exc
+    if report_path is not None:
+        _write_bytes(Path(report_path), (json.dumps(report, indent=2, sort_keys=True)+"\n").encode())
+    return ExportResult(str(output_directory), settings, {}, report, report["package_sha256"])
+
+
 def export_graph(
     graph_path: str | os.PathLike[str],
     output_directory: str | os.PathLike[str],
@@ -3483,6 +3515,14 @@ def export_graph(
     graph_path = Path(graph_path)
     output_directory = Path(output_directory)
     document = nw03.load_graph(graph_path)
+    import nw20_composition
+    if nw20_composition.is_composition(document):
+        if any(arg is not None for arg in (allocation_query, prepare_staging, generated_shaders_override,
+                                           audio_song_payload, film_optional_provenance)):
+            raise ExportError("composition cannot use single-package export overrides")
+        return export_film_composition(document, output_directory, settings=settings, report_path=report_path,
+                    dxc_executable=dxc_executable, optimization=optimization, cache_dir=cache_dir,
+                    allow_unpinned_dxc=allow_unpinned_dxc, allow_test_payloads=allow_test_payloads)
     reconstruction = None
     if settings.reconstruction_mode != "native":
         import nw17_reconstruction

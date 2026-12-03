@@ -1,0 +1,92 @@
+{
+  "format": "nw13.geometry",
+  "schema_version": 1,
+  "root": {
+    "id": "bounds-grid-y-bound-sky-shell-bound",
+    "operator": "nw.geom.union",
+    "version": "1.0.0",
+    "children": [
+      {
+        "id": "bounds-grid-y-bound-grid-z-bound",
+        "operator": "nw.geom.union",
+        "version": "1.0.0",
+        "children": [
+          {
+            "id": "grid-y-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                16.4375,
+                15.5,
+                16.4375
+              ]
+            }
+          },
+          {
+            "id": "grid-z-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                16.4375,
+                16.4375,
+                15.5
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "bounds-grid-x-bound-sky-shell-bound",
+        "operator": "nw.geom.union",
+        "version": "1.0.0",
+        "children": [
+          {
+            "id": "grid-x-bound",
+            "operator": "nw.geom.box",
+            "version": "1.0.0",
+            "parameters": {
+              "half_extents": [
+                15.5,
+                16.4375,
+                16.4375
+              ]
+            }
+          },
+          {
+            "id": "bounds-outer-shell-bound-sky-shell-bound",
+            "operator": "nw.geom.union",
+            "version": "1.0.0",
+            "children": [
+              {
+                "id": "outer-shell-bound",
+                "operator": "nw.geom.box",
+                "version": "1.0.0",
+                "parameters": {
+                  "half_extents": [
+                    16.5,
+                    16.5,
+                    16.5
+                  ]
+                }
+              },
+              {
+                "id": "sky-shell-bound",
+                "operator": "nw.geom.box",
+                "version": "1.0.0",
+                "parameters": {
+                  "half_extents": [
+                    512,
+                    512,
+                    512
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
