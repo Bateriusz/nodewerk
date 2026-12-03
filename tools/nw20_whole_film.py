@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+import time
 
 import film_scene_table
 import film_surface_screen
@@ -24,6 +25,7 @@ import nwp_package as nwp
 ROOT=Path(__file__).resolve().parents[1]
 FAMILY=compiler.PASS_FAMILY
 WIDTH,HEIGHT=1920,1080
+RENDER_PROFILES={"1080p":(WIDTH,HEIGHT),"1440p":(2560,1440),"2160p":(3840,2160)}
 OUTPUT,PREPARED,ATLAS=2,7,8
 BINDINGS=(
     nwp.RootBinding("params","cbv",0,0,0),
@@ -88,15 +90,17 @@ def credit_mask(text):
     return ((WIDTH-width)//2,(HEIGHT-height)//2,width,height),bytes(mask)
 
 
-def overlay_atlas(film):
+def overlay_atlas(film, render_extent=(WIDTH,HEIGHT)):
     from nw20_composition import title_output_pixels
 
-    rows=[(t.start,t.end,t.fade_in,t.fade_out,*title_output_pixels(t)) for t in film.titles]
+    require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+    rows=[(t.start,t.end,t.fade_in,t.fade_out,*title_output_pixels(t,render_extent)) for t in film.titles]
     if film.credit is not None:
+        require(render_extent==(WIDTH,HEIGHT),"expanded whole-film output requires the source outro, not a legacy coda")
         rows.append((film.score_end,film.end,0.,1.,*credit_mask(film.credit)))
     require(len(film.titles)<=100,"too many composition titles")
     header=ATLAS_HEADER.pack(ATLAS_MAGIC,len(film.titles),film.score_end,film.end,
-                             len(film.titles),WIDTH,HEIGHT)
+                             len(film.titles),*render_extent)
     base=(len(header)+len(rows)*ATLAS_TITLE.size)//4
     meta,bytes_ = [],bytearray()
     for start,end,fade_in,fade_out,rect,mask in rows:
@@ -147,7 +151,7 @@ def param(id_,name,type_,data,phase="initialization"):
     return nwp.ParameterRecord(id_,name,type_,phase,len(data)//4,data)
 
 
-def scene_program(clip,ordinal,scene_resource,first_shader):
+def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT)):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -157,13 +161,15 @@ def scene_program(clip,ordinal,scene_resource,first_shader):
             and nw13_film.history.read_feedback(child) is None,
             f"composition requires an ordinary stateless film input: {clip.label}")
     film_root=shader_roots[0]
-    film,extent,_=nw13_film.admit_film(child,film_root)
+    profile_extent=None if render_extent==(WIDTH,HEIGHT) else render_extent
+    film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent)
     _,recipes,bounds,scene,settings,particles=film
-    require(extent.extent==(WIDTH,HEIGHT) and extent.profile=="production-v1",
+    require(extent.extent==render_extent and extent.profile=="production-v1",
             f"composition clip has unsupported output: {clip.label}")
     require(particles is None,f"composition does not admit particle-history clips: {clip.label}")
-    generated,issues=compiler.lower_to_fused_hlsl(child)
-    require(len(generated)==1 and not issues,"whole-film composition requires one stateless raster per clip")
+    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent)
+    if len(generated)!=1 or issues:
+        raise compiler.CompilerError(f"whole-film clip {clip.label} requires one stateless native raster",issues)
     main=generated[0]
     names=["CSMain","FilmPrepare","FilmRefit"]
     data=nw13_film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
@@ -172,7 +178,7 @@ def scene_program(clip,ordinal,scene_resource,first_shader):
     if surface and surface["screen"]:
         screen=surface["screen"]
         names.extend(film_surface_screen.ordered_entries(screen["order"]))
-        scratch+=film_surface_screen.scratch_bytes(WIDTH,HEIGHT,bool(screen["depth_of_field"]))
+        scratch+=film_surface_screen.scratch_bytes(*render_extent,bool(screen["depth_of_field"]))
     shaders=[replace(main,entry_point=name,specialization_id=f"cue_{ordinal:02d}.{name}")
              for name in names]
     frame=[select(clip.start,clip.end,clip.local_start),ins("frame.set_timeline",("u32",1),("u64",0)),
@@ -182,7 +188,7 @@ def scene_program(clip,ordinal,scene_resource,first_shader):
     frame.append(dispatch(extent.groups,first_shader))
     for i,name in enumerate(names[3:],first_shader+3):
         frame.extend((barrier(OUTPUT),barrier(PREPARED),
-                      dispatch(film_surface_screen.entry_groups(name,WIDTH,HEIGHT),i)))
+                      dispatch(film_surface_screen.entry_groups(name,*render_extent),i)))
     return data,scratch,shaders,frame
 
 
@@ -193,7 +199,10 @@ def overlay_shader():
                 source_map=(),root_expression="whole-film overlay",root_node_ids=(),thread_group=(8,8,1))
 
 
-def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage):
+def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
+                  render_extent=(WIDTH,HEIGHT),stats=None):
+    require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+    width,height=render_extent
     binary=compiler.resolve_dxc(dxc)
     if not binary:
         raise compiler.CompilerError("whole-film export requires offline DXC")
@@ -206,20 +215,20 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         raise compiler.CompilerError("whole-film export requires the native canonical graph identity")
     resources=[
         gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
-        gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*WIDTH*HEIGHT),
+        gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
         gpu_buffer(ATLAS,"input","DXGI_FORMAT_R32_UINT","srv",len(atlas)),
     ]
     parameters=[
         param(1,"time","uint",bytes(4),"frame"),
-        param(2,"nw05.present.width","uint",struct.pack("<I",WIDTH)),
-        param(3,"nw05.present.height","uint",struct.pack("<I",HEIGHT)),
+        param(2,"nw05.present.width","uint",struct.pack("<I",width)),
+        param(3,"nw05.present.height","uint",struct.pack("<I",height)),
         param(4,"nw13.film.duration_ticks","uint",struct.pack("<I",film.end)),
         param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas),
     ]
     generated,blocks,maximum=[],[],0
     for i,clip in enumerate(film.clips):
         resource=16+i
-        data,scratch,shaders,frame=scene_program(clip,i,resource,len(generated)+1)
+        data,scratch,shaders,frame=scene_program(clip,i,resource,len(generated)+1,render_extent)
         resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
         parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
         maximum=max(maximum,scratch)
@@ -239,7 +248,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if film.credit is not None:
         blocks.append([select(film.score_end,film.end,0),ins("frame.set_timeline",("u32",1),("u64",0))])
     titles=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,ATLAS),
-            barrier(OUTPUT),dispatch((WIDTH//8,HEIGHT//8,1),len(generated)),
+            barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[insn for block in blocks for insn in (*block,*titles)]
 
@@ -258,7 +267,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
             try:
                 status=compiler.validate_dxil_container(cached,reject_debug_reflection=True)
                 if status.get("shader_model")==shader.target and not status.get("is_test_container"):
-                    return key,cached
+                    return key,cached,True
             except Exception:
                 pass
             cache.invalidate(stamp)
@@ -266,9 +275,14 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
                optimization=optimization,pinned_dxc_version=pin,allow_unpinned_dxc=allow_unpinned_dxc)
         data=printed["blob"]
         cache.store(stamp,data,meta)
-        return key,data
+        return key,data,False
     with ThreadPoolExecutor(max_workers=2) as pool:
-        compiled=dict(pool.map(compile_entry,enumerate(unique.items())))
+        results=list(pool.map(compile_entry,enumerate(unique.items())))
+    compiled={key:blob for key,blob,_hit in results}
+    if stats is not None:
+        hits=sum(hit for _key,_blob,hit in results)
+        stats.update(shader_cache_hits=hits,shader_dxil_compiles=len(results)-hits,
+                     unique_shader_sources=len(results))
     shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,compiled[key],1,FAMILY,*s.thread_group)
              for i,(s,key) in enumerate(zip(generated,keys,strict=True),1)]
     fingerprint={
@@ -293,13 +307,17 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
 
 
 def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
-           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None):
+           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p"):
     """Emit one native NWP and its resource build files through ordinary export."""
+    started=time.perf_counter()
+    require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
+            "select a supported whole-film render profile (1080p, 1440p, 2160p)")
+    render_extent=RENDER_PROFILES[render_profile]
     import nw20_composition as composition
     from nw05_export import _publish_directory
 
     film=composition.read(document, observe_source=observe_source)
-    atlas=overlay_atlas(film)
+    atlas=overlay_atlas(film,render_extent)
     out=Path(output_directory)
     require(not out.is_symlink() and not any(c in out.resolve().as_posix() for c in '"\r\n'),
             "unsupported Windows resource output path")
@@ -309,8 +327,10 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
         stage.mkdir()
         scratch=Path(tmp)/"dxc"
         scratch.mkdir()
+        stats={}
         data,unique,shader_count,shared=compile_whole(document,film,atlas,dxc=dxc,cache_dir=cache_dir,
-                     optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,stage=scratch)
+                     optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,stage=scratch,
+                     render_extent=render_extent,stats=stats)
         require(byte_ceiling is None or len(data)<=byte_ceiling,
                 f"whole-film package requires {len(data)} bytes (explicit ceiling {byte_ceiling})")
         score_sha=sha256(film.score).hexdigest()
@@ -321,8 +341,11 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
                         for i in range(0,len(escaped),2))
         end_caption = (f"#define NW20_END_CAPTION_ROW {len(film.titles)-1}u\n"
                        if film.credit is None and film.titles and film.titles[-1].text is not None else "")
+        native_extent = (f"#define NW21_RENDER_WIDTH {render_extent[0]}u\n"
+                         f"#define NW21_RENDER_HEIGHT {render_extent[1]}u\n"
+                         if render_profile!="1080p" else "")
         header=f'''#pragma once
-{end_caption}struct Cue {{ int resource; unsigned begin,end,local_begin; const char* name; }};
+{native_extent}{end_caption}struct Cue {{ int resource; unsigned begin,end,local_begin; const char* name; }};
 constexpr Cue cues[] = {{
 {cue_rows}
 }};
@@ -339,6 +362,8 @@ constexpr wchar_t credit[]=L"{escaped}";
             "format":"nwgraph.film-composition-export","version":1,"ok":True,"success":True,
             "delivery_state":"whole-film-package","target":"nw20.the_cube","source":Path(document.source_name).name,
             "semantic_digest":film.digest,"package_bytes":len(data),"package_sha256":sha256(data).hexdigest(),
+            "render_profile":render_profile,"render_extent":list(render_extent),
+            "render_output_bytes":16*render_extent[0]*render_extent[1],
             "executable_bytes":0,"clip_count":len(film.clips),"title_count":len(film.titles),
             "score_sha256":score_sha,"score_end":film.score_end,"presentation_end":film.end,
             "silent_frames":film.end-film.score_end,"title_sha256":sha256(atlas).hexdigest(),
@@ -354,5 +379,8 @@ constexpr wchar_t credit[]=L"{escaped}";
         (stage/"cube_assets.rc").write_text(
             '#pragma code_page(65001)\n'+f'100 RCDATA "{(out/"the_cube.nwp").resolve().as_posix()}"\n',
             encoding="utf-8",newline="\n")
+        stats.update(render_profile=render_profile,export_seconds=round(time.perf_counter()-started,6))
+        (stage/"cube_profile_stats.json").write_text(json.dumps(stats,indent=2,sort_keys=True)+"\n",
+                                                   encoding="utf-8",newline="\n")
         _publish_directory(stage,out)
         return receipt

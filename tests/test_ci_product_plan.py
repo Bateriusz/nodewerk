@@ -28,6 +28,27 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     registered=data["whole_film"]
     assert registered["id"]=="nw20.the_cube" and len(registered["shots"])==15
     assert not any(name.startswith("nw20.") for name in data["native"])
+    assert registered["profiles"]==["1080p","1440p","2160p"]
+    index={p:"a"*40 for p in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
+                              *registered["shots"],*registered["evidence"])}
+    def read(path):
+        return json.loads((ROOT/path).read_bytes())
+    for path in registered["shots"]:
+        blob=read(path);index.update({blob[k]:"a"*40 for k in ("geometry","scene")})
+    sys.path.insert(0,str(ROOT/"tools"))
+    from audio_trajectory import chunk_plan
+    for name,*_ in chunk_plan(read(registered["score"])):
+        index["productions/nw20/"+name]="a"*40
+    resolve=lambda r: pp.production_targets._whole_film(r,read,index,set())
+    old={k:v for k,v in registered.items() if k!="profiles"}
+    guide=pp.production_targets.CUBE_PROFILE_GUIDE
+    old["evidence"]=[path for path in old["evidence"] if path!=guide]
+    historic=resolve(old)
+    assert "profiles" not in historic and guide not in historic["inputs"]
+    assert resolve(registered)=={**historic,"profiles":registered["profiles"],
+        "inputs":{**historic["inputs"],guide:index[guide]},"input_roles":{**historic["input_roles"],guide:"reference-evidence"}}
+    for invalid in (["1080p"],registered["profiles"][::-1],["1080p","1440p","1440p"],None):
+        with pytest.raises(ValueError,match="complete ordered"):resolve({**registered,"profiles":invalid})
     for path in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
                  "productions/nw20/c_pre_d.geometry.json","productions/nw20/c_pre_f.scene.json",
                  "productions/nw20/c_break.production.json","docs/nw20/playback.md"):
@@ -67,10 +88,22 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     windows=ci.split("\n  windows-production:\n",1)[1].split("\n  windows-authoring:\n",1)[0]
     verdict=ci.split("\n  ci-verdict:\n",1)[1]
     command="tools/nodewerkc.py export productions/nw20/the_cube.nwgraph"
-    assert windows.count(command)==1 and windows.count("--target nw_cube_player")==1
+    assert windows.count(command)==1  # frozen no-profiles delivery branch
     assert "--native-root" not in ci and "tools/nw20_player_assets.py" not in ci
     section=windows.split("- name: Export one editable Cube production",1)[1].split("- name: Seal native-common payload",1)[0]
-    assert section.count("if: fromJSON(needs.plan.outputs.plan).cube_player")==4
+    legacy,current=section.split("- name: Export three native profiles",1)
+    assert legacy.count("&& !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]")==4
+    assert "export $selected.graph" in current and "--render-profile $renderProfile --cache-dir build/cube-profile-cache" in current
+    assert current.count("--build --preset nw07-release")==1
+    assert "--target nw_cube_player nw_cube_player_1440p nw_cube_player_2160p --parallel 2" in current
+    assert "foreach ($renderProfile in $selected.profiles)" in current and " --verify-assets" in current
+    for role in ("1080p","1440p","2160p"):
+        name=f"name: the-cube-{role}-"+"${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        assert name in current and name in verdict
+        assert f"payload.py seal cube-player-{role} build/cube-delivery-{role}" in current
+        assert f"payload.py verify cube-player-{role} build/delivered-profiles/{role}" in verdict
+        assert f"needs.windows-production.outputs.cube{role}" in verdict
+    assert "cube_delivery.py verify-set --root build/delivered-profiles" in verdict
     assert "--verify-assets" in section and "tools/ci/cube_delivery.py stage" in section
     assert "payload.py seal cube-player" in section
     assert all("name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in value for value in (section,verdict))
@@ -113,6 +146,8 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         assert (record["revision"],record["tree"],record["base"],record["paths"])==(merge,tree,base,[path])
         assert record["routing_error"] is None and record["cube_player"]
         assert record["cube_target"]["id"]=="nw20.the_cube"
+        source_roles=json.loads(git("show",merge+":ci/production-targets.v1.json"))["whole_film"]
+        assert record["cube_target"].get("profiles")==source_roles.get("profiles")
         assert record["cube_target"]["inputs"]["productions/nw20/the_cube.nwgraph"]==git(
             "rev-parse",merge+":productions/nw20/the_cube.nwgraph")
         assert bool(record["targets"])==record["groups"]["native"]==record["release_template"]==ordinary

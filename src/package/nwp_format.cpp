@@ -1101,9 +1101,42 @@ bool ValidateCapabilityIdentity(const CapabilityRecord& capability,
     return diagnostics.size() == before;
 }
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+// Absolute preparse bounds for the only two large, descriptor-only UAVs.
+// Final admission below additionally proves the exact size of each from the
+// checked CFA1 extent, every NFS layout, post sequence and dispatch.
+constexpr auto kMaxCueOutput = 16ull * 3840 * 2160;
+constexpr auto kMaxCuePrepared = kMaxBufferBytes + kMaxCueOutput +
+    40ull * 1920 * 1080 + 40ull * 960 * 540;
+
+bool AdvertisesCueBuffers(const CapabilityRecord& cap) {
+    return cap.profile_id == kCommonProfileId && cap.requirements_digest == kCommonRequirementsDigest &&
+        cap.optional_profile_id.empty() && std::find(cap.required_frame_instructions.begin(),
+        cap.required_frame_instructions.end(), "frame.select_cue") != cap.required_frame_instructions.end();
+}
+
+std::uint64_t BufferLimit(const ResourceDescriptor& r, bool extended) {
+    if (extended && r.kind == "buffer" && r.usage == "uav" && r.format == "DXGI_FORMAT_R32_UINT" &&
+        r.binding_space == 0u && r.pass_family == "compute.math_noise" && !r.flags) {
+        if (r.resource_id == 2u && r.name == "output" && !r.binding_slot) return kMaxCueOutput;
+        if (r.resource_id == 7u && r.name == "film_prepared" && r.binding_slot == 1u) return kMaxCuePrepared;
+    }
+    return kMaxBufferBytes;
+}
+
+std::uint64_t CapabilityBufferLimit(bool extended) {
+    return extended ? kMaxCuePrepared : kMaxBufferBytes;
+}
+#else
+// The historical compact player cannot consume CFA1 and retains the old
+// constant comparisons. No large-film code or diagnostics are linked in.
+constexpr std::uint64_t BufferLimit(const ResourceDescriptor&, bool) { return kMaxBufferBytes; }
+constexpr std::uint64_t CapabilityBufferLimit(bool) { return kMaxBufferBytes; }
+#endif
+
 bool ValidateCapabilityStatic(const CapabilityRecord& capability,
                               std::vector<Diagnostic>& diagnostics,
-                              bool release = true) {
+                              bool release, bool extended_cue_buffers) {
     const std::size_t before = diagnostics.size();
     auto error = [&](std::string code, std::string message) {
         AddDiagnostic(diagnostics, std::move(code), std::move(message),
@@ -1151,7 +1184,7 @@ bool ValidateCapabilityStatic(const CapabilityRecord& capability,
         capability.limit_max_texture_2d_dimension > kMaxTexture2dDimension ||
         capability.limit_max_compute_threads_per_group >
             kMaxComputeThreadsPerGroup ||
-        capability.limit_max_buffer_bytes > kMaxBufferBytes ||
+        capability.limit_max_buffer_bytes > CapabilityBufferLimit(extended_cue_buffers) ||
         capability.limit_swap_chain_buffer_count > kSwapChainBufferCount) {
         error("package_capability_contradictory",
               "emitted requirement exceeds the baseline profile limit");
@@ -1229,13 +1262,13 @@ bool ValidateCapability(const CapabilityRecord& capability,
                         const std::vector<ShaderRecord>& shaders,
                         const std::vector<RootSignatureRecord>& root_signatures,
                         std::vector<Diagnostic>& diagnostics,
-                        bool release = true) {
+                        bool release, bool extended_cue_buffers) {
     const std::size_t before = diagnostics.size();
     auto error = [&](std::string code, std::string message) {
         AddDiagnostic(diagnostics, std::move(code), std::move(message),
                       std::string(kSectionCapability));
     };
-    ValidateCapabilityStatic(capability, diagnostics, release);
+    ValidateCapabilityStatic(capability, diagnostics, release, extended_cue_buffers);
     const auto expect = [&](std::string_view name, auto actual, auto expected) {
         if (actual != expected) {
             error("package_capability_contradictory",
@@ -1333,7 +1366,7 @@ bool ValidateCapability(const CapabilityRecord& capability,
 bool IsKnownPassFamily(std::string_view family);
 
 bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
-                       std::vector<Diagnostic>& diagnostics) {
+                       std::vector<Diagnostic>& diagnostics, bool extended_cue_buffers) {
     const std::size_t before = diagnostics.size();
     std::set<std::uint32_t> ids;
     std::set<std::string> bindings;
@@ -1393,7 +1426,7 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
                       "buffer resource must not declare texture dimensions");
             }
             if (resource.size_bytes == 0u ||
-                resource.size_bytes > kMaxBufferBytes) {
+                resource.size_bytes > BufferLimit(resource, extended_cue_buffers)) {
                 error("package_resource_dimensions",
                       "buffer size is outside the baseline limits");
             }
@@ -2056,7 +2089,7 @@ bool ValidateInstructions(
 
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 struct FilmClock {
-    std::uint32_t score_end = 0u, end = 0u;
+    std::uint32_t score_end = 0u, end = 0u, width = 0u, height = 0u;
     bool HasCoda() const { return end > score_end; }
 };
 
@@ -2067,10 +2100,12 @@ std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob)
     constexpr std::size_t header = 28u, stride = 40u;
     if (blob.size() < header || blob.size() > kMaxBlobBytes || blob.size() % 4u) return {};
     auto u = [&](std::size_t at) { return ReadU32(blob.data() + at); };
-    const auto count = u(4), score = u(8), end = u(12);
+    const auto count = u(4), score = u(8), end = u(12), width = u(20), height = u(24);
+    const bool known_extent = (width == 1920u && height == 1080u) ||
+        (width == 2560u && height == 1440u) || (width == 3840u && height == 2160u);
     if (u(0) != 0x31414643u || count > 100u || u(16) != count ||
-        !score || score > end || end > 0xfffffffeu || u(20) != 1920u || u(24) != 1080u) return {};
-    const FilmClock clock{score, end};
+        !score || score > end || end > 0xfffffffeu || !known_extent) return {};
+    const FilmClock clock{score, end, width, height};
     const std::size_t rows = count + (clock.HasCoda() ? 1u : 0u);
     std::size_t cursor = header + rows * stride;
     if (cursor > blob.size()) return {};
@@ -2079,7 +2114,7 @@ std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob)
         const auto begin = u(row), stop = u(row + 4), x = u(row + 8), y = u(row + 12);
         const auto w = u(row + 16), h = u(row + 20);
         const auto fade_in = std::bit_cast<float>(u(row + 28)), fade_out = std::bit_cast<float>(u(row + 32));
-        if (!w || w > 1920u || !h || h > 1080u || x > 1920u - w || y > 1080u - h ||
+        if (!w || w > width || !h || h > height || x > width - w || y > height - h ||
             std::uint64_t(u(row + 24)) * 4u != cursor || u(row + 36) ||
             !(0.0f <= fade_in && fade_in <= fade_out && fade_out <= 1.0f)) return {};
         if (i == count) {
@@ -3241,12 +3276,13 @@ constexpr std::uint32_t kSupportedPackageFlags = 1u
 // Same bounded stateless cue schedule as the Python package reader. This
 // admits one native resource/PSO bank; the mutually exclusive frame ranges
 // never create or validate separately serialized scene packages.
-bool ValidateCueFilm(const Package& package) {
+bool ValidateCueFilm(const Package& package, bool& extended) {
+    extended = false;
 #if !NW_PACKAGE_AUDIO
     (void)package;
     return false;
 #else
-    constexpr std::uint32_t width = 1920u, height = 1080u, max_tick = 0xfffffffeu;
+    constexpr std::uint32_t max_tick = 0xfffffffeu;
     constexpr std::string_view family = "compute.math_noise";
     using Type = OperandType;
     struct Arg { Type type; std::uint64_t number; std::string_view text = {}; };
@@ -3296,7 +3332,9 @@ bool ValidateCueFilm(const Package& package) {
     };
     const auto time = param("time"), atlas = param("nw.buffer.init.8");
     const auto clock = atlas && atlas->type == "film_overlay_v1" ? FilmOverlayClock(atlas->value) : std::nullopt;
-    if (!clock || (clock->HasCoda() && starts.size() < 2u) ||
+    if (!clock) return false;
+    const auto width = clock->width, height = clock->height;
+    if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
         !time || time->parameter_id != 1u || time->type != "uint" || time->phase != "frame" ||
         time->component_count != 1u || time->value.size() != 4u || ReadU32(time->value.data()) != 0u ||
         !dimension("nw05.present.width", width) || !dimension("nw05.present.height", height) ||
@@ -3328,6 +3366,18 @@ bool ValidateCueFilm(const Package& package) {
         upload_ids.insert(id);
     }
     if (scene.empty() || params.size() != 5u + scene.size() || resources.size() != 4u + scene.size()) return false;
+
+    // All immutable GPU inputs come from distinct subspans of one bounded
+    // PARM section. Apart from them there is one 64-byte CB, one full output,
+    // and one shared maximum workspace (never one allocation per cue).
+    if (width > 1920u) {
+        std::size_t remaining = kMaxSectionBytes - atlas->value.size(); // atlas <= kMaxBlobBytes
+        for (const auto& [id, data] : scene) {
+            (void)id;
+            if (data->size() > remaining) return false;
+            remaining -= data->size();
+        }
+    }
 
     bool root_ready = false;
     std::set<std::uint32_t> created, uploaded, pipelines;
@@ -3420,7 +3470,7 @@ bool ValidateCueFilm(const Package& package) {
         used_scenes.insert(id);
         const bool particles = entry_is(shader(b+11), "FilmParticles");
         const auto layout = filmwire::Prepared(blob, false, true, particles);
-        if (!layout.bytes || !layout.groups_x || layout.groups_x > 65535u || !layout.refit_x || !layout.refit_y ||
+        if (!layout.bytes || layout.bytes > kMaxBufferBytes || !layout.groups_x || layout.groups_x > 65535u || !layout.refit_x || !layout.refit_y ||
             layout.refit_x > 65535u || layout.refit_y > 65535u ||
             !entry_is(shader(b+7, layout.groups_x, 1u, 1u), "FilmPrepare") ||
             !entry_is(shader(b+9, layout.refit_x, layout.refit_y, 1u), "FilmRefit")) return false;
@@ -3460,7 +3510,10 @@ bool ValidateCueFilm(const Package& package) {
         }
         scratch = (std::max)(scratch, needed);
     }
-    return cursor == clock->end && used_scenes.size() == scene.size() && resources.at(7u)->size_bytes == scratch;
+    if (cursor != clock->end || used_scenes.size() != scene.size() || resources.at(7u)->size_bytes != scratch)
+        return false;
+    extended = width > 1920u;
+    return true;
 #endif
 }
 #endif
@@ -3480,25 +3533,25 @@ bool ValidatePackage(const Package& package,
                       std::string(kSectionAudio));
     }
 #endif
-    ValidateCapability(package.capability, package.resources,
-                       package.initialization, package.frame, package.shaders,
-                       package.root_signatures, diagnostics,
-                       (package.flags & 1u) != 0u);
-    ValidateResources(package.resources, diagnostics);
-    ValidateTransientBindingReuse(package.resources, package.frame,
-                                  diagnostics);
-    bool cue_film = false;
+    bool cue_film = false, extended_cue_buffers = false;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     const auto has_opcode = [&](std::string_view code) {
         return std::any_of(package.frame.begin(), package.frame.end(),
             [&](const Instruction& op) { return op.opcode == code; });
     };
     cue_film = has_opcode("frame.select_cue");
-    if (cue_film ? !ValidateCueFilm(package) : has_opcode("frame.global_clock"))
+    if (cue_film ? !ValidateCueFilm(package, extended_cue_buffers) : has_opcode("frame.global_clock"))
         AddDiagnostic(diagnostics, "package_film_cue_schedule",
             "cue film is not an exact bounded Common scene, overlay and audio schedule",
             std::string(kSectionFrame));
 #endif
+    ValidateCapability(package.capability, package.resources,
+                       package.initialization, package.frame, package.shaders,
+                       package.root_signatures, diagnostics,
+                       (package.flags & 1u) != 0u, extended_cue_buffers);
+    ValidateResources(package.resources, diagnostics, extended_cue_buffers);
+    ValidateTransientBindingReuse(package.resources, package.frame,
+                                  diagnostics);
     ValidateParameters(package.parameters, diagnostics, cue_film);
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     bool has_scene_table=false;
@@ -4684,7 +4737,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     // Reject unknown profiles/digests before decoding bulk payloads.  The full
     // capability contract is checked again after the package is decoded.
     if (!ValidateCapabilityStatic(
-            package.capability, diagnostics, (flags & 1u) != 0u)) {
+            package.capability, diagnostics, (flags & 1u) != 0u, AdvertisesCueBuffers(package.capability))) {
         return false;
     }
 #endif
@@ -4734,7 +4787,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         }
     }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-    if (!ValidateResources(package.resources, diagnostics)) {
+    if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability))) {
         return false;
     }
 #endif

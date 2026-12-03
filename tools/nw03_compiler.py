@@ -2510,13 +2510,14 @@ def _shader_dependencies(document: GraphDocument, root: GraphNode) -> set[str]:
 
 
 def _lower_film_shader(document, root, entry_point, target, thread_group, dispatch_groups,
-                       image_width, image_height):
+                       image_width, image_height, composition_extent=None):
     import nw13_film
     dependencies = tuple(sorted(_shader_dependencies(document, root)))
     try:
         hlsl = nw13_film.emit(
             document, root, entry_point=entry_point, thread_group=thread_group,
             dispatch_groups=dispatch_groups, width=image_width, height=image_height,
+            composition_extent=composition_extent,
         )
     except (KeyError, ValueError, TypeError, OSError) as error:
         diagnostics = getattr(error, "diagnostics", []) or [
@@ -2539,8 +2540,9 @@ def lower_to_fused_hlsl(
     dispatch_groups: tuple[int, int, int] | None = None,
     image_width: int | None = None,
     image_height: int | None = None,
+    composition_extent: tuple[int, int] | None = None,
 ) -> tuple[list[GeneratedShader], list[dict[str, Any]]]:
-    """Lower all reachable shader roots and return fused generated shaders."""
+    """Lower shader roots; composition_extent is internal to whole-film export."""
     diagnostics: list[dict[str, Any]] = []
     roots = _reachable_shader_roots(document)
     if not roots:
@@ -2561,7 +2563,7 @@ def lower_to_fused_hlsl(
             try:
                 generated.append(_lower_film_shader(
                     document, root, entry_point, target, thread_group, dispatch_groups,
-                    image_width, image_height,
+                    image_width, image_height, composition_extent,
                 ))
             except CompilerError as error:
                 diagnostics.extend(error.diagnostics)

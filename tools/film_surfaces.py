@@ -525,7 +525,7 @@ def shade(config, spec, tick, base, point, normal, camera_distance=None, local=N
     return _fog_color(config, tuple(base[c]*response[c] for c in range(3)), camera_distance)
 
 
-def admit_work(config, workload, rendering, policy):
+def admit_work(config, workload, rendering, policy, *, composition_output=False):
     if config is None:
         return workload
     candidates = sum(x["count"] for x in config["objects"].values())
@@ -600,11 +600,15 @@ def admit_work(config, workload, rendering, policy):
     if config["screen"] is not None:
         from film_surface_screen import scratch_bytes,entry_groups
         import nwp_package as nwp
-        width,height=rendering["width"],rendering["height"]
+        width,height=workload["raster"]
         depth=bool(config["screen"]["depth_of_field"])
         scratch=scratch_bytes(width,height,depth)
         size=workload["prepared_scene_bytes"]+scratch
-        if size>nwp.MAX_BUFFER_BYTES:
+        # Prepared scene data is already bounded separately. For the private
+        # higher-raster composition path, permit only its calculated screen
+        # banks. The native whole-film wire independently proves the exact sum.
+        limit = nwp.MAX_BUFFER_BYTES + (scratch if composition_output else 0)
+        if size>limit:
             raise ValueError("analytic surface screen scratch exceeds package buffer limit")
         extra.update(prepared_scene_bytes=size,analytic_screen_scratch_bytes=scratch)
         weight+=256+config["screen"]["ssao"]["samples"]*16

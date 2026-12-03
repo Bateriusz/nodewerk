@@ -313,8 +313,8 @@ def _decode_mask(layer, *, max_width=2048, max_height=1024):
     return w, h, data
 
 
-def _placement(layer, w, h):
-    cw, ch = CANVAS
+def _placement(layer, w, h, canvas=CANVAS):
+    cw, ch = canvas
     scale = min(ch/h, cw/w)
     center, size = layer["center"], layer["size"]
     require(len(center) == len(size) == 2 and all(math.isfinite(x) for x in [*center, *size])
@@ -323,8 +323,8 @@ def _placement(layer, w, h):
     return center[0]*cw, center[1]*ch-dy/2, dx, dy
 
 
-def _rasterize(data, w, h, left, top, dx, dy):
-    cw, ch = CANVAS
+def _rasterize(data, w, h, left, top, dx, dy, *, canvas=CANVAS):
+    cw, ch = canvas
     x0,y0=math.ceil(left-.5),math.ceil(top-.5)
     width,height=math.ceil(left+dx-.5)-x0,math.ceil(top+dy-.5)-y0
     require(0<=x0<x0+width<=cw and 0<=y0<y0+height<=ch,"title lies outside the authored canvas")
@@ -343,9 +343,9 @@ def _rasterize(data, w, h, left, top, dx, dy):
     return (x0,y0,width,height),mask
 
 
-def title_pixels(layer):
+def title_pixels(layer, canvas=CANVAS):
     w, h, data = _decode_mask(layer)
-    return _rasterize(data, w, h, *_placement(layer, w, h))
+    return _rasterize(data, w, h, *_placement(layer, w, h, canvas), canvas=canvas)
 
 
 def ink_bounds(rect, mask):
@@ -361,9 +361,9 @@ def ink_bounds(rect, mask):
     return x+left, y+top, x+right, y+bottom
 
 
-def title_output_pixels(title):
+def title_output_pixels(title, canvas=CANVAS):
     if title.text is None:
-        return title_pixels(title.asset)
+        return title_pixels(title.asset, canvas)
     atlas = title.glyphs
     refw, refh, reference = _decode_mask(title.asset)
     require(isinstance(atlas, dict) and atlas.get("format") == "nw20.outro-glyphs"
@@ -381,10 +381,10 @@ def title_output_pixels(title):
     loaded = {c:_decode_mask(letters[c], max_width=256, max_height=refh)
               for c in set(title.text) - {" "}}
     require(all(glyph[1] == refh for glyph in loaded.values()), "mirrored glyphs must share the source baseline")
-    left, top, dx, dy = _placement(title.asset, refw, refh)
+    left, top, dx, dy = _placement(title.asset, refw, refh, canvas)
     pixels_per_texel = dx/refw
     columns = sum(space if c == " " else loaded[c][0] for c in title.text)+tracking*(len(title.text)-1)
-    require(0 < columns <= CANVAS[0]/pixels_per_texel,
+    require(0 < columns <= canvas[0]/pixels_per_texel,
             "mirrored caption exceeds the authored canvas")
     strip = bytearray(columns*refh)
     at = 0
@@ -399,12 +399,13 @@ def title_output_pixels(title):
     # Evaluate both on their original vertical/pixel phase. Translate the new
     # mask an integer number of pixels so the *visible* margins, not transparent
     # texture padding, match. The white blend/fade is identical for both rows.
-    rect, mask = _rasterize(strip, columns, refh, left % 1, top, columns*pixels_per_texel, dy)
+    rect, mask = _rasterize(strip, columns, refh, left % 1, top, columns*pixels_per_texel, dy,
+                            canvas=canvas)
     x0, y0, w, h = rect
-    old_rect, old_mask = title_pixels(title.asset)
+    old_rect, old_mask = title_pixels(title.asset, canvas)
     old_left, _, old_right, _ = ink_bounds(old_rect, old_mask)
     new_left, _, new_right, _ = ink_bounds(rect, mask)
-    offset = CANVAS[0] - old_left - new_right
-    require(old_right <= new_left+offset and 0 <= x0+offset and x0+offset+w <= CANVAS[0],
+    offset = canvas[0] - old_left - new_right
+    require(old_right <= new_left+offset and 0 <= x0+offset and x0+offset+w <= canvas[0],
             "mirrored caption overlaps the original title or leaves the canvas")
     return (x0+offset, y0, w, h),mask

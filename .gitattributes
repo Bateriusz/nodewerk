@@ -118,6 +118,7 @@ src/cube/*.cpp text eol=lf
 src/cube/*.h text eol=lf
 tools/nw20_player_assets.py text eol=lf
 docs/nw20/playback.md text eol=lf
+docs/nw20/native-resolution-profiles.md text eol=lf
 tests/test_nw20_player_assets.py text eol=lf
 
 # Packed film scalar-map wire tests are byte-sensitive on Windows.

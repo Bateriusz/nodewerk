@@ -138,6 +138,18 @@ struct PlayerAllocationStats {
     bool post_initialization_allocation_violation = false;
 };
 
+#if NW_PACKAGE_AUDIO
+// Measured native resources, never a copy of the requested PlayerConfig.
+// A DXGI process budget/usage sample may be unavailable even on a real device.
+struct NativePresentationSnapshot {
+    std::uint64_t output_buffer_bytes = 0, display_width = 0, backbuffer_width = 0;
+    std::uint32_t display_height = 0, backbuffer_height = 0, buffer_count = 0;
+    std::uint32_t source_width = 0, source_height = 0;
+    std::uint64_t local_usage = 0, local_budget = 0;
+    bool local_memory_queried = false, software_adapter = false;
+};
+#endif
+
 struct PlatformState;
 
 class PackagePlayer {
@@ -157,6 +169,7 @@ public:
     ExitCode renderAtTick(std::uint64_t tick);
 #if NW_PACKAGE_AUDIO
     void* playback_window_handle() const noexcept;
+    bool queryNativePresentation(NativePresentationSnapshot& out) const noexcept;
 #endif
     // Reads back the exact resource target of frame.present.  Diagnostic/
     // qualification only; returns the bytes written by the package shader.

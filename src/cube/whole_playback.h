@@ -13,6 +13,28 @@ namespace cube {
 constexpr int kWholeFilmResource = 100;
 constexpr std::uint32_t kSilentCodaTicks = 96'000;
 
+struct Extent {
+    std::uint64_t w = 0, h = 0;
+    constexpr bool operator==(const Extent&) const noexcept = default;
+};
+constexpr bool SupportedNativeProfile(Extent e) noexcept {
+    return e == Extent{1920,1080} || e == Extent{2560,1440} || e == Extent{3840,2160};
+}
+// All inputs are independent observations. A successful Present on a smaller
+// desktop may be natively sized but clipped; desktop coverage is separate.
+constexpr bool NativeExtentMatches(Extent wanted, Extent render, std::uint64_t rgba32fBytes,
+                                   Extent display, Extent back, Extent source, Extent client) noexcept {
+    return SupportedNativeProfile(wanted) && render == wanted && display == wanted &&
+           back == wanted && source == wanted && client == wanted &&
+           rgba32fBytes == wanted.w * wanted.h * 16u;
+}
+struct Bounds { std::int64_t left, top, right, bottom; };
+constexpr bool FitsMonitor(Bounds client, Bounds monitor) noexcept {
+    return client.right > client.left && client.bottom > client.top &&
+           client.left >= monitor.left && client.top >= monitor.top &&
+           client.right <= monitor.right && client.bottom <= monitor.bottom;
+}
+
 template<class Cue>
 constexpr bool ValidTimeline(std::span<const Cue> cueSchedule, std::uint32_t audioEndTick,
                              std::uint32_t filmEndTick) noexcept {

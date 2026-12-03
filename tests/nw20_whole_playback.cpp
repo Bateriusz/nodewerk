@@ -19,6 +19,24 @@ constexpr std::uint32_t end = 40 + cube::kSilentCodaTicks;
 static_assert(cube::ValidTimeline(view, 40, end));
 
 int run() {
+    constexpr cube::Extent fhd{1920,1080}, qhd{2560,1440}, uhd{3840,2160};
+    for (auto e : {fhd,qhd,uhd}) {
+        const auto bytes = e.w * e.h * 16u;
+        assert(cube::NativeExtentMatches(e,e,bytes,e,e,e,e));
+        assert(!cube::NativeExtentMatches(e,e,bytes-4,e,e,e,e));
+        const cube::Extent wrong{e.w / 2,e.h / 2};
+        assert(!cube::NativeExtentMatches(e,wrong,bytes,e,e,e,e));
+        assert(!cube::NativeExtentMatches(e,e,bytes,wrong,e,e,e));
+        assert(!cube::NativeExtentMatches(e,e,bytes,e,wrong,e,e));
+        assert(!cube::NativeExtentMatches(e,e,bytes,e,e,wrong,e));
+        assert(!cube::NativeExtentMatches(e,e,bytes,e,e,e,wrong));
+    }
+    static_assert(!cube::SupportedNativeProfile({UINT64_MAX,0}));
+    // Monitor origins can be negative, and a large centered popup clipped on
+    // both sides still has a perfectly valid UHD DXGI resource/client.
+    static_assert(cube::FitsMonitor({-3840,-50,0,2110},{-3840,-50,0,2110}));
+    static_assert(!cube::FitsMonitor({-960,-540,2880,1620},{0,0,1920,1080}));
+    static_assert(!cube::FitsMonitor({0,0,0,0},{0,0,1920,1080}));
     using cube::Step;
     cube::PlaybackCursor<Cue> normal(view, 40, end);
     const auto first = normal.plan(0);

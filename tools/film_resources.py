@@ -135,7 +135,13 @@ def frame_work(scene):
 
 def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report,box_generator):
     policy_=policy(rendering)
-    require("RGBA32F raster bytes",dispatch.width*dispatch.height*16,min(policy_["max_surface_bytes"],nwp.MAX_BUFFER_BYTES),
+    raster_bytes = dispatch.width * dispatch.height * 16
+    limit = min(policy_["max_surface_bytes"], nwp.MAX_BUFFER_BYTES)
+    if dispatch.composition_output:
+        # The private composition caller has already checked the exact
+        # raster profile. Preserve any explicit authored lower allowance.
+        limit = min(rendering.get("resource_budget", {}).get("max_surface_bytes", raster_bytes), raster_bytes)
+    require("RGBA32F raster bytes", raster_bytes, limit,
             "reduce the actual raster or select a backend/resource budget that holds the surface")
     radius=effects.get("bloom",{}).get("radius",0)
     fields={}

@@ -120,7 +120,7 @@ def _weighted_color(taps,read,extent,x,y):
     return (*(v/denominator for v in total),opacity)
 
 
-def compose(profile,width,height,color,depth,quarter_depth):
+def compose(profile,width,height,color,depth,quarter_depth,*,reference_scale=1):
     """Return a lazily evaluated full-resolution pixel function.
 
     `quarter_depth` is the separate low-res geometry-depth rendering,
@@ -132,8 +132,12 @@ def compose(profile,width,height,color,depth,quarter_depth):
         raise ValueError("invalid depth of field extent")
     half=tuple((n+1)//2 for n in full)
     quarter=tuple((n+3)//4 for n in full)
-    mk=kernel(profile.medium_radius*.5)
-    lk=kernel(profile.large_radius*.25)
+    def scaled(taps):
+        # Keep the authored radial weights and center flag. Enlarging the
+        # radius passed to the fixed 7x7 kernel would be clipped at +/-3.
+        return tuple((dx*reference_scale,dy*reference_scale,w,c) for dx,dy,w,c in taps)
+    mk=scaled(kernel(profile.medium_radius*.5))
+    lk=scaled(kernel(profile.large_radius*.25))
 
     @lru_cache(None)
     def half_seed(x,y):
@@ -177,7 +181,8 @@ def compose(profile,width,height,color,depth,quarter_depth):
         # low-res geometry. Preserve its own sharper CoC in that case.
         dof=circle(profile,fullz) if _sample(blurred_depth,quarter,qx,qy)[0]>fullz else out_of_focus[3]
         sharp,small,mid,far=blend_weights(dof)
-        taps=(_sample(color,full,x+dx,y+dy) for dx,dy in ((.5,-1.5),(-1.5,-.5),(-.5,1.5),(1.5,.5)))
+        taps=(_sample(color,full,x+dx*reference_scale,y+dy*reference_scale)
+              for dx,dy in ((.5,-1.5),(-1.5,-.5),(-.5,1.5),(1.5,.5)))
         near=tuple(4./17.*sum(ch) for ch in zip(*taps,strict=True))
         medium_color=_sample(medium,half,hx,hy)
         return tuple(sharp*original[k]+small*near[k]+mid*medium_color[k]+far*out_of_focus[k] for k in range(3))

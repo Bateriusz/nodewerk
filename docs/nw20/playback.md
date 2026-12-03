@@ -1,11 +1,36 @@
 # fr-062: the cube — Nodewerk recreation
 
 Run `the-cube.exe` on Windows 11 x64 with Direct3D 12 and a stereo audio endpoint.
-The Common player presents one 1920 × 1080 borderless window. Escape
-cancels the run. The executable contains exactly one native whole-film
+The default Common player presents one 1920 × 1080 borderless window. See the
+[native profiles guide](native-resolution-profiles.md) for QHD and 4K UHD
+exports and validation. Escape cancels the run. The executable contains exactly one native whole-film
 package, with 15 cue programs, the selected B procedural NWAS v4 score, the eight original
 title masks and one remake-credit overlay. The production source is
 `productions/nw20/the_cube.nwgraph`, openable in Nodewerk Studio.
+
+The three standalone ZIPs contain `the-cube.exe` (1080p), `the-cube-1440p.exe`
+(QHD), or `the-cube-2160p.exe` (4K UHD). In all commands below, use the actual
+executable name in that ZIP. Use a matching Windows desktop mode and keep its
+window in the foreground. With a smaller desktop the native client can be
+clipped even when the backbuffer has the correct dimensions.
+
+For the exact-image check, create a fresh evidence folder and run the paired
+fixed ticks on the chosen adapter. For example, from the extracted UHD ZIP:
+
+```powershell
+$evidence = New-Item -ItemType Directory ("cube-evidence-" + (Get-Date -Format yyyyMMdd-HHmmss))
+& .\the-cube-2160p.exe --verify-native $evidence.FullName
+"NATIVE_EXIT=$LASTEXITCODE"
+& .\the-cube-2160p.exe
+"PLAYBACK_EXIT=$LASTEXITCODE"
+```
+
+The first command produces `2962292.ppm` (`c_pre_d`) and `10121165.ppm`
+(the paired outro caption), verifies real presents and records the actual
+client/backbuffer/output dimensions, monitor fit and device timings. A run
+with `--allow-software-adapter` is physical evidence only if the selected
+adapter is in fact a physical GPU; check the logged adapter. The ordinary
+run separately exercises WASAPI and natural completion.
 
 `the-cube.exe --verify-assets` checks the single embedded package, its original
 film endpoint and the embedded score without starting graphics or WASAPI.

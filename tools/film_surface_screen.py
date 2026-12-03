@@ -136,6 +136,15 @@ def specialize(source,config,literal,entry_point):
     # Preserve the group-local camera, BVH and object-cache setup/barriers.
     setup=source[primary:end]
     declarations,body=shader.split("// PRIMARY BODY\n")
+    reference_scale=config.get("reference_scale",1)
+    if reference_scale != 1:
+        from film_surfaces import _replace
+        defines+="#define SCREEN_REFERENCE_SCALE "+literal(reference_scale)+"\n"
+        declarations=_replace(declarations, "float3 rv=aoRandom[(p.x%4)+4*(p.y%4)];",
+            "uint2 authoredPixel=uint2(float2(p)/SCREEN_REFERENCE_SCALE);"
+            "float3 rv=aoRandom[(authoredPixel.x%4)+4*(authoredPixel.y%4)];")
+        declarations=_replace(declarations, "clamp(int2(p)+int2(dx,dy),",
+            "clamp(int2(p)+int2(round(float2(dx,dy)*SCREEN_REFERENCE_SCALE)),")
     depth_source=""
     if profile:=config["depth_of_field"]:
         from film_depth_of_field import kernel
@@ -149,7 +158,7 @@ def specialize(source,config,literal,entry_point):
                      "DOF_LARGE_TAPS":str(len(large))+"u"}
         defines+="".join("#define "+k+" "+v+"\n" for k,v in definitions.items())
         def array(name,values):
-            vectors=[literal((x,y,w,float(c))) for x,y,w,c in values]
+            vectors=[literal((x*reference_scale,y*reference_scale,w,float(c))) for x,y,w,c in values]
             vectors.extend(["float4(0,0,0,0)"]*(taps-len(vectors)))
             return f"static const float4 {name}[{taps}]={{"+",".join(vectors)+"};\n"
         defines+=array("dofMedium",medium)+array("dofLarge",large)
@@ -160,7 +169,11 @@ def specialize(source,config,literal,entry_point):
                               "float4 source=screenRead(p);float3 a=source.rgb*SCREEN_COLOR,b=glow*SCREEN_BLOOM_COLOR*SCREEN_BLOOM_GAIN;")
         declarations=_replace(declarations,"float4(saturate(a+b),1)","float4(saturate(a+b),source.w)")
         declarations=_replace(declarations,"float4(saturate(a+b-a*b),1)","float4(saturate(a+b-a*b),source.w)")
-        declarations+=(templates/"film_surface_dof.hlsl").read_text(encoding="utf-8")+"\n"
+        depth_filter=(templates/"film_surface_dof.hlsl").read_text(encoding="utf-8")
+        if reference_scale != 1:
+            for offset in ("float2(.5,-1.5)", "float2(-1.5,-.5)", "float2(-.5,1.5)", "float2(1.5,.5)"):
+                depth_filter=_replace(depth_filter,offset,offset+"*SCREEN_REFERENCE_SCALE")
+        declarations+=depth_filter+"\n"
         depth_source=setup.replace("void "+entry_point+"(","void FilmSurfaceDofDepth(",1)+(
             templates/"film_surface_dof_depth.hlsl").read_text(encoding="utf-8")
     return source[:start]+defines+declarations+setup+body+depth_source
@@ -172,6 +185,7 @@ def render(renderer, config, tick, action, camera, region):
     w,h=renderer.width,renderer.height
     hw,hh=(w+1)//2,(h+1)//2
     a,b=config["ssao"],config["bloom"]
+    reference_scale=config.get("reference_scale",1)
     renderer.presentation_tick=tick
     minimum=a["minimum"]
     if fade:=a.get("minimum_fade_ticks"):
@@ -213,7 +227,7 @@ def render(renderer, config, tick, action, camera, region):
         nx,ny=q(x,y)
         pos=(nx*z,ny*z,z)
         radius=max(z,8)*a["radius"]/8
-        rv=config["randoms"][(x%4)+4*(y%4)]
+        rv=config["randoms"][(int(x/reference_scale)%4)+4*(int(y/reference_scale)%4)]
         total=0.
         for v in config["samples"]:
             d=tuple(rv[i]-2*_dot(rv,v)*v[i] for i in range(3))
@@ -236,7 +250,7 @@ def render(renderer, config, tick, action, camera, region):
         weight=total=0.
         for dy in range(-3,4):
             for dx in range(-3,4):
-                xx,yy=clamp(x+dx,w),clamp(y+dy,h)
+                xx,yy=clamp(x+round(dx*reference_scale),w),clamp(y+round(dy*reference_scale),h)
                 kernel=max(0.,4-math.hypot(dx,dy))
                 normal_weight=_sat((_dot(n,raw(xx,yy)[2])-a["normal_threshold"])/(1-a["normal_threshold"]))
                 k=kernel*normal_weight
@@ -294,7 +308,7 @@ def render(renderer, config, tick, action, camera, region):
         from film_depth_of_field import compose
         qw,qh=(w+3)//4,(h+3)//4
         return compose(config["depth_of_field"],w,h,source,lambda x,y:raw(x,y)[1],
-                       lambda x,y:trace_at(x,y,qw,qh)[1])
+                       lambda x,y:trace_at(x,y,qw,qh)[1], reference_scale=reference_scale)
 
     source=lambda x,y:raw(x,y)[0]
     operations={"ao":ambient,"bloom":bloom,"dof":depth_of_field}

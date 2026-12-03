@@ -31,8 +31,15 @@ constexpr int kAudioFailed = 81;
 constexpr std::uint32_t kAtlasTag = 0x31414643; // CFA1, little endian
 constexpr std::uint32_t kFilmOutput = 2;
 constexpr std::uint32_t kAtlasRootParameter = 2;
-constexpr std::uint32_t kWidth = 1920;
-constexpr std::uint32_t kHeight = 1080;
+#if defined(NW21_RENDER_WIDTH) && defined(NW21_RENDER_HEIGHT)
+constexpr std::uint32_t kWidth = NW21_RENDER_WIDTH, kHeight = NW21_RENDER_HEIGHT;
+#elif !defined(NW21_RENDER_WIDTH) && !defined(NW21_RENDER_HEIGHT)
+constexpr std::uint32_t kWidth = 1920, kHeight = 1080; // original Full HD export
+#else
+#error Incomplete generated native dimensions
+#endif
+constexpr cube::Extent kProfile{kWidth,kHeight};
+static_assert(cube::SupportedNativeProfile(kProfile));
 constexpr std::size_t kPrimaryCues = 15;
 constexpr std::size_t kOriginalTitleOverlays = 8;
 constexpr std::size_t kSceneCount = std::size(cues);
@@ -178,6 +185,25 @@ bool verifyAtlasHeader(const nw::package::Package& package,
     return true;
 }
 
+// The same generated EXE/graph pair must pass this check without a GPU. Do
+// not infer a 16:9 orientation from the output pixel count or the CFA alone.
+bool verifyRenderProfile(const nw::package::Package& package) {
+    auto hasDimension = [&](const char* name, unsigned expected) {
+        const auto p = std::find_if(package.parameters.begin(),package.parameters.end(),
+            [name](const auto& rec){return rec.name == name;});
+        return p != package.parameters.end() && p->type == "uint" &&
+            p->phase == "initialization" && p->component_count == 1u &&
+            p->value.size() == 4u && word(p->value,0) == expected;
+    };
+    const auto output = std::find_if(package.resources.begin(),package.resources.end(),
+        [](const auto& rec){return rec.resource_id == kFilmOutput;});
+    return hasDimension("nw05.present.width",kWidth) && hasDimension("nw05.present.height",kHeight) &&
+        output != package.resources.end() && output->kind == "buffer" && output->usage == "uav" &&
+        output->format == "DXGI_FORMAT_R32_UINT" /* four packed float words per pixel */ &&
+        output->binding_slot == 0u && output->binding_space == 0u &&
+        output->size_bytes == kProfile.w * kProfile.h * 16u;
+}
+
 struct Media {
     nw::player::PackageLoadResult loaded;
     nw::audio::Song song;
@@ -194,7 +220,7 @@ bool loadMedia(Media& media) {
     }
     const auto& package = media.loaded.package;
     const auto& score = package.audio_song;
-    if (!verifyFrameProgram(package) || !verifyAtlasHeader(package, &media.closingCaption) ||
+    if (!verifyRenderProfile(package) || !verifyFrameProgram(package) || !verifyAtlasHeader(package, &media.closingCaption) ||
         !score || nw::package::Sha256Hex(*score) != scoreSha256 ||
         !nw::audio::DecodeSong(score->data(), score->size(), media.song) ||
         media.song.duration_ticks != scoreEnd) {
@@ -254,6 +280,7 @@ int verifyAssets(const Media& media) {
         std::fputs("NW20_ASSET_FAILURE=whole_film_counts_or_pcm\n", stderr);
         return static_cast<int>(Status::PackageValidationFailed);
     }
+    std::printf("NW21_PROFILE=%ux%u\n",kWidth,kHeight);
     std::printf("NW20_VERIFIED_CUES=%zu NW20_VERIFIED_TITLES=%u NW20_SILENT_FRAMES=%u\n",
                 kSceneCount, titleCount, presentationEnd - scoreEnd);
     std::printf("NW20_AUDIO_FORMAT=NWAS%u NW20_SCORE_SHA256=%s\n",media.song.version,scoreSha256);
@@ -307,6 +334,7 @@ Status present(Player& player, HWND window, std::uint64_t sample) {
     const auto frames = player.frames_presented();
     auto status = player.renderAtTick(sample);
     if (status != Status::Success) return status;
+    if (player.width() != kWidth || player.height() != kHeight) return Status::PresentationFailed;
     if (player.frames_presented() != frames + 1u) {
         status = IsIconic(window) != FALSE || IsWindowVisible(window) == FALSE ?
             Status::PresentationOccluded : Status::PresentationFailed;
@@ -314,8 +342,130 @@ Status present(Player& player, HWND window, std::uint64_t sample) {
     return status;
 }
 
+// Observe the package output, the D3D display texture, every flip buffer and
+// the HWND independently. A large borderless window is valid on a smaller
+// desktop; monitor_contains_client is a geometry fact, not a scanout claim.
+bool reportNative(const Player& player, HWND hwnd, std::uint64_t sample,
+                  const std::string& digest) {
+    nw::player::NativePresentationSnapshot actual;
+    RECT rect{};
+    MONITORINFO monitor{};
+    monitor.cbSize = static_cast<DWORD>(sizeof(monitor));
+    const auto windowDpi = GetDpiForWindow(hwnd);
+    if (!windowDpi || GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd)) !=
+        DPI_AWARENESS_PER_MONITOR_AWARE || !player.queryNativePresentation(actual) ||
+        !GetClientRect(hwnd,&rect) ||
+        rect.right <= rect.left || rect.bottom <= rect.top ||
+        !GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor)) {
+        std::fputs("NW21_NATIVE_FAILURE=unavailable_per_monitor_native_geometry\n",stderr);
+        return false;
+    }
+    POINT topLeft{rect.left,rect.top}, bottomRight{rect.right,rect.bottom};
+    if (!ClientToScreen(hwnd,&topLeft) || !ClientToScreen(hwnd,&bottomRight)) return false;
+    const auto& screen = monitor.rcMonitor;
+    const bool contained = cube::FitsMonitor({topLeft.x,topLeft.y,bottomRight.x,bottomRight.y},
+                                             {screen.left,screen.top,screen.right,screen.bottom});
+    const cube::Extent client{static_cast<std::uint64_t>(rect.right-rect.left),
+                              static_cast<std::uint64_t>(rect.bottom-rect.top)};
+    const bool native = player.present_source_geometry_explicit() &&
+        cube::NativeExtentMatches(kProfile,{player.present_source_width(),player.present_source_height()},
+            actual.output_buffer_bytes,{actual.display_width,actual.display_height},
+            {actual.backbuffer_width,actual.backbuffer_height},
+            {actual.source_width,actual.source_height},client);
+    using U64 = unsigned long long;
+    const auto& adapter = player.queried_capabilities();
+    const auto& allocations = player.allocation_stats();
+    std::printf("NW21_NATIVE=tick:%llu render:%ux%u output_rgba32f_bytes:%llu display:%llux%u "
+                "backbuffer:%llux%u buffer_count:%u dxgi_source:%ux%u client:%llux%llu per_monitor_dpi:%u "
+                "monitor:%ld,%ld,%ld,%ld monitor_contains_client:%u native_extent:%u "
+                "presented:%llu package_sha256:%s\n",
+        U64(sample),player.present_source_width(),player.present_source_height(),U64(actual.output_buffer_bytes),
+        U64(actual.display_width),actual.display_height,U64(actual.backbuffer_width),actual.backbuffer_height,
+        actual.buffer_count,actual.source_width,actual.source_height,U64(client.w),U64(client.h),windowDpi,
+        screen.left,screen.top,screen.right,screen.bottom,contained?1u:0u,native?1u:0u,
+        U64(player.frames_presented()),digest.c_str());
+    std::printf("NW21_ADAPTER=vendor:%04X device:%04X name:\"%s\" driver:%s software:%u "
+                "dedicated_capacity_bytes:%llu package_plan_bytes:%llu engine_live_resource_bytes:%llu\n",
+        static_cast<unsigned>(adapter.vendor_id),static_cast<unsigned>(adapter.device_id),
+        adapter.adapter_description.c_str(),adapter.driver_version.c_str(),actual.software_adapter?1u:0u,
+        U64(adapter.dedicated_video_memory_bytes),U64(allocations.package_plan_bytes),
+        U64(allocations.engine_resource_bytes));
+    if (actual.local_memory_queried)
+        std::printf("NW21_DXGI_LOCAL=process_usage_bytes:%llu process_budget_bytes:%llu\n",
+                    U64(actual.local_usage),U64(actual.local_budget));
+    else std::puts("NW21_DXGI_LOCAL=unavailable");
+    return native;
+}
+
 bool escape(HWND window) {
     return GetForegroundWindow() == window && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+}
+
+// CREATE_NEW prevents silently replacing a prior evidence frame. P6 is an
+// unscaled lossless RGB view of the copied RGBA8 display texture (not a
+// desktop screenshot). The logged digest covers the original RGBA bytes.
+bool captureNative(Player& player, const char* directory, std::uint32_t sample) {
+    std::vector<std::uint8_t> pixels;
+    if (player.readbackDisplayOutput(&pixels) != Status::Success ||
+        pixels.size() != kProfile.w * kProfile.h * 4u) return false;
+    const auto rgbaDigest = nw::package::Sha256Hex(pixels);
+    bool different = false;
+    std::array<std::uint8_t,3> first{pixels[0],pixels[1],pixels[2]};
+    for (std::size_t n = 0; n < pixels.size()/4; ++n) {
+        for (std::size_t k = 0; k < 3u; ++k) {
+            const auto v = pixels[4*n+k]; // compact forwards, so unread RGBA is untouched
+            different = different || v != first[k];
+            pixels[3*n+k] = v;
+        }
+    }
+    if (!different) return false; // Neither authored witness is a uniform image.
+    const std::string path = std::string(directory) + "/" + std::to_string(sample) + ".ppm";
+    const auto file = CreateFileA(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        std::fprintf(stderr,"NW21_CAPTURE_FAILURE=create_new file:%s error:%lu\n",
+                     path.c_str(),static_cast<unsigned long>(GetLastError()));
+        return false;
+    }
+    char header[64]{};
+    const int length = std::snprintf(header,sizeof(header),"P6\n%u %u\n255\n",kWidth,kHeight);
+    const auto imageBytes = static_cast<DWORD>(kProfile.w * kProfile.h * 3u);
+    DWORD written = 0;
+    const bool saved = length > 0 && static_cast<std::size_t>(length) < sizeof(header) &&
+        WriteFile(file,header,static_cast<DWORD>(length),&written,nullptr) &&
+        written == static_cast<DWORD>(length) && WriteFile(file,pixels.data(),imageBytes,&written,nullptr) &&
+        written == imageBytes;
+    const bool closed = CloseHandle(file) != FALSE;
+    if (!saved || !closed) return false;
+    std::printf("NW21_READBACK=tick:%u width:%u height:%u rgba8_sha256:%s file:%s.ppm\n",
+                sample,kWidth,kHeight,rgbaDigest.c_str(),std::to_string(sample).c_str());
+    return true;
+}
+
+int verifyNative(Player& player, nw::platform::Win32Window& window,
+                 const Media& media, const char* directory) {
+    const auto hwnd = static_cast<HWND>(window.NativeHandle());
+    constexpr std::array<std::uint32_t,2> samples{2'962'292u,10'121'165u};
+    constexpr std::array<std::size_t,2> segments{5u,14u};
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const auto sample = samples[i];
+        const auto segment = segments[i];
+        if (sample < segmentBegin(segment) || sample >= segmentEnd(segment) ||
+            (i == 1u && (!media.closingCaption || !media.closingCaption->clearly_visible(sample))))
+            return static_cast<int>(Status::PackageValidationFailed);
+        if (!window.PumpMessages() || escape(hwnd)) return static_cast<int>(Status::PresentationFailed);
+        const auto code = present(player,hwnd,sample);
+        if (code != Status::Success) return graphicsFailure(player,"native_frame",code,sample,segment);
+        if (!reportNative(player,hwnd,sample,media.loaded.package_sha256) ||
+            !captureNative(player,directory,sample))
+            return graphicsFailure(player,"native_readback_or_output",Status::ComputeVerificationFailed,
+                                   sample,segment);
+    }
+    const auto retired = player.shutdown();
+    if (retired != Status::Success)
+        return graphicsFailure(player,"native_shutdown",retired,samples.back(),segments.back());
+    std::puts("NW21_VERIFY_NATIVE=success frames:2 audio_endpoint:not_opened");
+    return 0;
 }
 
 int verifyGraphics(Player& player, nw::platform::Win32Window& window,
@@ -366,6 +516,8 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media) 
         return static_cast<int>(Status::PackageValidationFailed);
     const auto code = present(player, hwnd, 0);
     if (code != Status::Success) return graphicsFailure(player, "initial_frame", code, 0, 0);
+    if (!reportNative(player,hwnd,0,media.loaded.package_sha256))
+        return static_cast<int>(Status::PresentationFailed);
     if (!cursor.accept(0, first.segment)) return static_cast<int>(Status::ComputeVerificationFailed);
     std::printf("NW20_PRESENTED_CUE=cue:0 name:\"%s\" tick:0\n", segmentName(0));
     std::fflush(stdout);
@@ -456,7 +608,10 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media) 
 int main(int argc, char** argv) {
     const bool assetsOnly = argc == 2 && std::strcmp(argv[1], "--verify-assets") == 0;
     const bool graphics = (argc == 2 || argc == 3) && std::strcmp(argv[1], "--verify-graphics") == 0;
-    if (argc != 1 && !assetsOnly && !graphics) return static_cast<int>(Status::InvalidArguments);
+    const bool software = argc == 4 && std::strcmp(argv[3],"--allow-software-adapter") == 0;
+    const bool native = (argc == 3 || software) && std::strcmp(argv[1],"--verify-native") == 0 &&
+                        argv[2][0] != '\0';
+    if (argc != 1 && !assetsOnly && !graphics && !native) return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
         const auto* end = argv[2] + std::strlen(argv[2]);
@@ -468,6 +623,14 @@ int main(int argc, char** argv) {
     if (!loadMedia(media)) return static_cast<int>(Status::PackageValidationFailed);
     if (assetsOnly) return verifyAssets(media);
 
+    // Win32 geometry must be physical pixels even at non-100% UI scale. The
+    // GUI thread and the window it creates share per-monitor awareness;
+    // verify the actual HWND context again when observing presentation.
+    if (!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+        std::fprintf(stderr,"NW21_NATIVE_FAILURE=per_monitor_dpi_context error:%lu\n",
+                     static_cast<unsigned long>(GetLastError()));
+        return static_cast<int>(Status::WindowCreationFailed);
+    }
     nw::platform::Win32Window window;
     nw::platform::WindowConfig windowConfig;
     windowConfig.width = kWidth;
@@ -483,12 +646,15 @@ int main(int argc, char** argv) {
     config.height = windowConfig.height;
     config.presentation_window = hwnd;
     config.allow_audio_package = true;
-    config.wait_for_gpu_each_frame = graphics;
+    config.allow_software_adapter = native && software;
+    config.profile_gpu_stages = native; // real command queue timestamp spans; never normal playback
+    config.wait_for_gpu_each_frame = graphics || native;
     Player player(config);
     const auto status = player.initialize(media.loaded.package);
     if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kSegmentCount);
     media.loaded.package = {}; // PackagePlayer now owns the single decoded program.
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
+    if (native) return verifyNative(player,window,media,argv[2]);
     return graphics ? verifyGraphics(player, window, selection) : play(player, window, media);
 }

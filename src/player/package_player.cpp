@@ -7824,6 +7824,57 @@ ExitCode PackagePlayer::initializeFromFile(const char* package_path) {
 void* PackagePlayer::playback_window_handle() const noexcept {
     return platform_ ? platform_->window.NativeHandle() : nullptr;
 }
+
+bool PackagePlayer::queryNativePresentation(NativePresentationSnapshot& out) const noexcept {
+    out = {};
+#if defined(_WIN32)
+    const auto* state = platform_.get();
+    if (!initialized_ || !state || !state->display_texture || !state->adapter ||
+        !state->swapchain || !state->swapchain_valid ||
+        state->backbuffers.size() != package::kSwapChainBufferCount) return false;
+    const auto source = std::find_if(state->resources.begin(), state->resources.end(),
+        [this](const auto& slot) { return slot.resource_id == present_resource_id_; });
+    if (source == state->resources.end() || !source->resource) return false;
+    const auto buffer = source->resource->GetDesc(), display = state->display_texture->GetDesc();
+    if (buffer.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
+        display.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+        display.Format != DXGI_FORMAT_R8G8B8A8_UNORM) return false;
+    out.output_buffer_bytes = buffer.Width;
+    out.display_width = display.Width;
+    out.display_height = display.Height;
+    for (auto* backbuffer : state->backbuffers) {
+        if (!backbuffer) return false;
+        // These are the resources returned by IDXGISwapChain::GetBuffer,
+        // not the DXGI_SWAP_CHAIN_DESC1 supplied at creation.
+        const auto desc = backbuffer->GetDesc();
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
+            desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+            (out.buffer_count && (desc.Width != out.backbuffer_width ||
+                                  desc.Height != out.backbuffer_height))) return false;
+        out.backbuffer_width = desc.Width;
+        out.backbuffer_height = desc.Height;
+        ++out.buffer_count;
+    }
+    if (FAILED(state->swapchain->GetSourceSize(&out.source_width, &out.source_height))) return false;
+    DXGI_ADAPTER_DESC1 desc{};
+    if (FAILED(state->adapter->GetDesc1(&desc))) return false;
+    out.software_adapter = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+    IDXGIAdapter3* adapter3 = nullptr;
+    if (SUCCEEDED(state->adapter->QueryInterface(IID_PPV_ARGS(&adapter3))) && adapter3) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
+            out.local_usage = info.CurrentUsage;
+            out.local_budget = info.Budget;
+            out.local_memory_queried = true;
+        }
+        adapter3->Release();
+    }
+    return true;
+#else
+    return false; // Host simulation is not an observation of a presentation path.
+#endif
+}
+
 #endif
 
 void PackagePlayer::resetReconstructionHistory() noexcept {
