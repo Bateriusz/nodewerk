@@ -263,3 +263,27 @@ def test_pre_height_bundle_uses_baseline_first_and_gates_candidate_on_same_frame
     source=(ROOT/'src/cube/main.cpp').read_text()
     assert 'preCue->sequence(),"NW21_PRE_HEIGHT_HASH"' in source and 'preCue->cutoff,preCue->segment' in source
     assert "{2'400'906u,2'304'005u}" in source and "{4'090'983u,4'278'867u}" in source
+
+
+def test_post_split_preserves_actual_near_first_and_shading_math_and_requires_safe_packet():
+    import nw21_post_split_probe as post
+    film=post.composition.read(post.compiler.load_graph(ROOT/post.composition.GRAPH))
+    for cue in post.CUES:
+        data,scratch,shaders,frame=post.program(film,cue)
+        main=shaders[0].hlsl
+        trace,shade=post.sources(main)
+        assert trace.replace(post.TRACE_BODY,post.PRIMARY)==main
+        assert shade.replace(post.SHADE_BODY,post.PRIMARY)==main
+        assert 'color=direct(' not in post.TRACE_BODY and post.SHADE in post.SHADE_BODY
+        assert post.TRACE in post.TRACE_BODY and post.TRACE not in post.SHADE_BODY
+        assert 'preparedScene.Store(aoAddress(pixel.xy),packet)' in trace
+        assert 'preparedScene.Load(aoAddress(pixel.xy))' in shade
+        assert 'transported.w' in shade and 'hit.sliceTint=packet&1u' in shade
+        assert len(data) and scratch>=368+16*post.PIXELS
+        assert frame[12].operands[-1].value==cue.primary and frame[15].operands[-1].value==cue.primary+3
+        assert cue.sequence==(cue.begin-1,cue.begin,cue.tick,cue.end-1,cue.end,cue.tick)
+        with pytest.raises(ValueError,match='no-shadow'):
+            post.sources(main.replace('#define SHADOWS 0\n','#define SHADOWS 1\n'))
+        with pytest.raises(ValueError,match='untransported'):
+            post.sources(main.replace('    if(tinted)base=SURFACE_TINT;',
+                                      '    if(tinted)base=SURFACE_TINT+hit.localHit;'))

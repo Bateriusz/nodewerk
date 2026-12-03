@@ -37,13 +37,13 @@ def sealed_uhd_player(build_root,package):
     return exe
 
 
-def begin_delivery(head,*,pre_height):
+def begin_delivery(head,*,pre_height,output_name='cube-probe-delivery'):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
     if git('rev-parse',head+'^{tree}')!=tree:
         raise ValueError('planned merge tree differs from the public PR head; cannot bind existing exports')
     shipping=nw21_shipping_identity.verify(ROOT/'build',pre_height=pre_height)
-    out=ROOT/'build/cube-probe-delivery'
+    out=ROOT/'build'/output_name
     out.mkdir(parents=True,exist_ok=False)
     timings=[]
     def run(label,*args,capture=False):
@@ -126,12 +126,57 @@ def build_probe(head,dxc):
     publish_delivery(out,run,timings,receipt,'nw21-pre-height-profile.md')
 
 
+def build_post_split(head,dxc):
+    import nw21_post_split_probe as post
+
+    out,run,timings,receipt,package,package_sha,_=begin_delivery(
+        head,pre_height=True,output_name='cube-post-split-delivery')
+    assets=ROOT/'build/cube-assets-2160p'
+    start=time.monotonic()
+    probes=post.prepare(assets,assets/'nw21_probe_variants.h',dxc)
+    timings.append({'stage':'compile-post-split-deltas','seconds':round(time.monotonic()-start,3)})
+    if probes['ordinary_package_sha256']!=package_sha or set(probes['cues'])!={'post-aa','post-ab'}:
+        raise ValueError('post split receipt does not bind both cues and the ordinary UHD package')
+    target='nw_cube_probe_2160p'
+    run('configure-post-split','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
+        '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
+    run('link-post-split','cmake','--build','--preset','nw07-release','--target',target,'--parallel','2')
+    probe=ROOT/'build/nw07-release'/(target+'.exe')
+    if cube_delivery.embedded_package(probe.read_bytes())!=package:
+        raise ValueError('post split probe did not embed the exact ordinary UHD package')
+    linked=run('verify-post-split-assets',probe,'--verify-probe-assets',capture=True)
+    lines=linked.splitlines()
+    markers=[f'NW21_DIAGNOSTIC_VARIANT=post-baseline baseline_package_sha256:{package_sha} modified_shaders:0']
+    for key,cue in probes['cues'].items():
+        mode=f'{key}-split'
+        markers.append(f'NW21_DIAGNOSTIC_VARIANT={mode} baseline_package_sha256:{package_sha} modified_shaders:2')
+        if set(cue['variants'])!={f'{mode}:1',f'{mode}:{cue["primary"]["shader"]}'}:
+            raise ValueError('post split swaps only the selected primary and spare slot 1')
+        for arm,record in cue['variants'].items():
+            _,slot=arm.split(':')
+            markers.append(f'NW21_SHADER_DELTA=id:{slot} from:{record["ordinary"]} to:{record["replacement"]}')
+    actual=[line for line in lines if line.startswith(('NW21_DIAGNOSTIC_VARIANT=','NW21_SHADER_DELTA='))]
+    if (sorted(actual)!=sorted(markers) or
+            lines.count('NW21_PROBE_ASSETS=verified hardware:not_run')!=1):
+        raise ValueError('linked post split probe shader identities do not match the exact receipt')
+    (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
+    shutil.copyfile(probe,out/probe.name)
+    receipt.update(scope='post_split_diagnosis',post_probe=probes,profiles={
+        '2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
+    publish_delivery(out,run,timings,receipt,'nw21-post-split-profile.md')
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--head',required=True)
     p.add_argument('--dxc',help='Opt in to the historical probe using exact pre-promotion assets')
+    p.add_argument('--post-split',action='store_true',help='Stage the two-cue diagnostic only')
     a=p.parse_args()
-    if a.dxc is None:
+    if a.post_split:
+        if a.dxc is None:
+            p.error('--post-split requires pinned --dxc')
+        build_post_split(a.head,a.dxc)
+    elif a.dxc is None:
         build_playback(a.head)
     else:
         build_probe(a.head,a.dxc)

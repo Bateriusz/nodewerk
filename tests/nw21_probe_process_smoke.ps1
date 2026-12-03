@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -244,6 +244,151 @@ public static class ShippingCadenceFixture {
     $changed[2]=$changed[2].Replace(('f'*64),('e'*64))
     if(Add-PreHeightParity $hashRows $changed 'pre-c' $cue) { throw 'Mismatched pre-height pixels were accepted' }
     if(Add-PreHeightParity $changed $changed 'pre-c' $cue) { throw 'Mismatched re-entry pixels were accepted' }
+    # Run the new collector end-to-end without hardware. post-aa is primary
+    # dominated and gets both parity arms and the directly delimited phases;
+    # post-ab deliberately has a different top dispatch and is not split.
+    $aa=[pscustomobject]@{tick=6888904;sequence=@(6418299,6418300,6888904,7076586,7076587,6888904);
+        primary=[pscustomobject]@{instruction=561;shader=148};present=621;spare_shader=1;
+        dispatches=@([pscustomobject]@{instruction=557;shader=149},
+                     [pscustomobject]@{instruction=561;shader=148},[pscustomobject]@{instruction=618;shader=228});variants=@{
+        'post-aa-split:1'=@{ordinary=('a'*64);replacement=('b'*64)};
+        'post-aa-split:148'=@{ordinary=('c'*64);replacement=('d'*64)}}}
+    $ab=[pscustomobject]@{tick=7273384;sequence=@(7076586,7076587,7273384,7734874,7734875,7273384);
+        primary=[pscustomobject]@{instruction=636;shader=169};present=677;spare_shader=1;
+        dispatches=@([pscustomobject]@{instruction=632;shader=170},
+                     [pscustomobject]@{instruction=636;shader=169},[pscustomobject]@{instruction=674;shader=228});variants=@{
+        'post-ab-split:1'=@{ordinary=('a'*64);replacement=('e'*64)};
+        'post-ab-split:169'=@{ordinary=('f'*64);replacement=('0'*64)}}}
+    function New-PostFixture($Cue,[string]$Arm,[bool]$Parity) {
+        $tick=$Cue.tick
+        $split=$Arm -ne 'post-baseline'
+        $rows=[System.Collections.Generic.List[string]]::new()
+        $adds=if($split) { 2 } else { 0 }
+        $rows.Add("NW21_DIAGNOSTIC_VARIANT=$Arm baseline_package_sha256:$sha modified_shaders:$adds")
+        if($split) {
+            foreach($entry in $Cue.variants.GetEnumerator()) {
+                $slot=$entry.Key.Split(':')[1]
+                $rows.Add("NW21_SHADER_DELTA=id:$slot from:$($entry.Value.ordinary) to:$($entry.Value.replacement)")
+            }
+        }
+        $first=if($Parity) { $Cue.sequence[0] } else { $tick }
+        $rows.Add($native.Replace('tick:0',"tick:$first"))
+        $rows.Add('NW21_ADAPTER=vendor:10DE device:2C05 name:"NVIDIA GeForce RTX 5070 Ti" driver:fixture software:0 fixture:1')
+        if($Parity) {
+            for($i=0;$i -lt 6;$i++) {
+                $digest=(('012345'[($i%5)]).ToString()*64)
+                if($i -eq 5) { $digest='2'*64 }
+                $rows.Add("NW21_POST_SPLIT_HASH=index:$i tick:$($Cue.sequence[$i]) rgba8_sha256:$digest")
+            }
+            return $rows
+        }
+        for($i=0;$i -lt 9;$i++) {
+            $start=1700000000000000000L+$i*100000000L
+            $finish=$start+67000000L
+            $at=$start
+            $rows.Add("NW_GPU_STAGE_V1=$i,$tick,frame,4294967295,0,$tick,$start,$finish,1000000000")
+            for($j=0;$j -lt $Cue.dispatches.Count;$j++) {
+                $slot=$Cue.dispatches[$j]
+                $stages=@('dispatch')
+                $ids=@($slot.shader)
+                $costs=@(100000L)
+                if($j -eq 1) {
+                    if($split) {
+                        $stages=@('post_trace','post_handoff','post_shade');$ids=@($slot.shader,0,1)
+                        $costs=@(21000000L,2500000L,12000000L)
+                    } elseif($tick -eq 6888904) { $costs=@(60000000L) }
+                    else { $costs=@(19000000L) }
+                    if($i -lt 2) { $costs[0]+=100000L }
+                } elseif($j -eq 2 -and $tick -eq 7273384) { $costs=@(39000000L) }
+                for($k=0;$k -lt $stages.Count;$k++) {
+                    $stop=$at+$costs[$k]
+                    $rows.Add("NW_GPU_STAGE_V1=$i,$tick,$($stages[$k]),$($slot.instruction),$($ids[$k]),$tick,$at,$stop,1000000000")
+                    $at=$stop
+                }
+            }
+            foreach($stage in @('display_dispatch','display_copy')) {
+                $stop=$at+10000L
+                $rows.Add("NW_GPU_STAGE_V1=$i,$tick,$stage,$($Cue.present),0,$tick,$at,$stop,1000000000")
+                $at=$stop
+            }
+            $rows.Add("NW21_WARM_SAMPLE=tick:$tick index:$i measured:$([int]($i -ge 2))")
+        }
+        return $rows
+    }
+    $post=@(
+        @{argv='--profile-post-split,post-aa,post-baseline';rows=@(New-PostFixture $aa 'post-baseline' $false)},
+        @{argv='--profile-post-split,post-ab,post-baseline';rows=@(New-PostFixture $ab 'post-baseline' $false)},
+        @{argv='--verify-post-split,post-aa,post-baseline';rows=@(New-PostFixture $aa 'post-baseline' $true)},
+        @{argv='--verify-post-split,post-aa,post-aa-split';rows=@(New-PostFixture $aa 'post-aa-split' $true)},
+        @{argv='--profile-post-split,post-aa,post-aa-split';rows=@(New-PostFixture $aa 'post-aa-split' $false)}
+    )
+    $summary.Clear()
+    $hashRows=$post[2].rows.Clone()
+    $mismatch=$hashRows.Clone()
+    $mismatch[-1]=$mismatch[-1].Replace(('2'*64),('a'*64))
+    if(Add-PostSplitParity $mismatch $mismatch 'post-aa' $aa) { throw 'Lost post-cue re-entry parity gate' }
+    $bad=$post[4].rows.Clone()
+    $bad[8]=$bad[8].Replace(',post_handoff,',',post_shade,')
+    try {
+        $null=Add-PostSplitTimings $bad 'tampered order' $aa $true
+        throw 'Out-of-order phases were accepted'
+    } catch { if($_.Exception.Message -notlike '*invalid GPU timestamp or stage order*') { throw } }
+    $probeDir=Join-Path $temp 'post-split-collector'
+    $null=New-Item -ItemType Directory -Path $probeDir
+    $postScript=Join-Path $probeDir 'run-nw21-probes.ps1'
+    $postExe=Join-Path $probeDir 'nw_cube_probe_2160p.exe'
+    Copy-Item -LiteralPath $source -Destination $postScript
+    $switch=foreach($item in $post) {
+        'case "'+$item.argv+'":'
+        $item.rows | ForEach-Object { 'Console.WriteLine(@"'+$_.Replace('"','""')+'");' }
+        'return 0;'
+    }
+    $entry=@"
+using System;
+public static class PostSplitFixture {
+    public static int Main(string[] args) {
+        switch (String.Join(",", args)) {
+        $($switch -join [Environment]::NewLine)
+        default: return 23;
+        }
+    }
+}
+"@
+    Add-Type -TypeDefinition $entry -OutputAssembly $postExe -OutputType ConsoleApplication
+    @{schema=1;pr=70;pr_head=('c'*40);scope='post_split_diagnosis';script_sha256=(Get-NW21Sha256 $postScript);
+        profiles=@{'2160p'=@{probe_exe_sha256=(Get-NW21Sha256 $postExe);production_nwp_sha256=$sha}};
+        post_probe=@{ordinary_package_sha256=$sha;cues=@{'post-aa'=$aa;'post-ab'=$ab}}} |
+        ConvertTo-Json -Depth 9 | Set-Content -LiteralPath (Join-Path $probeDir 'build-receipt.json') -Encoding ASCII
+    $out=Join-Path $temp 'post.out'
+    $err=Join-Path $temp 'post.err'
+    $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $probeDir $out $err
+    try {
+        if((Complete-NW21ProbeChild $collect 30000 'post split owner command') -ne 0) {
+            throw "Post split collector returned an error: $([IO.File]::ReadAllText($err))"
+        }
+    } finally { Stop-NW21ProbeChild $collect }
+    $zips=@(Get-ChildItem -LiteralPath $probeDir -Filter 'nw21-result-*.zip')
+    if($zips.Count -ne 1 -or $zips[0].Length -ge 131072) { throw 'Expected one compact post split result archive' }
+    $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+    try {
+        $entries=@($archive.Entries | ForEach-Object FullName | Sort-Object)
+        $wanted=@('build-receipt.json','summary.json')
+        foreach($case in @('post-aa-ordinary','post-ab-ordinary','post-aa-parity-ordinary','post-aa-parity-split','post-aa-phase-timing')) {
+            $wanted+=@("$case.log","$case.stderr.log")
+        }
+        if(($entries -join ',') -cne (($wanted | Sort-Object) -join ',')) { throw 'Unexpected post split child or output file' }
+        $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
+        try { $received=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        $gates=@($received | Where-Object kind -ceq 'post_split_dominance')
+        $phases=@($received | Where-Object { $_.kind -ceq 'post_split_gpu_ms' -and $_.stage -cmatch '^post_' })
+        if($received[-1].scope -cne 'post_split_diagnosis' -or -not $received[-1].success -or
+           $gates.Count -ne 2 -or -not $gates[0].run_split -or $gates[1].run_split -or
+           $phases.Count -ne 3 -or $phases[0].median_ms -ne 21 -or $phases[1].median_ms -ne 2.5 -or
+           $phases[2].median_ms -ne 12 -or @($phases | Where-Object count -ne 7).Count) {
+            throw 'Post split owner command did not report only parity-gated direct phase measurements'
+        }
+    } finally { $archive.Dispose() }
+    Write-Output 'NW21_WINPS51_POST_SPLIT=ordinary_first,exact_stage_order,full_frame_reentry,three_direct_spans,one_command_zip'
     Write-Output 'NW21_WINPS51_PRE_HEIGHT=warm_exclusions,exact_timestamp_math,two_ticks,full_frame_reentry_gate'
     Write-Output 'NW21_WINPS51_SHIPPING_CADENCE=native_4096_desktop,integer_qpc,same_cue_and_windows,p50_p95,fail_closed,one_command_zip'
     Write-Output 'NW21_WINPS51_C_BREAK_AGGREGATION=two_ticks,seven_samples,prepare_primary,transition_parity'

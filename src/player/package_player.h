@@ -56,6 +56,10 @@ struct PlayerConfig {
     // bookkeeping in place while omitting later shader dispatches.
     std::uint32_t diagnostic_dispatch_cutoff = UINT32_MAX;
     bool diagnostic_software_adapter_only = false;
+    // Opt-in native UHD Cube probe: the named primary records real
+    // intersections into its existing UAVs; the spare shader shades those
+    // records in a second dispatch. UINT32_MAX leaves the schedule untouched.
+    std::uint32_t diagnostic_post_split_instruction = UINT32_MAX;
 #endif
     // Diagnostic seam: force IDXGISwapChain3::Present to fail after the frame
     // command list has been submitted, exercising retirement-fence handling.

@@ -93,7 +93,8 @@ if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '
 $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
 $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('c_break_playback','ordinary_uhd_playback')
 $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
-$heights = if($focus -or $playback -or $preHeight) { @(2160) } else { @(1080,1440,2160) }
+$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'post_split_diagnosis'
+$heights = if($focus -or $playback -or $preHeight -or $postSplit) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"
     $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
@@ -106,6 +107,7 @@ $work = (New-Item -ItemType Directory -Path (Join-Path $root $runName)).FullName
 $return = (New-Item -ItemType Directory -Path (Join-Path $work 'return')).FullName
 Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $return 'build-receipt.json')
 $summary = [System.Collections.Generic.List[object]]::new()
+$postAdapterIdentity=$null
 function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$CollectPresent=$false,[bool]$ExpectNative=$true) {
     $bin = if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${Height}p.exe" }
     $out = Join-Path $return "$Case.log"
@@ -131,12 +133,13 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
         }
         $lines = @(Get-Content -LiteralPath $out)
         if((-not $playback -and -not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=')) -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
-        if($preHeight) {
+        if($preHeight -or $postSplit) {
             $arm=$Arguments[2]
+            $baseArm=if($postSplit) { 'post-baseline' } else { 'pre-height-baseline' }
             $expected=@()
-            if($arm -ne 'pre-height-baseline') {
+            if($arm -cne $baseArm) {
                 $key=$Arguments[1]
-                $map=$receipt.height_probe.cues.$key.variants
+                $map=if($postSplit) { $receipt.post_probe.cues.$key.variants } else { $receipt.height_probe.cues.$key.variants }
                 $expected=@($map.PSObject.Properties | Where-Object { $_.Name -clike "${arm}:*" })
                 if($expected.Count -ne 2) { throw "$Case lacks the expected DXIL identities" }
             }
@@ -149,6 +152,22 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
                 $slot=$record.Name.Split(':')[1]
                 $delta="NW21_SHADER_DELTA=id:$slot from:$($record.Value.ordinary) to:$($record.Value.replacement)"
                 if(@($lines -ceq $delta).Count -ne 1) { throw "$Case has a stale or incorrect shader replacement" }
+            }
+            if($postSplit) {
+                $native=@($lines -cmatch '^NW21_NATIVE=')
+                $adapter=@($lines -cmatch '^NW21_ADAPTER=')
+                $cue=$receipt.post_probe.cues.($Arguments[1])
+                $firstTick=if($Arguments[0] -ceq '--verify-post-split') { $cue.sequence[0] } else { $cue.tick }
+                $geometry='^NW21_NATIVE=tick:'+$firstTick+' render:3840x2160 output_rgba32f_bytes:132710400 display:3840x2160 backbuffer:3840x2160 buffer_count:\d+ dxgi_source:3840x2160 client:3840x2160 .* monitor_contains_client:1 native_extent:1 presented:[1-9]\d* package_sha256:'+$package+'$'
+                if($native.Count -ne 1 -or $native[0] -cnotmatch $geometry -or $adapter.Count -ne 1 -or
+                   $adapter[0] -cnotmatch '^NW21_ADAPTER=(vendor:[0-9A-F]{4} device:[0-9A-F]{4} name:".*" driver:[^ ]+) software:0 ') {
+                    throw "$Case is not the native hardware UHD probe at the admitted tick"
+                }
+                $identity=$Matches[1]
+                if($script:postAdapterIdentity -and $identity -cne $script:postAdapterIdentity) {
+                    throw "$Case adapter or driver differs from the first ordinary run"
+                }
+                $script:postAdapterIdentity=$identity
             }
         }
         return $lines
@@ -395,6 +414,144 @@ function Invoke-PreHeight {
         }
     }
 }
+function Add-PostSplitTimings([string[]]$Lines,[string]$Case,$Cue,[bool]$Split) {
+    $tick=[long]$Cue.tick
+    $inst=[long]$Cue.primary.instruction
+    $shader=[int]$Cue.primary.shader
+    $display=[long]$Cue.present
+    $stages=[System.Collections.Generic.List[string]]::new()
+    $stages.Add('frame/4294967295/0')
+    $previous=-1L;$found=$false
+    foreach($dispatch in @($Cue.dispatches)) {
+        $di=[long]$dispatch.instruction;$si=[int]$dispatch.shader
+        if($di -le $previous -or $si -le 0 -or $di -ge $display) { throw "$Case invalid dispatch inventory" }
+        $previous=$di
+        if($di -eq $inst -and $si -eq $shader) {
+            $found=$true
+            if($Split) {
+                $stages.Add("post_trace/$inst/$shader")
+                $stages.Add("post_handoff/$inst/0")
+                $stages.Add("post_shade/$inst/1")
+                continue
+            }
+        }
+        $stages.Add("dispatch/$di/$si")
+    }
+    if(-not $found -or $stages.Count -lt 3) { throw "$Case incomplete dispatch inventory" }
+    $stages.Add("display_dispatch/$display/0")
+    $stages.Add("display_copy/$display/0")
+    $samples=@($Lines -cmatch '^NW21_WARM_SAMPLE=')
+    $gpu=@($Lines -cmatch '^NW_GPU_STAGE_V1=')
+    if($samples.Count -ne 9 -or $gpu.Count -ne 9*$stages.Count) { throw "$Case incomplete warm frames or timestamp inventory" }
+    $all=@{};$frameId=-1L
+    [decimal]$frequency=0;[decimal]$previousFrameEnd=0
+    for($sample=0;$sample -lt 9;$sample++) {
+        $measured=[int]($sample -ge 2)
+        if($samples[$sample] -cne "NW21_WARM_SAMPLE=tick:$tick index:$sample measured:$measured") {
+            throw "$Case incorrect warm sample order or retained range"
+        }
+        [decimal]$frameEnd=0;[decimal]$previousEnd=0
+        for($i=0;$i -lt $stages.Count;$i++) {
+            $line=$gpu[$sample*$stages.Count+$i]
+            if($line -cnotmatch '^NW_GPU_STAGE_V1=(\d+),(\d+),([a-z_]+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$') {
+                throw "$Case malformed GPU timestamp"
+            }
+            $frame=[long]$Matches[1];$key="$($Matches[3])/$($Matches[4])/$($Matches[5])"
+            $begin=[decimal]$Matches[7];$end=[decimal]$Matches[8];$rate=[decimal]$Matches[9]
+            if([long]$Matches[2] -ne $tick -or [long]$Matches[6] -ne $tick -or
+               $key -cne $stages[$i] -or $end -lt $begin -or $rate -le 0 -or
+               ($frequency -ne 0 -and $frequency -ne $rate)) { throw "$Case invalid GPU timestamp or stage order" }
+            $frequency=$rate
+            if($i -eq 0) {
+                if(($sample -gt 0 -and $frame -ne $frameId+1) -or $end -eq $begin -or
+                   $begin -lt $previousFrameEnd) { throw "$Case invalid whole-frame interval" }
+                $frameId=$frame;$frameEnd=$end;$previousEnd=$begin;$previousFrameEnd=$end
+            } else {
+                if($frame -ne $frameId -or $begin -lt $previousEnd -or $end -gt $frameEnd) {
+                    throw "$Case unbound or overlapping measure"
+                }
+                $previousEnd=$end
+            }
+            if($measured) {
+                if(-not $all.ContainsKey($key)) { $all[$key]=[System.Collections.Generic.List[double]]::new() }
+                $all[$key].Add(1000.0*[double]($end-$begin)/[double]$rate)
+            }
+        }
+    }
+    $rows=foreach($key in $stages) {
+        $fields=$key.Split('/')
+        $v=@($all[$key] | Sort-Object)
+        if($v.Count -ne 7) { throw "$Case incomplete retained GPU stage $key" }
+        [pscustomobject]@{kind='post_split_gpu_ms';case=$Case;tick=$tick;stage=$fields[0];
+            instruction=[long]$fields[1];shader=[int]$fields[2];count=$v.Count;
+            median_ms=$v[3];min_ms=$v[0];max_ms=$v[6]}
+    }
+    foreach($row in $rows) { $summary.Add($row) }
+    return $rows
+}
+function Add-PostSplitParity([string[]]$Baseline,[string[]]$Candidate,[string]$Key,$Cue) {
+    $seq=@($Cue.sequence)
+    if($seq.Count -ne 6 -or $seq[2] -ne $Cue.tick -or $seq[5] -ne $Cue.tick -or
+       $seq[0]+1 -ne $seq[1] -or $seq[3]+1 -ne $seq[4] -or
+       $seq[1] -ge $Cue.tick -or $Cue.tick -ge $seq[3]) { throw "$Key invalid parity window" }
+    $a=@($Baseline -cmatch '^NW21_POST_SPLIT_HASH=')
+    $b=@($Candidate -cmatch '^NW21_POST_SPLIT_HASH=')
+    if($a.Count -ne 6 -or $b.Count -ne 6) { throw "$Key incomplete full-frame parity sequence" }
+    $same=$true;$firstA='';$firstB=''
+    for($i=0;$i -lt 6;$i++) {
+        $pattern="^NW21_POST_SPLIT_HASH=index:$i tick:$($seq[$i]) rgba8_sha256:([a-f0-9]{64})$"
+        $x=[regex]::Match($a[$i],$pattern)
+        $y=[regex]::Match($b[$i],$pattern)
+        if(-not $x.Success -or -not $y.Success) { throw "$Key invalid full-frame parity row $i" }
+        $before=$x.Groups[1].Value;$after=$y.Groups[1].Value
+        if($i -eq 2) { $firstA=$before;$firstB=$after }
+        $equal=$before -ceq $after
+        $same=$same -and $equal -and ($i -ne 5 -or ($before -ceq $firstA -and $after -ceq $firstB))
+        $summary.Add([ordered]@{kind='post_split_parity';cue=$Key;index=$i;tick=$seq[$i];
+            ordinary=$before;split=$after;equal=$equal})
+    }
+    return $same
+}
+function Invoke-PostSplit {
+    if($PresentMon -or $KeepFullFrames) { throw 'This focused bundle uses neither PresentMon nor frame dumps' }
+    if($receipt.post_probe.ordinary_package_sha256 -cne $receipt.profiles.'2160p'.production_nwp_sha256) {
+        throw 'The post split baseline is not the ordinary UHD package'
+    }
+    $selections=[ordered]@{'post-aa'=@(6888904,561,148);'post-ab'=@(7273384,636,169)}
+    $needsSplit=@{}
+    foreach($key in $selections.Keys) {
+        $cue=$receipt.post_probe.cues.$key
+        $tuple=$selections[$key]
+        if($cue.tick -ne $tuple[0] -or $cue.primary.instruction -ne $tuple[1] -or $cue.primary.shader -ne $tuple[2] -or
+           $cue.spare_shader -ne 1) { throw "$key does not match the admitted cue and split" }
+        $case="$key-ordinary"
+        $lines=Invoke-Cube 2160 $case @('--profile-post-split',$key,'post-baseline')
+        $rows=@(Add-PostSplitTimings $lines $case $cue $false)
+        $frame=@($rows | Where-Object { $_.stage -ceq 'frame' })[0]
+        $top=@($rows | Where-Object { $_.stage -ceq 'dispatch' } |
+            Sort-Object -Property @{Expression='median_ms';Descending=$true},instruction)[0]
+        $share=$top.median_ms/$frame.median_ms
+        $needsSplit[$key]=$top.instruction -eq $tuple[1] -and $top.shader -eq $tuple[2] -and $share -ge 0.5
+        $summary.Add([ordered]@{kind='post_split_dominance';cue=$key;tick=$cue.tick;top_shader=$top.shader;
+            top_instruction=$top.instruction;share_of_frame_medians=$share;run_split=$needsSplit[$key]})
+    }
+    foreach($key in $selections.Keys) {
+        if(-not $needsSplit[$key]) { continue }
+        $cue=$receipt.post_probe.cues.$key
+        $mode="$key-split"
+        $a=Invoke-Cube 2160 "$key-parity-ordinary" @('--verify-post-split',$key,'post-baseline')
+        $b=Invoke-Cube 2160 "$key-parity-split" @('--verify-post-split',$key,$mode)
+        if(-not (Add-PostSplitParity $a $b $key $cue)) {
+            $summary.Add([ordered]@{kind='post_split_not_timed';cue=$key;reason='full-frame or re-entry parity mismatch'})
+            continue
+        }
+        $case="$key-phase-timing"
+        $rows=Invoke-Cube 2160 $case @('--profile-post-split',$key,$mode)
+        $null=Add-PostSplitTimings $rows $case $cue $true
+        $summary.Add([ordered]@{kind='post_split_measurement';cue=$key;
+            scope='direct separate GPU dispatches; includes hit transport and a handoff barrier, not fused cost or FPS'})
+    }
+}
 function Add-BreakTimings([string[]]$Lines,[string]$Case) {
     $tickCounts=@{}
     $runs=@{}
@@ -467,6 +624,11 @@ function Add-BreakFailureWitness {
     }
 }
 try {
+    if($postSplit) {
+        Invoke-PostSplit
+        $summary.Add([ordered]@{kind='complete';success=$true;scope='post_split_diagnosis'})
+        return
+    }
     if($preHeight) {
         Invoke-PreHeight
         $summary.Add([ordered]@{kind='complete';success=$true;scope='pre_height_ab'})

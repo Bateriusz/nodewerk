@@ -3497,6 +3497,10 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                         "sampled or none", "recursive", "frame_ring",
                         "GPU stage profiling requires a sampled or stateless film");
         std::uint64_t spans = 1u;
+#if NW_PACKAGE_AUDIO
+        if (config_.diagnostic_post_split_instruction != UINT32_MAX)
+            spans += 2u; // UAV handoff and shading, beyond the primary query.
+#endif
         for (const auto& op : frame_ops_) {
             switch (op.type) {
                 case FrameOp::Type::SimulationStep: spans += 2u; break;
@@ -6241,6 +6245,18 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 if (config_.headless && op.instruction_index>config_.diagnostic_dispatch_cutoff)
                     break;
 #endif
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                const bool post_split_enabled =
+                    config_.diagnostic_post_split_instruction != UINT32_MAX;
+                if (post_split_enabled && op.shader_id == 1u)
+                    return Fail(ExitCode::InvalidArguments, "profiling",
+                                "post_split_spare_shader_in_frame", "shader_id",
+                                "inactive diagnostic slot 1", "active", "renderAtTick",
+                                "the diagnostic shade slot must not execute in another cue");
+                const bool post_split = post_split_enabled &&
+                    op.instruction_index == config_.diagnostic_post_split_instruction;
+                D3D12_RESOURCE_BARRIER split_handoff[2]{};
+#endif
                 ID3D12PipelineState* pipeline = nullptr;
                 for (const auto& candidate : state->pipelines) {
                     if (candidate.shader_id == op.shader_id) {
@@ -6339,6 +6355,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     }
                     if (working == D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
                         candidate->uav_accessed_in_frame = true;
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                        if (post_split && (resource_id == 2u || resource_id == 7u)) {
+                            auto& barrier = split_handoff[resource_id == 2u ? 0u : 1u];
+                            barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                            barrier.UAV.pResource = candidate->resource;
+                        }
+#endif
                     }
                 }
                 list->SetPipelineState(pipeline);
@@ -6348,12 +6371,39 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                         op.shader_id,op.group_x,op.group_y,op.group_z);
                     std::fflush(stderr);
                 }
-                const auto dispatch_query = stage_profile.Begin(list, "dispatch",
+#if NW_PACKAGE_AUDIO
+                const char* dispatch_stage = post_split ? "post_trace" : "dispatch";
+#else
+                const char* dispatch_stage = "dispatch";
+#endif
+                const auto dispatch_query = stage_profile.Begin(list, dispatch_stage,
                     op.instruction_index, op.shader_id, composed ? tick : frame_tick);
 #endif
                 list->Dispatch(op.group_x, op.group_y, op.group_z);
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 stage_profile.End(list, dispatch_query);
+#if NW_PACKAGE_AUDIO
+                if (post_split) {
+                    const auto shade = std::find_if(state->pipelines.begin(), state->pipelines.end(),
+                        [](const auto& slot) { return slot.shader_id == 1u; });
+                    if (shade == state->pipelines.end() || !shade->pipeline_state ||
+                        !split_handoff[0].UAV.pResource || !split_handoff[1].UAV.pResource)
+                        return Fail(ExitCode::CommandListRecordingFailed, "profiling",
+                                    "post_split_not_bound", "pipeline_and_uavs",
+                                    "shade shader and both bound UAVs", "missing", "renderAtTick",
+                                    "cannot record the split primary without its exact resources");
+                    const auto handoff_query = stage_profile.Begin(list, "post_handoff",
+                        op.instruction_index, 0u, tick);
+                    list->ResourceBarrier(2u, split_handoff);
+                    stats_.uav_barrier_count += 2u;
+                    stage_profile.End(list, handoff_query);
+                    list->SetPipelineState(shade->pipeline_state);
+                    const auto shade_query = stage_profile.Begin(list, "post_shade",
+                        op.instruction_index, shade->shader_id, tick);
+                    list->Dispatch(op.group_x, op.group_y, op.group_z);
+                    stage_profile.End(list, shade_query);
+                }
+#endif
 #endif
                 break;
             }
@@ -7509,6 +7559,13 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                     "native D3D12 full player", "unavailable", "initialize",
                     "GPU stage profiling cannot run in the portable or frozen player");
 #endif
+#if NW_PACKAGE_AUDIO && (!defined(_WIN32) || NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL)
+    if (config_.diagnostic_post_split_instruction != UINT32_MAX)
+        return Fail(ExitCode::InvalidArguments, "profiling",
+                    "post_split_requires_native_full_player", "device",
+                    "native D3D12 full player", "unavailable", "initialize",
+                    "the Cube split diagnostic cannot run in the portable or frozen player");
+#endif
     if ((package_.flags & 1u) == 0u) {
         return Fail(ExitCode::PackageValidationFailed, "package_validation",
                     "package_release_flag_required", "release_flag", "1",
@@ -7704,6 +7761,57 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.diagnostic_post_split_instruction != UINT32_MAX) {
+        const auto instruction = config_.diagnostic_post_split_instruction;
+        const bool aa = instruction == 561u;
+        const auto primary = aa ? 148u : 169u;
+        const auto cue_index = aa ? 9u : 10u;
+        const auto op = std::find_if(frame_ops_.begin(), frame_ops_.end(),
+            [instruction](const auto& item) { return item.instruction_index == instruction; });
+        const auto shader_matches = [this](std::uint32_t id) {
+            return std::any_of(package_.shaders.begin(), package_.shaders.end(),
+                [id](const auto& shader) {
+                    return shader.shader_id == id && shader.root_signature_id == 1u &&
+                        shader.entry_point == "CSMain" && shader.target == "cs_6_0" &&
+                        shader.thread_group_x == 8u && shader.thread_group_y == 8u &&
+                        shader.thread_group_z == 1u;
+                });
+        };
+        const auto bound_uav = [this, op](std::uint32_t id) {
+            if (op == frame_ops_.end()) return false;
+            const auto* resource = FindPackageResource(package_, id);
+            if (!resource || resource->kind != "buffer" || resource->usage != "uav")
+                return false;
+            for (std::uint32_t i = 0; i < op->descriptor_resource_count; ++i)
+                if (op->descriptor_resources[i] == id && !op->descriptor_resource_is_srv[i])
+                    return true;
+            return false;
+        };
+        if ((instruction != 561u && instruction != 636u) || config_.headless ||
+            !config_.wait_for_gpu_each_frame || !config_.presentation_window ||
+            present_source_width_ != 3840u || present_source_height_ != 2160u ||
+            width_ != 3840u || height_ != 2160u || present_resource_id_ != 2u ||
+            !present_source_geometry_explicit_ || !package_.history.empty() ||
+            platform_->cues.size() != 15u || op == frame_ops_.end() ||
+            op->type != FrameOp::Type::Dispatch || op->shader_id != primary ||
+            op->group_x != 480u || op->group_y != 270u || op->group_z != 1u ||
+            !shader_matches(primary) || !shader_matches(1u) ||
+            !bound_uav(2u) || !bound_uav(7u) ||
+            platform_->cues[cue_index].begin != (aa ? 6'418'300u : 7'076'587u) ||
+            platform_->cues[cue_index].end != (aa ? 7'076'587u : 7'734'875u) ||
+            platform_->cues[cue_index].local != 0u ||
+            static_cast<std::size_t>(op - frame_ops_.begin()) < platform_->cues[cue_index].first ||
+            static_cast<std::size_t>(op - frame_ops_.begin()) >= platform_->cues[cue_index].past) {
+            code = Fail(ExitCode::InvalidArguments, "profiling",
+                        "post_split_schedule_invalid", "diagnostic_post_split_instruction",
+                        "exact UHD Cube primary and bound UAVs", std::to_string(instruction),
+                        "initialize", "invalid Cube diagnostic split schedule");
+            ReleasePlatform();
+            return code;
+        }
+    }
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     sampled_history_cache_ = {};
     sampled_history_reuse_enabled_ =

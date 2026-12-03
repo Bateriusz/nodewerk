@@ -635,6 +635,36 @@ constexpr std::array<HeightCue,2> preHeightCues{{
     {"pre-f",7u,3'949'723u,4'608'011u,432u,{4'090'983u,4'278'867u}},
 }};
 
+struct PostSplitCue {
+    const char* key;
+    const char* name;
+    std::size_t segment;
+    std::uint32_t begin,end,tick,instruction,shader;
+    constexpr std::array<std::uint32_t,6> sequence() const {
+        return {begin-1,begin,tick,end-1,end,tick};
+    }
+};
+constexpr std::array<PostSplitCue,2> postSplitCues{{
+    {"post-aa","c_post_aa",9u,6'418'300u,7'076'587u,6'888'904u,561u,148u},
+    {"post-ab","c_post_ab",10u,7'076'587u,7'734'875u,7'273'384u,636u,169u},
+}};
+
+bool applyPostSplit(Media& media, const PostSplitCue& cue, const char* mode, bool split) {
+    if (cue.segment >= kSceneCount || segmentBegin(cue.segment)!=cue.begin ||
+        segmentEnd(cue.segment)!=cue.end || std::strcmp(cues[cue.segment].name,cue.name)!=0)
+        return false;
+    unsigned primary=0, shade=0;
+    for (const auto& change:nw21probe::changes) {
+        if (std::strcmp(change.mode,mode)!=0) continue;
+        if (!split) return false;
+        if (change.id==cue.shader) ++primary;
+        else if (change.id==1u) ++shade;
+        else return false;
+    }
+    if (split && (primary!=1u || shade!=1u)) return false;
+    return applyProbe(media,mode);
+}
+
 int verifyHeightFrames(Player& player, nw::platform::Win32Window& window, const Media& media,
                        std::span<const std::uint32_t> sequence,const char* label) {
     const auto hwnd=static_cast<HWND>(window.NativeHandle());
@@ -899,6 +929,7 @@ int main(int argc, char** argv) {
     const bool single=argc==4 && std::strcmp(argv[1],"--capture-native-tick")==0 &&
                       parseTick(argv[2],fixedTick) && argv[3][0]!='\0';
     const bool variantCapture=argc==5 && std::strcmp(argv[1],"--capture-native-variant")==0 &&
+                              std::strncmp(argv[2],"post-",5u)!=0 &&
                               parseTick(argv[3],fixedTick) && argv[4][0]!='\0';
     const bool breakMode=argc==3 && kHeight==2160u &&
                          (std::strcmp(argv[2],"break-baseline")==0 || std::strcmp(argv[2],"break-height-cache")==0);
@@ -932,10 +963,19 @@ int main(int argc, char** argv) {
         (preTick==preCue->ticks[0] || preTick==preCue->ticks[1]);
     const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
                        (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
+    const PostSplitCue* postCue=nullptr;
+    if (argc==4 && kHeight==2160u && kWidth==3840u) {
+        for (const auto& cue:postSplitCues)
+            if (std::strcmp(argv[2],cue.key)==0) postCue=&cue;
+    }
+    const bool postSplit=postCue && std::string(postCue->key)+"-split"==argv[3];
+    const bool postRun=postCue && (postSplit || std::strcmp(argv[3],"post-baseline")==0);
+    const bool postWarm=postRun && std::strcmp(argv[1],"--profile-post-split")==0;
+    const bool postParity=postRun && std::strcmp(argv[1],"--verify-post-split")==0;
 #else
-    constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
+    constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false,postWarm=false,postParity=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -966,6 +1006,8 @@ int main(int argc, char** argv) {
         if (!applyProbe(media,mode.c_str())) return static_cast<int>(Status::PackageValidationFailed);
         return heightStageWitness(media,preTick,true,true,preCue->cutoff,preCue->segment);
     }
+    if ((postWarm || postParity) && !applyPostSplit(media,*postCue,argv[3],postSplit))
+        return static_cast<int>(Status::PackageValidationFailed);
     if ((preWarm || preParity) && !applyProbe(media,argv[3]))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((breakProbe || breakParity) && !applyProbe(media,argv[2]))
@@ -1012,8 +1054,12 @@ int main(int argc, char** argv) {
     config.presentation_window = hwnd;
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
-    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm; // real command queue timestamp spans; never normal playback
-    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity || preWarm || preParity;
+    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm || postWarm; // real command queue timestamp spans; never normal playback
+    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity || preWarm || preParity || postWarm || postParity;
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    if ((postWarm || postParity) && postSplit)
+        config.diagnostic_post_split_instruction=postCue->instruction;
+#endif
     Player player(config);
     const auto status = player.initialize(media.loaded.package);
     if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kSegmentCount);
@@ -1028,6 +1074,11 @@ int main(int argc, char** argv) {
     if (breakParity) return verifyBreakFrames(player,window,media);
     if (preWarm) return profileWarm(player,window,media,preCue->ticks);
     if (preParity) return verifyHeightFrames(player,window,media,preCue->sequence(),"NW21_PRE_HEIGHT_HASH");
+    if (postWarm) {
+        const std::array sample{postCue->tick};
+        return profileWarm(player,window,media,sample);
+    }
+    if (postParity) return verifyHeightFrames(player,window,media,postCue->sequence(),"NW21_POST_SPLIT_HASH");
     if (cadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);
