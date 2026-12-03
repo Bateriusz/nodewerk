@@ -1,4 +1,4 @@
-"""Stage PR #70's sealed UHD production player and its opt-in cadence collector."""
+"""Stage PR #70's opt-in cue probe on the exact sealed UHD production package."""
 import argparse
 import hashlib
 import json
@@ -10,6 +10,7 @@ import sys
 import time
 
 import nw21_shipping_identity
+import nw21_pre_height_probe as height
 import cube_delivery
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -36,7 +37,7 @@ def sealed_uhd_player(build_root,package):
     return exe
 
 
-def build(head):
+def build(head,dxc):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
     if git('rev-parse',head+'^{tree}')!=tree:
@@ -51,8 +52,8 @@ def build(head):
                               text=capture)
         timings.append({'stage':label,'seconds':round(time.monotonic()-start,3)})
         return result.stdout if capture else None
-    # Republish the exact sealed ordinary EXE, without building a probe
-    # executable or applying any diagnostic shader substitution.
+    # Verify the shipping executable before building a separate sibling
+    # that embeds its exact ordinary package and opt-in DXIL deltas.
     package=(ROOT/'build/cube-assets-2160p/the_cube.nwp').read_bytes()
     package_sha=hashlib.sha256(package).hexdigest()
     exe=sealed_uhd_player(ROOT/'build',package)
@@ -62,16 +63,42 @@ def build(head):
         f'NW20_AUDIO_FORMAT=NWAS4 NW20_SCORE_SHA256={shipping["score_sha256"]}' not in receipt):
         raise ValueError('missing ordinary UHD player or audio identity')
     (out/'the-cube.identity.txt').write_text(receipt,encoding='utf-8')
-    delivered=out/cube_delivery.PLAYER
-    shutil.copyfile(exe,delivered)
-    profiles={'2160p':{'production_nwp_sha256':package_sha,'shipping_exe_sha256':sha(delivered)}}
+    assets=ROOT/'build/cube-assets-2160p'
+    start=time.monotonic()
+    heights=height.prepare(assets,assets/'nw21_probe_variants.h',dxc)
+    timings.append({'stage':'compile-height-deltas','seconds':round(time.monotonic()-start,3)})
+    target='nw_cube_probe_2160p'
+    run('configure-optional','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
+        '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
+    run('link-optional','cmake','--build','--preset','nw07-release','--target',target,'--parallel','2')
+    probe=ROOT/'build/nw07-release'/(target+'.exe')
+    if cube_delivery.embedded_package(probe.read_bytes())!=package:
+        raise ValueError('probe did not embed the exact physically played ordinary NWP')
+    linked=run('verify-probe-assets',probe,'--verify-probe-assets',capture=True)
+    if ('NW21_PROBE_ASSETS=verified hardware:not_run' not in linked or linked.count('NW21_SHADER_DELTA=')!=8 or
+        f'baseline_package_sha256:{package_sha} modified_shaders:0' not in linked):
+        raise ValueError('optional shader binding receipt is incomplete')
+    (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
+    shutil.copyfile(probe,out/probe.name)
+    profiles={'2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}}
+    for cue in height.CUES:
+        receipts=[]
+        for tick in (cue.slow,cue.mid):
+            witness=run(f'warp-{cue.key}-{tick}',probe,'--verify-pre-height-vertices',
+                        cue.key,str(tick),'--warp',capture=True)
+            pattern=rf'^NW21_HEIGHT_WITNESS=tick:{tick} vertices:4225 mismatched:0 .*software_only:1$'
+            if not re.search(pattern,witness,re.M):
+                raise ValueError(f'{cue.key} {tick}: exact software signed vertices did not match')
+            receipts.append(witness.strip())
+            print(witness,flush=True)
+        heights['cues'][cue.key]['warp_vertices']=receipts
     script='run-nw21-probes.ps1'
     # Real child-process regression with shipped Windows PowerShell 5.1.
     run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
         '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
     shutil.copyfile(ROOT/'tools'/script,out/script)
-    shutil.copyfile(ROOT/'docs/nw20/nw21-c-break-profile.md',out/'README.md')
-    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'c_break_playback',
+    shutil.copyfile(ROOT/'docs/nw20/nw21-pre-height-profile.md',out/'README.md')
+    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'pre_height_ab','height_probe':heights,
              'shipping_identity':shipping,'script_sha256':sha(out/script),'durations_seconds':timings,'physical_run':False}
     (out/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(receipt),flush=True)
@@ -79,5 +106,5 @@ def build(head):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--head',required=True)
-    a=p.parse_args();build(a.head)
+    p.add_argument('--head',required=True);p.add_argument('--dxc',required=True)
+    a=p.parse_args();build(a.head,a.dxc)

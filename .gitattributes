@@ -170,3 +170,6 @@ tools/nw21_break_cache.py text eol=lf
 tests/nw21_break_software.py text eol=lf
 
 src/player/package_player.h text eol=lf
+docs/nw20/nw21-pre-height-profile.md text eol=lf
+tools/nw21_pre_height_probe.py text eol=lf
+tests/nw21_pre_height_software.py text eol=lf

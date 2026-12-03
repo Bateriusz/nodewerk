@@ -621,9 +621,22 @@ int profileWarm(Player& player, nw::platform::Win32Window& window, const Media& 
     return static_cast<int>(player.shutdown());
 }
 
-int verifyBreakFrames(Player& player, nw::platform::Win32Window& window, const Media& media) {
-    constexpr std::array<std::uint32_t,7> sequence{
-        4'608'010u,4'608'011u,breakTicks[0],breakTicks[1],6'418'299u,6'418'300u,breakTicks[0]};
+struct HeightCue {
+    const char* key;
+    std::size_t segment;
+    std::uint32_t begin,end,cutoff;
+    std::array<std::uint32_t,2> ticks;
+    constexpr std::array<std::uint32_t,7> sequence() const {
+        return {begin-1,begin,ticks[0],ticks[1],end-1,end,ticks[0]};
+    }
+};
+constexpr std::array<HeightCue,2> preHeightCues{{
+    {"pre-c",4u,1'974'862u,2'633'149u,228u,{2'400'906u,2'304'005u}},
+    {"pre-f",7u,3'949'723u,4'608'011u,432u,{4'090'983u,4'278'867u}},
+}};
+
+int verifyHeightFrames(Player& player, nw::platform::Win32Window& window, const Media& media,
+                       std::span<const std::uint32_t> sequence,const char* label) {
     const auto hwnd=static_cast<HWND>(window.NativeHandle());
     std::vector<std::uint8_t> pixels;
     for (std::size_t i=0;i<sequence.size();++i) {
@@ -636,13 +649,20 @@ int verifyBreakFrames(Player& player, nw::platform::Win32Window& window, const M
             player.readbackDisplayOutput(&pixels)!=Status::Success ||
             pixels.size()!=kProfile.w*kProfile.h*4u)
             return static_cast<int>(Status::ComputeVerificationFailed);
-        std::printf("NW21_BREAK_HASH=index:%zu tick:%u rgba8_sha256:%s\n",
-                    i,tick,nw::package::Sha256Hex(pixels).c_str());
+        std::printf("%s=index:%zu tick:%u rgba8_sha256:%s\n",
+                    label,i,tick,nw::package::Sha256Hex(pixels).c_str());
     }
     return static_cast<int>(player.shutdown());
 }
 
-int breakStageWitness(Media& media, std::uint32_t tick, bool vertices, bool warp) {
+int verifyBreakFrames(Player& player, nw::platform::Win32Window& window, const Media& media) {
+    constexpr std::array<std::uint32_t,7> sequence{
+        4'608'010u,4'608'011u,breakTicks[0],breakTicks[1],6'418'299u,6'418'300u,breakTicks[0]};
+    return verifyHeightFrames(player,window,media,sequence,"NW21_BREAK_HASH");
+}
+
+int heightStageWitness(Media& media, std::uint32_t tick, bool vertices, bool warp,
+                       std::uint32_t cutoff=486u,std::size_t cue=8u) {
     nw::player::PlayerConfig config;
     config.width=kWidth;
     config.height=kHeight;
@@ -651,13 +671,13 @@ int breakStageWitness(Media& media, std::uint32_t tick, bool vertices, bool warp
     config.allow_audio_package=true;
     config.allow_software_adapter=warp;
     config.diagnostic_software_adapter_only=warp;
-    config.diagnostic_dispatch_cutoff=486u; // c_break CSMain, immediately before AO
+    config.diagnostic_dispatch_cutoff=cutoff; // selected CSMain; later passes are inactive
     config.wait_for_gpu_each_frame=true;
     Player player(config);
     if (const auto status=player.initialize(media.loaded.package);status!=Status::Success)
-        return graphicsFailure(player,"break_witness_initialize",status,tick,8u);
+        return graphicsFailure(player,"height_witness_initialize",status,tick,cue);
     if (const auto status=player.renderAtTick(tick);status!=Status::Success)
-        return graphicsFailure(player,"break_witness_render",status,tick,8u);
+        return graphicsFailure(player,"height_witness_render",status,tick,cue);
 
     std::vector<std::uint8_t> pixels;
     const auto& adapter=player.queried_capabilities();
@@ -897,12 +917,25 @@ int main(int argc, char** argv) {
     const bool warmProbe=argc==3 && std::strcmp(argv[1],"--profile-native-variant")==0 &&
                          (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"trace-witness")==0 ||
                           std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
+    const HeightCue* preCue=nullptr;
+    if ((argc==4 || argc==5) && kHeight==2160u)
+        for (const auto& h:preHeightCues)
+            if (std::strcmp(argv[2],h.key)==0) preCue=&h;
+    const std::string preMode=preCue?std::string(preCue->key)+"-cache":std::string{};
+    const bool preRun=preCue && argc==4 &&
+        (std::strcmp(argv[3],"pre-height-baseline")==0 || preMode==argv[3]);
+    const bool preWarm=preRun && std::strcmp(argv[1],"--profile-pre-height")==0;
+    const bool preParity=preRun && std::strcmp(argv[1],"--verify-pre-height-parity")==0;
+    std::uint32_t preTick=0;
+    const bool preWitness=preCue && argc==5 && std::strcmp(argv[1],"--verify-pre-height-vertices")==0 &&
+        std::strcmp(argv[4],"--warp")==0 && parseTick(argv[3],preTick) &&
+        (preTick==preCue->ticks[0] || preTick==preCue->ticks[1]);
     const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
                        (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
 #else
-    constexpr bool warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
+    constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -926,8 +959,15 @@ int main(int argc, char** argv) {
     }
     if (stageVertices || stagePrimary) {
         if (!applyProbe(media,argv[2])) return static_cast<int>(Status::PackageValidationFailed);
-        return breakStageWitness(media,stageTick,stageVertices,stageSoftware);
+        return heightStageWitness(media,stageTick,stageVertices,stageSoftware);
     }
+    if (preWitness) {
+        const std::string mode=std::string(preCue->key)+"-vertices";
+        if (!applyProbe(media,mode.c_str())) return static_cast<int>(Status::PackageValidationFailed);
+        return heightStageWitness(media,preTick,true,true,preCue->cutoff,preCue->segment);
+    }
+    if ((preWarm || preParity) && !applyProbe(media,argv[3]))
+        return static_cast<int>(Status::PackageValidationFailed);
     if ((breakProbe || breakParity) && !applyProbe(media,argv[2]))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((variantCapture || warmProbe || cadence) && !applyProbe(media,argv[2]))
@@ -972,8 +1012,8 @@ int main(int argc, char** argv) {
     config.presentation_window = hwnd;
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
-    config.profile_gpu_stages = native || warmProbe || breakProbe; // real command queue timestamp spans; never normal playback
-    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity;
+    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm; // real command queue timestamp spans; never normal playback
+    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity || preWarm || preParity;
     Player player(config);
     const auto status = player.initialize(media.loaded.package);
     if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kSegmentCount);
@@ -986,6 +1026,8 @@ int main(int argc, char** argv) {
     if (warmProbe) return profileWarm(player,window,media,probeTicks);
     if (breakProbe) return profileWarm(player,window,media,breakTicks);
     if (breakParity) return verifyBreakFrames(player,window,media);
+    if (preWarm) return profileWarm(player,window,media,preCue->ticks);
+    if (preParity) return verifyHeightFrames(player,window,media,preCue->sequence(),"NW21_PRE_HEIGHT_HASH");
     if (cadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);

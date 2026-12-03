@@ -92,7 +92,8 @@ if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '
    (Get-NW21Sha256 $PSCommandPath) -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
 $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
 $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_playback'
-$heights = if($focus -or $playback) { @(2160) } else { @(1080,1440,2160) }
+$preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
+$heights = if($focus -or $playback -or $preHeight) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"
     $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
@@ -130,6 +131,26 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
         }
         $lines = @(Get-Content -LiteralPath $out)
         if((-not $playback -and -not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=')) -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
+        if($preHeight) {
+            $arm=$Arguments[2]
+            $expected=@()
+            if($arm -ne 'pre-height-baseline') {
+                $key=$Arguments[1]
+                $map=$receipt.height_probe.cues.$key.variants
+                $expected=@($map.PSObject.Properties | Where-Object { $_.Name -clike "${arm}:*" })
+                if($expected.Count -ne 2) { throw "$Case lacks the expected DXIL identities" }
+            }
+            $package=$receipt.profiles.'2160p'.production_nwp_sha256
+            $idLine="NW21_DIAGNOSTIC_VARIANT=$arm baseline_package_sha256:$package modified_shaders:$($expected.Count)"
+            if(@($lines -ceq $idLine).Count -ne 1 -or @($lines -cmatch '^NW21_SHADER_DELTA=').Count -ne $expected.Count) {
+                throw "$Case has an unbound package or variant"
+            }
+            foreach($record in $expected) {
+                $slot=$record.Name.Split(':')[1]
+                $delta="NW21_SHADER_DELTA=id:$slot from:$($record.Value.ordinary) to:$($record.Value.replacement)"
+                if(@($lines -ceq $delta).Count -ne 1) { throw "$Case has a stale or incorrect shader replacement" }
+            }
+        }
         return $lines
     } finally {
         try { Stop-NW21ProbeChild $pm } finally { Stop-NW21ProbeChild $cube }
@@ -265,6 +286,115 @@ function Add-ShippingCadence([string[]]$Lines,[string]$PackageSha,[string]$Score
         package_sha256=$PackageSha;score_sha256=$ScoreSha;audio_underruns=0;audio_clock_discontinuities=0;visible_cues=15;
         closing_caption_presented=1;metric='application Present return, not display scanout'})
 }
+function Add-PreHeightTimings([string[]]$Lines,[string]$Case,$Cue) {
+    $ticks=@([long]$Cue.slow,[long]$Cue.other)
+    $q=@{};$frameCount=@{};$measured=@{};$groups=@{};$seen=@{}
+    $expected=@{}
+    foreach($dispatch in @($Cue.dispatches)) {
+        $expected["$($dispatch.instruction)/$($dispatch.shader)"]=$true
+    }
+    if($expected.Count -lt 2) { throw "$Case incomplete admitted dispatch inventory" }
+    foreach($line in $Lines) {
+        if($line -cnotmatch '^NW_GPU_STAGE_V1=(\d+),(\d+),([a-z_]+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$') { continue }
+        $frame=[long]$Matches[1];$tick=[long]$Matches[2];$kind=$Matches[3]
+        $inst=[long]$Matches[4];$shader=[int]$Matches[5];$freq=[decimal]$Matches[9]
+        $elapsed=[decimal]$Matches[8]-[decimal]$Matches[7]
+        if($ticks -notcontains $tick -or $freq -le 0 -or $elapsed -lt 0) { throw "$Case invalid timestamp row" }
+        if($kind -eq 'frame') {
+            if($elapsed -eq 0 -or $inst -ne 4294967295 -or $shader -ne 0 -or $measured.ContainsKey($frame)) { throw "$Case invalid whole-frame timestamp" }
+            if(-not $frameCount.ContainsKey($tick)) { $frameCount[$tick]=0 }
+            $frameCount[$tick]++
+            $measured[$frame]=$frameCount[$tick] -gt 2
+            $q[$frame]=$tick
+        }
+        if(-not $measured.ContainsKey($frame) -or $q[$frame] -ne $tick) { throw "$Case orphan GPU timestamp" }
+        if($kind -eq 'dispatch') {
+            if(-not $expected.ContainsKey("$inst/$shader") -or $seen.ContainsKey("$frame/$inst/$shader")) {
+                throw "$Case dispatch differs from the exact ordinary programme"
+            }
+            $seen["$frame/$inst/$shader"]=$true
+        }
+        if(-not $measured[$frame] -or $kind -notin @('frame','dispatch')) { continue }
+        $key="$tick/$kind/$inst/$shader"
+        if(-not $groups.ContainsKey($key)) { $groups[$key]=[System.Collections.Generic.List[double]]::new() }
+        $groups[$key].Add(1000.0*[double]$elapsed/[double]$freq)
+    }
+    if($seen.Count -ne 18*$expected.Count) { throw "$Case missing one or more ordinary GPU stages" }
+    foreach($tick in $ticks) {
+        if($frameCount[$tick] -ne 9) { throw "$Case expected nine frame records at $tick" }
+        foreach($key in @("$tick/frame/4294967295/0", "$tick/dispatch/$($Cue.prepare.instruction)/$($Cue.prepare.shader)",
+                         "$tick/dispatch/$($Cue.primary.instruction)/$($Cue.primary.shader)")) {
+            if(-not $groups.ContainsKey($key) -or $groups[$key].Count -ne 7) { throw "$Case missing whole frame, primary or prepare at $tick" }
+        }
+    }
+    $rows=foreach($key in $groups.Keys) {
+        $p=$key.Split('/')
+        $v=@($groups[$key] | Sort-Object)
+        if($v.Count -ne 7) { throw "$Case incomplete GPU stage $key" }
+        [pscustomobject]@{kind='pre_height_gpu_ms';case=$Case;tick=[long]$p[0];stage=$p[1];
+            instruction=[long]$p[2];shader=[int]$p[3];count=$v.Count;median_ms=$v[3];min_ms=$v[0];max_ms=$v[6]}
+    }
+    $rows=@($rows | Sort-Object tick,@{Expression={$_.median_ms};Descending=$true})
+    foreach($row in $rows) { $summary.Add($row) }
+    return $rows
+}
+function Add-PreHeightParity([string[]]$Baseline,[string[]]$Candidate,[string]$Key,$Cue) {
+    $seq=@($Cue.sequence)
+    if($seq.Count -ne 7 -or $seq[2] -ne $Cue.slow -or $seq[3] -ne $Cue.other -or $seq[6] -ne $seq[2]) {
+        throw "$Key malformed parity input list"
+    }
+    $a=@($Baseline -cmatch '^NW21_PRE_HEIGHT_HASH=')
+    $b=@($Candidate -cmatch '^NW21_PRE_HEIGHT_HASH=')
+    if($a.Count -ne 7 -or $b.Count -ne 7) { throw "$Key incomplete parity sequence" }
+    $ok=$true
+    for($i=0;$i -lt 7;$i++) {
+        $pattern="^NW21_PRE_HEIGHT_HASH=index:${i} tick:$($seq[$i]) rgba8_sha256:([a-f0-9]{64})$"
+        $x=[regex]::Match($a[$i],$pattern)
+        $y=[regex]::Match($b[$i],$pattern)
+        if(-not $x.Success -or -not $y.Success) { throw "$Key invalid parity row $i" }
+        $same=$x.Groups[1].Value -ceq $y.Groups[1].Value
+        $ok=$ok -and $same
+        $summary.Add([ordered]@{kind='pre_height_parity';cue=$Key;index=$i;tick=$seq[$i];
+            baseline=$x.Groups[1].Value;candidate=$y.Groups[1].Value;equal=$same})
+    }
+    return ($ok -and $a[2].Split(' ')[2] -ceq $a[6].Split(' ')[2] -and $b[2].Split(' ')[2] -ceq $b[6].Split(' ')[2])
+}
+function Invoke-PreHeight {
+    if($PresentMon -or $KeepFullFrames) { throw 'This focused bundle needs neither PresentMon nor frame dumps' }
+    if($receipt.height_probe.ordinary_package_sha256 -cne $receipt.profiles.'2160p'.production_nwp_sha256) {
+        throw 'The baseline does not match the ordinarily played UHD package'
+    }
+    foreach($key in @('pre-c','pre-f')) {
+        $cue=$receipt.height_probe.cues.$key
+        $baseline='pre-height-baseline'
+        $candidate="$key-cache"
+        # Measure ordinary GPU first. The earlier app cadence is not proof
+        # that the primary dominates either cue.
+        $case="$key-A1-ordinary"
+        $lines=Invoke-Cube 2160 $case @('--profile-pre-height',$key,$baseline)
+        $rows=@(Add-PreHeightTimings $lines $case $cue)
+        $slow=@($rows | Where-Object { $_.tick -eq $cue.slow })
+        $frame=@($slow | Where-Object { $_.stage -eq 'frame' })[0]
+        $top=@($slow | Where-Object { $_.stage -eq 'dispatch' })[0]
+        $share=$top.median_ms/$frame.median_ms
+        $useCache=$top.shader -eq $cue.primary.shader -and $top.instruction -eq $cue.primary.instruction -and $share -ge 0.5
+        $summary.Add([ordered]@{kind='pre_height_dominance';cue=$key;tick=$cue.slow;top_shader=$top.shader;
+            top_instruction=$top.instruction;share_of_frame_medians=$share;run_cache=$useCache})
+        if(-not $useCache) { continue }
+        $a=Invoke-Cube 2160 "$key-parity-ordinary" @('--verify-pre-height-parity',$key,$baseline)
+        $b=Invoke-Cube 2160 "$key-parity-cache" @('--verify-pre-height-parity',$key,$candidate)
+        if(-not (Add-PreHeightParity $a $b $key $cue)) {
+            $summary.Add([ordered]@{kind='pre_height_cache_not_timed';cue=$key;reason='full-frame or re-entry parity mismatch'})
+            continue
+        }
+        foreach($label in @('B1-cache','B2-cache','A2-ordinary')) {
+            $arm=if($label.StartsWith('A')) { $baseline } else { $candidate }
+            $case="$key-$label"
+            $lines=Invoke-Cube 2160 $case @('--profile-pre-height',$key,$arm)
+            $null=Add-PreHeightTimings $lines $case $cue
+        }
+    }
+}
 function Add-BreakTimings([string[]]$Lines,[string]$Case) {
     $tickCounts=@{}
     $runs=@{}
@@ -337,6 +467,11 @@ function Add-BreakFailureWitness {
     }
 }
 try {
+    if($preHeight) {
+        Invoke-PreHeight
+        $summary.Add([ordered]@{kind='complete';success=$true;scope='pre_height_ab'})
+        return
+    }
     if($playback) {
         if($PresentMon -or $KeepFullFrames) { throw 'This one-pass playback capture needs no PresentMon or frame dumps' }
         $lines=Invoke-Cube 2160 'play-shipping-uhd' @('--playback-cadence')

@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -214,6 +214,37 @@ public static class ShippingCadenceFixture {
             throw 'The owner entry point did not produce validated playback results'
         }
     } finally { $archive.Dispose() }
+    # Use realistic stages and prove that warmups, integer counters,
+    # independent selected ticks and both re-entry/arm parity are honored.
+    $summary.Clear()
+    $cue=[pscustomobject]@{slow=2400906;other=2304005;sequence=@(1974861,1974862,2400906,2304005,2633148,2633149,2400906);
+        prepare=[pscustomobject]@{instruction=224;shader=58};primary=[pscustomobject]@{instruction=228;shader=57};
+        dispatches=@([pscustomobject]@{instruction=224;shader=58},[pscustomobject]@{instruction=228;shader=57})}
+    $rows=[System.Collections.Generic.List[string]]::new()
+    $frame=0
+    foreach($tick in @($cue.slow,$cue.other)) {
+        for($i=0;$i -lt 9;$i++) {
+            $rows.Add("NW_GPU_STAGE_V1=$frame,$tick,frame,4294967295,0,$tick,1700000000000000000,1700000000067000000,1000000000")
+            $rows.Add("NW_GPU_STAGE_V1=$frame,$tick,dispatch,224,58,$tick,1700000000000000000,1700000000000100000,1000000000")
+            $rows.Add("NW_GPU_STAGE_V1=$frame,$tick,dispatch,228,57,$tick,1700000000000000000,1700000000060000000,1000000000")
+            $frame++
+        }
+    }
+    $gpu=@(Add-PreHeightTimings ($rows.ToArray()) 'fixture' $cue)
+    if($gpu.Count -ne 6 -or $summary.Count -ne 6 -or @($gpu | Where-Object {
+        $_.shader -eq 57 -and $_.median_ms -eq 60 -and $_.count -eq 7 }).Count -ne 2) {
+        throw 'Wrong two-cue diagnostic GPU aggregation'
+    }
+    $hashRows=@()
+    for($i=0;$i -lt 7;$i++) { $hashRows+=("NW21_PRE_HEIGHT_HASH=index:$i tick:$($cue.sequence[$i]) rgba8_sha256:"+('f'*64)) }
+    if(-not (Add-PreHeightParity $hashRows $hashRows 'pre-c' $cue) -or $summary.Count -ne 13) {
+        throw 'Expected all seven complete parity rows'
+    }
+    $changed=$hashRows.Clone()
+    $changed[2]=$changed[2].Replace(('f'*64),('e'*64))
+    if(Add-PreHeightParity $hashRows $changed 'pre-c' $cue) { throw 'Mismatched pre-height pixels were accepted' }
+    if(Add-PreHeightParity $changed $changed 'pre-c' $cue) { throw 'Mismatched re-entry pixels were accepted' }
+    Write-Output 'NW21_WINPS51_PRE_HEIGHT=warm_exclusions,exact_timestamp_math,two_ticks,full_frame_reentry_gate'
     Write-Output 'NW21_WINPS51_SHIPPING_CADENCE=native_4096_desktop,integer_qpc,same_cue_and_windows,p50_p95,fail_closed,one_command_zip'
     Write-Output 'NW21_WINPS51_C_BREAK_AGGREGATION=two_ticks,seven_samples,prepare_primary,transition_parity'
     Write-Output 'NW21_WINPS51_CHILD_REGRESSION=fast_zero,fast_nonzero,dual_large_streams,overlap,bounded_timeout'

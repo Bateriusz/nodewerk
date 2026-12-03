@@ -76,7 +76,7 @@ def test_unique_pr_guard_never_profiles_in_ci_or_changes_production_seal():
         "github.head_ref == 'nw21/native-cube-resolution-profiles'","cube_target.profiles[0] == '1080p'"))
     assert yaml.index('    - name: Seal 2160p Cube payload')<a
     impl=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
-    assert '--verify-assets' in impl and 'powershell.exe' in impl
+    assert '--verify-assets' in impl and '--verify-probe-assets' in impl and 'powershell.exe' in impl
     assert '--profile-native-variant' not in impl and '--play-cadence-variant' not in impl
     assert 'git(\'rev-parse\',head+\'^{tree}\')!=tree' in impl
 
@@ -127,10 +127,10 @@ def test_focus_delivery_uses_shipping_uhd_only(tmp_path,monkeypatch):
     builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
     player=(ROOT/'src/cube/main.cpp').read_text()
-    assert "'scope':'c_break_playback'" in builder and "nw21_shipping_identity.verify(" in builder
+    assert "'scope':'pre_height_ab'" in builder and "nw21_shipping_identity.verify(" in builder
     assert 'cube_delivery.embedded_package(exe.read_bytes())!=package' in builder
     assert 'cube-delivery-2160p' in builder and 'nw_cube_player_2160p.exe' in builder
-    assert '--verify-probe-assets' not in builder and 'nw21_break_cache.prepare(' not in builder
+    assert 'nw21_break_cache.prepare(' not in builder and 'height.prepare(assets' in builder
     assert script.index("'--playback-cadence'") < script.index("'parity-break-baseline'")
     assert 'kHeight==2160u && argc==2 && std::strcmp(argv[1],"--playback-cadence")==0' in player
     assert 'play(player, window, media, shippingCadence)' in player
@@ -195,8 +195,50 @@ def test_break_stage_probe_is_headless_and_runs_only_on_parity_failure_or_ci_sof
     assert "diagnostic_dispatch_cutoff = UINT32_MAX" in h
     assert 'config_.headless && op.instruction_index>config_.diagnostic_dispatch_cutoff' in p
     assert 'length > readback_bytes - offset' in p
-    assert 'config.diagnostic_dispatch_cutoff=486u' in cube
+    assert 'std::uint32_t cutoff=486u' in cube and 'config.diagnostic_dispatch_cutoff=cutoff' in cube
     assert 'readbackDiagnosticBuffer(7u,688u,count*12u,&normals)' in cube
     assert "try { Add-BreakParity $baseline $candidate } catch" in script
     assert script.index('Add-BreakFailureWitness\n            throw') < script.index("foreach($mode in @('break-baseline'")
-    assert "'4917546','--warp'" not in build and 'nw_cube_probe_2160p' not in build
+    assert "'4917546','--warp'" not in build and 'nw_cube_probe_2160p' in build
+
+
+
+def test_pre_height_each_cue_preserves_own_mapping_gains_and_schedule():
+    from types import SimpleNamespace
+    import nw21_pre_height_probe as height
+    film=height.composition.read(height.compiler.load_graph(ROOT/height.composition.GRAPH))
+    for q in height.CUES:
+        raw,scratch,shaders,frame=height.program(film,q)
+        src=shaders[0].hlsl
+        modified=height.candidate(src,q)
+        assert height.signed(q,1) in modified and height.signed(q,-1) in modified
+        assert 'precise float2 heights=' in modified and 'precise float2 want=' in height.witness(src,q)
+        assert ('precise float4 basis=' in modified)==(q.key=='pre-f')
+        start=src.index(height.known.ANCHOR)
+        end=src.index('bool traceObject(',start)
+        updated=modified[modified.index(height.known.ANCHOR):]
+        actual=updated[:updated.index('bool traceObject(')]
+        assert actual==src[start:end].replace(height.known.TIME_BASIS,'    const uint cache=heightCacheBase();').replace(
+            f'        float gain={q.gain};\n','').replace(height.FOUR,height.known.LOOKUP)
+        table={f'nw.buffer.init.{16+q.ordinal}':raw,
+            'nw05.present.width':(3840).to_bytes(4,'little'),'nw05.present.height':(2160).to_bytes(4,'little')}
+        package=SimpleNamespace(frame=[None]*q.program_begin+frame,
+            parameters=[SimpleNamespace(name=k,value=v) for k,v in table.items()],
+            resources=[SimpleNamespace(resource_id=7,size_bytes=scratch)])
+        begin=q.stride+12*3840*2160
+        assert height.check_schedule(package,q,raw,scratch,frame)==[begin,begin+33_800]
+        package.frame[q.program_begin+9]=package.frame[q.program_begin+8]
+        with pytest.raises(ValueError,match='ordinary cue program changed'):
+            height.check_schedule(package,q,raw,scratch,frame)
+    assert height.CUES[0].gain!=height.CUES[1].gain
+
+
+def test_pre_height_bundle_uses_baseline_first_and_gates_candidate_on_same_frame_hashes():
+    script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
+    block=script[script.index('function Invoke-PreHeight {'):script.index('function Add-BreakTimings')]
+    assert block.index("'--profile-pre-height',$key,$baseline")<block.index('if(-not $useCache)')<block.index("'--verify-pre-height-parity',$key,$candidate")
+    assert block.index('if(-not (Add-PreHeightParity')<block.index("'B1-cache','B2-cache','A2-ordinary'")
+    assert 'pre_height_cache_not_timed' in block
+    source=(ROOT/'src/cube/main.cpp').read_text()
+    assert 'preCue->sequence(),"NW21_PRE_HEIGHT_HASH"' in source and 'preCue->cutoff,preCue->segment' in source
+    assert "{2'400'906u,2'304'005u}" in source and "{4'090'983u,4'278'867u}" in source
