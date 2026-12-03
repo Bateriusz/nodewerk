@@ -126,6 +126,9 @@ def test_composition_rejects_overlong_clip_or_cross_lane_connection(tmp_path):
 
 def test_studio_and_cli_export_receive_the_same_edited_whole_graph(tmp_path, monkeypatch):
     """Export seam only; native DXC/package production is tested separately."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+
     import nodewerkc
     import nw08_gui
     import nw08_studio
@@ -169,7 +172,12 @@ def test_studio_and_cli_export_receive_the_same_edited_whole_graph(tmp_path, mon
     finally:
         application.close()
     requested=tmp_path/"delivered.nwp"
-    assert nodewerkc.main(["export",str(saved),str(requested)])==0
+    # The in-process command must resolve stdout at each invocation rather
+    # than writing to whatever capture stream was active at module import.
+    output=StringIO()
+    with redirect_stdout(output):
+        assert nodewerkc.main(["export",str(saved),str(requested)])==0
+    assert json.loads(output.getvalue())["report"]["delivery_state"]=="whole-film-package"
     assert requested.read_bytes()==(tmp_path/"gui/the_cube.nwp").read_bytes()
     assert len(calls)==2 and calls[0][0]==calls[1][0]
     film=calls[0][0]

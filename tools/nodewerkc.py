@@ -34,8 +34,9 @@ import nw06_export  # noqa: E402
 from nw17_reconstruction import MODE_NAMES as RECONSTRUCTION_MODES  # noqa: E402
 
 
-def _emit(payload: object, *, stream: object = sys.stdout) -> None:
-    print(json.dumps(payload, indent=2, sort_keys=True), file=stream)  # type: ignore[arg-type]
+def _emit(payload: object, *, stream: object | None = None) -> None:
+    print(json.dumps(payload, indent=2, sort_keys=True),
+          file=sys.stdout if stream is None else stream)  # type: ignore[arg-type]
 
 
 def _error_payload(message: str, diagnostics: object | None = None) -> dict[str, object]:
