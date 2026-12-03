@@ -1,6 +1,6 @@
 # Assignment 06: Sopho listening comparison
 
-**A is still the film soundtrack.** B is an offline experiment. It plays the same arrangement and uses the same scene sample clock, but is not wired into the live player, the production package or any other demo. Do not select a winner from a spectral metric; listen to A and B first.
+**Historical listening receipt.** When this comparison was published, A was the film soundtrack and B was an offline-only experiment. The owner has since selected B. See the [production score and live playback contract](score.md); the clips, gains and gap in this audition remain comparison-only.
 
 ## Listen
 
@@ -20,10 +20,7 @@ A retains the 40 ms key interval, 12 partials and one high-frequency percussion 
 
 For attacks, B estimates **seven stereo residual bands, 65 Hz–20.5 kHz** with 16 ms windows at **5 ms** intervals. It subtracts modeled tonal power, tracks each band's stereo gain and correlation, and uses independent fast attack/longer release curves. The native synth creates seeded, band-filtered noise, not replayed drums. The editable JSON contains oscillator frequency, left/right gain, relative stereo phase and noise envelopes. It does **not** contain original samples, stems, absolute carrier phase or spectral frames for inverse transformation.
 
-The native instrument bank has a separate `NWAB` tag and is accepted only by `nw_audio_offline --trajectory`. Production NWAS v1/v2/v3 and their device playback stay on the original code path. No new dependency is required to build or play The Cube. The offline B renderer keeps phase,
-filter and RNG state across irregular block boundaries; it always renders from sample zero.
-B has no random-access seek or real-time WASAPI path. Approving its sound would not qualify
-either feature; they require separate implementation and validation. The analysis Ogg decodes to 10,366,484 samples per channel at 48 kHz, so the **offline analysis** appends 1,539 zero frames to match the graph's 10,368,023-sample score. Neither tempo nor scene boundaries move.
+For this original experiment the instrument bank's `NWAB` tag was accepted only by `nw_audio_offline --trajectory`. The audition does not itself qualify the later production wrapper, real-time WASAPI path or RTX playback. The offline renderer keeps phase, filter and RNG state across irregular block boundaries; it always renders from sample zero. The analysis Ogg decodes to 10,366,484 samples per channel at 48 kHz, so the **offline analysis** appends 1,539 zero frames to match the graph's 10,368,023-sample score. Neither tempo nor scene boundaries move.
 
 ## Local measurements
 

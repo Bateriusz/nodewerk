@@ -520,3 +520,17 @@ def test_nw20_opt_in_trajectory_synthesis(tmp_path):
     for damaged in (raw[:-1],raw+b"x",b"XXXX"+raw[4:],raw[:8]+struct.pack("<I",44100)+raw[12:]):
         bank.write_bytes(damaged)
         assert subprocess.run([exe,"--trajectory",bank,wav,plan]).returncode==70
+    # Production prefix wraps precisely the same procedural input, not a PCM capture.
+    production=struct.pack("<4sIQ",b"NWAS",4,duration)+raw
+    bank.write_bytes(production)
+    result=subprocess.run([exe,bank,wav,plan],check=True,capture_output=True,text=True)
+    assert "NWAS_V4_CLIPPED_SAMPLES=0" in result.stdout and wav.read_bytes()==first
+    assert audio_song.decode_song(production)=={"version":4,"duration_ticks":duration,
+          "oscillator_peak":1,"noise_bands":1,"peak_voices":3}
+    for damaged in (production[:-1],production+b"x",
+                    production[:8]+struct.pack("<Q",duration+1)+production[16:],
+                    production[:18]+b"AS"+production[20:]):
+        with pytest.raises(ValueError):
+            audio_song.decode_song(damaged)
+        bank.write_bytes(damaged)
+        assert subprocess.run([exe,bank,wav,plan]).returncode==70

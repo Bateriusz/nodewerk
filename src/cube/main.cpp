@@ -211,11 +211,18 @@ bool verifyAudioAtCut(const nw::audio::Song& song, std::uint32_t tick) {
         format.sample_rate != 48'000 || format.channels != 2u) return false;
     std::array<std::int16_t, 4 * kSide> whole{}, split{};
     nw::audio::PcmStream a, b;
-    return a.Start(song, format, tick - kSide) &&
-           b.Start(song, format, tick - kSide) &&
-           a.Render(whole.data(), 2 * kSide) &&
+    if (!a.Start(song, format, 0) || !b.Start(song, format, tick - kSide)) return false;
+    // Replay the continuous production stream from the first WASAPI sample.
+    // The independently prepared split stream must match at the exact visual cut.
+    for (std::uint64_t at=0; at<tick-kSide;) {
+        const auto frames=(std::min)(std::uint64_t(kSide),tick-kSide-at);
+        if (!a.Render(whole.data(),static_cast<std::size_t>(frames))) return false;
+        at+=frames;
+    }
+    return a.Render(whole.data(), 2 * kSide) &&
            b.Render(split.data(), kSide) &&
-           b.Render(split.data() + kSide * format.channels, kSide) && whole == split;
+           b.Render(split.data() + kSide * format.channels, kSide) && whole == split &&
+           std::any_of(whole.begin(),whole.end(),[](auto n){return n!=0;});
 }
 
 bool verifyAudioEnd(const nw::audio::Song& song) {
@@ -249,6 +256,7 @@ int verifyAssets(const Media& media) {
     }
     std::printf("NW20_VERIFIED_CUES=%zu NW20_VERIFIED_TITLES=%u NW20_SILENT_FRAMES=%u\n",
                 kSceneCount, titleCount, presentationEnd - scoreEnd);
+    std::printf("NW20_AUDIO_FORMAT=NWAS%u NW20_SCORE_SHA256=%s\n",media.song.version,scoreSha256);
     std::printf("NW20_VERIFIED_PACKAGES=1 NW20_OFFLINE_AUDIO_CUTS=4,5 NW20_PACKAGE_SHA256=%s\n",
                 media.loaded.package_sha256.c_str());
     return 0;
@@ -363,6 +371,7 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media) 
     std::fflush(stdout);
 
     nw::audio::WasapiOutput audio;
+    std::printf("NW20_AUDIO_FORMAT=NWAS%u NW20_SCORE_SHA256=%s\n",media.song.version,scoreSha256);
     if (!audio.start(media.song)) {
         std::fputs("NW20_PLAYBACK=audio_start_failed\n", stderr);
         return kAudioStartFailed;

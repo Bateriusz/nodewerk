@@ -19,7 +19,7 @@ def test_actual_cube_single_film_program_and_overlay_assets(monkeypatch):
     doc=compiler.load_graph(ROOT/composition.GRAPH)
     film=composition.read(doc)
     assert len(film.clips)==15 and len(film.titles)==9
-    assert sha256(film.score).hexdigest()=="ec311c7965a7ca03e35630ca5bcb8c92cb57e653b6155cae05a7151c71bf2d77"
+    assert sha256(film.score).hexdigest()=="edd6009fd53fa826f48143808e52626f2d1480f871bd7c46fb34a46a55b4c53d"
     count=1
     for i,clip in enumerate(film.clips):
         data,scratch,shaders,frame=whole.scene_program(clip,i,16+i,count)

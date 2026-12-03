@@ -16,6 +16,7 @@ import re
 import zlib
 
 import audio_song
+import audio_trajectory
 import nw03_compiler as compiler
 import nwp_package as nwp
 import nw13_audio
@@ -72,7 +73,7 @@ def _param(node, name, default=None):
     return values[0]
 
 
-def _file(folder, name, suffix):
+def _file(folder, name, suffix, *, max_bytes=None):
     # Asset links are ordinary relative peer paths in a source project. Never
     # follow a junction/symlink or interpret a runtime path from JSON metadata.
     require(name.endswith(suffix) and len(name) <= 112 and PORTABLE_NAME.fullmatch(name)
@@ -82,6 +83,7 @@ def _file(folder, name, suffix):
     path = folder / name
     require(path.is_file() and not path.is_symlink() and path.resolve().parent == folder,
             f"missing or linked composition source: {name}")
+    require(max_bytes is None or path.stat().st_size <= max_bytes, f"oversized composition source: {name}")
     return path.read_bytes()
 
 
@@ -241,7 +243,11 @@ def read(document):
     song = _json(_file(folder, _param(audio, "source"), ".song.json"))
     require(song.get("tick_rate_hz") == rate and song.get("duration_ticks") == cursor,
             "score duration must match the final visual cut exactly")
-    score = nw13_audio.compile_to_nwas(song)
+    if song.get("format") == audio_trajectory.MANIFEST:
+        score = audio_trajectory.compile_authored(
+            song, lambda name, limit: _json(_file(folder,name,".json",max_bytes=limit)))
+    else:
+        score = nw13_audio.compile_to_nwas(song)
     require(sha256(score).hexdigest() == _param(audio, "sha256")
             and audio_song.decode_song(score)["duration_ticks"] == cursor,
             "procedural score fails the authored content identity")

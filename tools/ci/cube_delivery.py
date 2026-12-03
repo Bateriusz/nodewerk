@@ -12,7 +12,9 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 import nwp_package
-from nw20_film_assembly import SCORE_FRAMES, SCORE_SHA, TIMELINE
+from nw20_film_assembly import SCORE_FRAMES, TIMELINE
+
+SCORE_SHA="edd6009fd53fa826f48143808e52626f2d1480f871bd7c46fb34a46a55b4c53d"
 from product_plan import check
 
 PLAYER="the-cube.exe"
@@ -161,7 +163,7 @@ def describe(plan,image,root):
     raw=embedded_package(image)
     package=nwp_package.decode_package(raw)
     if not package.audio_song or sha256(package.audio_song).hexdigest()!=SCORE_SHA:
-        raise ValueError("whole-film package does not contain the accepted continuous NWAS score")
+        raise ValueError("whole-film package does not contain the approved continuous NWAS v4 trajectory score")
     timeline=json.loads((root/TIMELINE).read_bytes())
     expected=[(cue["startTick"],cue["endTick"],0) for cue in timeline["primary"]]
     if len(expected)!=15 or expected[-1][1]!=SCORE_FRAMES or timeline["durationTicks"]!=SCORE_FRAMES:
@@ -172,7 +174,7 @@ def describe(plan,image,root):
     return {"version":1,"id":target["id"],"revision":plan["revision"],"tree":plan["tree"],
             "graph":target["graph"],"input_git_blobs":target["inputs"],
             "standalone_cube_scene_targets":0,"whole_film_packages":1,"primary_cues":len(expected),
-            "score_sha256":SCORE_SHA,"presentation_end_tick_exclusive":SCORE_FRAMES,"silent_coda_samples":0,
+            "score_sha256":SCORE_SHA,"score_nwas_version":4,"presentation_end_tick_exclusive":SCORE_FRAMES,"silent_coda_samples":0,
             **title_receipt,
             "package_bytes":len(raw),"package_sha256":sha256(raw).hexdigest(),
             "executable_bytes":len(image),"executable_sha256":sha256(image).hexdigest()}
@@ -196,6 +198,7 @@ def stage(plan,root,assets,player,out):
     print("NW20_CI_TARGET=nw20.the_cube WHOLE_FILM_PACKAGES=1 STANDALONE_CUBE_SCENE_TARGETS=0")
     print(f"NW20_PRESENTATION_END_TICK_EXCLUSIVE={record['presentation_end_tick_exclusive']} "
           f"NW20_TITLE_OVERLAYS={record['title_overlays']} "
+          f"NW20_SCORE_NWAS_VERSION={record['score_nwas_version']} "
           f"NW20_OUTRO_CAPTION_BEGIN_TICK={record['outro_caption_begin_tick']} "
           f"NW20_OUTRO_CAPTION_END_TICK_EXCLUSIVE={record['outro_caption_end_tick_exclusive']} "
           f"NW20_OUTRO_INK_MARGIN_PX={record['outro_caption_ink_margin_px']} "

@@ -142,3 +142,7 @@ productions/nw20/outro-glyphs.json text eol=lf
 tools/nw20/reconstruct_outro_glyphs.py text eol=lf
 tools/nw20/outro_evidence.py text eol=lf
 docs/nw20/assignment-05.md text eol=lf
+
+# Owner-selected NW-20 soundtrack source and procedural frame controls.
+productions/nw20/the_cube_b.song.json text eol=lf
+productions/nw20/sopho-b-control-*.json text eol=lf

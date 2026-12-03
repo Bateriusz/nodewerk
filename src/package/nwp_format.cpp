@@ -1,6 +1,7 @@
 #include "nwp_format.h"
 #if NW_PACKAGE_AUDIO
 #include "../audio/nwas_wire.h"
+#include "../audio/trajectory_bank.h"
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "film_scene_wire.h"
@@ -3220,6 +3221,7 @@ static bool ValidAudioPayload(const std::uint8_t* bytes, std::size_t size) {
     if (version == 1u) return ValidAudioPayloadV1(bytes, size);
     if (version == 2u) return ValidAudioPayloadV2(bytes, size);
     if (version == 3u) return nw::audio::wire::ValidV3(bytes, size);
+    if (version == 4u) return nw::audio::trajectory::ReadNwasV4(bytes, size, SIZE_MAX);
     return false;
 }
 #endif

@@ -189,11 +189,24 @@ double PcmStream::Advance(Voice& voice, const Event& event,
 bool PcmStream::Start(const Song& song, PcmFormat format,
                       std::uint64_t first_sample) noexcept {
     song_ = nullptr;
+    trajectory_.reset();
     if (!ValidateSong(song) || !format.sample_rate || format.sample_rate > kMaxSampleRate ||
         (format.channels != 1u && format.channels != 2u)) return false;
     song_ = &song;
     format_ = format;
     cursor_ = first_sample;
+    if (song.version == 4u) {
+        if (format.sample_rate != trajectory::kRate || format.channels != 2u) {
+            song_=nullptr;
+            return false;
+        }
+        trajectory_.reset(new (std::nothrow) trajectory::Stream(*song.trajectory_score));
+        if(!trajectory_) {
+            song_=nullptr;
+            return false;
+        }
+        return Seek(first_sample);
+    }
     // A one-second warm-up attenuates even the minimum 20 Hz cutoff by
     // far more than the precision of PCM16. Window boundaries are anchored
     // to the note start, so changing callback sizes leaves samples identical.
@@ -272,8 +285,13 @@ bool PcmStream::Restore(std::size_t node, std::size_t first, std::size_t last,
 
 bool PcmStream::Seek(std::uint64_t sample) noexcept {
     if (!song_) return false;
+    if (trajectory_) {
+        const auto target=(std::min)(sample,song_->duration_ticks);
+        if(target<trajectory_->cursor()) trajectory_->reset();
+        if(!trajectory_->render(nullptr,static_cast<std::size_t>(target-trajectory_->cursor()))) return false;
+    }
     cursor_ = sample;
-    if (song_->version == 1u) return true;
+    if (trajectory_ || song_->version == 1u) return true;
     next_ = static_cast<std::size_t>(std::upper_bound(schedule_.begin(), schedule_.end(), sample,
         [](std::uint64_t t, const Interval& interval){ return t < interval.start; }) - schedule_.begin());
     active_ = 0;
@@ -281,11 +299,28 @@ bool PcmStream::Seek(std::uint64_t sample) noexcept {
     return Restore(1, 0, leaf_, sample);
 }
 
+bool PcmStream::RecoverAt(std::uint64_t sample) noexcept {
+    constexpr std::uint64_t kMaxTrajectoryCatchup=trajectory::kRate/10u;
+    if (trajectory_ && (sample<cursor_ || sample-cursor_>kMaxTrajectoryCatchup)) return false;
+    return Seek(sample);
+}
+
 bool PcmStream::Render(std::int16_t* output, std::size_t count) noexcept {
     if (!song_ || (!output && count) ||
         count > (std::numeric_limits<std::uint64_t>::max)() - cursor_ ||
         count > (std::numeric_limits<std::size_t>::max)() / format_.channels) return false;
+    if (!count) return true;
     const auto& song = *song_;
+    if (trajectory_) {
+        const auto remaining=song.duration_ticks-(std::min)(song.duration_ticks,cursor_);
+        const auto active=static_cast<std::size_t>((std::min)(std::uint64_t(count),remaining));
+        if(!trajectory_->render(output,active)) return false;
+        // An endpoint callback can straddle EOF; pad the device buffer without
+        // extending the authored score or exposing a silent cue in the film.
+        std::fill_n(output+2u*active,2u*(count-active),std::int16_t{0});
+        cursor_+=count;
+        return true;
+    }
     if (song.version == 1u) {
         if (!RenderV1(song, format_, cursor_, output, count)) return false;
         cursor_ += count;
@@ -343,6 +378,17 @@ bool TickToSample(std::uint64_t tick, std::uint32_t rate,
     return Scale(tick, player::kTicksPerSecond, rate, true, sample);
 }
 bool ValidateSong(const Song& song) noexcept {
+    if(song.version==4u) {
+        const auto& s=song.trajectory_score;
+        return s && s->frames && s->frames<=600u*trajectory::kRate &&
+            s->frames==song.duration_ticks && !song.count && !song.instrument_count &&
+            !song.automation_count && song.events.empty() && song.instruments.empty() &&
+            song.automation.empty() && s->bands && s->bands<=trajectory::kBands &&
+            s->tone.size()==(s->frames+trajectory::kToneHop-1u)/trajectory::kToneHop+1u &&
+            s->noise.size()==(s->frames+trajectory::kNoiseHop-1u)/trajectory::kNoiseHop+1u &&
+            s->peak_tones<=trajectory::kSlots && s->peak_tones+2u*s->bands<=song.active_voice_budget;
+    }
+    if(song.trajectory_score) return false;
     const bool scalable = song.version == 3u;
     if (!song.duration_ticks || song.duration_ticks > (scalable ? wire::kExactTimeline : kMaxSongTicks) ||
         !song.count || song.count != song.events.size() || (!scalable && song.count > kMaxEvents))
@@ -404,6 +450,10 @@ bool ValidateSong(const Song& song) noexcept {
 bool RequiredActiveVoices(const Song& song, std::size_t& peak) noexcept {
     peak = 0;
     if (!ValidateSong(song)) return false;
+    if (song.version==4u) {
+        peak=song.trajectory_score->peak_tones+2u*song.trajectory_score->bands;
+        return true;
+    }
     // Grow only with simultaneous notes, not with the total number of events.
     // The player builds with exceptions disabled; allocation failure is an
     // ordinary admission failure and must not publish a partial peak.
@@ -437,6 +487,17 @@ bool DecodeSong(const std::uint8_t* bytes, std::size_t size, Song& song, AudioRe
     const std::uint32_t version = Read32(bytes + 4);
     Song candidate{};
     candidate.active_voice_budget=resources.max_active_voices;
+    if (version==4u) {
+        if(!trajectory::ReadNwasV4(bytes,size,resources.max_active_voices)) return false;
+        auto score=std::shared_ptr<trajectory::Score>(new (std::nothrow) trajectory::Score());
+        if(!score || !trajectory::ReadNwasV4(bytes,size,resources.max_active_voices,score.get())) return false;
+        candidate.version=4u;
+        candidate.duration_ticks=score->frames;
+        candidate.trajectory_score=std::move(score);
+        if(!ValidateSong(candidate)) return false;
+        song=std::move(candidate);
+        return true;
+    }
     if (version == 1u) {
         candidate.version = 1;
         candidate.duration_ticks = Read64(bytes + 8);

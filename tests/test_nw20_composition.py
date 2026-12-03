@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import nw03_compiler as compiler
+import audio_song
 import nw08_editor as editor
 import nw13_audio
 import nw20_composition as composition
@@ -78,7 +79,10 @@ def test_cube_composition_matches_locked_clock_and_score():
     base, mirrored=current.titles[-2:]
     assert base.asset["id"]=="c_txt_cr5" and mirrored.text=="Remake made with Nodewerk"
     assert (mirrored.start,mirrored.end,mirrored.fade_in,mirrored.fade_out)==(base.start,base.end,base.fade_in,base.fade_out)
-    assert current.score==locked.score and sha256(current.score).hexdigest()==reference.SCORE_SHA
+    assert sha256(locked.score).hexdigest()==reference.SCORE_SHA # original A remains reproducible
+    assert audio_song.decode_song(current.score)=={"version":4,"duration_ticks":10368023,
+        "oscillator_peak":29,"noise_bands":7,"peak_voices":43}
+    assert sha256(current.score[16:]).hexdigest()=="270c718729cad9ebb0d2d5a438615f4d6f2f63deef694c41404727b25c756c8a"
     assert current.credit is None and current.score_end==current.end==10368023
 
 

@@ -178,6 +178,7 @@
     "fixtures/nw13/hotel_corridor.scene.json",
     "fixtures/nw13/hotel_corridor.song.json",
     "productions/nw20/the_cube.assembly.json",
+    "productions/nw20/the_cube.song.json",
     "productions/nw20/c_break.song.json",
     "productions/nw20/c_intro.song.json",
     "productions/nw20/c_outro.song.json",
@@ -214,7 +215,7 @@
       "productions/nw20/c_pre_e.production.json",
       "productions/nw20/c_pre_f.production.json"
     ],
-    "score": "productions/nw20/the_cube.song.json",
+    "score": "productions/nw20/the_cube_b.song.json",
     "titles": "productions/nw20/title-layers.json",
     "outro_glyphs": "productions/nw20/outro-glyphs.json",
     "evidence": [

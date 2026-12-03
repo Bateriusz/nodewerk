@@ -3,12 +3,16 @@
 Run `the-cube.exe` on Windows 11 x64 with Direct3D 12 and a stereo audio endpoint.
 The Common player presents one 1920 × 1080 borderless window. Escape
 cancels the run. The executable contains exactly one native whole-film
-package, with 15 cue programs, one procedural NWAS score, the eight original
+package, with 15 cue programs, the selected B procedural NWAS v4 score, the eight original
 title masks and one remake-credit overlay. The production source is
 `productions/nw20/the_cube.nwgraph`, openable in Nodewerk Studio.
 
 `the-cube.exe --verify-assets` checks the single embedded package, its original
 film endpoint and the embedded score without starting graphics or WASAPI.
+It compares continuous and independently prepared audio at cuts 4 and 5.
+For the B build and actual playback look for `NW20_AUDIO_FORMAT=NWAS4`
+and `NW20_SCORE_SHA256=edd6009fd53fa826f48143808e52626f2d1480f871bd7c46fb34a46a55b4c53d`.
+The historical A/B audition ZIP is not a player.
 On a Windows desktop with the intended adapter, `the-cube.exe --verify-graphics 4`
 and `the-cube.exe --verify-graphics 5` render the first global samples for
 `c_pre_c` and `c_pre_d`. Omit the index to render the first and last sample

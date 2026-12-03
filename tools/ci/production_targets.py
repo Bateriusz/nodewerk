@@ -3,6 +3,10 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import audio_trajectory
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY="ci/production-targets.v1.json"
@@ -79,7 +83,7 @@ def _whole_film(rule, read, index, refs):
     fields={"id","graph","shots","score","titles","evidence"}
     if (not isinstance(rule,dict) or set(rule) not in (fields,fields|{"outro_glyphs"})
             or rule["id"]!="nw20.the_cube" or rule["graph"]!="productions/nw20/the_cube.nwgraph"
-            or rule["score"]!="productions/nw20/the_cube.song.json"
+            or rule["score"] not in ("productions/nw20/the_cube.song.json","productions/nw20/the_cube_b.song.json")
             or rule["titles"]!="productions/nw20/title-layers.json"
             or not isinstance(rule["shots"],list) or len(rule["shots"])!=15
             or rule["evidence"]!=["docs/nw20/playback.md","docs/nw20/score.md","docs/nw20/timeline.json"]):
@@ -91,6 +95,9 @@ def _whole_film(rule, read, index, refs):
         roles[path]=role
     add(rule["graph"],"runtime-graph")
     add(rule["score"],"runtime-score")
+    if rule["score"] == "productions/nw20/the_cube_b.song.json":
+        for name,_,_,_ in audio_trajectory.chunk_plan(read(rule["score"])):
+            add(str(PurePosixPath(rule["score"]).parent / name), "runtime-score-controls")
     add(rule["titles"],"runtime-title-masks")
     if "outro_glyphs" in rule:
         if rule["outro_glyphs"] != "productions/nw20/outro-glyphs.json":

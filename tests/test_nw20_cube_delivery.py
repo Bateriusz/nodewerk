@@ -88,7 +88,7 @@ def test_one_packaged_artifact_rejects_mismatched_program_and_extra_packages(tmp
     delivery.verify(plan,ROOT,out)
     record=json.loads((out/delivery.RECEIPT).read_bytes())
     assert record["standalone_cube_scene_targets"]==0 and record["whole_film_packages"]==1
-    assert record["primary_cues"]==15 and record["silent_coda_samples"]==0
+    assert record["primary_cues"]==15 and record["silent_coda_samples"]==0 and record["score_nwas_version"]==4
     assert record["presentation_end_tick_exclusive"]==10_368_023 and record["title_overlays"]==9
     assert (record["outro_caption_begin_tick"],record["outro_caption_end_tick_exclusive"])==(9_956_594,10_285_737)
     assert record["outro_caption_ink_margin_px"]==61

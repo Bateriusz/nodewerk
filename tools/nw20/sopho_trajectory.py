@@ -6,22 +6,18 @@ source samples. NWAB is an experimental sidecar, not an NWAS version.
 """
 import json
 import math
-import struct
+import sys
 from pathlib import Path
 
 import numpy as np
 
-RATE = 48000
-TONE_HOP = 960
-NOISE_HOP = 240
-SLOTS = 48
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from audio_trajectory import MAX_FRAMES, MAX_TONES, NOISE_HOP, RATE, SLOTS, TONE_HOP, compile_bank
+
 # Short windows retain drum attack timing; the decay follows the falling band energy.
 BANDS = [(65, 200), (200, 520), (520, 1350), (1350, 3300), (3300, 6200),
          (6200, 10500), (10500, 20500)]
 LEVEL = 32768
-MAX_TONES = 22
-# Maximum row count and score bounds match the native opt-in reader.
-MAX_FRAMES = RATE * 600
 
 
 def _window(x, tick, n):
@@ -164,33 +160,6 @@ def analyse(x, duration):
                 frames=duration,tone_hop=TONE_HOP,noise_hop=NOISE_HOP,slots=SLOTS,
                 bands=BANDS,units={"frequency":"millihertz","level":"Q15 amplitude","panPhase":"signed Q16 turns","correlation":"signed Q15"},
                 tone_keys=tonal,noise_keys=noise)
-
-
-def compile_bank(score):
-    if (score["format"], score["version"],score["rate"]) != ("nodewerk.experimental-partials",1,RATE):
-        raise ValueError("unexpected experiment")
-    frames,th,nh,slots = (score[k] for k in ("frames","tone_hop","noise_hop","slots"))
-    if not 0<frames<=MAX_FRAMES or (th,nh,slots)!=(TONE_HOP,NOISE_HOP,SLOTS):
-        raise ValueError("invalid experiment timing")
-    tones, noise, bands = (score[k] for k in ("tone_keys","noise_keys","bands"))
-    if len(tones)!=(frames+th-1)//th+1 or len(noise)!=(frames+nh-1)//nh+1 or not 1<=len(bands)<=8:
-        raise ValueError("invalid experiment shape")
-    b=bytearray(struct.pack("<4s8I",b"NWAB",1,RATE,frames,th,nh,slots,len(bands),len(tones)))
-    b.extend(struct.pack("<I",len(noise)))
-    for low,high in bands:
-        if not 20<=low<high<=22000: raise ValueError("invalid noise band")
-        b.extend(struct.pack("<HH",low,high))
-    for row in tones:
-        if len(row)>MAX_TONES or len({v[0] for v in row})!=len(row):
-            raise ValueError("invalid tonal controls")
-        b.append(len(row))
-        for slot,f,l,r,phi in row:
-            if not 0<=slot<slots or not 20000<=f<=20000000: raise ValueError("invalid oscillator")
-            b.extend(struct.pack("<BIHHh",slot,f,l,r,phi))
-    for row in noise:
-        if len(row)!=len(bands): raise ValueError("invalid noise controls")
-        for l,r,c in row: b.extend(struct.pack("<HHh",l,r,c))
-    return bytes(b)
 
 
 def write_editable(path,score):

@@ -77,6 +77,39 @@ int CheckTrajectory() {
     CHECK(pre_roll.render(changed.data(), before_knot));
     CHECK(pre_roll.render(excerpt.data(), excerpt.size() / 2));
     CHECK(std::equal(excerpt.begin(), excerpt.end(), pcm.begin() + before_knot * 2));
+    // Playback reaches precisely the same data through the production stream.
+    auto immutable = std::make_shared<t::Score>(score);
+    immutable->peak_tones = 1;
+    nw::audio::Song production{};
+    production.version = 4;
+    production.duration_ticks = score.frames;
+    production.trajectory_score = immutable;
+    std::size_t peak = 0;
+    CHECK(nw::audio::RequiredActiveVoices(production, peak) && peak == 5);
+    nw::audio::PcmStream device;
+    CHECK(!device.Start(production, {44100,2}, 0));
+    CHECK(!device.Start(production, {48000,1}, 0));
+    CHECK(device.Start(production, {48000,2}, 0));
+    for (std::size_t pos = 0, i = 0; pos < score.frames; ++i) {
+        const auto n = (std::min)(blocks[i % blocks.size()], score.frames - pos);
+        CHECK(device.Render(changed.data() + pos * 2, n));
+        pos += n;
+    }
+    CHECK(changed == pcm);
+    CHECK(device.trajectory_clips() == 0);
+    CHECK(device.Render(excerpt.data(), excerpt.size() / 2));
+    CHECK(std::all_of(excerpt.begin(), excerpt.end(), [](auto x) { return x == 0; }));
+    // A restart is not a permanent state mutation. A stopped stream recovering
+    // near the endpoint advances exact state without full-track work or rewind.
+    CHECK(device.Seek(0) && device.Render(excerpt.data(), excerpt.size()/2));
+    CHECK(std::equal(excerpt.begin(), excerpt.end(), pcm.begin()));
+    CHECK(device.Start(production, {48000,2}, before_knot - 1));
+    CHECK(!device.RecoverAt(before_knot - 2));
+    CHECK(!device.RecoverAt(before_knot + 4800));
+    CHECK(device.RecoverAt(before_knot));
+    CHECK(device.Render(excerpt.data(), excerpt.size() / 2));
+    CHECK(std::equal(excerpt.begin(), excerpt.end(), pcm.begin() + before_knot*2));
+
 
     t::BandState low, high;
     low.init(65, 200, 0);

@@ -81,6 +81,8 @@ int main(int argc, char** argv) {
         static_cast<unsigned long long>(samples),experiment->peak_tones,
         double(experiment->tone_samples)/double(samples),bank.bands,
         static_cast<unsigned long long>(experiment->clipped));
+    if (!experimental && song.version==4u)
+        std::printf("NWAS_V4_CLIPPED_SAMPLES=%llu\n",static_cast<unsigned long long>(stream.trajectory_clips()));
     wav.close();
     plan.close();
     return wav && plan ? 0 : 10;

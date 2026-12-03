@@ -1,9 +1,9 @@
 #pragma once
-// Opt-in NW-20 native listening experiment. This separate instrument bank is
-// used by nw_audio_offline --trajectory only. Existing NWAS decoding, device
-// playback and production packages are deliberately unchanged.
+// Shared NW-20 oscillator and stereo residual synthesis. NWAB1 is the exact
+// audition body carried inside production NWAS v4. No PCM or source assets.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +13,7 @@
 namespace nw::audio::trajectory {
 inline constexpr std::uint32_t kRate = 48000, kToneHop = 960, kNoiseHop = 240;
 inline constexpr std::size_t kSlots = 48, kBands = 8, kSin = 4096;
+inline constexpr std::size_t kNwasV4Header = 16, kNwasLimit = 16u * 1024u * 1024u;
 inline constexpr double Pi = 3.14159265358979323846;
 struct Reader {
     const std::uint8_t* p;
@@ -30,47 +31,81 @@ struct Tone { double hz=0, left=0, right=0, delta=0; };
 struct Noise { double left=0, right=0, corr=0; };
 struct Score {
     std::uint32_t frames=0;
-    std::size_t bands=0;
+    std::size_t bands=0, peak_tones=0;
     std::array<std::array<unsigned,2>,kBands> edges{};
     std::vector<std::array<Tone,kSlots>> tone;
     std::vector<std::array<Noise,kBands>> noise;
 };
-inline bool Decode(const std::vector<std::uint8_t>& bytes, Score& out) {
-    if (bytes.size()>32u*1024u*1024u) return false;
-    Reader r{bytes.data(),bytes.size()};
+// Passing no destination validates the complete wire body without allocation.
+inline bool ReadBank(const std::uint8_t* bytes, std::size_t size, std::uint32_t expected_frames,
+                     std::size_t voice_limit, Score* decoded = nullptr) {
+    if (!bytes || size>32u*1024u*1024u) return false;
+    Reader r{bytes,size};
     if (r.get(4)!=0x4241574eu || r.get(4)!=1 || r.get(4)!=kRate) return false;
-    Score result;
-    result.frames=r.get(4);
-    if (!result.frames || result.frames>600*kRate || r.get(4)!=kToneHop ||
-        r.get(4)!=kNoiseHop || r.get(4)!=kSlots) return false;
-    result.bands=r.get(4);
-    if (!result.bands || result.bands>kBands) return false;
+    const auto frames=r.get(4);
+    if (!frames || frames>600*kRate || (expected_frames && frames!=expected_frames) ||
+        r.get(4)!=kToneHop || r.get(4)!=kNoiseHop || r.get(4)!=kSlots) return false;
+    const auto bands=r.get(4);
+    if (!bands || bands>kBands || bands*2u>voice_limit) return false;
     const auto nt=r.get(4), nn=r.get(4);
-    if (nt!=(result.frames+kToneHop-1)/kToneHop+1 ||
-        nn!=(result.frames+kNoiseHop-1)/kNoiseHop+1 ||
-        r.remaining<result.bands*4+nt+std::size_t(nn)*result.bands*6) return false;
-    for (std::size_t j=0;j<result.bands;++j) {
-        const auto lo=r.get(2), hi=r.get(2);
+    if (nt!=(frames+kToneHop-1)/kToneHop+1 || nn!=(frames+kNoiseHop-1)/kNoiseHop+1 ||
+        r.remaining<bands*4u+nt+std::size_t(nn)*bands*6u) return false;
+    if (decoded) { decoded->frames=frames; decoded->bands=bands; }
+    for (std::size_t j=0;j<bands;++j) {
+        const auto lo=r.get(2),hi=r.get(2);
         if(lo<20||lo>=hi||hi>22000) return false;
-        result.edges[j]={lo,hi};
+        if(decoded) decoded->edges[j]={lo,hi};
     }
-    result.tone.resize(nt);
-    for(auto& row: result.tone){
+    const auto noise_bytes=std::size_t(nn)*bands*6u;
+    if(decoded) decoded->tone.resize(nt);
+    std::uint64_t prior=0;
+    std::size_t peak=0;
+    for(std::uint32_t i=0;i<nt;++i){
+        if(r.remaining<=noise_bytes) return false;
         const auto count=r.get(1);
-        if(count>22 || r.remaining<std::size_t(count)*11) return false;
+        if(count>22 || r.remaining-noise_bytes<std::size_t(count)*11u) return false;
+        std::uint64_t bits=0;
         for(std::uint32_t j=0;j<count;++j) {
-            const auto idx=r.get(1), f=r.get(4);
-            if(idx>=kSlots||row[idx].hz!=0||f<20000||f>20000000) return false;
-            row[idx]={double(f)/1000.,double(r.get(2))/32768.,double(r.get(2))/32768.,
-                      double(r.s16())/65536.};
+            const auto idx=r.get(1),f=r.get(4);
+            if(idx>=kSlots||f<20000||f>20000000) return false;
+            const auto bit=std::uint64_t{1}<<idx;
+            if(bits&bit) return false;
+            bits|=bit;
+            const auto left=r.get(2),right=r.get(2);
+            const auto delta=r.s16();
+            if(decoded) decoded->tone[i][idx]={double(f)/1000.,double(left)/32768.,
+                                               double(right)/32768.,double(delta)/65536.};
+        }
+        if(i && (i-1)*kToneHop<frames)
+            peak=(std::max)(peak,std::size_t(std::popcount(bits|prior)));
+        prior=bits;
+    }
+    if(!r.ok||r.remaining!=noise_bytes||peak+2u*bands>voice_limit) return false;
+    if(decoded) {
+        decoded->peak_tones=peak;
+        decoded->noise.resize(nn);
+        for(auto& row:decoded->noise) for(std::size_t b=0;b<bands;++b){
+            const auto left=r.get(2),right=r.get(2);
+            row[b]={double(left)/32768.,double(right)/32768.,double(r.s16())/32768.};
         }
     }
-    if(!r.ok||r.remaining!=std::size_t(nn)*result.bands*6) return false;
-    result.noise.resize(nn);
-    for(auto& row:result.noise) for(std::size_t b=0;b<result.bands;++b)
-        row[b]={double(r.get(2))/32768.,double(r.get(2))/32768.,double(r.s16())/32768.};
-    if(!r.ok||r.remaining) return false;
-    out=std::move(result);return true;
+    return r.ok;
+}
+inline bool Decode(const std::vector<std::uint8_t>& bytes, Score& out) {
+    if(!ReadBank(bytes.data(),bytes.size(),0,SIZE_MAX)) return false;
+    Score decoded;
+    if(!ReadBank(bytes.data(),bytes.size(),0,SIZE_MAX,&decoded)) return false;
+    out=std::move(decoded);
+    return true;
+}
+inline bool ReadNwasV4(const std::uint8_t* bytes, std::size_t size, std::size_t voice_limit,
+                       Score* decoded = nullptr) {
+    if (!bytes || size<kNwasV4Header || size>kNwasLimit) return false;
+    Reader r{bytes,size};
+    if(r.get(4)!=0x5341574eu || r.get(4)!=4u) return false;
+    const auto frames=r.get(4);
+    if(!frames || r.get(4)!=0u) return false;
+    return ReadBank(r.p,r.remaining,frames,voice_limit,decoded);
 }
 struct Filter {
     double b0=0,b1=0,b2=0,a1=0,a2=0,s1=0,s2=0;
@@ -117,7 +152,7 @@ class Stream {
     std::array<double,kSin+1> sine_{};
     std::array<double,kSlots> phase_{};
     std::array<Osc,kSlots> osc_{};
-    std::array<BandState,kBands> bands_{};
+    std::array<BandState,kBands> initial_bands_{},bands_{};
     std::array<Envelope,kBands> env_{};
     std::size_t active_=0;
     std::uint32_t tick_=0;
@@ -149,8 +184,8 @@ class Stream {
         for(std::size_t j=0;j<score_.bands;++j){
             const auto a=score_.noise[row][j],b=score_.noise[row+1][j];
             const auto norm=bands_[j].norm;
-            const auto w=std::sqrt(std::max(0.,1.-a.corr*a.corr));
-            const auto next=std::sqrt(std::max(0.,1.-b.corr*b.corr));
+            const auto w=std::sqrt((std::max)(0.,1.-a.corr*a.corr));
+            const auto next=std::sqrt((std::max)(0.,1.-b.corr*b.corr));
             env_[j]={a.left*norm,(b.left-a.left)*norm/kNoiseHop,
                 a.right*norm,(b.right-a.right)*norm/kNoiseHop,
                 a.corr,(b.corr-a.corr)/kNoiseHop,w,(next-w)/kNoiseHop};
@@ -159,10 +194,16 @@ class Stream {
 public:
     explicit Stream(const Score& s):score_(s){
         for(std::size_t i=0;i<=kSin;++i)sine_[i]=std::sin(2*Pi*double(i)/double(kSin));
-        for(std::size_t j=0;j<s.bands;++j)bands_[j].init(s.edges[j][0],s.edges[j][1],unsigned(j));
+        for(std::size_t j=0;j<s.bands;++j)initial_bands_[j].init(s.edges[j][0],s.edges[j][1],unsigned(j));
+        reset();
     }
     std::uint64_t clipped=0,tone_samples=0;
     std::size_t peak_tones=0;
+    void reset() noexcept {
+        bands_=initial_bands_; phase_.fill(0.); tick_=0; active_=0;
+        clipped=0; tone_samples=0; peak_tones=0;
+    }
+    std::uint32_t cursor() const noexcept { return tick_; }
     bool render(std::int16_t* out,std::size_t frames) noexcept {
         if(frames>score_.frames-tick_) return false;
         for(std::size_t i=0;i<frames;++i,++tick_){
@@ -175,7 +216,7 @@ public:
                 phi+=v.f;if(phi>=1)phi-=1;
                 v.f+=v.df;v.l+=v.dl;v.r+=v.dr;v.p+=v.dp;
             }
-            peak_tones=std::max(peak_tones,active_);tone_samples+=active_;
+            peak_tones=(std::max)(peak_tones,active_);tone_samples+=active_;
             for(std::size_t j=0;j<score_.bands;++j){
                 auto& band=bands_[j];auto& e=env_[j];
                 const auto x=band.side[0].step(),y=band.side[1].step();
@@ -188,7 +229,7 @@ public:
                 x*=.45*32767.; if(x>32767||x< -32768)++clipped;
                 return static_cast<std::int16_t>(std::llround(std::clamp(x,-32768.,32767.)));
             };
-            out[i*2]=pcm(l);out[i*2+1]=pcm(r);
+            if(out){ out[i*2]=pcm(l);out[i*2+1]=pcm(r); }
         }
         return true;
     }
