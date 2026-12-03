@@ -23,6 +23,19 @@ def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT,text=True).strip()
 
 
+def sealed_uhd_player(build_root,package):
+    sealed=build_root/'cube-delivery-2160p'
+    exe=sealed/'the-cube-2160p.exe'
+    source=build_root/'nw07-release/nw_cube_player_2160p.exe'
+    record=json.loads((sealed/cube_delivery.RECEIPT).read_bytes())
+    if (record['render_profile']!='2160p' or record['render_extent']!=[3840,2160] or
+        record['package_sha256']!=hashlib.sha256(package).hexdigest() or
+        sha(exe)!=record['executable_sha256'] or sha(exe)!=sha(source) or
+        cube_delivery.embedded_package(exe.read_bytes())!=package):
+        raise ValueError('sealed UHD player does not contain the checked ordinary export')
+    return exe
+
+
 def build(head):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
@@ -42,18 +55,16 @@ def build(head):
     # executable or applying any diagnostic shader substitution.
     package=(ROOT/'build/cube-assets-2160p/the_cube.nwp').read_bytes()
     package_sha=hashlib.sha256(package).hexdigest()
-    exe=ROOT/'build/cube-delivery-2160p'/cube_delivery.PLAYER
-    built=ROOT/'build/nw07-release/nw_cube_player_2160p.exe'
-    if cube_delivery.embedded_package(exe.read_bytes())!=package or sha(exe)!=sha(built):
-        raise ValueError('sealed UHD player does not contain the checked ordinary export')
+    exe=sealed_uhd_player(ROOT/'build',package)
     receipt=run('verify-shipping-uhd',exe,'--verify-assets',capture=True)
     if ('NW21_PROFILE=3840x2160' not in receipt or 'NW20_VERIFIED_CUES=15' not in receipt or
         f'NW20_PACKAGE_SHA256={package_sha}' not in receipt or
         f'NW20_AUDIO_FORMAT=NWAS4 NW20_SCORE_SHA256={shipping["score_sha256"]}' not in receipt):
         raise ValueError('missing ordinary UHD player or audio identity')
     (out/'the-cube.identity.txt').write_text(receipt,encoding='utf-8')
-    shutil.copyfile(exe,out/exe.name)
-    profiles={'2160p':{'production_nwp_sha256':package_sha,'shipping_exe_sha256':sha(out/exe.name)}}
+    delivered=out/cube_delivery.PLAYER
+    shutil.copyfile(exe,delivered)
+    profiles={'2160p':{'production_nwp_sha256':package_sha,'shipping_exe_sha256':sha(delivered)}}
     script='run-nw21-probes.ps1'
     # Real child-process regression with shipped Windows PowerShell 5.1.
     run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',

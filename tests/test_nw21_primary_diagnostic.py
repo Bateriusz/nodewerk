@@ -122,7 +122,7 @@ def test_shipping_uhd_changes_only_the_measured_primary_sources():
                 assert changed==[]
 
 
-def test_focus_delivery_uses_shipping_uhd_only():
+def test_focus_delivery_uses_shipping_uhd_only(tmp_path,monkeypatch):
     builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
     player=(ROOT/'src/cube/main.cpp').read_text()
@@ -134,6 +134,26 @@ def test_focus_delivery_uses_shipping_uhd_only():
     assert 'kHeight==2160u && argc==2 && std::strcmp(argv[1],"--playback-cadence")==0' in player
     assert 'play(player, window, media, shippingCadence)' in player
     assert "4'917'546u,5'513'701u" in player
+
+    import json
+    monkeypatch.syspath_prepend(str(ROOT/'tools/ci'))
+    import nw21_probe_delivery as delivery
+    package=b'verified package bytes'
+    image=b'same ordinary executable bytes'
+    sealed=tmp_path/'cube-delivery-2160p'
+    source=tmp_path/'nw07-release'
+    sealed.mkdir()
+    source.mkdir()
+    player=sealed/'the-cube-2160p.exe'
+    player.write_bytes(image)
+    (source/'nw_cube_player_2160p.exe').write_bytes(image)
+    (sealed/'cube-build.json').write_text(json.dumps(dict(render_profile='2160p',render_extent=[3840,2160],
+        package_sha256=probe.digest(package),executable_sha256=probe.digest(image))))
+    monkeypatch.setattr(delivery.cube_delivery,'embedded_package',lambda _: package)
+    assert delivery.sealed_uhd_player(tmp_path,package)==player
+    player.write_bytes(b'not the sealed executable')
+    with pytest.raises(ValueError,match='sealed UHD player'):
+        delivery.sealed_uhd_player(tmp_path,package)
 
 
 def test_break_cache_reuses_lifetime_and_keeps_real_hit_algorithm():
