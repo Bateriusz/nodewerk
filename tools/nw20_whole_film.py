@@ -89,11 +89,12 @@ def credit_mask(text):
 
 
 def overlay_atlas(film):
-    from nw20_composition import title_pixels
+    from nw20_composition import title_output_pixels
 
-    rows=[(t.start,t.end,t.fade_in,t.fade_out,*title_pixels(t.asset)) for t in film.titles]
-    rows.append((film.score_end,film.end,0.,1.,*credit_mask(film.credit)))
-    require(1<=len(rows)<=101,"too many composition titles")
+    rows=[(t.start,t.end,t.fade_in,t.fade_out,*title_output_pixels(t)) for t in film.titles]
+    if film.credit is not None:
+        rows.append((film.score_end,film.end,0.,1.,*credit_mask(film.credit)))
+    require(len(film.titles)<=100,"too many composition titles")
     header=ATLAS_HEADER.pack(ATLAS_MAGIC,len(film.titles),film.score_end,film.end,
                              len(film.titles),WIDTH,HEIGHT)
     base=(len(header)+len(rows)*ATLAS_TITLE.size)//4
@@ -235,7 +236,8 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
                 for r in resources if r.resource_id not in (OUTPUT,PREPARED))
     init.extend(ins("init.create_pipeline",("shader_ref",i),("root_signature_ref",1))
                 for i in range(1,len(generated)+1))
-    blocks.append([select(film.score_end,film.end,0),ins("frame.set_timeline",("u32",1),("u64",0))])
+    if film.credit is not None:
+        blocks.append([select(film.score_end,film.end,0),ins("frame.set_timeline",("u32",1),("u64",0))])
     titles=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,ATLAS),
             barrier(OUTPUT),dispatch((WIDTH//8,HEIGHT//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
@@ -314,11 +316,13 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
         score_sha=sha256(film.score).hexdigest()
         cue_rows=",\n".join(f"    {{100,{c.start},{c.end},{c.local_start},{json.dumps(c.label,ensure_ascii=True)}}}"
                            for c in film.clips)
-        escaped=film.credit.encode("utf-16-le")
+        escaped=(film.credit or "").encode("utf-16-le")
         escaped="".join(f"\\x{int.from_bytes(escaped[i:i+2],'little'):04x}"
                         for i in range(0,len(escaped),2))
+        end_caption = (f"#define NW20_END_CAPTION_ROW {len(film.titles)-1}u\n"
+                       if film.credit is None and film.titles and film.titles[-1].text is not None else "")
         header=f'''#pragma once
-struct Cue {{ int resource; unsigned begin,end,local_begin; const char* name; }};
+{end_caption}struct Cue {{ int resource; unsigned begin,end,local_begin; const char* name; }};
 constexpr Cue cues[] = {{
 {cue_rows}
 }};
@@ -339,6 +343,8 @@ constexpr wchar_t credit[]=L"{escaped}";
             "score_sha256":score_sha,"score_end":film.score_end,"presentation_end":film.end,
             "silent_frames":film.end-film.score_end,"title_sha256":sha256(atlas).hexdigest(),
             "coda_title":film.credit,"standalone_cue_builds":0,"native_packages":1,
+            "mirrored_titles":[{"text":t.text,"begin":t.start,"end":t.end,"reference":t.asset["id"]}
+                               for t in film.titles if t.text is not None],
             "shared_prepared_bytes":shared,"shader_specializations":shader_count,"unique_shader_sources":unique,
             "clips":[{"label":c.label,"begin":c.start,"end":c.end,"local_begin":c.local_start,
                       "source_sha256":c.sources} for c in film.clips],

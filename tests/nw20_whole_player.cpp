@@ -77,7 +77,16 @@ int main(int argc, char** argv) {
     for (const auto& op : pkg.frame)
         if (op.opcode == "frame.select_cue") cues.push_back(
             {op.operands[0].u32,op.operands[1].u32,op.operands[2].u32});
-    if (cues.size() != (whole ? 16u : 3u)) return 3;
+    if (whole) {
+        // Check real delivered packages, current or historical: the score
+        // belongs to the last of 15 scenes, never a spurious 16th scene.
+        constexpr std::uint32_t audioEndTick = 10'368'023;
+        if ((cues.size() != 15u && cues.size() != 16u) ||
+            cues[14][1] != audioEndTick ||
+            (cues.size() == 16u && (cues[15][0] != audioEndTick ||
+                                    cues[15][1] != audioEndTick + 96'000u ||
+                                    cues[15][2] != 0u))) return 3;
+    } else if (cues.size() != 3u) return 3;
     // Forward, backward cuts, first and last sample, multiple points within
     // each scene. The explicit local set_timeline is not the final title b0.
     for (int pass=0; pass<2; ++pass) {

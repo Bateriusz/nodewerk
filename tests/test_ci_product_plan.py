@@ -28,7 +28,7 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     registered=data["whole_film"]
     assert registered["id"]=="nw20.the_cube" and len(registered["shots"])==15
     assert not any(name.startswith("nw20.") for name in data["native"])
-    for path in (registered["graph"],registered["score"],registered["titles"],
+    for path in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
                  "productions/nw20/c_pre_d.geometry.json","productions/nw20/c_pre_f.scene.json",
                  "productions/nw20/c_break.production.json","docs/nw20/playback.md"):
         p=plan([path])

@@ -17,7 +17,7 @@ import nw20_whole_film as whole
 import nwp_package as nwp
 
 
-def _wire_test_package(tmp_path, monkeypatch):
+def _wire_test_packages(tmp_path, monkeypatch):
     # The NFS scene assets, prepared layout, shader program commands, atlas,
     # score, and package encoder are real. No DXIL or GPU execution is claimed
     # by the synthetic container. The Windows build uses real offline DXC.
@@ -28,9 +28,15 @@ def _wire_test_package(tmp_path, monkeypatch):
     monkeypatch.setattr(compiler, "query_dxc_version", lambda _: "portable wire fixture")
     monkeypatch.setattr(compiler, "compile_generated_shader",
                         lambda *args, **kwargs: {"blob": make_dxil_container()})
-    return whole.compile_whole(document, film, whole.overlay_atlas(film),
-                               dxc=None, cache_dir=None, optimization="O2",
-                               allow_unpinned_dxc=True, stage=tmp_path)[0]
+    def package(candidate):
+        return whole.compile_whole(document, candidate, whole.overlay_atlas(candidate),
+                                   dxc=None, cache_dir=None, optimization="O2",
+                                   allow_unpinned_dxc=True, stage=tmp_path)[0]
+
+    without_coda = replace(film, end=film.score_end, credit=None)
+    historic_coda = replace(film, end=film.score_end + 96000, credit="Historical coda")
+    one_scene = replace(without_coda, clips=(replace(film.clips[0], end=film.score_end),), titles=())
+    return package(historic_coda), package(without_coda), package(one_scene)
 
 
 def _change_section(data, section, payload):
@@ -128,8 +134,15 @@ def _exercise_readers(tmp_path, cases):
 
 
 def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path, monkeypatch):
-    data = _wire_test_package(tmp_path, monkeypatch)
+    data, clean, one_scene_data = _wire_test_packages(tmp_path, monkeypatch)
     model = nwp.decode_package(data, allow_dev=True)
+    no_coda = nwp.decode_package(clean, allow_dev=True)
+    one_scene = nwp.decode_package(one_scene_data, allow_dev=True)
+    clean_starts = [i for i, c in enumerate(no_coda.frame) if c.opcode == "frame.select_cue"]
+    assert len(clean_starts) == 2 and no_coda.frame[clean_starts[-1]].operands[1].value == 12000
+    assert sum(c.opcode == "frame.select_cue" for c in one_scene.frame) == 1
+    one_atlas = next(p.value for p in one_scene.parameters if p.name == "nw.buffer.init.8")
+    assert struct.unpack("<7I", one_atlas) == (0x31414643, 0, 12000, 12000, 0, 1920, 1080)
     starts = [i for i, c in enumerate(model.frame) if c.opcode == "frame.select_cue"]
     assert starts[0] == 0 and len(starts) == 3
     assert len(model.resources) == 6 and len(model.root_signatures) == 1
@@ -140,7 +153,19 @@ def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path,
     audio_bad = _set_u32(model.audio_song, 8, 12001)
     bad_resources = [replace(r, size_bytes=32) if r.resource_id == 1 else r for r in model.resources]
     cases = [
-        ("good", data, None),
+        ("good_legacy_coda", data, None),
+        ("good_no_coda", clean, None),
+        ("good_no_coda_one_scene_without_titles", one_scene_data, None),
+        ("uncovered_score_end", _frame_change(clean, no_coda, clean_starts[-1],
+                                               lambda op: _with_value(op, 1, 11999)), category),
+        ("scene_after_score_end", _frame_change(clean, no_coda, clean_starts[-1],
+                                                lambda op: _with_value(op, 1, 12001)), category),
+        ("unexpected_coda_row", _with_param(data, model, atlas_name,
+                                            lambda b: _set_u32(b, 12, 12000)), "package_film_overlay"),
+        ("missing_coda_row", _with_param(clean, no_coda, atlas_name,
+                                         lambda b: _set_u32(b, 12, 108000)), "package_film_overlay"),
+        ("title_after_score_end", _with_param(clean, no_coda, atlas_name,
+                                              lambda b: _set_u32(b, 28+4, 12001)), "package_film_overlay"),
         ("gap", _frame_change(data, model, end, lambda op: _with_value(op, 0, 6001)), category),
         ("overlap", _frame_change(data, model, end, lambda op: _with_value(op, 0, 5999)), category),
         ("local_range", _frame_change(data, model, 0, lambda op: _with_value(op, 2, 999999)), category),

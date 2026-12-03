@@ -1352,6 +1352,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
              required(IntParam("begin", 0, true, 0, kMaxFilmEndpoint)),
              required(IntParam("end", 0, true, 0, kMaxFilmEndpoint)),
              FloatParam("fade_in", .1, true, 0, 1), FloatParam("fade_out", .9, true, 0, 1)});
+        add("nw.film.title_mirror", "Add text aligned opposite the preceding title", LogicalType::FilmTitles,
+            {logical("previous", LogicalType::FilmTitles)},
+            {required(StringParam("source", "")), required(StringParam("text", ""))});
         add("nw.film.score", "Reference an exact procedural film score", LogicalType::FilmScore,
             {}, {required(StringParam("source", "")), required(StringParam("sha256", ""))});
         add("nw.film.coda", "Author a silent end credit", LogicalType::FilmCoda, {},
@@ -5152,6 +5155,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             }
         }
         for (const auto& port : schema->inputs) {
+            // Legacy authored films can opt in to a distinct coda. The score endpoint
+            // alone is sufficient for a normal full-length film.
+            if (schema->id == "nw.film.compose" && port.id == "coda") continue;
             if (seen_input_ports.count(port.id) != 0u) {
                 continue;
             }

@@ -3749,12 +3749,14 @@ def _film_overlay_clock(blob):
         return None
     magic, count, score_end, end, coda, width, height = _FILM_ATLAS_HEADER.unpack_from(blob)
     if (magic != 0x31414643 or count > 100 or coda != count
-            or not 0 < score_end < end <= _MAX_FILM_TICK or (width, height) != (1920, 1080)):
+            or not 0 < score_end <= end <= _MAX_FILM_TICK or (width, height) != (1920, 1080)):
         return None
-    cursor = _FILM_ATLAS_HEADER.size + (count + 1) * _FILM_ATLAS_ROW.size
+    # The legacy coda row exists only when presentation outlasts the score.
+    rows = count + (end > score_end)
+    cursor = _FILM_ATLAS_HEADER.size + rows * _FILM_ATLAS_ROW.size
     if cursor > len(blob):
         return None
-    for index in range(count + 1):
+    for index in range(rows):
         begin, stop, x, y, w, h, word, fade_in, fade_out, reserved = _FILM_ATLAS_ROW.unpack_from(
             blob, _FILM_ATLAS_HEADER.size + index * _FILM_ATLAS_ROW.size)
         if (not 0 < w <= width or not 0 < h <= height or x > width - w or y > height - h
@@ -3816,8 +3818,8 @@ def _validate_cue_film(package, scene_tables, diagnostics):
     starts = [i for i,op in enumerate(seq) if op.opcode == _FILM_CUE]
     time = params.get("time")
     width, height = 1920, 1080
-    if (clock is None or not 2 <= len(starts) <= _MAX_FILM_CUES or starts[0] != 0
-            or not scene_tables or package.history or package.release_checkpoints
+    if (clock is None or not 1 + (clock[1] > clock[0]) <= len(starts) <= _MAX_FILM_CUES
+            or starts[0] != 0 or not scene_tables or package.history or package.release_checkpoints
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(package.root_signatures) != 1 or package.root_signatures[0].root_signature_id != 1
             or len(params) != len(package.parameters) or len(params) != 5 + len(scene_tables)
@@ -3885,6 +3887,7 @@ def _validate_cue_film(package, scene_tables, diagnostics):
         return instruction("frame.set_root_constants", ("u32",0), ("resource_ref",1), ("u32",n))
 
     full = ((width+7)//8,(height+7)//8,1)
+    has_coda = clock[1] > clock[0]
     cursor = scratch = 0
     used_scenes = set()
     overlay_shader = None
@@ -3907,7 +3910,7 @@ def _validate_cue_film(package, scene_tables, diagnostics):
             fail(); return
         overlay_shader = shader.shader_id
         body = block[:-8]
-        if last:
+        if last and has_coda:
             if body != (timeline,) or (begin,end,local) != (*clock,0):
                 fail(); return
             continue

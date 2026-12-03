@@ -8,14 +8,18 @@ void FilmCompose(uint3 id : SV_DispatchThreadID) {
     if(id.x>=1920u || id.y>=1080u)return;
     const uint pixel=16u*(id.y*1920u+id.x);
     uint words; titleAtlas.GetDimensions(words);
-    if(words<17u || titleAtlas[0]!=0x31414643u)return;
+    if(words<7u)return;
+    if(titleAtlas[0]!=0x31414643u)return;
     const uint titles=titleAtlas[1], scoreEnd=titleAtlas[2], finalEnd=titleAtlas[3];
-    if(titles>100u || titleAtlas[4]!=titles || words<7u+10u*(titles+1u) ||
+    if(titles>100u || titleAtlas[4]!=titles || scoreEnd==0u || scoreEnd>finalEnd ||
        titleAtlas[5]!=1920u || titleAtlas[6]!=1080u || globalSample>=finalEnd)return;
-    const bool closing=globalSample>=scoreEnd;
+    const bool hasCoda=finalEnd>scoreEnd;
+    const uint rows=titles+(hasCoda?1u:0u);
+    if(words<7u+10u*rows)return;
+    const bool closing=hasCoda && globalSample>=scoreEnd;
     float3 color=0.0;
     bool writePixel=closing;
-    const uint first=closing?titles:0u, last=closing?titles+1u:titles;
+    const uint first=closing?titles:0u, last=closing?rows:titles;
     [loop] for(uint i=first;i<last;i++){
         uint row=7u+10u*i, begin=titleAtlas[row], end=titleAtlas[row+1u];
         if(globalSample<begin || globalSample>=end)continue;

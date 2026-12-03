@@ -136,3 +136,9 @@ shaders/nw13/film_composition.hlsl text eol=lf
 tests/test_nw20_composition.py text eol=lf
 tests/test_nw20_whole_film.py text eol=lf
 docs/nw20/assignment-03.md text eol=lf
+
+# Paired outro glyph source and reproducible offline frame evidence.
+productions/nw20/outro-glyphs.json text eol=lf
+tools/nw20/reconstruct_outro_glyphs.py text eol=lf
+tools/nw20/outro_evidence.py text eol=lf
+docs/nw20/assignment-05.md text eol=lf

@@ -133,6 +133,7 @@ _FILM_COMPOSITION_TYPES = {
     "nw.film.clip": ("film_clips", {"previous": "film_clips"}),
     "nw.film.title_begin": ("film_titles", {}),
     "nw.film.title": ("film_titles", {"previous": "film_titles"}),
+    "nw.film.title_mirror": ("film_titles", {"previous": "film_titles"}),
     "nw.film.score": ("film_score", {}),
     "nw.film.coda": ("film_coda", {}),
     FILM_COMPOSITION_ROOT: ("film_composition", {
@@ -706,6 +707,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "fade_in": {"kind": "float", "min": 0, "max": 1, "optional": True},
         "fade_out": {"kind": "float", "min": 0, "max": 1, "optional": True},
     },
+    "nw.film.title_mirror": {"source": {"kind": "string"}, "text": {"kind": "string"}},
     "nw.film.score": {"source": {"kind": "string"}, "sha256": {"kind": "string"}},
     "nw.film.coda": {
         "duration": {"kind": "int", "min": 1, "max": _MAX_FILM_ENDPOINT, "optional": True},
@@ -2147,7 +2149,10 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
-        for missing in sorted(set(input_specs) - set(node.inputs)):
+        required_inputs = set(input_specs)
+        if node.operator_id == FILM_COMPOSITION_ROOT:
+            required_inputs.discard("coda")  # score-end is an ordinary film ending
+        for missing in sorted(required_inputs - set(node.inputs)):
             diagnostics.append(
                 _diagnostic(
                     "missing_input_port",

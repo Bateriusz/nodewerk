@@ -18,7 +18,7 @@ def test_actual_cube_single_film_program_and_overlay_assets(monkeypatch):
     monkeypatch.setattr(compiler,"compile_package",forbidden)
     doc=compiler.load_graph(ROOT/composition.GRAPH)
     film=composition.read(doc)
-    assert len(film.clips)==15 and len(film.titles)==8
+    assert len(film.clips)==15 and len(film.titles)==9
     assert sha256(film.score).hexdigest()=="ec311c7965a7ca03e35630ca5bcb8c92cb57e653b6155cae05a7151c71bf2d77"
     count=1
     for i,clip in enumerate(film.clips):
@@ -30,13 +30,25 @@ def test_actual_cube_single_film_program_and_overlay_assets(monkeypatch):
         assert not any(p.opcode=="frame.present" for p in frame)
     assert film.clips[4].start==1974862 and film.clips[5].start==2633149
     atlas=whole.overlay_atlas(film)
-    assert struct.unpack_from("<7I",atlas)==(whole.ATLAS_MAGIC,8,10368023,10464023,8,1920,1080)
+    assert struct.unpack_from("<7I",atlas)==(whole.ATLAS_MAGIC,9,10368023,10368023,9,1920,1080)
+    assert film.end==film.score_end and film.credit is None
+    masks=[]
     for i,title in enumerate(film.titles):
         begin,end,x,y,w,h,offset,_,_,_ = whole.ATLAS_TITLE.unpack_from(atlas,28+40*i)
         assert (begin,end)==(title.start,title.end)
-        assert (x,y,w,h)==composition.title_pixels(title.asset)[0]
-        assert atlas[4*offset:4*offset+w*h]==bytes(composition.title_pixels(title.asset)[1])
-    begin,end,x,y,w,h,offset,fi,fo,_=whole.ATLAS_TITLE.unpack_from(atlas,28+40*8)
-    assert (begin,end,fi,fo)==(film.score_end,film.end,0,1)
-    assert x==(1920-w)//2 and y==(1080-h)//2
-    assert any(atlas[offset*4:offset*4+w*h])
+        assert (x,y,w,h)==composition.title_output_pixels(title)[0]
+        raster=atlas[4*offset:4*offset+w*h]
+        assert raster==bytes(composition.title_output_pixels(title)[1])
+        masks.append(((x,y,w,h),raster))
+    assert len(atlas)==4*offset+((w*h+3)//4)*4  # no hidden coda/metadata payload
+    left,right=film.titles[-2:]
+    assert (left.start,left.end)==(right.start,right.end)==(9956594,10285737)
+    assert (left.fade_in,left.fade_out)==(right.fade_in,right.fade_out)==(.1,.9)
+    assert composition.ink_bounds(*masks[-2])==(59,991,690,1054)
+    assert composition.ink_bounds(*masks[-1])==(1220,991,1861,1041)
+    assert masks[-2][0][1]==masks[-1][0][1]==974
+    doc.nodes["title_7"].params["begin"]= ["9956600"]
+    doc.nodes["title_7"].params["fade_in"]= ["0.15"]
+    updated=composition.read(doc)
+    bound,mirror=updated.titles[-2:]
+    assert (bound.start,bound.fade_in)==(mirror.start,mirror.fade_in)==(9956600,.15)

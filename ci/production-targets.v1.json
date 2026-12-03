@@ -216,6 +216,7 @@
     ],
     "score": "productions/nw20/the_cube.song.json",
     "titles": "productions/nw20/title-layers.json",
+    "outro_glyphs": "productions/nw20/outro-glyphs.json",
     "evidence": [
       "docs/nw20/playback.md",
       "docs/nw20/score.md",

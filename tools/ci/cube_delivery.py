@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
 import nwp_package
-from nw20_film_assembly import SCORE_FRAMES, SCORE_SHA, SILENCE_FRAMES, TIMELINE
+from nw20_film_assembly import SCORE_FRAMES, SCORE_SHA, TIMELINE
 from product_plan import check
 
 PLAYER="the-cube.exe"
@@ -23,6 +23,12 @@ ARTIFACT_FILES={PLAYER,"README.md","SHA256.txt",RECEIPT,"ci-payload.json"}
 RT_RCDATA=10
 PACKAGE_ID=100
 IMAGE_MAX=nwp_package.MAX_PACKAGE_BYTES+32*1024*1024
+CFA1_MAGIC=0x31414643
+CFA1_HEADER=struct.Struct("<7I")
+CFA1_ROW=struct.Struct("<7I2fI")
+ORIGINAL_TITLE_COUNT=8
+OUTRO_SOURCE_TITLE="c_txt_cr5"
+OUTRO_FADE=struct.pack("<2f",0.1,0.9)
 
 
 def _load(path,maximum):
@@ -92,6 +98,59 @@ def embedded_package(image):
     return image[found:found+size]
 
 
+def _ink_bounds(atlas,row,min_offset,width,height):
+    x,y,w,h,word=row[2:7]
+    offset=word*4
+    if (not 0<w<=width or not 0<h<=height or x>width-w or y>height-h
+            or not min_offset<=offset<=len(atlas)-w*h):
+        raise ValueError("outro caption mask outside title atlas")
+    left,top,right,bottom=w,h,0,0
+    for v in range(h):
+        scan=atlas[offset+v*w:offset+(v+1)*w]
+        if any(scan):
+            left=min(left,next(u for u,value in enumerate(scan) if value))
+            right=max(right,w-next(u for u,value in enumerate(reversed(scan)) if value))
+            top=min(top,v)
+            bottom=v+1
+    if not left<right or not top<bottom:
+        raise ValueError("empty outro caption ink")
+    return [x+left,y+top,x+right,y+bottom]
+
+
+def _verified_titles(package,timeline):
+    # The generic decoder validates all atlas extents, offsets and masks. The
+    # release gate separately binds this particular asset to the reference
+    # overlay order, shared caption exposure and original film endpoint.
+    candidates=[p.value for p in package.parameters
+                if p.name=="nw.buffer.init.8" and p.type=="film_overlay_v1"]
+    count=ORIGINAL_TITLE_COUNT+1
+    min_offset=CFA1_HEADER.size+count*CFA1_ROW.size
+    if len(candidates)!=1 or len(candidates[0])<min_offset:
+        raise ValueError("missing whole-film title atlas")
+    atlas=candidates[0]
+    width,height=1920,1080
+    if CFA1_HEADER.unpack_from(atlas)!=(CFA1_MAGIC,count,SCORE_FRAMES,SCORE_FRAMES,count,width,height):
+        raise ValueError("whole-film title atlas must contain nine overlays and end at the score without a coda")
+    original=timeline["overlays"]
+    if len(original)!=ORIGINAL_TITLE_COUNT or original[-1]["store"]!=OUTRO_SOURCE_TITLE:
+        raise ValueError("invalid reference title order for the Cube")
+    intervals=[(layer["startTick"],layer["endTick"]) for layer in original]
+    expected=intervals+[intervals[-1]]
+    rows=[CFA1_ROW.unpack_from(atlas,CFA1_HEADER.size+i*CFA1_ROW.size) for i in range(count)]
+    if ([row[:2] for row in rows]!=expected
+            or any(struct.pack("<2f",*row[7:9])!=OUTRO_FADE for row in rows[-2:])):
+        raise ValueError("whole-film reference title order or shared outro caption exposure changed")
+    left,right=(_ink_bounds(atlas,row,min_offset,width,height) for row in rows[-2:])
+    # Compare visible nonzero mask pixels, not the padded source rectangles.
+    # Ink bottoms need not match: Meeting has a descender; Nodewerk does not.
+    if left[0]!=width-right[2] or left[2]>right[0] or left[1]!=right[1]:
+        raise ValueError("outro caption ink is not aligned with mirrored margins")
+    begin,end=intervals[-1]
+    return {"title_overlays":count,"outro_caption_begin_tick":begin,
+            "outro_caption_end_tick_exclusive":end,"outro_caption_ink_margin_px":left[0],
+            "outro_caption_ink_bounds":{"left":left,"right":right}}
+
+
 def describe(plan,image,root):
     if plan.get("cube_player") is not True:
         raise ValueError("whole-film player not selected in the verified CI plan")
@@ -105,14 +164,16 @@ def describe(plan,image,root):
         raise ValueError("whole-film package does not contain the accepted continuous NWAS score")
     timeline=json.loads((root/TIMELINE).read_bytes())
     expected=[(cue["startTick"],cue["endTick"],0) for cue in timeline["primary"]]
-    if len(expected)!=15:raise ValueError("wrong number of original primary cues")
-    expected.append((SCORE_FRAMES,SCORE_FRAMES+SILENCE_FRAMES,0))
+    if len(expected)!=15 or expected[-1][1]!=SCORE_FRAMES or timeline["durationTicks"]!=SCORE_FRAMES:
+        raise ValueError("wrong number or endpoint of original primary cues")
     observed=[tuple(arg.value for arg in op.operands) for op in package.frame if op.opcode=="frame.select_cue"]
-    if observed!=expected:raise ValueError("whole-film package changed the intended primary cuts or coda")
+    if observed!=expected:raise ValueError("whole-film package changed the intended primary cuts or added a coda")
+    title_receipt=_verified_titles(package,timeline)
     return {"version":1,"id":target["id"],"revision":plan["revision"],"tree":plan["tree"],
             "graph":target["graph"],"input_git_blobs":target["inputs"],
-            "standalone_cube_scene_targets":0,"whole_film_packages":1,"primary_cues":len(expected)-1,
-            "score_sha256":SCORE_SHA,"silent_coda_samples":SILENCE_FRAMES,
+            "standalone_cube_scene_targets":0,"whole_film_packages":1,"primary_cues":len(expected),
+            "score_sha256":SCORE_SHA,"presentation_end_tick_exclusive":SCORE_FRAMES,"silent_coda_samples":0,
+            **title_receipt,
             "package_bytes":len(raw),"package_sha256":sha256(raw).hexdigest(),
             "executable_bytes":len(image),"executable_sha256":sha256(image).hexdigest()}
 
@@ -133,6 +194,12 @@ def stage(plan,root,assets,player,out):
     (out/"SHA256.txt").write_text(record["executable_sha256"]+"\n",encoding="ascii",newline="\n")
     (out/RECEIPT).write_text(json.dumps(record,indent=2,sort_keys=True)+"\n",encoding="utf-8",newline="\n")
     print("NW20_CI_TARGET=nw20.the_cube WHOLE_FILM_PACKAGES=1 STANDALONE_CUBE_SCENE_TARGETS=0")
+    print(f"NW20_PRESENTATION_END_TICK_EXCLUSIVE={record['presentation_end_tick_exclusive']} "
+          f"NW20_TITLE_OVERLAYS={record['title_overlays']} "
+          f"NW20_OUTRO_CAPTION_BEGIN_TICK={record['outro_caption_begin_tick']} "
+          f"NW20_OUTRO_CAPTION_END_TICK_EXCLUSIVE={record['outro_caption_end_tick_exclusive']} "
+          f"NW20_OUTRO_INK_MARGIN_PX={record['outro_caption_ink_margin_px']} "
+          f"NW20_SILENT_CODA_SAMPLES={record['silent_coda_samples']}")
 
 
 def verify(plan,root,directory):

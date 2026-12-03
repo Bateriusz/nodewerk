@@ -13,26 +13,19 @@ Its compiled form contains note and instrument data for the existing native
 synthesizer. It does not include any original recording, decode the Ogg at
 runtime, or stitch isolated shot audio.
 
-The editable [full-film input](../../productions/nw20/the_cube.assembly.json)
+The editable [whole-film graph](../../productions/nw20/the_cube.nwgraph)
 binds the score to the same 48 kHz serialized source intervals as
-[`timeline.json`](timeline.json), without changing any isolated shot source.
-Score sample zero is presentation sample zero. In the assembly plan,
-half-open scene cuts select visual graphs without seeking the score. The
-source program and music end at sample 10,368,023 (exclusive); the distinct
-credit “Remake made with Nodewerk” is scheduled for a 96,000-frame
-digital-silence tail ending at sample 10,464,023
-(exclusive). The standalone player renders the authored credit during this interval.
+[`timeline.json`](timeline.json), without changing any source scene. Score
+sample zero is presentation sample zero. Half-open scene cuts select visual
+clips without seeking the score. Picture and music both end at sample
+10,368,023 (exclusive); the revised outro credit overlaps the last original
+caption, with no added digital silence. See [Assignment 05](assignment-05.md)
+and [playback](playback.md) for the active export and verification path.
 
-```sh
-python tools/nw20_film_assembly.py --out build/nw20/assembly-inputs
-```
-
-The staged files are the compiled `score.nwas` and an authoring receipt with
-the source-ordered scene intervals, graph hashes for the fifteen bound inputs,
-eight bound title layers, and the silent coda. The regular scene targets
-and deliverables are unchanged. This command does not make a Windows player,
-render the credit, or establish native A/V pacing or
-RTX validation.
+The older [assembly manifest](../../productions/nw20/the_cube.assembly.json)
+and `tools/nw20_film_assembly.py` remain historical reference evidence for
+score/source validation. Their original receipt describes the superseded
+96,000-frame tail. They do not generate or assemble the active player.
 
 To regenerate the source, use a separate checkout of the exact PR #68
 [authoring revision](https://github.com/Bateriusz/nodewerk/tree/39e534c7fb432e67fae3c01e2f2a6d3d450c22a8).

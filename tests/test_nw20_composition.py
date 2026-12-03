@@ -1,4 +1,5 @@
 """Typed graph composition, authoring transactions, and lowering contracts."""
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -42,6 +43,8 @@ def make_two_clips(folder):
     digest=sha256(nw13_audio.compile_to_nwas(song)).hexdigest()
     keep={"clock","clip_start","clip_3","clip_4","title_start","title_0","score","coda","compose"}
     doc=compiler.load_graph(ROOT/composition.GRAPH)
+    doc.nodes["coda"]=replace(doc.nodes["clock"],node_id="coda",operator_id="nw.film.coda",
+                               params={"duration":["96000"],"text":["Legacy credit"]},inputs={})
     doc.nodes={key:node for key,node in doc.nodes.items() if key in keep}
     doc.layout={key:xy for key,xy in doc.layout.items() if key in keep}
     doc.nodes["clip_3"].inputs["previous"]=("clip_start","out")
@@ -49,7 +52,7 @@ def make_two_clips(folder):
         doc.nodes[clip].params["duration"]=["6000"]
     doc.nodes["title_0"].params.update(begin=["300"],end=["9000"])
     doc.nodes["score"].params.update(source=["scratch.song.json"],sha256=[digest])
-    doc.nodes["compose"].inputs.update(clips=("clip_4","out"),titles=("title_0","out"))
+    doc.nodes["compose"].inputs.update(clips=("clip_4","out"),titles=("title_0","out"),coda=("coda","out"))
     path=folder/"test.nwgraph"
     path.write_text(editor.emit_graph_text(doc),encoding="utf-8",newline="\n")
     return path
@@ -69,11 +72,14 @@ def test_cube_composition_matches_locked_clock_and_score():
     assert current.digest.startswith("sha256:v1:")
     assert [(c.label,c.start,c.end,c.local_start,sha256(c.graph.encode()).hexdigest()) for c in current.clips] == [
         (c.id,c.frame_begin,c.frame_end,0,c.graph_sha256) for c in locked.cues]
-    assert [(t.asset["id"],t.start,t.end,t.fade_in,t.fade_out) for t in current.titles] == [
+    assert [(t.asset["id"],t.start,t.end,t.fade_in,t.fade_out) for t in current.titles[:-1]] == [
         (x.id,x.frame_begin,x.frame_end,.1,.9) for x in locked.overlays]
-    assert tuple(t.asset for t in current.titles)==locked.title_layers
+    assert tuple(t.asset for t in current.titles[:-1])==locked.title_layers
+    base, mirrored=current.titles[-2:]
+    assert base.asset["id"]=="c_txt_cr5" and mirrored.text=="Remake made with Nodewerk"
+    assert (mirrored.start,mirrored.end,mirrored.fade_in,mirrored.fade_out)==(base.start,base.end,base.fade_in,base.fade_out)
     assert current.score==locked.score and sha256(current.score).hexdigest()==reference.SCORE_SHA
-    assert current.credit==locked.coda_title and current.end==10464023
+    assert current.credit is None and current.score_end==current.end==10368023
 
 
 def test_studio_edit_save_reopen_moves_tracks_not_score(tmp_path):

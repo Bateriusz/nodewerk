@@ -3,18 +3,18 @@
 Run `the-cube.exe` on Windows 11 x64 with Direct3D 12 and a stereo audio endpoint.
 The Common player presents one 1920 × 1080 borderless window. Escape
 cancels the run. The executable contains exactly one native whole-film
-package, with 15 cue programs, one procedural NWAS score, eight licensed
-title masks and the separate silent credit. See the [editable graph and
-ordinary export](assignment-03.md).
+package, with 15 cue programs, one procedural NWAS score, the eight original
+title masks and one remake-credit overlay. The production source is
+`productions/nw20/the_cube.nwgraph`, openable in Nodewerk Studio.
 
-`the-cube.exe --verify-assets` checks the single embedded package, its
-timeline and the silent tail without starting graphics or the audio endpoint.
+`the-cube.exe --verify-assets` checks the single embedded package, its original
+film endpoint and the embedded score without starting graphics or WASAPI.
 On a Windows desktop with the intended adapter, `the-cube.exe --verify-graphics 4`
 and `the-cube.exe --verify-graphics 5` render the first global samples for
 `c_pre_c` and `c_pre_d`. Omit the index to render the first and last sample
-of every segment in the same presenter, including the coda. Keep the
-window visible; an occluded frame is not a pass. These are native frame
-checks without WASAPI, not continuous playback. A graphics failure reports
+of every scene in the same presenter. Keep the window visible; an occluded
+frame is not a pass. These are native frame checks without WASAPI, not
+continuous playback. A graphics failure reports
 the active cue, phase and sample, plus the shader ID and HRESULT for a
 compute-pipeline creation failure.
 
@@ -32,12 +32,43 @@ of physical playback.
 One WASAPI device clock selects every scene-local sample during normal
 playback. All pipeline states initialize before audio starts; one window,
 device, queue and swapchain remain active. Title/credit pixels are blended
-into the same frame after the scene's renderer. A failed presentation,
-missed cue or missing coda cannot report natural completion. From sample
-10,368,023, the player displays “Remake made with Nodewerk” on black for
-96,000 silent samples. The eight original intensity maps, authored placement
-and fade windows are unchanged; the separate Nodewerk credit uses a
-deterministic built-in lettering face.
+into the same frame after the scene's renderer. A failed presentation or
+missed cue cannot report natural completion. The playback clock ends at the
+original exclusive sample **10,368,023** (48 kHz), with no separate credit
+frame, playback hold, or added silent samples.
+
+The original author sequence and all eight original masks remain in place.
+The editable **Remake made with Nodewerk** caption is in the outro at bottom
+right, opposite **At the Ultimate Meeting** at bottom left. They share the
+original exposure `[9,956,594, 10,285,737)` (about 207.429–214.286 s), including
+the same fade. The right caption uses the original bitmap lettering as its
+typographic reference and mirrors the left ink margin.
+
+The exclusive endpoint is a transport boundary, not a drawable frame. A
+continuous run of the standalone EXE on Windows verifies presentation and
+WASAPI audio through natural completion. Check for the natural completion
+marker, `visible_cues:15`, `coda:0`, `presentation_end_tick:10368023`,
+`closing_caption_presented:1`, zero audio underruns, zero clock discontinuities
+and exit code 0. The observed audio clock can pass the endpoint between
+render iterations; that reported sample is not an extra authored frame.
+
+For separate fixed-tick native readbacks, a Windows developer checkout can
+use the existing `nodewerk-studio-preview` host with the exported whole-film
+NWP. Verify the NWP SHA-256 against `cube-build.json` before describing a
+capture as evidence of that release. Use 9,956,593 (before exposure),
+10,121,165 (both captions visible), and 10,368,022 (last renderable sample):
+
+```powershell
+$probe = '.\build\nw08-studio\nodewerk-studio-preview.exe'
+foreach ($tick in 9956593,10121165,10368022) {
+  & $probe --package '.\build\cube-assets\the_cube.nwp' --tick $tick --width 1920 --height 1080 --capture-dir '.\build\outro-readback' --stats-json ".\build\outro-readback\tick_$tick.json"
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
+```
+
+This records the shader's 1920 × 1080 RGBA32F output and adapter statistics;
+report WARP as software if explicitly used. These fixed-tick readbacks do
+not exercise the standalone presentation window or the audio endpoint.
 
 ## Rebuild
 
@@ -77,5 +108,7 @@ The title lettering and placement, camera compositions, central forms and
 sequence correspond at the sampled positions. Fine bands in the grid and
 the `c_post_e` shell resolve differently at this coarse raster. Seeded and
 cellular fields use a filtered mip, and the `c_post_d` camera uses 512 short
-arcs. The low-resolution comparison cannot qualify native 1080p detail, GPU
-pacing or the audio endpoint. Those checks require watching the complete player.
+arcs. The low-resolution comparison predated the revised outro and cannot qualify
+its new lettering, native 1080p detail, GPU pacing or the audio endpoint.
+The owner's successful complete RTX 5070 Ti run also covered the previous
+ending, not this revised asset. Review the current standalone player again.

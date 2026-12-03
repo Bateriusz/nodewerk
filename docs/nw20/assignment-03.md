@@ -1,5 +1,8 @@
 # Whole-film Nodewerk production
 
+> Historical Assignment 03 receipt. [Assignment 05](assignment-05.md)
+> supersedes the separate credit and silent coda for the active production.
+
 Open `productions/nw20/the_cube.nwgraph` in the normal Nodewerk Studio.
 The editable graph owns the 48 kHz clock, ordered clip windows and local
 offsets, eight title intervals/fades, bound procedural score and silent final

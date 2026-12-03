@@ -1,7 +1,7 @@
 """Read the editable film graph into one compiler IR; never build a scene target.
 
-The global cut clock, title intervals, score and separate silent coda are graph
-inputs. Sibling recipes supply referenced geometry and animation data, not
+The global cut clock, title intervals and score are graph inputs. A separate
+silent coda is optional for historical compositions. Sibling recipes supply referenced geometry and animation data, not
 prebuilt packages, executables, or scene-local music. Rendering and packaging
 belong to nw20_whole_film, after the complete program has been read.
 """
@@ -47,9 +47,9 @@ def authored_duration(document):
         return None
     root = roots[0]
     try:
-        coda = document.nodes[root.inputs["coda"][0]]
         node = document.nodes[root.inputs["clips"][0]]
-        end = int(_param(coda,"duration",2*RATE))
+        coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
+        end = int(_param(coda, "duration", 2*RATE)) if coda else 0
         for _ in range(101):
             if node.operator_id == PREFIX+"clip_begin":
                 return end if end <= END_MAX else None
@@ -136,6 +136,8 @@ class Title:
     fade_in: float
     fade_out: float
     asset: dict
+    text: str | None = None
+    glyphs: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -149,7 +151,7 @@ class Composition:
     score: bytes
     score_end: int
     end: int
-    credit: str
+    credit: str | None
 
 
 def read(document):
@@ -164,7 +166,8 @@ def read(document):
     used = set()
 
     def take(node, expected):
-        require(node.operator_id == PREFIX+expected and node.node_id not in used,
+        expected_ids = (expected,) if isinstance(expected, str) else expected
+        require(node.operator_id in {PREFIX + item for item in expected_ids} and node.node_id not in used,
                 f"unexpected or reused composition input: {node.node_id}")
         used.add(node.node_id)
         return node
@@ -179,7 +182,8 @@ def read(document):
         nodes = []
         while current.operator_id != PREFIX+kind+"_begin":
             require(len(nodes)<100, f"too many {kind} nodes")
-            nodes.append(take(current, kind))
+            allowed = ("title", "title_mirror") if kind == "title" else kind
+            nodes.append(take(current, allowed))
             current = input_of(current, "previous")
         take(current, kind+"_begin")
         return reversed(nodes)
@@ -209,6 +213,17 @@ def read(document):
     require(1 <= len(clips) <= 100, "composition needs 1 to 100 primary clips")
     titles, entries = [], {}
     for node in lane(root, "titles", "title"):
+        if node.operator_id == PREFIX + "title_mirror":
+            require(titles and titles[-1].text is None,
+                    f"{node.node_id}: mirrored caption must follow an ordinary title")
+            previous = titles[-1]
+            glyphs = _json(_file(folder, _param(node, "source"), ".json"))
+            text = _param(node, "text")
+            require(glyphs.get("reference_layer") == previous.asset["id"],
+                    f"{node.node_id}: caption glyphs do not match the previous title style")
+            titles.append(Title(node.node_id, previous.start, previous.end, previous.fade_in,
+                                previous.fade_out, previous.asset, text, glyphs))
+            continue
         source, layer = (_param(node,k) for k in ("source","layer"))
         require(ID.fullmatch(layer) is not None, f"{node.node_id}: invalid title asset ID")
         if source not in entries:
@@ -230,30 +245,39 @@ def read(document):
     require(sha256(score).hexdigest() == _param(audio, "sha256")
             and audio_song.decode_song(score)["duration_ticks"] == cursor,
             "procedural score fails the authored content identity")
-    coda = take(input_of(root, "coda"), "coda")
+    end, credit = cursor, None
+    if "coda" in root.inputs:
+        coda = take(input_of(root, "coda"), "coda")
+        end += int(_param(coda, "duration", 2*RATE))
+        credit = _param(coda, "text")
+        require(cursor < end <= END_MAX and 1 <= len(credit) <= 160 and credit.isprintable(),
+                "invalid silent coda duration or text")
     require(len(used) == len(document.nodes), "composition contains disconnected nodes")
-    end = cursor + int(_param(coda, "duration", 2*RATE))
-    credit = _param(coda, "text")
-    require(cursor < end <= END_MAX and 1 <= len(credit) <= 160 and credit.isprintable(),
-            "invalid silent coda duration or text")
     return Composition(document.semantic_digest(),rate,width,height,tuple(clips),tuple(titles),score,cursor,end,credit)
 
 
-def title_pixels(layer):
-    w,h=layer["extent"]
-    require(type(w) is int and type(h) is int and 0<w<=2048 and 0<h<=1024,
+def _decode_mask(layer, *, max_width=2048, max_height=1024):
+    w, h = layer["extent"]
+    require(type(w) is int and type(h) is int and 0 < w <= max_width and 0 < h <= max_height,
             "invalid title intensity-map dimensions")
-    decoder=zlib.decompressobj()
-    data=decoder.decompress(base64.b64decode(layer["mask"],validate=True),w*h+1)
-    require(len(data)==w*h and decoder.eof and not decoder.unused_data,"invalid title intensity map")
-    cw,ch=CANVAS
-    scale=min(ch/h,cw/w)
-    center,size=layer["center"],layer["size"]
-    require(len(center)==len(size)==2 and all(math.isfinite(x) for x in [*center,*size])
-            and all(0 < x <= 4 for x in size),"invalid title layout")
-    dx,dy=(s*k*scale for s,k in zip(size,(w,h),strict=True))
-    left=center[0]*cw
-    top=center[1]*ch-dy/2
+    decoder = zlib.decompressobj()
+    data = decoder.decompress(base64.b64decode(layer["mask"], validate=True), w*h+1)
+    require(len(data) == w*h and decoder.eof and not decoder.unused_data, "invalid title intensity map")
+    return w, h, data
+
+
+def _placement(layer, w, h):
+    cw, ch = CANVAS
+    scale = min(ch/h, cw/w)
+    center, size = layer["center"], layer["size"]
+    require(len(center) == len(size) == 2 and all(math.isfinite(x) for x in [*center, *size])
+            and all(0 < x <= 4 for x in size), "invalid title layout")
+    dx, dy = (s*k*scale for s, k in zip(size, (w,h), strict=True))
+    return center[0]*cw, center[1]*ch-dy/2, dx, dy
+
+
+def _rasterize(data, w, h, left, top, dx, dy):
+    cw, ch = CANVAS
     x0,y0=math.ceil(left-.5),math.ceil(top-.5)
     width,height=math.ceil(left+dx-.5)-x0,math.ceil(top+dy-.5)-y0
     require(0<=x0<x0+width<=cw and 0<=y0<y0+height<=ch,"title lies outside the authored canvas")
@@ -270,3 +294,70 @@ def title_pixels(layer):
             q=data[b*w+i]*(1-u)+data[b*w+j]*u
             mask.append(round(p*(1-v)+q*v))
     return (x0,y0,width,height),mask
+
+
+def title_pixels(layer):
+    w, h, data = _decode_mask(layer)
+    return _rasterize(data, w, h, *_placement(layer, w, h))
+
+
+def ink_bounds(rect, mask):
+    """Half-open visible mask bounds (including antialiased edge pixels)."""
+    x, y, w, h = rect
+    left, top, right, bottom = w, h, 0, 0
+    for i, alpha in enumerate(mask):
+        if alpha:
+            yy, xx = divmod(i, w)
+            left, top = min(left, xx), min(top, yy)
+            right, bottom = max(right, xx+1), max(bottom, yy+1)
+    require(left < right and top < bottom, "empty title artwork")
+    return x+left, y+top, x+right, y+bottom
+
+
+def title_output_pixels(title):
+    if title.text is None:
+        return title_pixels(title.asset)
+    atlas = title.glyphs
+    refw, refh, reference = _decode_mask(title.asset)
+    require(isinstance(atlas, dict) and atlas.get("format") == "nw20.outro-glyphs"
+            and atlas.get("version") == 1 and atlas.get("reference_layer") == title.asset["id"]
+            and sha256(reference).hexdigest() == atlas.get("reference_mask_sha256"),
+            "mirrored title glyphs must be bound to the exact original bitmap")
+    tracking, space = (atlas["tracking"], atlas["space"])
+    require(type(tracking) is int and 0 <= tracking <= 64 and type(space) is int and 0 < space <= 128,
+            "invalid mirrored-title glyph spacing")
+    letters = atlas["glyphs"]
+    require(isinstance(letters, dict) and 1 <= len(letters) <= 94
+            and 1 <= len(title.text) <= 160 and title.text == title.text.strip()
+            and all(c == " " or c in letters and c.isascii() and c.isprintable() for c in title.text),
+            "mirrored caption contains a character unavailable in its authored glyph art")
+    loaded = {c:_decode_mask(letters[c], max_width=256, max_height=refh)
+              for c in set(title.text) - {" "}}
+    require(all(glyph[1] == refh for glyph in loaded.values()), "mirrored glyphs must share the source baseline")
+    left, top, dx, dy = _placement(title.asset, refw, refh)
+    pixels_per_texel = dx/refw
+    columns = sum(space if c == " " else loaded[c][0] for c in title.text)+tracking*(len(title.text)-1)
+    require(0 < columns <= CANVAS[0]/pixels_per_texel,
+            "mirrored caption exceeds the authored canvas")
+    strip = bytearray(columns*refh)
+    at = 0
+    for c in title.text:
+        if c == " ":
+            at += space+tracking
+            continue
+        w, _, values = loaded[c]
+        for row in range(refh):
+            strip[row*columns+at:row*columns+at+w] = values[row*w:(row+1)*w]
+        at += w+tracking
+    # Evaluate both on their original vertical/pixel phase. Translate the new
+    # mask an integer number of pixels so the *visible* margins, not transparent
+    # texture padding, match. The white blend/fade is identical for both rows.
+    rect, mask = _rasterize(strip, columns, refh, left % 1, top, columns*pixels_per_texel, dy)
+    x0, y0, w, h = rect
+    old_rect, old_mask = title_pixels(title.asset)
+    old_left, _, old_right, _ = ink_bounds(old_rect, old_mask)
+    new_left, _, new_right, _ = ink_bounds(rect, mask)
+    offset = CANVAS[0] - old_left - new_right
+    require(old_right <= new_left+offset and 0 <= x0+offset and x0+offset+w <= CANVAS[0],
+            "mirrored caption overlaps the original title or leaves the canvas")
+    return (x0+offset, y0, w, h),mask

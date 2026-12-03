@@ -54,9 +54,24 @@ def test_one_packaged_artifact_rejects_mismatched_program_and_extra_packages(tmp
     monkeypatch.setattr(delivery,"SCORE_SHA",sha256(score).hexdigest())
     timeline=json.loads((ROOT/delivery.TIMELINE).read_bytes())
     rails=[(cue["startTick"],cue["endTick"],0) for cue in timeline["primary"]]
-    rails.append((delivery.SCORE_FRAMES,delivery.SCORE_FRAMES+delivery.SILENCE_FRAMES,0))
+    intervals=[(title["startTick"],title["endTick"]) for title in timeline["overlays"]]
+    intervals.append(intervals[-1])
+    last=delivery.SCORE_FRAMES
+    atlas=bytearray(delivery.CFA1_HEADER.pack(delivery.CFA1_MAGIC,9,last,last,9,1920,1080))
+    mask_base=delivery.CFA1_HEADER.size+9*delivery.CFA1_ROW.size
+    for lane,(begin,end) in enumerate(intervals):
+        atlas.extend(delivery.CFA1_ROW.pack(begin,end,60 if lane<8 else 1856,994,3,2,
+                                           (mask_base+8*lane)//4,.1,.9,0))
+    # Rows have transparent left bearing; the mirrored last title deliberately
+    # has no ink under the common top, unlike the original descender.
+    atlas.extend(bytes([0,255,255,0,0,255,0,0])*8+bytes([0,255,255,0,0,0,0,0]))
+    good_atlas=bytes(atlas)
+
     def package():
-        return Record(audio_song=score,frame=[Record(opcode="frame.select_cue",operands=[Record(value=v) for v in interval]) for interval in rails])
+        return Record(audio_song=score,
+                      frame=[Record(opcode="frame.select_cue",operands=[Record(value=v) for v in interval])
+                             for interval in rails],
+                      parameters=[Record(name="nw.buffer.init.8",type="film_overlay_v1",value=bytes(atlas))])
     monkeypatch.setattr(delivery.nwp_package,"decode_package",lambda data:package())
     plan={"cube_player":True,"cube_target":{"id":"nw20.the_cube","graph":"productions/nw20/the_cube.nwgraph",
          "inputs":{"productions/nw20/the_cube.nwgraph":"a"*40}},"targets":[],"revision":"b"*40,"tree":"c"*40}
@@ -73,10 +88,38 @@ def test_one_packaged_artifact_rejects_mismatched_program_and_extra_packages(tmp
     delivery.verify(plan,ROOT,out)
     record=json.loads((out/delivery.RECEIPT).read_bytes())
     assert record["standalone_cube_scene_targets"]==0 and record["whole_film_packages"]==1
-    assert record["primary_cues"]==15 and record["silent_coda_samples"]==96_000
-    rails[5]=(rails[5][0]+1,*rails[5][1:])
-    with pytest.raises(ValueError,match="cuts or coda"):
+    assert record["primary_cues"]==15 and record["silent_coda_samples"]==0
+    assert record["presentation_end_tick_exclusive"]==10_368_023 and record["title_overlays"]==9
+    assert (record["outro_caption_begin_tick"],record["outro_caption_end_tick_exclusive"])==(9_956_594,10_285_737)
+    assert record["outro_caption_ink_margin_px"]==61
+    assert record["outro_caption_ink_bounds"]=={"left":[61,994,63,996],"right":[1857,994,1859,995]}
+
+    # Historical coda is still generic wire data but must never authenticate
+    # as the current project deliverable.
+    rails.append((last,last+96_000,0))
+    with pytest.raises(ValueError,match="primary cuts or added a coda"):
         delivery.verify(plan,ROOT,out)
+    rails.pop()
+    saved=rails[5]
+    rails[5]=(saved[0]+1,*saved[1:])
+    with pytest.raises(ValueError,match="primary cuts"):
+        delivery.verify(plan,ROOT,out)
+    rails[5]=saved
+    for offset,fmt,value,failure in [
+        (12,"<I",last+96_000,"without a coda"),
+        (4,"<I",8,"nine overlays"),
+        (delivery.CFA1_HEADER.size+8*delivery.CFA1_ROW.size,"<I",intervals[-1][0]+1,"caption exposure"),
+        (delivery.CFA1_HEADER.size+8*delivery.CFA1_ROW.size+28,"<f",.2,"caption exposure"),
+        (delivery.CFA1_HEADER.size+2*delivery.CFA1_ROW.size,"<I",intervals[2][0]+1,"reference title order"),
+        (delivery.CFA1_HEADER.size+8*delivery.CFA1_ROW.size+8,"<I",1857,"mirrored margins"),
+        (delivery.CFA1_HEADER.size+8*delivery.CFA1_ROW.size+12,"<I",995,"mirrored margins"),
+        (mask_base+8*8,"<I",0,"empty outro caption ink"),
+    ]:
+        struct.pack_into(fmt,atlas,offset,value)
+        with pytest.raises(ValueError,match=failure):
+            delivery.verify(plan,ROOT,out)
+        atlas[:]=good_atlas
+    delivery.verify(plan,ROOT,out)
     with pytest.raises(ValueError,match="does not embed"):
         (assets/delivery.PACKAGE).write_bytes(b"not the linked program")
         delivery.stage(plan,ROOT,assets,player,tmp_path/"other-output")

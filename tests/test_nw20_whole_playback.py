@@ -13,7 +13,7 @@ def test_whole_film_playback_transport(tmp_path):
         pytest.skip("portable C++20 compiler unavailable")
     executable = tmp_path / "whole-playback"
     subprocess.run(
-        [cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pedantic",
+        [cxx, "-std=c++20", "-Wall", "-Wextra", "-Wshadow", "-Werror", "-pedantic",
          "-I", str(ROOT / "src"), str(ROOT / "tests" / "nw20_whole_playback.cpp"),
          "-o", str(executable)],
         check=True,

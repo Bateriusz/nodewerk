@@ -60,6 +60,49 @@ int run() {
            missingCredit.plan(end).segment == 3);
     assert(missingCredit.plan(39).step == Step::ClockReversed);
 
+    // Current production: its score end is exclusive and is not a blank
+    // presentation. Clock observations can skip the exact physical endpoint.
+    constexpr cube::CaptionExposure paired{31, 39, 0.5f, 0.75f};
+    static_assert(cube::ValidTimeline(view, 40, 40));
+    static_assert(!cube::ValidTimeline(view, 40, 39));
+    static_assert(!cube::ValidTimeline(view, 40, 41));
+    static_assert(paired.valid(40) && !paired.valid(38));
+    static_assert(!paired.clearly_visible(31) && paired.clearly_visible(33) &&
+                  paired.clearly_visible(38) && !paired.clearly_visible(39));
+    auto throughLastCut = [](auto& playback) {
+        assert(playback.plan(0).step == Step::Frame && playback.accept(0, 0));
+        assert(playback.plan(20).step == Step::Frame && playback.accept(20, 1));
+        assert(playback.plan(30).step == Step::Frame && playback.accept(30, 2));
+    };
+    for (auto clockAtEnd : {40u, 70u}) {
+        cube::PlaybackCursor<Cue> current(view, 40, 40, paired);
+        throughLastCut(current);
+        assert(current.plan(34).step == Step::Frame && current.accept(34, 2));
+        assert(current.caption_presented());
+        assert(current.plan(39).localTick == 109 && current.accept(39, 2));
+        const auto terminal = current.plan(clockAtEnd);
+        assert(terminal.step == Step::Natural && terminal.segment == 2);
+        assert(!current.accept(clockAtEnd, 2) && current.presented_segments() == 3);
+    }
+    cube::PlaybackCursor<Cue> stalled(view, 40, 40, paired);
+    throughLastCut(stalled);
+    assert(stalled.plan(31).step == Step::Frame && stalled.accept(31, 2));
+    assert(stalled.plan(34).step == Step::Frame); // queued, never presented
+    assert(!stalled.accept(33, 2) && !stalled.accept(34, 1));
+    assert(stalled.plan(39).step == Step::Frame && stalled.accept(39, 2));
+    assert(!stalled.caption_presented() && stalled.plan(55).step == Step::MissedCaption);
+    cube::PlaybackCursor<Cue> missedCut(view, 40, 40, paired);
+    assert(missedCut.plan(0).step == Step::Frame && missedCut.accept(0, 0));
+    assert(missedCut.plan(34).step == Step::Skipped && !missedCut.accept(34, 2));
+    assert(missedCut.plan(40).step == Step::Skipped);
+    cube::PlaybackCursor<Cue> noReceipt(view, 40, 40, paired);
+    assert(noReceipt.plan(40).step == Step::Skipped && !noReceipt.caption_presented());
+    cube::PlaybackCursor<Cue> edited(view, 40, 40); // no mirrored title authored
+    throughLastCut(edited);
+    assert(edited.plan(40).step == Step::Natural);
+    cube::PlaybackCursor<Cue> invalid(view, 40, 40, cube::CaptionExposure{39, 41, 0, 1});
+    assert(invalid.plan(0).step == Step::InvalidTimeline);
+
     constexpr Cue gap[] = {{100, 0, 20, 0, "a"}, {100, 21, 40, 0, "b"}};
     constexpr Cue wrap[] = {{100, 0, 40, UINT32_MAX, "overflow"}};
     constexpr Cue separate[] = {{101, 0, 40, 0, "legacy resource"}};

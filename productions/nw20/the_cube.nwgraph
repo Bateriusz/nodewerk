@@ -193,16 +193,16 @@ node score nw.film.score@1.0.0 frequency=initialization residency=logical
   param source "the_cube.song.json"
   param sha256 "ec311c7965a7ca03e35630ca5bcb8c92cb57e653b6155cae05a7151c71bf2d77"
 
-node coda nw.film.coda@1.0.0 frequency=initialization residency=logical
-  param duration 96000
+node remake_credit nw.film.title_mirror@1.0.0 frequency=initialization residency=logical
+  param source "outro-glyphs.json"
   param text "Remake made with Nodewerk"
+  input previous title_7.out
 
 node compose nw.film.compose@1.0.0 frequency=initialization residency=logical
   input clock clock.out
   input clips clip_14.out
-  input titles title_7.out
+  input titles remake_credit.out
   input score score.out
-  input coda coda.out
 
 layout clock 0 0
 layout clip_start 0 110
@@ -231,5 +231,5 @@ layout title_5 1320 220
 layout title_6 1540 220
 layout title_7 1760 220
 layout score 0 330
-layout coda 0 440
+layout remake_credit 1980 220
 layout compose 3520 55

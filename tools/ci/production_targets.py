@@ -76,7 +76,8 @@ def resolve(paths, root=ROOT, rev="HEAD"):
 
 
 def _whole_film(rule, read, index, refs):
-    if (not isinstance(rule,dict) or set(rule)!={"id","graph","shots","score","titles","evidence"}
+    fields={"id","graph","shots","score","titles","evidence"}
+    if (not isinstance(rule,dict) or set(rule) not in (fields,fields|{"outro_glyphs"})
             or rule["id"]!="nw20.the_cube" or rule["graph"]!="productions/nw20/the_cube.nwgraph"
             or rule["score"]!="productions/nw20/the_cube.song.json"
             or rule["titles"]!="productions/nw20/title-layers.json"
@@ -91,6 +92,10 @@ def _whole_film(rule, read, index, refs):
     add(rule["graph"],"runtime-graph")
     add(rule["score"],"runtime-score")
     add(rule["titles"],"runtime-title-masks")
+    if "outro_glyphs" in rule:
+        if rule["outro_glyphs"] != "productions/nw20/outro-glyphs.json":
+            raise ValueError("invalid whole-film outro glyph data path")
+        add(rule["outro_glyphs"], "runtime-outro-glyphs")
     for path in rule["shots"]:
         if not isinstance(path,str) or not re.fullmatch(r"productions/nw20/c_[a-z0-9_]+\.production\.json",path):
             raise ValueError("invalid whole-film shot data path")

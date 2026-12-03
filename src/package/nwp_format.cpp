@@ -2056,9 +2056,11 @@ bool ValidateInstructions(
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 struct FilmClock {
     std::uint32_t score_end = 0u, end = 0u;
+    bool HasCoda() const { return end > score_end; }
 };
 
 // CFA1 is a fixed header followed by contiguous, checked byte-mask rows.
+// The legacy coda row exists only when presentation outlasts the score.
 // Offsets are 32-bit words relative to the beginning of the uploaded SRV.
 std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob) {
     constexpr std::size_t header = 28u, stride = 40u;
@@ -2066,10 +2068,12 @@ std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob)
     auto u = [&](std::size_t at) { return ReadU32(blob.data() + at); };
     const auto count = u(4), score = u(8), end = u(12);
     if (u(0) != 0x31414643u || count > 100u || u(16) != count ||
-        !score || score >= end || end > 0xfffffffeu || u(20) != 1920u || u(24) != 1080u) return {};
-    std::size_t cursor = header + (count + 1u) * stride;
+        !score || score > end || end > 0xfffffffeu || u(20) != 1920u || u(24) != 1080u) return {};
+    const FilmClock clock{score, end};
+    const std::size_t rows = count + (clock.HasCoda() ? 1u : 0u);
+    std::size_t cursor = header + rows * stride;
     if (cursor > blob.size()) return {};
-    for (std::size_t i = 0; i <= count; ++i) {
+    for (std::size_t i = 0; i < rows; ++i) {
         const auto row = header + i * stride;
         const auto begin = u(row), stop = u(row + 4), x = u(row + 8), y = u(row + 12);
         const auto w = u(row + 16), h = u(row + 20);
@@ -2086,7 +2090,7 @@ std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob)
             std::any_of(blob.begin() + stop_mask, blob.begin() + cursor, [](std::uint8_t b) { return b != 0; })) return {};
     }
     if (cursor != blob.size()) return {};
-    return FilmClock{score, end};
+    return clock;
 }
 #endif
 
@@ -3259,7 +3263,7 @@ bool ValidateCueFilm(const Package& package) {
     std::vector<std::size_t> starts;
     for (std::size_t i = 0; i < frame.size(); ++i)
         if (frame[i].opcode == "frame.select_cue") starts.push_back(i);
-    if (starts.size() < 2 || starts.size() > 100 || starts.front() != 0 ||
+    if (starts.empty() || starts.size() > 100 || starts.front() != 0 ||
         package.capability.profile_id != kCommonProfileId || !package.history.empty() ||
         !package.release_checkpoints.empty() || package.root_signatures.size() != 1 ||
         package.root_signatures.front().root_signature_id != 1u) return false;
@@ -3290,7 +3294,8 @@ bool ValidateCueFilm(const Package& package) {
     };
     const auto time = param("time"), atlas = param("nw.buffer.init.8");
     const auto clock = atlas && atlas->type == "film_overlay_v1" ? FilmOverlayClock(atlas->value) : std::nullopt;
-    if (!clock || !time || time->parameter_id != 1u || time->type != "uint" || time->phase != "frame" ||
+    if (!clock || (clock->HasCoda() && starts.size() < 2u) ||
+        !time || time->parameter_id != 1u || time->type != "uint" || time->phase != "frame" ||
         time->component_count != 1u || time->value.size() != 4u || ReadU32(time->value.data()) != 0u ||
         !dimension("nw05.present.width", width) || !dimension("nw05.present.height", height) ||
         !dimension("nw13.film.duration_ticks", clock->end) ||
@@ -3390,7 +3395,7 @@ bool ValidateCueFilm(const Package& package) {
             !at(o+7, "frame.present", {{Type::ResourceRef, 2u}})) return false;
         compose_id = compose->shader_id;
         const auto b = begin_op + 1u;
-        if (last) {
+        if (last && clock->HasCoda()) {
             if (o != b + 1 || !timeline(b) || begin != clock->score_end || end != clock->end || local) return false;
             continue;
         }
