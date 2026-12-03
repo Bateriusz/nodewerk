@@ -13,19 +13,19 @@ constexpr int kWholeFilmResource = 100;
 constexpr std::uint32_t kSilentCodaTicks = 96'000;
 
 template<class Cue>
-constexpr bool ValidTimeline(std::span<const Cue> cues, std::uint32_t scoreEnd,
-                             std::uint32_t presentationEnd) noexcept {
-    if (cues.empty() || scoreEnd == 0 || presentationEnd <= scoreEnd ||
-        presentationEnd - scoreEnd != kSilentCodaTicks) return false;
+constexpr bool ValidTimeline(std::span<const Cue> cueSchedule, std::uint32_t audioEndTick,
+                             std::uint32_t filmEndTick) noexcept {
+    if (cueSchedule.empty() || audioEndTick == 0 || filmEndTick <= audioEndTick ||
+        filmEndTick - audioEndTick != kSilentCodaTicks) return false;
     std::uint32_t expected = 0;
-    for (const auto& cue : cues) {
+    for (const auto& cue : cueSchedule) {
         if (cue.resource != kWholeFilmResource || !cue.name || !*cue.name ||
-            cue.begin != expected || cue.end <= cue.begin || cue.end > scoreEnd ||
+            cue.begin != expected || cue.end <= cue.begin || cue.end > audioEndTick ||
             cue.end - cue.begin - 1u > (std::numeric_limits<std::uint32_t>::max)() - cue.local_begin)
             return false;
         expected = cue.end;
     }
-    return expected == scoreEnd;
+    return expected == audioEndTick;
 }
 
 enum class Step { Frame, Natural, Skipped, ClockReversed, InvalidTimeline };
@@ -38,10 +38,10 @@ struct Selection {
 template<class Cue>
 class PlaybackCursor {
 public:
-    constexpr PlaybackCursor(std::span<const Cue> cues, std::uint32_t scoreEnd,
-                             std::uint32_t presentationEnd) noexcept
-        : cues_(cues), scoreEnd_(scoreEnd), presentationEnd_(presentationEnd),
-          valid_(ValidTimeline(cues, scoreEnd, presentationEnd)) {}
+    constexpr PlaybackCursor(std::span<const Cue> cueSchedule, std::uint32_t audioEndTick,
+                             std::uint32_t filmEndTick) noexcept
+        : cues_(cueSchedule), scoreEnd_(audioEndTick), presentationEnd_(filmEndTick),
+          valid_(ValidTimeline(cueSchedule, audioEndTick, filmEndTick)) {}
 
     // Select using the real global audio sample. Never issue an old sample to
     // disguise a missed scene, nor advance at all before a successful present.
