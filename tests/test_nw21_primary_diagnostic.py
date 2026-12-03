@@ -75,6 +75,8 @@ def test_unique_pr_guard_never_profiles_in_ci_or_changes_production_seal():
         "github.repository == 'Bateriusz/nodewerk'","head.repo.full_name == github.repository",
         "github.head_ref == 'nw21/native-cube-resolution-profiles'","cube_target.profiles[0] == '1080p'"))
     assert yaml.index('    - name: Seal 2160p Cube payload')<a
+    assert 'Stage NW-21 ordinary UHD playback capture from the sealed player' in block
+    assert 'python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD' in block and '--dxc' not in block
     impl=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     assert '--verify-assets' in impl and '--verify-probe-assets' in impl and 'powershell.exe' in impl
     assert '--profile-native-variant' not in impl and '--play-cadence-variant' not in impl
@@ -131,6 +133,11 @@ def test_focus_delivery_uses_shipping_uhd_only(tmp_path,monkeypatch):
     assert 'cube_delivery.embedded_package(exe.read_bytes())!=package' in builder
     assert 'cube-delivery-2160p' in builder and 'nw_cube_player_2160p.exe' in builder
     assert 'nw21_break_cache.prepare(' not in builder and 'height.prepare(assets' in builder
+    ordinary=builder[builder.index('def build_playback('):builder.index('def build_probe(')]
+    assert "begin_delivery(head,pre_height=True)" in ordinary
+    assert "scope='ordinary_uhd_playback'" in ordinary
+    assert 'shutil.copyfile(exe,delivered)' in ordinary
+    assert 'cmake' not in ordinary and 'height.prepare' not in ordinary
     assert script.index("'--playback-cadence'") < script.index("'parity-break-baseline'")
     assert 'kHeight==2160u && argc==2 && std::strcmp(argv[1],"--playback-cadence")==0' in player
     assert 'play(player, window, media, shippingCadence)' in player
@@ -209,6 +216,20 @@ def test_pre_height_each_cue_preserves_own_mapping_gains_and_schedule():
     film=height.composition.read(height.compiler.load_graph(ROOT/height.composition.GRAPH))
     for q in height.CUES:
         raw,scratch,shaders,frame=height.program(film,q)
+        clip=film.clips[q.ordinal]
+        whole=height.whole
+        args=(q.ordinal,q.ordinal+16,q.primary)
+        shipping=whole.scene_program(clip,*args,height.known.EXTENT)
+        assert (shipping[0],shipping[1],shipping[3])==(raw,scratch,frame)
+        assert shipping[2][:2]==[replace(s,hlsl=height.candidate(s.hlsl,q)) for s in shaders[:2]]
+        assert shipping[2][2:]==shaders[2:]
+        for profile in ('1080p','1440p'):
+            extent=whole.RENDER_PROFILES[profile]
+            assert whole.scene_program(clip,*args,extent)==whole.scene_program(
+                clip,*args,extent,pre_height_cache=False)
+        for content in ('production','scene','geometry'):
+            modified_clip=replace(clip,sources={**clip.sources,content:'0'*64})
+            assert whole.scene_program(modified_clip,*args,height.known.EXTENT)==(raw,scratch,shaders,frame)
         src=shaders[0].hlsl
         modified=height.candidate(src,q)
         assert height.signed(q,1) in modified and height.signed(q,-1) in modified

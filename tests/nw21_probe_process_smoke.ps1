@@ -184,7 +184,7 @@ public static class ShippingCadenceFixture {
 }
 "@
     Add-Type -TypeDefinition $entry -OutputAssembly $deliveredExe -OutputType ConsoleApplication
-    $manifest=@{schema=1;pr=70;pr_head=('c'*40);scope='c_break_playback';
+    $manifest=@{schema=1;pr=70;pr_head=('c'*40);scope='ordinary_uhd_playback';
         script_sha256=(Get-NW21Sha256 $deliveredScript);
         profiles=@{'2160p'=@{shipping_exe_sha256=(Get-NW21Sha256 $deliveredExe);
             production_nwp_sha256=$sha}};
@@ -210,7 +210,7 @@ public static class ShippingCadenceFixture {
         $summaryFile=$archive.GetEntry('summary.json')
         $reader=[IO.StreamReader]::new($summaryFile.Open())
         try { $received=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-        if($received[-1].scope -cne 'c_break_playback' -or -not $received[-1].success -or $received[0].p95 -ne 200) {
+        if($received[-1].scope -cne 'ordinary_uhd_playback' -or -not $received[-1].success -or $received[0].p95 -ne 200) {
             throw 'The owner entry point did not produce validated playback results'
         }
     } finally { $archive.Dispose() }

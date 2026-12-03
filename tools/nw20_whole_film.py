@@ -152,7 +152,8 @@ def param(id_,name,type_,data,phase="initialization"):
     return nwp.ParameterRecord(id_,name,type_,phase,len(data)//4,data)
 
 
-def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,near_first=True,height_cache=True):
+def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
+                  near_first=True,height_cache=True,pre_height_cache=True):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -203,6 +204,15 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
     for i,name in enumerate(names[3:],first_shader+3):
         frame.extend((barrier(OUTPUT),barrier(PREPARED),
                       dispatch(film_surface_screen.entry_groups(name,*render_extent),i)))
+    if pre_height_cache and render_extent==RENDER_PROFILES["2160p"] and ordinal in (4,7):
+        # Promote only the four physically qualified DXIL slots. Other
+        # edited compositions retain their ordinary per-ray evaluation.
+        from nw21_pre_height_probe import admitted_cue, candidate, check_local_schedule
+        cue=admitted_cue(clip,ordinal,scene_resource,first_shader)
+        if cue is not None:
+            check_local_schedule(cue,data,scratch,frame)
+            for i in (0,1):
+                shaders[i]=replace(shaders[i],hlsl=candidate(shaders[i].hlsl,cue))
     return data,scratch,shaders,frame
 
 

@@ -1,4 +1,4 @@
-"""NW-21 c_pre_c/c_pre_f diagnostic-only cache + exact ordinary schedule proof."""
+"""NW-21 c_pre_c/c_pre_f height cache and its exact original-program proof."""
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
@@ -54,6 +54,12 @@ CUES=(
         "84115950b14ea580b8a603f24c253c90f0f5a5816cf308462852aa52f2cc1d3b",
         "319d2d330eda53c43344f49a4db3302c85618d149864d7c52c36e78880226b9a"),
 )
+SOURCE_PEERS={
+    "pre-c":("20d20ecc84f591c9ad546b99e31487a2bb61bd0c25081d8f57a350d870dda264",
+             "3286eae3c34c94f51cbe6fafab3aaa5bf206e9a6cd0657104eb5271941094bdd"),
+    "pre-f":("bc92f467e1856f8768405fac173d94384436e37a8508c6959e90e6e813fec215",
+             "bcc2ffbe55c8dc122e1cb057bdc0fe9db491a40b7338a63aa4ce3745fcb76acf"),
+}
 
 
 def require(value,message):
@@ -143,38 +149,57 @@ void CSMain(uint3 p:SV_DispatchThreadID){
 """+src[i+1:]
 
 
+def admitted_cue(clip,ordinal,resource,primary):
+    for cue in CUES:
+        geom,scene=SOURCE_PEERS[cue.key]
+        if ((ordinal,resource,primary)==(cue.ordinal,cue.ordinal+16,cue.primary) and
+            (clip.label,clip.start,clip.end,clip.local_start)==
+            ("c_"+cue.key.replace("-","_"),cue.begin,cue.end,0) and
+            clip.sources=={"geometry":geom,"production":cue.source_sha,"scene":scene}):
+            return cue
+    return None
+
+
 def program(film,cue):
     clip=film.clips[cue.ordinal]
-    require((clip.label,clip.start,clip.end,clip.local_start)==
-            ("c_"+cue.key.replace("-","_"),cue.begin,cue.end,0),"authored cue or action clock changed")
-    require(clip.sources.get('production')==cue.source_sha,"scene inputs no longer match approved scope")
-    return whole.scene_program(clip,cue.ordinal,cue.ordinal+16,cue.primary,known.EXTENT)
+    require(admitted_cue(clip,cue.ordinal,cue.ordinal+16,cue.primary)==cue,
+            "authored cue, action clock or scene does not match approved scope")
+    return whole.scene_program(clip,cue.ordinal,cue.ordinal+16,cue.primary,known.EXTENT,
+                               pre_height_cache=False)
 
 
-def check_schedule(package,cue,data,scratch,frame):
-    at=cue.program_begin
-    require(tuple(package.frame[at:at+len(frame)])==tuple(frame),"ordinary cue program changed")
-    values=lambda i:(package.frame[i].opcode,tuple(x.value for x in package.frame[i].operands))
+def check_local_schedule(cue,data,scratch,frame):
+    def values(i):
+        return frame[i].opcode,tuple(x.value for x in frame[i].operands)
     sid=cue.primary
     expected=[('frame.barrier',(4,7)),('frame.dispatch',(1,1,1,sid+1)),('frame.barrier',(4,7)),
       ('frame.dispatch',(cue.refit_x,1,1,sid+2)),('frame.barrier',(4,7)),
       ('frame.dispatch',(480,270,1,sid)),('frame.barrier',(4,2)),('frame.barrier',(4,7)),
       ('frame.dispatch',(480,270,1,sid+3)),('frame.barrier',(4,2)),('frame.barrier',(4,7)),
       ('frame.dispatch',(480,270,1,sid+4))]
-    require([values(i) for i in range(at+7,at+19)]==expected,"unsafe preparation/refit/primary/AO order")
+    require(len(frame)>=19 and [values(i) for i in range(7,19)]==expected,
+            "unsafe preparation/refit/primary/AO order")
+    stride,groups=film_scene_table.prepared_layout_from_blob(data,False)
+    pixels=known.EXTENT[0]*known.EXTENT[1]
+    start=stride+12*pixels
+    require(stride==cue.stride and tuple(groups)==(1,1,1) and
+            start+known.HEIGHT_BYTES<=stride+16*pixels<=scratch,
+            "cache must fit wholly in the current cue's future full-overwrite AO plane")
+    return [start,start+known.HEIGHT_BYTES]
+
+
+def check_schedule(package,cue,data,scratch,frame):
+    at=cue.program_begin
+    require(tuple(package.frame[at:at+len(frame)])==tuple(frame),"ordinary cue program changed")
     params={p.name:p.value for p in package.parameters}
     require(params.get(f"nw.buffer.init.{cue.ordinal+16}")==data and
             params.get('nw05.present.width')==known.EXTENT[0].to_bytes(4,'little') and
             params.get('nw05.present.height')==known.EXTENT[1].to_bytes(4,'little'),
             "requires the admitted native UHD scene table")
-    stride,groups=film_scene_table.prepared_layout_from_blob(data,False)
     resource=next((r for r in package.resources if r.resource_id==7),None)
-    pixels=known.EXTENT[0]*known.EXTENT[1]
-    start=stride+12*pixels
-    require(stride==cue.stride and tuple(groups)==(1,1,1) and resource is not None and
-            start+known.HEIGHT_BYTES<=stride+16*pixels<=scratch<=resource.size_bytes,
-            "cache must fit wholly in the current cue's future full-overwrite AO plane")
-    return [start,start+known.HEIGHT_BYTES]
+    require(resource is not None and scratch<=resource.size_bytes,
+            "cache scratch exceeds the real UHD resource")
+    return check_local_schedule(cue,data,scratch,frame)
 
 
 def compile_arm(dxc,package,cue,shaders,directory,dev):

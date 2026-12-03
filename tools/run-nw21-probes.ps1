@@ -91,7 +91,7 @@ $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
 if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '^[a-f0-9]{40}$' -or
    (Get-NW21Sha256 $PSCommandPath) -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
 $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
-$playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_playback'
+$playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('c_break_playback','ordinary_uhd_playback')
 $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
 $heights = if($focus -or $playback -or $preHeight) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
@@ -476,7 +476,7 @@ try {
         if($PresentMon -or $KeepFullFrames) { throw 'This one-pass playback capture needs no PresentMon or frame dumps' }
         $lines=Invoke-Cube 2160 'play-shipping-uhd' @('--playback-cadence')
         Add-ShippingCadence $lines $receipt.profiles.'2160p'.production_nwp_sha256 $receipt.shipping_identity.score_sha256
-        $summary.Add([ordered]@{kind='complete';success=$true;scope='c_break_playback'})
+        $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
         return
     }
     if($focus) {

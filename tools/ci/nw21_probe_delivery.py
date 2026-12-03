@@ -1,4 +1,4 @@
-"""Stage PR #70's opt-in cue probe on the exact sealed UHD production package."""
+"""Stage PR #70's sealed UHD playback capture or historical opt-in probe."""
 import argparse
 import hashlib
 import json
@@ -37,12 +37,12 @@ def sealed_uhd_player(build_root,package):
     return exe
 
 
-def build(head,dxc):
+def begin_delivery(head,*,pre_height):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
     if git('rev-parse',head+'^{tree}')!=tree:
         raise ValueError('planned merge tree differs from the public PR head; cannot bind existing exports')
-    shipping=nw21_shipping_identity.verify(ROOT/'build')
+    shipping=nw21_shipping_identity.verify(ROOT/'build',pre_height=pre_height)
     out=ROOT/'build/cube-probe-delivery'
     out.mkdir(parents=True,exist_ok=False)
     timings=[]
@@ -63,6 +63,36 @@ def build(head,dxc):
         f'NW20_AUDIO_FORMAT=NWAS4 NW20_SCORE_SHA256={shipping["score_sha256"]}' not in receipt):
         raise ValueError('missing ordinary UHD player or audio identity')
     (out/'the-cube.identity.txt').write_text(receipt,encoding='utf-8')
+    bindings={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,
+              'shipping_identity':shipping,'physical_run':False}
+    return out,run,timings,bindings,package,package_sha,exe
+
+
+def publish_delivery(out,run,timings,receipt,readme):
+    script='run-nw21-probes.ps1'
+    # Real child-process/ZIP regression with Windows PowerShell 5.1.
+    run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
+        '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
+    shutil.copyfile(ROOT/'tools'/script,out/script)
+    shutil.copyfile(ROOT/'docs/nw20'/readme,out/'README.md')
+    receipt.update(script_sha256=sha(out/script),durations_seconds=timings)
+    (out/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
+    print(json.dumps(receipt),flush=True)
+
+
+def build_playback(head):
+    out,run,timings,receipt,_package,package_sha,exe=begin_delivery(head,pre_height=True)
+    delivered=out/cube_delivery.PLAYER
+    shutil.copyfile(exe,delivered)
+    if sha(delivered)!=sha(exe):
+        raise ValueError('ordinary UHD executable changed during staging')
+    profiles={'2160p':{'production_nwp_sha256':package_sha,'shipping_exe_sha256':sha(delivered)}}
+    receipt.update(scope='ordinary_uhd_playback',profiles=profiles)
+    publish_delivery(out,run,timings,receipt,'nw21-ordinary-playback.md')
+
+
+def build_probe(head,dxc):
+    out,run,timings,receipt,package,package_sha,_exe=begin_delivery(head,pre_height=False)
     assets=ROOT/'build/cube-assets-2160p'
     start=time.monotonic()
     heights=height.prepare(assets,assets/'nw21_probe_variants.h',dxc)
@@ -92,19 +122,16 @@ def build(head,dxc):
             receipts.append(witness.strip())
             print(witness,flush=True)
         heights['cues'][cue.key]['warp_vertices']=receipts
-    script='run-nw21-probes.ps1'
-    # Real child-process regression with shipped Windows PowerShell 5.1.
-    run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
-        '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
-    shutil.copyfile(ROOT/'tools'/script,out/script)
-    shutil.copyfile(ROOT/'docs/nw20/nw21-pre-height-profile.md',out/'README.md')
-    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'pre_height_ab','height_probe':heights,
-             'shipping_identity':shipping,'script_sha256':sha(out/script),'durations_seconds':timings,'physical_run':False}
-    (out/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
-    print(json.dumps(receipt),flush=True)
+    receipt.update({'profiles':profiles,'scope':'pre_height_ab','height_probe':heights})
+    publish_delivery(out,run,timings,receipt,'nw21-pre-height-profile.md')
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--head',required=True);p.add_argument('--dxc',required=True)
-    a=p.parse_args();build(a.head,a.dxc)
+    p.add_argument('--head',required=True)
+    p.add_argument('--dxc',help='Opt in to the historical probe using exact pre-promotion assets')
+    a=p.parse_args()
+    if a.dxc is None:
+        build_playback(a.head)
+    else:
+        build_probe(a.head,a.dxc)
