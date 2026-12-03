@@ -136,6 +136,9 @@ def test_break_cache_reuses_lifetime_and_keeps_real_hit_algorithm():
     assert b==a.replace(cache.TIME_BASIS,'    const uint cache=heightCacheBase();').replace(cache.GAIN,'').replace(cache.FOUR,cache.LOOKUP)
     assert 'heightAt(cell,basis,positive,time*0.25)' in modified and 'heightAt(cell,basis,negative,time*0.25)' in modified
     assert 'prepareHeightCache(lane,action);' in modified
+    assert 'precise float2 heights=' in modified and 'asuint(heights)' in modified
+    assert 'precise float2 heights=' not in cache.candidate_hlsl(src,precise=False)
+    assert 'precise float2 expected=' in cache.witness_hlsl(src)
     p=SimpleNamespace(frame=[None]*474+list(frame),resources=[SimpleNamespace(resource_id=7,size_bytes=scratch)],
          parameters=[SimpleNamespace(name=name,value=value) for name,value in (
            ('nw.buffer.init.24',data),('nw05.present.width',(3840).to_bytes(4,'little')),
@@ -150,3 +153,18 @@ def test_break_cache_reuses_lifetime_and_keeps_real_hit_algorithm():
     p.resources[0].size_bytes=scratch-1
     with pytest.raises(ValueError,match='dead-before-AO'):
         cache.check_schedule(p,data,scratch,frame)
+
+def test_break_stage_probe_is_headless_and_runs_only_on_parity_failure_or_ci_software():
+    p=(ROOT/'src/player/package_player.cpp').read_text()
+    h=(ROOT/'src/player/package_player.h').read_text()
+    cube=(ROOT/'src/cube/main.cpp').read_text()
+    script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
+    build=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
+    assert "diagnostic_dispatch_cutoff = UINT32_MAX" in h
+    assert 'config_.headless && op.instruction_index>config_.diagnostic_dispatch_cutoff' in p
+    assert 'length > readback_bytes - offset' in p
+    assert 'config.diagnostic_dispatch_cutoff=486u' in cube
+    assert 'readbackDiagnosticBuffer(7u,688u,count*12u,&normals)' in cube
+    assert "try { Add-BreakParity $baseline $candidate } catch" in script
+    assert script.index('Add-BreakFailureWitness\n            throw') < script.index("foreach($mode in @('break-baseline'")
+    assert "'4917546','--warp'" in build and "int(match.group(1))!=0" in build

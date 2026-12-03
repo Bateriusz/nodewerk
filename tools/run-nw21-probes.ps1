@@ -90,7 +90,7 @@ $work = (New-Item -ItemType Directory -Path (Join-Path $root $runName)).FullName
 $return = (New-Item -ItemType Directory -Path (Join-Path $work 'return')).FullName
 Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $return 'build-receipt.json')
 $summary = [System.Collections.Generic.List[object]]::new()
-function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$CollectPresent=$false) {
+function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$CollectPresent=$false,[bool]$ExpectNative=$true) {
     $bin = Join-Path $root "nw_cube_probe_${Height}p.exe"
     $out = Join-Path $return "$Case.log"
     $err = Join-Path $return "$Case.stderr.log"
@@ -114,7 +114,7 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
             }
         }
         $lines = @(Get-Content -LiteralPath $out)
-        if(-not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=') -or -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1'))) { throw "$Case lacks native-size or variant receipt" }
+        if(-not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=') -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
         return $lines
     } finally {
         try { Stop-NW21ProbeChild $pm } finally { Stop-NW21ProbeChild $cube }
@@ -247,12 +247,33 @@ function Add-BreakParity([string[]]$Baseline,[string[]]$Candidate) {
         throw 'Full-frame or re-entry parity failed; no c_break speed comparison accepted'
     }
 }
+function Add-BreakFailureWitness {
+    foreach($spec in @(
+        @('raw-primary-baseline','--probe-break-primary','break-baseline','NW21_PRIMARY_WITNESS'),
+        @('raw-primary-cache','--probe-break-primary','break-height-cache','NW21_PRIMARY_WITNESS'),
+        @('signed-heights-fast','--probe-break-heights','break-vertices-fast','NW21_HEIGHT_WITNESS'),
+        @('signed-heights-precise','--probe-break-heights','break-vertices-precise','NW21_HEIGHT_WITNESS')
+    )) {
+        try {
+            $lines=Invoke-Cube 2160 $spec[0] @($spec[1],$spec[2],'4917546') $false $false
+            $rows=@($lines -match ('^'+$spec[3]+'='))
+            if($rows.Count -ne 1) { throw 'Missing focused stage witness' }
+            $summary.Add([ordered]@{kind='failure_stage_witness';case=$spec[0];receipt=$rows[0]})
+        } catch {
+            $summary.Add([ordered]@{kind='failure_stage_witness';case=$spec[0];error=$_.Exception.Message})
+        }
+    }
+}
 try {
     if($focus) {
         if($PresentMon) { throw 'This artifact needs only fixed-tick GPU data; omit PresentMon' }
         $baseline=Invoke-Cube 2160 'parity-break-baseline' @('--verify-c-break-parity','break-baseline')
         $candidate=Invoke-Cube 2160 'parity-break-height-cache' @('--verify-c-break-parity','break-height-cache')
-        Add-BreakParity $baseline $candidate
+        try { Add-BreakParity $baseline $candidate } catch {
+            $parityFailure=$_
+            Add-BreakFailureWitness
+            throw $parityFailure
+        }
         $round=0
         foreach($mode in @('break-baseline','break-height-cache','break-height-cache','break-baseline')) {
             $round++

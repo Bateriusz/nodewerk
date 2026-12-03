@@ -2758,6 +2758,13 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
             candidate->Release();
             continue;
         }
+#if NW_PACKAGE_AUDIO
+        if (config_.headless && config_.diagnostic_software_adapter_only &&
+            (adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0u) {
+            candidate->Release();
+            continue;
+        }
+#endif
         ID3D12Device* created = nullptr;
         const HRESULT create_hr = D3D12CreateDevice(
             candidate, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&created));
@@ -6230,6 +6237,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             }
 #endif
             case FrameOp::Type::Dispatch: {
+#if NW_PACKAGE_AUDIO
+                if (config_.headless && op.instruction_index>config_.diagnostic_dispatch_cutoff)
+                    break;
+#endif
                 ID3D12PipelineState* pipeline = nullptr;
                 for (const auto& candidate : state->pipelines) {
                     if (candidate.shader_id == op.shader_id) {
@@ -6975,13 +6986,28 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 
 ExitCode PackagePlayer::readbackPresentedOutput(
     std::vector<std::uint8_t>* bytes) {
+    return ReadbackOutputBuffer(present_resource_id_, 0u, 0u, bytes);
+}
+
+#if NW_PACKAGE_AUDIO
+ExitCode PackagePlayer::readbackDiagnosticBuffer(std::uint32_t id, std::uint64_t offset,
+                                               std::uint64_t length, std::vector<std::uint8_t>* bytes) {
+    if (!config_.headless || config_.diagnostic_dispatch_cutoff == UINT32_MAX ||
+        length == 0u || offset % 4u != 0u || length % 4u != 0u)
+        return ExitCode::InvalidArguments;
+    return ReadbackOutputBuffer(id, offset, length, bytes);
+}
+#endif
+
+ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t offset,
+                                           std::uint64_t length, std::vector<std::uint8_t>* bytes) {
     if (bytes == nullptr) {
         return Fail(ExitCode::InvalidArguments, "readback",
                     "readback_buffer_missing", "destination", "available",
                     "null", "readback", "readback destination is null");
     }
     bytes->clear();
-    if (!initialized_ || present_resource_id_ == 0u) {
+    if (!initialized_ || id == 0u) {
         return Fail(ExitCode::InvalidArguments, "readback",
                     "readback_before_initialize", "initialized", "true",
                     "false", "readback",
@@ -7000,23 +7026,27 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     if (drained != ExitCode::Success) return drained;
     PlatformState::ResourceSlot* source = nullptr;
     for (auto& candidate : state->resources) {
-        if (candidate.resource_id == present_resource_id_) {
+        if (candidate.resource_id == id) {
             source = &candidate;
             break;
         }
     }
-    const ResourcePlacement* placement = plan_.Find(present_resource_id_);
+    const ResourcePlacement* placement = plan_.Find(id);
     if (source == nullptr || source->resource == nullptr ||
         placement == nullptr || placement->descriptor.kind != "buffer" ||
         placement->descriptor.size_bytes == 0u) {
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "readback_source_missing", "present_resource",
-                    std::to_string(present_resource_id_), "unavailable",
+                    std::to_string(id), "unavailable",
                     "readback",
                     "presented output is not a readable buffer resource");
     }
     std::uint64_t readback_bytes = placement->descriptor.size_bytes;
-    if (present_source_width_ != 0u && present_source_height_ != 0u) {
+    if (length != 0u) {
+        if (offset > readback_bytes || length > readback_bytes - offset)
+            return ExitCode::InvalidArguments;
+        readback_bytes = length;
+    } else if (present_source_width_ != 0u && present_source_height_ != 0u) {
         const std::uint64_t image_bytes =
             static_cast<std::uint64_t>(present_source_width_) *
             present_source_height_ * 16u;
@@ -7030,7 +7060,7 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     ID3D12Resource* image=source->resource;
     auto image_state=source->state;
 #if NW_PLAYER_DLSS
-    if (state->reconstruction.active()){
+    if (length == 0u && state->reconstruction.active()){
         if(!state->reconstruction.ready())
             return Fail(ExitCode::InvalidArguments,"readback","reconstructed_image_not_ready",
                 "DLSS evaluation","successfully submitted","none","readback","No current vendor output to read back");
@@ -7144,7 +7174,7 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     frame.command_list->ResourceBarrier(1u, &to_copy);
     frame.command_list->CopyBufferRegion(
-        readback, 0u, image, 0u, readback_bytes);
+        readback, 0u, image, offset, readback_bytes);
     D3D12_RESOURCE_BARRIER restore = to_copy;
     restore.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     restore.Transition.StateAfter = previous_state;
@@ -7188,6 +7218,8 @@ ExitCode PackagePlayer::readbackPresentedOutput(
     release_now();
     return ExitCode::Success;
 #else
+    static_cast<void>(offset);
+    static_cast<void>(length);
     return Fail(ExitCode::InvalidArguments, "readback",
                 "readback_requires_native_device", "device", "D3D12",
                 "unavailable", "readback",

@@ -1,6 +1,8 @@
 """Opt-in c_break height-cache arm; no ordinary export or wire changes."""
 from dataclasses import replace
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 
 import film_scene_table
@@ -11,7 +13,7 @@ from nw21_primary_diagnostic import Delta, digest, one, write_header
 import nwp_package as nwp
 
 
-MODES=('break-baseline','break-height-cache')
+MODES=('break-baseline','break-height-cache','break-vertices-fast','break-vertices-precise')
 EXTENT=(3840,2160)
 FIRST,END=4_608_011,6_418_300
 CELLS=64
@@ -34,7 +36,7 @@ def require(ok,message):
         raise ValueError(f'c_break cache: {message}')
 
 
-def candidate_hlsl(source):
+def candidate_hlsl(source, *, precise=True):
     require("#define HEIGHT_CELLS 64" in source and "float heightAt(" in source,
             "expected the shared 64-cell height grid")
     # Same camera/action clamp and same scalar sampler, basis, signed gain
@@ -61,6 +63,15 @@ void prepareHeightCache(uint lane,uint tick){
     }
 }
 """
+    if precise:
+        # The original height values feed precise intercept/t in CSMain.
+        # Without a new precise sink, DXC is free to fold divisions,
+        # reassociate the basis and postpone texel normalization.
+        calculate=one(calculate,"""        preparedScene.Store2(base+8u*i,asuint(float2(heightAt(cell,basis,positive,time*0.25),
+                                                    heightAt(cell,basis,negative,time*0.25))));""",
+          """        precise float2 heights=float2(heightAt(cell,basis,positive,time*0.25),
+                                      heightAt(cell,basis,negative,time*0.25));
+        preparedScene.Store2(base+8u*i,asuint(heights));""")
     source=one(source,ANCHOR,calculate+ANCHOR)
     prepare="void FilmPrepare(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){"
     at=source.index(prepare)
@@ -68,6 +79,78 @@ void prepareHeightCache(uint lane,uint tick){
     source=one(source,signature,"void prepareHeightCache(uint lane,uint tick);\n"+signature)
     return source[:at]+one(source[at:],"    uint action=actionAt(t);",
          "    uint action=actionAt(t);\n    prepareHeightCache(lane,action);")
+
+
+def witness_hlsl(source):
+    source=candidate_hlsl(source)
+    entry=source.index('void CSMain(')
+    start=source.index('{',entry)
+    depth=0
+    close=None
+    for i,c in enumerate(source[start:],start):
+        if c=='{':
+            depth+=1
+        elif c=='}':
+            depth-=1
+            if depth==0:
+                close=i+1
+                break
+    require(close is not None,'could not find native primary body')
+    # A tiny authoring-only entry: retain the exact original evaluator in
+    # a precise direct consumer, compare both signs to prepared cache words.
+    return source[:entry]+"""
+void CSMain(uint3 p:SV_DispatchThreadID) {
+    if(p.y!=0 || p.x>=HEIGHT_CELLS+1)return;
+    const uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));
+"""+TIME_BASIS+"""
+    const uint side=HEIGHT_CELLS+1u;
+    const uint base=heightCacheBase();
+    for(uint y=0;y<side;y++){
+        const int2 c=int2(p.x,y);
+        precise float2 expected=float2(heightAt(c,basis, 1.0*heightGain(tick),time*0.25),
+                                        heightAt(c,basis,-1.0*heightGain(tick),time*0.25));
+        outputImage.Store4((p.x+y*side)*16u,
+          uint4(asuint(expected),asuint(float2(cacheHeight(base,c,0),cacheHeight(base,c,1)))));
+    }
+}
+"""+source[close:]
+
+
+def numeric_trace(disassembly):
+    """Compare the actual DXIL expression feeding the first three height trigs."""
+    methods={}
+    for line in disassembly.splitlines():
+        m=re.match(r" +(%[0-9]+) = (.*?)(?:  ;.*)?$",line)
+        if m:
+            methods[m[1]]=m[2].strip()
+    def expansion(name,level=0):
+        require(level<32 and name in methods,"unrecognizable height DXIL")
+        statement=methods[name]
+        if statement.startswith("uitofp i32 "):
+            return "ACTION_F32"
+        statement=re.sub(r"!dx.precise ![0-9]+","!dx.precise",statement)
+        return re.sub(r"%[0-9]+",lambda m:"("+expansion(m[0],level+1)+")",statement)
+    sin=next((k for k,v in methods.items() if "@dx.op.unary.f32(i32 13," in v),None)
+    require(sin is not None,"missing first height sine")
+    at=list(methods).index(sin)
+    keys=list(methods)[at:at+9]
+    expr=[expansion(k) for k in keys[:3]]
+    basis=[expansion(k) for k in keys[3:] if methods[k].startswith('fmul float ')]
+    return expr,basis
+
+
+def verify_numeric_dag(shipping,candidate,fast):
+    old,old_basis=numeric_trace(shipping)
+    new,new_basis=numeric_trace(candidate)
+    old_fast,_=numeric_trace(fast)
+    require(old==new and old!=old_fast and all("fdiv " in x for x in new),
+            "candidate did not recover the precise action-normalization/rotation DAG")
+    require(len(old_basis)==6 and old_basis==new_basis,"ordered height basis differs")
+    for name,dis in (("ordinary",shipping),("cache",candidate)):
+        actual=dis.count('3.276700e+04')
+        require(actual>=4 and len(re.findall(r'fdiv float .*?, 3\.276700e\+04',dis))>=4,
+                f"{name} lost per-texel normalization")
+    return {"precise_clock_rotation":"match","per_texel_division":"retained","r1_fast_rotation":"different"}
 
 
 def program():
@@ -115,28 +198,49 @@ def prepare(assets, header, dxc, *, dev=False):
     records={s.shader_id:s for s in package.shaders}
     changes=[]
     with tempfile.TemporaryDirectory() as name:
+        def compile_(shader,source,arm):
+            path=Path(name)/f'{shader.entry_point}-{arm}.dxil'
+            blob=compiler.compile_generated_shader(replace(shader,hlsl=source),
+                path,dxc_executable=str(dxc),optimization='O2',
+                pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT),
+                allow_unpinned_dxc=dev)['blob']
+            return path,blob
+        assemblies={}
         for i,entry in ((127,'CSMain'),(128,'FilmPrepare')):
             shader=shaders[i-127]
             base=records[i]
             require(shader.entry_point==base.entry_point==entry,"unexpected shader binding")
-            def compile_(source,arm):
-                return compiler.compile_generated_shader(replace(shader,hlsl=source),
-                    Path(name)/f'{entry}-{arm}.dxil',dxc_executable=str(dxc),optimization='O2',
-                    pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT),
-                    allow_unpinned_dxc=dev)['blob']
-            require(compile_(shader.hlsl,'baseline')==base.blob,f"shader {i} does not match ordinary DXIL")
-            candidate=compile_(candidate_hlsl(shader.hlsl),'cache')
-            require(candidate!=base.blob,f"shader {i} did not implement the override")
-            changes.append(Delta(MODES[1],i,digest(base.blob),candidate))
-            print(f'c_break {entry} {i}: {digest(base.blob)} -> {digest(candidate)}',flush=True)
+            original_path,original=compile_(shader,shader.hlsl,'baseline')
+            require(original==base.blob,f"shader {i} does not match ordinary DXIL")
+            precise_path,precise=compile_(shader,candidate_hlsl(shader.hlsl),'precise-cache')
+            require(precise!=base.blob,f"shader {i} did not implement the override")
+            changes.append(Delta(MODES[1],i,digest(base.blob),precise))
+            print(f'c_break {entry} {i}: {digest(base.blob)} -> {digest(precise)}',flush=True)
+            if i==127:
+                _,witness=compile_(shader,witness_hlsl(shader.hlsl),'height-witness')
+                for m in MODES[2:]:
+                    changes.append(Delta(m,i,digest(base.blob),witness))
+                assemblies['ordinary']=subprocess.check_output([str(dxc),'-dumpbin',str(original_path)],text=True)
+            else:
+                r1_path,r1=compile_(shader,candidate_hlsl(shader.hlsl,precise=False),'r1-cache')
+                if not dev:
+                    require(digest(r1)=='a5e3a41f9ca66d77af010844d246cd55e8af9dd329b5abfd46021e71a605e2bd',
+                            'fast WARP witness did not reproduce exact measured R1 prepare DXIL')
+                changes.append(Delta(MODES[2],i,digest(base.blob),r1))
+                changes.append(Delta(MODES[3],i,digest(base.blob),precise))
+                for label,path in (('precise',precise_path),('fast',r1_path)):
+                    assemblies[label]=subprocess.check_output([str(dxc),'-dumpbin',str(path)],text=True)
+        proof=verify_numeric_dag(assemblies['ordinary'],assemblies['precise'],assemblies['fast'])
     # Round-trip the candidate under the ordinary Python wire contract.
     # No altered package is shipped: the player applies these exact deltas
     # to its verified ordinary package and runs the normal C++ player gate.
-    by_id={x.id:x.blob for x in changes}
+    by_id={x.id:x.blob for x in changes if x.mode==MODES[1]}
     mutant=replace(package,shaders=[replace(s,blob=by_id[s.shader_id]) if s.shader_id in by_id else s
                                     for s in package.shaders])
     nwp.decode_package(nwp.encode_package(mutant),allow_dev=dev)
     write_header(header,digest(raw),MODES,changes)
     return {"package_sha256":digest(raw),"alias_byte_range":[address,address+HEIGHT_BYTES],
-            "shader_replacements":{str(x.id):{'original':x.original,'candidate':digest(x.blob)} for x in changes},
+            "shader_replacements":{str(x.id):{'original':x.original,'candidate':digest(x.blob)} for x in changes if x.mode==MODES[1]},
+            'numeric_dxil_proof':proof,
+            'witness_shader_replacements':{x.mode+':'+str(x.id):digest(x.blob) for x in changes if x.mode in MODES[2:]},
             "added_dispatches":0,"added_barriers":0}

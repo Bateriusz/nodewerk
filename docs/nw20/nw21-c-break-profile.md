@@ -29,6 +29,34 @@ Nearby prior app Present-return medians were about 83.3 and 50.0 ms.
 Those are not GPU timestamps or scanout, but the GPU primary is the
 dominant measured contributor and accounts for most of each slow window.
 
+## What R1 taught us
+
+On the RTX 5070 Ti, R1 at `9621ee1` matched the adjacent cues and the
+first `c_break` frame, but differed at both dynamic test ticks and the
+last `c_break` frame. The repeated first slow tick produced the same
+different hash on re-entry. No candidate timing ran. This argues
+against, but does not disprove, stale scratch as the cause.
+
+The four downloaded Windows binaries reproduced a specific arithmetic
+difference in DXIL: ordinary `CSMain` used explicit division by
+1,810,289, ordered basis products and `!dx.precise` trig calls. It
+normalized each 15-bit texel **before** its bilinear lerps. R1
+`FilmPrepare` used fast reciprocal multiplication, reassociated angle
+and basis products, and normalized **after** blending. Explicit FP32
+evaluation of the dumped normalization already differs by 1 ULP at all
+three divergent local action ticks. The cue and resource binding and
+UAV barriers were unchanged. This establishes that R1 moved the height
+math across a precision boundary; it does not on its own establish
+which RTX output pixels changed first.
+
+R2 stores the cached signed pair through a `precise` sink. The ZIP
+builder checks actual pinned DXIL for the original clock/rotation DAG,
+ordered basis and per-texel division. It also runs one narrow native
+software D3D12 (WARP) witness at 4,917,546 with the **exact R1 prepare**,
+then the precise R2 prepare, comparing 4,225 packed signed pairs against
+a strict per-vertex direct consumer. No software timing, scene render,
+or NV qualification is inferred from this witness.
+
 ## Opt-in cache and controls
 
 The package remains the ordinary UHD export. Only the diagnostic cache
@@ -55,8 +83,12 @@ Windows shaders, production QHD filter, schedule and audio stay in place.
 1. Baseline and candidate each execute the cut into and out of `c_break`,
    both slow ticks, and re-entry to the first slow tick in one live
    process. All seven final native RGBA8 hashes must match across arms
-   and the repeat must match its original. No timing is collected on a
-   parity failure.
+   and the repeat must match its original. A mismatch prevents all
+   timing. Instead, the collector automatically takes one narrowly
+   scoped GPU witness at 4,917,546: compare raw FP32 primary color,
+   depth and normals **before AO/compositing**, and compare the old
+   and precise signed heights. It returns stage hashes and the first
+   unequal signed-vertex bits, not large image files.
 2. Run baseline → cache → cache → baseline, in fresh processes. At each
    physical tick, two frames are warm-ups and seven are measured.
    Compare **both** primary GPU time and enclosing GPU frame time.

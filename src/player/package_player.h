@@ -51,6 +51,12 @@ struct PlayerConfig {
     // adapter for native lifecycle and D3D12-validation execution.  Hardware
     // qualification never sets this flag.
     bool allow_software_adapter = false;
+#if NW_PACKAGE_AUDIO
+    // Opt-in headless diagnostic prefix. Leave all barriers and present-resource
+    // bookkeeping in place while omitting later shader dispatches.
+    std::uint32_t diagnostic_dispatch_cutoff = UINT32_MAX;
+    bool diagnostic_software_adapter_only = false;
+#endif
     // Diagnostic seam: force IDXGISwapChain3::Present to fail after the frame
     // command list has been submitted, exercising retirement-fence handling.
     bool simulate_presentation_failure = false;
@@ -174,6 +180,10 @@ public:
     // Reads back the exact resource target of frame.present.  Diagnostic/
     // qualification only; returns the bytes written by the package shader.
     ExitCode readbackPresentedOutput(std::vector<std::uint8_t>* bytes);
+#if NW_PACKAGE_AUDIO
+    ExitCode readbackDiagnosticBuffer(std::uint32_t id, std::uint64_t offset,
+                                      std::uint64_t length, std::vector<std::uint8_t>* bytes);
+#endif
     // Reads back the player-owned R8G8B8A8 display texture after the offline
     // display pass has converted the package RGBA32F buffer.  This qualifies
     // the actual buffer -> texture presentation stage without changing the
@@ -344,6 +354,8 @@ private:
     bool BuildFrameInstructionPlan();
     ExitCode RunInitializationInstructions();
     ExitCode ExecuteFrameInstructions(std::uint64_t tick);
+    ExitCode ReadbackOutputBuffer(std::uint32_t resource_id, std::uint64_t offset,
+                                  std::uint64_t length, std::vector<std::uint8_t>* bytes);
     std::uint64_t EffectiveTimelineTick(std::uint64_t tick) const noexcept;
     struct FrameSelection {
         std::size_t first = 0u, count = 0u;

@@ -642,6 +642,65 @@ int verifyBreakFrames(Player& player, nw::platform::Win32Window& window, const M
     return static_cast<int>(player.shutdown());
 }
 
+int breakStageWitness(Media& media, std::uint32_t tick, bool vertices, bool warp) {
+    nw::player::PlayerConfig config;
+    config.width=kWidth;
+    config.height=kHeight;
+    config.create_window=false;
+    config.headless=true;
+    config.allow_audio_package=true;
+    config.allow_software_adapter=warp;
+    config.diagnostic_software_adapter_only=warp;
+    config.diagnostic_dispatch_cutoff=486u; // c_break CSMain, immediately before AO
+    config.wait_for_gpu_each_frame=true;
+    Player player(config);
+    if (const auto status=player.initialize(media.loaded.package);status!=Status::Success)
+        return graphicsFailure(player,"break_witness_initialize",status,tick,8u);
+    if (const auto status=player.renderAtTick(tick);status!=Status::Success)
+        return graphicsFailure(player,"break_witness_render",status,tick,8u);
+
+    std::vector<std::uint8_t> pixels;
+    const auto& adapter=player.queried_capabilities();
+    if (vertices) {
+        constexpr std::size_t count=65u*65u;
+        if (player.readbackDiagnosticBuffer(2u,0u,count*16u,&pixels)!=Status::Success || pixels.size()!=count*16u)
+            return static_cast<int>(Status::ComputeVerificationFailed);
+        std::size_t mismatched=0, first=count, nonzero=0;
+        std::array<std::uint32_t,4> sample{};
+        for (std::size_t i=0;i<count;++i) {
+            const auto offset=i*4u;
+            const std::array v{word(pixels,offset),word(pixels,offset+1u),
+                               word(pixels,offset+2u),word(pixels,offset+3u)};
+            if (((v[0]|v[1])&0x7fffffffu)!=0u) ++nonzero;
+            if (v[0]!=v[2] || v[1]!=v[3]) {
+                ++mismatched;
+                if (first==count) {first=i;sample=v;}
+            }
+        }
+        if (nonzero<count/2u) return static_cast<int>(Status::ComputeVerificationFailed);
+        std::printf("NW21_HEIGHT_WITNESS=tick:%u vertices:%zu mismatched:%zu first:%zu nonzero_reference:%zu "
+                    "expected_pos:%08x expected_neg:%08x cached_pos:%08x cached_neg:%08x vendor:%04x device:%04x software_only:%u\n",
+            tick,count,mismatched,first,nonzero,sample[0],sample[1],sample[2],sample[3],
+            static_cast<unsigned>(adapter.vendor_id),static_cast<unsigned>(adapter.device_id),warp?1u:0u);
+    } else {
+        const auto count=kProfile.w*kProfile.h;
+        if (player.readbackPresentedOutput(&pixels)!=Status::Success || pixels.size()!=count*16u)
+            return static_cast<int>(Status::ComputeVerificationFailed);
+        const auto all=nw::package::Sha256Hex(pixels);
+        std::vector<std::uint8_t> depths(count*4u), normals;
+        for (std::size_t i=0;i<count;++i)
+            std::memcpy(depths.data()+4u*i,pixels.data()+16u*i+12u,4u);
+        // The cue/scratch lifetime proof binds the 688-byte c_break
+        // geometry prefix before anything is compiled into this artifact.
+        if (player.readbackDiagnosticBuffer(7u,688u,count*12u,&normals)!=Status::Success ||
+            normals.size()!=count*12u) return static_cast<int>(Status::ComputeVerificationFailed);
+        std::printf("NW21_PRIMARY_WITNESS=tick:%u fp32_rgba_sha256:%s depth_sha256:%s normal_sha256:%s vendor:%04x device:%04x\n",
+            tick,all.c_str(),nw::package::Sha256Hex(depths).c_str(),nw::package::Sha256Hex(normals).c_str(),
+            static_cast<unsigned>(adapter.vendor_id),static_cast<unsigned>(adapter.device_id));
+    }
+    return static_cast<int>(player.shutdown());
+}
+
 struct PresentStep { std::uint64_t tick; std::size_t cue; LONGLONG qpc; };
 #endif
 
@@ -833,15 +892,25 @@ int main(int argc, char** argv) {
                          (std::strcmp(argv[2],"break-baseline")==0 || std::strcmp(argv[2],"break-height-cache")==0);
     const bool breakProbe=breakMode && std::strcmp(argv[1],"--profile-c-break")==0;
     const bool breakParity=breakMode && std::strcmp(argv[1],"--verify-c-break-parity")==0;
+    std::uint32_t stageTick=0;
+    const bool stageArgs=(argc==4 || argc==5) && kHeight==2160u && parseTick(argv[3],stageTick) &&
+                         (stageTick==breakTicks[0] || stageTick==breakTicks[1]);
+    const bool stageSoftware=stageArgs && argc==5 && std::strcmp(argv[4],"--warp")==0;
+    const bool stageVertices=stageArgs && (argc==4 || stageSoftware) &&
+        std::strcmp(argv[1],"--probe-break-heights")==0 &&
+        (std::strcmp(argv[2],"break-vertices-fast")==0 || std::strcmp(argv[2],"break-vertices-precise")==0);
+    const bool stagePrimary=stageArgs && argc==4 && std::strcmp(argv[1],"--probe-break-primary")==0 &&
+        (std::strcmp(argv[2],"break-baseline")==0 || std::strcmp(argv[2],"break-height-cache")==0);
+
     const bool warmProbe=argc==3 && std::strcmp(argv[1],"--profile-native-variant")==0 &&
                          (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"trace-witness")==0 ||
                           std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
     const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
                        (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
 #else
-    constexpr bool warmProbe=false,breakProbe=false,breakParity=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
+    constexpr bool warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !cadence)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -862,6 +931,10 @@ int main(int argc, char** argv) {
         }
         std::puts("NW21_PROBE_ASSETS=verified hardware:not_run");
         return 0;
+    }
+    if (stageVertices || stagePrimary) {
+        if (!applyProbe(media,argv[2])) return static_cast<int>(Status::PackageValidationFailed);
+        return breakStageWitness(media,stageTick,stageVertices,stageSoftware);
     }
     if ((breakProbe || breakParity) && !applyProbe(media,argv[2]))
         return static_cast<int>(Status::PackageValidationFailed);

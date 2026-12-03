@@ -27,8 +27,8 @@ void CheckVertices(uint3 ix:SV_DispatchThreadID) {
     const uint tick=actionAt(min(presentationTick,(uint)FILM_DURATION_TICKS));
 """+cache.TIME_BASIS+"""
     int2 cell=int2(ix.x%stride,ix.x/stride);
-    float h=heightAt(cell,basis,1.0*heightGain(tick),time*0.25);
-    float n=heightAt(cell,basis,-1.0*heightGain(tick),time*0.25);
+    precise float h=heightAt(cell,basis,1.0*heightGain(tick),time*0.25);
+    precise float n=heightAt(cell,basis,-1.0*heightGain(tick),time*0.25);
     outputImage.Store4(ix.x*16u,asuint(float4(h,cacheHeight(heightCacheBase(),cell,0),
                                              n,cacheHeight(heightCacheBase(),cell,1))));
 }

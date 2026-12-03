@@ -52,12 +52,24 @@ def build(head,dxc):
     receipt=run('verify-shipping-uhd',exe,'--verify-probe-assets',capture=True)
     if ('NW21_PROBE_ASSETS=verified hardware:not_run' not in receipt or package_sha not in receipt or
         'NW21_DIAGNOSTIC_VARIANT=break-height-cache' not in receipt or
-        receipt.count('NW21_SHADER_DELTA=')!=2):
+        receipt.count('NW21_SHADER_DELTA=')!=6):
         raise ValueError('missing probe receipt')
     (out/(target+'.identity.txt')).write_text(receipt,encoding='utf-8')
     shutil.copyfile(exe,out/exe.name)
     profiles={'2160p':{'production_nwp_sha256':package_sha,'diagnostic_baseline_nwp_sha256':package_sha,
                        'probe_exe_sha256':sha(out/exe.name)}}
+    warp_evidence=[]
+    for arm in ('break-vertices-fast','break-vertices-precise'):
+        # Runs at a single existing action tick on an explicitly software-only
+        # D3D12 device. The primary witness writes only 4,225 packed rows and
+        # all later dispatches are disabled; no film or hardware profile in CI.
+        result=run('warp-'+arm,exe,'--probe-break-heights',arm,'4917546','--warp',capture=True)
+        print(result,flush=True)
+        match=re.search(r'^NW21_HEIGHT_WITNESS=tick:4917546 vertices:4225 mismatched:(\d+) .*software_only:1$',result,re.M)
+        if not match or (arm.endswith('precise') and int(match.group(1))!=0):
+            raise ValueError(f'{arm}: missing or unequal software D3D12 height witness')
+        warp_evidence.append({'arm':arm,'mismatched_vertices':int(match.group(1))})
+    prototype['warp_signed_height_witness']=warp_evidence
     script='run-nw21-probes.ps1'
     # Real child-process regression with shipped Windows PowerShell 5.1.
     run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
