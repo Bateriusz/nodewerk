@@ -133,7 +133,7 @@ boundaries and the exclusive 10,368,023-frame endpoint. B's PCM SHA-256
 `c25bbadf9c7a0eef1f668c3cdc85cba2687bdad9ea6c7ca6e9e431d249fef9cc`
 also matches the retained accepted production render on this host. All five
 native renders reported zero clipped samples. Three interleaved full native
-runs to the same sink took median **2.108 s for B** and **1.912 s for candidate**;
+runs to the same sink took median **1.868 s for B** and **1.958 s for candidate**;
 this is offline wall time including PCM packing, not callback timing. B costs
 2,791,841 compiled score bytes; candidate costs 2,796,017 (including its 4,176-byte
 sidecar). There are no new audio samples in either bank.
@@ -144,7 +144,7 @@ sidecar). There are no new audio samples in either bank.
 | Side / overall RMS | .248 / .214 | .187 / .158 | .210 / .183 | .208 / .182 |
 | Pitch-interval error, cents | 0 / 0 | 513 / 373 | 516 / 396 | 287 / 342 |
 | Gate-tail level error, dB | 0 / 0 | 3.07 / 1.83 | 3.32 / 1.84 | 2.70 / 1.91 |
-| Strongest upper-partial movement error, cents | 0 / 0 | 614 / 789 | 749 / 795 | **1,456 / 867** |
+| Strongest upper-partial movement error, cents | 0 / 0 | 637 / 799 | 647 / 846 | **1,335 / 916** |
 
 The residual tune does most of the work on treble/width. Bass improves the
 measured inter-note pitch changes but **does not** reliably reproduce the
@@ -152,9 +152,12 @@ moving resonance; the opening gets substantially worse by that proxy.
 Pitch is estimated from six harmonics inside ±6 semitones of the authored
 note (a reference-informed prior, not independent stem transcription).
 “Resonant peak” here tracks the strongest 180–2,400 Hz mix bin above twice
-the note frequency near the beginning and end of the gate; another voice
-can become dominant. Gate-tail error compares the level after each gate to
-its middle. Results are hypotheses to listen to, not an objective winner.
+the note frequency. Two complete, nonoverlapping 1,536-sample Hann windows fit
+inside the note: the last ends exactly at note-off, and neither can use a
+subsequent transient. Short gates without two nonoverlapping windows have no
+movement estimate. The 39 opening and 111 dense estimates still observe a
+stereo mix, where another simultaneous voice can dominate. Only gate-tail
+error intentionally compares the level *after* note-off to its middle. Results are hypotheses to listen to, not an objective winner.
 
 On the 49 dense alternate hits, full-candidate onset/decay errors were
 **11.94 ms / 3.67 dB** vs **12.30 ms / 3.73 dB** for B. On 18 opening

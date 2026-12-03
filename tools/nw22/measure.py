@@ -27,14 +27,20 @@ def phrase(pcm,notes,lo):
         gate=e["gate"]
         f0=440*2**((e["midi"]-69)/12)
         def spec_at(at):
+            if at<0 or at+len(window)>gate:return None
             v=mono[t+at:t+at+len(window)]
-            if len(v)!=len(window) or gate<len(window):return None
+            if len(v)!=len(window):return None
             return np.abs(np.fft.rfft(v*window,8192))
         def peak(x):
             mask=(f>=max(180,2*f0))&(f<2400)
             if x is None or not mask.any() or not x[mask].any():return np.nan
             return f[mask][np.argmax(x[mask])]
-        z=spec_at(200);z2=spec_at(max(300,gate-1200))
+        # Select two nonoverlapping, complete analysis windows *inside* the gate.
+        # Only the separate tail-energy metric below is allowed to see note-off.
+        late=gate-len(window)
+        early=min(200,max(0,late-len(window)))
+        z=spec_at(early)
+        z2=spec_at(late) if late>=early+len(window) else None
         pitch=np.nan
         if z is not None and z.any():
             freqs=f0*2**(np.arange(-6,7)/12)
