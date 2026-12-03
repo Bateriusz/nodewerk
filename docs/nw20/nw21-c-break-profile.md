@@ -1,4 +1,42 @@
-# NW-21: focused native UHD `c_break` height-cache A/B
+# NW-21: ordinary UHD playback after R2 promotion
+
+The RTX 5070 Ti native UHD R2 receipt matched all seven final RGBA8 frames and
+re-entry, and measured lower GPU time at both difficult ticks. Only the measured
+c_break CSMain (127) and FilmPrepare (128) DXIL now replace the ordinary UHD
+entries. The pinned Windows delivery gate verifies those exact bytes, the
+unchanged 226 remaining shader blobs, the resource/schedule/parameter projection,
+the 33,800-byte alias interval and the complete FHD/QHD NWP digests.
+
+For the separate **c_break_playback** artifact, extract to a fresh directory.
+On the same RTX setup, use a single foreground run on a monitor whose desktop
+fits 3840×2160. A 4096×2160 desktop is fine. Leave the window focused and do not
+press Escape. It runs the complete audio-driven demo once (roughly four minutes
+including setup) using the same UHD EXE and native render path as normal playback,
+with in-memory application Present-return timings. No PresentMon, fixed-tick
+reruns, or frame dumps are needed.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-nw21-probes.ps1
+```
+
+Return only the small `nw21-result-<id>.zip` printed by the script, including if
+playback fails. It contains the exact bound receipt, stdout/stderr and summary.
+Normal completion requires all 15 cues, closing caption, known NWAS4 score,
+actual native UHD and no audio underruns or clock discontinuities.
+
+For comparable numbers, use adjacent successful application Present returns in
+cue 8 (c_break). Both audio ticks must be within the inclusive window. The
+nearest-rank p50/p95 values are in milliseconds and do not measure display
+scanout. The closest earlier pre-cache playback run is the historical
+`play-near-first` record on the same RTX model:
+
+| Range in audio ticks | Samples | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| 4,608,011–6,418,299 (whole cue) | 573 | 66.5072 | 84.0818 |
+| 4,800,000–5,100,000 | 74 | 83.2833 | 84.6139 |
+| 5,450,000–5,600,000 | 61 | 49.9804 | 51.6267 |
+
+## Historical fixed-tick A/B procedure (R1/R2 only)
 
 Unzip the separate `the-cube-nw21-diagnostics-<PR head SHA>` artifact to a
 fresh directory. Use an attached screen with a desktop of at least
@@ -15,7 +53,7 @@ audio, full demo, QHD recap, PresentMon recording or driver change. The
 archive includes the exact receipt, full-frame hashes, raw timestamps
 and warm per-dispatch medians.
 
-## Previous narrow measurement
+### Previous narrow measurement
 
 At PR commit `4a07f5f`, the RTX 5070 Ti at native 3840×2160 supplied
 these medians of seven warmed GPU frames, without the prototype:
@@ -29,7 +67,7 @@ Nearby prior app Present-return medians were about 83.3 and 50.0 ms.
 Those are not GPU timestamps or scanout, but the GPU primary is the
 dominant measured contributor and accounts for most of each slow window.
 
-## What R1 taught us
+### What R1 taught us
 
 On the RTX 5070 Ti, R1 at `9621ee1` matched the adjacent cues and the
 first `c_break` frame, but differed at both dynamic test ticks and the
@@ -57,7 +95,7 @@ then the precise R2 prepare, comparing 4,225 packed signed pairs against
 a strict per-vertex direct consumer. No software timing, scene render,
 or NV qualification is inferred from this witness.
 
-## Opt-in cache and controls
+### R2 opt-in cache and controls
 
 The package remains the ordinary UHD export. Only the diagnostic cache
 arm replaces `FilmPrepare` (instruction 482, shader 128) and `CSMain`
@@ -78,7 +116,7 @@ dispatch shape are checked before compiling deltas. There is no package
 allocation, schema change, new dispatch or new barrier. The original
 Windows shaders, production QHD filter, schedule and audio stay in place.
 
-## Comparison
+### Comparison
 
 1. Baseline and candidate each execute the cut into and out of `c_break`,
    both slow ticks, and re-entry to the first slow tick in one live

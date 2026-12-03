@@ -152,7 +152,7 @@ def param(id_,name,type_,data,phase="initialization"):
     return nwp.ParameterRecord(id_,name,type_,phase,len(data)//4,data)
 
 
-def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,near_first=True):
+def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,near_first=True,height_cache=True):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -186,6 +186,15 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
         # Keep identical source for every non-primary entry, including
         # preparation, AO, compositing, and all other resolution profiles.
         shaders[0]=replace(shaders[0],hlsl=near_first_source(shaders[0].hlsl))
+    if height_cache and render_extent==RENDER_PROFILES["2160p"] and (ordinal,scene_resource,first_shader)==(8,24,127):
+        # Import only at the native whole-film lowering point: the probe/proof
+        # module can still reconstruct the pre-promotion cue without recursion.
+        from nw21_break_cache import canonical_cue, candidate_hlsl
+        if canonical_cue(clip):
+            require(names[:4]==["CSMain","FilmPrepare","FilmRefit","FilmSurfaceAO"] and tuple(groups)==(1,1,1),
+                    "c_break height-cache dispatch or scratch lifetime changed")
+            for i in (0,1):
+                shaders[i]=replace(shaders[i],hlsl=candidate_hlsl(shaders[i].hlsl))
     frame=[select(clip.start,clip.end,clip.local_start),ins("frame.set_timeline",("u32",1),("u64",0)),
            root(),constants(),table(1,OUTPUT),table(2,scene_resource)]
     frame.extend(nwp.prepared_scene_commands(groups,first_shader+1,

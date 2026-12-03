@@ -1,4 +1,4 @@
-"""Build PR #70's optional physical probe artifact; never run/present a frame in CI."""
+"""Stage PR #70's sealed UHD production player and its opt-in cadence collector."""
 import argparse
 import hashlib
 import json
@@ -10,7 +10,7 @@ import sys
 import time
 
 import nw21_shipping_identity
-import nw21_break_cache
+import cube_delivery
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -23,7 +23,7 @@ def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT,text=True).strip()
 
 
-def build(head,dxc):
+def build(head):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
     if git('rev-parse',head+'^{tree}')!=tree:
@@ -38,45 +38,29 @@ def build(head,dxc):
                               text=capture)
         timings.append({'stage':label,'seconds':round(time.monotonic()-start,3)})
         return result.stdout if capture else None
-    # Embed the actual shipping UHD export, not a reconstruction or swap.
-    assets=ROOT/'build/cube-assets-2160p'
-    package_sha=sha(assets/'the_cube.nwp')
-    start=time.monotonic()
-    prototype=nw21_break_cache.prepare(assets,assets/'nw21_probe_variants.h',dxc)
-    timings.append({'stage':'compile-cache-deltas','seconds':round(time.monotonic()-start,3)})
-    target='nw_cube_probe_2160p'
-    run('configure','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
-        '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
-    run('link','cmake','--build','--preset','nw07-release','--target',target,'--parallel','2')
-    exe=ROOT/'build/nw07-release'/(target+'.exe')
-    receipt=run('verify-shipping-uhd',exe,'--verify-probe-assets',capture=True)
-    if ('NW21_PROBE_ASSETS=verified hardware:not_run' not in receipt or package_sha not in receipt or
-        'NW21_DIAGNOSTIC_VARIANT=break-height-cache' not in receipt or
-        receipt.count('NW21_SHADER_DELTA=')!=6):
-        raise ValueError('missing probe receipt')
-    (out/(target+'.identity.txt')).write_text(receipt,encoding='utf-8')
+    # Republish the exact sealed ordinary EXE, without building a probe
+    # executable or applying any diagnostic shader substitution.
+    package=(ROOT/'build/cube-assets-2160p/the_cube.nwp').read_bytes()
+    package_sha=hashlib.sha256(package).hexdigest()
+    exe=ROOT/'build/cube-delivery-2160p'/cube_delivery.PLAYER
+    built=ROOT/'build/nw07-release/nw_cube_player_2160p.exe'
+    if cube_delivery.embedded_package(exe.read_bytes())!=package or sha(exe)!=sha(built):
+        raise ValueError('sealed UHD player does not contain the checked ordinary export')
+    receipt=run('verify-shipping-uhd',exe,'--verify-assets',capture=True)
+    if ('NW21_PROFILE=3840x2160' not in receipt or 'NW20_VERIFIED_CUES=15' not in receipt or
+        f'NW20_PACKAGE_SHA256={package_sha}' not in receipt or
+        f'NW20_AUDIO_FORMAT=NWAS4 NW20_SCORE_SHA256={shipping["score_sha256"]}' not in receipt):
+        raise ValueError('missing ordinary UHD player or audio identity')
+    (out/'the-cube.identity.txt').write_text(receipt,encoding='utf-8')
     shutil.copyfile(exe,out/exe.name)
-    profiles={'2160p':{'production_nwp_sha256':package_sha,'diagnostic_baseline_nwp_sha256':package_sha,
-                       'probe_exe_sha256':sha(out/exe.name)}}
-    warp_evidence=[]
-    for arm in ('break-vertices-fast','break-vertices-precise'):
-        # Runs at a single existing action tick on an explicitly software-only
-        # D3D12 device. The primary witness writes only 4,225 packed rows and
-        # all later dispatches are disabled; no film or hardware profile in CI.
-        result=run('warp-'+arm,exe,'--probe-break-heights',arm,'4917546','--warp',capture=True)
-        print(result,flush=True)
-        match=re.search(r'^NW21_HEIGHT_WITNESS=tick:4917546 vertices:4225 mismatched:(\d+) .*software_only:1$',result,re.M)
-        if not match or (arm.endswith('precise') and int(match.group(1))!=0):
-            raise ValueError(f'{arm}: missing or unequal software D3D12 height witness')
-        warp_evidence.append({'arm':arm,'mismatched_vertices':int(match.group(1))})
-    prototype['warp_signed_height_witness']=warp_evidence
+    profiles={'2160p':{'production_nwp_sha256':package_sha,'shipping_exe_sha256':sha(out/exe.name)}}
     script='run-nw21-probes.ps1'
     # Real child-process regression with shipped Windows PowerShell 5.1.
     run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
         '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
     shutil.copyfile(ROOT/'tools'/script,out/script)
     shutil.copyfile(ROOT/'docs/nw20/nw21-c-break-profile.md',out/'README.md')
-    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'c_break_ab','prototype':prototype,
+    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'c_break_playback',
              'shipping_identity':shipping,'script_sha256':sha(out/script),'durations_seconds':timings,'physical_run':False}
     (out/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(receipt),flush=True)
@@ -84,5 +68,5 @@ def build(head,dxc):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--head',required=True);p.add_argument('--dxc',required=True)
-    a=p.parse_args();build(a.head,a.dxc)
+    p.add_argument('--head',required=True)
+    a=p.parse_args();build(a.head)

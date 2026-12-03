@@ -1,4 +1,4 @@
-"""Opt-in c_break height-cache arm; no ordinary export or wire changes."""
+"""Native UHD c_break height-cache lowering and its historical A/B proof."""
 from dataclasses import replace
 from pathlib import Path
 import re
@@ -153,16 +153,18 @@ def verify_numeric_dag(shipping,candidate,fast):
     return {"precise_clock_rotation":"match","per_texel_division":"retained","r1_fast_rotation":"different"}
 
 
+def canonical_cue(clip):
+    # Other authored compositions can keep using the original per-ray path.
+    return ((clip.label,clip.start,clip.end,clip.local_start)==('c_break',FIRST,END,0) and
+            clip.sources.get('production')=='8ccb2f8c54e1857e334150cf964ffd3c6a37f3f5cf6402d5ad27be4876657ac5')
+
+
 def program():
     doc=compiler.load_graph(ROOT/composition.GRAPH)
     film=composition.read(doc)
     clip=film.clips[8]
-    require((clip.label,clip.start,clip.end,clip.local_start)==('c_break',FIRST,END,0),
-            "unexpected authored cue or action clock")
-    data,scratch,shaders,frame=whole.scene_program(clip,8,24,127,EXTENT)
-    # Restrict the prototype to the currently authored animation/map/axes.
-    require(clip.sources['production']=='8ccb2f8c54e1857e334150cf964ffd3c6a37f3f5cf6402d5ad27be4876657ac5',
-            "heightfield, prepared aliases and action clock must be re-audited after an authoring edit")
+    require(canonical_cue(clip),"heightfield, prepared aliases and clock require a fresh audit")
+    data,scratch,shaders,frame=whole.scene_program(clip,8,24,127,EXTENT,height_cache=False)
     return film,clip,data,scratch,shaders,frame
 
 

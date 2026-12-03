@@ -76,7 +76,7 @@ def test_unique_pr_guard_never_profiles_in_ci_or_changes_production_seal():
         "github.head_ref == 'nw21/native-cube-resolution-profiles'","cube_target.profiles[0] == '1080p'"))
     assert yaml.index('    - name: Seal 2160p Cube payload')<a
     impl=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
-    assert '--verify-probe-assets' in impl and 'powershell.exe' in impl
+    assert '--verify-assets' in impl and 'powershell.exe' in impl
     assert '--profile-native-variant' not in impl and '--play-cadence-variant' not in impl
     assert 'git(\'rev-parse\',head+\'^{tree}\')!=tree' in impl
 
@@ -97,33 +97,44 @@ def test_shipping_uhd_changes_only_the_measured_primary_sources():
     import nw03_compiler as c
     import nw20_composition as composition
     import nw20_whole_film as whole
+    import nw21_break_cache as cache
     film=composition.read(c.load_graph(ROOT/composition.GRAPH))
     visits=[(5,71),(6,92),(8,127),(9,148),(10,169)]
     for ordinal,sid in visits:
-        for h in ('1440p','2160p'):
+        for h in ('1080p','1440p','2160p'):
             extent=whole.RENDER_PROFILES[h]
-            def lower(order):
-                return whole.scene_program(film.clips[ordinal],ordinal,16+ordinal,sid,extent,near_first=order)
-            before,after=lower(False),lower(True)
+            clip=film.clips[ordinal]
+            def lower(order,cache=True,item=clip):
+                return whole.scene_program(item,ordinal,16+ordinal,sid,extent,near_first=order,height_cache=cache)
+            before,after=lower(False,False),lower(True)
             assert before[:2]==after[:2] and before[3]==after[3]
-            assert before[2][1:]==after[2][1:]
-            original=before[2][0]
-            shipping=after[2][0]
-            if h=='2160p' and ordinal!=8:
-                assert replace(original,hlsl=probe.variant_source(original.hlsl,'near-first'))==shipping
+            changed = [i for i,(a,b) in enumerate(zip(before[2],after[2],strict=True)) if a!=b]
+            if h=='2160p' and ordinal==8:
+                assert changed==[0,1]
+                for i in changed:
+                    assert replace(before[2][i],hlsl=cache.candidate_hlsl(before[2][i].hlsl))==after[2][i]
+                assert lower(True,item=replace(clip,sources={**clip.sources,'production':'0'*64}))==before
+            elif h=='2160p':
+                assert changed==[0]
+                original=before[2][0]
+                assert replace(original,hlsl=probe.variant_source(original.hlsl,'near-first'))==after[2][0]
             else:
-                assert original==shipping
+                assert changed==[]
 
 
 def test_focus_delivery_uses_shipping_uhd_only():
     builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
     player=(ROOT/'src/cube/main.cpp').read_text()
-    assert "nw21_break_cache.prepare(assets,assets/'nw21_probe_variants.h',dxc)" in builder
-    assert "'scope':'c_break_ab'" in builder and "nw21_shipping_identity.verify(" in builder
-    assert script.index("'--profile-c-break'") < script.rindex("foreach($h in $heights)")
-    assert 'nw_cube_probe_2160p' in builder and 'nw_cube_probe_1440p' not in builder
+    assert "'scope':'c_break_playback'" in builder and "nw21_shipping_identity.verify(" in builder
+    assert 'cube_delivery.embedded_package(exe.read_bytes())!=package' in builder
+    assert 'cube-delivery-2160p' in builder and 'nw_cube_player_2160p.exe' in builder
+    assert '--verify-probe-assets' not in builder and 'nw21_break_cache.prepare(' not in builder
+    assert script.index("'--playback-cadence'") < script.index("'parity-break-baseline'")
+    assert 'kHeight==2160u && argc==2 && std::strcmp(argv[1],"--playback-cadence")==0' in player
+    assert 'play(player, window, media, shippingCadence)' in player
     assert "4'917'546u,5'513'701u" in player
+
 
 def test_break_cache_reuses_lifetime_and_keeps_real_hit_algorithm():
     from types import SimpleNamespace
@@ -167,4 +178,4 @@ def test_break_stage_probe_is_headless_and_runs_only_on_parity_failure_or_ci_sof
     assert 'readbackDiagnosticBuffer(7u,688u,count*12u,&normals)' in cube
     assert "try { Add-BreakParity $baseline $candidate } catch" in script
     assert script.index('Add-BreakFailureWitness\n            throw') < script.index("foreach($mode in @('break-baseline'")
-    assert "'4917546','--warp'" in build and "int(match.group(1))!=0" in build
+    assert "'4917546','--warp'" not in build and 'nw_cube_probe_2160p' not in build

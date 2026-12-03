@@ -701,8 +701,9 @@ int breakStageWitness(Media& media, std::uint32_t tick, bool vertices, bool warp
     return static_cast<int>(player.shutdown());
 }
 
-struct PresentStep { std::uint64_t tick; std::size_t cue; LONGLONG qpc; };
 #endif
+
+struct PresentStep { std::uint64_t tick; std::size_t cue; LONGLONG qpc; };
 
 int verifyGraphics(Player& player, nw::platform::Win32Window& window,
                    std::size_t selection) {
@@ -744,13 +745,8 @@ int verifyGraphics(Player& player, nw::platform::Win32Window& window,
     return 0;
 }
 
-int play(Player& player, nw::platform::Win32Window& window, const Media& media
-#ifdef NW21_DIAGNOSTIC_VARIANTS
-         , bool sampleCadence=false
-#endif
-         ) {
+int play(Player& player, nw::platform::Win32Window& window, const Media& media, bool sampleCadence=false) {
     const auto hwnd = static_cast<HWND>(window.NativeHandle());
-#ifdef NW21_DIAGNOSTIC_VARIANTS
     // Capture only after successful app Presents. No printing or blocking
     // GPU timestamp queries in the render loop. Not display scanout timing.
     std::vector<PresentStep> history;
@@ -759,7 +755,6 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media
         if (!QueryPerformanceFrequency(&qpcFrequency) || qpcFrequency.QuadPart<=0) return static_cast<int>(Status::ComputeVerificationFailed);
         history.reserve(262144u);
     }
-#endif
     cube::PlaybackCursor<Cue> cursor(kSchedule, scoreEnd, presentationEnd, media.closingCaption);
     const auto first = cursor.plan(0);
     if (first.step != cube::Step::Frame)
@@ -822,7 +817,6 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media
             result = static_cast<int>(Status::ComputeVerificationFailed);
             break;
         }
-#ifdef NW21_DIAGNOSTIC_VARIANTS
         if (sampleCadence) {
             if (GetForegroundWindow()!=hwnd || !QueryPerformanceCounter(&qpc) ||
                 history.size()>=history.capacity()) {
@@ -832,7 +826,6 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media
             }
             history.push_back({observed,next.segment,qpc.QuadPart});
         }
-#endif
         drawn = observed;
         if (segment != next.segment) {
             segment = next.segment;
@@ -847,7 +840,6 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media
         outcome = "graphics_shutdown_failed";
         result = graphicsFailure(player, "playback_shutdown", retired, observed, segment);
     }
-#ifdef NW21_DIAGNOSTIC_VARIANTS
     if (sampleCadence) {
         std::printf("NW21_CADENCE=app_present_return qpc_frequency:%lld count:%zu\n",
                     static_cast<long long>(qpcFrequency.QuadPart),history.size());
@@ -855,7 +847,6 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media
             std::printf("NW21_APP_PRESENT=%llu,%zu,%lld\n",static_cast<unsigned long long>(step.tick),step.cue,
                         static_cast<long long>(step.qpc));
     }
-#endif
     const auto underruns = audio.observed_underruns();
     const auto discontinuities = audio.clock_discontinuities();
     if (std::strcmp(outcome, "natural") == 0 && (underruns || discontinuities || audio.failed())) {
@@ -876,6 +867,7 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media
 } // namespace
 
 int main(int argc, char** argv) {
+    const bool shippingCadence=kHeight==2160u && argc==2 && std::strcmp(argv[1],"--playback-cadence")==0;
     const bool assetsOnly = argc == 2 && std::strcmp(argv[1], "--verify-assets") == 0;
     const bool graphics = (argc == 2 || argc == 3) && std::strcmp(argv[1], "--verify-graphics") == 0;
     const bool software = argc == 4 && std::strcmp(argv[3],"--allow-software-adapter") == 0;
@@ -910,7 +902,7 @@ int main(int argc, char** argv) {
 #else
     constexpr bool warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -997,5 +989,5 @@ int main(int argc, char** argv) {
     if (cadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);
-    return graphics ? verifyGraphics(player, window, selection) : play(player, window, media);
+    return graphics ? verifyGraphics(player, window, selection) : play(player, window, media, shippingCadence);
 }

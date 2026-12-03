@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -122,6 +122,94 @@ exit $ReturnCode
         Add-BreakParity $old $wrong
         throw 'Modified parity hash was accepted'
     } catch { if($_.Exception.Message -notlike 'Full-frame or re-entry parity failed*') { throw } }
+    $summary.Clear()
+    $sha='a'*64
+    $score='b'*64
+    $native='NW21_NATIVE=tick:0 render:3840x2160 output_rgba32f_bytes:132710400 display:3840x2160 backbuffer:3840x2160 buffer_count:2 dxgi_source:3840x2160 client:3840x2160 per_monitor_dpi:192 monitor:0,0,4096,2160 monitor_contains_client:1 native_extent:1 presented:1 package_sha256:'+$sha
+    $fixture=@($native,'NW21_ADAPTER=vendor:10DE device:2C05 name:"NVIDIA GeForce RTX 5070 Ti" driver:fixture software:0 package_plan_bytes:1',
+       "NW20_AUDIO_FORMAT=NWAS4 NW20_SCORE_SHA256=$score",
+       'NW20_PLAYBACK=natural tick:10368422 visible_cues:15 coda:0 presentation_end_tick:10368023 closing_caption_presented:1',
+       'NW20_LAST_CUE=14 AUDIO_UNDERRUNS=0 AUDIO_CLOCK_DISCONTINUITIES=0')
+    foreach($i in (0..14)) { $fixture+=('NW20_PRESENTED_CUE=cue:'+$i+' name:"fixture"') }
+    $fixture+=@('NW21_CADENCE=app_present_return qpc_frequency:1000 count:9',
+       'NW21_APP_PRESENT=4608010,7,1700000000000000000',
+       'NW21_APP_PRESENT=4799999,8,1700000000000000050',
+       'NW21_APP_PRESENT=4800000,8,1700000000000000250',
+       'NW21_APP_PRESENT=4900000,8,1700000000000000260',
+       'NW21_APP_PRESENT=5100000,8,1700000000000000290',
+       'NW21_APP_PRESENT=5450000,8,1700000000000000300',
+       'NW21_APP_PRESENT=5513701,8,1700000000000000320',
+       'NW21_APP_PRESENT=5600000,8,1700000000000000360',
+       'NW21_APP_PRESENT=6418300,9,1700000000000000460')
+    Add-ShippingCadence $fixture $sha $score
+    if($summary.Count -ne 4 -or $summary[0].count -ne 6 -or $summary[0].p50 -ne 20 -or $summary[0].p95 -ne 200 -or
+       $summary[1].count -ne 2 -or $summary[1].p50 -ne 10 -or $summary[1].p95 -ne 30 -or
+       $summary[2].count -ne 2 -or $summary[2].p50 -ne 20 -or $summary[2].p95 -ne 40 -or
+       $summary[3].present_returns -ne 9 -or $summary[3].audio_underruns -ne 0) {
+        throw 'Incorrect same-window interval, large integer QPC or native audio output'
+    }
+    $invalid=$fixture.Clone()
+    $invalid[4]='NW20_LAST_CUE=14 AUDIO_UNDERRUNS=1 AUDIO_CLOCK_DISCONTINUITIES=0'
+    try {
+        Add-ShippingCadence $invalid $sha $score
+        throw 'Audio underrun was accepted'
+    } catch { if($_.Exception.Message -notlike 'Ordinary native UHD playback*') { throw } }
+    $brokenCount=$fixture.Clone()
+    $brokenCount[20]=$brokenCount[20].Replace('count:9','count:10')
+    try {
+        Add-ShippingCadence $brokenCount $sha $score
+        throw 'Missing QPC row was accepted'
+    } catch { if($_.Exception.Message -notlike 'Incomplete application Present-return sample count*') { throw } }
+    # Execute the owner's exact one-line entry point with a harmless console
+    # fixture. Check real archive/error semantics without a display or audio.
+    $shipping=Join-Path $temp 'shipping-collector'
+    $null=New-Item -ItemType Directory -Path $shipping
+    $deliveredScript=Join-Path $shipping 'run-nw21-probes.ps1'
+    $deliveredExe=Join-Path $shipping 'the-cube.exe'
+    Copy-Item -LiteralPath $source -Destination $deliveredScript
+    $body=($fixture | ForEach-Object { 'Console.WriteLine(@"'+$_.Replace('"','""')+'");' }) -join [Environment]::NewLine
+    $entry=@"
+using System;
+public static class ShippingCadenceFixture {
+    public static int Main(string[] args) {
+        if (args.Length != 1 || args[0] != "--playback-cadence") return 23;
+        $body
+        return 0;
+    }
+}
+"@
+    Add-Type -TypeDefinition $entry -OutputAssembly $deliveredExe -OutputType ConsoleApplication
+    $manifest=@{schema=1;pr=70;pr_head=('c'*40);scope='c_break_playback';
+        script_sha256=(Get-FileHash -LiteralPath $deliveredScript -Algorithm SHA256).Hash.ToLowerInvariant();
+        profiles=@{'2160p'=@{shipping_exe_sha256=(Get-FileHash -LiteralPath $deliveredExe -Algorithm SHA256).Hash.ToLowerInvariant();
+            production_nwp_sha256=$sha}};
+        shipping_identity=@{score_sha256=$score}}
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $shipping 'build-receipt.json') -Encoding ASCII
+    $out=Join-Path $temp 'shipping.out'
+    $err=Join-Path $temp 'shipping.err'
+    $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $shipping $out $err
+    try {
+        if((Complete-NW21ProbeChild $collect 30000 'shipping owner command') -ne 0) {
+            throw "Shipping collector returned an error: $([IO.File]::ReadAllText($err))"
+        }
+    } finally { Stop-NW21ProbeChild $collect }
+    $zips=@(Get-ChildItem -LiteralPath $shipping -Filter 'nw21-result-*.zip')
+    if($zips.Count -ne 1 -or $zips[0].Length -ge 1048576) { throw 'Expected one compact result archive' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+    try {
+        $names=@($archive.Entries | ForEach-Object FullName | Sort-Object)
+        if(($names -join ',') -cne 'build-receipt.json,play-shipping-uhd.log,play-shipping-uhd.stderr.log,summary.json') {
+            throw 'Unexpected owner archive contents'
+        }
+        $summaryFile=$archive.GetEntry('summary.json')
+        $reader=[IO.StreamReader]::new($summaryFile.Open())
+        try { $received=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        if($received[-1].scope -cne 'c_break_playback' -or -not $received[-1].success -or $received[0].p95 -ne 200) {
+            throw 'The owner entry point did not produce validated playback results'
+        }
+    } finally { $archive.Dispose() }
+    Write-Output 'NW21_WINPS51_SHIPPING_CADENCE=native_4096_desktop,integer_qpc,same_cue_and_windows,p50_p95,fail_closed,one_command_zip'
     Write-Output 'NW21_WINPS51_C_BREAK_AGGREGATION=two_ticks,seven_samples,prepare_primary,transition_parity'
     Write-Output 'NW21_WINPS51_CHILD_REGRESSION=fast_zero,fast_nonzero,dual_large_streams,overlap,bounded_timeout'
 } finally {

@@ -79,10 +79,13 @@ $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
 if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '^[a-f0-9]{40}$' -or
    (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
 $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
-$heights = if($focus) { @(2160) } else { @(1080,1440,2160) }
+$playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_playback'
+$heights = if($focus -or $playback) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
-    $profile="${h}p"; $bin=Join-Path $root "nw_cube_probe_${h}p.exe"
-    if((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ine $receipt.profiles.$profile.probe_exe_sha256) { throw "$h probe executable does not match the build receipt" }
+    $profile="${h}p"
+    $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
+    $digest=if($playback) { $receipt.profiles.$profile.shipping_exe_sha256 } else { $receipt.profiles.$profile.probe_exe_sha256 }
+    if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ine $digest) { throw "$h executable does not match the build receipt" }
 }
 if($PresentMon) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
 $runName = 'nw21-result-' + [guid]::NewGuid().ToString('N').Substring(0,12)
@@ -91,7 +94,7 @@ $return = (New-Item -ItemType Directory -Path (Join-Path $work 'return')).FullNa
 Copy-Item -LiteralPath $receiptPath -Destination (Join-Path $return 'build-receipt.json')
 $summary = [System.Collections.Generic.List[object]]::new()
 function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$CollectPresent=$false,[bool]$ExpectNative=$true) {
-    $bin = Join-Path $root "nw_cube_probe_${Height}p.exe"
+    $bin = if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${Height}p.exe" }
     $out = Join-Path $return "$Case.log"
     $err = Join-Path $return "$Case.stderr.log"
     Write-Host "Running $Case"
@@ -114,7 +117,7 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
             }
         }
         $lines = @(Get-Content -LiteralPath $out)
-        if(-not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=') -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
+        if((-not $playback -and -not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=')) -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
         return $lines
     } finally {
         try { Stop-NW21ProbeChild $pm } finally { Stop-NW21ProbeChild $cube }
@@ -193,6 +196,63 @@ function Add-Cadence([string[]]$Lines,[string]$Case) {
         $summary.Add([ordered]@{kind='app_present_return_ms';case=$Case;cue=$cue;count=$n;p50=$v[[int][Math]::Ceiling(.50*$n)-1];p95=$v[[int][Math]::Ceiling(.95*$n)-1];p99=$v[[int][Math]::Ceiling(.99*$n)-1]})
     }
 }
+function Add-ShippingCadence([string[]]$Lines,[string]$PackageSha,[string]$ScoreSha) {
+    $native=@($Lines -cmatch '^NW21_NATIVE=')
+    $adapter=@($Lines -cmatch '^NW21_ADAPTER=')
+    $audio=@($Lines -cmatch '^NW20_AUDIO_FORMAT=')
+    $natural=@($Lines -cmatch '^NW20_PLAYBACK=')
+    $last=@($Lines -cmatch '^NW20_LAST_CUE=')
+    $cues=@($Lines -cmatch '^NW20_PRESENTED_CUE=')
+    $clock=@($Lines -cmatch '^NW21_CADENCE=')
+    $raw=@($Lines -cmatch '^NW21_APP_PRESENT=')
+    if($PackageSha -cnotmatch '^[a-f0-9]{64}$' -or $ScoreSha -cnotmatch '^[a-f0-9]{64}$' -or
+       $native.Count -ne 1 -or $native[0] -cnotmatch ('^NW21_NATIVE=tick:0 render:3840x2160 output_rgba32f_bytes:132710400 display:3840x2160 backbuffer:3840x2160 buffer_count:\d+ dxgi_source:3840x2160 client:3840x2160 .* monitor_contains_client:1 native_extent:1 presented:1 package_sha256:'+$PackageSha+'$') -or
+       $adapter.Count -ne 1 -or $adapter[0] -cnotmatch '^NW21_ADAPTER=.* software:0 ' -or
+       $audio.Count -ne 1 -or $audio[0] -cne "NW20_AUDIO_FORMAT=NWAS4 NW20_SCORE_SHA256=$ScoreSha" -or
+       $natural.Count -ne 1 -or $natural[0] -cnotmatch '^NW20_PLAYBACK=natural tick:\d+ visible_cues:15 coda:0 presentation_end_tick:10368023 closing_caption_presented:1$' -or
+       $last.Count -ne 1 -or $last[0] -cne 'NW20_LAST_CUE=14 AUDIO_UNDERRUNS=0 AUDIO_CLOCK_DISCONTINUITIES=0' -or
+       $cues.Count -ne 15 -or @($Lines -cmatch '^NW21_DIAGNOSTIC_VARIANT=').Count -ne 0) {
+        throw 'Ordinary native UHD playback, all cues, or continuous audio were not verified'
+    }
+    for($i=0;$i -lt 15;$i++) {
+        if($cues[$i] -cnotmatch "^NW20_PRESENTED_CUE=cue:${i} name:") { throw "Invalid presented cue sequence at $i" }
+    }
+    if($clock.Count -ne 1 -or $clock[0] -cnotmatch '^NW21_CADENCE=app_present_return qpc_frequency:(\d+) count:(\d+)$') {
+        throw 'Missing unique application Present-return timing header'
+    }
+    $freq=[long]$Matches[1];$count=[int]$Matches[2]
+    if($freq -le 0 -or $count -ne $raw.Count -or $count -lt 2) { throw 'Incomplete application Present-return sample count' }
+    $windows=@(
+        @{name='c_break';start=4608011;end=6418299},
+        @{name='slow-1';start=4800000;end=5100000},
+        @{name='slow-2';start=5450000;end=5600000}
+    )
+    foreach($w in $windows) { $w['samples']=[System.Collections.Generic.List[double]]::new() }
+    $prevTick=-1L;$prevQpc=0L;$prevCue=-1
+    foreach($line in $raw) {
+        if($line -cnotmatch '^NW21_APP_PRESENT=(\d+),(\d+),(\d+)$') { throw 'Malformed application Present-return row' }
+        $tick=[long]$Matches[1];$cue=[int]$Matches[2];$qpc=[long]$Matches[3]
+        if($tick -le $prevTick -or $qpc -le $prevQpc -or $cue -lt $prevCue -or $cue -gt 14 -or
+           (($cue -eq 8) -ne ($tick -ge 4608011 -and $tick -lt 6418300))) { throw 'Invalid application clock, cue, or QPC order' }
+        if($cue -eq 8 -and $prevCue -eq 8) {
+            foreach($w in $windows) {
+                if($prevTick -ge $w.start -and $tick -le $w.end) {
+                    $w.samples.Add(1000.0*($qpc-$prevQpc)/$freq)
+                }
+            }
+        }
+        $prevTick=$tick;$prevCue=$cue;$prevQpc=$qpc
+    }
+    foreach($w in $windows) {
+        $v=@($w.samples | Sort-Object);$n=$v.Count
+        if($n -lt 2) { throw "Insufficient same-cue intervals in $($w.name)" }
+        $summary.Add([ordered]@{kind='app_present_return_ms';window=$w.name;cue=8;start_tick=$w.start;end_tick=$w.end;
+            count=$n;p50=$v[[int][Math]::Ceiling(.50*$n)-1];p95=$v[[int][Math]::Ceiling(.95*$n)-1]})
+    }
+    $summary.Add([ordered]@{kind='shipping_playback';native_width=3840;native_height=2160;present_returns=$count;
+        package_sha256=$PackageSha;score_sha256=$ScoreSha;audio_underruns=0;audio_clock_discontinuities=0;visible_cues=15;
+        closing_caption_presented=1;metric='application Present return, not display scanout'})
+}
 function Add-BreakTimings([string[]]$Lines,[string]$Case) {
     $tickCounts=@{}
     $runs=@{}
@@ -265,6 +325,13 @@ function Add-BreakFailureWitness {
     }
 }
 try {
+    if($playback) {
+        if($PresentMon -or $KeepFullFrames) { throw 'This one-pass playback capture needs no PresentMon or frame dumps' }
+        $lines=Invoke-Cube 2160 'play-shipping-uhd' @('--playback-cadence')
+        Add-ShippingCadence $lines $receipt.profiles.'2160p'.production_nwp_sha256 $receipt.shipping_identity.score_sha256
+        $summary.Add([ordered]@{kind='complete';success=$true;scope='c_break_playback'})
+        return
+    }
     if($focus) {
         if($PresentMon) { throw 'This artifact needs only fixed-tick GPU data; omit PresentMon' }
         $baseline=Invoke-Cube 2160 'parity-break-baseline' @('--verify-c-break-parity','break-baseline')
