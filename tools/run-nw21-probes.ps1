@@ -1,5 +1,5 @@
 # PowerShell 5.1. From the extracted probe artifact, on an attached UHD display.
-# Only uses its three sibling executables. No driver change, network or installation.
+# Only uses the executable profiles in its bound receipt. No driver change, network or installation.
 [CmdletBinding()]param([string]$PresentMon = '',[switch]$KeepFullFrames)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -78,7 +78,8 @@ $receiptPath=Join-Path $root 'build-receipt.json'
 $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
 if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '^[a-f0-9]{40}$' -or
    (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ine $receipt.script_sha256) { throw 'Diagnostic collector does not match the build receipt' }
-$heights = @(1080,1440,2160)
+$focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break'
+$heights = if($focus) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"; $bin=Join-Path $root "nw_cube_probe_${h}p.exe"
     if((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ine $receipt.profiles.$profile.probe_exe_sha256) { throw "$h probe executable does not match the build receipt" }
@@ -192,7 +193,48 @@ function Add-Cadence([string[]]$Lines,[string]$Case) {
         $summary.Add([ordered]@{kind='app_present_return_ms';case=$Case;cue=$cue;count=$n;p50=$v[[int][Math]::Ceiling(.50*$n)-1];p95=$v[[int][Math]::Ceiling(.95*$n)-1];p99=$v[[int][Math]::Ceiling(.99*$n)-1]})
     }
 }
+function Add-BreakTimings([string[]]$Lines) {
+    $tickCounts=@{}
+    $runs=@{}
+    $stages=@{}
+    foreach($line in $Lines) {
+        if($line -notmatch '^NW_GPU_STAGE_V1=(\d+),(\d+),([a-z_]+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$') { continue }
+        $frame=$Matches[1];$tick=$Matches[2];$kind=$Matches[3];$instruction=$Matches[4];$sid=$Matches[5]
+        if($kind -eq 'frame') {
+            if(-not $tickCounts.ContainsKey($tick)) { $tickCounts[$tick]=0 }
+            $tickCounts[$tick]++
+            $runs[$frame]=($tickCounts[$tick] -gt 2)
+        }
+        if(-not $runs.ContainsKey($frame) -or -not $runs[$frame]) { continue }
+        $key="$tick/${kind}/$instruction/$sid"
+        if(-not $stages.ContainsKey($key)) { $stages[$key]=[System.Collections.Generic.List[double]]::new() }
+        $delta=[decimal]$Matches[8]-[decimal]$Matches[7]
+        $stages[$key].Add(1000.0*[double]$delta/[double]$Matches[9])
+    }
+    foreach($tick in @('4917546','5513701')) {
+        if($tickCounts[$tick] -ne 9 -or @($stages["$tick/frame/4294967295/0"]).Count -ne 7 -or
+           @($stages["$tick/dispatch/486/127"]).Count -ne 7) { throw "Missing whole-frame or ordinary primary samples at $tick" }
+    }
+    if($tickCounts.Count -ne 2) { throw 'Unexpected c_break tick' }
+    $rows=foreach($key in $stages.Keys) {
+        $parts=$key.Split('/')
+        $v=@($stages[$key] | Sort-Object)
+        if($v.Count -ne 7) { throw "Incomplete stage $key" }
+        [ordered]@{kind=$parts[1];tick=[int]$parts[0];instruction=[long]$parts[2];shader=[int]$parts[3];
+                   count=$v.Count;median_ms=$v[3];min_ms=$v[0];max_ms=$v[6]}
+    }
+    foreach($row in ($rows | Sort-Object -Property @{Expression={$_.tick}},@{Expression={$_.median_ms};Descending=$true})) {
+        $summary.Add($row)
+    }
+}
 try {
+    if($focus) {
+        if($PresentMon) { throw 'This artifact needs only fixed-tick GPU data; omit PresentMon' }
+        $lines=Invoke-Cube 2160 'c_break-shipping' @('--profile-c-break')
+        Add-BreakTimings $lines
+        $summary.Add([ordered]@{kind='complete';success=$true;scope='c_break'})
+        return
+    }
     foreach($h in $heights) {
         foreach($tick in @(2962292,2963092)) {
             foreach($mode in @('ao-baseline','ao-bypass','ao-orientation','ao-taps')) {

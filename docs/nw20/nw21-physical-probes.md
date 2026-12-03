@@ -1,5 +1,8 @@
 # NW-21: one physical capture, two different questions
 
+Historical QHD/UHD A/B protocol for PR commit `a8ea0d1`. For the current
+artifact use the [focused `c_break` protocol](nw21-c-break-profile.md).
+
 Use the **separate** `the-cube-nw21-diagnostics-<PR head SHA>` artifact. Extract
 it into a new directory. Its build receipt identifies both the public source
 tree and the linked executables; the three ordinary demo packages remain

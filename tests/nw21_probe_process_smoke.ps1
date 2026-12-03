@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -92,6 +92,23 @@ exit $ReturnCode
        [IO.File]::ReadAllText($err) -notmatch 'fixture-stderr-start') {
         throw 'Timed-out child did not preserve both partial logs'
     }
+    # Instrumented frame rows use large raw GPU timestamp counters. Check
+    # the exact owner aggregation, seven warm samples and stage mapping.
+    $summary=[System.Collections.Generic.List[object]]::new()
+    $rows=[System.Collections.Generic.List[string]]::new()
+    $frame=0
+    foreach($tick in @(4917546,5513701)) {
+        for($ix=0;$ix -lt 9;$ix++) {
+            $rows.Add("NW_GPU_STAGE_V1=$frame,$tick,frame,4294967295,0,$tick,1700000000000000000,1700000000083000000,1000000000")
+            $rows.Add("NW_GPU_STAGE_V1=$frame,$tick,dispatch,486,127,$tick,1700000000000000000,1700000000060000000,1000000000")
+            $frame++
+        }
+    }
+    Add-BreakTimings ($rows.ToArray())
+    if($summary.Count -ne 4 -or @($summary | Where-Object { $_.shader -eq 127 -and $_.median_ms -eq 60 -and $_.count -eq 7 }).Count -ne 2) {
+        throw 'Focused GPU median, dispatch identity or sample count changed'
+    }
+    Write-Output 'NW21_WINPS51_C_BREAK_AGGREGATION=two_ticks,seven_samples,ordinary_primary'
     Write-Output 'NW21_WINPS51_CHILD_REGRESSION=fast_zero,fast_nonzero,dual_large_streams,overlap,bounded_timeout'
 } finally {
     # Never re-use the fixture directory or any user file.

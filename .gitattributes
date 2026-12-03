@@ -163,3 +163,6 @@ tools/nw21_ssao_probe.py text eol=lf
 tests/test_nw21_ssao_probe.py text eol=lf
 tests/nw21_ssao_software.py text eol=lf
 docs/nw20/ssao-probe.md text eol=lf
+tools/nw21_partition.py text eol=lf
+tools/ci/nw21_shipping_identity.py text eol=lf
+docs/nw20/nw21-c-break-profile.md text eol=lf

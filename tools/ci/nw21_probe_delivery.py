@@ -9,8 +9,10 @@ import subprocess
 import sys
 import time
 
+import nw21_shipping_identity
+from nw21_primary_diagnostic import write_header
+
 ROOT=Path(__file__).resolve().parents[2]
-HEIGHTS=(1080,1440,2160)
 
 
 def sha(path):
@@ -21,57 +23,50 @@ def git(*args):
     return subprocess.check_output(['git',*args],cwd=ROOT,text=True).strip()
 
 
-def build(head,dxc):
+def build(head):
     if not re.fullmatch('[a-f0-9]{40}',head): raise ValueError('invalid public PR head')
     checkout=git('rev-parse','HEAD');tree=git('rev-parse','HEAD^{tree}')
     if git('rev-parse',head+'^{tree}')!=tree:
         raise ValueError('planned merge tree differs from the public PR head; cannot bind existing exports')
-    temp=ROOT/'build/cube-probe-build'
+    shipping=nw21_shipping_identity.verify(ROOT/'build')
     out=ROOT/'build/cube-probe-delivery'
     out.mkdir(parents=True,exist_ok=False)
-    profiles={}; cmake=[]; targets=[]; timings=[]
+    timings=[]
     def run(label,*args,capture=False):
         start=time.monotonic()
         result=subprocess.run(args,cwd=ROOT,check=True,stdout=subprocess.PIPE if capture else None,
                               text=capture)
         timings.append({'stage':label,'seconds':round(time.monotonic()-start,3)})
         return result.stdout if capture else None
-    for h in HEIGHTS:
-        prof=f'{h}p';assets=ROOT/f'build/cube-assets-{prof}';ao=temp/prof
-        # The QHD baseline intentionally restores the old AO filter in c_pre_d
-        # while the ordinary seal remains the corrected fractional-tap artifact.
-        run('ao-'+prof,sys.executable,'tools/nw21_ssao_probe.py','prepare','--profile',prof,
-            '--assets',assets,'--output',ao,'--dxc',dxc)
-        diag=ao/'baseline'
-        run('primary-'+prof,sys.executable,'tools/nw21_primary_diagnostic.py','--assets',diag,
-            '--header',diag/'nw21_probe_variants.h','--ao-dir',ao,'--dxc',dxc)
-        cmake.append(f'-DNW21_PROBE_{h}P={diag.as_posix()}')
-        targets.append('nw_cube_probe_'+prof)
-        profiles[prof]={'production_nwp_sha256':sha(assets/'the_cube.nwp'),
-                        'diagnostic_baseline_nwp_sha256':sha(diag/'the_cube.nwp')}
-    run('configure','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON','-DNW_BUILD_AUDIO=ON',*cmake)
-    run('link','cmake','--build','--preset','nw07-release','--target',*targets,'--parallel','2')
-    for h,target in zip(HEIGHTS,targets,strict=True):
-        exe=ROOT/'build/nw07-release'/(target+'.exe')
-        receipt=run('verify-deltas-'+str(h),exe,'--verify-probe-assets',capture=True)
-        if 'NW21_PROBE_ASSETS=verified hardware:not_run' not in receipt: raise ValueError('missing probe receipt')
-        (out/(target+'.identity.txt')).write_text(receipt,encoding='utf-8')
-        shutil.copyfile(exe,out/exe.name)
-        profiles[f'{h}p']['probe_exe_sha256']=sha(out/exe.name)
+    # Embed the actual shipping UHD export, not a reconstruction or swap.
+    assets=ROOT/'build/cube-assets-2160p'
+    package_sha=sha(assets/'the_cube.nwp')
+    write_header(assets/'nw21_probe_variants.h',package_sha,['near-first'],[])
+    target='nw_cube_probe_2160p'
+    run('configure','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
+        '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
+    run('link','cmake','--build','--preset','nw07-release','--target',target,'--parallel','2')
+    exe=ROOT/'build/nw07-release'/(target+'.exe')
+    receipt=run('verify-shipping-uhd',exe,'--verify-probe-assets',capture=True)
+    if 'NW21_PROBE_ASSETS=verified hardware:not_run' not in receipt or package_sha not in receipt:
+        raise ValueError('missing probe receipt')
+    (out/(target+'.identity.txt')).write_text(receipt,encoding='utf-8')
+    shutil.copyfile(exe,out/exe.name)
+    profiles={'2160p':{'production_nwp_sha256':package_sha,'diagnostic_baseline_nwp_sha256':package_sha,
+                       'probe_exe_sha256':sha(out/exe.name)}}
     script='run-nw21-probes.ps1'
     # Real child-process regression with shipped Windows PowerShell 5.1.
     run('winps-5.1-child-regression','powershell.exe','-NoProfile','-NonInteractive',
         '-ExecutionPolicy','Bypass','-File','tests/nw21_probe_process_smoke.ps1')
     shutil.copyfile(ROOT/'tools'/script,out/script)
-    shutil.copyfile(ROOT/'docs/nw20/nw21-physical-probes.md',out/'README.md')
-    shutil.copyfile(ROOT/'docs/nw20/ssao-probe.md',out/'ssao-probe.md')
-    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,
-             'script_sha256':sha(out/script),'durations_seconds':timings,'physical_run':False}
+    shutil.copyfile(ROOT/'docs/nw20/nw21-c-break-profile.md',out/'README.md')
+    receipt={'schema':1,'pr':70,'pr_head':head,'checkout':checkout,'tree':tree,'profiles':profiles,'scope':'c_break',
+             'shipping_identity':shipping,'script_sha256':sha(out/script),'durations_seconds':timings,'physical_run':False}
     (out/'build-receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(receipt),flush=True)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--head',required=True);p.add_argument('--dxc',required=True)
-    a=p.parse_args();build(a.head,a.dxc)
+    p.add_argument('--head',required=True)
+    a=p.parse_args();build(a.head)

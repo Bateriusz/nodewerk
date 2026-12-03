@@ -16,16 +16,12 @@ import tempfile
 import nw03_compiler as compiler
 import nw20_composition as composition
 import nw20_whole_film as whole
+from nw21_partition import PARTITION_CLIPS, near_first_source, one
 import nwp_package as nwp
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTITION_CLIPS = ('c_pre_d', 'c_pre_e', 'c_post_aa', 'c_post_ab')
 AO_MODES = {'bypass': (83, 84), 'orientation': (83,), 'taps': (84,)}
 VARIANTS = ('trace-witness', 'near-first')
-# Renderer's order is Y, X, Z. Reflection is already part of tracePartition's
-# emitted local ray. Preserve ORIGINAL replica and event IDs for seam ties.
-ORDER_ANCHOR = '    [loop] for(uint replica=0u;replica<PARTITION_TILES;replica++){'
-CELL_END = 'replica/(partitionRepeats.x*partitionRepeats.y));'
 SHADE = 'color=direct(FILM_OBJECT_ARG hit,ray,t,stateBase);'
 # Witness retains the expensive nearest *covered* hit and data consumed by both
 # shading and post-processing. Not photometrically comparable to normal output.
@@ -33,12 +29,6 @@ SHADE = 'color=direct(FILM_OBJECT_ARG hit,ray,t,stateBase);'
 # and (if present) candidate tint in color so DXC cannot drop the tracked fields.
 WITNESS = ('color=frac(abs(hit.position)*0.0009765625+abs(hit.localHit)*0.03125+'
            'float3(0.125,0.25,0.5)*(1u+hit.objectId));')
-
-
-def one(s, old, new):
-    if s.count(old) != 1:
-        raise ValueError(f'expected exactly one probe anchor: {old}')
-    return s.replace(old, new)
 
 
 def variant_source(src, mode):
@@ -49,20 +39,7 @@ def variant_source(src, mode):
         return one(src, SHADE, w)
     if mode != 'near-first':
         raise ValueError('unsupported partition diagnostic')
-    # Enumerate candidate tiles nearer along each local axis first. Slab
-    # tests and cut math, closed-interval tests and stable tie rules are
-    # literally unchanged. Not enabled in any production package.
-    a = src.index('bool tracePartition(')
-    b = src.index('bool traceObject(',a)
-    part = src[a:b]
-    direction = 'float3(-localRay.x,localRay.yz)' if 'float3 d=float3(-localRay.x,localRay.yz);' in part else 'localRay'
-    part = one(part, ORDER_ANCHOR, '    [loop] for(uint order=0u;order<PARTITION_TILES;order++){\n        uint replica=order;')
-    part = one(part, CELL_END, CELL_END + '\n        float3 traversalRay='+direction+';\n'
-               '        if(traversalRay.x<0)cell.x=partitionRepeats.x-1u-cell.x;\n'
-               '        if(traversalRay.y<0)cell.y=partitionRepeats.y-1u-cell.y;\n'
-               '        if(traversalRay.z<0)cell.z=partitionRepeats.z-1u-cell.z;\n'
-               '        replica=cell.y+partitionRepeats.y*(cell.x+partitionRepeats.x*cell.z);')
-    return src[:a]+part+src[b:]
+    return near_first_source(src)
 
 
 @dataclass(frozen=True)
@@ -150,19 +127,20 @@ def prepare(assets, header, dxc, ao_dir, dev):
                 ids=[sid for sid in dispatches if records[sid].entry_point=='CSMain']
                 if len(ids)!=1: raise ValueError('ambiguous CSMain binding')
                 sid,=ids
-                _,_,shaders,_=whole.scene_program(clip,i,16+i,sid,(3840,2160))
+                _,_,shaders,_=whole.scene_program(clip,i,16+i,sid,(3840,2160),near_first=False)
                 shader=shaders[0]
                 def compile_(source, name):
                     return compiler.compile_generated_shader(replace(shader,hlsl=source),Path(tmp)/(name+'.dxil'),
                         dxc_executable=str(dxc),optimization='O2',pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT),
                         allow_unpinned_dxc=dev)['blob']
-                if compile_(shader.hlsl,'normal')!=records[sid].blob:
-                    raise ValueError(f'{clip.label}: compiler result differs from the packaged shader')
-                for m in VARIANTS:
-                    blob=compile_(variant_source(shader.hlsl,m),m)
-                    if blob==records[sid].blob: raise ValueError(f'{clip.label}: no compiled diagnostic change')
-                    changes.append(Delta(m,sid,digest(records[sid].blob),blob))
-                print(f'{clip.label}: primary {sid}, exact baseline DXIL {digest(records[sid].blob)}')
+                shipped=compile_(near_first_source(shader.hlsl),'near-first')
+                if shipped!=records[sid].blob:
+                    raise ValueError(f'{clip.label}: near-first differs from packaged production shader')
+                for m,source in (('baseline',shader.hlsl),('trace-witness',variant_source(shader.hlsl,'trace-witness'))):
+                    blob=compile_(source,m)
+                    if blob==shipped: raise ValueError(f'{clip.label}: no compiled diagnostic change')
+                    changes.append(Delta(m,sid,digest(shipped),blob))
+                print(f'{clip.label}: primary {sid}, exact promoted DXIL {digest(shipped)}')
     if len(modes)==1: raise ValueError('no diagnostic variants were requested for this profile')
     header.parent.mkdir(parents=True,exist_ok=True)
     write_header(header,digest(raw),modes,changes)

@@ -19,12 +19,80 @@ MODES=('baseline','near-first','trace-witness')
 CLIPS={5:[2_798_143,2_962_292,3_126_438],6:[3_620_240],9:[6_747_444],10:[7_405_731],14:[10_121_165]}
 
 
+def edge_cases(ctx,dxc,tmp):
+    # Reuse actual generated partition and masked field with a controlled
+    # two-replica NFS3 fixture. Distances and tie normals are known a priori.
+    from test_nw13_film_partition import shot
+    import nw13_film as film
+    doc,node=shot()
+    admitted,_,_=film.admit_film(doc,node)
+    _,recipes,bounds,scene,settings,_=admitted
+    packed=film.packed_scene(scene,recipes,bounds,settings['rendering']['epsilon'])
+    src=film.emit(doc,node,entry_point='CSMain')
+    src=probe.one(src,'Buffer<uint> sceneWords : register(t0);',
+                  'StructuredBuffer<uint> sceneWords : register(t0);')
+    src=probe.one(src,'uint count;sceneWords.GetDimensions(count);',
+                  'uint count,stride;sceneWords.GetDimensions(count,stride);')
+    src+='''
+[numthreads(8,1,1)]
+void EdgeCases(uint3 ix:SV_DispatchThreadID) {
+    uint i=ix.x;
+    float3 o=float3(.25,-.75,0),d=float3(-1,1,0);
+    float begin=0,end=4;
+    SurfaceSpec spec=(SurfaceSpec)0;
+    if(i==1)o.z=.5;                              // exact slab boundary
+    if(i==2)o.z=asfloat(0x3f000001u);            // just outside the slab
+    if(i==3 || i==4){o=float3(-2,0,0);d=float3(1,0,0);spec.masked=i==3;}
+    if(i==5){o=float3(2,0,0);d=float3(-1,0,0);}
+    if(i==6)end=.25;                             // exclusive ray end
+    if(i==7)begin=.25;                           // inclusive first hit
+    ObjectFrame pose=(ObjectFrame)0;
+    pose.inverse=float4x4(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1);
+    Hit hit=(Hit)0;
+    hit.distance=end;hit.objectId=0xffffffffu;
+    bool found=tracePartition(pose,spec,7,0,o,d,o,d,begin,end,hit);
+    outputImage.Store4(i*32,asuint(float4(found?hit.distance:-1,hit.normal)));
+    outputImage.Store4(i*32+16,uint4(hit.objectId,asuint(hit.localHit)));
+}
+'''
+    near=probe.variant_source(src,'near-first')
+    # The seam case must exercise an actual equal-distance replacement on the GPU.
+    # Dropping ties from the early slab rejection changes the winning normal.
+    broken=probe.one(near,'low>hit.distance','low>=hit.distance')
+    bas=[ctx.buffer(SSBO,1,packed),ctx.buffer(SSBO,2,bytes(8*32))]
+    def run_one(shader,label):
+        p=tmp/(label+'.hlsl');q=tmp/(label+'.spv')
+        p.write_text(shader)
+        subprocess.run([dxc,'-T','cs_6_0','-E','EdgeCases','-HV','2021','-Ges','-WX','-O2',
+           '-spirv','-fvk-use-gl-layout','-fvk-t-shift','1','0','-fvk-u-shift','2','0',
+           '-Fo',str(q),str(p)],check=True)
+        pr=ctx.shader(q,'EdgeCases');ctx.dispatch(pr,(1,1,1))
+        values=C.create_string_buffer(8*32)
+        ctx.gl('glBindBuffer',None,U,U)(SSBO,bas[1].value)
+        ctx.gl('glGetBufferSubData',None,U,Z,Z,P)(SSBO,0,len(values),values)
+        ctx.gl('glDeleteProgram',None,U)(pr)
+        return values.raw
+    reference=run_one(src,'edge-baseline')
+    candidate=run_one(near,'edge-near-first')
+    negative=run_one(broken,'edge-drop-tie')
+    actual=[struct.unpack_from('<4f',reference,offset) for offset in range(0,len(reference),32)]
+    broken_hit=struct.unpack_from('<4f',negative)
+    want=[(.25,1,0,0),(.25,1,0,0),(-1,0,0,0),(1.5,-1,0,0),(1,-1,0,0),
+          (1,1,0,0),(-1,0,0,0),(.25,1,0,0)]
+    assert actual==want,actual
+    assert reference==candidate,(reference,candidate)
+    assert broken_hit[0]==.25 and broken_hit[1:]!=(1,0,0),broken_hit
+    print(json.dumps({'edge_cases':8,'distances_normals':actual,'negative_tie':broken_hit}),flush=True)
+    ids=(U*len(bas))(*(o.value for o in bas));ctx.gl('glDeleteBuffers',None,I,P)(len(bas),ids)
+
+
 def run(dxc,tmp):
     ctx=LlvmPipe()
+    edge_cases(ctx,dxc,tmp)
     f=c.read(k.load_graph(ROOT/c.GRAPH)); records=[]
     for i,ticks in CLIPS.items():
         clip=f.clips[i]
-        raw,_,shaders,seq=w.scene_program(clip,i,16+i,1,(3840,2160))
+        raw,_,shaders,seq=w.scene_program(clip,i,16+i,1,(3840,2160),near_first=False)
         first=shaders[0].hlsl
         # The emulation uses the identical 32-bit NFS3 words as GL SSBO t0.
         first=first.replace('Buffer<uint> sceneWords : register(t0);','StructuredBuffer<uint> sceneWords : register(t0);')

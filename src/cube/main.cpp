@@ -603,9 +603,11 @@ bool applyProbe(Media& media, const char* mode) {
 
 constexpr std::array<std::uint32_t,7> probeTicks{2'798'143u,2'962'292u,3'126'438u,
         3'620'240u,6'747'444u,7'405'731u,10'121'165u};
-int profileWarm(Player& player, nw::platform::Win32Window& window, const Media& media) {
+constexpr std::array<std::uint32_t,2> breakTicks{4'917'546u,5'513'701u};
+int profileWarm(Player& player, nw::platform::Win32Window& window, const Media& media,
+                std::span<const std::uint32_t> samples) {
     const auto hwnd=static_cast<HWND>(window.NativeHandle());
-    for (const auto tick:probeTicks) {
+    for (const auto tick:samples) {
         for (unsigned repeat=0;repeat<9u;++repeat) {
             if (!window.PumpMessages() || escape(hwnd) || GetForegroundWindow()!=hwnd)
                 return static_cast<int>(Status::PresentationOccluded);
@@ -806,15 +808,16 @@ int main(int argc, char** argv) {
                       parseTick(argv[2],fixedTick) && argv[3][0]!='\0';
     const bool variantCapture=argc==5 && std::strcmp(argv[1],"--capture-native-variant")==0 &&
                               parseTick(argv[3],fixedTick) && argv[4][0]!='\0';
+    const bool breakProbe=argc==2 && std::strcmp(argv[1],"--profile-c-break")==0 && kHeight==2160u;
     const bool warmProbe=argc==3 && std::strcmp(argv[1],"--profile-native-variant")==0 &&
                          (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"trace-witness")==0 ||
                           std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
     const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
                        (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
 #else
-    constexpr bool warmProbe=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
+    constexpr bool warmProbe=false,breakProbe=false,variantCapture=false,cadence=false,single=false,assetsProbe=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !cadence)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !cadence)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -836,6 +839,8 @@ int main(int argc, char** argv) {
         std::puts("NW21_PROBE_ASSETS=verified hardware:not_run");
         return 0;
     }
+    if (breakProbe && !applyProbe(media,"near-first"))
+        return static_cast<int>(Status::PackageValidationFailed);
     if ((variantCapture || warmProbe || cadence) && !applyProbe(media,argv[2]))
         return static_cast<int>(Status::PackageValidationFailed);
 #endif
@@ -878,8 +883,8 @@ int main(int argc, char** argv) {
     config.presentation_window = hwnd;
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
-    config.profile_gpu_stages = native || warmProbe; // real command queue timestamp spans; never normal playback
-    config.wait_for_gpu_each_frame = graphics || native || warmProbe;
+    config.profile_gpu_stages = native || warmProbe || breakProbe; // real command queue timestamp spans; never normal playback
+    config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe;
     Player player(config);
     const auto status = player.initialize(media.loaded.package);
     if (status != Status::Success) return graphicsFailure(player, "whole_film_initialize", status, 0, kSegmentCount);
@@ -889,7 +894,8 @@ int main(int argc, char** argv) {
 #ifdef NW21_DIAGNOSTIC_VARIANTS
     if (single) return captureTick(player,window,media,fixedTick,argv[3]);
     if (variantCapture) return captureTick(player,window,media,fixedTick,argv[4]);
-    if (warmProbe) return profileWarm(player,window,media);
+    if (warmProbe) return profileWarm(player,window,media,probeTicks);
+    if (breakProbe) return profileWarm(player,window,media,breakTicks);
     if (cadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);

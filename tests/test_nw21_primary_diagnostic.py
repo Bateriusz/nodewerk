@@ -92,3 +92,35 @@ def test_owner_probe_checks_numeric_native_exit_and_drains_both_streams():
     builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     assert builder.index("'winps-5.1-child-regression'") < builder.index("shutil.copyfile(ROOT/'tools'/script")
     assert "'-File','tests/nw21_probe_process_smoke.ps1'" in builder
+
+def test_shipping_uhd_changes_only_the_measured_primary_sources():
+    import nw03_compiler as c
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    film=composition.read(c.load_graph(ROOT/composition.GRAPH))
+    visits=[(5,71),(6,92),(8,127),(9,148),(10,169)]
+    for ordinal,sid in visits:
+        for h in ('1440p','2160p'):
+            extent=whole.RENDER_PROFILES[h]
+            def lower(order):
+                return whole.scene_program(film.clips[ordinal],ordinal,16+ordinal,sid,extent,near_first=order)
+            before,after=lower(False),lower(True)
+            assert before[:2]==after[:2] and before[3]==after[3]
+            assert before[2][1:]==after[2][1:]
+            original=before[2][0]
+            shipping=after[2][0]
+            if h=='2160p' and ordinal!=8:
+                assert replace(original,hlsl=probe.variant_source(original.hlsl,'near-first'))==shipping
+            else:
+                assert original==shipping
+
+
+def test_focus_delivery_uses_shipping_uhd_only():
+    builder=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
+    script=(ROOT/'tools/run-nw21-probes.ps1').read_text()
+    player=(ROOT/'src/cube/main.cpp').read_text()
+    assert "write_header(assets/'nw21_probe_variants.h',package_sha,['near-first'],[])" in builder
+    assert "'scope':'c_break'" in builder and "nw21_shipping_identity.verify(" in builder
+    assert script.index("'--profile-c-break'") < script.rindex("foreach($h in $heights)")
+    assert 'nw_cube_probe_2160p' in builder and 'nw_cube_probe_1440p' not in builder
+    assert "4'917'546u,5'513'701u" in player

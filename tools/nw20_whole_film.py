@@ -20,6 +20,7 @@ import film_scene_table
 import film_surface_screen
 import nw03_compiler as compiler
 import nw13_film
+from nw21_partition import PARTITION_CLIPS, near_first_source
 import nwp_package as nwp
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -151,7 +152,7 @@ def param(id_,name,type_,data,phase="initialization"):
     return nwp.ParameterRecord(id_,name,type_,phase,len(data)//4,data)
 
 
-def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT)):
+def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,near_first=True):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -181,6 +182,10 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
         scratch+=film_surface_screen.scratch_bytes(*render_extent,bool(screen["depth_of_field"]))
     shaders=[replace(main,entry_point=name,specialization_id=f"cue_{ordinal:02d}.{name}")
              for name in names]
+    if near_first and render_extent==RENDER_PROFILES["2160p"] and clip.label in PARTITION_CLIPS:
+        # Keep identical source for every non-primary entry, including
+        # preparation, AO, compositing, and all other resolution profiles.
+        shaders[0]=replace(shaders[0],hlsl=near_first_source(shaders[0].hlsl))
     frame=[select(clip.start,clip.end,clip.local_start),ins("frame.set_timeline",("u32",1),("u64",0)),
            root(),constants(),table(1,OUTPUT),table(2,scene_resource)]
     frame.extend(nwp.prepared_scene_commands(groups,first_shader+1,
