@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness','Get-PostTapSpec','Get-PostTapFieldNames','Assert-PostTapManifest','Get-PostTapVariantRows','Assert-PostTapIdentity','Add-PostTapWitness','Add-PostABPacketWitness')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness','Get-PostTapSpec','Get-PostTapFieldNames','Assert-PostTapManifest','Get-PostTapVariantRows','Assert-PostTapIdentity','Add-PostTapWitness','Add-PostABPacketWitness','Get-SixCaseSpec')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -999,6 +999,148 @@ public static class PostABRowFixture_${defect} {
             }
         } finally { $archive.Dispose() }
     }
+    $sixKeys=@('pre-d','pre-e','break','post-aa','post-ab','post-c')
+    $sixPackage='cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af'
+    $sixCases=[ordered]@{}
+    foreach($key in $sixKeys) {
+        $spec=@(Get-SixCaseSpec $key)
+        $primary=$spec[4];$shader=$spec[5]
+        $ops=@(@{instruction=($primary-4);shader=($shader+1);entry='FilmPrepare'},
+               @{instruction=($primary-2);shader=($shader+2);entry='FilmRefit'},
+               @{instruction=$primary;shader=$shader;entry='CSMain'})
+        for($i=3;$i -lt $spec[7];$i++) {
+            $ops+=@(@{instruction=($primary+3*($i-2));shader=($shader+$i);entry='FilmCompose'})
+        }
+        $details=[ordered]@{index=$spec[0];tick=$spec[3];primary=@{instruction=$primary;shader=$shader};
+            sequence=@(($spec[1]-1),$spec[1],$spec[3],($spec[2]-1),$spec[2],$spec[3]);
+            present=$spec[6];dispatches=$ops;ordinary_sha256=('e'*64)}
+        if($key -cin @('pre-d','post-ab')) {
+            $details.action='compare';$details.mode="six-$key-stack"
+            $details.variant=@{slot=$shader;ordinary=('e'*64);replacement=('f'*64)}
+            $details.warp=@{scope='native-WARP-primary';exact=$true;tick=$spec[3];strip=@(3840,128);
+                ordinary_hits=100;candidate_hits=100;driver='fixture';image_sha256=('a'*64);normals_sha256=('b'*64)}
+        } elseif($key -ceq 'post-aa') {
+            $details.action='retained';$details.reason='warp_exit_47'
+            $details.attribution=@{tick=$spec[3];source_comment=7396100747;frame_ms=58.7;primary_ms=49.3}
+        } else {
+            $details.action='profile';$details.reason='missing_stage_attribution_at_this_tick'
+            if($key -ceq 'pre-e') { $details.reason='warp_unqualified_receipt' }
+        }
+        $sixCases[$key]=$details
+    }
+    function New-SixChildFixture([string]$Key,[string]$Mode,[bool]$Parity,[string]$Defect) {
+        $cue=$sixCases[$Key];$tick=$cue.tick
+        $candidate=$Mode -cne 'six-cue-baseline'
+        "NW21_DIAGNOSTIC_VARIANT=$Mode baseline_package_sha256:$sixPackage modified_shaders:$([int]$candidate)"
+        if($candidate) { "NW21_SHADER_DELTA=id:$($cue.variant.slot) from:$($cue.variant.ordinary) to:$($cue.variant.replacement)" }
+        $first=if($Parity) { $cue.sequence[0] } else { $tick }
+        $native.Replace('tick:0',"tick:$first").Replace("package_sha256:$sha","package_sha256:$sixPackage")
+        'NW21_ADAPTER=vendor:10DE device:2C05 name:"NVIDIA GeForce RTX 5070 Ti" driver:32.0.16.1088 software:0 fixture:1'
+        if($Parity) {
+            foreach($i in 0..5) {
+                $word=if($i -eq 5) { '2' } else { ('01234'[$i]).ToString() }
+                if($Key -ceq 'pre-d' -and $candidate -and $Defect -ceq 'parity' -and $i -in @(2,5)) { $word='f' }
+                "NW21_SIX_CUE_HASH=index:$i tick:$($cue.sequence[$i]) rgba8_sha256:$($word*64)"
+            }
+            return
+        }
+        foreach($i in 0..8) {
+            $start=1700000000000000000L+$i*100000000L
+            $span=if($candidate) { 48000000L } else { 64000000L }
+            "NW_GPU_STAGE_V1=$i,$tick,frame,4294967295,0,$tick,$start,$($start+$span),1000000000"
+            $at=$start
+            foreach($op in $cue.dispatches) {
+                $ms=if($op.shader -ne $cue.primary.shader) { 100000L } elseif($i -lt 2) { 30000000L } elseif($candidate) { 36000000L } else { 48000000L }
+                "NW_GPU_STAGE_V1=$i,$tick,dispatch,$($op.instruction),$($op.shader),$tick,$at,$($at+$ms),1000000000"
+                $at+=$ms
+            }
+            foreach($stage in @('display_dispatch','display_copy')) {
+                "NW_GPU_STAGE_V1=$i,$tick,$stage,$($cue.present),0,$tick,$at,$($at+10000L),1000000000"
+                $at+=10000L
+            }
+            $keep=[int]($i -ge 2)
+            if($Key -ceq 'pre-d' -and $candidate -and $Defect -ceq 'timestamp' -and $i -eq 8) { $keep=0 }
+            "NW21_WARM_SAMPLE=tick:$tick index:$i measured:$keep"
+        }
+    }
+    foreach($defect in @('success','parity','timestamp')) {
+        $sixDir=Join-Path $temp "six-uhd-$defect"
+        $null=New-Item -ItemType Directory -Path $sixDir
+        $sixScript=Join-Path $sixDir 'run-nw21-probes.ps1'
+        $sixExe=Join-Path $sixDir 'nw_cube_probe_2160p.exe'
+        Copy-Item -LiteralPath $source -Destination $sixScript
+        $sixPost=@(foreach($key in $sixKeys) {
+            if($sixCases[$key].action -ceq 'retained') { continue }
+            $baseMode='six-cue-baseline'
+            @{argv="--profile-six-cue,$key,$baseMode";rows=@(New-SixChildFixture $key $baseMode $false $defect)}
+            if($sixCases[$key].action -ceq 'compare') {
+                $mode=$sixCases[$key].mode
+                @{argv="--verify-six-cue,$key,$baseMode";rows=@(New-SixChildFixture $key $baseMode $true $defect)}
+                @{argv="--verify-six-cue,$key,$mode";rows=@(New-SixChildFixture $key $mode $true $defect)}
+                @{argv="--profile-six-cue,$key,$mode";rows=@(New-SixChildFixture $key $mode $false $defect)}
+            }
+        })
+        $sixSwitch=foreach($item in $sixPost) {
+            'case "'+$item.argv+'":'
+            $item.rows | ForEach-Object { 'Console.WriteLine(@"'+$_.Replace('"','""')+'");' }
+            'return 0;'
+        }
+        $sixEntry=@"
+using System;
+public static class SixCueFixture_$($defect) {
+    public static int Main(string[] args) {
+        switch (String.Join(",", args)) {
+        $($sixSwitch -join [Environment]::NewLine)
+        default: return 23;
+        }
+    }
+}
+"@
+        Add-Type -TypeDefinition $sixEntry -OutputAssembly $sixExe -OutputType ConsoleApplication
+        @{schema=1;pr=70;pr_head=('f'*40);scope='six_cue_uhd';script_sha256=(Get-NW21Sha256 $sixScript);
+            profiles=@{'2160p'=@{probe_exe_sha256=(Get-NW21Sha256 $sixExe);production_nwp_sha256=$sixPackage}};
+            six_cue_probe=@{ordinary_head='f3460653852e5fad7210c51aca106b279f3c3a84';ordinary_package_sha256=$sixPackage;
+                diagnostic_only=$true;additional_dispatches=0;additional_uav_barriers=0;additional_working_buffer_bytes=0;cases=$sixCases}} |
+            ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $sixDir 'build-receipt.json') -Encoding ASCII
+        $out=Join-Path $temp "six-uhd-$defect.out"
+        $err=Join-Path $temp "six-uhd-$defect.err"
+        $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $sixDir $out $err
+        try {
+            $code=Complete-NW21ProbeChild $collect 45000 "six-cue $defect owner command"
+            if(($code -eq 0) -ne ($defect -ceq 'success')) {
+                throw "Unexpected six-cue collector status $($code): $([IO.File]::ReadAllText($err))"
+            }
+        } finally { Stop-NW21ProbeChild $collect }
+        $zips=@(Get-ChildItem -LiteralPath $sixDir -Filter 'nw21-result-*.zip')
+        if($zips.Count -ne 1 -or $zips[0].Length -ge 131072) { throw "Expected compact six-cue result ZIP: $defect" }
+        $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+        try {
+            $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
+            try { $decoded=ConvertFrom-Json -InputObject ($reader.ReadToEnd()) }
+            finally { $reader.Dispose() }
+            $received=@(foreach($item in $decoded) { $item })
+            $cmp=@($received | Where-Object { $_.kind -ceq 'six_cue_comparison' })
+            $bad=@($received | Where-Object { $_.kind -ceq 'six_cue_failed' })
+            $ab=@($cmp | Where-Object { $_.cue -ceq 'post-ab' })
+            $profiles=@($received | Where-Object { $_.kind -ceq 'six_cue_attribution_only' })
+            $historical=@($received | Where-Object { $_.kind -ceq 'six_cue_retained' })
+            if($ab.Count -ne 2 -or @($ab | Where-Object { $_.paired_ab_percent -ne 25 -or $_.paired_ba_percent -ne 25 }).Count -or
+               ($profiles.cue -join ',') -cne 'pre-e,break,post-c' -or $historical.Count -ne 1 -or $historical[0].cue -cne 'post-aa') {
+                throw "Six-cue run did not preserve all independent outcomes: $defect"
+            }
+            if($defect -ceq 'success') {
+                if($cmp.Count -ne 4 -or $bad.Count -or $received[-1].kind -cne 'complete') { throw 'Valid batch should accept both comparisons' }
+            } else {
+                $stageFiles=@($archive.Entries | ForEach-Object { $_.FullName } | Where-Object { $_ -cmatch '^six-pre-d-[AB][12]\.log$' })
+                if($cmp.Count -ne 2 -or $bad.Count -ne 1 -or $bad[0].cue -cne 'pre-d' -or
+                   $received[-1].kind -cne 'failure' -or ($defect -ceq 'parity' -and $stageFiles.Count -ne 0) -or
+                   ($defect -ceq 'timestamp' -and ($stageFiles.Count -ne 2 -or $bad[0].detail -notlike '*incorrect warm sample*'))) {
+                    throw "Invalid batch comparison escaped its own gate: $defect"
+                }
+            }
+        } finally { $archive.Dispose() }
+    }
+    Write-Output 'NW21_WINPS51_SIX_CUE=all_cues,per_case_parity,isolated_failures,matched_timing,one_zip'
     Write-Output 'NW21_WINPS51_POST_AB_ROW=shader169_only,native_adapter,nonvacuous_cuts_and_reentry,ABBA_two_plus_seven,fail_closed_one_zip'
     Write-Output 'NW21_WINPS51_POST_AB_PACKET=exact_split_replays,pinned_boundary_only,refusal_no_packet,ab_parity_no_timing,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_PRIMARY_TAPS=pinned_original_and_replay,observer_effect_refused,authenticated_packets,parity_gated_phases,one_command_zip'

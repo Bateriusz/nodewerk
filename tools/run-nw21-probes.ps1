@@ -96,10 +96,11 @@ $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_he
 $postStage=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_split_stage_diagnosis'
 $postTap=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_primary_tap_diagnosis'
 $postRow=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_ab_row'
+$sixCue=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'six_cue_uhd'
 $postPacket=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_ab_packet_diagnosis'
 $postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis','post_primary_tap_diagnosis','post_ab_packet_diagnosis')
-$heights = if($focus -or $playback -or $preHeight -or $postSplit -or $postRow) { @(2160) } else { @(1080,1440,2160) }
-if(-not $postRow) {
+$heights = if($focus -or $playback -or $preHeight -or $postSplit -or $postRow -or $sixCue) { @(2160) } else { @(1080,1440,2160) }
+if(-not $postRow -and -not $sixCue) {
     foreach($h in $heights) {
         $profile="${h}p"
         $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
@@ -107,7 +108,7 @@ if(-not $postRow) {
         if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-NW21Sha256 $bin) -ine $digest) { throw "$h executable does not match the build receipt" }
     }
 }
-if($PresentMon -and -not $postRow) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
+if($PresentMon -and -not $postRow -and -not $sixCue) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
 $runName = 'nw21-result-' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $work = (New-Item -ItemType Directory -Path (Join-Path $root $runName)).FullName
 $return = (New-Item -ItemType Directory -Path (Join-Path $work 'return')).FullName
@@ -1009,6 +1010,190 @@ function Invoke-PostABPacket {
     $lines=Invoke-Cube 2160 'post-ab-producer-packet' @('--probe-post-ab-packet','--hardware') $false $false
     Add-PostABPacketWitness $lines $cue $package
 }
+function Get-SixCaseSpec([string]$Key) {
+    switch -CaseSensitive ($Key) {
+        'pre-d'   { return @(5,2633149,3291436,2808896,282,71,344,22) }
+        'pre-e'   { return @(6,3291436,3949723,3410332,357,92,419,22) }
+        'break'   { return @(8,4608011,6418300,5563132,486,127,548,22) }
+        'post-aa' { return @(9,6418300,7076587,6888904,561,148,623,22) }
+        'post-ab' { return @(10,7076587,7734875,7273384,636,169,677,15) }
+        'post-c'  { return @(11,7734875,8393162,7988581,690,183,731,15) }
+        default   { throw 'Unexpected six-cue key' }
+    }
+}
+function Assert-SixCase([string]$Key,$Cue) {
+    $spec=@(Get-SixCaseSpec $Key)
+    $seq=@(($spec[1]-1),$spec[1],$spec[3],($spec[2]-1),$spec[2],$spec[3])
+    if($null -eq $Cue -or $Cue.index -ne $spec[0] -or $Cue.tick -ne $spec[3] -or
+       ($Cue.sequence -join ',') -cne ($seq -join ',') -or
+       $Cue.primary.instruction -ne $spec[4] -or $Cue.primary.shader -ne $spec[5] -or
+       $Cue.present -ne $spec[6] -or @($Cue.dispatches).Count -ne $spec[7] -or
+       $Cue.ordinary_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw "$Key is not bound to the exact native cue and timing program"
+    }
+    foreach($op in $Cue.dispatches) {
+        if($op.entry -cnotmatch '^(CSMain|Film[A-Za-z0-9]+)$') { throw "$Key unlabelled native dispatch" }
+    }
+    $candidates=@('pre-d','pre-e','post-aa','post-ab')
+    switch -CaseSensitive ($Cue.action) {
+        'compare' {
+            $w=$Cue.warp
+            if($Key -cnotin $candidates -or $Cue.mode -cne "six-$Key-stack" -or
+               $Cue.variant.slot -ne $spec[5] -or $Cue.variant.ordinary -cne $Cue.ordinary_sha256 -or
+               $Cue.variant.replacement -cnotmatch '^[a-f0-9]{64}$' -or $Cue.variant.replacement -ceq $Cue.ordinary_sha256 -or
+               $w.tick -ne $Cue.tick -or $w.scope -cne 'native-WARP-primary' -or
+               $w.exact -isnot [bool] -or -not $w.exact -or ($w.strip -join ',') -cne '3840,128' -or
+               $w.ordinary_hits -le 0 -or $w.ordinary_hits -gt 491520 -or $w.ordinary_hits -ne $w.candidate_hits -or
+               $w.driver -cnotmatch '^[^\s]+$' -or $w.image_sha256 -cnotmatch '^[a-f0-9]{64}$' -or
+               $w.normals_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+                throw "$Key lacks a bound shader replacement and qualified uninstrumented WARP receipt"
+            }
+        }
+        'profile' {
+            if($Key -cin @('post-aa','post-ab') -or $Cue.PSObject.Properties['variant'] -or
+               $Cue.reason -cnotmatch '^(warp_[a-z0-9_]+|missing_stage_attribution_at_this_tick)$') {
+                throw "$Key would repeat existing current stage evidence or ship an unqualified variant"
+            }
+        }
+        'retained' {
+            if($Key -cnotin @('post-aa','post-ab') -or $Cue.PSObject.Properties['variant'] -or
+               $Cue.attribution.tick -ne $Cue.tick -or $Cue.attribution.source_comment -ne 7396100747 -or
+               $Cue.attribution.primary_ms -le 0 -or $Cue.attribution.frame_ms -lt $Cue.attribution.primary_ms -or
+               $Cue.reason -cnotmatch '^warp_[a-z0-9_]+$') {
+                throw "$Key lacks matched previously retained stage evidence"
+            }
+        }
+        default { throw "$Key has an unsupported six-cue disposition" }
+    }
+}
+function Invoke-SixChild([string]$Case,[string]$Key,$Cue,[string]$Mode,[bool]$Parity) {
+    $cmd=if($Parity) { '--verify-six-cue' } else { '--profile-six-cue' }
+    $lines=Invoke-Cube 2160 $Case @($cmd,$Key,$Mode)
+    $package=$receipt.profiles.'2160p'.production_nwp_sha256
+    $candidate=$Mode -cne 'six-cue-baseline'
+    if($candidate -and ($Cue.action -cne 'compare' -or $Mode -cne $Cue.mode)) { throw "$Case unbound candidate" }
+    $n=[int]$candidate
+    $wanted="NW21_DIAGNOSTIC_VARIANT=$Mode baseline_package_sha256:$package modified_shaders:$n"
+    if(@($lines -cmatch '^NW21_DIAGNOSTIC_VARIANT=').Count -ne 1 -or @($lines -ceq $wanted).Count -ne 1 -or
+       @($lines -cmatch '^NW21_SHADER_DELTA=').Count -ne $n) { throw "$Case incorrect exact ordinary or candidate binding" }
+    if($candidate) {
+        $v=$Cue.variant
+        $delta="NW21_SHADER_DELTA=id:$($v.slot) from:$($v.ordinary) to:$($v.replacement)"
+        if(@($lines -ceq $delta).Count -ne 1) { throw "$Case stale or incorrect shader identity" }
+    }
+    $first=if($Parity) { $Cue.sequence[0] } else { $Cue.tick }
+    $geometry='^NW21_NATIVE=tick:'+$first+' render:3840x2160 output_rgba32f_bytes:132710400 display:3840x2160 backbuffer:3840x2160 buffer_count:\d+ dxgi_source:3840x2160 client:3840x2160 .* monitor_contains_client:1 native_extent:1 presented:[1-9]\d* package_sha256:'+$package+'$'
+    if(@($lines -cmatch '^NW21_NATIVE=').Count -ne 1 -or @($lines -cmatch $geometry).Count -ne 1 -or
+       @($lines -cmatch '^NW21_ADAPTER=').Count -ne 1 -or
+       @($lines -cmatch '^NW21_ADAPTER=vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088 software:0 ').Count -ne 1) {
+        throw "$Case lacks exact, unclipped native RTX adapter and presentation"
+    }
+    return $lines
+}
+function Test-SixParity([string]$Key,$Cue,[string[]]$A,[string[]]$B) {
+    $aRows=@($A -cmatch '^NW21_SIX_CUE_HASH=')
+    $bRows=@($B -cmatch '^NW21_SIX_CUE_HASH=')
+    if($aRows.Count -ne 6 -or $bRows.Count -ne 6) { throw "$Key did not capture six display frames" }
+    $hashA=@();$hashB=@();$exact=$true
+    for($i=0;$i -lt 6;$i++) {
+        $p="^NW21_SIX_CUE_HASH=index:$i tick:$($Cue.sequence[$i]) rgba8_sha256:([a-f0-9]{64})$"
+        $ma=[regex]::Match($aRows[$i],$p)
+        $mb=[regex]::Match($bRows[$i],$p)
+        if(-not $ma.Success -or -not $mb.Success) { throw "$Key invalid native frame hash order" }
+        $hashA+=@($ma.Groups[1].Value)
+        $hashB+=@($mb.Groups[1].Value)
+        $same=$hashA[$i] -ceq $hashB[$i]
+        $exact=$exact -and $same
+        $summary.Add([ordered]@{kind='six_cue_parity';cue=$Key;index=$i;tick=$Cue.sequence[$i];
+            ordinary=$hashA[$i];candidate=$hashB[$i];equal=$same})
+    }
+    return ($exact -and $hashA[2] -ceq $hashA[5] -and $hashB[2] -ceq $hashB[5] -and
+            @($hashA[1..3] | Sort-Object -Unique).Count -ge 2)
+}
+function Get-SixTiming([string]$Key,$Cue,[string]$Label,[string]$Mode) {
+    $name="six-$Key-$Label"
+    $lines=Invoke-SixChild $name $Key $Cue $Mode $false
+    $stages=@(Add-PostSplitTimings $lines $name $Cue $false $false)
+    $frame=@($stages | Where-Object { $_.stage -ceq 'frame' })
+    $primary=@($stages | Where-Object { $_.stage -ceq 'dispatch' -and $_.instruction -eq $Cue.primary.instruction -and $_.shader -eq $Cue.primary.shader })
+    if($frame.Count -ne 1 -or $primary.Count -ne 1 -or $frame[0].min_ms -le 0 -or $primary[0].min_ms -le 0) {
+        throw "$name lacks valid whole-frame or primary timestamps"
+    }
+    return [pscustomobject]@{stages=$stages;frame=$frame[0];primary=$primary[0]}
+}
+function Add-SixStages([string]$Key,$Cue,[string]$Label,$Measured) {
+    foreach($stage in $Measured.stages) {
+        $entry=$stage.stage
+        if($stage.stage -ceq 'dispatch') {
+            $binding=@($Cue.dispatches | Where-Object { $_.instruction -eq $stage.instruction -and $_.shader -eq $stage.shader })
+            if($binding.Count -ne 1) { throw "$Key has an unbound measured dispatch" }
+            $entry=$binding[0].entry
+        }
+        $summary.Add([ordered]@{kind='six_cue_gpu_ms';cue=$Key;arm=$Label;tick=$Cue.tick;stage=$stage.stage;
+            entry=$entry;instruction=$stage.instruction;shader=$stage.shader;count=$stage.count;
+            median_ms=$stage.median_ms;min_ms=$stage.min_ms;max_ms=$stage.max_ms})
+    }
+}
+function Invoke-SixCueBatch {
+    if($PresentMon -or $KeepFullFrames) { throw 'This fixed-tick six-cue bundle captures no playback, screenshots, or PresentMon' }
+    $f=$receipt.six_cue_probe
+    $keys=@('pre-d','pre-e','break','post-aa','post-ab','post-c')
+    $package=$receipt.profiles.'2160p'.production_nwp_sha256
+    $digest=$receipt.profiles.'2160p'.probe_exe_sha256
+    if(($receipt.profiles.PSObject.Properties.Name -join ',') -cne '2160p' -or
+       (@($f.cases.PSObject.Properties.Name | Sort-Object) -join ',') -cne (@($keys | Sort-Object) -join ',') -or
+       $f.ordinary_head -cne 'f3460653852e5fad7210c51aca106b279f3c3a84' -or
+       $package -cne 'cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af' -or
+       $f.ordinary_package_sha256 -cne $package -or $f.diagnostic_only -isnot [bool] -or -not $f.diagnostic_only -or
+       $f.additional_dispatches -ne 0 -or $f.additional_uav_barriers -ne 0 -or $f.additional_working_buffer_bytes -ne 0 -or
+       $digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-NW21Sha256 (Join-Path $root 'nw_cube_probe_2160p.exe')) -cne $digest) {
+        throw 'Unqualified six-cue diagnostic archive identity'
+    }
+    $base='six-cue-baseline'
+    $allOk=$true
+    foreach($key in $keys) {
+        try {
+            $cue=$f.cases.$key
+            Assert-SixCase $key $cue
+            if($cue.action -ceq 'retained') {
+                $summary.Add([ordered]@{kind='six_cue_retained';cue=$key;tick=$cue.tick;
+                    attribution=$cue.attribution;reason=$cue.reason;measured_in_this_run=$false})
+                continue
+            }
+            if($cue.action -ceq 'profile') {
+                $t=Get-SixTiming $key $cue 'ordinary' $base
+                Add-SixStages $key $cue 'ordinary' $t
+                $summary.Add([ordered]@{kind='six_cue_attribution_only';cue=$key;tick=$cue.tick;reason=$cue.reason})
+                continue
+            }
+            $a=Invoke-SixChild "six-$key-parity-ordinary" $key $cue $base $true
+            $b=Invoke-SixChild "six-$key-parity-candidate" $key $cue $cue.mode $true
+            if(-not (Test-SixParity $key $cue $a $b)) { throw "$key failed full-display or re-entry parity; no comparison accepted" }
+            $results=@{}
+            foreach($label in @('A1','B1','B2','A2')) {
+                $mode=if($label.StartsWith('A')) { $base } else { $cue.mode }
+                $results[$label]=Get-SixTiming $key $cue $label $mode
+            }
+            # Do not publish even partial comparative timings before every
+            # independent sample process has passed its exact schedule gate.
+            foreach($label in @('A1','B1','B2','A2')) { Add-SixStages $key $cue $label $results[$label] }
+            foreach($stage in @('primary','frame')) {
+                $a1=$results.A1.$stage.median_ms;$a2=$results.A2.$stage.median_ms
+                $b1=$results.B1.$stage.median_ms;$b2=$results.B2.$stage.median_ms
+                $summary.Add([ordered]@{kind='six_cue_comparison';cue=$key;tick=$cue.tick;stage=$stage;
+                    a1=$a1;b1=$b1;b2=$b2;a2=$a2;paired_ab_percent=100.0*($a1-$b1)/$a1;
+                    paired_ba_percent=100.0*($a2-$b2)/$a2;count_per_arm=7;warmups_per_arm=2;
+                    full_display_and_reentry_parity=$true;metric='GPU timestamps, not display pacing'})
+            }
+        } catch {
+            $allOk=$false
+            $summary.Add([ordered]@{kind='six_cue_failed';cue=$key;detail=$_.Exception.Message})
+            Write-Warning "Six-cue case $key failed; continuing independent cases."
+        }
+    }
+    return $allOk
+}
+
 function Invoke-PostABRow {
     if($PresentMon -or $KeepFullFrames) { throw 'This focused AB row bundle uses neither PresentMon nor frame dumps' }
     $key='post-ab'
@@ -1237,6 +1422,11 @@ function Add-BreakFailureWitness {
     }
 }
 try {
+    if($sixCue) {
+        if(-not (Invoke-SixCueBatch)) { throw 'One or more six-cue cases failed. The result ZIP contains outcomes for all six.' }
+        $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
+        return
+    }
     if($postRow) {
         Invoke-PostABRow
         $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})

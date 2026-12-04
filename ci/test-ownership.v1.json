@@ -163,6 +163,7 @@
         "tests/test_nw20_*.py",
         "tests/test_nw21_primary_diagnostic.py",
         "tests/test_nw21_post_ab_row.py",
+        "tests/test_nw21_six_cue_probe.py",
         "tests/test_nw21_ssao_probe.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",

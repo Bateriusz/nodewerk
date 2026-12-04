@@ -711,6 +711,16 @@ constexpr bool CubePostTap(PostSplitWitness mode) noexcept {
 
 const CubePostWitnessCue* FindCubePostWitnessCue(PostSplitWitness mode,
                                                  std::uint32_t instruction) noexcept {
+    // The six-cue probe uses only the unbroken fused primary at these two
+    // additional cuts. No split or stage-ladder mode gains access.
+    constexpr static CubePostWitnessCue pre_strip[]{
+        {5u, 2'633'149u, 3'291'436u, 2'808'896u, 282u, 71u, 343u},
+        {6u, 3'291'436u, 3'949'723u, 3'410'332u, 357u, 92u, 418u},
+    };
+    if (mode == PostSplitWitness::WarpPrimaryStrip) {
+        for (const auto& cue : pre_strip)
+            if (instruction == cue.primary_instruction) return &cue;
+    }
     for (const auto& cue : kCubePostWitnessCues) {
         if (instruction == cue.primary_instruction ||
             (mode == PostSplitWitness::HardwareStagePrefix &&
@@ -7630,6 +7640,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         if ((!warp && !hardware) || !post_cue ||
             (split_instruction != UINT32_MAX &&
              split_instruction != post_cue->primary_instruction) ||
+            (post_cue->index < 9u && split_instruction != UINT32_MAX) ||
             (CubePostTapProducer(post_witness) && split_instruction == UINT32_MAX) ||
             !config_.headless || config_.presentation_window || config_.create_window ||
             config_.allow_software_adapter != warp ||

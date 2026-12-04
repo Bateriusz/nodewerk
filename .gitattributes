@@ -185,3 +185,7 @@ tools/nw21_post_ab_row.py text eol=lf
 tests/nw21_post_ab_row_software.py text eol=lf
 tests/test_nw21_post_ab_row.py text eol=lf
 docs/nw20/nw21-post-ab-row.md text eol=lf
+tools/nw21_six_cue_probe.py text eol=lf
+tests/test_nw21_six_cue_probe.py text eol=lf
+tests/nw21_six_cue_software.py text eol=lf
+docs/nw20/nw21-six-cue-uhd.md text eol=lf

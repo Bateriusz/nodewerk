@@ -651,6 +651,41 @@ constexpr std::array<PostSplitCue,2> postSplitCues{{
     {"post-ab","c_post_ab",10u,7'076'587u,7'734'875u,7'273'384u,636u,169u,677u},
 }};
 
+constexpr std::array<PostSplitCue,6> sixCueBatch{{
+    {"pre-d","c_pre_d",5u,2'633'149u,3'291'436u,2'808'896u,282u,71u,344u},
+    {"pre-e","c_pre_e",6u,3'291'436u,3'949'723u,3'410'332u,357u,92u,419u},
+    {"break","c_break",8u,4'608'011u,6'418'300u,5'563'132u,486u,127u,548u},
+    postSplitCues[0],postSplitCues[1],
+    {"post-c","c_post_c",11u,7'734'875u,8'393'162u,7'988'581u,690u,183u,731u},
+}};
+constexpr const char* kSixCueBaseline="six-cue-baseline";
+
+const PostSplitCue* batchCueFrom(const char* key) {
+    for (const auto& cue:sixCueBatch)
+        if (std::strcmp(cue.key,key)==0) return &cue;
+    return nullptr;
+}
+bool batchCandidate(const PostSplitCue& cue) {
+    return cue.segment==5u || cue.segment==6u || cue.segment==9u || cue.segment==10u;
+}
+std::string batchMode(const PostSplitCue& cue) {
+    return std::string("six-")+cue.key+"-stack";
+}
+bool applySixCueMode(Media& media,const PostSplitCue& cue,const char* mode) {
+    const bool ordinary=std::strcmp(mode,kSixCueBaseline)==0;
+    if ((!ordinary && (!batchCandidate(cue) || batchMode(cue)!=mode)) ||
+        cue.segment>=kSceneCount || segmentBegin(cue.segment)!=cue.begin ||
+        segmentEnd(cue.segment)!=cue.end || std::strcmp(cues[cue.segment].name,cue.name)!=0)
+        return false;
+    unsigned count=0;
+    for (const auto& change:nw21probe::changes) {
+        if (std::strcmp(change.mode,mode)!=0) continue;
+        if (ordinary || change.id!=cue.shader) return false;
+        ++count;
+    }
+    return count==(ordinary?0u:1u) && applyProbe(media,mode);
+}
+
 bool applyPostSplit(Media& media, const PostSplitCue& cue, const char* mode, bool split) {
     if (cue.segment >= kSceneCount || segmentBegin(cue.segment)!=cue.begin ||
         segmentEnd(cue.segment)!=cue.end || std::strcmp(cues[cue.segment].name,cue.name)!=0)
@@ -815,6 +850,36 @@ int verifyPostABRowWarp(Media& media) {
                 cue.name,cue.tick,kWidth,kHeight,kWidth,rows,
                 compared->ordinary_hits,compared->split_hits,exact?1u:0u);
     return exact ? 0 : static_cast<int>(Status::ComputeVerificationFailed);
+}
+
+int verifySixCueWarp(Media& media,const PostSplitCue& cue) {
+    if (!batchCandidate(cue) || !applySixCueMode(media,cue,kSixCueBaseline))
+        return static_cast<int>(Status::PackageValidationFailed);
+    const auto mode=batchMode(cue);
+    PostAdapter ordinary_adapter,candidate_adapter;
+    std::vector<std::uint8_t> ordinary_image,ordinary_normal,candidate_image,candidate_normal;
+    if (const auto rc=capturePostPrimary(media,cue,kSixCueBaseline,false,
+            ordinary_image,ordinary_normal,&ordinary_adapter);rc!=0) return rc;
+    if (!applySixCueMode(media,cue,mode.c_str())) return static_cast<int>(Status::PackageValidationFailed);
+    if (const auto rc=capturePostPrimary(media,cue,mode.c_str(),false,
+            candidate_image,candidate_normal,&candidate_adapter);rc!=0) return rc;
+    const auto result=cube::post_witness::Compare({ordinary_image,ordinary_normal},
+                                                   {candidate_image,candidate_normal});
+    if (!result || ordinary_adapter!=candidate_adapter || ordinary_adapter.vendor!=0x1414u ||
+        ordinary_adapter.device!=0x008cu || ordinary_adapter.driver.empty())
+        return static_cast<int>(Status::ComputeVerificationFailed);
+    const bool exact=result->exact() && result->ordinary_hits>0u &&
+        result->ordinary_hits==result->split_hits;
+    for (std::size_t i=0;i<result->channels.size();++i) {
+        const auto& diff=result->channels[i];
+        if (diff.differences==0u) continue;
+        std::printf("NW21_SIX_WARP_DIFF=cue:%s channel:%s differences:%zu first_x:%zu first_y:%zu\n",
+                    cue.key,cube::post_witness::names[i],diff.differences,diff.first%kWidth,diff.first/kWidth);
+    }
+    constexpr auto rows=8u*nw::player::PlayerConfig::post_primary_witness_group_rows;
+    std::printf("NW21_SIX_WARP=cue:%s tick:%u strip:%ux%u ordinary_hits:%zu candidate_hits:%zu exact:%u\n",
+                cue.key,cue.tick,kWidth,rows,result->ordinary_hits,result->split_hits,exact?1u:0u);
+    return exact?0:static_cast<int>(Status::ComputeVerificationFailed);
 }
 
 namespace witness=cube::post_witness;
@@ -1643,12 +1708,17 @@ int main(int argc, char** argv) {
     const bool rowParity=rowRun && std::strcmp(argv[1],"--verify-post-ab-row")==0;
     const bool rowWarp=argc==2 && kWidth==3840u && kHeight==2160u &&
         std::strcmp(argv[1],"--probe-post-ab-row-warp")==0;
+    const auto* batchCue=(argc>=3 && kWidth==3840u && kHeight==2160u)?batchCueFrom(argv[2]):nullptr;
+    const bool batchParity=batchCue && argc==4 && std::strcmp(argv[1],"--verify-six-cue")==0;
+    const bool batchWarm=batchCue && argc==4 && std::strcmp(argv[1],"--profile-six-cue")==0;
+    const bool batchWarp=batchCue && argc==3 && std::strcmp(argv[1],"--probe-six-cue-warp")==0;
 #else
     constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false,postWarm=false,postParity=false;
     constexpr bool postWitness=false,postStage=false,postTap=false,postPacket=false,postDisplay=false;
     constexpr bool rowWarm=false,rowParity=false,rowWarp=false;
+    constexpr bool batchWarm=false,batchParity=false,batchWarp=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postPacket && !postDisplay && !rowWarm && !rowParity && !rowWarp)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postPacket && !postDisplay && !rowWarm && !rowParity && !rowWarp && !batchWarm && !batchParity && !batchWarp)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -1695,6 +1765,9 @@ int main(int argc, char** argv) {
     if (postTap) return verifyPostTaps(media,*postCue,std::strcmp(argv[3],"--warp")==0);
     if (postPacket) return verifyPostABPacket(media,std::strcmp(argv[2],"--warp")==0);
     if (rowWarp) return verifyPostABRowWarp(media);
+    if (batchWarp) return verifySixCueWarp(media,*batchCue);
+    if ((batchWarm || batchParity) && !applySixCueMode(media,*batchCue,argv[3]))
+        return static_cast<int>(Status::PackageValidationFailed);
     if ((rowWarm || rowParity) && !applyPostABRow(media,argv[2]))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((postWarm || postParity) && !applyPostSplit(media,*postCue,argv[3],postSplit))
@@ -1749,9 +1822,9 @@ int main(int argc, char** argv) {
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
     // Real command-queue timestamp spans, not enabled for ordinary playback.
-    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm || postWarm || rowWarm;
+    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm || postWarm || rowWarm || batchWarm;
     config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity ||
-        preWarm || preParity || postWarm || postParity || rowWarm || rowParity;
+        preWarm || preParity || postWarm || postParity || rowWarm || rowParity || batchWarm || batchParity;
 #ifdef NW21_DIAGNOSTIC_VARIANTS
     if ((postWarm || postParity) && postSplit)
         config.diagnostic_post_split_instruction=postCue->instruction;
@@ -1780,6 +1853,11 @@ int main(int argc, char** argv) {
         return profileWarm(player,window,media,sample);
     }
     if (rowParity) return verifyHeightFrames(player,window,media,postABRowCue.sequence(),"NW21_POST_AB_ROW_HASH");
+    if (batchWarm) {
+        const std::array sample{batchCue->tick};
+        return profileWarm(player,window,media,sample);
+    }
+    if (batchParity) return verifyHeightFrames(player,window,media,batchCue->sequence(),"NW21_SIX_CUE_HASH");
     if (cadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);

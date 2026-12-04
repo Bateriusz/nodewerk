@@ -126,13 +126,8 @@ def test_warp_gate_accepts_only_native_nonempty_equivalent_controls(mutation):
         assert observed["exact"] and observed["row_hits"]==491520
 
 def test_pr_only_warp_gate_precedes_optional_archive():
-    ci=(ROOT/".github/workflows/ci.yml").read_text()
-    start=ci.index("    - name: Validate and stage the optional NW-21 fused AB replica rows")
-    end=ci.index("    - name: Export targeted native ray diagnostic",start)
-    block=ci[start:end]
-    assert block.count("github.event.pull_request.number == 70")==2
-    assert block.count("github.event.pull_request.head.repo.full_name == github.repository")==2
-    assert block.index("--post-ab-row --dxc")<block.index("name: the-cube-nw21-post-ab-row-")
+    # Historical D13 entry remains fail-closed even though the temporary
+    # PR-only automatic archive lane has moved to the six-cue batch.
     build=Path(delivery.__file__).read_text().split("def build_post_ab_row(",1)[1].split("def post_primary_warp_result(",1)[0]
     assert build.index("result.check_returncode()")<build.index("post_ab_row_warp_result(result.stdout)")<build.index("publish_delivery(")
     assert "profile-post-ab-row" not in build

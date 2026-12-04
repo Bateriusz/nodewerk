@@ -285,6 +285,95 @@ def build_post_ab_row(head,dxc):
         '2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
     publish_delivery(out,run,timings,receipt,'nw21-post-ab-row.md')
 
+
+def six_cue_warp_result(output,key,tick):
+    import nw21_six_cue_probe as batch
+
+    lines=output.splitlines()
+    ops=[re.fullmatch(
+        r'NW21_POST_PRIMARY_ARM=mode:([a-z-]+) tick:(\d+) vendor:1414 device:008c driver:([^ ]+) '
+        r'fp32_image_sha256:([a-f0-9]{64}) fp32_normals_sha256:([a-f0-9]{64})',line)
+        for line in lines if line.startswith('NW21_POST_PRIMARY_ARM=')]
+    hit=[re.fullmatch(
+        rf'NW21_SIX_WARP=cue:{key} tick:{tick} strip:3840x128 ordinary_hits:(\d+) candidate_hits:(\d+) exact:1',line)
+        for line in lines if line.startswith('NW21_SIX_WARP=')]
+    if (len(ops)!=2 or not all(ops) or [o[1] for o in ops]!=[batch.BASE,batch.mode(key)] or
+            any(int(o[2])!=tick for o in ops) or ops[0].groups()[1:]!=ops[1].groups()[1:] or
+            len(hit)!=1 or not hit[0] or any(l.startswith('NW21_SIX_WARP_DIFF=') for l in lines)):
+        raise ValueError('missing exact paired native software primary receipt')
+    baseline,candidate=map(int,hit[0].groups())
+    if not 0<baseline==candidate<=3840*128:
+        raise ValueError('empty or different native software hit coverage')
+    return dict(scope='native-WARP-primary',exact=True,strip=[3840,128],tick=tick,
+                ordinary_hits=baseline,candidate_hits=candidate,driver=ops[0][3],
+                image_sha256=ops[0][4],normals_sha256=ops[0][5])
+
+
+def build_six_cue(head,dxc):
+    import nw21_six_cue_probe as batch
+
+    out,run,timings,receipt,package,package_sha,_=begin_delivery(
+        head,pre_height=True,output_name='cube-six-cue-delivery')
+    assets=ROOT/'build/cube-assets-2160p'
+    include=assets/'nw21_probe_variants.h'
+    start=time.monotonic()
+    ordinary,before,deltas=batch.prepare(assets,dxc)
+    timings.append({'stage':'compile-six-cue-deltas','seconds':round(time.monotonic()-start,3)})
+    if ordinary!=package_sha:
+        raise ValueError('diagnostic baseline package differs from its ordinary build')
+    probe=ROOT/'build/nw07-release/nw_cube_probe_2160p.exe'
+    def link(suffix,candidates):
+        batch.header(include,package_sha,candidates)
+        run('configure-six-cue-'+suffix,'cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
+            '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
+        run('link-six-cue-'+suffix,'cmake','--build','--preset','nw07-release','--target','nw_cube_probe_2160p','--parallel','2')
+        if cube_delivery.embedded_package(probe.read_bytes())!=package:
+            raise ValueError('six-cue probe did not embed the exact ordinary UHD package')
+
+    link('local-candidates',deltas)
+    ok={}
+    refused={}
+    for key in deltas:
+        at=time.monotonic()
+        try:
+            result=subprocess.run([str(probe),'--probe-six-cue-warp',key],cwd=ROOT,text=True,
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120)
+        except subprocess.TimeoutExpired as timeout:
+            print(timeout.stdout or '',flush=True)
+            refused[key]='warp_timeout'
+        else:
+            print(result.stdout,flush=True)
+            if result.returncode:
+                refused[key]=f'warp_exit_{result.returncode}'
+            else:
+                try:
+                    ok[key]=six_cue_warp_result(result.stdout,key,before[key]['tick'])
+                except ValueError:
+                    refused[key]='warp_unqualified_receipt'
+        timings.append({'stage':'warp-six-cue-'+key,'seconds':round(time.monotonic()-at,3)})
+        print('NW21_SIX_WARP_RESULT='+json.dumps(dict(cue=key,**(ok.get(key) or
+              {'exact':False,'reason':refused[key]})),separators=(',',':')),flush=True)
+    kept={key:delta for key,delta in deltas.items() if key in ok}
+    if refused:
+        # Exclude every rejected candidate from the executable rather than
+        # simply telling the owner script not to select an embedded shader.
+        link('qualified-only',kept)
+    linked=run('verify-six-cue-assets',probe,'--verify-probe-assets',capture=True)
+    found=linked.splitlines()
+    markers=[f'NW21_DIAGNOSTIC_VARIANT={batch.BASE} baseline_package_sha256:{package_sha} modified_shaders:0']
+    for delta in kept.values():
+        markers.extend((f'NW21_DIAGNOSTIC_VARIANT={delta.mode} baseline_package_sha256:{package_sha} modified_shaders:1',
+                        f'NW21_SHADER_DELTA=id:{delta.id} from:{delta.original} to:{batch.digest(delta.blob)}'))
+    if (sorted(line for line in found if line.startswith(('NW21_DIAGNOSTIC_VARIANT=','NW21_SHADER_DELTA=')))!=sorted(markers)
+            or found.count('NW21_PROBE_ASSETS=verified hardware:not_run')!=1):
+        raise ValueError('linked six-cue variant inventory changed')
+    (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
+    shutil.copyfile(probe,out/probe.name)
+    receipt.update(scope='six_cue_uhd',six_cue_probe=batch.receipt(package_sha,before,ok,refused,deltas),
+        profiles={'2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
+    publish_delivery(out,run,timings,receipt,'nw21-six-cue-uhd.md')
+
+
 def post_primary_warp_result(output,cue):
     """Bind the actual software result, including exact or divergent FP32."""
     lines=output.splitlines()
@@ -531,6 +620,7 @@ if __name__=='__main__':
     mode.add_argument('--post-ab-packet',action='store_true',help='Stage only the uninstrumented AB packet diagnostic')
     mode.add_argument('--post-ab-packet-warp',action='store_true',help='Run the sealed AB packet control on WARP')
     mode.add_argument('--post-ab-row',action='store_true',help='Validate WARP parity and stage the AB fused row candidate')
+    mode.add_argument('--six-cue',action='store_true',help='Batch qualified candidates and targeted ordinary six-cue profiles')
     a=p.parse_args()
     if a.post_primary_warp:
         if a.dxc is not None: p.error('--post-primary-warp uses the already sealed player')
@@ -541,6 +631,9 @@ if __name__=='__main__':
     elif a.post_ab_packet_warp:
         if a.dxc is not None: p.error('--post-ab-packet-warp uses the already sealed player')
         run_post_ab_packet_warp(a.head)
+    elif a.six_cue:
+        if not a.dxc: p.error('--six-cue requires the pinned DXC')
+        build_six_cue(a.head,a.dxc)
     elif a.post_ab_row:
         if not a.dxc: p.error('--post-ab-row requires the pinned DXC')
         build_post_ab_row(a.head,a.dxc)
