@@ -800,6 +800,161 @@ public static class PostABPacketFixture_${packetCase} {
             }
         } finally { $archive.Dispose() }
     }
+    $rowCue=[ordered]@{
+        index=10;tick=7273384;sequence=@(7076586,7076587,7273384,7734874,7734875,7273384);
+        primary=@{instruction=636;shader=169};present=677;
+        dispatches=@(foreach($op in @('632/170','634/171','636/169','639/172','642/173','645/174','648/175',
+                                      '651/176','654/177','657/178','660/179','663/180','666/181','669/182','676/228')) {
+            $pair=$op.Split('/');@{instruction=[int]$pair[0];shader=[int]$pair[1]}
+        });
+        variants=@{'post-ab-row:169'=@{
+            ordinary='91ae516a0ce67441837192810fd970711f6cf704a8194d3957da7b4c94b32264';
+            replacement=('7'*64)
+        }}
+    }
+    function New-ABRowFixture([bool]$Variant,[bool]$Parity,[string]$Defect) {
+        $tick=$rowCue.tick
+        $arm=if($Variant) { 'post-ab-row' } else { 'post-baseline' }
+        "NW21_DIAGNOSTIC_VARIANT=$arm baseline_package_sha256:$sha modified_shaders:$([int]$Variant)"
+        if($Variant) {
+            $delta=$rowCue.variants.'post-ab-row:169'
+            $slot=if($Defect -ceq 'wrong_shader') { 170 } else { 169 }
+            "NW21_SHADER_DELTA=id:$slot from:$($delta.ordinary) to:$($delta.replacement)"
+        }
+        $first=if($Parity) { $rowCue.sequence[0] } else { $tick }
+        $geometry=$native.Replace('tick:0',"tick:$first")
+        if($Variant -and $Defect -ceq 'clipped') { $geometry=$geometry.Replace('monitor_contains_client:1','monitor_contains_client:0') }
+        $geometry
+        $driver=if($Variant -and $Defect -ceq 'wrong_driver') { '32.0.16.9999' } else { '32.0.16.1088' }
+        "NW21_ADAPTER=vendor:10DE device:2C05 name:`"NVIDIA GeForce RTX 5070 Ti`" driver:$driver software:0 fixture:1"
+        if($Parity) {
+            for($ix=0;$ix -lt 6;$ix++) {
+                $word=if($ix -eq 5) { '2' } else { ('01234'[$ix]).ToString() }
+                if($Defect -ceq 'vacuous') { $word='2' }
+                if($Defect -ceq 'reentry' -and $ix -eq 5) { $word='f' }
+                if($Defect -ceq 'image_diff' -and $Variant -and $ix -in @(2,5)) { $word='f' }
+                "NW21_POST_AB_ROW_HASH=index:$ix tick:$($rowCue.sequence[$ix]) rgba8_sha256:$($word*64)"
+            }
+            return
+        }
+        for($ix=0;$ix -lt 9;$ix++) {
+            $start=1700000000000000000L+$ix*100000000L
+            $span=if($Variant) { 48000000L } else { 64000000L }
+            $finish=$start+$span
+            "NW_GPU_STAGE_V1=$ix,$tick,frame,4294967295,0,$tick,$start,$finish,1000000000"
+            $at=$start
+            foreach($dispatch in $rowCue.dispatches) {
+                $cost=if($dispatch.shader -ne 169) { 100000L } elseif($ix -lt 2) { 30000000L } elseif($Variant) { 36000000L } else { 48000000L }
+                $stop=$at+$cost
+                "NW_GPU_STAGE_V1=$ix,$tick,dispatch,$($dispatch.instruction),$($dispatch.shader),$tick,$at,$stop,1000000000"
+                $at=$stop
+            }
+            foreach($stage in @('display_dispatch','display_copy')) {
+                $stop=$at+10000L
+                "NW_GPU_STAGE_V1=$ix,$tick,$stage,$($rowCue.present),0,$tick,$at,$stop,1000000000"
+                $at=$stop
+            }
+            if($Variant -and $Defect -ceq 'bad_timestamp' -and $ix -eq 8) {
+                "NW21_WARM_SAMPLE=tick:$tick index:$ix measured:0"
+            } else {
+                "NW21_WARM_SAMPLE=tick:$tick index:$ix measured:$([int]($ix -ge 2))"
+            }
+        }
+    }
+    foreach($rowCase in @(
+        @{name='success';parity=6;timing=4},
+        @{name='image_diff';parity=6;timing=0;failure='*full-frame or re-entry parity failed*'},
+        @{name='reentry';parity=6;timing=0;failure='*full-frame or re-entry parity failed*'},
+        @{name='vacuous';parity=6;timing=0;failure='*parity is vacuous*'},
+        @{name='wrong_shader';parity=0;timing=0;failure='*stale or incorrect shader replacement*'},
+        @{name='wrong_driver';parity=0;timing=0;failure='*adapter and driver*'},
+        @{name='clipped';parity=0;timing=0;failure='*native hardware UHD*'},
+        @{name='bad_timestamp';parity=6;timing=2;failure='*incorrect warm sample*'},
+        @{name='wrong_digest';parity=0;timing=0;failure='*does not match the build receipt*'},
+        @{name='wrong_inventory';parity=0;timing=0;failure='*not bound to the exact native cue*'},
+        @{name='bad_software';parity=0;timing=0;failure='*lacks qualified exact nonempty native WARP proof*'}
+    )) {
+        $defect=$rowCase.name
+        $rowDir=Join-Path $temp "post-ab-row-$defect"
+        $null=New-Item -ItemType Directory -Path $rowDir
+        $rowScript=Join-Path $rowDir 'run-nw21-probes.ps1'
+        $rowExe=Join-Path $rowDir 'nw_cube_probe_2160p.exe'
+        Copy-Item -LiteralPath $source -Destination $rowScript
+        $rowPost=@(
+            @{argv='--verify-post-ab-row,post-baseline';rows=@(New-ABRowFixture $false $true $defect)},
+            @{argv='--verify-post-ab-row,post-ab-row';rows=@(New-ABRowFixture $true $true $defect)},
+            @{argv='--profile-post-ab-row,post-baseline';rows=@(New-ABRowFixture $false $false $defect)},
+            @{argv='--profile-post-ab-row,post-ab-row';rows=@(New-ABRowFixture $true $false $defect)}
+        )
+        $rowSwitch=foreach($item in $rowPost) {
+            'case "'+$item.argv+'":'
+            $item.rows | ForEach-Object { 'Console.WriteLine(@"'+$_.Replace('"','""')+'");' }
+            'return 0;'
+        }
+        $rowEntry=@"
+using System;
+public static class PostABRowFixture_${defect} {
+    public static int Main(string[] args) {
+        switch (String.Join(",", args)) {
+        $($rowSwitch -join [Environment]::NewLine)
+        default: return 23;
+        }
+    }
+}
+"@
+        Add-Type -TypeDefinition $rowEntry -OutputAssembly $rowExe -OutputType ConsoleApplication
+        $selectedCue=$rowCue | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+        if($defect -ceq 'wrong_inventory') { $selectedCue.dispatches[1].shader=999 }
+        $digest=if($defect -ceq 'wrong_digest') { '0'*64 } else { Get-NW21Sha256 $rowExe }
+        @{schema=1;pr=70;pr_head=('f'*40);scope='post_ab_row';script_sha256=(Get-NW21Sha256 $rowScript);
+            profiles=@{'2160p'=@{probe_exe_sha256=$digest;production_nwp_sha256=$sha}};
+            post_probe=@{ordinary_package_sha256=$sha;cues=@{'post-ab'=$selectedCue};diagnostic_only=$true;
+                additional_dispatches=0;additional_uav_barriers=0;additional_working_buffer_bytes=0;
+                warp=@{cue='c_post_ab';tick=7273384;scope='native-WARP-primary';strip=@(3840,128);
+                    exact=($defect -cne 'bad_software');ordinary_hits=12;row_hits=12;driver='fixture';
+                    image_sha256=('e'*64);normals_sha256=('f'*64)}}} |
+            ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $rowDir 'build-receipt.json') -Encoding ASCII
+        $out=Join-Path $temp "post-ab-row-$defect.out"
+        $err=Join-Path $temp "post-ab-row-$defect.err"
+        $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $rowDir $out $err
+        try {
+            $code=Complete-NW21ProbeChild $collect 30000 "post AB row $defect owner command"
+            if(($code -eq 0) -ne ($defect -ceq 'success')) {
+                throw "Unexpected AB row collector status ${code}: $([IO.File]::ReadAllText($err))"
+            }
+        } finally { Stop-NW21ProbeChild $collect }
+        $zips=@(Get-ChildItem -LiteralPath $rowDir -Filter 'nw21-result-*.zip')
+        if($zips.Count -ne 1 -or $zips[0].Length -ge 65536) { throw "Expected one compact AB row result archive: $defect" }
+        $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+        try {
+            $entries=@($archive.Entries | ForEach-Object FullName)
+            if(@($entries -cmatch '^post-ab-row-[AB][12]\.log$').Count -ne $rowCase.timing -or
+               @($entries -cnotmatch '^(build-receipt\.json|summary\.json|post-ab-row-(parity-(ordinary|candidate)|[AB][12])(\.stderr)?\.log)$').Count) {
+                throw "Unexpected AB row child, extra phase/scene, or timed parity rejection: $defect"
+            }
+            $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
+            try { $received=@($reader.ReadToEnd() | ConvertFrom-Json) } finally { $reader.Dispose() }
+            if(@($received | Where-Object kind -ceq 'post_ab_row_parity').Count -ne $rowCase.parity) {
+                throw "AB row collector lost six exact parity checks: $defect"
+            }
+            $timings=@($received | Where-Object kind -ceq 'post_ab_row_gpu_ms')
+            $comparisons=@($received | Where-Object kind -ceq 'post_ab_row_comparison')
+            if($defect -ceq 'success') {
+                if($received[-1].scope -cne 'post_ab_row' -or -not $received[-1].success -or
+                   (($timings | ForEach-Object case) -join ',') -cne 'post-ab-row-A1,post-ab-row-A1,post-ab-row-B1,post-ab-row-B1,post-ab-row-B2,post-ab-row-B2,post-ab-row-A2,post-ab-row-A2' -or
+                   (($timings | ForEach-Object median_ms) -join ',') -cne '64,48,48,36,48,36,64,48' -or
+                   @($timings | Where-Object { $_.count -ne 7 }).Count -or
+                   $comparisons.Count -ne 2 -or
+                   @($comparisons | Where-Object { -not $_.full_display_and_reentry_parity -or $_.paired_ab_percent -ne 25 -or $_.paired_ba_percent -ne 25 }).Count) {
+                    throw 'Counterbalanced AB row receipt lost direct timestamps or its exact parity gate'
+                }
+            } elseif($timings.Count -or $comparisons.Count -or $received[-1].kind -cne 'failure' -or
+                     $received[-1].detail -notlike $rowCase.failure) {
+                throw "AB row failure escaped as a performance claim or wrong blocker: $defect"
+            }
+        } finally { $archive.Dispose() }
+    }
+    Write-Output 'NW21_WINPS51_POST_AB_ROW=shader169_only,native_adapter,nonvacuous_cuts_and_reentry,ABBA_two_plus_seven,fail_closed_one_zip'
     Write-Output 'NW21_WINPS51_POST_AB_PACKET=exact_split_replays,pinned_boundary_only,refusal_no_packet,ab_parity_no_timing,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_PRIMARY_TAPS=pinned_original_and_replay,observer_effect_refused,authenticated_packets,parity_gated_phases,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_STAGE=retained_ordinary,parity_gated_phases,first_unequal_bank_channel,bounded_display_fallback,one_command_zip'

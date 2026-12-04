@@ -575,30 +575,22 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.native
-    - name: Stage the optional NW-21 post-cue traversal and shading probe
+    - name: Validate and stage the optional NW-21 fused AB replica rows
       if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       env:
         NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-ab-packet --dxc $dxc
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-ab-row --dxc $dxc
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
       if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       with:
-        name: the-cube-nw21-post-split-${{ github.event.pull_request.head.sha }}
-        path: build/cube-post-split-delivery/
+        name: the-cube-nw21-post-ab-row-${{ github.event.pull_request.head.sha }}
+        path: build/cube-post-ab-row-delivery/
         if-no-files-found: error
         retention-days: 7
-    - name: Validate the uninstrumented AB producer packet and split replay on WARP
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
-      env:
-        NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
-      shell: pwsh
-      run: |
-        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-ab-packet-warp
-        exit $LASTEXITCODE
     - name: Export targeted native ray diagnostic (not a production qualification)
       shell: pwsh
       id: ray_diagnostic

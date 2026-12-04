@@ -205,6 +205,86 @@ def build_post_split(head,dxc,*,primary_taps=False,packet_witness=False):
     publish_delivery(out,run,timings,receipt,guide)
 
 
+def post_ab_row_warp_result(output):
+    """Accept only the original/candidate uninstrumented native-UHD software comparison."""
+    lines=output.splitlines()
+    arms=[re.fullmatch(
+        r'NW21_POST_PRIMARY_ARM=mode:(post-baseline|post-ab-row) tick:7273384 '
+        r'vendor:1414 device:008c driver:([^ ]+) '
+        r'fp32_image_sha256:([a-f0-9]{64}) fp32_normals_sha256:([a-f0-9]{64})',
+        line,re.I) for line in lines if line.startswith('NW21_POST_PRIMARY_ARM=')]
+    summary=[re.fullmatch(
+        r'NW21_POST_AB_ROW_WARP=cue:c_post_ab tick:7273384 canvas:3840x2160 '
+        r'strip:3840x128 ordinary_hits:(\d+) row_hits:(\d+) exact:1',line)
+        for line in lines if line.startswith('NW21_POST_AB_ROW_WARP=')]
+    if (len(arms)!=2 or not all(arms) or
+            [a[1] for a in arms]!=['post-baseline','post-ab-row'] or
+            arms[0].groups()[1:]!=arms[1].groups()[1:] or len(summary)!=1 or not summary[0]):
+        raise ValueError('missing exact native AB row software parity')
+    ordinary,row=map(int,summary[0].groups())
+    if ordinary!=row or not 0<ordinary<=3840*128:
+        raise ValueError('AB row software control was empty or did not bind the same hits')
+    return dict(cue='c_post_ab',tick=7273384,scope='native-WARP-primary',
+                strip=[3840,128],ordinary_hits=ordinary,row_hits=row,exact=True,
+                driver=arms[0][2],image_sha256=arms[0][3],normals_sha256=arms[0][4])
+
+
+def build_post_ab_row(head,dxc):
+    import nw21_post_ab_row as row
+
+    out,run,timings,receipt,package,package_sha,_=begin_delivery(
+        head,pre_height=True,output_name='cube-post-ab-row-delivery')
+    assets=ROOT/'build/cube-assets-2160p'
+    start=time.monotonic()
+    post=row.prepare(assets,assets/'nw21_probe_variants.h',dxc)
+    timings.append({'stage':'compile-post-ab-row-delta','seconds':round(time.monotonic()-start,3)})
+    if post['ordinary_package_sha256']!=package_sha or set(post['cues'])!={'post-ab'}:
+        raise ValueError('AB row receipt does not bind the native UHD package')
+    item=post['cues']['post-ab']
+    key='post-ab-row:169'
+    if (set(item['variants'])!={key} or item['primary']!={'instruction':636,'shader':169} or
+            any(post[k]!=0 for k in ('additional_dispatches','additional_uav_barriers',
+                                      'additional_working_buffer_bytes'))):
+        raise ValueError('AB row must change only the fused shader, not its schedule or resources')
+    target='nw_cube_probe_2160p'
+    run('configure-post-ab-row','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
+        '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
+    run('link-post-ab-row','cmake','--build','--preset','nw07-release','--target',target,'--parallel','2')
+    probe=ROOT/'build/nw07-release'/(target+'.exe')
+    if cube_delivery.embedded_package(probe.read_bytes())!=package:
+        raise ValueError('AB row probe did not embed the byte-exact ordinary package')
+    linked=run('verify-post-ab-row-assets',probe,'--verify-probe-assets',capture=True)
+    lines=linked.splitlines()
+    delta=item['variants'][key]
+    markers=[
+        f'NW21_DIAGNOSTIC_VARIANT=post-baseline baseline_package_sha256:{package_sha} modified_shaders:0',
+        f'NW21_DIAGNOSTIC_VARIANT=post-ab-row baseline_package_sha256:{package_sha} modified_shaders:1',
+        f'NW21_SHADER_DELTA=id:169 from:{delta["ordinary"]} to:{delta["replacement"]}',
+    ]
+    if (sorted(line for line in lines if line.startswith(('NW21_DIAGNOSTIC_VARIANT=','NW21_SHADER_DELTA=')))
+            !=sorted(markers) or lines.count('NW21_PROBE_ASSETS=verified hardware:not_run')!=1 or
+            any(line.startswith('NW21_POST_STAGE_PLAN=') for line in lines)):
+        raise ValueError('unexpected linked delta inventory')
+    (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
+    # Unlike observational split diagnostics, this candidate may not go to
+    # hardware unless its uninstrumented exact software control qualifies.
+    try:
+        start=time.monotonic()
+        result=subprocess.run([str(probe),'--probe-post-ab-row-warp'],cwd=ROOT,text=True,
+                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120)
+    except subprocess.TimeoutExpired as timeout:
+        print(timeout.stdout or '',flush=True)
+        raise RuntimeError('AB row software control did not complete') from timeout
+    timings.append({'stage':'warp-post-ab-row','seconds':round(time.monotonic()-start,3)})
+    print(result.stdout,flush=True)
+    result.check_returncode()
+    post['warp']=post_ab_row_warp_result(result.stdout)
+    print('NW21_POST_AB_ROW_WARP_RESULT='+json.dumps(post['warp'],separators=(',',':')),flush=True)
+    shutil.copyfile(probe,out/probe.name)
+    receipt.update(scope='post_ab_row',post_probe=post,profiles={
+        '2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
+    publish_delivery(out,run,timings,receipt,'nw21-post-ab-row.md')
+
 def post_primary_warp_result(output,cue):
     """Bind the actual software result, including exact or divergent FP32."""
     lines=output.splitlines()
@@ -450,6 +530,7 @@ if __name__=='__main__':
     mode.add_argument('--post-tap-warp',action='store_true',help='Run the sealed sparse diagnostic on WARP')
     mode.add_argument('--post-ab-packet',action='store_true',help='Stage only the uninstrumented AB packet diagnostic')
     mode.add_argument('--post-ab-packet-warp',action='store_true',help='Run the sealed AB packet control on WARP')
+    mode.add_argument('--post-ab-row',action='store_true',help='Validate WARP parity and stage the AB fused row candidate')
     a=p.parse_args()
     if a.post_primary_warp:
         if a.dxc is not None: p.error('--post-primary-warp uses the already sealed player')
@@ -460,6 +541,9 @@ if __name__=='__main__':
     elif a.post_ab_packet_warp:
         if a.dxc is not None: p.error('--post-ab-packet-warp uses the already sealed player')
         run_post_ab_packet_warp(a.head)
+    elif a.post_ab_row:
+        if not a.dxc: p.error('--post-ab-row requires the pinned DXC')
+        build_post_ab_row(a.head,a.dxc)
     elif a.post_split or a.post_taps or a.post_ab_packet:
         if a.dxc is None:
             p.error('the post split or tap build requires pinned --dxc')

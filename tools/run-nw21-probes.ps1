@@ -95,16 +95,19 @@ $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('c_br
 $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
 $postStage=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_split_stage_diagnosis'
 $postTap=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_primary_tap_diagnosis'
+$postRow=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_ab_row'
 $postPacket=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_ab_packet_diagnosis'
 $postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis','post_primary_tap_diagnosis','post_ab_packet_diagnosis')
-$heights = if($focus -or $playback -or $preHeight -or $postSplit) { @(2160) } else { @(1080,1440,2160) }
-foreach($h in $heights) {
-    $profile="${h}p"
-    $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
-    $digest=if($playback) { $receipt.profiles.$profile.shipping_exe_sha256 } else { $receipt.profiles.$profile.probe_exe_sha256 }
-    if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-NW21Sha256 $bin) -ine $digest) { throw "$h executable does not match the build receipt" }
+$heights = if($focus -or $playback -or $preHeight -or $postSplit -or $postRow) { @(2160) } else { @(1080,1440,2160) }
+if(-not $postRow) {
+    foreach($h in $heights) {
+        $profile="${h}p"
+        $bin=if($playback) { Join-Path $root 'the-cube.exe' } else { Join-Path $root "nw_cube_probe_${h}p.exe" }
+        $digest=if($playback) { $receipt.profiles.$profile.shipping_exe_sha256 } else { $receipt.profiles.$profile.probe_exe_sha256 }
+        if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-NW21Sha256 $bin) -ine $digest) { throw "$h executable does not match the build receipt" }
+    }
 }
-if($PresentMon) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
+if($PresentMon -and -not $postRow) { $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path }
 $runName = 'nw21-result-' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $work = (New-Item -ItemType Directory -Path (Join-Path $root $runName)).FullName
 $return = (New-Item -ItemType Directory -Path (Join-Path $work 'return')).FullName
@@ -140,15 +143,16 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
             ($postTap -and $Arguments[0] -ceq '--probe-post-primary-taps') -or
             ($postPacket -and $Arguments[0] -ceq '--probe-post-ab-packet')
         if($paired) { return $lines }
-        if($preHeight -or $postSplit) {
-            $arm=$Arguments[2]
-            $baseArm=if($postSplit) { 'post-baseline' } else { 'pre-height-baseline' }
+        if($preHeight -or $postSplit -or $postRow) {
+            $arm=if($postRow) { $Arguments[1] } else { $Arguments[2] }
+            $baseArm=if($postSplit -or $postRow) { 'post-baseline' } else { 'pre-height-baseline' }
             $expected=@()
             if($arm -cne $baseArm) {
-                $key=$Arguments[1]
-                $map=if($postSplit) { $receipt.post_probe.cues.$key.variants } else { $receipt.height_probe.cues.$key.variants }
+                $key=if($postRow) { 'post-ab' } else { $Arguments[1] }
+                $map=if($postSplit -or $postRow) { $receipt.post_probe.cues.$key.variants } else { $receipt.height_probe.cues.$key.variants }
                 $expected=@($map.PSObject.Properties | Where-Object { $_.Name -clike "${arm}:*" })
-                if($expected.Count -ne 2) { throw "$Case lacks the expected DXIL identities" }
+                $deltaCount=if($postRow) { 1 } else { 2 }
+                if($expected.Count -ne $deltaCount) { throw "$Case lacks the expected DXIL identities" }
             }
             $package=$receipt.profiles.'2160p'.production_nwp_sha256
             $idLine="NW21_DIAGNOSTIC_VARIANT=$arm baseline_package_sha256:$package modified_shaders:$($expected.Count)"
@@ -160,18 +164,19 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
                 $delta="NW21_SHADER_DELTA=id:$slot from:$($record.Value.ordinary) to:$($record.Value.replacement)"
                 if(@($lines -ceq $delta).Count -ne 1) { throw "$Case has a stale or incorrect shader replacement" }
             }
-            if($postSplit) {
+            if($postSplit -or $postRow) {
                 $native=@($lines -cmatch '^NW21_NATIVE=')
                 $adapter=@($lines -cmatch '^NW21_ADAPTER=')
-                $cue=$receipt.post_probe.cues.($Arguments[1])
-                $firstTick=if($Arguments[0] -ceq '--verify-post-split') { $cue.sequence[0] } else { $cue.tick }
+                $key=if($postRow) { 'post-ab' } else { $Arguments[1] }
+                $cue=$receipt.post_probe.cues.$key
+                $firstTick=if($Arguments[0] -cin @('--verify-post-split','--verify-post-ab-row')) { $cue.sequence[0] } else { $cue.tick }
                 $geometry='^NW21_NATIVE=tick:'+$firstTick+' render:3840x2160 output_rgba32f_bytes:132710400 display:3840x2160 backbuffer:3840x2160 buffer_count:\d+ dxgi_source:3840x2160 client:3840x2160 .* monitor_contains_client:1 native_extent:1 presented:[1-9]\d* package_sha256:'+$package+'$'
                 if($native.Count -ne 1 -or $native[0] -cnotmatch $geometry -or $adapter.Count -ne 1 -or
                    $adapter[0] -cnotmatch '^NW21_ADAPTER=(vendor:[0-9A-F]{4} device:[0-9A-F]{4} name:".*" driver:[^ ]+) software:0 ') {
                     throw "$Case is not the native hardware UHD probe at the admitted tick"
                 }
                 $identity=$Matches[1]
-                if(($postStage -or $postTap -or $postPacket) -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
+                if(($postStage -or $postTap -or $postPacket -or $postRow) -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
                     throw "$Case does not use the adapter and driver of the retained ordinary measurement"
                 }
                 if($script:postAdapterIdentity -and $identity -cne $script:postAdapterIdentity) {
@@ -424,7 +429,7 @@ function Invoke-PreHeight {
         }
     }
 }
-function Add-PostSplitTimings([string[]]$Lines,[string]$Case,$Cue,[bool]$Split) {
+function Add-PostSplitTimings([string[]]$Lines,[string]$Case,$Cue,[bool]$Split,[bool]$Publish=$true) {
     $tick=[long]$Cue.tick
     $inst=[long]$Cue.primary.instruction
     $shader=[int]$Cue.primary.shader
@@ -496,30 +501,40 @@ function Add-PostSplitTimings([string[]]$Lines,[string]$Case,$Cue,[bool]$Split) 
             instruction=[long]$fields[1];shader=[int]$fields[2];count=$v.Count;
             median_ms=$v[3];min_ms=$v[0];max_ms=$v[6]}
     }
-    foreach($row in $rows) { $summary.Add($row) }
+    if($Publish) { foreach($row in $rows) { $summary.Add($row) } }
     return $rows
 }
-function Add-PostSplitParity([string[]]$Baseline,[string[]]$Candidate,[string]$Key,$Cue) {
+function Add-PostSplitParity([string[]]$Baseline,[string[]]$Candidate,[string]$Key,$Cue,[bool]$Row=$false) {
     $seq=@($Cue.sequence)
     if($seq.Count -ne 6 -or $seq[2] -ne $Cue.tick -or $seq[5] -ne $Cue.tick -or
        $seq[0]+1 -ne $seq[1] -or $seq[3]+1 -ne $seq[4] -or
        $seq[1] -ge $Cue.tick -or $Cue.tick -ge $seq[3]) { throw "$Key invalid parity window" }
-    $a=@($Baseline -cmatch '^NW21_POST_SPLIT_HASH=')
-    $b=@($Candidate -cmatch '^NW21_POST_SPLIT_HASH=')
+    $prefix=if($Row) { 'NW21_POST_AB_ROW_HASH' } else { 'NW21_POST_SPLIT_HASH' }
+    $a=@($Baseline -cmatch ('^'+$prefix+'='))
+    $b=@($Candidate -cmatch ('^'+$prefix+'='))
     if($a.Count -ne 6 -or $b.Count -ne 6) { throw "$Key incomplete full-frame parity sequence" }
     $same=$true;$firstA='';$firstB=''
+    $distinctAB=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     for($i=0;$i -lt 6;$i++) {
-        $pattern="^NW21_POST_SPLIT_HASH=index:$i tick:$($seq[$i]) rgba8_sha256:([a-f0-9]{64})$"
+        $pattern="^${prefix}=index:$i tick:$($seq[$i]) rgba8_sha256:([a-f0-9]{64})$"
         $x=[regex]::Match($a[$i],$pattern)
         $y=[regex]::Match($b[$i],$pattern)
         if(-not $x.Success -or -not $y.Success) { throw "$Key invalid full-frame parity row $i" }
         $before=$x.Groups[1].Value;$after=$y.Groups[1].Value
         if($i -eq 2) { $firstA=$before;$firstB=$after }
         $equal=$before -ceq $after
-        $same=$same -and $equal -and ($i -ne 5 -or ($before -ceq $firstA -and $after -ceq $firstB))
-        $summary.Add([ordered]@{kind='post_split_parity';cue=$Key;index=$i;tick=$seq[$i];
-            ordinary=$before;split=$after;equal=$equal})
+        $reentrySame=$i -ne 5 -or ($before -ceq $firstA -and $after -ceq $firstB)
+        $same=$same -and $equal -and $reentrySame
+        if($Row) {
+            if($i -ge 1 -and $i -le 3) { $null=$distinctAB.Add($before) }
+            $summary.Add([ordered]@{kind='post_ab_row_parity';cue=$Key;index=$i;tick=$seq[$i];
+                ordinary=$before;row=$after;equal=$equal;reentry_exact=$reentrySame})
+        } else {
+            $summary.Add([ordered]@{kind='post_split_parity';cue=$Key;index=$i;tick=$seq[$i];
+                ordinary=$before;split=$after;equal=$equal})
+        }
     }
+    if($Row -and $distinctAB.Count -lt 2) { throw "$Key parity is vacuous within the AB cue" }
     return $same
 }
 function Assert-PostSplitWitnessIdentity([string[]]$Lines,[string]$Key,$Cue,[string]$Package,$Gpu) {
@@ -994,6 +1009,82 @@ function Invoke-PostABPacket {
     $lines=Invoke-Cube 2160 'post-ab-producer-packet' @('--probe-post-ab-packet','--hardware') $false $false
     Add-PostABPacketWitness $lines $cue $package
 }
+function Invoke-PostABRow {
+    if($PresentMon -or $KeepFullFrames) { throw 'This focused AB row bundle uses neither PresentMon nor frame dumps' }
+    $key='post-ab'
+    $package=$receipt.profiles.'2160p'.production_nwp_sha256
+    $cue=$receipt.post_probe.cues.$key
+    $software=$receipt.post_probe.warp
+    $canary='post-ab-row:169'
+    $variants=@($cue.variants.PSObject.Properties)
+    $original='91ae516a0ce67441837192810fd970711f6cf704a8194d3957da7b4c94b32264'
+    $schedule=@(foreach($op in $cue.dispatches) { "$($op.instruction)/$($op.shader)" }) -join ','
+    if($package -cne 'cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af' -or
+       $receipt.post_probe.ordinary_package_sha256 -cne $package -or
+       ($receipt.profiles.PSObject.Properties.Name -join ',') -cne '2160p' -or
+       ($receipt.post_probe.cues.PSObject.Properties.Name -join ',') -cne $key -or
+       $cue.index -ne 10 -or $cue.tick -ne 7273384 -or $cue.primary.instruction -ne 636 -or $cue.primary.shader -ne 169 -or
+       ($cue.sequence -join ',') -cne '7076586,7076587,7273384,7734874,7734875,7273384' -or
+       $cue.present -ne 677 -or
+       $schedule -cne '632/170,634/171,636/169,639/172,642/173,645/174,648/175,651/176,654/177,657/178,660/179,663/180,666/181,669/182,676/228' -or
+       $variants.Count -ne 1 -or $variants[0].Name -cne $canary -or
+       $variants[0].Value.ordinary -cne $original -or
+       $variants[0].Value.replacement -cnotmatch '^[a-f0-9]{64}$' -or
+       $variants[0].Value.replacement -ceq $original) {
+        throw 'AB row bundle is not bound to the exact native cue and single shader 169 replacement'
+    }
+    if($receipt.post_probe.diagnostic_only -isnot [bool] -or -not $receipt.post_probe.diagnostic_only -or
+       $receipt.post_probe.additional_dispatches -ne 0 -or $receipt.post_probe.additional_uav_barriers -ne 0 -or
+       $receipt.post_probe.additional_working_buffer_bytes -ne 0 -or
+       $software.cue -cne 'c_post_ab' -or $software.tick -ne $cue.tick -or $software.scope -cne 'native-WARP-primary' -or
+       ($software.strip -join ',') -cne '3840,128' -or $software.exact -isnot [bool] -or -not $software.exact -or
+       $software.ordinary_hits -le 0 -or $software.ordinary_hits -gt (3840*128) -or
+       $software.ordinary_hits -ne $software.row_hits -or $software.driver -cnotmatch '^[^\s]+$' -or
+       $software.image_sha256 -cnotmatch '^[a-f0-9]{64}$' -or $software.normals_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'AB row bundle lacks qualified exact nonempty native WARP proof or changes the ordinary schedule'
+    }
+    $bin=Join-Path $root 'nw_cube_probe_2160p.exe'
+    $digest=$receipt.profiles.'2160p'.probe_exe_sha256
+    if($digest -cnotmatch '^[a-f0-9]{64}$' -or (Get-NW21Sha256 $bin) -cne $digest) {
+        throw 'UHD AB row executable does not match the build receipt'
+    }
+    $base='post-baseline';$row='post-ab-row'
+    $a=Invoke-Cube 2160 'post-ab-row-parity-ordinary' @('--verify-post-ab-row',$base)
+    $b=Invoke-Cube 2160 'post-ab-row-parity-candidate' @('--verify-post-ab-row',$row)
+    if(-not (Add-PostSplitParity $a $b $key $cue $true)) {
+        throw 'AB row full-frame or re-entry parity failed; no GPU performance comparison accepted'
+    }
+
+    # Counterbalance process order. Keep all comparisons private until four
+    # complete timestamp receipts have passed, so no partial speed claim can escape.
+    $accepted=@{}
+    foreach($label in @('A1','B1','B2','A2')) {
+        $mode=if($label.StartsWith('A')) { $base } else { $row }
+        $case="post-ab-row-$label"
+        $lines=Invoke-Cube 2160 $case @('--profile-post-ab-row',$mode)
+        $timings=@(Add-PostSplitTimings $lines $case $cue $false $false)
+        $frame=@($timings | Where-Object stage -ceq 'frame')
+        $primary=@($timings | Where-Object { $_.stage -ceq 'dispatch' -and $_.instruction -eq 636 -and $_.shader -eq 169 })
+        if($frame.Count -ne 1 -or $primary.Count -ne 1 -or $frame[0].min_ms -le 0 -or $primary[0].min_ms -le 0) {
+            throw "$case missing positive whole-frame or AB primary timestamps"
+        }
+        $accepted[$label]=@($frame[0],$primary[0])
+    }
+    foreach($label in @('A1','B1','B2','A2')) {
+        foreach($timing in $accepted[$label]) {
+            $timing.kind='post_ab_row_gpu_ms'
+            $summary.Add($timing)
+        }
+    }
+    for($stage=0;$stage -lt 2;$stage++) {
+        $summary.Add([ordered]@{kind='post_ab_row_comparison';tick=$cue.tick;stage=$accepted.A1[$stage].stage;
+            shader=$accepted.A1[$stage].shader;sample_count_per_process=7;warmups_per_process=2;
+            paired_ab_percent=100.0*($accepted.A1[$stage].median_ms-$accepted.B1[$stage].median_ms)/$accepted.A1[$stage].median_ms;
+            paired_ba_percent=100.0*($accepted.A2[$stage].median_ms-$accepted.B2[$stage].median_ms)/$accepted.A2[$stage].median_ms;
+            metric='GPU timestamps, not display pacing';full_display_and_reentry_parity=$true})
+    }
+}
+
 function Invoke-PostSplit {
     if($PresentMon -or $KeepFullFrames) { throw 'This focused bundle uses neither PresentMon nor frame dumps' }
     if($receipt.post_probe.ordinary_package_sha256 -cne $receipt.profiles.'2160p'.production_nwp_sha256) {
@@ -1146,6 +1237,11 @@ function Add-BreakFailureWitness {
     }
 }
 try {
+    if($postRow) {
+        Invoke-PostABRow
+        $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
+        return
+    }
     if($postPacket) {
         Invoke-PostABPacket
         $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
