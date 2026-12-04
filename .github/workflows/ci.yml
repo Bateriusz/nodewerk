@@ -552,7 +552,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
     - name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '95498289495d2ce316c89b8a9ed59e1d73c264a3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
@@ -572,7 +572,7 @@ jobs:
         powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '95498289495d2ce316c89b8a9ed59e1d73c264a3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
       with:
         name: the-cube-nw21-whole-uhd-${{ github.event.pull_request.head.sha }}
         path: build/cube-whole-uhd-delivery/

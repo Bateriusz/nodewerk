@@ -198,3 +198,7 @@ src/cube/whole_uhd_batch.inl text eol=lf
 tests/test_nw20_whole_uhd_batch.py text eol=lf
 tools/nw21_whole_uhd_batch.py text eol=lf
 tools/run-nw21-whole-uhd.ps1 text eol=lf
+
+# Byte-stable native UHD production promotion.
+tools/nw21_whole_uhd_promotion.py text eol=lf
+tests/test_nw20_whole_uhd_promotion.py text eol=lf

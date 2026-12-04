@@ -157,3 +157,51 @@ def test_caption_identity_rejects_atlas_only_or_any_unrelated_change(monkeypatch
     package.shaders[0]["blob_sha256"] = "different QHD AO"
     with pytest.raises(ValueError, match="outside the exact title and shader scope"):
         identity.verify_captioned("1440p", b"encoded")
+
+
+def test_captioned_uhd_requires_old_and_new_slots_and_pins_all_remaining_bytes(monkeypatch):
+    promotion=identity.whole_rtx
+    blobs={i:bytes([i]) for i in range(1,229)}
+    entries={i:entry for i,(entry,_) in promotion.QUALIFIED.items()}
+    previous={i:identity.digest(blobs[i]) for i in identity.MEASURED}
+    current={i:(entry,identity.digest(blobs[i])) for i,entry in entries.items()}
+    atlas=b"the exact approved UHD atlas"
+    package=SimpleNamespace(
+        audio_song=b"B",
+        shaders=[SimpleNamespace(shader_id=i,entry_point=entries.get(i,"CSMain"),blob=data)
+                 for i,data in blobs.items()],
+        parameters=[SimpleNamespace(parameter_id=8,name="nw.buffer.init.8",type="film_overlay_v1",value=atlas)],
+        frame=[{"op":"present","resource":2}],
+    )
+    def summary():
+        return {"capability":{"compiler_fingerprint":"a","profile_fingerprint":"b"},
+                "frame":deepcopy(package.frame),
+                "shaders":[{"shader_id":s.shader_id,"entry_point":s.entry_point,
+                            "blob_sha256":identity.digest(s.blob),"blob_size":len(s.blob)}
+                           for s in package.shaders]}
+    package.to_dict=summary
+    monkeypatch.setattr(identity.cube.nwp_package,"decode_package",lambda _:package)
+    monkeypatch.setattr(identity,"MEASURED",previous)
+    monkeypatch.setattr(identity,"CAPTION_ATLAS",{"2160p":identity.digest(atlas)})
+    monkeypatch.setattr(identity,"BASE_SCORE",identity.digest(package.audio_song))
+    monkeypatch.setattr(promotion,"QUALIFIED",current)
+    monkeypatch.setattr(promotion,"UNCHANGED_PROJECTION",identity.unchanged_projection(package,current))
+    monkeypatch.setattr(promotion,"PROMOTED_NWP",identity.digest(b"sealed"))
+    assert identity.verify_captioned("2160p",b"sealed")=={**previous,**{i:s for i,(_,s) in current.items()}}
+
+    for slot, message in ((71,"exact four"),(85,"exact 17"),(128,"exact 17"),
+                          (127,"outside the 17"),(183,"outside the 17")):
+        package.shaders[slot-1].blob=b"not licensed by this qualification"
+        with pytest.raises(ValueError,match=message):
+            identity.verify_captioned("2160p",b"sealed")
+        package.shaders[slot-1].blob=blobs[slot]
+    package.shaders[84].entry_point="CSMain"
+    with pytest.raises(ValueError,match="exact 17"):
+        identity.verify_captioned("2160p",b"sealed")
+    package.shaders[84].entry_point=entries[85]
+    package.frame[0]["resource"]=7
+    with pytest.raises(ValueError,match="outside the 17"):
+        identity.verify_captioned("2160p",b"sealed")
+    package.frame[0]["resource"]=2
+    with pytest.raises(ValueError,match="exact promoted Windows package"):
+        identity.verify_captioned("2160p",b"resealed with different bytes")

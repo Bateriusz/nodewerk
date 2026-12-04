@@ -302,6 +302,19 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     # One compilation transaction; reusable identical entry/source pairs
     # compile once, against a scoped deterministic DXC/cache identity.
     keys=[(s.hlsl_sha256,s.entry_point,s.target) for s in generated]
+    fingerprint={
+        "graph":identity.digest,"dxil":version,"optimization":optimization,
+        "scenes":[c.sources for c in film.clips],
+        "shaders":keys,"overlay_sha256":sha256(atlas).hexdigest(),
+        "score_sha256":sha256(film.score).hexdigest(),
+    }
+    promoted=False
+    if render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
+        import nw21_whole_uhd_promotion as measured
+        generated,promoted=measured.specialize(generated,fingerprint,frame,resources,parameters)
+        if promoted:
+            keys=[(s.hlsl_sha256,s.entry_point,s.target) for s in generated]
+            fingerprint["shaders"]=keys
     unique={k:s for k,s in zip(keys,generated,strict=True)}
     cache=compiler.ShaderCache(cache_dir)
     def compile_entry(pair):
@@ -332,12 +345,6 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
                      unique_shader_sources=len(results))
     shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,compiled[key],1,FAMILY,*s.thread_group)
              for i,(s,key) in enumerate(zip(generated,keys,strict=True),1)]
-    fingerprint={
-        "graph":identity.digest,"dxil":version,"optimization":optimization,
-        "scenes":[c.sources for c in film.clips],
-        "shaders":keys,"overlay_sha256":sha256(atlas).hexdigest(),
-        "score_sha256":sha256(film.score).hexdigest(),
-    }
     cap=nwp.CapabilityRecord(**nwp.derive_capability_requirements(resources,init,frame,shaders,[selected]),
                 toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
                 compiler_fingerprint="sha256:v1:"+sha256(nwp.canonical_json_bytes(fingerprint)).hexdigest(),
@@ -350,6 +357,10 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
                          audio_song=film.score,flags=(1 if release else 0)|nwp.AUDIO_EXTENSION_FLAG)
     encoded=nwp.encode_package(model)
     nwp.decode_package(encoded,allow_dev=not release)
+    if promoted and version==measured.REFERENCE_DXC:
+        measured.verify_compiled(model)
+        require(measured.digest(encoded)==measured.PROMOTED_NWP,
+                "native UHD output differs from the exact qualified Windows production package")
     return encoded,len(unique),len(shaders),maximum
 
 

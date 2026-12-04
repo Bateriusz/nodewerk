@@ -9,6 +9,7 @@ import re
 
 import cube_delivery as cube
 from nw21_shipping_identity import BASE_SCORE, NWP_CONTROLS, unchanged_projection
+import nw21_whole_uhd_promotion as whole_rtx
 
 # These are DIAGNOSTICS 15 production candidates, not optional runtime probes.
 # The verified D15 shipping-package baseline is from archive 15836321894.
@@ -35,6 +36,11 @@ CAPTION_ATLAS = {
     "1080p": "486f1acfb695d424483e02ab9262b19af3b8c25aeaa9f7451b312007f3968915",
     "1440p": "68f529f282fd4fa26e17ed14d5d1d7bcabccfab26f8508eb67c114a873e5d202",
     "2160p": "4f77d4ec79b726484522c0214eb1d21915e95e14030e56a77c183e90e57146a0",
+}
+# Once captioned the two smaller production packages are now full byte pins.
+CAPTIONED_CONTROLS = {
+    "1080p": "43d943d14dea0fdaa4d6091b309e4d80623125b3dc4ea7658837f0e6b471d087",
+    "1440p": "4c78808bc8852ccd1239ce343977814d457bdd0251b2bc0901d0edf9dac0bfde",
 }
 
 
@@ -92,10 +98,17 @@ def verify_captioned(profile, raw):
     if digest(atlas) != CAPTION_ATLAS[profile]:
         raise ValueError(f"{profile}: the linked atlas does not contain the exact approved titles")
     exact_score(package)
-    promoted = qualified_uhd(package) if profile == "2160p" else {}
-    if without_atlas(package, promoted) != PRE_CAPTION_WITHOUT_ATLAS[profile]:
+    if profile == "2160p":
+        earlier = qualified_uhd(package)
+        promoted = whole_rtx.verify_compiled(package)
+        if unchanged_projection(package, whole_rtx.QUALIFIED) != whole_rtx.UNCHANGED_PROJECTION:
+            raise ValueError("2160p linked player changed outside the 17 whole-film shader payloads")
+        if digest(raw) != whole_rtx.PROMOTED_NWP:
+            raise ValueError("2160p linked player differs from the exact promoted Windows package")
+        return {**earlier, **promoted}
+    if without_atlas(package, {}) != PRE_CAPTION_WITHOUT_ATLAS[profile]:
         raise ValueError(f"{profile}: linked player differs outside the exact title and shader scope")
-    return promoted
+    return {}
 
 
 def verify(build, revision, *, pre_caption=False):
@@ -126,17 +139,24 @@ def verify(build, revision, *, pre_caption=False):
             changes = verify_captioned(profile, raw)
             if profile == "2160p":
                 promoted = changes
+            elif package_sha != CAPTIONED_CONTROLS[profile]:
+                raise ValueError(f"{profile}: the linked captioned control package is not byte-identical")
         profiles[profile] = {"render_extent": list(extent), "file": name,
                              "package_sha256": package_sha, "executable_sha256": exe_sha}
 
-    return {"revision": revision, "baseline_reference_head": BASELINE_HEAD,
-            "baseline_package_sha256": BASELINE_NWP, "reference_artifact": REFERENCE_ARTIFACT,
+    return {"revision": revision,
+            "baseline_reference_head": BASELINE_HEAD if pre_caption else whole_rtx.REFERENCE_HEAD,
+            "baseline_package_sha256": BASELINE_NWP if pre_caption else whole_rtx.BASELINE_NWP,
+            "reference_artifact": REFERENCE_ARTIFACT if pre_caption else whole_rtx.REFERENCE_ARTIFACT,
             "pre_caption_uhd_projection_sha256": BASELINE_PROJECTION,
-            "caption_normalized_package_projection_sha256": None if pre_caption else PRE_CAPTION_WITHOUT_ATLAS,
-            "unchanged_shader_count": 224, "promoted_uhd_dxil_sha256": promoted,
-            "score_sha256": BASE_SCORE, "profiles": profiles,
+            "caption_normalized_package_projection_sha256": None if pre_caption else
+                {p: PRE_CAPTION_WITHOUT_ATLAS[p] for p in CAPTIONED_CONTROLS},
+            "whole_uhd_unchanged_projection_sha256": None if pre_caption else whole_rtx.UNCHANGED_PROJECTION,
+            "unchanged_shader_count": 224 if pre_caption else 211,
+            "promoted_uhd_dxil_sha256": promoted, "score_sha256": BASE_SCORE, "profiles": profiles,
             "title_atlas_sha256": None if pre_caption else CAPTION_ATLAS,
-            "pre_caption_control_sha256": NWP_CONTROLS}
+            "pre_caption_control_sha256": NWP_CONTROLS,
+            "captioned_control_sha256": None if pre_caption else CAPTIONED_CONTROLS}
 
 
 def main():

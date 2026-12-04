@@ -129,6 +129,7 @@ def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
                " && github.repository == 'Bateriusz/nodewerk'"
                " && github.event.pull_request.head.repo.full_name == github.repository"
                " && github.head_ref == 'nw21/native-cube-resolution-profiles'"
+               " && github.event.pull_request.head.sha == '95498289495d2ce316c89b8a9ed59e1d73c264a3'"
                " && fromJSON(needs.plan.outputs.plan).cube_player"
                + "".join(f" && fromJSON(needs.plan.outputs.plan).cube_target.profiles[{i}] == '{profile}'"
                          for i,profile in enumerate(("1080p","1440p","2160p"))))

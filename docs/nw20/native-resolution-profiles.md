@@ -57,6 +57,26 @@ are 33,177,600 / 59,098,288 B at Full HD, 58,982,400 / 105,063,088 B at QHD,
 and 132,710,400 / 236,391,088 B at UHD. Allocation alignment, swap buffers,
 readbacks, code and device state add to those numbers.
 
+## Qualified exact UHD shader promotion
+
+The unchanged canonical 3840x2160 Cube uses the native shader code qualified
+in the [whole-film RTX result](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7423650031).
+The ordinary export changes only the 17 measured DXIL slots: three
+partition DoF depth traversals, the signed-height producer/consumer pair
+for the later `c_break` depth pass, and 12 active UHD SSAO filters. The
+four previously qualified primary shaders, the `c_break` main traversal
+cache, `c_post_c` primary, all resource sizes and scheduling, titles and
+score B are unchanged. Full HD and QHD retain their exact prior packages.
+Edits to the graph, linked scenes, resource sizes, or frame schedule do
+not use this exact preset.
+
+The production pre-upload check pins each replacement to the qualified
+entry and compiled bytes, checks all 211 remaining UHD shaders and other
+package content, and requires the complete expected Windows package.
+The prior diagnostic checked 105 full-display hashes across all 15 cues
+and a complete paired playback on the RTX 5070 Ti. That qualification is
+for the exact measured shaders, not a general frame rate or scanout claim.
+
 ## Native validation and playback
 
 Use a Windows display mode that exposes the complete native profile on one
