@@ -91,7 +91,8 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert windows.count(command)==1  # frozen no-profiles delivery branch
     assert "--native-root" not in ci and "tools/nw20_player_assets.py" not in ci
     section=windows.split("- name: Export one editable Cube production",1)[1].split("- name: Seal native-common payload",1)[0]
-    legacy,current=section.split("- name: Export three native profiles",1)
+    legacy,releases=section.split("- name: Export three native profiles",1)
+    current=releases.split("- name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic",1)[0]
     assert legacy.count("&& !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]")==4
     assert "export $selected.graph" in current and "--render-profile $renderProfile --cache-dir build/cube-profile-cache" in current
     assert current.count("--build --preset nw07-release")==1
@@ -108,6 +109,46 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert "payload.py seal cube-player" in section
     assert all("name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in value for value in (section,verdict))
     assert verdict.index("payload.py verify cube-player")<verdict.index("cube_delivery.py verify")<verdict.index("product_plan.py verdict")
+
+
+def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    windows=ci.split("\n  windows-production:\n",1)[1].split("\n  windows-authoring:\n",1)[0]
+    marker="\n    - name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic\n"
+    assert windows.count(marker)==1
+    ordinary,follow=windows.split(marker,1)
+    optional,history=follow.split("    # Separate temporary physical-probe delivery;",1)
+    assert ordinary.rsplit("\n    - uses: actions/upload-artifact@v4\n",1)[1].endswith(
+        '        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan).revision }}\n'
+        "        path: build/cube-delivery-2160p/\n"
+        "        if-no-files-found: error\n"
+        "        retention-days: 7")
+    assert optional.count("    - uses: actions/upload-artifact@v4\n")==1
+    build,upload=optional.split("    - uses: actions/upload-artifact@v4\n",1)
+    condition=("github.event_name == 'pull_request' && github.event.pull_request.number == 70"
+               " && github.repository == 'Bateriusz/nodewerk'"
+               " && github.event.pull_request.head.repo.full_name == github.repository"
+               " && github.head_ref == 'nw21/native-cube-resolution-profiles'"
+               " && fromJSON(needs.plan.outputs.plan).cube_player"
+               + "".join(f" && fromJSON(needs.plan.outputs.plan).cube_target.profiles[{i}] == '{profile}'"
+                         for i,profile in enumerate(("1080p","1440p","2160p"))))
+    for step in (build,upload):
+        assert [line.strip() for line in step.splitlines() if line.strip().startswith("if:")]==[f"if: {condition}"]
+    assert [line.strip() for line in build.splitlines() if "--build" in line]==[
+        "cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2"]
+    assert "prepare --assets build/cube-assets-2160p --output $assets --dxc $dxc" in build
+    assert '-DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"' in build
+    assert "seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle" in build
+    assert build.index(" -SelfTest")<build.index(" -VerifyBundle")
+    assert "--whole-uhd-" not in build and "nodewerkc.py export" not in build
+    assert upload.splitlines()[1:]==[
+        "      with:",
+        "        name: the-cube-nw21-whole-uhd-${{ github.event.pull_request.head.sha }}",
+        "        path: build/cube-whole-uhd-delivery/",
+        "        if-no-files-found: error",
+        "        retention-days: 7",
+    ]
+    assert "tools/ci/nw21_probe_delivery.py --head" in history
 
 
 def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine_coverage(tmp_path):
