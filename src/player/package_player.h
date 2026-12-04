@@ -26,6 +26,11 @@
 
 namespace nw::player {
 
+enum class PostSplitWitness {
+    None, WarpPrimaryStrip, HardwareStagePrefix,
+    WarpTapPrimary, HardwareTapPrimary, WarpTapProducer, HardwareTapProducer,
+};
+
 struct PlayerConfig {
     const char* window_title = "Nodewerk NW-04 Player";
     std::uint32_t width = 1280u;
@@ -51,6 +56,21 @@ struct PlayerConfig {
     // adapter for native lifecycle and D3D12-validation execution.  Hardware
     // qualification never sets this flag.
     bool allow_software_adapter = false;
+#if NW_PACKAGE_AUDIO
+    // Opt-in headless diagnostic prefix. Leave all barriers and present-resource
+    // bookkeeping in place while omitting later shader dispatches.
+    std::uint32_t diagnostic_dispatch_cutoff = UINT32_MAX;
+    bool diagnostic_software_adapter_only = false;
+    // Opt-in native UHD Cube probe: the named primary records real
+    // intersections into its existing UAVs; the spare shader shades those
+    // records in a second dispatch. UINT32_MAX leaves the schedule untouched.
+    std::uint32_t diagnostic_post_split_instruction = UINT32_MAX;
+    // WARP executes only a primary strip with original 3840x2160 coordinates;
+    // the hardware prefix always executes all native groups through its cutoff.
+    static constexpr std::uint32_t post_primary_witness_group_rows = 16u;
+    static constexpr std::uint32_t post_primary_tap_group_rows = 17u;
+    PostSplitWitness diagnostic_post_split_witness = PostSplitWitness::None;
+#endif
     // Diagnostic seam: force IDXGISwapChain3::Present to fail after the frame
     // command list has been submitted, exercising retirement-fence handling.
     bool simulate_presentation_failure = false;
@@ -138,6 +158,18 @@ struct PlayerAllocationStats {
     bool post_initialization_allocation_violation = false;
 };
 
+#if NW_PACKAGE_AUDIO
+// Measured native resources, never a copy of the requested PlayerConfig.
+// A DXGI process budget/usage sample may be unavailable even on a real device.
+struct NativePresentationSnapshot {
+    std::uint64_t output_buffer_bytes = 0, display_width = 0, backbuffer_width = 0;
+    std::uint32_t display_height = 0, backbuffer_height = 0, buffer_count = 0;
+    std::uint32_t source_width = 0, source_height = 0;
+    std::uint64_t local_usage = 0, local_budget = 0;
+    bool local_memory_queried = false, software_adapter = false;
+};
+#endif
+
 struct PlatformState;
 
 class PackagePlayer {
@@ -157,10 +189,15 @@ public:
     ExitCode renderAtTick(std::uint64_t tick);
 #if NW_PACKAGE_AUDIO
     void* playback_window_handle() const noexcept;
+    bool queryNativePresentation(NativePresentationSnapshot& out) const noexcept;
 #endif
     // Reads back the exact resource target of frame.present.  Diagnostic/
     // qualification only; returns the bytes written by the package shader.
     ExitCode readbackPresentedOutput(std::vector<std::uint8_t>* bytes);
+#if NW_PACKAGE_AUDIO
+    ExitCode readbackDiagnosticBuffer(std::uint32_t id, std::uint64_t offset,
+                                      std::uint64_t length, std::vector<std::uint8_t>* bytes);
+#endif
     // Reads back the player-owned R8G8B8A8 display texture after the offline
     // display pass has converted the package RGBA32F buffer.  This qualifies
     // the actual buffer -> texture presentation stage without changing the
@@ -331,6 +368,8 @@ private:
     bool BuildFrameInstructionPlan();
     ExitCode RunInitializationInstructions();
     ExitCode ExecuteFrameInstructions(std::uint64_t tick);
+    ExitCode ReadbackOutputBuffer(std::uint32_t resource_id, std::uint64_t offset,
+                                  std::uint64_t length, std::vector<std::uint8_t>* bytes);
     std::uint64_t EffectiveTimelineTick(std::uint64_t tick) const noexcept;
     struct FrameSelection {
         std::size_t first = 0u, count = 0u;

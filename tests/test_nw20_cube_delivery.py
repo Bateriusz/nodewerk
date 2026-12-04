@@ -123,3 +123,68 @@ def test_one_packaged_artifact_rejects_mismatched_program_and_extra_packages(tmp
     with pytest.raises(ValueError,match="does not embed"):
         (assets/delivery.PACKAGE).write_bytes(b"not the linked program")
         delivery.stage(plan,ROOT,assets,player,tmp_path/"other-output")
+
+
+    # Exercise exact producer -> PE extraction -> per-role release -> set
+    # consumer for three distinct artifacts, not just registry labels.
+    plan["cube_target"]["profiles"]=list(delivery.CUBE_EXTENTS)
+    with pytest.raises(ValueError,match="missing Cube native profile"):
+        delivery.describe(plan,player.read_bytes(),ROOT)
+    delivered=tmp_path/"delivered"
+    delivered.mkdir()
+    witness,profiles={},[]
+    def observe(data):
+        width,height=witness[data]
+        mask=bytearray(good_atlas)
+        struct.pack_into("<II",mask,20,width,height)
+        scale=height/1080
+        margin=round(61*scale)
+        for i in range(len(intervals)):
+            x=margin-1 if i<8 else width-margin-3
+            struct.pack_into("<II",mask,delivery.CFA1_HEADER.size+i*delivery.CFA1_ROW.size+8,x,round(994*scale))
+        graph=package();graph.parameters[0].value=bytes(mask)
+        for name,value in (("width",width),("height",height)):
+            graph.parameters.append(Record(name="nw05.present."+name,type="uint",phase="initialization",
+                                          component_count=1,value=struct.pack("<I",value)))
+        graph.resources=[Record(resource_id=2,name="output",usage="uav",size_bytes=16*width*height)]
+        return graph
+    monkeypatch.setattr(delivery.nwp_package,"decode_package",observe)
+    for profile,extent in delivery.CUBE_EXTENTS.items():
+        native=profile.encode();witness[native]=extent;profiles.append(profile)
+        player.write_bytes(pe(native))
+        (assets/delivery.PACKAGE).write_bytes(native)
+        description=delivery.describe(plan,player.read_bytes(),ROOT,profile)
+        (assets/"composition.json").write_text(json.dumps({**description,"target":"nw20.the_cube",
+                                               "native_packages":1,"standalone_cue_builds":0,"unique_shader_sources":3}),encoding="utf-8")
+        (assets/"cube_profile_stats.json").write_text(json.dumps({"render_profile":profile,"export_seconds":3.125,
+            "unique_shader_sources":3,"shader_cache_hits":1,"shader_dxil_compiles":2}),encoding="utf-8")
+        logfile=tmp_path/".ninja_log";logfile.write_text("# ninja log v5\n123\t579\t0\tplayer.exe\t123\n")
+        dest=delivered/profile
+        delivery.stage(plan,ROOT,assets,player,dest,profile,logfile)
+        (dest/"ci-payload.json").write_text("{}")
+        assert json.loads((dest/"profile-timing.json").read_bytes())["ninja_link_seconds"]==.456
+        assert delivery.verify(plan,ROOT,dest,profile)["render_output_bytes"]==16*extent[0]*extent[1]
+    result=delivery.verify_set(plan,ROOT,delivered)
+    assert [r["render_profile"] for r in result]==profiles
+    assert len({r["package_sha256"] for r in result})==3
+    (delivered/"2160p").rename(tmp_path/"held")
+    with pytest.raises(ValueError,match="missing or unexpected"):
+        delivery.verify_set(plan,ROOT,delivered)
+    (tmp_path/"held").rename(delivered/"2160p")
+    uhd=delivered/"2160p"/"the-cube-2160p.exe"
+    uhd.write_bytes((delivered/"1080p"/"the-cube.exe").read_bytes())
+    with pytest.raises(ValueError,match="native extent"):
+        delivery.verify_set(plan,ROOT,delivered)
+    desc=observe(b"2160p")
+    desc.resources[0].size_bytes//=4
+    monkeypatch.setattr(delivery.nwp_package,"decode_package",lambda data:desc)
+    with pytest.raises(ValueError,match="native render output buffer size"):
+        delivery.describe(plan,pe(b"2160p"),ROOT,"2160p")
+    desc.parameters[-1].value=struct.pack("<I",1080)
+    with pytest.raises(ValueError,match="presentation dimensions"):
+        delivery.describe(plan,pe(b"2160p"),ROOT,"2160p")
+    with pytest.raises(ValueError,match="no Ninja link duration"):
+        delivery._link_seconds(logfile,tmp_path/"unlinked.exe")
+    with pytest.raises(ValueError,match="compiler/linker measurements"):
+        delivery._stats({"export_seconds":1.0,"ninja_link_seconds":0.1,"unique_shader_sources":3,
+                         "shader_dxil_compiles":1,"shader_cache_hits":3})

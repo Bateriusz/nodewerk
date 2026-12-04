@@ -14,6 +14,106 @@ DEPTH_ORDERS=(("bloom","ao","dof"),("ao","bloom","dof"),("ao","dof","bloom"))
 DOF_ENTRIES=("FilmSurfaceDofDepth","FilmSurfaceDofSeed","FilmSurfaceDofMedium",
              "FilmSurfaceDofQuarter","FilmSurfaceDofBlur","FilmSurfaceDofComposite")
 STAGE_ENTRIES={"ao":ENTRIES[:2],"bloom":ENTRIES[2:],"dof":DOF_ENTRIES}
+AO_PROBES=("baseline","bypass","orientation","taps")
+
+
+def _orientation(x,y,scale,probe):
+    if probe!="orientation":
+        return (int(x/scale)%4)+4*(int(y/scale)%4)
+    # A stable native-pixel hash tests the tiled orientation alone. Reuse
+    # the exact direction bank; no time-varying dithering or sample change.
+    h=((x*0x9e3779b9)^(y*0x85ebca6b))&0xffffffff
+    h=((h^(h>>16))*0x7feb352d)&0xffffffff
+    h=((h^(h>>15))*0x846ca68b)&0xffffffff
+    return (h^(h>>16))&15
+
+
+@lru_cache(maxsize=8)
+def _ao_taps(scale,probe):
+    if probe not in ("taps","production") or float(scale).is_integer():
+        return tuple((round(dx*scale),round(dy*scale),max(0.,4-math.hypot(dx,dy)))
+                     for dy in range(-3,4) for dx in range(-3,4))
+    # Scatter each original weight to the four native pixel centers rather
+    # than round its position. Merge duplicates before normal-aware loads.
+    # Each destination still gets its own normal test, not a blended normal
+    # or unconditionally interpolated AO across a geometric edge.
+    weights={}
+    for dx,dy,k in _ao_taps(1,"baseline"):
+        x,y=dx*scale,dy*scale
+        ix,iy=math.floor(x),math.floor(y)
+        fx,fy=x-ix,y-iy
+        for ox,wx in enumerate((1.-fx,fx)):
+            for oy,wy in enumerate((1.-fy,fy)):
+                if weight:=k*wx*wy:
+                    pixel=ix+ox,iy+oy
+                    weights[pixel]=weights.get(pixel,0.)+weight
+    return tuple((x,y,weights[x,y]) for x,y in sorted(weights,key=lambda p:(p[1],p[0])))
+
+
+def _ao_filter(x,y,extent,threshold,taps,ao,normal):
+    w,h=extent
+    n=normal(x,y)
+    weight=total=0.
+    for dx,dy,kernel in taps:
+        xx,yy=max(0,min(w-1,x+dx)),max(0,min(h-1,y+dy))
+        normal_weight=_sat((_dot(n,normal(xx,yy))-threshold)/(1-threshold))
+        k=kernel*normal_weight
+        if k:
+            total+=ao(xx,yy)*k
+            weight+=k
+    return total/weight if weight else ao(x,y)
+
+
+def _fractional_tap_source(source,scale,*,enable):
+    from film_surfaces import _replace
+    if float(scale).is_integer():
+        return source # Same tap grid, including the identical compiled control.
+    start="void FilmSurfaceAOFilter(uint3 pixel:SV_DispatchThreadID){"
+    begin=source.index(start)
+    stop=source.index("void FilmSurfaceMask",begin)
+    body=source[begin:stop]
+    taps={(x,y):k for x,y,k in _ao_taps(scale,"taps")}
+    radius=max(abs(x) for x,_ in taps)
+    # The kernel is mirrored and clamped at the same per-pixel image bounds.
+    # Reuse one quadrant of a small compile-time table instead of up to
+    # four normal/AO reads per original authored tap.
+    values=",".join(f"{taps.get((x,y),0.):.9f}" for y in range(radius+1) for x in range(radius+1))
+    pairs=(
+        ("[loop] for(int dy=-3;dy<=3;++dy)[loop] for(int dx=-3;dx<=3;++dx){",
+         f"static const float nwAoWeights[{(radius+1)**2}]={{{values}}};\n"
+         f"    [loop] for(int dy=-{radius};dy<={radius};++dy)"
+         f"[loop] for(int dx=-{radius};dx<={radius};++dx){{"),
+        ("int2(round(float2(dx,dy)*SCREEN_REFERENCE_SCALE))","int2(dx,dy)"),
+        ("float k=max(0,4-length(float2(dx,dy)))*",
+         f"float k=nwAoWeights[abs(dy)*{radius+1}+abs(dx)]*"),
+    )
+    for rounded,fractional in pairs:
+        before,after=(rounded,fractional) if enable else (fractional,rounded)
+        body=_replace(body,before,after)
+    return source[:begin]+body+source[stop:]
+
+
+def ao_probe_source(source,scale,probe):
+    """Isolate an SSAO experiment without altering the normal compiler path."""
+    from film_surfaces import _replace
+    if probe not in AO_PROBES:
+        raise ValueError("unrecognized SSAO probe")
+    if "SURFACE_AO_DISABLED 1" in source:
+        raise ValueError("an SSAO probe requires an enabled authored SSAO pass")
+    if probe=="taps":
+        return source # Normal export uses the fractional-tap correction.
+    source=_fractional_tap_source(source,scale,enable=False)
+    if probe=="baseline":
+        return source
+    if probe=="bypass":
+        return _replace(source,"#define ANALYTIC_SURFACE_SCREEN 1\n",
+                        "#define ANALYTIC_SURFACE_SCREEN 1\n#define SURFACE_AO_DISABLED 1\n")
+    old=("uint2 authoredPixel=uint2(float2(p)/SCREEN_REFERENCE_SCALE);"
+         "float3 rv=aoRandom[(authoredPixel.x%4)+4*(authoredPixel.y%4)];" if scale!=1 else
+         "float3 rv=aoRandom[(p.x%4)+4*(p.y%4)];")
+    return _replace(source,old, "uint h=(p.x*0x9e3779b9u)^(p.y*0x85ebca6bu);"
+        "h=(h^(h>>16))*0x7feb352du;h=(h^(h>>15))*0x846ca68bu;"
+        "float3 rv=aoRandom[(h^(h>>16))&15u];")
 
 
 def ordered_entries(order=BASE_ORDER):
@@ -136,6 +236,17 @@ def specialize(source,config,literal,entry_point):
     # Preserve the group-local camera, BVH and object-cache setup/barriers.
     setup=source[primary:end]
     declarations,body=shader.split("// PRIMARY BODY\n")
+    reference_scale=config.get("reference_scale",1)
+    if reference_scale != 1:
+        from film_surfaces import _replace
+        defines+="#define SCREEN_REFERENCE_SCALE "+literal(reference_scale)+"\n"
+        declarations=_replace(declarations, "float3 rv=aoRandom[(p.x%4)+4*(p.y%4)];",
+            "uint2 authoredPixel=uint2(float2(p)/SCREEN_REFERENCE_SCALE);"
+            "float3 rv=aoRandom[(authoredPixel.x%4)+4*(authoredPixel.y%4)];")
+        declarations=_replace(declarations, "clamp(int2(p)+int2(dx,dy),",
+            "clamp(int2(p)+int2(round(float2(dx,dy)*SCREEN_REFERENCE_SCALE)),")
+        if config["ao_enabled"]:
+            declarations=_fractional_tap_source(declarations,reference_scale,enable=True)
     depth_source=""
     if profile:=config["depth_of_field"]:
         from film_depth_of_field import kernel
@@ -149,7 +260,7 @@ def specialize(source,config,literal,entry_point):
                      "DOF_LARGE_TAPS":str(len(large))+"u"}
         defines+="".join("#define "+k+" "+v+"\n" for k,v in definitions.items())
         def array(name,values):
-            vectors=[literal((x,y,w,float(c))) for x,y,w,c in values]
+            vectors=[literal((x*reference_scale,y*reference_scale,w,float(c))) for x,y,w,c in values]
             vectors.extend(["float4(0,0,0,0)"]*(taps-len(vectors)))
             return f"static const float4 {name}[{taps}]={{"+",".join(vectors)+"};\n"
         defines+=array("dofMedium",medium)+array("dofLarge",large)
@@ -160,18 +271,27 @@ def specialize(source,config,literal,entry_point):
                               "float4 source=screenRead(p);float3 a=source.rgb*SCREEN_COLOR,b=glow*SCREEN_BLOOM_COLOR*SCREEN_BLOOM_GAIN;")
         declarations=_replace(declarations,"float4(saturate(a+b),1)","float4(saturate(a+b),source.w)")
         declarations=_replace(declarations,"float4(saturate(a+b-a*b),1)","float4(saturate(a+b-a*b),source.w)")
-        declarations+=(templates/"film_surface_dof.hlsl").read_text(encoding="utf-8")+"\n"
+        depth_filter=(templates/"film_surface_dof.hlsl").read_text(encoding="utf-8")
+        if reference_scale != 1:
+            for offset in ("float2(.5,-1.5)", "float2(-1.5,-.5)", "float2(-.5,1.5)", "float2(1.5,.5)"):
+                depth_filter=_replace(depth_filter,offset,offset+"*SCREEN_REFERENCE_SCALE")
+        declarations+=depth_filter+"\n"
         depth_source=setup.replace("void "+entry_point+"(","void FilmSurfaceDofDepth(",1)+(
             templates/"film_surface_dof_depth.hlsl").read_text(encoding="utf-8")
     return source[:start]+defines+declarations+setup+body+depth_source
 
 
-def render(renderer, config, tick, action, camera, region):
+def render(renderer, config, tick, action, camera, region,*,ao_probe="production"):
     """Sparse full-raster dependency evaluation; exact screen crop coordinates."""
     from nw13_render import _normalize,_cross
+    if ao_probe not in (*AO_PROBES,"production"):
+        raise ValueError("unrecognized SSAO probe")
     w,h=renderer.width,renderer.height
     hw,hh=(w+1)//2,(h+1)//2
     a,b=config["ssao"],config["bloom"]
+    reference_scale=config.get("reference_scale",1)
+    ao_enabled=config["ao_enabled"] and ao_probe!="bypass"
+    taps=_ao_taps(reference_scale,ao_probe) if ao_enabled else ()
     renderer.presentation_tick=tick
     minimum=a["minimum"]
     if fade:=a.get("minimum_fade_ticks"):
@@ -213,7 +333,7 @@ def render(renderer, config, tick, action, camera, region):
         nx,ny=q(x,y)
         pos=(nx*z,ny*z,z)
         radius=max(z,8)*a["radius"]/8
-        rv=config["randoms"][(x%4)+4*(y%4)]
+        rv=config["randoms"][_orientation(x,y,reference_scale,ao_probe)]
         total=0.
         for v in config["samples"]:
             d=tuple(rv[i]-2*_dot(rv,v)*v[i] for i in range(3))
@@ -230,21 +350,10 @@ def render(renderer, config, tick, action, camera, region):
 
     @lru_cache(None)
     def ao_factor(x,y):
-        _,_,n=raw(x,y)
-        if not config["ao_enabled"]:
-            return 1.
-        weight=total=0.
-        for dy in range(-3,4):
-            for dx in range(-3,4):
-                xx,yy=clamp(x+dx,w),clamp(y+dy,h)
-                kernel=max(0.,4-math.hypot(dx,dy))
-                normal_weight=_sat((_dot(n,raw(xx,yy)[2])-a["normal_threshold"])/(1-a["normal_threshold"]))
-                k=kernel*normal_weight
-                if k: total+=ao(xx,yy)*k;weight+=k
-        return total/weight if weight else ao(x,y)
+        return _ao_filter(x,y,(w,h),a["normal_threshold"],taps,ao,lambda xx,yy:raw(xx,yy)[2])
 
     def ambient(source):
-        if not config["ao_enabled"]:
+        if not ao_enabled:
             return source
         @lru_cache(None)
         def result(x,y):
@@ -294,7 +403,7 @@ def render(renderer, config, tick, action, camera, region):
         from film_depth_of_field import compose
         qw,qh=(w+3)//4,(h+3)//4
         return compose(config["depth_of_field"],w,h,source,lambda x,y:raw(x,y)[1],
-                       lambda x,y:trace_at(x,y,qw,qh)[1])
+                       lambda x,y:trace_at(x,y,qw,qh)[1], reference_scale=reference_scale)
 
     source=lambda x,y:raw(x,y)[0]
     operations={"ao":ambient,"bloom":bloom,"dof":depth_of_field}

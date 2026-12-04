@@ -114,6 +114,30 @@ MAX_TEXTURE_2D_DIMENSION = 8192
 MAX_TEXTURE_ARRAY_SIZE = 2048
 MAX_MIP_LEVELS = 15
 MAX_BUFFER_BYTES = 64 * 1024 * 1024
+# These two GPU allocations are descriptors, not serialized payloads. The
+# early reader can only check absolute ceilings; validate_package_model then
+# proves each exact allocation and all cue dispatches from the CFA1/NFS data.
+_CUE_EXTENTS = {(1920, 1080), (2560, 1440), (3840, 2160)}
+_MAX_CUE_OUTPUT = 16 * 3840 * 2160
+_MAX_CUE_PREPARED = (MAX_BUFFER_BYTES + _MAX_CUE_OUTPUT
+                     + 40 * 1920 * 1080 + 40 * 960 * 540)
+
+
+def _advertises_cue_buffers(cap):
+    return (cap.profile_id == COMMON_PROFILE_ID and cap.requirements_digest == COMMON_REQUIREMENTS_DIGEST
+            and not cap.optional_profile_id and "frame.select_cue" in cap.required_frame_instructions)
+
+
+def _buffer_limit(resource, extended):
+    if (extended and resource.kind == "buffer" and resource.usage == "uav"
+            and resource.format == "DXGI_FORMAT_R32_UINT" and resource.binding_space == 0
+            and resource.pass_family == "compute.math_noise" and resource.flags == 0):
+        if (resource.resource_id, resource.name, resource.binding_slot) == (2, "output", 0):
+            return _MAX_CUE_OUTPUT
+        if (resource.resource_id, resource.name, resource.binding_slot) == (7, "film_prepared", 1):
+            return _MAX_CUE_PREPARED
+    return MAX_BUFFER_BYTES
+
 SWAP_CHAIN_BUFFER_COUNT = 2
 
 REQUIRED_DXGI_FORMATS = (
@@ -2111,6 +2135,7 @@ def _validate_capability(
     diagnostics: list[dict[str, Any]],
     *,
     release: bool = True,
+    extended_cue_buffers: bool = False,
     resources: Sequence[ResourceDescriptor] | None = None,
     initialization: Sequence[Instruction] | None = None,
     frame: Sequence[Instruction] | None = None,
@@ -2172,7 +2197,7 @@ def _validate_capability(
         > MAX_TEXTURE_2D_DIMENSION
         or capability.limit_max_compute_threads_per_group
         > MAX_COMPUTE_THREADS_PER_GROUP
-        or capability.limit_max_buffer_bytes > MAX_BUFFER_BYTES
+        or capability.limit_max_buffer_bytes > (_MAX_CUE_PREPARED if extended_cue_buffers else MAX_BUFFER_BYTES)
         or capability.limit_swap_chain_buffer_count
         > SWAP_CHAIN_BUFFER_COUNT
     ):
@@ -2246,7 +2271,7 @@ def _validate_capability(
 
 
 def _validate_resources(
-    resources: Sequence[ResourceDescriptor], diagnostics: list[dict[str, Any]]
+    resources: Sequence[ResourceDescriptor], diagnostics: list[dict[str, Any]], *, extended_cue_buffers=False
 ) -> None:
     seen_ids: set[int] = set()
     seen_bindings: set[tuple[str, str, int, int]] = set()
@@ -2302,10 +2327,11 @@ def _validate_resources(
                     "package_resource_dimensions",
                     f"buffer resource '{resource.name}' must not declare texture dimensions",
                 )
-            if resource.size_bytes == 0 or resource.size_bytes > MAX_BUFFER_BYTES:
+            ceiling = _buffer_limit(resource, extended_cue_buffers)
+            if not 0 < resource.size_bytes <= ceiling:
                 error(
                     "package_resource_dimensions",
-                    f"buffer resource '{resource.name}' size {resource.size_bytes} is outside 1..{MAX_BUFFER_BYTES}",
+                    f"buffer resource '{resource.name}' size {resource.size_bytes} is outside 1..{ceiling}",
                 )
             if resource.array_size != 1 or resource.mip_levels != 1:
                 error(
@@ -3749,7 +3775,7 @@ def _film_overlay_clock(blob):
         return None
     magic, count, score_end, end, coda, width, height = _FILM_ATLAS_HEADER.unpack_from(blob)
     if (magic != 0x31414643 or count > 100 or coda != count
-            or not 0 < score_end <= end <= _MAX_FILM_TICK or (width, height) != (1920, 1080)):
+            or not 0 < score_end <= end <= _MAX_FILM_TICK or (width, height) not in _CUE_EXTENTS):
         return None
     # The legacy coda row exists only when presentation outlasts the score.
     rows = count + (end > score_end)
@@ -3771,7 +3797,7 @@ def _film_overlay_clock(blob):
         cursor = (stop_mask + 3) & ~3
         if cursor > len(blob) or any(blob[stop_mask:cursor]):
             return None
-    return (score_end, end) if cursor == len(blob) else None
+    return (score_end, end, width, height) if cursor == len(blob) else None
 
 
 def _validate_cue_film(package, scene_tables, diagnostics):
@@ -3817,8 +3843,11 @@ def _validate_cue_film(package, scene_tables, diagnostics):
     seq = tuple(package.frame)
     starts = [i for i,op in enumerate(seq) if op.opcode == _FILM_CUE]
     time = params.get("time")
-    width, height = 1920, 1080
-    if (clock is None or not 1 + (clock[1] > clock[0]) <= len(starts) <= _MAX_FILM_CUES
+    if clock is None:
+        fail(); return
+    width, height = clock[2:]
+    extended = width > 1920
+    if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or not 1 + (clock[1] > clock[0]) <= len(starts) <= _MAX_FILM_CUES
             or starts[0] != 0 or not scene_tables or package.history or package.release_checkpoints
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(package.root_signatures) != 1 or package.root_signatures[0].root_signature_id != 1
@@ -3844,6 +3873,11 @@ def _validate_cue_film(package, scene_tables, diagnostics):
             fail(); return
         scene_by_resource[rid] = p.value
     if set(resources) != {1,2,7,8,*scene_by_resource}:
+        fail(); return
+
+    # All other GPU resources are one 64-byte CB plus distinct immutable
+    # subspans of the bounded PARM section (one upload per resource).
+    if extended and len(atlas.value) + sum(map(len, scene_by_resource.values())) > MAX_SECTION_BYTES:
         fail(); return
 
     created, uploaded, pipelines = set(), set(), set()
@@ -3911,7 +3945,7 @@ def _validate_cue_film(package, scene_tables, diagnostics):
         overlay_shader = shader.shader_id
         body = block[:-8]
         if last and has_coda:
-            if body != (timeline,) or (begin,end,local) != (*clock,0):
+            if body != (timeline,) or (begin,end,local) != (*clock[:2],0):
                 fail(); return
             continue
         if end > clock[0] or len(body) < 12:
@@ -3944,6 +3978,9 @@ def _validate_cue_film(package, scene_tables, diagnostics):
             particle_groups = particle_groups_from_blob(blob,False) if particles else None
         except ValueError:
             fail(); return
+        # Only the screen-dependent suffix may lift the ordinary UAV ceiling.
+        if needed > MAX_BUFFER_BYTES:
+            fail(); return
         if shader_at(body[7],prepare_groups) is None or shader_at(body[9],refit_groups) is None:
             fail(); return
         mesh_at = 11
@@ -3972,7 +4009,8 @@ def _validate_cue_film(package, scene_tables, diagnostics):
                 fail(); return
         scratch = max(scratch,needed)
     if cursor != clock[1] or used_scenes != set(scene_by_resource) or resources[7].size_bytes != scratch:
-        fail()
+        fail(); return
+    return extended
 
 
 def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
@@ -3988,23 +4026,23 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
             diagnostics.append(package_diagnostic("package_audio_invalid", str(exc), section=SECTION_AUDIO))
     elif package.flags & AUDIO_EXTENSION_FLAG:
         diagnostics.append(package_diagnostic("package_audio_invalid", "audio flag without payload", section=SECTION_AUDIO))
+    cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
+    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film)
+    scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
+    extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics))
     _validate_capability(
         package.capability,
         diagnostics,
         release=bool(package.flags & 1),
+        extended_cue_buffers=extended,
         resources=package.resources,
         initialization=package.initialization,
         frame=package.frame,
         shaders=package.shaders,
         root_signatures=package.root_signatures,
     )
-    _validate_resources(package.resources, diagnostics)
-    cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
-    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film)
-    scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
-    if cue_film:
-        _validate_cue_film(package, scene_tables, diagnostics)
-    else:
+    _validate_resources(package.resources, diagnostics, extended_cue_buffers=extended)
+    if not cue_film:
         if any(op.opcode == "frame.global_clock" for op in package.frame):
             diagnostics.append(package_diagnostic("package_film_cue_schedule", "global clock requires a cue film", section=SECTION_FRAME))
         if scene_tables and (len(scene_tables)!=1 or not any(r.resource_id==6 and r.kind=="buffer" and
@@ -5217,6 +5255,7 @@ def decode_package(
         capability,
         capability_diagnostics,
         release=bool(flags & 1),
+        extended_cue_buffers=_advertises_cue_buffers(capability),
     )
     if capability_diagnostics:
         raise PackageValidationError(capability_diagnostics)
@@ -5229,7 +5268,7 @@ def decode_package(
         raise PackageValidationError(diagnostics)
     assert resources is not None
     resource_diagnostics: list[dict[str, Any]] = []
-    _validate_resources(resources, resource_diagnostics)
+    _validate_resources(resources, resource_diagnostics, extended_cue_buffers=_advertises_cue_buffers(capability))
     if resource_diagnostics:
         raise PackageValidationError(resource_diagnostics)
     initialization = _decode_instructions(

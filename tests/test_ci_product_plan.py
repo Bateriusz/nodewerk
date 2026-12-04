@@ -28,6 +28,27 @@ def test_nw20_graph_and_data_select_one_whole_film_without_standalone_roles():
     registered=data["whole_film"]
     assert registered["id"]=="nw20.the_cube" and len(registered["shots"])==15
     assert not any(name.startswith("nw20.") for name in data["native"])
+    assert registered["profiles"]==["1080p","1440p","2160p"]
+    index={p:"a"*40 for p in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
+                              *registered["shots"],*registered["evidence"])}
+    def read(path):
+        return json.loads((ROOT/path).read_bytes())
+    for path in registered["shots"]:
+        blob=read(path);index.update({blob[k]:"a"*40 for k in ("geometry","scene")})
+    sys.path.insert(0,str(ROOT/"tools"))
+    from audio_trajectory import chunk_plan
+    for name,*_ in chunk_plan(read(registered["score"])):
+        index["productions/nw20/"+name]="a"*40
+    resolve=lambda r: pp.production_targets._whole_film(r,read,index,set())
+    old={k:v for k,v in registered.items() if k!="profiles"}
+    guide=pp.production_targets.CUBE_PROFILE_GUIDE
+    old["evidence"]=[path for path in old["evidence"] if path!=guide]
+    historic=resolve(old)
+    assert "profiles" not in historic and guide not in historic["inputs"]
+    assert resolve(registered)=={**historic,"profiles":registered["profiles"],
+        "inputs":{**historic["inputs"],guide:index[guide]},"input_roles":{**historic["input_roles"],guide:"reference-evidence"}}
+    for invalid in (["1080p"],registered["profiles"][::-1],["1080p","1440p","1440p"],None):
+        with pytest.raises(ValueError,match="complete ordered"):resolve({**registered,"profiles":invalid})
     for path in (registered["graph"],registered["score"],registered["titles"],registered["outro_glyphs"],
                  "productions/nw20/c_pre_d.geometry.json","productions/nw20/c_pre_f.scene.json",
                  "productions/nw20/c_break.production.json","docs/nw20/playback.md"):
@@ -67,14 +88,68 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     windows=ci.split("\n  windows-production:\n",1)[1].split("\n  windows-authoring:\n",1)[0]
     verdict=ci.split("\n  ci-verdict:\n",1)[1]
     command="tools/nodewerkc.py export productions/nw20/the_cube.nwgraph"
-    assert windows.count(command)==1 and windows.count("--target nw_cube_player")==1
+    assert windows.count(command)==1  # frozen no-profiles delivery branch
     assert "--native-root" not in ci and "tools/nw20_player_assets.py" not in ci
     section=windows.split("- name: Export one editable Cube production",1)[1].split("- name: Seal native-common payload",1)[0]
-    assert section.count("if: fromJSON(needs.plan.outputs.plan).cube_player")==4
+    legacy,releases=section.split("- name: Export three native profiles",1)
+    current=releases.split("- name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic",1)[0]
+    assert legacy.count("&& !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]")==4
+    assert "export $selected.graph" in current and "--render-profile $renderProfile --cache-dir build/cube-profile-cache" in current
+    assert current.count("--build --preset nw07-release")==1
+    assert "--target nw_cube_player nw_cube_player_1440p nw_cube_player_2160p --parallel 2" in current
+    assert "foreach ($renderProfile in $selected.profiles)" in current and " --verify-assets" in current
+    for role in ("1080p","1440p","2160p"):
+        name=f"name: the-cube-{role}-"+"${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        assert name in current and name in verdict
+        assert f"payload.py seal cube-player-{role} build/cube-delivery-{role}" in current
+        assert f"payload.py verify cube-player-{role} build/delivered-profiles/{role}" in verdict
+        assert f"needs.windows-production.outputs.cube{role}" in verdict
+    assert "cube_delivery.py verify-set --root build/delivered-profiles" in verdict
     assert "--verify-assets" in section and "tools/ci/cube_delivery.py stage" in section
     assert "payload.py seal cube-player" in section
     assert all("name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in value for value in (section,verdict))
     assert verdict.index("payload.py verify cube-player")<verdict.index("cube_delivery.py verify")<verdict.index("product_plan.py verdict")
+
+
+def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    windows=ci.split("\n  windows-production:\n",1)[1].split("\n  windows-authoring:\n",1)[0]
+    marker="\n    - name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic\n"
+    assert windows.count(marker)==1
+    ordinary,follow=windows.split(marker,1)
+    optional,history=follow.split("    # Separate temporary physical-probe delivery;",1)
+    assert ordinary.rsplit("\n    - uses: actions/upload-artifact@v4\n",1)[1].endswith(
+        '        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan).revision }}\n'
+        "        path: build/cube-delivery-2160p/\n"
+        "        if-no-files-found: error\n"
+        "        retention-days: 7")
+    assert optional.count("    - uses: actions/upload-artifact@v4\n")==1
+    build,upload=optional.split("    - uses: actions/upload-artifact@v4\n",1)
+    condition=("github.event_name == 'pull_request' && github.event.pull_request.number == 70"
+               " && github.repository == 'Bateriusz/nodewerk'"
+               " && github.event.pull_request.head.repo.full_name == github.repository"
+               " && github.head_ref == 'nw21/native-cube-resolution-profiles'"
+               " && github.event.pull_request.head.sha == '95498289495d2ce316c89b8a9ed59e1d73c264a3'"
+               " && fromJSON(needs.plan.outputs.plan).cube_player"
+               + "".join(f" && fromJSON(needs.plan.outputs.plan).cube_target.profiles[{i}] == '{profile}'"
+                         for i,profile in enumerate(("1080p","1440p","2160p"))))
+    for step in (build,upload):
+        assert [line.strip() for line in step.splitlines() if line.strip().startswith("if:")]==[f"if: {condition}"]
+    assert [line.strip() for line in build.splitlines() if "--build" in line]==[
+        "cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2"]
+    assert "prepare --assets build/cube-assets-2160p --output $assets --dxc $dxc" in build
+    assert '-DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"' in build
+    assert "seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle" in build
+    assert build.index(" -SelfTest")<build.index(" -VerifyBundle")
+    assert "--whole-uhd-" not in build and "nodewerkc.py export" not in build
+    assert upload.splitlines()[1:]==[
+        "      with:",
+        "        name: the-cube-nw21-whole-uhd-${{ github.event.pull_request.head.sha }}",
+        "        path: build/cube-whole-uhd-delivery/",
+        "        if-no-files-found: error",
+        "        retention-days: 7",
+    ]
+    assert "tools/ci/nw21_probe_delivery.py --head" in history
 
 
 def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine_coverage(tmp_path):
@@ -113,6 +188,8 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         assert (record["revision"],record["tree"],record["base"],record["paths"])==(merge,tree,base,[path])
         assert record["routing_error"] is None and record["cube_player"]
         assert record["cube_target"]["id"]=="nw20.the_cube"
+        source_roles=json.loads(git("show",merge+":ci/production-targets.v1.json"))["whole_film"]
+        assert record["cube_target"].get("profiles")==source_roles.get("profiles")
         assert record["cube_target"]["inputs"]["productions/nw20/the_cube.nwgraph"]==git(
             "rev-parse",merge+":productions/nw20/the_cube.nwgraph")
         assert bool(record["targets"])==record["groups"]["native"]==record["release_template"]==ordinary

@@ -39,6 +39,7 @@ class FilmDispatch:
     height: int
     groups: tuple[int, int, int]
     profile: str
+    composition_output: bool = False
 
     @property
     def extent(self):
@@ -50,7 +51,7 @@ class FilmDispatch:
 
 
 def resolve_dispatch(document, root, *, rendering=None, thread_group=None,
-                     dispatch_groups=None, width=None, height=None):
+                     dispatch_groups=None, width=None, height=None, composition_extent=None):
     """One image and command shape, independent of window/presentation size."""
     if rendering is None:
         rendering = json.loads(root.params["production"][0])["rendering"]
@@ -72,6 +73,11 @@ def resolve_dispatch(document, root, *, rendering=None, thread_group=None,
             raise ValueError(f"film raster dimensions {extent} disagree with graph output {graph_extent}")
     if any(key in document.settings for key in ("nw07_output_width", "nw07_output_height")):
         raise ValueError("legacy NW-07 output settings cannot override the authored film raster")
+    if composition_extent is not None:
+        if (profile != "production-v1" or extent != (1920, 1080)
+                or composition_extent not in ((2560, 1440), (3840, 2160))):
+            raise ValueError("unsupported internal whole-film raster specialization")
+        extent = composition_extent
     if (width is None) != (height is None) or (width is not None and (
             type(width) is not int or type(height) is not int or (width, height) != extent)):
         raise ValueError(f"requested film raster dimensions {(width, height)} disagree with authored raster {extent}")
@@ -82,7 +88,7 @@ def resolve_dispatch(document, root, *, rendering=None, thread_group=None,
     if dispatch_groups is not None and (any(type(size) is not int for size in dispatch_groups)
                                         or tuple(dispatch_groups) != groups):
         raise ValueError(f"film dispatch must cover the raster in exactly {groups} groups")
-    return FilmDispatch(*extent, groups, profile)
+    return FilmDispatch(*extent, groups, profile, composition_extent is not None)
 
 
 def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
@@ -262,13 +268,18 @@ def admit_film(document, root, **dispatch_options):
     feedback = history.read_feedback(document)
     if feedback is not None and feedback.film_id != root.node_id:
         raise ValueError("the selected feedback must bind this exact film root")
+    if dispatch.composition_output and (feedback is not None or emitter is not None):
+        raise ValueError("expanded whole-film output requires a stateless composition clip")
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
+    if dispatch.composition_output and scene.film_surfaces and scene.film_surfaces["screen"]:
+        scene.film_surfaces["screen"]["reference_scale"] = dispatch.height / 1080
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
     if production:
         scene.film_tree=_bounds_tree(scene,bounds,epsilon)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
-        workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy)
+        workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy,
+                                          composition_output=dispatch.composition_output)
         import film_numeric
         # The configured scene-table envelope also bounds the offline camera
         # proof's record-sized work units; not a limit on authored shot count.
@@ -670,9 +681,11 @@ def _film_profile_source(template, *, production):
     return "".join(selected)
 
 
-def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None):
+def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None,
+         composition_extent=None):
     (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
+        composition_extent=composition_extent,
     )
     feedback = history.read_feedback(document)
     shared = dispatch.profile != "verification-v1"

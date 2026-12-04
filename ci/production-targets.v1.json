@@ -198,6 +198,7 @@
   "whole_film": {
     "id": "nw20.the_cube",
     "graph": "productions/nw20/the_cube.nwgraph",
+    "profiles": ["1080p", "1440p", "2160p"],
     "shots": [
       "productions/nw20/c_break.production.json",
       "productions/nw20/c_intro.production.json",
@@ -221,7 +222,8 @@
     "evidence": [
       "docs/nw20/playback.md",
       "docs/nw20/score.md",
-      "docs/nw20/timeline.json"
+      "docs/nw20/timeline.json",
+      "docs/nw20/native-resolution-profiles.md"
     ]
   }
 }

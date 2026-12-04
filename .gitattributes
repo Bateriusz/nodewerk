@@ -118,6 +118,7 @@ src/cube/*.cpp text eol=lf
 src/cube/*.h text eol=lf
 tools/nw20_player_assets.py text eol=lf
 docs/nw20/playback.md text eol=lf
+docs/nw20/native-resolution-profiles.md text eol=lf
 tests/test_nw20_player_assets.py text eol=lf
 
 # Packed film scalar-map wire tests are byte-sensitive on Windows.
@@ -135,6 +136,7 @@ tools/nw20_whole_film.py text eol=lf
 shaders/nw13/film_composition.hlsl text eol=lf
 tests/test_nw20_composition.py text eol=lf
 tests/test_nw20_whole_film.py text eol=lf
+tests/nw21_compositor_software.py text eol=lf
 docs/nw20/assignment-03.md text eol=lf
 
 # Paired outro glyph source and reproducible offline frame evidence.
@@ -146,3 +148,57 @@ docs/nw20/assignment-05.md text eol=lf
 # Owner-selected NW-20 soundtrack source and procedural frame controls.
 productions/nw20/the_cube_b.song.json text eol=lf
 productions/nw20/sopho-b-control-*.json text eol=lf
+
+# Physical probes are shared verbatim by Windows CI, Linux and the owner.
+src/cube/main.cpp text eol=lf
+tools/ci/product_plan.py text eol=lf
+tools/nw21_primary_diagnostic.py text eol=lf
+tools/ci/nw21_probe_delivery.py text eol=lf
+tools/run-nw21-probes.ps1 text eol=lf
+tests/nw21_probe_process_smoke.ps1 text eol=lf
+tests/nw21_partition_software.py text eol=lf
+tests/test_nw21_primary_diagnostic.py text eol=lf
+docs/nw20/nw21-physical-probes.md text eol=lf
+tools/nw21_ssao_probe.py text eol=lf
+tests/test_nw21_ssao_probe.py text eol=lf
+tests/nw21_ssao_software.py text eol=lf
+docs/nw20/ssao-probe.md text eol=lf
+tools/nw21_partition.py text eol=lf
+tools/ci/nw21_shipping_identity.py text eol=lf
+tools/ci/nw21_uhd_production_identity.py text eol=lf
+tests/test_nw20_uhd_production_identity.py text eol=lf
+docs/nw20/nw21-c-break-profile.md text eol=lf
+tools/nw21_break_cache.py text eol=lf
+tests/nw21_break_software.py text eol=lf
+
+src/player/package_player.h text eol=lf
+docs/nw20/nw21-pre-height-profile.md text eol=lf
+docs/nw20/nw21-ordinary-playback.md text eol=lf
+tools/nw21_pre_height_probe.py text eol=lf
+tests/nw21_pre_height_software.py text eol=lf
+docs/nw20/nw21-post-split-profile.md text eol=lf
+tools/nw21_post_split_probe.py text eol=lf
+tests/nw21_post_split_software.py text eol=lf
+docs/nw20/nw21-post-primary-taps.md text eol=lf
+tools/nw21_post_primary_taps.py text eol=lf
+tests/nw21_post_primary_taps_software.py text eol=lf
+docs/nw20/nw21-post-ab-packet.md text eol=lf
+tools/nw21_post_ab_row.py text eol=lf
+tests/nw21_post_ab_row_software.py text eol=lf
+tests/test_nw21_post_ab_row.py text eol=lf
+docs/nw20/nw21-post-ab-row.md text eol=lf
+tools/nw21_six_cue_probe.py text eol=lf
+tests/test_nw21_six_cue_probe.py text eol=lf
+tests/nw21_six_cue_software.py text eol=lf
+docs/nw20/nw21-six-cue-uhd.md text eol=lf
+
+# NW-21 whole-film diagnostic batch: stable source and collector bytes.
+docs/nw20/nw21-whole-uhd-batch.md text eol=lf
+src/cube/whole_uhd_batch.inl text eol=lf
+tests/test_nw20_whole_uhd_batch.py text eol=lf
+tools/nw21_whole_uhd_batch.py text eol=lf
+tools/run-nw21-whole-uhd.ps1 text eol=lf
+
+# Byte-stable native UHD production promotion.
+tools/nw21_whole_uhd_promotion.py text eol=lf
+tests/test_nw20_whole_uhd_promotion.py text eol=lf

@@ -41,7 +41,10 @@ NW20_REFERENCE_INPUTS = (
 # native production lanes. Shared code retains their usual scope in addition
 # to exercising the complete film. The pinned source review is independent.
 NW20_CUBE_ONLY=(
-    "src/cube/**", "tools/nw20_composition.py", "tools/nw20_whole_film.py",
+    "tools/ci/nw21_probe_delivery.py", "tools/ci/nw21_shipping_identity.py", "tools/run-nw21-probes.ps1", "tests/nw21_partition_software.py", "tests/nw21_break_software.py", "tests/nw21_pre_height_software.py", "tests/nw21_probe_process_smoke.ps1",
+    "src/cube/**", "tools/nw21*.py", "tests/test_nw21*.py", "tests/nw21*.cpp", "tests/nw21_post_split_software.py",
+    "tests/nw21_post_primary_taps_software.py", "tests/nw21_post_ab_row_software.py", "tests/nw21_six_cue_software.py",
+    "tools/nw20_composition.py", "tools/nw20_whole_film.py",
     "tools/nw20_player_assets.py", "tools/nw20_film_assembly.py",
     "shaders/nw20/**", "shaders/cube/**", "tests/test_nw20_*.py", "tests/nw20_whole_playback.cpp", "tests/nw20_whole_player.cpp",
 )
@@ -244,6 +247,8 @@ def main():
             for name,value in plan["groups"].items(): print(f"- {name}: {value}",file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
+                if 'profiles' in plan['cube_target']:
+                    print('- Native render profiles: '+', '.join(plan['cube_target']['profiles']),file=f)
         return
     plan=json.loads(os.environ["PLAN"]); check(plan)
     if args.command=="receipt":

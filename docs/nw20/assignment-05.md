@@ -26,6 +26,13 @@ reconstructions, not claimed bit-identical output from the unavailable font.
 The subset allows editing using its included characters; other text needs
 additional appropriately attributed glyphs. Do not fetch a font during export.
 
+NW-21 extends this same subset for the visible **4K RTX Remake (2026)**
+caption. It samples `T` and `2` from the original outro and `0` and `6`
+from the original fr-062 title, with the existing 2:1 reduction for the
+latter. The new `4`, `K`, `X`, and parentheses are deterministic matched
+bitmap adaptations, not output from an installed font. The previous glyphs,
+reference masks, inherited fade and native mirrored margins remain intact.
+
 Regenerate the subset from a pinned `fr_public` checkout (`8c8f82c2…`) with:
 
 ```sh

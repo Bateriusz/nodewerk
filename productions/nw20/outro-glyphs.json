@@ -2,6 +2,62 @@
   "attribution": "Farbrausch, fr-062: the cube (CC BY-SA 3.0); mirrored and reconstructed glyph adaptations by Nodewerk",
   "format": "nw20.outro-glyphs",
   "glyphs": {
+    "(": {
+      "extent": [
+        22,
+        128
+      ],
+      "mask": "eNrtlh90w1AUxh8ECoHCYBAIFoaFQmFQGBaCg8IgWBz2nMEwGBgUB4XCoFAoDAaBYWEQKAwCgcAgcHfak3vffc3XcyazXPydm/vnu/e9F2M66+w/zUujNuxvqbg6h4M9Ea3O4KSko7kx4voE3Rj3xKZihJXQ1Jb0IXDrCX0SuO8LHNcMy4GtPmdYT2yqV/k+tnAkcKNKXcn3N6pUSfWiXBOG1bWSr2S6UK5zht89Jb/UOlOuEcNPT1GRRXVlAoZfegLTtqpawqmmb9ysr2nR0HeDki1gshFKVnoombtHRXsyxvQ4bKhpyHo7AXiOuUPvGrpz6AyW8IgEM8+oX7Ns6INDN0hcGdrYoTlqzfw0tPcHiiPgbLgy3AXuGKuDlcSq4wnhaeLJ4y25sFF4+/Cm4q3GJ+DCacEnC59CfGJNxvjWuUoJqelX0DmFzkOCzhl0jqGzzbeD+Rxnm89xXhPSKJDIBx/dlZTot0pqroc6odzMmYeuZprrVg5yYwdoVLQ2KIa7XQl43wS33tMEvJsn3H5jjzjqfkrEfgE1xO2M",
+      "source": "reconstructed left parenthesis: original cap line, curved punctuation stroke"
+    },
+    ")": {
+      "extent": [
+        22,
+        128
+      ],
+      "mask": "eNrtli9UAkEQhzdcIBAIBgOBSDASCATDBSOBaCAYLhKNvmcwbrxgIBoIBAOBYDAYLhgJBgLBQLhAMBDWp94Ms/D5nsHIxO/NzZ/f7M6ec0c72j/bIE8O4ck6zBsHdBJCWLT3vw9fVqb733/bNtv//scuDc2Vblo7mswVv5gCGwvFtyZGuxS67RmcbgUvbTeZxniw5c0Udw090xgT63yvCU3R7nQj2FvnG6GlLaP2LnhknYdasx1M8ip4YJ1TFSnS/01w05HSfUv7JKirS9uPUeDniq4d9hel62K6pKR0ejbidBmma0ngWoRF+1ZElzBT554qeoFFDB3Jdo0930X0qqJjRxLPItrD0Ulzy4jWKvrxB8oROBtXxl1wx6wOK8mq84Rwmjx5PiV4ovj08UnlU403gG8L3yy+hXhjzwUWpGLIyHVTJ9ecXEOHXAt0zcjV5tq55uRqc6kuYWokXGlUI4EPsCM7upKL3YpMCt3IJtUowEJu6pZemQamgQYzwYUu75unt9DTu+npjfX0HvvjP8kv9glTJu2M",
+      "source": "right parenthesis mirrored from the authored left parenthesis"
+    },
+    "0": {
+      "extent": [
+        37,
+        128
+      ],
+      "mask": "eNpjYBgFo2AUjCAgEjP//Pf///+/3t/vwYFdicnq3/8R4P1kFUwlCuv/o4Hf0wXQ1MR//o8JHrsjK2GZ/h8r+J2OpGb1f1wgH65oMk41/397Q9Uk/8cD3iuA1ch8xqfo/2awouX/8QMfoBodVKHPx/eDQx0BDgMVofj+eggoOnjSXyML6jCwIPO7WaB+kTiNJFrNYIDEa0YEncRthPB6hhQE5z4LcnQjYvs1ckCWo8QmUoRLIAWAAYqiGoSExn4EmwVFUQJCwuEwImEw4FLkcR/hbpyKEkYVjSoaVTSqaFQRlRURVUQjFfaoijKQCnskRTwoitoREhaLEewAFEW7ERIySBr2I6tRQVRlnxlikCrFcCRFSLXXaQYZpKbOaw24mmrkSpeBYTsS9znULA2UJpAFA0MIakNnfkND/24UodOg1sxtAo0HsKfj8as5DHHBYXxqfutAg+Q5HkXwBpQ17nbPdETIGeAyazFyDS+zH6t7itGah9nvMdScNsBoaArUo7SH/t+OZ8HWZGUJWAwL2OuzbfA0fwUMHBwcDHhG+wGjYBQMOAAAoWSy9w==",
+      "source": "txt_062.wz4tex: x [213,286), 2:1 raster reduction"
+    },
+    "2": {
+      "extent": [
+        33,
+        128
+      ],
+      "mask": "eNrtlm0NhDAMhusACZWAhElAwiRMwiQgYRKQMAknYRImoQe5AN3RWwPJ5bhkz9+9e7qPjgDQaDR+Czof4szkemG0cw/aSe59fMhUkkwxfaIjXBJIImzjlmTGdfX0CVsrsJCxLiCKS2CsBGjZbK4FpvmIeE3XAZjIE8USH91r1bzoAGmfv90RuxaPRb31ZthhGRbe74ZtVAwAC/h/CKDZQDEgPwAtYKTjBbmJvRjIh7Ys4V2OUiCxFtEETnrGWangxdd3JwFqgqAJ+DvsFIH/hsBognh7gdUE6YQgaQKrCeCCwCuColPvKQiKAOmEIGoCc0HQUx3+MW+BWsDGOmP7hW00LvAE5a1F4A==",
+      "source": "txt_cr_5.wz4tex: x [826,859), native 128px raster"
+    },
+    "4": {
+      "extent": [
+        44,
+        128
+      ],
+      "mask": "eNrt1JFXBFEUx/EHAwvBQLAQLAQLC0GwGAZBsNAfECwsLCwsZEEQLARBGAQLQRCGi0EQBAsLQTCwMDCw2bzem99997fSqXPu5c95Z+Z8z73O2djY2Py7OdzUs9DsvbcDhbbLmi4zxV74Z8cKzT5rWuSKPfPPzrQ/W9S06ij0wD87156987av0N2S7zDlO2QrvsOA7+Be+A69LTrc8h3yku8w4TtkS77DKd/BPfMdult0uOE75Gu+w5jv4D5+dvCfjuhJ0CFtn4IOSbsfdkjaWdghZXeKsEPKjqIOKfsedUjY47hDwj7G+yDbThXvg2yvG/sg2lbR2AfRDpv7INq35j5I9gjsg2TnYB8Eu1eBfRDsFbpL2La+0F3C9hzeJWxf4V2Cto/vErQP+C4h267wXUL2UrhLwG7oMfuXrDgUMmv2F62NjY0NP99jtFHd",
+      "source": "reconstructed open 4: original digit baseline, matched diagonal and 10px stems"
+    },
+    "6": {
+      "extent": [
+        33,
+        128
+      ],
+      "mask": "eNrtViFswkAUraioQCAqKhAIRMUEYoJkE3VDkGzJlgwxUUEyyZKRbMnEcBMIRAUCUYFAIBCICUQFcgKBQCAQFQjERAWi4sZI2f2D115mNtOnLn0v/9r777+eoqRIkeL/obkEOhDcMI4ZqjAigjrg9ZDzIdqhTgoM0A5TIqgA/oTwvgoELSJ4A7zqE0EBCMqE99Ar9ojABnxmw/lAA4IaKdBBO0yIoAT4vKxPr0TwiAQLSZ/OZX3qSvqkfUr6VJX0SfCaCXiDeG2iSLxmS7wWZABfJAW6qEBb0id1xfk5KlCR9alP+mQAPku8NlQkXru2np3e2LFzcV77OdER/5oCw+howGsCJtGZLuMEzNsZw2LxaB167RDhdoS1IEHAXEW5S+JZoCrvQsmpNxcVJZprrP+dGia1J6vSHRwwIg1ildl+HFSyTdNFyfqEBRYKKyrg80IOtznm6zwUeKngrwTuLwRlFJoPDl+/IMPYDb5eqmDcrSti0PuIN8kzw6BTcbnjcyQ0fTE92Ee72R2H4vQmjt5ueFfJsyvmOCiwnaNprCD6sxTjEsLf5/5ZjOKC3zwWiKe3oEw7PMqWWzGOTVeQbDrHoa7Xhuvo5Qa1bMxVTi9Z1qmeXmlTpJDgC10VgDs=",
+      "source": "txt_062.wz4tex: x [302,367), 2:1 raster reduction"
+    },
+    "K": {
+      "extent": [
+        45,
+        128
+      ],
+      "mask": "eNrtlyFMAmEYhr9wgWC4QCC4aSAQ3DQS3CQYCEQigUhgsxhsshGJBIPBQDAQDAaDgWAgGAwEAoF4gXDBcIFwbk7hvbvv/17YLG73tds94dkz7v8/RPLJJ598/uUc3f7Olfa6GW/mSeRi+6SwxdXm7echg8fbt10hMEhMPQKDxPpMCAwSAyEwSCwPCAwScUMIDBKPQmCQCEsERomOEBgkpkJgkFifEBgl+kJgkFgUCAwS8aXYMEqMhMAgERYJjBJtsWGUmAiBQSKqEBglemLDKDEvEBgk4prYMErciw2jxMonMEq0xIZR4lVsGCWiMoFR4kZsGCVmHoFBIq4KgWHuZHc48PeAm7IHPPf2gL+P+Z3h0GdwAPSQwZU5nFkVAktpuX14YbC0QKTOYHm38yXhcztf6hscm/lScDmy8qWPgoGVLw37oZEvc3x1jXwZ2Fu482VP0YY7n3KYT5z5FPjM+evT7pQHVz4NLkWOfOo92HPkU+FCoOfTr+O2nk+HvQ81n2OFqKn5XMvJs5bPBZfXSj7nQjVU8jnhYpjN597rrrP53HBhkcm32y76k8/act/S+Sy4GqfymZv5KJXPhI+jZD77D0I/mc+G/SCRz4alk8hHYG+G+U4nm1HvnHpMro588sknnz+bL8W+dbs=",
+      "source": "reconstructed K: original M stem, matched capital diagonals"
+    },
     "N": {
       "extent": [
         44,
@@ -17,6 +73,22 @@
       ],
       "mask": "eNrt1yFswkAUBuATiIolnUBMLOkkgqRmArGkZmKCZGYCVyRiCQaBIKmYmEAgJiaREwgEAjFRMTExUTExiUAgEBUIBOIGy+h/0Cv/kUxM9Cn435emx10fIEReeeWV1/8tJ9hWc/2m2QvXNQx8W2c9mZQf4bUcarhi9yr2za2UoWtuZeya2737OGylvD3Cxra5lcMjrHIX3IZZtr+5itOL1czV2sk2dtTt7utshDXbCo50Vt0lV8m3ma9bxKb6aHi/UYCombX5Gutl2Wba2lk2SFv3CJt5Dz5bm+YivuYz/6kofXPqXvgZ51qXKefajskey8jZphOpWUfqTHqe54c7mWN+1vvmz0XsmNvA/NmMzOfDxDafUa7xjIoc49kXmM/f2oFZ7fYmO/b1gN3MkNtA8RcH7bo6CB6YPV8lwbRArBgjuWH2DsmAWWueJMsisaKLqMVsGdEns+IdWYXZBrJnZk+WSbawiFXndJ3ZK4RvzIovpCVm20gfmT3DAZoViBUjxFVmq4hHzBZmSbw6I1Y8Im8zW0L+xax4Q+OK2Xp6Amdaa4HH44RY8YxOg9kKOu/Mik+0ysy20OoyW8TjMbeIFQP07pi9QW/MbGGKA3ROrHhAs8PshfLlxax4Rfea2Rq6L8xa+MmxPCVWPKF9L9wwKZ29hP3I/xDmlVdef1LfP2EVGA==",
       "source": "reconstructed R: original M stem, original O bowl arcs and matched diagonal"
+    },
+    "T": {
+      "extent": [
+        37,
+        128
+      ],
+      "mask": "eNpjYBgFo2AUDHMgX08EsP9PBBhVRJwilBDfjxCfjyyOEkf1SDbgjMhRRaOKRhWNKhpVNKpoVNGoolFFcBC/Hw70R1v8o2AUDAEAALL6I4o=",
+      "source": "txt_cr_5.wz4tex: x [88,125), native 128px raster"
+    },
+    "X": {
+      "extent": [
+        44,
+        128
+      ],
+      "mask": "eNrtVx27AkEYHVhYCBaChTAIgoWgHxAEwUIQhEEYBEEeBkEQBEEQBEEQBkEQhEEQBEEQLATdbnvbs5/Tc54nuDAvzZxzZmvemfdjhFCmTJmy/2ubh2fFOL4IflPDeBqnnYKvaWdvfDejUvPu0WdNdLCwF9X2wHaESDve7KKHpfrFI530cz7C0kZY2wA3+p1bmO/C2h046wWsAJSC0hKYlYvYQOZB7RyM7SLaAW7L+qVZOOyg/WEtLO/7tX3grTdm3DzsmoI0dfXgmyH9QNLPZYEegGIbD/82FoArb6wCbOHfRRn48o0tgZUDntyDyLtIHsg+6PUmmKGLDIE0QxcK/nFe/jFw/a669KIK6bXO4DxPz/PUTjj3TCQCZvhQVYgqZjN5wH4M7y3oQgHjbVx018FPJhjX47Q6ot+Bw856bArqPmKsG5+uTCcqdcyE3DaOasdJedCKaq3EpLkOS9fJCdYOa+1krXYMSo+aJHO3g9q2LMsbAbc5hrQkDPzagbx85Pza3Idas4yJ6C9omf9A7I3xGXEWzBkzd4e4k8xdJ2KIiU0i5plcwuQoIvcxOZXI1UwNIGoLU7OYWkjUWKZ2Ez0B02sQPQzTGxE9F9PLMT0i0XsyPS3RKzM9ONHbM28G5i3CvHHUi1CZMmXfsB8vcPcA",
+      "source": "reconstructed X: original capital height and matched diagonals"
     },
     "a": {
       "extent": [

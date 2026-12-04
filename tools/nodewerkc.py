@@ -398,6 +398,7 @@ def command_export(args: argparse.Namespace) -> int:
             allow_test_payloads=args.allow_test_payloads,
             allocation_query=allocation_query,
             adapter_identity=args.adapter_identity,
+            composition_render_profile=args.render_profile,
         )
     except (nw05_export.ExportError, nw03_compiler.CompilerError) as exc:
         payload = _error_payload(str(exc), getattr(exc, "diagnostics", []))
@@ -611,6 +612,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--optimization", default="O2", choices=["O0", "O1", "O2", "O3"]
     )
     export.add_argument("--cache-dir", help="content-addressed shader cache")
+    export.add_argument("--render-profile", choices=("1080p", "1440p", "2160p"),
+                        help="native whole-film output raster (default: 1080p)")
     export.add_argument("--allow-unpinned-dxc", action="store_true")
     export.add_argument("--allow-test-payloads", action="store_true", help=argparse.SUPPRESS)
     export.add_argument(

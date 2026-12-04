@@ -6,6 +6,9 @@ import subprocess
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY="ci/production-targets.v1.json"
+# Ordered delivery roles of a SINGLE editable graph, never standalone targets.
+CUBE_EXTENTS={"1080p":(1920,1080),"1440p":(2560,1440),"2160p":(3840,2160)}
+CUBE_PROFILE_GUIDE="docs/nw20/native-resolution-profiles.md"
 
 def safe(p):
     if not isinstance(p,str) or not p or any(x in p for x in ("\\",":","\0")) or p!=PurePosixPath(p).as_posix() or p.startswith("/") or ".." in PurePosixPath(p).parts:
@@ -77,13 +80,17 @@ def resolve(paths, root=ROOT, rev="HEAD"):
 
 def _whole_film(rule, read, index, refs):
     fields={"id","graph","shots","score","titles","evidence"}
-    if (not isinstance(rule,dict) or set(rule) not in (fields,fields|{"outro_glyphs"})
+    if (not isinstance(rule,dict) or (set(rule)-{"outro_glyphs","profiles"})!=fields
             or rule["id"]!="nw20.the_cube" or rule["graph"]!="productions/nw20/the_cube.nwgraph"
             or rule["score"] not in ("productions/nw20/the_cube.song.json","productions/nw20/the_cube_b.song.json")
             or rule["titles"]!="productions/nw20/title-layers.json"
             or not isinstance(rule["shots"],list) or len(rule["shots"])!=15
-            or rule["evidence"]!=["docs/nw20/playback.md","docs/nw20/score.md","docs/nw20/timeline.json"]):
+            or rule["evidence"]!=["docs/nw20/playback.md","docs/nw20/score.md","docs/nw20/timeline.json",
+                                  *([CUBE_PROFILE_GUIDE] if "profiles" in rule else [])]):
         raise ValueError("invalid whole-film production registry")
+    if "profiles" in rule and (rule["profiles"]!=list(CUBE_EXTENTS)
+            or "outro_glyphs" not in rule or rule["score"]!="productions/nw20/the_cube_b.song.json"):
+        raise ValueError("whole-film profiles require the complete ordered native set and approved B composition")
     roles={}
     def add(path,role):
         if safe(path) not in index or path in roles or path in refs:
@@ -119,7 +126,8 @@ def _whole_film(rule, read, index, refs):
             add(doc[kind],"clip-"+kind)
     for path in rule["evidence"]:
         add(path,"reference-evidence")
-    return {"id":rule["id"],"graph":rule["graph"],"inputs":{p:index[p] for p in sorted(roles)},
+    return {**({"profiles":rule["profiles"]} if "profiles" in rule else {}),
+            "id":rule["id"],"graph":rule["graph"],"inputs":{p:index[p] for p in sorted(roles)},
             "input_roles":roles}
 
 

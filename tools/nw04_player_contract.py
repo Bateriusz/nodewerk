@@ -364,7 +364,8 @@ def validate_package_requirements(package: nwp.NwpPackage) -> list[CapabilityMis
         > nwp.MAX_TEXTURE_2D_DIMENSION
         or capability.limit_max_compute_threads_per_group
         > nwp.MAX_COMPUTE_THREADS_PER_GROUP
-        or capability.limit_max_buffer_bytes > nwp.MAX_BUFFER_BYTES
+        or (capability.limit_max_buffer_bytes > nwp.MAX_BUFFER_BYTES
+            and nwp.validate_package_model(package))
         or capability.limit_swap_chain_buffer_count > nwp.SWAP_CHAIN_BUFFER_COUNT
     ):
         failures.append(

@@ -445,6 +445,16 @@ PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
                   capability.limit_swap_chain_buffer_count,
                   derived.swap_chain_buffer_count);
 
+    // The usual static cap is unchanged. For the larger whole-film
+    // exception, require the independent package proof, not an opcode/tag
+    // or the size of the adapter. The device limit is compared separately.
+    bool buffer_requirement_admitted = capability.limit_max_buffer_bytes <= package::kMaxBufferBytes;
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (!buffer_requirement_admitted) {
+        std::vector<package::Diagnostic> diagnostics;
+        buffer_requirement_admitted = package::ValidatePackage(pkg, diagnostics, true);
+    }
+#endif
     if (capability.max_cbv_srv_uav_descriptors_per_frame >
             package::kMaxCbvSrvUavDescriptorsPerFrame ||
         capability.max_sampler_descriptors_per_frame >
@@ -455,7 +465,7 @@ PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
             package::kMaxTexture2dDimension ||
         capability.limit_max_compute_threads_per_group >
             package::kMaxComputeThreadsPerGroup ||
-        capability.limit_max_buffer_bytes > package::kMaxBufferBytes ||
+        !buffer_requirement_admitted ||
         capability.limit_swap_chain_buffer_count >
             package::kSwapChainBufferCount) {
         AddFailure(&result, "package_capability_contradictory",

@@ -195,7 +195,7 @@ node score nw.film.score@1.0.0 frequency=initialization residency=logical
 
 node remake_credit nw.film.title_mirror@1.0.0 frequency=initialization residency=logical
   param source "outro-glyphs.json"
-  param text "Remake made with Nodewerk"
+  param text "4K RTX Remake (2026)"
   input previous title_7.out
 
 node compose nw.film.compose@1.0.0 frequency=initialization residency=logical
