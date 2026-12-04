@@ -126,8 +126,21 @@ def build_probe(head,dxc):
     publish_delivery(out,run,timings,receipt,'nw21-pre-height-profile.md')
 
 
-def build_post_split(head,dxc,*,primary_taps=False):
+def ab_packet_witness():
+    import nw21_post_primary_taps as taps
+    return {
+        'source_head':'0fcd741eeecc5a5010373a04d1e32d16c0c5409c','source_artifact_id':15818238930,
+        'tick':7273384,'pixel':[8,2],'resource':2,'byte_offset':16*(2*3840+8)+12,
+        'producer_shader':169,'producer_dxil':taps.PINNED['post-ab'][169],
+        'fused_depth':'409484c8','split_depth':'409484c7',
+        'normal_witness':{'x':1251,'y':133,'component':'nx','fused':'beb51c2a','split':'3f6c2739'},
+    }
+
+
+def build_post_split(head,dxc,*,primary_taps=False,packet_witness=False):
     import nw21_post_split_probe as post
+    if primary_taps and packet_witness:
+        raise ValueError('the uninstrumented packet lane cannot include tap shaders')
 
     out,run,timings,receipt,package,package_sha,_=begin_delivery(
         head,pre_height=True,output_name='cube-post-split-delivery')
@@ -137,6 +150,13 @@ def build_post_split(head,dxc,*,primary_taps=False):
     timings.append({'stage':'compile-post-split-deltas','seconds':round(time.monotonic()-start,3)})
     if probes['ordinary_package_sha256']!=package_sha or set(probes['cues'])!={'post-aa','post-ab'}:
         raise ValueError('post split receipt does not bind both cues and the ordinary UHD package')
+    if packet_witness:
+        import nw21_post_primary_taps as taps
+        for key,cue in probes['cues'].items():
+            for i,digest in taps.PINNED[key].items():
+                if cue['variants'][f'{key}-split:{i}']['replacement']!=digest:
+                    raise ValueError('the uninstrumented split DXIL differs from Diagnostics 11')
+        probes['cues']['post-ab']['packet_witness']=ab_packet_witness()
     target='nw_cube_probe_2160p'
     run('configure-post-split','cmake','--preset','nw07-release','-DNW_ENFORCE_PINNED_TOOLCHAIN=ON',
         '-DNW_BUILD_AUDIO=ON',f'-DNW21_PROBE_2160P={assets.as_posix()}')
@@ -177,11 +197,12 @@ def build_post_split(head,dxc,*,primary_taps=False):
         raise ValueError('linked post split probe identities or stage bounds do not match the exact receipt')
     (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
     shutil.copyfile(probe,out/probe.name)
-    receipt.update(scope='post_primary_tap_diagnosis' if primary_taps else 'post_split_stage_diagnosis',
-                   post_probe=probes,previous_ordinary=post.PREVIOUS_ORDINARY,profiles={
+    scope,guide=('post_ab_packet_diagnosis','nw21-post-ab-packet.md') if packet_witness else (
+        ('post_primary_tap_diagnosis','nw21-post-primary-taps.md') if primary_taps else
+        ('post_split_stage_diagnosis','nw21-post-split-profile.md'))
+    receipt.update(scope=scope,post_probe=probes,previous_ordinary=post.PREVIOUS_ORDINARY,profiles={
         '2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
-    publish_delivery(out,run,timings,receipt,
-                     'nw21-post-primary-taps.md' if primary_taps else 'nw21-post-split-profile.md')
+    publish_delivery(out,run,timings,receipt,guide)
 
 
 def post_primary_warp_result(output,cue):
@@ -357,6 +378,67 @@ def run_post_tap_warp(head):
         print('NW21_POST_TAP_WARP_RESULT='+json.dumps(report,separators=(',',':')),flush=True)
 
 
+def post_ab_packet_warp_result(output):
+    """Observe native software packet data; never substitute for the RTX witness."""
+    lines=output.splitlines()
+    def rows(prefix):
+        return [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    gpu=rows('NW21_POST_PACKET_ADAPTER=')
+    if len(gpu)!=1 or not re.fullmatch(r'scope:warp vendor:1414 device:008C driver:[^ ]+',gpu[0]):
+        raise ValueError('missing native WARP packet adapter receipt')
+    if rows('NW21_POST_PACKET_RESULT=')!=[
+        'cue:post-ab tick:7273384 scope:warp original_witness:software_control status:accepted reason:qualified',
+    ]:
+        raise ValueError('original uninstrumented WARP packet control was refused')
+    w=rows('NW21_POST_PACKET_WITNESS=')
+    b=rows('NW21_POST_PACKET_BOUNDARY=')
+    d=rows('NW21_POST_PACKET_DEPTH=')
+    if len(w)!=2 or len(b)!=1 or len(d)!=1:
+        raise ValueError('missing AB packet/control rows')
+    raw7=r'([a-f0-9]{8}(?:,[a-f0-9]{8}){6})'
+    raw8=r'([a-f0-9]{8}(?:,[a-f0-9]{8}){7})'
+    control=[]
+    for row,(x,y) in zip(w,((1251,133),(8,2)),strict=True):
+        m=re.fullmatch(rf'x:{x} y:{y} fused:{raw7} split_before:{raw7} split_after:{raw7}',row)
+        if not m or m[2]!=m[3]:
+            raise ValueError('split replay did not preserve the two actual control sites')
+        control.append(m.groups())
+    packet=re.fullmatch(rf'x:8 y:2 first:{raw8} second:{raw8}',b[0])
+    depth=re.fullmatch(r'x:8 y:2 before:([a-f0-9]{8}) repeat:([a-f0-9]{8})',d[0])
+    if not packet or packet[1]!=packet[2] or not depth or depth[1]!=depth[2] or packet[1].split(',')[3]!=depth[1]:
+        raise ValueError('producer-only depth is not bound to two identical packets')
+    fused,split,_=control[1]
+    return dict(cue='post-ab',scope='native-WARP-uninstrumented',tick=7273384,pixel=[8,2],
+                fused=fused.split(',')[3],split=split.split(',')[3],stored=depth[1],
+                stored_matches_split=split.split(',')[3]==depth[1],
+                fused_matches_split_at_depth=fused.split(',')[3]==split.split(',')[3])
+
+
+def run_post_ab_packet_warp(head):
+    import nw21_post_split_probe as post
+    out=ROOT/'build/cube-post-split-delivery'
+    receipt=json.loads((out/'build-receipt.json').read_bytes())
+    probe=out/'nw_cube_probe_2160p.exe'
+    if (not re.fullmatch('[a-f0-9]{40}',head) or receipt.get('pr_head')!=head or
+            receipt.get('checkout')!=git('rev-parse','HEAD') or
+            receipt.get('tree')!=git('rev-parse','HEAD^{tree}') or
+            receipt.get('scope')!='post_ab_packet_diagnosis' or
+            receipt.get('previous_ordinary')!=post.PREVIOUS_ORDINARY or
+            receipt['post_probe']['cues']['post-ab'].get('packet_witness')!=ab_packet_witness() or
+            sha(probe)!=receipt['profiles']['2160p']['probe_exe_sha256']):
+        raise ValueError('not the sealed uninstrumented packet witness')
+    try:
+        observation=subprocess.run([str(probe),'--probe-post-ab-packet','--warp'],
+            cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=90)
+    except subprocess.TimeoutExpired as timeout:
+        print(timeout.stdout or '',flush=True)
+        raise RuntimeError('AB software producer readback did not complete') from timeout
+    print(observation.stdout,flush=True)
+    observation.check_returncode()
+    print('NW21_POST_PACKET_WARP_RESULT='+json.dumps(post_ab_packet_warp_result(observation.stdout),
+                                                      separators=(',',':')),flush=True)
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--head',required=True)
@@ -366,6 +448,8 @@ if __name__=='__main__':
     mode.add_argument('--post-primary-warp',action='store_true',help='Run a one-point software witness')
     mode.add_argument('--post-taps',action='store_true',help='Stage the targeted grouped primary diagnostic')
     mode.add_argument('--post-tap-warp',action='store_true',help='Run the sealed sparse diagnostic on WARP')
+    mode.add_argument('--post-ab-packet',action='store_true',help='Stage only the uninstrumented AB packet diagnostic')
+    mode.add_argument('--post-ab-packet-warp',action='store_true',help='Run the sealed AB packet control on WARP')
     a=p.parse_args()
     if a.post_primary_warp:
         if a.dxc is not None: p.error('--post-primary-warp uses the already sealed player')
@@ -373,10 +457,13 @@ if __name__=='__main__':
     elif a.post_tap_warp:
         if a.dxc is not None: p.error('--post-tap-warp uses the already sealed player')
         run_post_tap_warp(a.head)
-    elif a.post_split or a.post_taps:
+    elif a.post_ab_packet_warp:
+        if a.dxc is not None: p.error('--post-ab-packet-warp uses the already sealed player')
+        run_post_ab_packet_warp(a.head)
+    elif a.post_split or a.post_taps or a.post_ab_packet:
         if a.dxc is None:
             p.error('the post split or tap build requires pinned --dxc')
-        build_post_split(a.head,a.dxc,primary_taps=a.post_taps)
+        build_post_split(a.head,a.dxc,primary_taps=a.post_taps,packet_witness=a.post_ab_packet)
     elif a.dxc is None:
         build_playback(a.head)
     else:

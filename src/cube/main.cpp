@@ -998,6 +998,89 @@ int verifyPostTaps(Media& media,const PostSplitCue& cue,bool warp) {
     return 0;
 }
 
+int verifyPostABPacket(Media& media,bool warp) {
+    const auto& cue=postSplitCues[1];
+    constexpr auto sites=std::span<const tap::Site>(tap::kAB);
+    constexpr auto depth_index=1u;
+    constexpr auto abi_depth_word=3u; // fourth word of the producer's image UAV
+    constexpr auto boundary_site=sites.subspan(depth_index,1u);
+    static_assert(boundary_site.front().x==8u && boundary_site.front().y==2u &&
+                  boundary_site.front().channel==abi_depth_word);
+
+    // Reject alternative builds before any capture. applyPostSplit compares
+    // the embedded source and replacement bytes to this pinned descriptor.
+    constexpr const char* package_sha="cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af";
+    constexpr const char* producer_sha="d68a36dca6d7f0b079d5836cfa3ea3a4c00e6bdf658208b19b79091f4a3d5f54";
+    constexpr const char* consumer_sha="de29680e0d637f0e332ae56c79ec1572a2a0d0982f6e62905f3e71f63b0edfeb";
+    const auto invalid=static_cast<int>(Status::PackageValidationFailed);
+    if (media.loaded.package_sha256!=package_sha ||
+        !applyPostSplit(media,cue,"post-baseline",false)) return invalid;
+    for (const auto& change:nw21probe::changes) {
+        if (std::strcmp(change.mode,"post-ab-split")!=0) continue;
+        const char* expected=change.id==cue.shader ? producer_sha : change.id==1u ? consumer_sha : nullptr;
+        if (!expected || std::strcmp(change.replaced,expected)!=0) return invalid;
+    }
+
+    const auto& package=media.loaded.package;
+    PostTapCapture fused,split_before,boundary_first,boundary_second,split_after;
+    if (const auto rc=readPostTapArm(package,cue,sites,warp,false,false,{},fused);rc!=0) return rc;
+    if (!applyPostSplit(media,cue,"post-ab-split",true)) return invalid;
+    if (const auto rc=readPostTapArm(package,cue,sites,warp,true,false,{},split_before);rc!=0) return rc;
+    // Each call starts a new player. Producer-only keeps the original
+    // dispatch and its barriers but stops before the consumer can overwrite
+    // the packet. No shader taps or copies inserted into the full split arm.
+    if (const auto rc=readPostTapArm(package,cue,boundary_site,warp,true,true,{},boundary_first);rc!=0)
+        return rc;
+    if (const auto rc=readPostTapArm(package,cue,boundary_site,warp,true,true,{},boundary_second);rc!=0)
+        return rc;
+    if (const auto rc=readPostTapArm(package,cue,sites,warp,true,false,{},split_after);rc!=0) return rc;
+
+    const auto& adapter=fused.adapter;
+    const auto scope=warp?"warp":"hardware";
+    const bool same_adapters=split_before.adapter==adapter && boundary_first.adapter==adapter &&
+        boundary_second.adapter==adapter && split_after.adapter==adapter;
+    const bool expected_adapter=warp ? adapter.vendor==0x1414u && adapter.device==0x008cu
+        : adapter.vendor==0x10deu && adapter.device==0x2c05u && adapter.driver=="32.0.16.1088";
+    bool historical=same_adapters && expected_adapter;
+    std::printf("NW21_POST_PACKET_ADAPTER=scope:%s vendor:%04X device:%04X driver:%s\n",
+                scope,adapter.vendor,adapter.device,adapter.driver.empty()?"unknown":adapter.driver.c_str());
+    for (std::size_t i=0;i<sites.size();++i) {
+        const auto& first=split_before.final_words[i];
+        const auto& last=split_after.final_words[i];
+        const auto& original=fused.final_words[i];
+        historical=historical && tap::Reproduced(sites[i],original,first) &&
+            tap::Reproduced(sites[i],original,last);
+        std::printf("NW21_POST_PACKET_WITNESS=x:%u y:%u fused:",sites[i].x,sites[i].y);
+        logPostTapWords(original);
+        std::fputs(" split_before:",stdout);
+        logPostTapWords(first);
+        std::fputs(" split_after:",stdout);
+        logPostTapWords(last);
+        std::putchar('\n');
+    }
+    const auto& first=boundary_first.packets.front();
+    const auto& second=boundary_second.packets.front();
+    const char* refusal=nullptr;
+    if (!same_adapters || !expected_adapter) refusal="adapter_mismatch";
+    else if (split_before.final_words!=split_after.final_words) refusal="split_control_changed";
+    else if (!warp && !historical) refusal="original_witness_mismatch";
+    else if (first!=second) refusal="producer_packet_changed";
+    if (!refusal) {
+        std::printf("NW21_POST_PACKET_BOUNDARY=x:%u y:%u first:",boundary_site.front().x,boundary_site.front().y);
+        logPostTapWords(first);
+        std::fputs(" second:",stdout);
+        logPostTapWords(second);
+        std::putchar('\n');
+        std::printf("NW21_POST_PACKET_DEPTH=x:%u y:%u before:%08x repeat:%08x\n",
+                    boundary_site.front().x,boundary_site.front().y,
+                    static_cast<unsigned>(first[abi_depth_word]),static_cast<unsigned>(second[abi_depth_word]));
+    }
+    std::printf("NW21_POST_PACKET_RESULT=cue:%s tick:%u scope:%s original_witness:%s status:%s reason:%s\n",
+                cue.key,cue.tick,scope,warp?"software_control":historical?"matched":"not_reproduced",
+                refusal?"refused":"accepted",refusal?refusal:"qualified");
+    return 0;
+}
+
 int readPostStage(const nw::package::Package& package,const PostSplitCue& cue,
                   const witness::Stage& stage,bool split,PostSamples& samples,PostAdapter& adapter) {
     nw::player::PlayerConfig config;
@@ -1478,12 +1561,15 @@ int main(int argc, char** argv) {
         std::strcmp(argv[1],"--probe-post-split-stages")==0 && std::strcmp(argv[3],"--hardware")==0;
     const bool postTap=postCue && argc==4 && std::strcmp(argv[1],"--probe-post-primary-taps")==0 &&
         (std::strcmp(argv[3],"--warp")==0 || std::strcmp(argv[3],"--hardware")==0);
+    const bool postPacket=argc==3 && kHeight==2160u && kWidth==3840u &&
+        std::strcmp(argv[1],"--probe-post-ab-packet")==0 &&
+        (std::strcmp(argv[2],"--warp")==0 || std::strcmp(argv[2],"--hardware")==0);
     const bool postDisplay=postCue && argc==3 && std::strcmp(argv[1],"--compare-post-split-display")==0;
 #else
     constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false,postWarm=false,postParity=false;
-    constexpr bool postWitness=false,postStage=false,postTap=false,postDisplay=false;
+    constexpr bool postWitness=false,postStage=false,postTap=false,postPacket=false,postDisplay=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postDisplay)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postPacket && !postDisplay)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -1522,6 +1608,7 @@ int main(int argc, char** argv) {
     if (postWitness) return verifyPostPrimary(media,*postCue);
     if (postStage) return verifyPostStages(media,*postCue);
     if (postTap) return verifyPostTaps(media,*postCue,std::strcmp(argv[3],"--warp")==0);
+    if (postPacket) return verifyPostABPacket(media,std::strcmp(argv[2],"--warp")==0);
     if ((postWarm || postParity) && !applyPostSplit(media,*postCue,argv[3],postSplit))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((preWarm || preParity) && !applyProbe(media,argv[3]))

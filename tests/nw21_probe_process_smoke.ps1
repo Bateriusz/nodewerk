@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness','Get-PostTapSpec','Get-PostTapFieldNames','Assert-PostTapManifest','Get-PostTapVariantRows','Assert-PostTapIdentity','Add-PostTapWitness')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness','Get-PostTapSpec','Get-PostTapFieldNames','Assert-PostTapManifest','Get-PostTapVariantRows','Assert-PostTapIdentity','Add-PostTapWitness','Add-PostABPacketWitness')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -679,6 +679,128 @@ public static class PostPrimaryTapFixture {
             throw 'Primary tap owner command lost retained timing, final parity gate, or authenticated tap receipts'
         }
     } finally { $archive.Dispose() }
+    $packetKey='post-ab';$packetSpec=Get-PostTapSpec $packetKey
+    $packetCue=$tapAb | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+    $packetCue.variants=[pscustomobject]@{
+        'post-ab-split:1'=$tapAb.variants.'post-ab-split:1'
+        'post-ab-split:169'=$tapAb.variants.'post-ab-split:169'
+    }
+    $packetCue | Add-Member -NotePropertyName packet_witness -NotePropertyValue @{
+        source_head='0fcd741eeecc5a5010373a04d1e32d16c0c5409c';source_artifact_id=15818238930;
+        tick=7273384;pixel=@(8,2);resource=2;byte_offset=123020;producer_shader=169;producer_dxil=$packetSpec.trace;
+        fused_depth='409484c8';split_depth='409484c7';normal_witness=@{
+            x=1251;y=133;component='nx';fused='beb51c2a';split='3f6c2739'}
+    }
+    function New-ABPacketFixture([bool]$Refuse,[string]$Stored='409484c7') {
+        Get-PostTapVariantRows $packetKey $packetCue $packetSpec $sha 'post-baseline'
+        Get-PostTapVariantRows $packetKey $packetCue $packetSpec $sha 'post-ab-split'
+        'NW21_POST_PACKET_ADAPTER=scope:hardware vendor:10DE device:2C05 driver:32.0.16.1088'
+        foreach($site in $packetSpec.pixels) {
+            $fused=@('3f800000')*7
+            $fused[$site.channel]=$site.old_fused
+            $before=$fused.Clone();$before[$site.channel]=$site.old_split
+            $after=$before.Clone()
+            if($Refuse -and $site.x -eq 8) { $after[3]='409484c9' }
+            "NW21_POST_PACKET_WITNESS=x:$($site.x) y:$($site.y) fused:$($fused -join ',') split_before:$($before -join ',') split_after:$($after -join ',')"
+        }
+        if($Refuse) {
+            'NW21_POST_PACKET_RESULT=cue:post-ab tick:7273384 scope:hardware original_witness:not_reproduced status:refused reason:split_control_changed'
+            return
+        }
+        $raw="3f800000,3f800000,3f800000,$Stored,00000000,3f800000,00000000,00000000"
+        "NW21_POST_PACKET_BOUNDARY=x:8 y:2 first:$raw second:$raw"
+        "NW21_POST_PACKET_DEPTH=x:8 y:2 before:$Stored repeat:$Stored"
+        'NW21_POST_PACKET_RESULT=cue:post-ab tick:7273384 scope:hardware original_witness:matched status:accepted reason:qualified'
+    }
+    $acceptedPacket=@(New-ABPacketFixture $false)
+    $refusedPacket=@(New-ABPacketFixture $true)
+    $summary.Clear()
+    Add-PostABPacketWitness @(New-ABPacketFixture $false '409484c8') $packetCue $sha
+    $packet=@($summary | Where-Object kind -ceq 'post_ab_packet_depth')
+    if($packet.Count -ne 1 -or -not $packet[0].matches_fused -or $packet[0].matches_split -or $summary[-1].status -cne 'accepted') {
+        throw 'A valid but different stored depth must be reported rather than rejected'
+    }
+    foreach($bad in @(
+        @{rows=@($acceptedPacket -creplace 'repeat:409484c7','repeat:409484c8');message='*does not match the repeated*'},
+        @{rows=@($acceptedPacket -creplace 'second:3f800000','second:3f800001');message='*not bit-exact*'},
+        @{rows=@($acceptedPacket -creplace 'driver:32\.0\.16\.1088','driver:32.0.16.9999');message='*original hardware controls*'},
+        @{rows=@($acceptedPacket -creplace ('to:'+$packetSpec.trace),('to:'+('f'*64)));message='*stale tap variant*'},
+        @{rows=@($refusedPacket[0..($refusedPacket.Count-2)])+@('NW21_POST_PACKET_DEPTH=x:8 y:2 before:409484c8 repeat:409484c8',$refusedPacket[-1]);message='*unqualified boundary*'}
+    )) {
+        try { Add-PostABPacketWitness $bad.rows $packetCue $sha; throw 'Tampered AB packet receipt was accepted' }
+        catch { if($_.Exception.Message -notlike $bad.message) { throw } }
+    }
+    foreach($packetCase in @('accepted','refused')) {
+        $packetDir=Join-Path $temp "post-ab-packet-$packetCase"
+        $null=New-Item -ItemType Directory -Path $packetDir
+        $packetScript=Join-Path $packetDir 'run-nw21-probes.ps1'
+        $packetExe=Join-Path $packetDir 'nw_cube_probe_2160p.exe'
+        Copy-Item -LiteralPath $source -Destination $packetScript
+        $packetRight=@(New-PostFixture $ab 'post-ab-split' $true)
+        if($packetCase -ceq 'accepted') {
+            $packetRight[-1]=$packetRight[-1].Replace(('2'*64),('6'*64))
+            $packetRight[-4]=$packetRight[-4].Replace(('2'*64),('6'*64))
+        }
+        $packetPost=@(
+            @{argv='--verify-post-split,post-ab,post-baseline';rows=@(New-PostFixture $ab 'post-baseline' $true)},
+            @{argv='--verify-post-split,post-ab,post-ab-split';rows=$packetRight},
+            @{argv='--probe-post-ab-packet,--hardware';rows=$(if($packetCase -ceq 'accepted') { $acceptedPacket } else { $refusedPacket })}
+        )
+        $packetSwitch=foreach($item in $packetPost) {
+            'case "'+$item.argv+'":'
+            $item.rows | ForEach-Object { 'Console.WriteLine(@"'+$_.Replace('"','""')+'");' }
+            'return 0;'
+        }
+        $packetEntry=@"
+using System;
+public static class PostABPacketFixture_${packetCase} {
+    public static int Main(string[] args) {
+        switch (String.Join(",", args)) {
+        $($packetSwitch -join [Environment]::NewLine)
+        default: return 23;
+        }
+    }
+}
+"@
+        Add-Type -TypeDefinition $packetEntry -OutputAssembly $packetExe -OutputType ConsoleApplication
+        @{schema=1;pr=70;pr_head=('e'*40);scope='post_ab_packet_diagnosis';script_sha256=(Get-NW21Sha256 $packetScript);
+            profiles=@{'2160p'=@{probe_exe_sha256=(Get-NW21Sha256 $packetExe);production_nwp_sha256=$sha}};
+            previous_ordinary=$prior;post_probe=@{ordinary_package_sha256=$sha;cues=@{'post-ab'=$packetCue}}} |
+            ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $packetDir 'build-receipt.json') -Encoding ASCII
+        $out=Join-Path $temp "post-ab-packet-$packetCase.out"
+        $err=Join-Path $temp "post-ab-packet-$packetCase.err"
+        $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $packetDir $out $err
+        try {
+            if((Complete-NW21ProbeChild $collect 30000 "post AB packet $packetCase owner command") -ne 0) {
+                throw "AB packet collector returned an error: $([IO.File]::ReadAllText($err))"
+            }
+        } finally { Stop-NW21ProbeChild $collect }
+        $zips=@(Get-ChildItem -LiteralPath $packetDir -Filter 'nw21-result-*.zip')
+        if($zips.Count -ne 1 -or $zips[0].Length -ge 65536) { throw 'Expected one compact AB packet result archive' }
+        $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+        try {
+            $entries=@($archive.Entries | ForEach-Object FullName | Sort-Object)
+            $wanted=@('build-receipt.json','summary.json')
+            foreach($case in @('post-ab-parity-ordinary','post-ab-parity-split','post-ab-producer-packet')) {
+                $wanted+=@("$case.log","$case.stderr.log")
+            }
+            if(($entries -join ',') -cne (($wanted | Sort-Object) -join ',')) { throw 'Unexpected AB packet child or output file' }
+            $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
+            try { $received=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            $t=@($received | Where-Object kind -ceq 'post_split_not_timed')
+            $d=@($received | Where-Object kind -ceq 'post_ab_packet_depth')
+            $result=@($received | Where-Object kind -ceq 'post_ab_packet_result')
+            if($received[-1].scope -cne 'post_ab_packet_diagnosis' -or -not $received[-1].success -or
+               @($received | Where-Object kind -ceq 'post_split_parity').Count -ne 6 -or
+               @($received | Where-Object kind -ceq 'post_split_prior_ordinary').Count -ne 1 -or
+               @($received | Where-Object kind -ceq 'post_split_gpu_ms').Count -ne 0 -or
+               $t.Count -ne 1 -or $t[0].full_display_and_reentry_parity -ne ($packetCase -ceq 'refused') -or
+               $d.Count -ne [int]($packetCase -ceq 'accepted') -or $result.Count -ne 1 -or $result[0].status -cne $packetCase) {
+                throw 'AB packet owner command omitted exact parity, retained timing, or independently qualified packet evidence'
+            }
+        } finally { $archive.Dispose() }
+    }
+    Write-Output 'NW21_WINPS51_POST_AB_PACKET=exact_split_replays,pinned_boundary_only,refusal_no_packet,ab_parity_no_timing,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_PRIMARY_TAPS=pinned_original_and_replay,observer_effect_refused,authenticated_packets,parity_gated_phases,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_STAGE=retained_ordinary,parity_gated_phases,first_unequal_bank_channel,bounded_display_fallback,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_SPLIT=ordinary_first,exact_stage_order,full_frame_reentry,three_direct_spans,one_command_zip'

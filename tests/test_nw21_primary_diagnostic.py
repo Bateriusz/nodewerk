@@ -435,3 +435,34 @@ def test_post_tap_warp_receipt_refuses_observer_effect_and_reports_packet_differ
         changed=raw.replace(' words:'+bits([0]*8),' words:'+bits([1]+[0]*7),1)
         assert all(next(iter(post_tap_warp_result(changed,cue)['witnesses'].values()))[k]
                    for k in ('pre_store_vs_stored','stored_vs_consumer'))
+
+
+def test_post_ab_uninstrumented_warp_packet_requires_two_stable_boundaries(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/'tools'/'ci'))
+    from nw21_probe_delivery import ab_packet_witness, post_ab_packet_warp_result
+    witness=ab_packet_witness()
+    assert (witness['resource'],witness['byte_offset'],witness['pixel'])==(2,123020,[8,2])
+    assert witness['producer_shader']==169 and witness['split_depth']=='409484c7'
+    bits=lambda n,at,word: ','.join(word if i==at else '00000000' for i in range(n))
+    exact=bits(7,3,'409484c7')
+    packet=bits(8,3,'409484c7')
+    rows=[
+        'NW21_POST_PACKET_ADAPTER=scope:warp vendor:1414 device:008C driver:fixture',
+        *[f'NW21_POST_PACKET_WITNESS=x:{x} y:{y} fused:{exact} split_before:{exact} split_after:{exact}'
+          for x,y in ((1251,133),(8,2))],
+        f'NW21_POST_PACKET_BOUNDARY=x:8 y:2 first:{packet} second:{packet}',
+        'NW21_POST_PACKET_DEPTH=x:8 y:2 before:409484c7 repeat:409484c7',
+        'NW21_POST_PACKET_RESULT=cue:post-ab tick:7273384 scope:warp '
+        'original_witness:software_control status:accepted reason:qualified',
+    ]
+    raw='\n'.join(rows)
+    result=post_ab_packet_warp_result(raw)
+    assert result['stored_matches_split'] and result['stored']==result['split']=='409484c7'
+    changed='\n'.join(rows[:3]+[r.replace('409484c7','409484c8') for r in rows[3:5]]+rows[5:])
+    assert not post_ab_packet_warp_result(changed)['stored_matches_split']
+    with pytest.raises(ValueError,match='identical packets'):
+        post_ab_packet_warp_result(raw.replace('repeat:409484c7','repeat:409484c8'))
+    with pytest.raises(ValueError,match='split replay'):
+        post_ab_packet_warp_result(raw.replace('split_after:'+exact,'split_after:'+bits(7,3,'409484c8'),1))
+    with pytest.raises(ValueError,match='was refused'):
+        post_ab_packet_warp_result(raw.replace('status:accepted','status:refused'))

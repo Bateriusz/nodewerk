@@ -95,7 +95,8 @@ $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('c_br
 $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
 $postStage=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_split_stage_diagnosis'
 $postTap=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_primary_tap_diagnosis'
-$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis','post_primary_tap_diagnosis')
+$postPacket=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_ab_packet_diagnosis'
+$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis','post_primary_tap_diagnosis','post_ab_packet_diagnosis')
 $heights = if($focus -or $playback -or $preHeight -or $postSplit) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"
@@ -136,7 +137,8 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
         $lines = @(Get-Content -LiteralPath $out)
         if((-not $playback -and -not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=')) -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
         $paired=($postStage -and $Arguments[0] -cin @('--probe-post-split-stages','--compare-post-split-display')) -or
-            ($postTap -and $Arguments[0] -ceq '--probe-post-primary-taps')
+            ($postTap -and $Arguments[0] -ceq '--probe-post-primary-taps') -or
+            ($postPacket -and $Arguments[0] -ceq '--probe-post-ab-packet')
         if($paired) { return $lines }
         if($preHeight -or $postSplit) {
             $arm=$Arguments[2]
@@ -169,7 +171,7 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
                     throw "$Case is not the native hardware UHD probe at the admitted tick"
                 }
                 $identity=$Matches[1]
-                if(($postStage -or $postTap) -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
+                if(($postStage -or $postTap -or $postPacket) -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
                     throw "$Case does not use the adapter and driver of the retained ordinary measurement"
                 }
                 if($script:postAdapterIdentity -and $identity -cne $script:postAdapterIdentity) {
@@ -875,6 +877,123 @@ function Invoke-PostTapWitness([string]$Key,$Cue) {
     $lines=Invoke-Cube 2160 "$Key-primary-taps" @('--probe-post-primary-taps',$Key,'--hardware') $false $false
     Add-PostTapWitness $lines $Key $Cue $package
 }
+function Add-PostABPacketWitness([string[]]$Lines,$Cue,[string]$Package) {
+    $key='post-ab'
+    $spec=Get-PostTapSpec $key
+    Assert-PostTapIdentity $Lines $key $Cue $spec $Package @('post-baseline','post-ab-split')
+    $adapters=@($Lines -cmatch '^NW21_POST_PACKET_ADAPTER=')
+    if($adapters.Count -ne 1 -or $adapters[0] -cnotmatch '^NW21_POST_PACKET_ADAPTER=scope:hardware vendor:[0-9A-F]{4} device:[0-9A-F]{4} driver:[^ ]+$') {
+        throw 'AB packet witness has an invalid hardware adapter receipt'
+    }
+    $rightAdapter=$adapters[0] -ceq 'NW21_POST_PACKET_ADAPTER=scope:hardware vendor:10DE device:2C05 driver:32.0.16.1088'
+    $last=@($Lines -cmatch '^NW21_POST_PACKET_RESULT=')
+    if($last.Count -ne 1 -or $last[0] -cnotmatch '^NW21_POST_PACKET_RESULT=cue:post-ab tick:7273384 scope:hardware original_witness:(matched|not_reproduced) status:(accepted|refused) reason:(qualified|adapter_mismatch|original_witness_mismatch|split_control_changed|producer_packet_changed)$') {
+        throw 'AB packet witness has an invalid result receipt'
+    }
+    $original=$Matches[1];$status=$Matches[2];$reason=$Matches[3]
+    $witness=@($Lines -cmatch '^NW21_POST_PACKET_WITNESS=')
+    if($witness.Count -ne 2) { throw 'AB packet witness did not report both original selected sites' }
+    $word='[a-f0-9]{8}'
+    $seven="($word(?:,$word){6})"
+    $eight="($word(?:,$word){7})"
+    $unchanged=$true
+    $reproduced=$rightAdapter
+    $observed=@()
+    for($i=0;$i -lt $spec.pixels.Count;$i++) {
+        $site=$spec.pixels[$i]
+        $pattern='^NW21_POST_PACKET_WITNESS=x:'+$site.x+' y:'+$site.y+' fused:'+$seven+' split_before:'+$seven+' split_after:'+$seven+'$'
+        if($witness[$i] -cnotmatch $pattern) { throw 'AB packet witness has an unbound native selected site' }
+        $fused=$Matches[1].Split(',');$before=$Matches[2].Split(',');$after=$Matches[3].Split(',')
+        $unchanged=$unchanged -and $Matches[2] -ceq $Matches[3]
+        $reproduced=$reproduced -and $fused[$site.channel] -ceq $site.old_fused -and
+            $before[$site.channel] -ceq $site.old_split -and $after[$site.channel] -ceq $site.old_split
+        $observed+=@([ordered]@{kind='post_ab_packet_control';x=$site.x;y=$site.y;
+            fused=$fused;split_before=$before;split_after=$after})
+    }
+    # A different adapter in another prefix/arm may refuse even when the
+    # first adapter line and the visible selected words happen to agree.
+    if($reason -cne 'adapter_mismatch' -and
+       (($original -ceq 'matched') -ne $reproduced -or -not $rightAdapter)) {
+        throw 'AB packet witness does not reproduce its reported original hardware controls'
+    }
+    $packets=@($Lines -cmatch '^NW21_POST_PACKET_BOUNDARY=')
+    $depths=@($Lines -cmatch '^NW21_POST_PACKET_DEPTH=')
+    $observations=@($Lines -cmatch '^NW21_POST_PACKET_')
+    $ordered=@($adapters)+@($witness)+@($packets)+@($depths)+@($last)
+    if(($observations -join "`n") -cne ($ordered -join "`n")) { throw 'AB packet receipt has unexpected marker order or fields' }
+    if($status -ceq 'accepted') {
+        if($reason -cne 'qualified' -or -not $rightAdapter -or -not $reproduced -or -not $unchanged -or
+           $packets.Count -ne 1 -or $depths.Count -ne 1 -or
+           $packets[0] -cnotmatch ('^NW21_POST_PACKET_BOUNDARY=x:8 y:2 first:'+$eight+' second:'+$eight+'$')) {
+            throw 'AB packet acceptance lacks the exact uninstrumented controls and repeated boundary packet'
+        }
+        if($Matches[1] -cne $Matches[2]) { throw 'AB repeated producer packet was not bit-exact' }
+        $packet=$Matches[1].Split(',')
+        if($depths[0] -cnotmatch ('^NW21_POST_PACKET_DEPTH=x:8 y:2 before:('+$word+') repeat:('+$word+')$') -or
+           $Matches[1] -cne $packet[3] -or $Matches[2] -cne $packet[3]) {
+            throw 'AB stored depth does not match the repeated original packet'
+        }
+        $depth=$packet[3]
+        $fusedDepth=$observed[1].fused[3];$splitDepth=$observed[1].split_before[3]
+        $boundary=[ordered]@{kind='post_ab_packet_depth';cue=$key;tick=$Cue.tick;x=8;y=2;
+            resource=2;byte_offset=123020;producer_shader=169;producer_depth=$depth;fused_depth=$fusedDepth;
+            split_depth=$splitDepth;packet_words=$packet;
+            matches_fused=($depth -ceq $fusedDepth);matches_split=($depth -ceq $splitDepth)}
+    } else {
+        if($reason -ceq 'qualified' -or $packets.Count -ne 0 -or $depths.Count -ne 0 -or
+           ($reason -ceq 'original_witness_mismatch' -and ($reproduced -or -not $unchanged)) -or
+           ($reason -ceq 'split_control_changed' -and $unchanged) -or
+           ($reason -ceq 'producer_packet_changed' -and (-not $unchanged -or -not $reproduced))) {
+            throw 'AB packet refusal contradicts its controls or contains unqualified boundary evidence'
+        }
+    }
+    foreach($row in $observed) { $summary.Add($row) }
+    if($status -ceq 'accepted') { $summary.Add($boundary) }
+    $summary.Add([ordered]@{kind='post_ab_packet_result';cue=$key;tick=$Cue.tick;original_witness=$original;
+        status=$status;reason=$reason;shader_edits=$false;phase_timings_collected=$false})
+}
+function Invoke-PostABPacket {
+    if($PresentMon -or $KeepFullFrames) { throw 'This focused AB packet bundle uses neither PresentMon nor frame dumps' }
+    $key='post-ab'
+    $package=$receipt.profiles.'2160p'.production_nwp_sha256
+    $cue=$receipt.post_probe.cues.$key
+    $prior=$receipt.previous_ordinary
+    $previous=$prior.cues.$key
+    $gpu=$prior.gpu
+    if($package -cne 'cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af' -or
+       $receipt.post_probe.ordinary_package_sha256 -cne $package -or $prior.package_sha256 -cne $package -or
+       $prior.head -cne '4647482c0603bcc59b5104fd304b7ca99f00f32e' -or [long]$prior.artifact_id -ne 15784927861 -or
+       $gpu.vendor -cne '10DE' -or $gpu.device -cne '2C05' -or $gpu.driver -cne '32.0.16.1088' -or
+       $cue.tick -ne 7273384 -or $cue.primary.instruction -ne 636 -or $cue.primary.shader -ne 169 -or $cue.spare_shader -ne 1 -or
+       ($cue.sequence -join ',') -cne '7076586,7076587,7273384,7734874,7734875,7273384' -or
+       $previous.tick -ne 7273384 -or $previous.primary_shader -ne 169 -or
+       [decimal]$previous.frame_ms -ne [decimal]55.650144 -or [decimal]$previous.primary_ms -ne [decimal]51.426048 -or
+       [decimal]$previous.share -ne [decimal]0.924) {
+        throw 'AB packet bundle is not bound to the exact native cue and retained ordinary proof'
+    }
+    $spec=Get-PostTapSpec $key
+    $w=$cue.packet_witness
+    $normal=$w.normal_witness
+    if($w.source_head -cne '0fcd741eeecc5a5010373a04d1e32d16c0c5409c' -or [long]$w.source_artifact_id -ne 15818238930 -or
+       $w.tick -ne $cue.tick -or ($w.pixel -join ',') -cne '8,2' -or $w.resource -ne 2 -or $w.byte_offset -ne 123020 -or
+       $w.producer_shader -ne $spec.primary -or $w.producer_dxil -cne $spec.trace -or
+       $w.fused_depth -cne '409484c8' -or $w.split_depth -cne '409484c7' -or $normal.x -ne 1251 -or
+       $normal.y -ne 133 -or $normal.component -cne 'nx' -or $normal.fused -cne 'beb51c2a' -or $normal.split -cne '3f6c2739') {
+        throw 'AB packet witness is not bound to the exact Diagnostics 11 source and byte offset'
+    }
+    if(@($cue.variants.PSObject.Properties).Count -ne 2) { throw 'AB packet bundle must use only the original split DXIL' }
+    $null=Get-PostTapVariantRows $key $cue $spec $package 'post-ab-split'
+    $summary.Add([ordered]@{kind='post_split_prior_ordinary';cue=$key;tick=$cue.tick;instruction=636;shader=169;
+        prior_head=$prior.head;artifact_id=$prior.artifact_id;source='https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7396089361';
+        frame_median_ms=$previous.frame_ms;primary_median_ms=$previous.primary_ms;primary_share_percent=92.4;measured_in_this_run=$false})
+    $a=Invoke-Cube 2160 'post-ab-parity-ordinary' @('--verify-post-split',$key,'post-baseline')
+    $b=Invoke-Cube 2160 'post-ab-parity-split' @('--verify-post-split',$key,'post-ab-split')
+    $parity=Add-PostSplitParity $a $b $key $cue
+    $why=if($parity) { 'packet-only diagnostic' } else { 'full-frame or re-entry parity mismatch' }
+    $summary.Add([ordered]@{kind='post_split_not_timed';cue=$key;reason=$why;full_display_and_reentry_parity=$parity})
+    $lines=Invoke-Cube 2160 'post-ab-producer-packet' @('--probe-post-ab-packet','--hardware') $false $false
+    Add-PostABPacketWitness $lines $cue $package
+}
 function Invoke-PostSplit {
     if($PresentMon -or $KeepFullFrames) { throw 'This focused bundle uses neither PresentMon nor frame dumps' }
     if($receipt.post_probe.ordinary_package_sha256 -cne $receipt.profiles.'2160p'.production_nwp_sha256) {
@@ -1027,6 +1146,11 @@ function Add-BreakFailureWitness {
     }
 }
 try {
+    if($postPacket) {
+        Invoke-PostABPacket
+        $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
+        return
+    }
     if($postSplit) {
         Invoke-PostSplit
         $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
