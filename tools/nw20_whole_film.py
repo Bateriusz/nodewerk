@@ -183,7 +183,9 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
         scratch+=film_surface_screen.scratch_bytes(*render_extent,bool(screen["depth_of_field"]))
     shaders=[replace(main,entry_point=name,specialization_id=f"cue_{ordinal:02d}.{name}")
              for name in names]
-    if near_first and render_extent==RENDER_PROFILES["2160p"] and clip.label in PARTITION_CLIPS:
+    # A clip label is editable independently of its linked production.
+    if (near_first and render_extent==RENDER_PROFILES["2160p"] and clip.label in PARTITION_CLIPS
+            and surface is not None and surface["partition"] is not None):
         # Keep identical source for every non-primary entry, including
         # preparation, AO, compositing, and all other resolution profiles.
         primary=replace(shaders[0],hlsl=near_first_source(shaders[0].hlsl))

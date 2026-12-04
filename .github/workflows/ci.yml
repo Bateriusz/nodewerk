@@ -551,6 +551,33 @@ jobs:
         path: build/cube-delivery-2160p/
         if-no-files-found: error
         retention-days: 7
+    - name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $assets = Join-Path $PWD 'build/cube-whole-uhd-assets'
+        $bundle = Join-Path $PWD 'build/cube-whole-uhd-delivery'
+        python tools/nw21_whole_uhd_batch.py prepare --assets build/cube-assets-2160p --output $assets --dxc $dxc
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/nw21_whole_uhd_batch.py seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle --revision $env:CI_REVISION
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $collector = Join-Path $bundle 'run-nw21-whole-uhd.ps1'
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -SelfTest
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      with:
+        name: the-cube-nw21-whole-uhd-${{ github.event.pull_request.head.sha }}
+        path: build/cube-whole-uhd-delivery/
+        if-no-files-found: error
+        retention-days: 7
     # Separate temporary physical-probe delivery; do not profile in hosted CI.
     # These historical diagnostics require the immutable, unpromoted D15 baseline.
     - name: Stage NW-21 ordinary UHD playback capture from the sealed player

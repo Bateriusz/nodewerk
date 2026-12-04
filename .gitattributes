@@ -191,3 +191,10 @@ tools/nw21_six_cue_probe.py text eol=lf
 tests/test_nw21_six_cue_probe.py text eol=lf
 tests/nw21_six_cue_software.py text eol=lf
 docs/nw20/nw21-six-cue-uhd.md text eol=lf
+
+# NW-21 whole-film diagnostic batch: stable source and collector bytes.
+docs/nw20/nw21-whole-uhd-batch.md text eol=lf
+src/cube/whole_uhd_batch.inl text eol=lf
+tests/test_nw20_whole_uhd_batch.py text eol=lf
+tools/nw21_whole_uhd_batch.py text eol=lf
+tools/run-nw21-whole-uhd.ps1 text eol=lf

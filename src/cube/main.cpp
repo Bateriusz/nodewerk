@@ -24,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -1635,6 +1636,9 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media, 
                 static_cast<unsigned long long>(discontinuities));
     return result;
 }
+#ifdef NW21_WHOLE_UHD_BATCH
+#include "whole_uhd_batch.inl"
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1718,7 +1722,15 @@ int main(int argc, char** argv) {
     constexpr bool rowWarm=false,rowParity=false,rowWarp=false;
     constexpr bool batchWarm=false,batchParity=false,batchWarp=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postPacket && !postDisplay && !rowWarm && !rowParity && !rowWarp && !batchWarm && !batchParity && !batchWarp)
+#ifdef NW21_WHOLE_UHD_BATCH
+    const auto wholeRequest=parseWholeRequest(argc,argv);
+    const bool wholeHash=wholeRequest.action==WholeAction::Hash;
+    const bool wholeProfile=wholeRequest.action==WholeAction::Profile;
+    const bool wholeCadence=wholeRequest.action==WholeAction::Cadence;
+#else
+    constexpr bool wholeHash=false,wholeProfile=false,wholeCadence=false;
+#endif
+    if (argc != 1 && !wholeHash && !wholeProfile && !wholeCadence && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postPacket && !postDisplay && !rowWarm && !rowParity && !rowWarp && !batchWarm && !batchParity && !batchWarp)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -1730,8 +1742,15 @@ int main(int argc, char** argv) {
     Media media;
     if (!loadMedia(media,native)) return static_cast<int>(Status::PackageValidationFailed);
     if (assetsOnly) return verifyAssets(media);
+#ifdef NW21_WHOLE_UHD_BATCH
+    if ((wholeHash || wholeProfile || wholeCadence) && !applyWholeRequest(media,wholeRequest))
+        return static_cast<int>(Status::PackageValidationFailed);
+#endif
 #ifdef NW21_DIAGNOSTIC_VARIANTS
     if (assetsProbe) {
+#ifdef NW21_WHOLE_UHD_BATCH
+        if (!wholeScheduleValid()) return static_cast<int>(Status::PackageValidationFailed);
+#endif
         const auto originals=media.loaded.package.shaders;
         const auto has_mode=[](const char* key) {
             return std::any_of(std::begin(nw21probe::modes),std::end(nw21probe::modes),
@@ -1822,9 +1841,9 @@ int main(int argc, char** argv) {
     config.allow_audio_package = true;
     config.allow_software_adapter = native && software;
     // Real command-queue timestamp spans, not enabled for ordinary playback.
-    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm || postWarm || rowWarm || batchWarm;
+    config.profile_gpu_stages = native || warmProbe || breakProbe || preWarm || postWarm || rowWarm || batchWarm || wholeProfile;
     config.wait_for_gpu_each_frame = graphics || native || warmProbe || breakProbe || breakParity ||
-        preWarm || preParity || postWarm || postParity || rowWarm || rowParity || batchWarm || batchParity;
+        preWarm || preParity || postWarm || postParity || rowWarm || rowParity || batchWarm || batchParity || wholeHash || wholeProfile;
 #ifdef NW21_DIAGNOSTIC_VARIANTS
     if ((postWarm || postParity) && postSplit)
         config.diagnostic_post_split_instruction=postCue->instruction;
@@ -1859,6 +1878,10 @@ int main(int argc, char** argv) {
     }
     if (batchParity) return verifyHeightFrames(player,window,media,batchCue->sequence(),"NW21_SIX_CUE_HASH");
     if (cadence) return play(player,window,media,true);
+#endif
+#ifdef NW21_WHOLE_UHD_BATCH
+    if (wholeHash || wholeProfile) return runWholeSample(player,window,media,wholeRequest);
+    if (wholeCadence) return play(player,window,media,true);
 #endif
     if (native) return verifyNative(player,window,media,argv[2]);
     return graphics ? verifyGraphics(player, window, selection) : play(player, window, media, shippingCadence);

@@ -111,3 +111,45 @@ def test_native_profiles_preserve_authored_masks_cues_and_normalized_post():
                 assert actual[2:]==base[2:]
         prepared,_=whole.film_scene_table.prepared_layout_from_blob(scene,False)
         assert scratch==prepared+whole.film_surface_screen.scratch_bytes(*extent,True)
+
+
+def test_native_uhd_partition_label_allows_a_nonpartition_production():
+    from dataclasses import replace
+
+    extent=whole.RENDER_PROFILES["2160p"]
+    # Labels are independent of the referenced production. Keep the authored
+    # c_pre_d label and choose existing content, with and without analytic
+    # surfaces, that fits the same clip and score timeline.
+    for source in ("c_intro.production.json","c_post_c.production.json"):
+        document=compiler.load_graph(ROOT/composition.GRAPH)
+        selected=composition.read(document).clips[5]
+        document.nodes[selected.node].params["production"]=[source]
+        clip=composition.read(document).clips[5]
+        assert (clip.label,clip.start,clip.end,clip.local_start)==(
+            selected.label,selected.start,selected.end,selected.local_start)
+        assert clip.target!=selected.target
+        actual=whole.scene_program(clip,5,21,71,extent,partition_stack=True)
+        ordinary=whole.scene_program(replace(clip,label="arbitrary clip"),5,21,71,extent,
+                                    partition_stack=True)
+        data,_,shaders,_=actual
+        assert data[4]!=3 and "bool tracePartition(" not in shaders[0].hlsl
+        assert actual==ordinary
+
+
+def test_native_uhd_canonical_partition_kernel_promotion_stays_exact():
+    expected={
+        5:(71,"30a0c512febf8bb806899e78f2db4a31f0a25b56c2f12e5d802b30501e990142"),
+        6:(92,"fe7d665b5ad1300de45f1eba723752081eb361491b9fe38c4c4590f41eb3d9bd"),
+        9:(148,"93349e26e8bfbe9e16c05922284680d043075939f702d40eb2ca5656fb1e8cbb"),
+        10:(169,"0e88be5db89fc1e8ce1aad756b8a9befa249983e6ff431b1505c9492c78a9519"),
+    }
+    extent=whole.RENDER_PROFILES["2160p"]
+    film=composition.read(compiler.load_graph(ROOT/composition.GRAPH))
+    for index,(slot,digest) in expected.items():
+        args=(film.clips[index],index,16+index,slot,extent)
+        ordinary=whole.scene_program(*args)
+        promoted=whole.scene_program(*args,partition_stack=True)
+        assert promoted[0][4]==3 and promoted[:2]==ordinary[:2]
+        assert promoted[2][0].hlsl_sha256==digest
+        assert promoted[2][1:]==ordinary[2][1:]
+        assert promoted[3]==ordinary[3]
