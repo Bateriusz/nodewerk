@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness','Get-PostTapSpec','Get-PostTapFieldNames','Assert-PostTapManifest','Get-PostTapVariantRows','Assert-PostTapIdentity','Add-PostTapWitness')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -266,7 +266,7 @@ public static class ShippingCadenceFixture {
         $adds=if($split) { 2 } else { 0 }
         $rows.Add("NW21_DIAGNOSTIC_VARIANT=$Arm baseline_package_sha256:$sha modified_shaders:$adds")
         if($split) {
-            foreach($entry in $Cue.variants.GetEnumerator()) {
+            foreach($entry in @($Cue.variants.GetEnumerator() | Where-Object { $_.Key -clike "${Arm}:*" })) {
                 $slot=$entry.Key.Split(':')[1]
                 $rows.Add("NW21_SHADER_DELTA=id:$slot from:$($entry.Value.ordinary) to:$($entry.Value.replacement)")
             }
@@ -501,6 +501,185 @@ public static class PostSplitFixture {
             throw 'Post stage owner command lost retained timing, parity gating or first-divergence receipts'
         }
     } finally { $archive.Dispose() }
+    # Same owner entry point for Diagnostics 11; no old ordinary timer or
+    # frame dump can run against this fixture's bounded command inventory.
+    $oldSha=$sha
+    $sha='cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af'
+    $native=$native.Replace($oldSha,$sha)
+    $prior.package_sha256=$sha
+    foreach($key in @('post-aa','post-ab')) {
+        $q=if($key -ceq 'post-aa') { $aa } else { $ab }
+        $spec=Get-PostTapSpec $key
+        $q.variants=@{}
+        $q.variants["${key}-split:$($spec.primary)"]=@{ordinary=$spec.fused;replacement=$spec.trace}
+        $q.variants["${key}-split:1"]=@{ordinary=$spec.spare;replacement=$spec.shade}
+        $q.variants["${key}-fused-tap:$($spec.primary)"]=@{ordinary=$spec.fused;replacement=('a'*64)}
+        $q.variants["${key}-split-tap:$($spec.primary)"]=@{ordinary=$spec.fused;replacement=('b'*64)}
+        $q.variants["${key}-split-tap:1"]=@{ordinary=$spec.spare;replacement=('c'*64)}
+        if($key -ceq 'post-aa') {
+            $q.variants["${key}-fused-arith:$($spec.primary)"]=@{ordinary=$spec.fused;replacement=('d'*64)}
+            $q.variants["${key}-split-arith:1"]=@{ordinary=$spec.spare;replacement=('e'*64)}
+        }
+        $q | Add-Member -NotePropertyName tap -NotePropertyValue @{
+            source_head='3cd74b433ba136e137260b60649f6c52b2f7b3b9';source_artifact_id=15788088876;tap_buffer=7;
+            begin=132710768;end=(132710768+1152*$spec.pixels.Count);stride=384;magic='4e573231';abi=1;words=96;
+            fields=@(Get-PostTapFieldNames);
+            roles=@('fused','producer','consumer');consumer_reconstruction=@('ray','projection');
+            unrepresented_consumer_inputs=@('hit_distance');pinned_split=@{'1'=$spec.shade;([string]$spec.primary)=$spec.trace};
+            witnesses=@($spec.pixels | ForEach-Object {
+                @{x=$_.x;y=$_.y;component=@('r','g','b','depth','nx','ny','nz')[$_.channel];ordinary=$_.old_fused;split=$_.old_split}
+            })
+        }
+    }
+    function New-TapFixture([string]$Key,$Cue,[bool]$Refuse,[bool]$Arithmetic,[bool]$OriginalMissing=$false) {
+        $spec=Get-PostTapSpec $Key
+        $modes=@('post-baseline',"$Key-split")
+        if(-not $OriginalMissing) { $modes+=@("$Key-fused-tap","$Key-split-tap") }
+        if($Arithmetic) { $modes+=@("$Key-fused-arith","$Key-split-arith") }
+        foreach($mode in $modes) { Get-PostTapVariantRows $Key $Cue $spec $sha $mode }
+        'NW21_POST_TAP_ADAPTER=scope:hardware vendor:10DE device:2C05 driver:32.0.16.1088'
+        for($i=0;$i -lt $spec.pixels.Count;$i++) {
+            $site=$spec.pixels[$i]
+            $xy="x:$($site.x) y:$($site.y)"
+            $fused=@('3f800000')*7;$split=$fused.Clone()
+            if(-not $OriginalMissing) { $fused[$site.channel]=$site.old_fused;$split[$site.channel]=$site.old_split }
+            "NW21_POST_TAP_WITNESS=cue:$Key tick:$($Cue.tick) $xy fused:$($fused -join ',') split:$($split -join ',')"
+            if($OriginalMissing) { continue }
+            $replayed=$split.Clone()
+            if($Refuse) { $replayed[2]='3f800001' }
+            "NW21_POST_TAP_REPLAY=tier:inputs $xy fused:$($fused -join ',') split:$($replayed -join ',')"
+            if($Arithmetic) { "NW21_POST_TAP_REPLAY=tier:arithmetic $xy fused:$($fused -join ',') split:$($split -join ',')" }
+            if($Refuse) { continue }
+            "NW21_POST_TAP_PACKET=$xy words:$((@('3f800000')*8) -join ',')"
+            $tiers=if($Arithmetic) { @('inputs','arithmetic') } else { @('inputs') }
+            foreach($tier in $tiers) {
+                $roles=if($tier -ceq 'inputs') { @('fused','producer','consumer') } else { @('fused','consumer') }
+                foreach($role in $roles) {
+                    $roleId=@{fused=0;producer=1;consumer=2}[$role]
+                    $words=@('4e573231','00000001',('{0:x8}' -f $roleId),('{0:x8}' -f $i),
+                        ('{0:x8}' -f $site.x),('{0:x8}' -f $site.y),'00000001',('{0:x8}' -f [int]($tier -ceq 'arithmetic')))
+                    $words+=@('00000000')*88
+                    "NW21_POST_TAP_RECORD=tier:$tier $xy role:$role words:$($words -join ',')"
+                }
+            }
+        }
+        $inputStatus=if($Refuse -or $OriginalMissing) { 'refused' } else { 'accepted' }
+        $inputReason=if($OriginalMissing) { 'original_witness_mismatch' } elseif($Refuse) { 'output_observer_effect' } else { 'qualified' }
+        $original=if($OriginalMissing) { 'not_reproduced' } else { 'matched' }
+        $arithStatus=if($Arithmetic) { 'accepted' } else { 'not_applicable' }
+        $arithReason=if($Arithmetic) { 'qualified' } elseif($Refuse -or $OriginalMissing) { 'inputs_refused' } else { 'not_aa' }
+        "NW21_POST_TAP_GATE=tier:inputs status:$inputStatus reason:$inputReason"
+        "NW21_POST_TAP_GATE=tier:arithmetic status:$arithStatus reason:$arithReason"
+        "NW21_POST_TAP_RESULT=cue:$Key tick:$($Cue.tick) scope:hardware original_witness:$original inputs:$inputStatus arithmetic:$arithStatus"
+    }
+    $tapAb=$ab | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+    $tapAa=$aa | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+    $tapRows=@(New-TapFixture 'post-ab' $tapAb $false $false)
+    $tapRefused=@(New-TapFixture 'post-ab' $tapAb $true $false)
+    $tapArithmetic=@(New-TapFixture 'post-aa' $tapAa $false $true)
+    $tapOriginalMissing=@(New-TapFixture 'post-ab' $tapAb $false $false $true)
+    $summary.Clear()
+    Add-PostTapWitness $tapRefused 'post-ab' $tapAb $sha
+    if($summary[-1].inputs -cne 'refused' -or $summary[-1].inputs_reason -cne 'output_observer_effect' -or
+       @($summary | Where-Object kind -cin @('post_tap_record','post_tap_packet')).Count -ne 0) {
+        throw 'Primary-tap observer effect was not explicitly refused'
+    }
+    $summary.Clear()
+    Add-PostTapWitness $tapOriginalMissing 'post-ab' $tapAb $sha
+    if($summary[-1].original_witness -cne 'not_reproduced' -or $summary[-1].inputs -cne 'refused' -or
+       @($summary | Where-Object kind -cin @('post_tap_replay','post_tap_record','post_tap_packet')).Count -ne 0) {
+        throw 'Missing original tap witness was not refused before instrumented inputs'
+    }
+    $summary.Clear()
+    Add-PostTapWitness $tapArithmetic 'post-aa' $tapAa $sha
+    if($summary[-1].arithmetic -cne 'accepted' -or
+       @($summary | Where-Object { $_.kind -ceq 'post_tap_record' -and $_.tier -ceq 'arithmetic' }).Count -ne 2) {
+        throw 'Independent AA arithmetic replay gate was not collected'
+    }
+    foreach($bad in @(
+        @{rows=@($tapRows -creplace 'driver:32\.0\.16\.1088','driver:32.0.16.9999');message='*recorded RTX adapter*'},
+        @{rows=@($tapRows -creplace ('to:'+('b'*64)),('to:'+('f'*64)));message='*stale tap variant*'},
+        @{rows=@($tapRows -cnotmatch '^NW21_POST_TAP_PACKET=x:1251');message='*incomplete tap evidence*'},
+        @{rows=@($tapRows -creplace 'words:4e573231','words:4e573230');message='*stale GPU tap record*'},
+        @{rows=@($tapRows | ForEach-Object { if($_ -cmatch '^NW21_POST_TAP_REPLAY=') {
+            $_.Replace(' split:3f800000',' split:40800000')
+        } else { $_ } });message='*changed the pinned seven-word*'}
+    )) {
+        try { Add-PostTapWitness $bad.rows 'post-ab' $tapAb $sha; throw 'Tampered primary tap was accepted' }
+        catch { if($_.Exception.Message -notlike $bad.message) { throw } }
+    }
+    $tapRight=@(New-PostFixture $ab 'post-ab-split' $true)
+    $tapRight[-1]=$tapRight[-1].Replace(('2'*64),('6'*64))
+    $tapRight[-4]=$tapRight[-4].Replace(('2'*64),('6'*64))
+    $tapPost=@(
+        @{argv='--verify-post-split,post-aa,post-baseline';rows=@(New-PostFixture $aa 'post-baseline' $true)},
+        @{argv='--verify-post-split,post-aa,post-aa-split';rows=@(New-PostFixture $aa 'post-aa-split' $true)},
+        @{argv='--profile-post-split,post-aa,post-aa-split';rows=@(New-PostFixture $aa 'post-aa-split' $false)},
+        @{argv='--verify-post-split,post-ab,post-baseline';rows=@(New-PostFixture $ab 'post-baseline' $true)},
+        @{argv='--verify-post-split,post-ab,post-ab-split';rows=$tapRight},
+        @{argv='--probe-post-primary-taps,post-ab,--hardware';rows=$tapRows}
+    )
+    $tapDir=Join-Path $temp 'post-primary-tap-collector'
+    $null=New-Item -ItemType Directory -Path $tapDir
+    $tapScript=Join-Path $tapDir 'run-nw21-probes.ps1'
+    $tapExe=Join-Path $tapDir 'nw_cube_probe_2160p.exe'
+    Copy-Item -LiteralPath $source -Destination $tapScript
+    $tapSwitch=foreach($item in $tapPost) {
+        'case "'+$item.argv+'":'
+        $item.rows | ForEach-Object { 'Console.WriteLine(@"'+$_.Replace('"','""')+'");' }
+        'return 0;'
+    }
+    $tapEntry=@"
+using System;
+public static class PostPrimaryTapFixture {
+    public static int Main(string[] args) {
+        switch (String.Join(",", args)) {
+        $($tapSwitch -join [Environment]::NewLine)
+        default: return 23;
+        }
+    }
+}
+"@
+    Add-Type -TypeDefinition $tapEntry -OutputAssembly $tapExe -OutputType ConsoleApplication
+    @{schema=1;pr=70;pr_head=('d'*40);scope='post_primary_tap_diagnosis';script_sha256=(Get-NW21Sha256 $tapScript);
+        profiles=@{'2160p'=@{probe_exe_sha256=(Get-NW21Sha256 $tapExe);production_nwp_sha256=$sha}};
+        previous_ordinary=$prior;post_probe=@{ordinary_package_sha256=$sha;cues=@{'post-aa'=$aa;'post-ab'=$ab}}} |
+        ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $tapDir 'build-receipt.json') -Encoding ASCII
+    $out=Join-Path $temp 'post-tap.out'
+    $err=Join-Path $temp 'post-tap.err'
+    $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $tapDir $out $err
+    try {
+        if((Complete-NW21ProbeChild $collect 30000 'post tap owner command') -ne 0) {
+            throw "Post tap collector returned an error: $([IO.File]::ReadAllText($err))"
+        }
+    } finally { Stop-NW21ProbeChild $collect }
+    $zips=@(Get-ChildItem -LiteralPath $tapDir -Filter 'nw21-result-*.zip')
+    if($zips.Count -ne 1 -or $zips[0].Length -ge 131072) { throw 'Expected one compact primary tap result archive' }
+    $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+    try {
+        $entries=@($archive.Entries | ForEach-Object FullName | Sort-Object)
+        $wanted=@('build-receipt.json','summary.json')
+        foreach($case in @('post-aa-parity-ordinary','post-aa-parity-split','post-aa-phase-timing','post-ab-parity-ordinary',
+                           'post-ab-parity-split','post-ab-primary-taps')) {
+            $wanted+=@("$case.log","$case.stderr.log")
+        }
+        if(($entries -join ',') -cne (($wanted | Sort-Object) -join ',')) { throw 'Unexpected primary tap child or output file' }
+        $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
+        try { $received=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        $baselines=@($received | Where-Object kind -ceq 'post_split_prior_ordinary')
+        $phases=@($received | Where-Object { $_.kind -ceq 'post_split_gpu_ms' -and $_.stage -cmatch '^post_' })
+        $taps=@($received | Where-Object kind -ceq 'post_tap_result')
+        $records=@($received | Where-Object kind -ceq 'post_tap_record')
+        if($received[-1].scope -cne 'post_primary_tap_diagnosis' -or -not $received[-1].success -or
+           $baselines.Count -ne 2 -or @($baselines | Where-Object measured_in_this_run).Count -ne 0 -or
+           $phases.Count -ne 3 -or @($phases | Where-Object case -ne 'post-aa-phase-timing').Count -ne 0 -or
+           $taps.Count -ne 1 -or $taps[0].cue -cne 'post-ab' -or $taps[0].inputs -cne 'accepted' -or
+           $records.Count -ne 6 -or $records[0].words.Count -ne 96 -or
+           @($received | Where-Object kind -ceq 'post_tap_packet').Count -ne 2) {
+            throw 'Primary tap owner command lost retained timing, final parity gate, or authenticated tap receipts'
+        }
+    } finally { $archive.Dispose() }
+    Write-Output 'NW21_WINPS51_POST_PRIMARY_TAPS=pinned_original_and_replay,observer_effect_refused,authenticated_packets,parity_gated_phases,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_STAGE=retained_ordinary,parity_gated_phases,first_unequal_bank_channel,bounded_display_fallback,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_SPLIT=ordinary_first,exact_stage_order,full_frame_reentry,three_direct_spans,one_command_zip'
     Write-Output 'NW21_WINPS51_PRE_HEIGHT=warm_exclusions,exact_timestamp_math,two_ticks,full_frame_reentry_gate'

@@ -582,7 +582,7 @@ jobs:
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-split --dxc $dxc
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-taps --dxc $dxc
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
       if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
@@ -591,13 +591,13 @@ jobs:
         path: build/cube-post-split-delivery/
         if-no-files-found: error
         retention-days: 7
-    - name: Observe both native WARP c_post primary strips before AO and DoF
+    - name: Validate targeted native WARP taps against the uninstrumented primary controls
       if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       env:
         NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
       shell: pwsh
       run: |
-        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-primary-warp
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --post-tap-warp
         exit $LASTEXITCODE
     - name: Export targeted native ray diagnostic (not a production qualification)
       shell: pwsh

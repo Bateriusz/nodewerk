@@ -696,6 +696,19 @@ constexpr CubePostWitnessCue kCubePostWitnessCues[]{
     {10u, 7'076'587u, 7'734'875u, 7'273'384u, 636u, 169u, 676u},
 };
 
+constexpr bool CubePostTapProducer(PostSplitWitness mode) noexcept {
+    return mode == PostSplitWitness::WarpTapProducer || mode == PostSplitWitness::HardwareTapProducer;
+}
+
+constexpr bool CubePostWarpTap(PostSplitWitness mode) noexcept {
+    return mode == PostSplitWitness::WarpTapPrimary || mode == PostSplitWitness::WarpTapProducer;
+}
+
+constexpr bool CubePostTap(PostSplitWitness mode) noexcept {
+    return CubePostWarpTap(mode) || mode == PostSplitWitness::HardwareTapPrimary ||
+        mode == PostSplitWitness::HardwareTapProducer;
+}
+
 const CubePostWitnessCue* FindCubePostWitnessCue(PostSplitWitness mode,
                                                  std::uint32_t instruction) noexcept {
     for (const auto& cue : kCubePostWitnessCues) {
@@ -6277,10 +6290,14 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "the diagnostic shade slot must not execute in another cue");
                 const bool post_split = post_split_enabled &&
                     op.instruction_index == config_.diagnostic_post_split_instruction;
-                const auto dispatch_groups_y =
-                    config_.diagnostic_post_split_witness == PostSplitWitness::WarpPrimaryStrip &&
-                        op.instruction_index == config_.diagnostic_dispatch_cutoff
-                    ? PlayerConfig::post_primary_witness_group_rows : op.group_y;
+                auto dispatch_groups_y = op.group_y;
+                if (op.instruction_index == config_.diagnostic_dispatch_cutoff) {
+                    const auto mode = config_.diagnostic_post_split_witness;
+                    if (mode == PostSplitWitness::WarpPrimaryStrip)
+                        dispatch_groups_y = PlayerConfig::post_primary_witness_group_rows;
+                    else if (CubePostWarpTap(mode))
+                        dispatch_groups_y = PlayerConfig::post_primary_tap_group_rows;
+                }
                 D3D12_RESOURCE_BARRIER split_handoff[2]{};
 #else
                 const auto dispatch_groups_y = op.group_y;
@@ -6425,11 +6442,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     list->ResourceBarrier(2u, split_handoff);
                     stats_.uav_barrier_count += 2u;
                     stage_profile.End(list, handoff_query);
-                    list->SetPipelineState(shade->pipeline_state);
-                    const auto shade_query = stage_profile.Begin(list, "post_shade",
-                        op.instruction_index, shade->shader_id, tick);
-                    list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);
-                    stage_profile.End(list, shade_query);
+                    if (!CubePostTapProducer(config_.diagnostic_post_split_witness)) {
+                        list->SetPipelineState(shade->pipeline_state);
+                        const auto shade_query = stage_profile.Begin(list, "post_shade",
+                            op.instruction_index, shade->shader_id, tick);
+                        list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);
+                        stage_profile.End(list, shade_query);
+                    }
                 }
 #endif
 #endif
@@ -7603,11 +7622,15 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     const auto* post_cue = FindCubePostWitnessCue(post_witness,
         headless_post_witness ? cutoff : split_instruction);
     if (headless_post_witness) {
-        const bool warp = post_witness == PostSplitWitness::WarpPrimaryStrip;
-        const bool hardware = post_witness == PostSplitWitness::HardwareStagePrefix;
+        const bool warp = post_witness == PostSplitWitness::WarpPrimaryStrip ||
+            CubePostWarpTap(post_witness);
+        const bool hardware = post_witness == PostSplitWitness::HardwareStagePrefix ||
+            post_witness == PostSplitWitness::HardwareTapPrimary ||
+            post_witness == PostSplitWitness::HardwareTapProducer;
         if ((!warp && !hardware) || !post_cue ||
             (split_instruction != UINT32_MAX &&
              split_instruction != post_cue->primary_instruction) ||
+            (CubePostTapProducer(post_witness) && split_instruction == UINT32_MAX) ||
             !config_.headless || config_.presentation_window || config_.create_window ||
             config_.allow_software_adapter != warp ||
             config_.diagnostic_software_adapter_only != warp ||
@@ -7848,8 +7871,16 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
             const auto index = static_cast<std::size_t>(candidate - frame_ops_.begin());
             return index >= range.first && index < range.past;
         };
+        constexpr std::uint64_t tap_image_bytes=16ull*3840u*2160u;
+        constexpr std::uint64_t tap_scratch_end=368u+tap_image_bytes+2u*3u*384u;
+        const auto* tap_image=CubePostTap(post_witness)?FindPackageResource(package_,2u):nullptr;
+        const auto* tap_scratch=CubePostTap(post_witness)?FindPackageResource(package_,7u):nullptr;
+        const bool tap_bounds=!CubePostTap(post_witness) ||
+            (tap_image && tap_scratch && tap_image->size_bytes>=tap_image_bytes &&
+             tap_scratch->size_bytes>=tap_scratch_end);
         const bool windowed_split = !config_.headless && config_.presentation_window;
         if (!post_cue || (!headless_post_witness && !windowed_split) ||
+            !tap_bounds ||
             !config_.wait_for_gpu_each_frame ||
             present_source_width_ != 3840u || present_source_height_ != 2160u ||
             width_ != 3840u || height_ != 2160u || present_resource_id_ != 2u ||

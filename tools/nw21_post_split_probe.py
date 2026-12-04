@@ -230,7 +230,7 @@ def check_schedule(package,cue,data,scratch,frame):
     }
 
 
-def prepare(assets,header,dxc,*,dev=False):
+def prepare(assets,header,dxc,*,dev=False,primary_taps=False):
     assets,header=Path(assets),Path(header)
     raw=(assets/"the_cube.nwp").read_bytes()
     sha=digest(raw)
@@ -242,6 +242,10 @@ def prepare(assets,header,dxc,*,dev=False):
     require(dev or digest(slots[SPARE].blob)==SPARE_DXIL,"spare slot does not match released Windows DXIL")
     prior={}
     all_changes=[]
+    modes=MODES
+    if primary_taps:
+        import nw21_post_primary_taps as taps
+        modes+=taps.MODES
     with tempfile.TemporaryDirectory(prefix="nw21-post-split-") as temp:
         stage=Path(temp)
         for cue in CUES:
@@ -260,16 +264,27 @@ def prepare(assets,header,dxc,*,dev=False):
             deltas={cue.primary:compile("trace",trace),SPARE:compile("shade",shade)}
             require(len({deltas[cue.primary],deltas[SPARE],original,slots[SPARE].blob})==4,
                     "split shaders do not have distinct workload identities")
-            mode=cue.key+"-split"
-            changes=[Delta(mode,i,digest(slots[i].blob),b) for i,b in deltas.items()]
-            all_changes.extend(changes)
-            receipt["variants"]={f"{mode}:{d.id}":{"ordinary":d.original,"replacement":digest(d.blob)}
-                                 for d in changes}
+            variants={cue.key+"-split":deltas}
+            if primary_taps:
+                require(dev or {i:digest(b) for i,b in deltas.items()}==taps.PINNED[cue.key],
+                        "native reference split no longer matches the witnessed Windows DXIL")
+                receipt["tap"]=taps.inventory(cue,receipt)
+                for mode,arm in taps.variants(cue,main.hlsl).items():
+                    new={i:compile(f"{mode}-{i}",source) for i,source in arm.items()}
+                    require(all(b!=slots[i].blob and b!=deltas[i] for i,b in new.items()),
+                            "instrumentation did not add a distinct diagnostic container")
+                    variants[mode]=new
+            receipt["variants"]={}
+            for mode,variant in variants.items():
+                changes=[Delta(mode,i,digest(slots[i].blob),b) for i,b in variant.items()]
+                all_changes.extend(changes)
+                receipt["variants"].update(
+                    {f"{mode}:{d.id}":{"ordinary":d.original,"replacement":digest(d.blob)} for d in changes})
+                model=replace(package,shaders=[replace(s,blob=variant[s.shader_id])
+                                                if s.shader_id in variant else s for s in package.shaders])
+                nwp.decode_package(nwp.encode_package(model),allow_dev=dev)
             prior[cue.key]=receipt
-            model=replace(package,shaders=[replace(s,blob=deltas[s.shader_id])
-                                            if s.shader_id in deltas else s for s in package.shaders])
-            nwp.decode_package(nwp.encode_package(model),allow_dev=dev)
-    write_header(header,sha,MODES,all_changes)
+    write_header(header,sha,modes,all_changes)
     return {"ordinary_head":ORDINARY_HEAD,"ordinary_package_sha256":sha,"cues":prior,
             "diagnostic_only":True,"extra_dispatches_per_split_frame":1,
             "extra_uav_barriers_per_split_frame":2,"additional_working_buffer_bytes":0}
@@ -281,6 +296,8 @@ if __name__=="__main__":
     parser.add_argument("--header",type=Path,required=True)
     parser.add_argument("--dxc",type=Path,required=True)
     parser.add_argument("--dev",action="store_true")
+    parser.add_argument("--primary-taps",action="store_true")
     options=parser.parse_args()
     import json
-    print(json.dumps(prepare(options.assets,options.header,options.dxc,dev=options.dev),indent=2))
+    print(json.dumps(prepare(options.assets,options.header,options.dxc,dev=options.dev,
+                             primary_taps=options.primary_taps),indent=2))

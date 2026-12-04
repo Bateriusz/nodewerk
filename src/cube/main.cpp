@@ -8,6 +8,7 @@
 #ifdef NW21_DIAGNOSTIC_VARIANTS
 #include "nw21_probe_variants.h"
 #include "post_split_words.h"
+#include "post_tap_runtime.h"
 #endif
 
 #include <algorithm>
@@ -750,6 +751,253 @@ void logPostAdapter(const char* mode,const PostAdapter& adapter) {
         mode,adapter.vendor,adapter.device,adapter.driver.c_str());
 }
 
+namespace tap=cube::post_tap;
+struct PostTapCapture {
+    std::array<tap::FinalWords,2> final_words{};
+    std::array<tap::Packet,2> packets{};
+    std::array<std::array<tap::Record,tap::kRoles.size()>,2> records{};
+    PostAdapter adapter;
+};
+constexpr std::array kTapFusedRole{tap::Role::Fused};
+constexpr std::array kTapProducerRole{tap::Role::Producer};
+constexpr std::array kTapSplitRoles{tap::Role::Producer,tap::Role::Consumer};
+constexpr std::array kTapConsumerRole{tap::Role::Consumer};
+constexpr std::array<const char*,tap::kRoles.size()> kTapRoleNames{"fused","producer","consumer"};
+static_assert(8u*nw::player::PlayerConfig::post_primary_tap_group_rows==tap::kRequiredWarpRows);
+
+template<std::size_t N>
+bool readPostTapWords(Player& player,std::uint32_t resource,std::uint64_t offset,
+                      std::span<std::uint32_t,N> words) {
+    std::vector<std::uint8_t> bytes;
+    if (player.readbackDiagnosticBuffer(resource,offset,4u*words.size(),&bytes)!=Status::Success ||
+        bytes.size()!=4u*words.size()) return false;
+    for (std::size_t i=0;i<words.size();++i) words[i]=witness::word(bytes,4u*i);
+    return true;
+}
+
+int readPostTapArm(const nw::package::Package& package,const PostSplitCue& cue,
+                   std::span<const tap::Site> sites,bool warp,bool split,bool producer_only,
+                   std::span<const tap::Role> roles,PostTapCapture& result) {
+    using Mode=nw::player::PostSplitWitness;
+    nw::player::PlayerConfig config;
+    config.width=kWidth;
+    config.height=kHeight;
+    config.create_window=false;
+    config.headless=true;
+    config.allow_audio_package=true;
+    config.allow_software_adapter=warp;
+    config.diagnostic_software_adapter_only=warp;
+    config.wait_for_gpu_each_frame=true;
+    config.diagnostic_dispatch_cutoff=cue.instruction;
+    config.diagnostic_post_split_witness=warp ? (producer_only?Mode::WarpTapProducer:Mode::WarpTapPrimary)
+                                              : (producer_only?Mode::HardwareTapProducer:Mode::HardwareTapPrimary);
+    if (split) config.diagnostic_post_split_instruction=cue.instruction;
+    Player player(config);
+    if (const auto rc=player.initialize(package);rc!=Status::Success)
+        return graphicsFailure(player,"post_tap_initialize",rc,cue.tick,cue.segment);
+    if (const auto rc=player.renderAtTick(cue.tick);rc!=Status::Success)
+        return graphicsFailure(player,"post_tap_render",rc,cue.tick,cue.segment);
+    for (std::size_t i=0;i<sites.size();++i) {
+        const auto pixel=sites[i].pixel();
+        auto& final=result.final_words[i];
+        if (!readPostTapWords(player,2u,16u*pixel,std::span(final).first<4>()) ||
+            !readPostTapWords(player,7u,tap::kNormalBase+12u*pixel,std::span(final).last<3>()))
+            return graphicsFailure(player,"post_tap_image_readback",Status::ComputeVerificationFailed,cue.tick,cue.segment);
+        if (producer_only) {
+            auto& packet=result.packets[i];
+            std::copy(final.begin(),final.end(),packet.begin());
+            if (!readPostTapWords(player,7u,tap::kTagBase+4u*pixel,std::span(packet).last<1>()))
+                return graphicsFailure(player,"post_tap_packet_readback",Status::ComputeVerificationFailed,cue.tick,cue.segment);
+        }
+        for (const auto role:roles) {
+            auto& record=result.records[i][tap::RecordIndex(role)];
+            if (!readPostTapWords(player,7u,tap::RecordOffset(i,role),std::span(record)))
+                return graphicsFailure(player,"post_tap_record_readback",Status::ComputeVerificationFailed,cue.tick,cue.segment);
+        }
+    }
+    result.adapter=postAdapter(player);
+    return static_cast<int>(player.shutdown());
+}
+
+bool applyPostTap(Media& media,const PostSplitCue& cue,const char* mode,
+                  unsigned expected_primary,unsigned expected_shade) {
+    unsigned primary=0,shade=0;
+    for (const auto& change:nw21probe::changes) {
+        if (std::strcmp(change.mode,mode)!=0) continue;
+        if (change.id==cue.shader) ++primary;
+        else if (change.id==1u) ++shade;
+        else return false;
+    }
+    return primary==expected_primary && shade==expected_shade && applyProbe(media,mode);
+}
+
+template<std::size_t N>
+void logPostTapWords(const std::array<std::uint32_t,N>& words) {
+    for (std::size_t i=0;i<N;++i)
+        std::printf("%s%08x",i==0u?"":",",static_cast<unsigned>(words[i]));
+}
+void logPostTapPair(const tap::Site& site,const tap::FinalWords& fused,const tap::FinalWords& split) {
+    std::printf("x:%u y:%u fused:",site.x,site.y);
+    logPostTapWords(fused);
+    std::fputs(" split:",stdout);
+    logPostTapWords(split);
+    std::putchar('\n');
+}
+void logPostTapRecord(const char* tier,const tap::Site& site,tap::Role role,const tap::Record& record) {
+    std::printf("NW21_POST_TAP_RECORD=tier:%s x:%u y:%u role:%s words:",
+                tier,site.x,site.y,kTapRoleNames[tap::RecordIndex(role)]);
+    logPostTapWords(record);
+    std::putchar('\n');
+}
+void logPostTapGate(const char* tier,const char* status,const char* reason) {
+    std::printf("NW21_POST_TAP_GATE=tier:%s status:%s reason:%s\n",tier,status,reason);
+}
+
+int verifyPostTaps(Media& media,const PostSplitCue& cue,bool warp) {
+    constexpr auto refused="refused",accepted="accepted",not_applicable="not_applicable";
+    const bool aa=cue.segment==9u;
+    const auto sites=aa ? std::span<const tap::Site>(tap::kAA) : std::span<const tap::Site>(tap::kAB);
+    const auto scope=warp?"warp":"hardware";
+    const auto stem=std::string(cue.key);
+    const auto originals=media.loaded.package.shaders;
+    auto load=[&](const std::string& mode,unsigned primary,unsigned shade) {
+        media.loaded.package.shaders=originals;
+        return applyPostTap(media,cue,mode.c_str(),primary,shade);
+    };
+    const auto invalid=static_cast<int>(Status::PackageValidationFailed);
+    const auto capture=[&](bool split,bool producer,std::span<const tap::Role> roles,
+                           PostTapCapture& result) {
+        return readPostTapArm(media.loaded.package,cue,sites,warp,split,producer,roles,result);
+    };
+
+    PostTapCapture plain_fused,plain_split,plain_packet;
+    if (!load("post-baseline",0u,0u)) return invalid;
+    if (const int rc=capture(false,false,{},plain_fused)) return rc;
+    if (!load(stem+"-split",1u,1u)) return invalid;
+    if (const int rc=capture(true,false,{},plain_split)) return rc;
+    const auto& adapter=plain_fused.adapter;
+    if (plain_split.adapter!=adapter) return static_cast<int>(Status::ComputeVerificationFailed);
+    std::printf("NW21_POST_TAP_ADAPTER=scope:%s vendor:%04X device:%04X driver:%s\n",
+                scope,adapter.vendor,adapter.device,adapter.driver.empty()?"unknown":adapter.driver.c_str());
+    bool historical=adapter.vendor==0x10deu && adapter.device==0x2c05u && adapter.driver=="32.0.16.1088";
+    for (std::size_t i=0;i<sites.size();++i) {
+        std::printf("NW21_POST_TAP_WITNESS=cue:%s tick:%u ",cue.key,cue.tick);
+        logPostTapPair(sites[i],plain_fused.final_words[i],plain_split.final_words[i]);
+        historical=historical && tap::Reproduced(sites[i],plain_fused.final_words[i],plain_split.final_words[i]);
+    }
+    const auto log_result=[&](const char* input,const char* arith) {
+        const auto historical_state=warp?"software_control":historical?"matched":"not_reproduced";
+        std::printf("NW21_POST_TAP_RESULT=cue:%s tick:%u scope:%s original_witness:%s inputs:%s arithmetic:%s\n",
+                    cue.key,cue.tick,scope,historical_state,input,arith);
+    };
+    if (!warp && !historical) {
+        logPostTapGate("inputs",refused,"original_witness_mismatch");
+        logPostTapGate("arithmetic",not_applicable,"inputs_refused");
+        log_result(refused,not_applicable);
+        return 0;
+    }
+
+    // The actual producer stores are sampled with the original split shader,
+    // after its UAV barrier and before the consumer is dispatched. Preserve
+    // that original producer separately for the arithmetic-only consumer.
+    const auto primary=std::find_if(media.loaded.package.shaders.begin(),media.loaded.package.shaders.end(),
+        [&cue](const auto& shader){return shader.shader_id==cue.shader;});
+    if (primary==media.loaded.package.shaders.end()) return invalid;
+    const auto pinned_producer=*primary;
+    if (const int rc=capture(true,true,{},plain_packet)) return rc;
+    PostTapCapture tapped_fused,tapped_split,tapped_packet;
+    if (!load(stem+"-fused-tap",1u,0u)) return invalid;
+    if (const int rc=capture(false,false,kTapFusedRole,tapped_fused)) return rc;
+    if (!load(stem+"-split-tap",1u,1u)) return invalid;
+    if (const int rc=capture(true,false,kTapSplitRoles,tapped_split)) return rc;
+    if (const int rc=capture(true,true,kTapProducerRole,tapped_packet)) return rc;
+    if (plain_packet.adapter!=adapter || tapped_fused.adapter!=adapter ||
+        tapped_split.adapter!=adapter || tapped_packet.adapter!=adapter)
+        return static_cast<int>(Status::ComputeVerificationFailed);
+    for (std::size_t i=0;i<sites.size();++i) {
+        std::fputs("NW21_POST_TAP_REPLAY=tier:inputs ",stdout);
+        logPostTapPair(sites[i],tapped_fused.final_words[i],tapped_split.final_words[i]);
+    }
+
+    const auto input_reason=[&]() -> const char* {
+        if (plain_fused.final_words!=tapped_fused.final_words || plain_split.final_words!=tapped_split.final_words)
+            return "output_observer_effect";
+        if (plain_packet.packets!=tapped_packet.packets) return "packet_observer_effect";
+        for (std::size_t i=0;i<sites.size();++i) {
+            const auto& site=sites[i];
+            const auto& f=tapped_fused.records[i][tap::RecordIndex(tap::Role::Fused)];
+            const auto& p=tapped_split.records[i][tap::RecordIndex(tap::Role::Producer)];
+            const auto& c=tapped_split.records[i][tap::RecordIndex(tap::Role::Consumer)];
+            const auto& q=tapped_packet.records[i][tap::RecordIndex(tap::Role::Producer)];
+            if (!tap::ValidRecord(f,i,site,tap::Role::Fused,tap::Tier::Inputs) ||
+                !tap::ValidRecord(p,i,site,tap::Role::Producer,tap::Tier::Inputs) ||
+                !tap::ValidRecord(c,i,site,tap::Role::Consumer,tap::Tier::Inputs) ||
+                !tap::ValidRecord(q,i,site,tap::Role::Producer,tap::Tier::Inputs) ||
+                f[11]!=tapped_fused.final_words[i][3] || c[11]!=tapped_split.final_words[i][3])
+                return "invalid_record";
+            if (p!=q) return "producer_record_changed";
+        }
+        return nullptr;
+    }();
+    if (input_reason) {
+        logPostTapGate("inputs",refused,input_reason);
+        logPostTapGate("arithmetic",not_applicable,"inputs_refused");
+        log_result(refused,not_applicable);
+        return 0;
+    }
+    logPostTapGate("inputs",accepted,"qualified");
+    for (std::size_t i=0;i<sites.size();++i) {
+        std::printf("NW21_POST_TAP_PACKET=x:%u y:%u words:",sites[i].x,sites[i].y);
+        logPostTapWords(plain_packet.packets[i]);
+        std::putchar('\n');
+        for (const auto role:tap::kRoles) {
+            const auto j=tap::RecordIndex(role);
+            logPostTapRecord("inputs",sites[i],role,role==tap::Role::Fused?tapped_fused.records[i][j]:tapped_split.records[i][j]);
+        }
+    }
+    if (!aa || !tap::SameDirectInputs(tapped_fused.records[0][0],tapped_split.records[0][2])) {
+        logPostTapGate("arithmetic",not_applicable,aa?"input_disagreement":"not_aa");
+        log_result(accepted,not_applicable);
+        return 0;
+    }
+
+    PostTapCapture arith_fused,arith_split;
+    if (!load(stem+"-fused-arith",1u,0u)) return invalid;
+    if (const int rc=capture(false,false,kTapFusedRole,arith_fused)) return rc;
+    if (!load(stem+"-split-arith",0u,1u)) return invalid;
+    const auto arith_primary=std::find_if(media.loaded.package.shaders.begin(),media.loaded.package.shaders.end(),
+        [&cue](const auto& shader){return shader.shader_id==cue.shader;});
+    if (arith_primary==media.loaded.package.shaders.end()) return invalid;
+    *arith_primary=pinned_producer;
+    if (const int rc=capture(true,false,kTapConsumerRole,arith_split)) return rc;
+    if (arith_fused.adapter!=adapter || arith_split.adapter!=adapter)
+        return static_cast<int>(Status::ComputeVerificationFailed);
+    std::fputs("NW21_POST_TAP_REPLAY=tier:arithmetic ",stdout);
+    logPostTapPair(sites[0],arith_fused.final_words[0],arith_split.final_words[0]);
+    const auto& f=arith_fused.records[0][0];
+    const auto& c=arith_split.records[0][2];
+    const char* arith_reason=nullptr;
+    if (plain_fused.final_words!=arith_fused.final_words || plain_split.final_words!=arith_split.final_words)
+        arith_reason="output_observer_effect";
+    else if (!tap::ValidRecord(f,0u,sites[0],tap::Role::Fused,tap::Tier::Arithmetic) ||
+             !tap::ValidRecord(c,0u,sites[0],tap::Role::Consumer,tap::Tier::Arithmetic) ||
+             !tap::ValidArithmetic(f,arith_fused.final_words[0]) ||
+             !tap::ValidArithmetic(c,arith_split.final_words[0]) ||
+             !tap::SameDirectInputs(f,tapped_fused.records[0][0]) ||
+             !tap::SameDirectInputs(c,tapped_split.records[0][2]))
+        arith_reason="invalid_record";
+    if (arith_reason) {
+        logPostTapGate("arithmetic",refused,arith_reason);
+        log_result(accepted,refused);
+    } else {
+        logPostTapGate("arithmetic",accepted,"qualified");
+        logPostTapRecord("arithmetic",sites[0],tap::Role::Fused,f);
+        logPostTapRecord("arithmetic",sites[0],tap::Role::Consumer,c);
+        log_result(accepted,accepted);
+    }
+    return 0;
+}
+
 int readPostStage(const nw::package::Package& package,const PostSplitCue& cue,
                   const witness::Stage& stage,bool split,PostSamples& samples,PostAdapter& adapter) {
     nw::player::PlayerConfig config;
@@ -1228,12 +1476,14 @@ int main(int argc, char** argv) {
         std::strcmp(argv[1],"--probe-post-split-primary")==0 && std::strcmp(argv[3],"--warp")==0;
     const bool postStage=postCue && argc==4 &&
         std::strcmp(argv[1],"--probe-post-split-stages")==0 && std::strcmp(argv[3],"--hardware")==0;
+    const bool postTap=postCue && argc==4 && std::strcmp(argv[1],"--probe-post-primary-taps")==0 &&
+        (std::strcmp(argv[3],"--warp")==0 || std::strcmp(argv[3],"--hardware")==0);
     const bool postDisplay=postCue && argc==3 && std::strcmp(argv[1],"--compare-post-split-display")==0;
 #else
     constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false,postWarm=false,postParity=false;
-    constexpr bool postWitness=false,postStage=false,postDisplay=false;
+    constexpr bool postWitness=false,postStage=false,postTap=false,postDisplay=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postDisplay)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postDisplay)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -1271,6 +1521,7 @@ int main(int argc, char** argv) {
     }
     if (postWitness) return verifyPostPrimary(media,*postCue);
     if (postStage) return verifyPostStages(media,*postCue);
+    if (postTap) return verifyPostTaps(media,*postCue,std::strcmp(argv[3],"--warp")==0);
     if ((postWarm || postParity) && !applyPostSplit(media,*postCue,argv[3],postSplit))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((preWarm || preParity) && !applyProbe(media,argv[3]))

@@ -94,7 +94,8 @@ $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab
 $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('c_break_playback','ordinary_uhd_playback')
 $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
 $postStage=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_split_stage_diagnosis'
-$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis')
+$postTap=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_primary_tap_diagnosis'
+$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis','post_primary_tap_diagnosis')
 $heights = if($focus -or $playback -or $preHeight -or $postSplit) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"
@@ -134,7 +135,8 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
         }
         $lines = @(Get-Content -LiteralPath $out)
         if((-not $playback -and -not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=')) -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
-        $paired=$postStage -and $Arguments[0] -cin @('--probe-post-split-stages','--compare-post-split-display')
+        $paired=($postStage -and $Arguments[0] -cin @('--probe-post-split-stages','--compare-post-split-display')) -or
+            ($postTap -and $Arguments[0] -ceq '--probe-post-primary-taps')
         if($paired) { return $lines }
         if($preHeight -or $postSplit) {
             $arm=$Arguments[2]
@@ -167,7 +169,7 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
                     throw "$Case is not the native hardware UHD probe at the admitted tick"
                 }
                 $identity=$Matches[1]
-                if($postStage -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
+                if(($postStage -or $postTap) -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
                     throw "$Case does not use the adapter and driver of the retained ordinary measurement"
                 }
                 if($script:postAdapterIdentity -and $identity -cne $script:postAdapterIdentity) {
@@ -650,6 +652,229 @@ function Add-PostSplitStageWitness([string]$Key,$Cue) {
         }
     }
 }
+function Get-PostTapSpec([string]$Key) {
+    $spare='adc0339d4b74201a5d8aa6a814a67969a951622167b01bec433de815aa931588'
+    switch -CaseSensitive ($Key) {
+        'post-aa' { return @{primary=148;fused='945e0129bcb745ff2741928edca6198b24fdd3809114dd05e3d2b980b5064223';spare=$spare;
+            trace='43a4610cdfdb3cba9979033925ed8209097914f8edcf9112219b9cb8f12cdbb6';
+            shade='97824525e6d2151df1f8e7c3b9f32e062db4b612608a6b7783ffac2a1d83c031';
+            pixels=@(@{x=14;y=0;channel=0;old_fused='3ea10769';old_split='3ea1076a'})} }
+        'post-ab' { return @{primary=169;fused='91ae516a0ce67441837192810fd970711f6cf704a8194d3957da7b4c94b32264';spare=$spare;
+            trace='d68a36dca6d7f0b079d5836cfa3ea3a4c00e6bdf658208b19b79091f4a3d5f54';
+            shade='de29680e0d637f0e332ae56c79ec1572a2a0d0982f6e62905f3e71f63b0edfeb';
+            pixels=@(@{x=1251;y=133;channel=4;old_fused='beb51c2a';old_split='3f6c2739'},
+                     @{x=8;y=2;channel=3;old_fused='409484c8';old_split='409484c7'})} }
+        default { throw 'Unknown primary tap cue' }
+    }
+}
+function Get-PostTapFieldNames {
+    ('magic,version,role,sample,pixel_x,pixel_y,hit,tier,object_id,tint,tag,depth,hit_distance,projection,'+
+     'position_x,position_y,position_z,normal_x,normal_y,normal_z,ray_x,ray_y,ray_z,eye_x,eye_y,eye_z,'+
+     'right_x,right_y,right_z,up_x,up_y,up_z,forward_x,forward_y,forward_z,branch,material_r,effective_base_r,'+
+     'light_delta_x,light_delta_y,light_delta_z,light_distance,attenuation,toward_x,toward_y,toward_z,cosine,'+
+     'diffuse_amount,rim_amount,back_amount,diffuse_r,rim_r,back_r,lobe_r,attenuated_lobe_r,response_r,fog_input_r,'+
+     'fog_delta_x,fog_delta_y,fog_delta_z,fog_distance,fog_q,fog_amount,fog_keep,fog_kept_r,fog_before_clamp_r,final_r').Split(',')
+}
+function Assert-PostTapManifest([string]$Key,$Cue,$Spec) {
+    $tap=$Cue.tap
+    if($tap.source_head -cne '3cd74b433ba136e137260b60649f6c52b2f7b3b9' -or
+       [long]$tap.source_artifact_id -ne 15788088876 -or $tap.tap_buffer -ne 7 -or
+       $tap.begin -ne 132710768 -or $tap.stride -ne 384 -or $tap.words -ne 96 -or
+       $tap.end -ne $tap.begin+3*$tap.stride*$Spec.pixels.Count -or $tap.magic -cne '4e573231' -or $tap.abi -ne 1 -or
+       ($tap.roles -join ',') -cne 'fused,producer,consumer' -or
+       ($tap.fields -join ',') -cne ((Get-PostTapFieldNames) -join ',') -or
+       ($tap.consumer_reconstruction -join ',') -cne 'ray,projection' -or
+       ($tap.unrepresented_consumer_inputs -join ',') -cne 'hit_distance' -or
+       @($tap.pinned_split.PSObject.Properties).Count -ne 2 -or
+       $tap.pinned_split.'1' -cne $Spec.shade -or $tap.pinned_split.([string]$Spec.primary) -cne $Spec.trace -or
+       $tap.witnesses.Count -ne $Spec.pixels.Count) {
+        throw "$Key build receipt does not bind the pinned primary tap layout"
+    }
+    $channelNames=@('r','g','b','depth','nx','ny','nz')
+    for($i=0;$i -lt $Spec.pixels.Count;$i++) {
+        $expect=$Spec.pixels[$i]
+        $actual=$tap.witnesses[$i]
+        if($actual.x -ne $expect.x -or $actual.y -ne $expect.y -or
+           $actual.component -cne $channelNames[$expect.channel] -or
+           $actual.ordinary -cne $expect.old_fused -or $actual.split -cne $expect.old_split) {
+            throw "$Key primary tap witness metadata differs from Diagnostics 10"
+        }
+    }
+}
+function Get-PostTapVariantRows([string]$Key,$Cue,$Spec,[string]$Package,[string]$Mode) {
+    $slots=switch -CaseSensitive ($Mode) {
+        'post-baseline' { }
+        "$Key-split" { $Spec.primary; 1 }
+        "$Key-fused-tap" { $Spec.primary }
+        "$Key-split-tap" { $Spec.primary; 1 }
+        "$Key-fused-arith" { if($Key -cne 'post-aa') { throw 'Arithmetic taps are AA-only' }; $Spec.primary }
+        "$Key-split-arith" { if($Key -cne 'post-aa') { throw 'Arithmetic taps are AA-only' }; 1 }
+        default { throw "$Key unexpected tap mode $Mode" }
+    }
+    $slots=@($slots | Where-Object { $null -ne $_ })
+    $variants=@($Cue.variants.PSObject.Properties | Where-Object Name -CLike "${Mode}:*")
+    if($variants.Count -ne $slots.Count) { throw "$Key tap mode $Mode has an incorrect DXIL inventory" }
+    foreach($slot in $slots) {
+        $property=$Cue.variants.PSObject.Properties["${Mode}:$slot"]
+        if($null -eq $property) { throw "$Key tap mode $Mode lacks DXIL slot $slot" }
+        $d=$property.Value
+        $original=if($slot -eq 1) { $Spec.spare } else { $Spec.fused }
+        if($d.ordinary -cne $original -or $d.replacement -cnotmatch '^[a-f0-9]{64}$' -or $d.replacement -ceq $original) {
+            throw "$Key tap mode $Mode has a stale DXIL identity"
+        }
+        if($Mode -ceq "$Key-split") {
+            $pinned=if($slot -eq 1) { $Spec.shade } else { $Spec.trace }
+            if($d.replacement -cne $pinned) { throw "$Key old split DXIL changed" }
+        }
+        "NW21_SHADER_DELTA=id:$slot from:$original to:$($d.replacement)"
+    }
+    "NW21_DIAGNOSTIC_VARIANT=$Mode baseline_package_sha256:$Package modified_shaders:$($slots.Count)"
+}
+function Assert-PostTapIdentity([string[]]$Lines,[string]$Key,$Cue,$Spec,[string]$Package,[string[]]$Modes) {
+    $wanted=@(foreach($mode in $Modes) { Get-PostTapVariantRows $Key $Cue $Spec $Package $mode })
+    $actual=@($Lines -cmatch '^NW21_(DIAGNOSTIC_VARIANT|SHADER_DELTA)=')
+    # Native prints each mode's deltas before its variant header; bind the
+    # exact inventory as a group without depending on order within the mode.
+    $at=0
+    $seen=[System.Collections.Generic.List[string]]::new()
+    foreach($line in $actual) {
+        $seen.Add($line)
+        if($line.StartsWith('NW21_DIAGNOSTIC_VARIANT=')) {
+            if($at -ge $Modes.Count) { throw "$Key repeated tap variant receipt" }
+            $group=@(Get-PostTapVariantRows $Key $Cue $Spec $Package $Modes[$at])
+            if((@($seen | Sort-Object) -join ',') -cne (($group | Sort-Object) -join ',')) {
+                throw "$Key unbound or stale tap variant/DXIL receipt"
+            }
+            $seen.Clear()
+            $at++
+        }
+    }
+    if($seen.Count -ne 0 -or $at -ne $Modes.Count -or $actual.Count -ne $wanted.Count) {
+        throw "$Key missing or trailing tap shader evidence"
+    }
+}
+function Add-PostTapWitness([string[]]$Lines,[string]$Key,$Cue,[string]$Package) {
+    $spec=Get-PostTapSpec $Key
+    $adapter=@($Lines -cmatch '^NW21_POST_TAP_ADAPTER=')
+    if($adapter.Count -ne 1 -or $adapter[0] -cne 'NW21_POST_TAP_ADAPTER=scope:hardware vendor:10DE device:2C05 driver:32.0.16.1088') {
+        throw "$Key tap witness must use the recorded RTX adapter and driver"
+    }
+    $results=@($Lines -cmatch '^NW21_POST_TAP_RESULT=')
+    $resultPattern='^NW21_POST_TAP_RESULT=cue:'+$Key+' tick:'+$Cue.tick+' scope:hardware original_witness:(matched|not_reproduced) inputs:(accepted|refused) arithmetic:(accepted|refused|not_applicable)$'
+    if($results.Count -ne 1 -or $results[0] -cnotmatch $resultPattern) { throw "$Key missing or invalid tap result" }
+    $original=$Matches[1];$inputs=$Matches[2];$arithmetic=$Matches[3]
+    $gates=@($Lines -cmatch '^NW21_POST_TAP_GATE=')
+    $reasons=@{}
+    $statuses=@{inputs=$inputs;arithmetic=$arithmetic}
+    foreach($gate in $gates) {
+        if($gate -cnotmatch '^NW21_POST_TAP_GATE=tier:(inputs|arithmetic) status:(accepted|refused|not_applicable) reason:([a-z_]+)$') {
+            throw "$Key malformed primary tap gate"
+        }
+        $tier=$Matches[1];$status=$Matches[2];$reason=$Matches[3]
+        if($reasons.ContainsKey($tier) -or $statuses[$tier] -cne $status -or
+           ($status -ceq 'accepted' -and $reason -cne 'qualified') -or
+           ($status -ceq 'refused' -and $reason -cnotin @('original_witness_mismatch','output_observer_effect','packet_observer_effect','producer_record_changed','invalid_record')) -or
+           ($status -ceq 'not_applicable' -and $reason -cnotin @('input_disagreement','not_aa','inputs_refused'))) {
+            throw "$Key inconsistent primary tap gate"
+        }
+        $reasons[$tier]=$reason
+    }
+    if($gates.Count -ne 2 -or
+       ($original -ceq 'not_reproduced' -and ($inputs -cne 'refused' -or $reasons.inputs -cne 'original_witness_mismatch')) -or
+       ($original -ceq 'matched' -and $reasons.inputs -ceq 'original_witness_mismatch') -or
+       ($arithmetic -cne 'not_applicable' -and ($Key -cne 'post-aa' -or $inputs -cne 'accepted'))) {
+        throw "$Key primary tap tiers contradict the original-witness gate"
+    }
+    $modes=@('post-baseline',"$Key-split")
+    if($original -ceq 'matched') { $modes+=@("$Key-fused-tap","$Key-split-tap") }
+    if($arithmetic -cne 'not_applicable') { $modes+=@("$Key-fused-arith","$Key-split-arith") }
+    Assert-PostTapIdentity $Lines $Key $Cue $spec $Package $modes
+    $pending=[System.Collections.Generic.List[object]]::new()
+    $witnessRows=@($Lines -cmatch '^NW21_POST_TAP_WITNESS=')
+    $replays=@($Lines -cmatch '^NW21_POST_TAP_REPLAY=')
+    $packets=@($Lines -cmatch '^NW21_POST_TAP_PACKET=')
+    $records=@($Lines -cmatch '^NW21_POST_TAP_RECORD=')
+    $count=$spec.pixels.Count
+    $words='[a-f0-9]{8}(?:,[a-f0-9]{8}){6}'
+    $hasInputReplay=$original -ceq 'matched'
+    $hasArithmeticReplay=$arithmetic -cne 'not_applicable'
+    $trustedInputs=$inputs -ceq 'accepted'
+    $trustedArithmetic=$arithmetic -ceq 'accepted'
+    if($witnessRows.Count -ne $count -or
+       $replays.Count -ne $count*([int]$hasInputReplay+[int]$hasArithmeticReplay) -or
+       $packets.Count -ne $count*[int]$trustedInputs -or
+       $records.Count -ne $count*(3*[int]$trustedInputs+2*[int]$trustedArithmetic)) {
+        throw "$Key incomplete tap evidence or raw records from an unqualified tier"
+    }
+    $allOriginal=$true
+    $allReplay=@{inputs=$true;arithmetic=$true}
+    $roleIds=@{fused=0;producer=1;consumer=2}
+    for($i=0;$i -lt $count;$i++) {
+        $site=$spec.pixels[$i]
+        $xy="x:$($site.x) y:$($site.y)"
+        $pair=" fused:($words) split:($words)$"
+        $wanted='^NW21_POST_TAP_WITNESS=cue:'+$Key+' tick:'+$Cue.tick+' '+$xy+$pair
+        if($witnessRows[$i] -cnotmatch $wanted) { throw "$Key missing or out-of-order original tap pixel" }
+        $fused=$Matches[1];$split=$Matches[2]
+        $allOriginal=$allOriginal -and ($fused.Split(',')[$site.channel] -ceq $site.old_fused -and
+                                        $split.Split(',')[$site.channel] -ceq $site.old_split)
+        $pending.Add([ordered]@{kind='post_tap_reference';cue=$Key;tick=$Cue.tick;x=$site.x;y=$site.y;
+            fused=$fused.Split(',');split=$split.Split(',')})
+        foreach($tier in @('inputs','arithmetic')) {
+            if(($tier -ceq 'inputs' -and -not $hasInputReplay) -or
+               ($tier -ceq 'arithmetic' -and -not $hasArithmeticReplay)) { continue }
+            $index=if($tier -ceq 'inputs') { $i } else { $count+$i }
+            $pattern='^NW21_POST_TAP_REPLAY=tier:'+$tier+' '+$xy+$pair
+            if($replays[$index] -cnotmatch $pattern) { throw "$Key missing or out-of-order tap replay pixel" }
+            $same=$Matches[1] -ceq $fused -and $Matches[2] -ceq $split
+            if($statuses[$tier] -ceq 'accepted' -and -not $same) {
+                throw "$Key accepted tap changed the pinned seven-word primary output"
+            }
+            $allReplay[$tier]=$allReplay[$tier] -and $same
+            $pending.Add([ordered]@{kind='post_tap_replay';cue=$Key;tick=$Cue.tick;tier=$tier;x=$site.x;y=$site.y;
+                exact=$same;fused=$Matches[1].Split(',');split=$Matches[2].Split(',')})
+        }
+        if($trustedInputs) {
+            if($packets[$i] -cnotmatch ('^NW21_POST_TAP_PACKET='+$xy+' words:([a-f0-9]{8}(?:,[a-f0-9]{8}){7})$')) {
+                throw "$Key missing or out-of-order independent producer packet"
+            }
+            $pending.Add([ordered]@{kind='post_tap_packet';cue=$Key;tick=$Cue.tick;x=$site.x;y=$site.y;
+                words=$Matches[1].Split(',')})
+        }
+        foreach($tier in @('inputs','arithmetic')) {
+            if($statuses[$tier] -cne 'accepted') { continue }
+            $roles=if($tier -ceq 'inputs') { @('fused','producer','consumer') } else { @('fused','consumer') }
+            $index=if($tier -ceq 'inputs') { $i*3 } else { $count*3+$i*2 }
+            foreach($role in $roles) {
+                $pattern='^NW21_POST_TAP_RECORD=tier:'+$tier+' '+$xy+' role:'+$role+' words:([a-f0-9]{8}(?:,[a-f0-9]{8}){95})$'
+                if($records[$index++] -cnotmatch $pattern) { throw "$Key malformed or out-of-order trusted tap record" }
+                $recordWords=$Matches[1].Split(',')
+                $header=@('4e573231','00000001',('{0:x8}' -f $roleIds[$role]),('{0:x8}' -f $i),
+                    ('{0:x8}' -f $site.x),('{0:x8}' -f $site.y),'00000001',('{0:x8}' -f [int]($tier -ceq 'arithmetic')))
+                if(($recordWords[0..7] -join ',') -cne ($header -join ',')) {
+                    throw "$Key stale GPU tap record header"
+                }
+                $pending.Add([ordered]@{kind='post_tap_record';cue=$Key;tick=$Cue.tick;tier=$tier;x=$site.x;y=$site.y;
+                    role=$role;words=$recordWords})
+            }
+        }
+    }
+    if($allOriginal -ne ($original -ceq 'matched')) { throw "$Key result contradicts pinned original witness words" }
+    foreach($tier in @('inputs','arithmetic')) {
+        if($reasons[$tier] -ceq 'output_observer_effect' -and $allReplay[$tier]) {
+            throw "$Key observer-effect refusal contradicts unchanged output words"
+        }
+    }
+    foreach($row in $pending) { $summary.Add($row) }
+    $summary.Add([ordered]@{kind='post_tap_result';cue=$Key;tick=$Cue.tick;original_witness=$original;
+        inputs=$inputs;inputs_reason=$reasons.inputs;arithmetic=$arithmetic;arithmetic_reason=$reasons.arithmetic;
+        witness_pixels=$count;unqualified_tap_records_omitted=$true})
+}
+function Invoke-PostTapWitness([string]$Key,$Cue) {
+    $package=$receipt.profiles.'2160p'.production_nwp_sha256
+    $lines=Invoke-Cube 2160 "$Key-primary-taps" @('--probe-post-primary-taps',$Key,'--hardware') $false $false
+    Add-PostTapWitness $lines $Key $Cue $package
+}
 function Invoke-PostSplit {
     if($PresentMon -or $KeepFullFrames) { throw 'This focused bundle uses neither PresentMon nor frame dumps' }
     if($receipt.post_probe.ordinary_package_sha256 -cne $receipt.profiles.'2160p'.production_nwp_sha256) {
@@ -658,7 +883,7 @@ function Invoke-PostSplit {
     $selections=[ordered]@{'post-aa'=@(6888904,561,148);'post-ab'=@(7273384,636,169)}
     $retained=[ordered]@{'post-aa'=@(58.70592,49.309152,0.840);'post-ab'=@(55.650144,51.426048,0.924)}
     $priorHead='4647482c0603bcc59b5104fd304b7ca99f00f32e'
-    if($postStage) {
+    if($postStage -or $postTap) {
         $prior=$receipt.previous_ordinary
         $gpu=$prior.gpu
         if($prior.head -cne $priorHead -or $prior.package_sha256 -cne $receipt.post_probe.ordinary_package_sha256 -or
@@ -673,7 +898,18 @@ function Invoke-PostSplit {
         $tuple=$selections[$key]
         if($cue.tick -ne $tuple[0] -or $cue.primary.instruction -ne $tuple[1] -or $cue.primary.shader -ne $tuple[2] -or
            $cue.spare_shader -ne 1) { throw "$key does not match the admitted cue and split" }
-        if($postStage) {
+        if($postTap) {
+            $package=$receipt.profiles.'2160p'.production_nwp_sha256
+            if($package -cne 'cc817454a96c624244ea9fd55f4e0a567cac49e9e699032343630ab05ce2f1af') {
+                throw 'Primary taps require the pinned ordinary UHD package'
+            }
+            $spec=Get-PostTapSpec $key
+            Assert-PostTapManifest $key $cue $spec
+            $modes=@("$key-split","$key-fused-tap","$key-split-tap")
+            if($key -ceq 'post-aa') { $modes+=@("$key-fused-arith","$key-split-arith") }
+            foreach($mode in $modes) { $null=Get-PostTapVariantRows $key $cue $spec $package $mode }
+        }
+        if($postStage -or $postTap) {
             $evidence=$retained[$key]
             $previous=$prior.cues.$key
             if($previous.tick -ne $cue.tick -or $previous.primary_shader -ne $tuple[2] -or [decimal]$previous.frame_ms -ne [decimal]$evidence[0] -or
@@ -708,7 +944,8 @@ function Invoke-PostSplit {
         $b=Invoke-Cube 2160 "$key-parity-split" @('--verify-post-split',$key,$mode)
         if(-not (Add-PostSplitParity $a $b $key $cue)) {
             $summary.Add([ordered]@{kind='post_split_not_timed';cue=$key;reason='full-frame or re-entry parity mismatch'})
-            if($postStage) { Add-PostSplitStageWitness $key $cue }
+            if($postTap) { Invoke-PostTapWitness $key $cue }
+            elseif($postStage) { Add-PostSplitStageWitness $key $cue }
             continue
         }
         $case="$key-phase-timing"

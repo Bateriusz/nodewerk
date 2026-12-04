@@ -299,6 +299,7 @@ def test_post_primary_witness_compares_raw_independent_components(tmp_path):
     source=tmp_path/'post-witness.cpp'
     source.write_text(r'''
 #include "cube/post_split_words.h"
+#include "cube/post_tap_runtime.h"
 #include <array>
 #include <cassert>
 namespace w=cube::post_witness;
@@ -331,6 +332,11 @@ int main() {
     const auto d=w::CompareRange(display,da,db);
     assert(d && (*d)[1].differences==1 && (*d)[1].first==0 && (*d)[1].max_finite_ulp==2);
     assert((*d)[1].original==20 && (*d)[1].split==22 && !w::CompareRange(display,da,a));
+    namespace t=cube::post_tap;
+    t::Record record{t::kMagic,t::kVersion,0,0,14,0,1,0,0,0,0xffffffffu};
+    assert(t::ValidRecord(record,0,t::kAA[0],t::Role::Fused,t::Tier::Inputs));
+    record[6]=0;
+    assert(!t::ValidRecord(record,0,t::kAA[0],t::Role::Fused,t::Tier::Inputs));
 }
 ''',encoding='utf-8',newline='\n')
     binary=tmp_path/'post-witness'
@@ -368,3 +374,64 @@ def test_post_primary_warp_receipt_requires_bound_non_vacuous_exact_rows(monkeyp
         with pytest.raises(ValueError,match='exact ordinary/split'):
             post_primary_warp_result(diff.replace('driver:unknown fp32_image_sha256:'+'c'*64,
                 'driver:other fp32_image_sha256:'+'c'*64),cue)
+
+
+def test_post_primary_taps_admit_only_exact_sources_slots_and_scratch():
+    import nw21_post_primary_taps as tap
+    import nw21_post_split_probe as post
+    film=post.composition.read(post.compiler.load_graph(post.ROOT/post.composition.GRAPH))
+    assert tap.FIELDS[11]=='depth' and tap.FIELDS[12]=='hit_distance' and tap.FIELDS[66]=='final_r'
+    for cue in post.CUES:
+        data,scratch,source,_=post.program(film,cue)
+        original=source[0].hlsl
+        variants=tap.variants(cue,original)
+        assert set(variants)=={mode for mode in tap.MODES if mode.startswith(cue.key)}
+        assert set(variants[cue.key+'-fused-tap'])=={cue.primary}
+        assert set(variants[cue.key+'-split-tap'])=={cue.primary,1}
+        for group in variants.values():
+            for modified in group.values():
+                assert 'postTapInput(' in modified and '132710768u+(sample*3u+role)*384u' in modified
+                assert post.OUTPUT.split('(')[0] in modified and '#define FRAME_WIDTH 3840' in modified
+                assert modified.index('if(all(pixel.xy==')>modified.index('void CSMain(')
+        if cue.key=='post-aa':
+            assert set(variants[cue.key+'-split-arith'])=={1}
+            assert 'postTapPut(at,66u,asuint(result.r))' in variants[cue.key+'-split-arith'][1]
+        meta=tap.inventory(cue,{'handoff_bytes':{'future_ao':[368+12*post.PIXELS,tap.BASE]}})
+        assert len(data) and tap.BASE<meta['end']<=scratch
+        assert [x['y'] for x in meta['witnesses']][-1]<136
+        with pytest.raises(ValueError,match='overlap'):
+            tap.inventory(cue,{'handoff_bytes':{'future_ao':[0,tap.BASE+4]}})
+        with pytest.raises(ValueError):
+            tap.variants(cue,original.replace(post.SHADE,'        color=miss(ray);\n'))
+
+
+def test_post_tap_warp_receipt_refuses_observer_effect_and_reports_packet_difference(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/'tools'/'ci'))
+    from nw21_probe_delivery import post_tap_warp_result
+    from nw21_post_split_probe import CUES
+    import nw21_post_primary_taps as tap
+    for cue in CUES:
+        lines=['NW21_POST_TAP_ADAPTER=scope:warp vendor:1414 device:008C driver:fixture',
+               'NW21_POST_TAP_GATE=tier:inputs status:accepted reason:qualified',
+               'NW21_POST_TAP_GATE=tier:arithmetic status:not_applicable reason:not_needed']
+        bits=lambda words: ','.join(f'{w:08x}' for w in words)
+        output=bits([0x3f800001]+[0]*6)
+        for j,(x,y,*_) in enumerate(tap.WITNESSES[cue.key]):
+            common=f'x:{x} y:{y} fused:{output} split:{output}'
+            lines.append(f'NW21_POST_TAP_WITNESS=cue:{cue.key} tick:{cue.tick} {common}')
+            lines.append(f'NW21_POST_TAP_REPLAY=tier:inputs {common}')
+            lines.append(f'NW21_POST_TAP_PACKET=x:{x} y:{y} words:'+bits([0]*8))
+            for role_i,role in enumerate(tap.ROLES):
+                words=[tap.MAGIC,1,role_i,j,x,y,1,0]+[0]*88
+                lines.append(f'NW21_POST_TAP_RECORD=tier:inputs x:{x} y:{y} role:{role} words:'+bits(words))
+        lines.append(f'NW21_POST_TAP_RESULT=cue:{cue.key} tick:{cue.tick} scope:warp '
+                     'original_witness:software_control inputs:accepted arithmetic:not_applicable')
+        raw='\n'.join(lines)
+        result=post_tap_warp_result(raw,cue)
+        assert result['rows']==136 and all(not any(x.values()) for x in result['witnesses'].values())
+        mismatch=raw.replace(output,'3f800002'+output[8:],1)
+        with pytest.raises(ValueError,match='observer'):
+            post_tap_warp_result(mismatch,cue)
+        changed=raw.replace(' words:'+bits([0]*8),' words:'+bits([1]+[0]*7),1)
+        assert all(next(iter(post_tap_warp_result(changed,cue)['witnesses'].values()))[k]
+                   for k in ('pre_store_vs_stored','stored_vs_consumer'))

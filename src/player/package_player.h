@@ -26,7 +26,10 @@
 
 namespace nw::player {
 
-enum class PostSplitWitness { None, WarpPrimaryStrip, HardwareStagePrefix };
+enum class PostSplitWitness {
+    None, WarpPrimaryStrip, HardwareStagePrefix,
+    WarpTapPrimary, HardwareTapPrimary, WarpTapProducer, HardwareTapProducer,
+};
 
 struct PlayerConfig {
     const char* window_title = "Nodewerk NW-04 Player";
@@ -65,6 +68,7 @@ struct PlayerConfig {
     // WARP executes only a primary strip with original 3840x2160 coordinates;
     // the hardware prefix always executes all native groups through its cutoff.
     static constexpr std::uint32_t post_primary_witness_group_rows = 16u;
+    static constexpr std::uint32_t post_primary_tap_group_rows = 17u;
     PostSplitWitness diagnostic_post_split_witness = PostSplitWitness::None;
 #endif
     // Diagnostic seam: force IDXGISwapChain3::Present to fail after the frame

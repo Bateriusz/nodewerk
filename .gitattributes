@@ -177,3 +177,6 @@ tests/nw21_pre_height_software.py text eol=lf
 docs/nw20/nw21-post-split-profile.md text eol=lf
 tools/nw21_post_split_probe.py text eol=lf
 tests/nw21_post_split_software.py text eol=lf
+docs/nw20/nw21-post-primary-taps.md text eol=lf
+tools/nw21_post_primary_taps.py text eol=lf
+tests/nw21_post_primary_taps_software.py text eol=lf

@@ -126,14 +126,14 @@ def build_probe(head,dxc):
     publish_delivery(out,run,timings,receipt,'nw21-pre-height-profile.md')
 
 
-def build_post_split(head,dxc):
+def build_post_split(head,dxc,*,primary_taps=False):
     import nw21_post_split_probe as post
 
     out,run,timings,receipt,package,package_sha,_=begin_delivery(
         head,pre_height=True,output_name='cube-post-split-delivery')
     assets=ROOT/'build/cube-assets-2160p'
     start=time.monotonic()
-    probes=post.prepare(assets,assets/'nw21_probe_variants.h',dxc)
+    probes=post.prepare(assets,assets/'nw21_probe_variants.h',dxc,primary_taps=primary_taps)
     timings.append({'stage':'compile-post-split-deltas','seconds':round(time.monotonic()-start,3)})
     if probes['ordinary_package_sha256']!=package_sha or set(probes['cues'])!={'post-aa','post-ab'}:
         raise ValueError('post split receipt does not bind both cues and the ordinary UHD package')
@@ -149,10 +149,18 @@ def build_post_split(head,dxc):
     markers=[f'NW21_DIAGNOSTIC_VARIANT=post-baseline baseline_package_sha256:{package_sha} modified_shaders:0']
     stages=[]
     for key,cue in probes['cues'].items():
-        mode=f'{key}-split'
-        markers.append(f'NW21_DIAGNOSTIC_VARIANT={mode} baseline_package_sha256:{package_sha} modified_shaders:2')
-        if set(cue['variants'])!={f'{mode}:1',f'{mode}:{cue["primary"]["shader"]}'}:
-            raise ValueError('post split swaps only the selected primary and spare slot 1')
+        primary=cue['primary']['shader']
+        expected={f'{key}-split':(primary,1)}
+        if primary_taps:
+            expected.update({f'{key}-fused-tap':(primary,),f'{key}-split-tap':(primary,1)})
+            if key=='post-aa':
+                expected.update({f'{key}-fused-arith':(primary,),f'{key}-split-arith':(1,)})
+            if 'tap' not in cue:
+                raise ValueError('missing witness-bound tap metadata')
+        if set(cue['variants'])!={f'{mode}:{i}' for mode,ids in expected.items() for i in ids}:
+            raise ValueError('post diagnostic swaps only the explicitly admitted shader slots')
+        for mode,ids in expected.items():
+            markers.append(f'NW21_DIAGNOSTIC_VARIANT={mode} baseline_package_sha256:{package_sha} modified_shaders:{len(ids)}')
         for arm,record in cue['variants'].items():
             _,slot=arm.split(':')
             markers.append(f'NW21_SHADER_DELTA=id:{slot} from:{record["ordinary"]} to:{record["replacement"]}')
@@ -169,9 +177,11 @@ def build_post_split(head,dxc):
         raise ValueError('linked post split probe identities or stage bounds do not match the exact receipt')
     (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
     shutil.copyfile(probe,out/probe.name)
-    receipt.update(scope='post_split_stage_diagnosis',post_probe=probes,previous_ordinary=post.PREVIOUS_ORDINARY,profiles={
+    receipt.update(scope='post_primary_tap_diagnosis' if primary_taps else 'post_split_stage_diagnosis',
+                   post_probe=probes,previous_ordinary=post.PREVIOUS_ORDINARY,profiles={
         '2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
-    publish_delivery(out,run,timings,receipt,'nw21-post-split-profile.md')
+    publish_delivery(out,run,timings,receipt,
+                     'nw21-post-primary-taps.md' if primary_taps else 'nw21-post-split-profile.md')
 
 
 def post_primary_warp_result(output,cue):
@@ -244,6 +254,109 @@ def run_post_primary_warp(head):
         print('NW21_POST_PRIMARY_WARP_RESULT='+json.dumps(report,separators=(',',':')),flush=True)
 
 
+def post_tap_warp_result(output,cue):
+    """Verify software tap/replay integrity, never an RTX diagnosis."""
+    import nw21_post_primary_taps as tap
+
+    lines=output.splitlines()
+    def rows(prefix):
+        return [row[len(prefix):] for row in lines if row.startswith(prefix)]
+    gpu=rows('NW21_POST_TAP_ADAPTER=')
+    if len(gpu)!=1 or not re.fullmatch(r'scope:warp vendor:1414 device:008C driver:[^ ]+',gpu[0]):
+        raise ValueError('missing native WARP adapter receipt')
+    results=rows('NW21_POST_TAP_RESULT=')
+    result_rx=re.compile(rf'cue:{cue.key} tick:{cue.tick} scope:warp original_witness:software_control '
+                         r'inputs:accepted arithmetic:(accepted|refused|not_applicable)')
+    if len(results)!=1 or not (decision:=result_rx.fullmatch(results[0])):
+        raise ValueError('input taps did not preserve the live WARP control')
+    arith=decision[1]
+    gates=rows('NW21_POST_TAP_GATE=')
+    if (len(gates)!=2 or not re.fullmatch(r'tier:inputs status:accepted reason:[a-z_]+',gates[0]) or
+            not re.fullmatch(rf'tier:arithmetic status:{arith} reason:[a-z_]+',gates[1]) or
+            cue.key=='post-ab' and arith!='not_applicable'):
+        raise ValueError('incorrect WARP gate sequence')
+    bits='[a-f0-9]{8}'
+    witness=rows('NW21_POST_TAP_WITNESS=')
+    replay=rows('NW21_POST_TAP_REPLAY=')
+    packets=rows('NW21_POST_TAP_PACKET=')
+    records=rows('NW21_POST_TAP_RECORD=')
+    sites=tap.WITNESSES[cue.key]
+    record_n=3*len(sites)+(2 if arith=='accepted' else 0)
+    if len(witness)!=len(sites) or len(packets)!=len(sites) or len(records)!=record_n:
+        raise ValueError('missing exact software witness, packet, or qualified tap count')
+    any_difference={}
+    replay_pair=rf'fused:({bits}(?:,{bits}){{6}}) split:({bits}(?:,{bits}){{6}})'
+    for j,(x,y,*_) in enumerate(sites):
+        xy=f'x:{x} y:{y}'
+        ow=re.fullmatch(rf'cue:{cue.key} tick:{cue.tick} {xy} {replay_pair}',witness[j])
+        rt=[m for v in replay if (m:=re.fullmatch(rf'tier:inputs {xy} {replay_pair}',v))]
+        if not ow or len(rt)!=1 or ow.groups()!=rt[0].groups():
+            raise ValueError('software tap observer changed the selected output words')
+        stored=re.fullmatch(rf'{xy} words:({bits}(?:,{bits}){{7}})',packets[j])
+        if not stored:
+            raise ValueError('missing pinned producer packet at selected coordinate')
+        stored_words=stored[1].split(',')
+        role_fields=[]
+        for role_i,role in enumerate(tap.ROLES):
+            found=re.fullmatch(rf'tier:inputs {xy} role:{role} words:({bits}(?:,{bits}){{95}})',
+                               records[j*3+role_i])
+            if not found:
+                raise ValueError('missing raw tap role')
+            words=found[1].split(',')
+            if [int(v,16) for v in words[:8]]!=[tap.MAGIC,1,role_i,j,x,y,1,0]:
+                raise ValueError('wrong raw tap ABI, hit flag, or coordinate')
+            role_fields.append(words)
+        if arith=='accepted':
+            ar=[m for v in replay if (m:=re.fullmatch(rf'tier:arithmetic {xy} {replay_pair}',v))]
+            if len(ar)!=1 or ar[0].groups()!=ow.groups():
+                raise ValueError('accepted software arithmetic did not preserve the selected output')
+            for k,role_i in enumerate((0,2)):
+                role=tap.ROLES[role_i]
+                found=re.fullmatch(rf'tier:arithmetic {xy} role:{role} words:({bits}(?:,{bits}){{95}})',
+                                   records[3+k])
+                if not found:
+                    raise ValueError('missing accepted software arithmetic role')
+                values=found[1].split(',')
+                if ([int(v,16) for v in values[:8]]!=[tap.MAGIC,1,role_i,j,x,y,1,1] or
+                    values[tap.FIELDS.index('final_r')]!=ow.groups()[k].split(',')[0]):
+                    raise ValueError('arithmetic record is not bound to actual output')
+        def packet(words):
+            return words[14:17]+[words[11]]+words[17:20]+[words[10]]
+        any_difference[f'{x},{y}']={
+            'fused_vs_split_output':ow[1]!=ow[2],
+            'pre_store_vs_stored':packet(role_fields[1])!=stored_words,
+            'stored_vs_consumer':stored_words!=packet(role_fields[2]),
+        }
+    return dict(cue=cue.key,tick=cue.tick,scope='native-WARP-sparse-only',rows=136,
+                inputs='accepted',arithmetic=arith,witnesses=any_difference)
+
+
+def run_post_tap_warp(head):
+    """Observe both exact-selected strips after the single updated ZIP is sealed."""
+    import nw21_post_split_probe as post
+    out=ROOT/'build/cube-post-split-delivery'
+    receipt=json.loads((out/'build-receipt.json').read_bytes())
+    probe=out/'nw_cube_probe_2160p.exe'
+    if (not re.fullmatch('[a-f0-9]{40}',head) or receipt.get('pr_head')!=head or
+            receipt.get('checkout')!=git('rev-parse','HEAD') or
+            receipt.get('tree')!=git('rev-parse','HEAD^{tree}') or
+            receipt.get('scope')!='post_primary_tap_diagnosis' or
+            receipt.get('previous_ordinary')!=post.PREVIOUS_ORDINARY or
+            sha(probe)!=receipt['profiles']['2160p']['probe_exe_sha256']):
+        raise ValueError('not the sealed targeted primary diagnostic')
+    for cue in post.CUES:
+        try:
+            observation=subprocess.run([str(probe),'--probe-post-primary-taps',cue.key,'--warp'],
+                cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120)
+        except subprocess.TimeoutExpired as timeout:
+            print(timeout.stdout or '',flush=True)
+            raise RuntimeError(f'{cue.key} targeted WARP witness did not complete') from timeout
+        print(observation.stdout,flush=True)
+        observation.check_returncode()
+        report=post_tap_warp_result(observation.stdout,cue)
+        print('NW21_POST_TAP_WARP_RESULT='+json.dumps(report,separators=(',',':')),flush=True)
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--head',required=True)
@@ -251,14 +364,19 @@ if __name__=='__main__':
     mode=p.add_mutually_exclusive_group()
     mode.add_argument('--post-split',action='store_true',help='Stage the two-cue diagnostic only')
     mode.add_argument('--post-primary-warp',action='store_true',help='Run a one-point software witness')
+    mode.add_argument('--post-taps',action='store_true',help='Stage the targeted grouped primary diagnostic')
+    mode.add_argument('--post-tap-warp',action='store_true',help='Run the sealed sparse diagnostic on WARP')
     a=p.parse_args()
     if a.post_primary_warp:
         if a.dxc is not None: p.error('--post-primary-warp uses the already sealed player')
         run_post_primary_warp(a.head)
-    elif a.post_split:
+    elif a.post_tap_warp:
+        if a.dxc is not None: p.error('--post-tap-warp uses the already sealed player')
+        run_post_tap_warp(a.head)
+    elif a.post_split or a.post_taps:
         if a.dxc is None:
-            p.error('--post-split requires pinned --dxc')
-        build_post_split(a.head,a.dxc)
+            p.error('the post split or tap build requires pinned --dxc')
+        build_post_split(a.head,a.dxc,primary_taps=a.post_taps)
     elif a.dxc is None:
         build_playback(a.head)
     else:
