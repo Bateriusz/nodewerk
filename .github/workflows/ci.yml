@@ -515,6 +515,9 @@ jobs:
           python tools/ci/cube_delivery.py stage --profile $renderProfile --assets "build/cube-assets-$renderProfile" --player $player --out "build/cube-delivery-$renderProfile" --ninja-log build/nw07-release/.ninja_log
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
         }
+    - name: Verify linked NW-21 production players against qualified UHD and unchanged controls
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha != '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      run: python tools/ci/nw21_uhd_production_identity.py --build build --revision ${{ fromJSON(needs.plan.outputs.plan).revision }}
     - name: Seal 1080p Cube payload
       if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       id: cube1080p
@@ -549,8 +552,9 @@ jobs:
         if-no-files-found: error
         retention-days: 7
     # Separate temporary physical-probe delivery; do not profile in hosted CI.
+    # These historical diagnostics require the immutable, unpromoted D15 baseline.
     - name: Stage NW-21 ordinary UHD playback capture from the sealed player
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       env:
         NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
       shell: pwsh
@@ -558,7 +562,7 @@ jobs:
         python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       with:
         name: the-cube-nw21-diagnostics-${{ github.event.pull_request.head.sha }}
         path: build/cube-probe-delivery/
@@ -576,7 +580,7 @@ jobs:
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.native
     - name: Validate and stage the one optional NW-21 six-cue native UHD batch
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       env:
         NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
       shell: pwsh
@@ -585,7 +589,7 @@ jobs:
         python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --six-cue --dxc $dxc
         exit $LASTEXITCODE
     - uses: actions/upload-artifact@v4
-      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       with:
         name: the-cube-nw21-six-cue-${{ github.event.pull_request.head.sha }}
         path: build/cube-six-cue-delivery/

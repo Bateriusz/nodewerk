@@ -45,7 +45,7 @@ def test_actual_cube_single_film_program_and_overlay_assets(monkeypatch):
     assert (left.start,left.end)==(right.start,right.end)==(9956594,10285737)
     assert (left.fade_in,left.fade_out)==(right.fade_in,right.fade_out)==(.1,.9)
     assert composition.ink_bounds(*masks[-2])==(59,991,690,1054)
-    assert composition.ink_bounds(*masks[-1])==(1220,991,1861,1041)
+    assert composition.ink_bounds(*masks[-1])==(1356,991,1861,1049)
     assert masks[-2][0][1]==masks[-1][0][1]==974
     doc.nodes["title_7"].params["begin"]= ["9956600"]
     doc.nodes["title_7"].params["fade_in"]= ["0.15"]

@@ -77,7 +77,7 @@ def test_cube_composition_matches_locked_clock_and_score():
         (x.id,x.frame_begin,x.frame_end,.1,.9) for x in locked.overlays]
     assert tuple(t.asset for t in current.titles[:-1])==locked.title_layers
     base, mirrored=current.titles[-2:]
-    assert base.asset["id"]=="c_txt_cr5" and mirrored.text=="Remake made with Nodewerk"
+    assert base.asset["id"]=="c_txt_cr5" and mirrored.text=="4K RTX Remake (2026)"
     assert (mirrored.start,mirrored.end,mirrored.fade_in,mirrored.fade_out)==(base.start,base.end,base.fade_in,base.fade_out)
     assert sha256(locked.score).hexdigest()==reference.SCORE_SHA # original A remains reproducible
     assert audio_song.decode_song(current.score)=={"version":4,"duration_ticks":10368023,

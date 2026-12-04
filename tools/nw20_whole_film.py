@@ -20,7 +20,7 @@ import film_scene_table
 import film_surface_screen
 import nw03_compiler as compiler
 import nw13_film
-from nw21_partition import PARTITION_CLIPS, near_first_source
+from nw21_partition import PARTITION_CLIPS, PHYSICAL_STACK, near_first_source, stack_tail_source
 import nwp_package as nwp
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -153,7 +153,7 @@ def param(id_,name,type_,data,phase="initialization"):
 
 
 def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
-                  near_first=True,height_cache=True,pre_height_cache=True):
+                  near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -186,7 +186,11 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
     if near_first and render_extent==RENDER_PROFILES["2160p"] and clip.label in PARTITION_CLIPS:
         # Keep identical source for every non-primary entry, including
         # preparation, AO, compositing, and all other resolution profiles.
-        shaders[0]=replace(shaders[0],hlsl=near_first_source(shaders[0].hlsl))
+        primary=replace(shaders[0],hlsl=near_first_source(shaders[0].hlsl))
+        if partition_stack and PHYSICAL_STACK.get(clip.label)==(
+                ordinal,scene_resource,first_shader,primary.hlsl_sha256,sha256(data).hexdigest()):
+            primary=replace(primary,hlsl=stack_tail_source(primary.hlsl))
+        shaders[0]=primary
     if height_cache and render_extent==RENDER_PROFILES["2160p"] and (ordinal,scene_resource,first_shader)==(8,24,127):
         # Import only at the native whole-film lowering point: the probe/proof
         # module can still reconstruct the pre-promotion cue without recursion.
@@ -266,7 +270,10 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     generated,blocks,maximum=[],[],0
     for i,clip in enumerate(film.clips):
         resource=16+i
-        data,scratch,shaders,frame=scene_program(clip,i,resource,len(generated)+1,render_extent)
+        # Only the ordinary whole-film exporter enables the shipping
+        # promotion; fixed-baseline diagnostic replays keep the old source.
+        data,scratch,shaders,frame=scene_program(
+            clip,i,resource,len(generated)+1,render_extent,partition_stack=True)
         resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
         parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
         maximum=max(maximum,scratch)

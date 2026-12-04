@@ -72,7 +72,7 @@ def linear(raw, width, height, output_width, output_height):
 
 
 def polygon(width, points):
-    """Integer 8x8 coverage, for only the two unshipped uppercase forms."""
+    """Deterministic integer 8x8 coverage for reconstructed bitmap strokes."""
     points=[(x*16,y*16) for x,y in points]
     rows=bytearray(width*HEIGHT)
     for y in range(HEIGHT):
@@ -88,6 +88,60 @@ def polygon(width, points):
                     samples+=parity
             rows[y*width+x]=(samples*255+32)//64
     return rows
+
+
+def extend_nw21(original, subset):
+    """Extend the existing bitmap subset for 4K RTX Remake (2026)."""
+    rows=original["layers"]
+    caption, ref=next(layer(rows,i) for i,a in enumerate(rows) if a["id"]=="c_txt_cr5")
+    zeroline, digits=next(layer(rows,i) for i,a in enumerate(rows) if a["id"]=="c_txt_062")
+    if (caption["extent"]!=[1024,128] or zeroline["extent"]!=[2048,256]
+            or subset.get("reference_mask_sha256")!=sha256(ref).hexdigest()):
+        raise ValueError("unexpected NW-21 source bitmap geometry or identity")
+    result=dict(subset["glyphs"])
+
+    def put(char,width,pixels,source):
+        if char in result or len(pixels)!=width*HEIGHT or not any(pixels):
+            raise ValueError(f"invalid or repeated NW-21 glyph {char}")
+        result[char]={"extent":[width,HEIGHT],"mask":b64encode(zlib.compress(pixels,9)).decode("ascii"),
+                      "source":source}
+
+    for char,(a,b) in (("T",(88,125)),("2",(826,859))):
+        put(char,b-a,crop(ref,1024,(a,0,b,128)),
+            f"{caption['source']}: x [{a},{b}), native 128px raster")
+    # The last title uses two letter Os in '2OO9'. Use the actual 0 and 6
+    # from the 'fr-062' bitmap, at the same native 2:1 em ratio as 'k'.
+    for char,(a,b) in (("0",(213,286)),("6",(302,367))):
+        put(char,(b-a+1)//2,half(crop(digits,2048,(a,0,b,256)),b-a,256),
+            f"{zeroline['source']}: x [{a},{b}), 2:1 raster reduction")
+
+    def strokes(width,*paths):
+        masks=[polygon(width,pts) for pts in paths]
+        return bytearray(map(max,zip(*masks,strict=True)))
+
+    # Reconstruct only forms absent from this bitmap subset. Keep the
+    # observed cap line y=27, baseline y=103 and approximately 10px stems.
+    four=strokes(44,((24,27),(35,27),(11,81),(1,81)),
+                   ((1,78),(43,78),(43,88),(1,88)),
+                   ((26,52),(36,52),(36,103),(26,103)))
+    put("4",44,four,"reconstructed open 4: original digit baseline, matched diagonal and 10px stems")
+    k=strokes(45,((8,63),(32,27),(43,27),(16,70)),
+                ((10,62),(17,54),(45,103),(33,103)))
+    left_stem=crop(ref,1024,(539,0,550,128))
+    for y in range(HEIGHT):
+        for x in range(11):
+            k[y*45+x]=max(k[y*45+x],left_stem[y*11+x])
+    put("K",45,k,"reconstructed K: original M stem, matched capital diagonals")
+    x=strokes(44,((0,27),(11,27),(44,103),(33,103)),
+                ((33,27),(44,27),(11,103),(0,103)))
+    put("X",44,x,"reconstructed X: original capital height and matched diagonals")
+    lp=polygon(22,((18,27),(22,33),(17,39),(12,48),(9,59),(8,70),(9,81),
+                   (12,92),(17,102),(22,110),(18,116),(12,110),(7,102),
+                   (3,92),(1,82),(0,70),(1,58),(3,48),(7,39),(12,32)))
+    put("(",22,lp,"reconstructed left parenthesis: original cap line, curved punctuation stroke")
+    rp=b"".join(lp[i:i+22][::-1] for i in range(0,len(lp),22))
+    put(")",22,rp,"right parenthesis mirrored from the authored left parenthesis")
+    return {**subset,"glyphs":result}
 
 
 def reconstruct(original, extras):
@@ -145,10 +199,11 @@ def reconstruct(original, extras):
     paint(r,cap_width,0,46,crop(ref,1024,(867,85,904,104)),37)
     paint(r,cap_width,0,0,left_stem,11)
     put("R",cap_width,r,"reconstructed R: original M stem, original O bowl arcs and matched diagonal")
-    return {"format":"nw20.outro-glyphs","version":1,"reference_layer":caption["id"],
+    base = {"format":"nw20.outro-glyphs","version":1,"reference_layer":caption["id"],
             "reference_mask_sha256":sha256(ref).hexdigest(),"tracking":6,"space":16,
             "attribution":"Farbrausch, fr-062: the cube (CC BY-SA 3.0); mirrored and reconstructed glyph adaptations by Nodewerk",
             "pinned_source":PIN,"glyphs":result}
+    return extend_nw21(original,base)
 
 
 if __name__=="__main__":

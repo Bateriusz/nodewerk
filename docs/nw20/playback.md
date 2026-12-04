@@ -69,7 +69,7 @@ original exclusive sample **10,368,023** (48 kHz), with no separate credit
 frame, playback hold, or added silent samples.
 
 The original author sequence and all eight original masks remain in place.
-The editable **Remake made with Nodewerk** caption is in the outro at bottom
+The editable **4K RTX Remake (2026)** caption is in the outro at bottom
 right, opposite **At the Ultimate Meeting** at bottom left. They share the
 original exposure `[9,956,594, 10,285,737)` (about 207.429–214.286 s), including
 the same fade. The right caption uses the original bitmap lettering as its
