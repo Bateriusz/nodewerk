@@ -812,6 +812,49 @@ public static class PostABPacketFixture_${packetCase} {
             replacement=('7'*64)
         }}
     }
+    function ConvertFrom-ABRowFixtureReceipt([string]$Json) {
+        # Windows PowerShell 5.1 may put the entire decoded array on the
+        # pipeline as one object; PowerShell 7 enumerates it by default.
+        # Assign the decoder result first and enumerate that value ourselves.
+        $decoded=ConvertFrom-Json -InputObject $Json
+        $parity=[System.Collections.Generic.List[object]]::new()
+        $timings=[System.Collections.Generic.List[object]]::new()
+        $comparisons=[System.Collections.Generic.List[object]]::new()
+        $outcome=$null
+        foreach($record in $decoded) {
+            if($null -ne $outcome -or $record -isnot [pscustomobject] -or
+               $null -eq $record.PSObject.Properties['kind'] -or $record.kind -isnot [string]) {
+                throw 'Malformed AB row receipt record or row after its terminal outcome'
+            }
+            switch -CaseSensitive ($record.kind) {
+                'post_ab_row_parity' { $parity.Add($record) }
+                'post_ab_row_gpu_ms' { $timings.Add($record) }
+                'post_ab_row_comparison' { $comparisons.Add($record) }
+                'complete' { $outcome=$record }
+                'failure' { $outcome=$record }
+                default { throw 'Unexpected AB row receipt record kind' }
+            }
+        }
+        if($null -eq $outcome) { throw 'Missing AB row receipt terminal outcome' }
+        return [pscustomobject]@{parity=$parity.ToArray();timings=$timings.ToArray();
+            comparisons=$comparisons.ToArray();outcome=$outcome}
+    }
+    # The actual child writes a JSON object on early refusal, and a JSON
+    # array on successful runs or failures after the first evidence row.
+    $single=ConvertFrom-ABRowFixtureReceipt '{"kind":"failure","detail":"fixture"}'
+    $multi=ConvertFrom-ABRowFixtureReceipt '[{"kind":"post_ab_row_parity"},{"kind":"complete"}]'
+    if($single.outcome.kind -cne 'failure' -or $single.parity.Count -ne 0 -or
+       $multi.outcome.kind -cne 'complete' -or $multi.parity.Count -ne 1) {
+        throw 'AB row receipt did not preserve JSON object and array shapes'
+    }
+    foreach($invalid in @('[]', '[{}]', '[{"kind":"unexpected"}]',
+                           '[{"kind":"post_ab_row_parity"}]',
+                           '[{"kind":"complete"},{"kind":"failure"}]')) {
+        $rejected=$false
+        try { $null=ConvertFrom-ABRowFixtureReceipt $invalid }
+        catch { if($_.Exception.Message -notlike '*AB row receipt*') { throw }; $rejected=$true }
+        if(-not $rejected) { throw 'Malformed AB row receipt was accepted' }
+    }
     function New-ABRowFixture([bool]$Variant,[bool]$Parity,[string]$Defect) {
         $tick=$rowCue.tick
         $arm=if($Variant) { 'post-ab-row' } else { 'post-baseline' }
@@ -933,14 +976,16 @@ public static class PostABRowFixture_${defect} {
                 throw "Unexpected AB row child, extra phase/scene, or timed parity rejection: $defect"
             }
             $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
-            try { $received=@($reader.ReadToEnd() | ConvertFrom-Json) } finally { $reader.Dispose() }
-            if(@($received | Where-Object kind -ceq 'post_ab_row_parity').Count -ne $rowCase.parity) {
+            try { $received=ConvertFrom-ABRowFixtureReceipt ($reader.ReadToEnd()) } finally { $reader.Dispose() }
+            if($received.parity.Count -ne $rowCase.parity) {
                 throw "AB row collector lost six exact parity checks: $defect"
             }
-            $timings=@($received | Where-Object kind -ceq 'post_ab_row_gpu_ms')
-            $comparisons=@($received | Where-Object kind -ceq 'post_ab_row_comparison')
+            $timings=$received.timings
+            $comparisons=$received.comparisons
+            $outcome=$received.outcome
             if($defect -ceq 'success') {
-                if($received[-1].scope -cne 'post_ab_row' -or -not $received[-1].success -or
+                if($outcome.kind -cne 'complete' -or $outcome.scope -cne 'post_ab_row' -or
+                   $outcome.success -isnot [bool] -or -not $outcome.success -or
                    (($timings | ForEach-Object case) -join ',') -cne 'post-ab-row-A1,post-ab-row-A1,post-ab-row-B1,post-ab-row-B1,post-ab-row-B2,post-ab-row-B2,post-ab-row-A2,post-ab-row-A2' -or
                    (($timings | ForEach-Object median_ms) -join ',') -cne '64,48,48,36,48,36,64,48' -or
                    @($timings | Where-Object { $_.count -ne 7 }).Count -or
@@ -948,8 +993,8 @@ public static class PostABRowFixture_${defect} {
                    @($comparisons | Where-Object { -not $_.full_display_and_reentry_parity -or $_.paired_ab_percent -ne 25 -or $_.paired_ba_percent -ne 25 }).Count) {
                     throw 'Counterbalanced AB row receipt lost direct timestamps or its exact parity gate'
                 }
-            } elseif($timings.Count -or $comparisons.Count -or $received[-1].kind -cne 'failure' -or
-                     $received[-1].detail -notlike $rowCase.failure) {
+            } elseif($timings.Count -or $comparisons.Count -or $outcome.kind -cne 'failure' -or
+                     $outcome.detail -notlike $rowCase.failure) {
                 throw "AB row failure escaped as a performance claim or wrong blocker: $defect"
             }
         } finally { $archive.Dispose() }
