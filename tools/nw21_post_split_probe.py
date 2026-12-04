@@ -22,6 +22,14 @@ PIXELS=EXTENT[0]*EXTENT[1]
 SPARE=1
 SPARE_DXIL="adc0339d4b74201a5d8aa6a814a67969a951622167b01bec433de815aa931588"
 MODES=("post-baseline","post-aa-split","post-ab-split")
+PREVIOUS_ORDINARY={
+    "head":"4647482c0603bcc59b5104fd304b7ca99f00f32e","package_sha256":ORDINARY_NWP,
+    "artifact_id":15784927861,"gpu":{"vendor":"10DE","device":"2C05","driver":"32.0.16.1088"},
+    "cues":{
+        "post-aa":{"tick":6888904,"frame_ms":58.70592,"primary_ms":49.309152,"share":0.840,"primary_shader":148},
+        "post-ab":{"tick":7273384,"frame_ms":55.650144,"primary_ms":51.426048,"share":0.924,"primary_shader":169},
+    },
+}
 PRIMARY_START="    Hit hit;float3 color=miss(ray),normal=0;\n"
 TRACE="    if(trace(FILM_OBJECT_ARG cam.eye,ray,cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,stateBase,false,hit)){\n"
 DEPTH="        depth=hit.distance*projection;\n"
@@ -115,6 +123,59 @@ def program(film,cue):
     return whole.scene_program(clip,cue.index,cue.index+16,cue.primary,EXTENT)
 
 
+def witness_stages(dispatches,records,cue,resources):
+    """Only storage initialized by the exact registered primary or later dispatch."""
+    w,h=EXTENT
+    half,quarter=PIXELS//4,PIXELS//16
+    mask=368+16*PIXELS
+    dof_half=mask+8*half
+    dof_quarter=dof_half+32*half
+    dof_depth=dof_quarter+32*quarter
+    def bank(key,rid,off,extent,channels):
+        width,height=extent
+        require(off>=0 and off+4*width*height*len(channels)<=resources[rid].size_bytes,
+                "diagnostic stage range is outside its actual UAV")
+        return dict(key=key,resource=rid,offset=off,width=width,height=height,components=list(channels))
+    image=bank("image",2,0,EXTENT,"rgbw")
+    normal=bank("normal",7,368,EXTENT,"xyz")
+    ao=bank("ao",7,368+12*PIXELS,EXTENT,("ao",))
+    masks=[bank(f"mask_{i}",7,mask+4*i*half,(w//2,h//2),("mask",)) for i in range(2)]
+    specs={
+        "CSMain":("primary",image,normal),
+        "FilmSurfaceAO":("ao",ao),"FilmSurfaceAOFilter":("ao_filter",image),
+        "FilmSurfaceMask":("mask",masks[0]),"FilmSurfaceBlurFirst":("blur_first",masks[1]),
+        "FilmSurfaceComposite":("composite",image),"FilmCompose":("compose",image),
+    }
+    for j in (1,2,3):
+        specs[f"FilmSurfaceBlurX{j}"]=(f"blur_x{j}",masks[0])
+        specs[f"FilmSurfaceBlurY{j}"]=(f"blur_y{j}",masks[1])
+    if cue.index==9:
+        halves=[bank(f"half_{i}",7,dof_half+16*i*half,(w//2,h//2),("r","g","b","coc")) for i in range(2)]
+        quarters=[bank(f"quarter_{i}",7,dof_quarter+16*i*quarter,(w//4,h//4),("r","g","b","coc")) for i in range(2)]
+        depths=[bank(f"depth_{i}",7,dof_depth+4*i*quarter,(w//4,h//4),("depth",)) for i in range(2)]
+        specs.update({
+            "FilmSurfaceDofDepth":("dof_depth",depths[0]),
+            "FilmSurfaceDofSeed":("dof_seed",bank("seed_rgb",7,368,EXTENT,"rgb"),halves[0]),
+            "FilmSurfaceDofMedium":("dof_medium",halves[1]),
+            "FilmSurfaceDofQuarter":("dof_quarter",quarters[0]),
+            "FilmSurfaceDofBlur":("dof_blur",quarters[1],depths[1]),
+            "FilmSurfaceDofComposite":("dof_composite",image),
+            "FilmSurfaceFinalize":("finalize",image),
+        })
+    plan=[]
+    for dispatch in dispatches:
+        if dispatch["instruction"]<cue.instruction:
+            continue
+        entry=records[dispatch["shader"]].entry_point
+        require(entry in specs,"unknown output in diagnostic stage ladder")
+        name,*banks=specs[entry]
+        plan.append(dict(stage=name,instruction=dispatch["instruction"],banks=banks))
+    require(len(plan)==len(specs) and len({stage["stage"] for stage in plan})==len(specs) and
+            plan[0]["stage"]=="primary" and plan[-1]["stage"]=="compose",
+            "unbound captured pass inventory")
+    return plan
+
+
 def check_schedule(package,cue,data,scratch,frame):
     require(digest(data)==cue.scene_sha and
             tuple(package.frame[cue.start_op:cue.start_op+len(frame)])==tuple(frame),
@@ -163,6 +224,7 @@ def check_schedule(package,cue,data,scratch,frame):
         "tick":cue.tick,"sequence":list(cue.sequence),
         "primary":{"instruction":cue.instruction,"shader":sid},
         "spare_shader":SPARE,"dispatches":dispatches,"present":present,
+        "witness_stages":witness_stages(dispatches,records,cue,resources),
         "handoff_bytes":{"output":[0,16*PIXELS],"normal":[stride,stride+12*PIXELS],
                          "future_ao":[stride+12*PIXELS,stride+16*PIXELS]},
     }

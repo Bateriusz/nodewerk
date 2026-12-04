@@ -12,11 +12,12 @@ two scenes: both `c_post` cues use an eight-replica near-first partition and
 | `c_post_aa`, 6,888,904 | 557 (149) / 559 (150) / 561 (148) |
 | `c_post_ab`, 7,273,384 | 632 (170) / 634 (171) / 636 (169) |
 
-First time the exact ordinary dispatches and full GPU frame, twice warming
-and retaining seven samples for each cue. If the primary is not the largest
-dispatch or accounts for less than half of its frame, the experiment for that
-cue stops at the ordinary result. `c_post_aa` additionally traces at
-quarter scale during DoF depth; that remains a separate ordinary dispatch.
+Diagnostics 09 on the RTX 5070 Ti already measured both ordinary arms.
+This update reuses the seven retained samples after two warm-ups reported
+in [the verified measurement](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7396089361).
+The ordinary full GPU frame / fused primary medians were 58.706 / 49.309 ms
+and 55.650 / 51.426 ms respectively. Both primary passes dominated; the new
+command does not repeat their ordinary timing runs.
 
 If the primary dominates, the experiment directly measures two same-frame
 dispatches: the real near-first traversal writes the selected hit's exact
@@ -38,6 +39,23 @@ numbers include the relevant packet stores/loads and changed dispatch
 scheduling; use the explicit barrier interval and the full ordinary/split
 frame intervals for context. These do **not** decompose the original fused
 dispatch exactly and do not measure displayed FPS.
+
+The hosted Windows witness is separate from that owner command. It executes
+the exact DXIL on WARP at both selected ticks, stopping after primary and
+reading each top 3,840 × 128 strip before AO/DoF. This keeps native camera
+coordinates and bounds software work without widening the GPU fence. A WARP
+result is not an RTX result and never changes the full-display parity gate.
+
+If a cue fails the display gate on RTX, the command compares its full native
+primary RGB/depth and normals, then each initialized postprocess output in
+dispatch order until the first difference. Each reported component includes
+its first pixel, ordinary/split raw words, mismatch and nonfinite counts, and
+maximum finite ULP (byte distance for final RGBA8). The temporary packed hit
+tag used by split shading is not compared before AO overwrites that range.
+If every raw stage agrees, the command compares the selected native RGBA8
+frame itself and reports whether that frame localized the sequence mismatch.
+No captured frame is saved. Only a cue that passes the full-display and
+re-entry parity gate gets split phase timings.
 
 From a fresh extraction, on the same RTX setup and a desktop that fits
 3840×2160 (4096×2160 is fine), run one Windows PowerShell 5.1 command:

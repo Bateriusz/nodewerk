@@ -7,6 +7,7 @@
 #include "whole_playback.h"
 #ifdef NW21_DIAGNOSTIC_VARIANTS
 #include "nw21_probe_variants.h"
+#include "post_split_words.h"
 #endif
 
 #include <algorithm>
@@ -639,14 +640,14 @@ struct PostSplitCue {
     const char* key;
     const char* name;
     std::size_t segment;
-    std::uint32_t begin,end,tick,instruction,shader;
+    std::uint32_t begin,end,tick,instruction,shader,present_instruction;
     constexpr std::array<std::uint32_t,6> sequence() const {
         return {begin-1,begin,tick,end-1,end,tick};
     }
 };
 constexpr std::array<PostSplitCue,2> postSplitCues{{
-    {"post-aa","c_post_aa",9u,6'418'300u,7'076'587u,6'888'904u,561u,148u},
-    {"post-ab","c_post_ab",10u,7'076'587u,7'734'875u,7'273'384u,636u,169u},
+    {"post-aa","c_post_aa",9u,6'418'300u,7'076'587u,6'888'904u,561u,148u,623u},
+    {"post-ab","c_post_ab",10u,7'076'587u,7'734'875u,7'273'384u,636u,169u,677u},
 }};
 
 bool applyPostSplit(Media& media, const PostSplitCue& cue, const char* mode, bool split) {
@@ -663,6 +664,257 @@ bool applyPostSplit(Media& media, const PostSplitCue& cue, const char* mode, boo
     }
     if (split && (primary!=1u || shade!=1u)) return false;
     return applyProbe(media,mode);
+}
+
+int readPostPrimary(Media& media,const PostSplitCue& cue,bool split,
+                    std::vector<std::uint8_t>& image,std::vector<std::uint8_t>& normals) {
+    const auto mode=split ? std::string(cue.key)+"-split" : "post-baseline";
+    if (!applyPostSplit(media,cue,mode.c_str(),split))
+        return static_cast<int>(Status::PackageValidationFailed);
+    std::printf("NW21_POST_PRIMARY_BEGIN=mode:%s tick:%u\n",mode.c_str(),cue.tick);
+    std::fflush(stdout);
+    nw::player::PlayerConfig config;
+    config.width=kWidth;
+    config.height=kHeight;
+    config.create_window=false;
+    config.headless=true;
+    config.allow_audio_package=true;
+    config.allow_software_adapter=true;
+    config.diagnostic_software_adapter_only=true;
+    config.wait_for_gpu_each_frame=true;
+    config.diagnostic_dispatch_cutoff=cue.instruction;
+    config.diagnostic_post_split_witness=nw::player::PostSplitWitness::WarpPrimaryStrip;
+    if (split) config.diagnostic_post_split_instruction=cue.instruction;
+    Player player(config);
+    constexpr auto pixels=std::size_t{kWidth}*8u*nw::player::PlayerConfig::post_primary_witness_group_rows;
+    if (const auto status=player.initialize(media.loaded.package);status!=Status::Success)
+        return graphicsFailure(player,"post_primary_initialize",status,cue.tick,cue.segment);
+    if (const auto status=player.renderAtTick(cue.tick);status!=Status::Success)
+        return graphicsFailure(player,"post_primary_render",status,cue.tick,cue.segment);
+    if (const auto status=player.readbackDiagnosticBuffer(2u,0u,pixels*16u,&image);
+        status!=Status::Success || image.size()!=pixels*16u)
+        return graphicsFailure(player,"post_primary_image",Status::ComputeVerificationFailed,cue.tick,cue.segment);
+    if (const auto status=player.readbackDiagnosticBuffer(7u,368u,pixels*12u,&normals);
+        status!=Status::Success || normals.size()!=pixels*12u)
+        return graphicsFailure(player,"post_primary_normals",Status::ComputeVerificationFailed,cue.tick,cue.segment);
+    const auto& adapter=player.queried_capabilities();
+    std::printf("NW21_POST_PRIMARY_ARM=mode:%s tick:%u vendor:%04x device:%04x driver:%s "
+        "fp32_image_sha256:%s fp32_normals_sha256:%s\n",mode.c_str(),cue.tick,
+        static_cast<unsigned>(adapter.vendor_id),static_cast<unsigned>(adapter.device_id),
+        adapter.driver_version.c_str(),nw::package::Sha256Hex(image).c_str(),
+        nw::package::Sha256Hex(normals).c_str());
+    return static_cast<int>(player.shutdown());
+}
+
+int verifyPostPrimary(Media& media,const PostSplitCue& cue) {
+    std::vector<std::uint8_t> ordinary_image,ordinary_normal,split_image,split_normal;
+    if (const auto rc=readPostPrimary(media,cue,false,ordinary_image,ordinary_normal);rc!=0) return rc;
+    if (const auto rc=readPostPrimary(media,cue,true,split_image,split_normal);rc!=0) return rc;
+    namespace witness=cube::post_witness;
+    const auto compared=witness::Compare({ordinary_image,ordinary_normal},{split_image,split_normal});
+    if (!compared || compared->ordinary_hits==0u)
+        return static_cast<int>(Status::ComputeVerificationFailed);
+    constexpr auto rows=8u*nw::player::PlayerConfig::post_primary_witness_group_rows;
+    for (std::size_t i=0;i<witness::names.size();++i) {
+        const auto& c=compared->channels[i];
+        const auto x=c.first==witness::no_pixel ? -1 : static_cast<int>(c.first%kWidth);
+        const auto y=c.first==witness::no_pixel ? -1 : static_cast<int>(c.first/kWidth);
+        std::printf("NW21_POST_PRIMARY_COMPONENT=name:%s differences:%zu nonfinite:%zu "
+            "first_x:%d first_y:%d ordinary:%08x split:%08x max_finite_ulp:%u\n",
+            witness::names[i],c.differences,c.nonfinite,x,y,
+            static_cast<unsigned>(c.original),static_cast<unsigned>(c.split),
+            static_cast<unsigned>(c.max_finite_ulp));
+    }
+    // This witnesses the first stage on software only; neither outcome
+    // accepts the split as identical on RTX or permits its timing.
+    std::printf("NW21_POST_PRIMARY_WITNESS=software:1 cue:%s tick:%u canvas:%ux%u "
+        "strip:%ux%u ordinary_hits:%zu split_hits:%zu exact:%u\n",
+        cue.name,cue.tick,kWidth,kHeight,kWidth,rows,
+        compared->ordinary_hits,compared->split_hits,compared->exact()?1u:0u);
+    return 0;
+}
+
+namespace witness=cube::post_witness;
+using PostSamples=std::array<std::vector<std::uint8_t>,2>;
+struct PostAdapter {
+    unsigned vendor=0,device=0;
+    std::string driver;
+    bool operator==(const PostAdapter&) const = default;
+};
+PostAdapter postAdapter(const Player& player) {
+    const auto& cap=player.queried_capabilities();
+    return {cap.vendor_id,cap.device_id,cap.driver_version};
+}
+void logPostAdapter(const char* mode,const PostAdapter& adapter) {
+    std::printf("NW21_POST_STAGE_ADAPTER=mode:%s vendor:%04X device:%04X driver:%s software:0\n",
+        mode,adapter.vendor,adapter.device,adapter.driver.c_str());
+}
+
+int readPostStage(const nw::package::Package& package,const PostSplitCue& cue,
+                  const witness::Stage& stage,bool split,PostSamples& samples,PostAdapter& adapter) {
+    nw::player::PlayerConfig config;
+    config.width=kWidth;
+    config.height=kHeight;
+    config.create_window=false;
+    config.headless=true;
+    config.allow_audio_package=true;
+    config.wait_for_gpu_each_frame=true;
+    config.diagnostic_dispatch_cutoff=stage.instruction;
+    config.diagnostic_post_split_witness=nw::player::PostSplitWitness::HardwareStagePrefix;
+    if (split) config.diagnostic_post_split_instruction=cue.instruction;
+    Player player(config);
+    if (const auto rc=player.initialize(package);rc!=Status::Success)
+        return graphicsFailure(player,"post_stage_initialize",rc,cue.tick,cue.segment);
+    if (const auto rc=player.renderAtTick(cue.tick);rc!=Status::Success)
+        return graphicsFailure(player,"post_stage_render",rc,cue.tick,cue.segment);
+    for (std::size_t i=0;i<samples.size();++i) {
+        const auto& range=stage.ranges[i];
+        if (!range.id) continue;
+        const auto rc=player.readbackDiagnosticBuffer(range.id,range.offset,range.size(),&samples[i]);
+        if (rc!=Status::Success || samples[i].size()!=range.size())
+            return graphicsFailure(player,"post_stage_readback",rc==Status::Success
+                ? Status::ComputeVerificationFailed : rc,cue.tick,cue.segment);
+    }
+    adapter=postAdapter(player);
+    return static_cast<int>(player.shutdown());
+}
+
+std::optional<bool> comparePostStage(const witness::Stage& stage,const PostSamples& ordinary,
+                                     const PostSamples& split) {
+    std::array<std::array<witness::Channel,4>,2> rows{};
+    bool exact=true;
+    for (std::size_t i=0;i<stage.ranges.size();++i) {
+        const auto& range=stage.ranges[i];
+        if (range.channels==0u) continue;
+        if (ordinary[i].size()!=range.size()||split[i].size()!=range.size()) return {};
+        if (ordinary[i]==split[i]) continue;
+        const auto diff=witness::CompareRange(range,ordinary[i],split[i]);
+        if (!diff) return {};
+        rows[i]=*diff;
+        exact=false;
+    }
+    std::printf("NW21_POST_STAGE_CHECK=stage:%s instruction:%u exact:%u\n",
+                stage.key,stage.instruction,exact?1u:0u);
+    if (!exact) for (std::size_t i=0;i<stage.ranges.size();++i) {
+        const auto& range=stage.ranges[i];
+        // Include accurate nonfinite counts in otherwise equal banks too.
+        if (range.channels!=0u && ordinary[i]==split[i]) {
+            const auto equal=witness::CompareRange(range,ordinary[i],split[i]);
+            if (!equal) return {};
+            rows[i]=*equal;
+        }
+        for (std::uint32_t c=0;c<range.channels;++c) {
+            const auto& row=rows[i][c];
+            const auto x=row.first==witness::no_pixel ? -1 : static_cast<int>(row.first%range.width);
+            const auto y=row.first==witness::no_pixel ? -1 : static_cast<int>(row.first/range.width);
+            std::printf("NW21_POST_STAGE_COMPONENT=bank:%s component:%s count:%zu nonfinite:%zu "
+                "x:%d y:%d ordinary:%08x split:%08x max_ulp:%u\n",
+                range.key,range.names[c],row.differences,row.nonfinite,x,y,
+                static_cast<unsigned>(row.original),static_cast<unsigned>(row.split),
+                static_cast<unsigned>(row.max_finite_ulp));
+        }
+    }
+    return exact;
+}
+
+void logPostResult(const PostSplitCue& cue,const char* scope,const char* stage,
+                   std::uint32_t instruction,std::size_t passed,bool exact) {
+    std::printf("NW21_POST_STAGE_RESULT=cue:%s tick:%u scope:%s stage:%s instruction:%u "
+                "passed:%zu exact:%u\n",cue.key,cue.tick,scope,stage,instruction,passed,exact?1u:0u);
+}
+
+void logPostPlan(const PostSplitCue& cue,std::span<const witness::Stage> stages) {
+    for (const auto& stage:stages) for (const auto& range:stage.ranges) {
+        if (range.channels==0u) continue;
+        std::printf("NW21_POST_STAGE_PLAN=cue:%s stage:%s instruction:%u bank:%s resource:%u "
+                    "offset:%llu width:%u height:%u components:",cue.key,stage.key,stage.instruction,
+                    range.key,range.id,static_cast<unsigned long long>(range.offset),range.width,range.height);
+        for (std::uint32_t c=0;c<range.channels;++c)
+            std::printf("%s%s",c==0u?"":",",range.names[c]);
+        std::putchar('\n');
+    }
+}
+
+int verifyPostStages(Media& media,const PostSplitCue& cue) {
+    const auto mode=std::string(cue.key)+"-split";
+    if (!applyPostSplit(media,cue,"post-baseline",false))
+        return static_cast<int>(Status::PackageValidationFailed);
+    const auto ordinary=media.loaded.package;
+    if (!applyPostSplit(media,cue,mode.c_str(),true))
+        return static_cast<int>(Status::PackageValidationFailed);
+    const auto& split=media.loaded.package;
+    const auto stages=cue.segment==9u ? std::span<const witness::Stage>(witness::aa)
+                                     : std::span<const witness::Stage>(witness::ab);
+    PostAdapter expected;
+    std::size_t passed=0;
+    for (const auto& stage:stages) {
+        std::printf("NW21_POST_STAGE_BEGIN=stage:%s instruction:%u tick:%u\n",
+                    stage.key,stage.instruction,cue.tick);
+        std::fflush(stdout);
+        PostSamples a,b;
+        PostAdapter first,second;
+        if (const auto rc=readPostStage(ordinary,cue,stage,false,a,first);rc!=0) return rc;
+        if (const auto rc=readPostStage(split,cue,stage,true,b,second);rc!=0) return rc;
+        if (first!=second || (passed!=0u && first!=expected))
+            return static_cast<int>(Status::ComputeVerificationFailed);
+        if (passed==0u) {
+            expected=first;
+            logPostAdapter("post-baseline",first);
+            logPostAdapter(mode.c_str(),second);
+        }
+        const auto exact=comparePostStage(stage,a,b);
+        if (!exact) return static_cast<int>(Status::ComputeVerificationFailed);
+        if (!*exact) {
+            logPostResult(cue,"raw",stage.key,stage.instruction,passed,false);
+            return 0;
+        }
+        ++passed;
+    }
+    logPostResult(cue,"raw","raw_ladder_exact",stages.back().instruction,passed,true);
+    return 0;
+}
+
+int verifyPostDisplay(Media& media,const PostSplitCue& cue,nw::platform::Win32Window& window) {
+    const auto hwnd=static_cast<HWND>(window.NativeHandle());
+    ShowWindow(hwnd,SW_SHOW);
+    SetForegroundWindow(hwnd);
+    const auto mode=std::string(cue.key)+"-split";
+    PostSamples a,b;
+    PostAdapter expected;
+    for (const bool split:{false,true}) {
+        const auto* arm=split?mode.c_str():"post-baseline";
+        if (!applyPostSplit(media,cue,arm,split))
+            return static_cast<int>(Status::PackageValidationFailed);
+        nw::player::PlayerConfig config;
+        config.width=kWidth;
+        config.height=kHeight;
+        config.presentation_window=hwnd;
+        config.allow_audio_package=true;
+        config.wait_for_gpu_each_frame=true;
+        if (split) config.diagnostic_post_split_instruction=cue.instruction;
+        Player player(config);
+        if (const auto rc=player.initialize(media.loaded.package);rc!=Status::Success)
+            return graphicsFailure(player,"post_display_initialize",rc,cue.tick,cue.segment);
+        if (!window.PumpMessages() || escape(hwnd) || GetForegroundWindow()!=hwnd)
+            return static_cast<int>(Status::PresentationOccluded);
+        if (const auto rc=present(player,hwnd,cue.tick);rc!=Status::Success)
+            return graphicsFailure(player,"post_display_present",rc,cue.tick,cue.segment);
+        auto& pixels=split?b[0]:a[0];
+        if (!reportNative(player,hwnd,cue.tick,media.loaded.package_sha256) ||
+            player.readbackDisplayOutput(&pixels)!=Status::Success || pixels.size()!=witness::display.size())
+            return static_cast<int>(Status::ComputeVerificationFailed);
+        const auto adapter=postAdapter(player);
+        if (split && adapter!=expected) return static_cast<int>(Status::ComputeVerificationFailed);
+        expected=adapter;
+        logPostAdapter(arm,adapter);
+        if (const auto rc=player.shutdown();rc!=Status::Success)
+            return graphicsFailure(player,"post_display_shutdown",rc,cue.tick,cue.segment);
+    }
+    const auto stage=witness::capture("display_rgba8",cue.present_instruction,witness::display);
+    const auto exact=comparePostStage(stage,a,b);
+    if (!exact) return static_cast<int>(Status::ComputeVerificationFailed);
+    logPostResult(cue,"display",stage.key,stage.instruction,0u,*exact);
+    return 0;
 }
 
 int verifyHeightFrames(Player& player, nw::platform::Win32Window& window, const Media& media,
@@ -964,18 +1216,24 @@ int main(int argc, char** argv) {
     const bool cadence=argc==3 && std::strcmp(argv[1],"--play-cadence-variant")==0 &&
                        (std::strcmp(argv[2],"baseline")==0 || std::strcmp(argv[2],"near-first")==0) && kHeight==2160u;
     const PostSplitCue* postCue=nullptr;
-    if (argc==4 && kHeight==2160u && kWidth==3840u) {
+    if ((argc==3 || argc==4) && kHeight==2160u && kWidth==3840u) {
         for (const auto& cue:postSplitCues)
             if (std::strcmp(argv[2],cue.key)==0) postCue=&cue;
     }
-    const bool postSplit=postCue && std::string(postCue->key)+"-split"==argv[3];
-    const bool postRun=postCue && (postSplit || std::strcmp(argv[3],"post-baseline")==0);
+    const bool postSplit=postCue && argc==4 && std::string(postCue->key)+"-split"==argv[3];
+    const bool postRun=postCue && argc==4 && (postSplit || std::strcmp(argv[3],"post-baseline")==0);
     const bool postWarm=postRun && std::strcmp(argv[1],"--profile-post-split")==0;
     const bool postParity=postRun && std::strcmp(argv[1],"--verify-post-split")==0;
+    const bool postWitness=postCue && argc==4 &&
+        std::strcmp(argv[1],"--probe-post-split-primary")==0 && std::strcmp(argv[3],"--warp")==0;
+    const bool postStage=postCue && argc==4 &&
+        std::strcmp(argv[1],"--probe-post-split-stages")==0 && std::strcmp(argv[3],"--hardware")==0;
+    const bool postDisplay=postCue && argc==3 && std::strcmp(argv[1],"--compare-post-split-display")==0;
 #else
     constexpr bool preWarm=false,preParity=false,preWitness=false,warmProbe=false,breakProbe=false,breakParity=false,stageVertices=false,stagePrimary=false,variantCapture=false,cadence=false,single=false,assetsProbe=false,postWarm=false,postParity=false;
+    constexpr bool postWitness=false,postStage=false,postDisplay=false;
 #endif
-    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity)
+    if (argc != 1 && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postDisplay)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
     if (graphics && argc == 3) {
@@ -994,6 +1252,11 @@ int main(int argc, char** argv) {
             media.loaded.package.shaders=originals;
             if (!applyProbe(media,mode)) return static_cast<int>(Status::PackageValidationFailed);
         }
+        if (std::any_of(std::begin(nw21probe::modes),std::end(nw21probe::modes),
+            [](const char* mode){return std::strcmp(mode,"post-baseline")==0;})) {
+            logPostPlan(postSplitCues[0],witness::aa);
+            logPostPlan(postSplitCues[1],witness::ab);
+        }
         std::puts("NW21_PROBE_ASSETS=verified hardware:not_run");
         return 0;
     }
@@ -1006,6 +1269,8 @@ int main(int argc, char** argv) {
         if (!applyProbe(media,mode.c_str())) return static_cast<int>(Status::PackageValidationFailed);
         return heightStageWitness(media,preTick,true,true,preCue->cutoff,preCue->segment);
     }
+    if (postWitness) return verifyPostPrimary(media,*postCue);
+    if (postStage) return verifyPostStages(media,*postCue);
     if ((postWarm || postParity) && !applyPostSplit(media,*postCue,argv[3],postSplit))
         return static_cast<int>(Status::PackageValidationFailed);
     if ((preWarm || preParity) && !applyProbe(media,argv[3]))
@@ -1047,6 +1312,9 @@ int main(int argc, char** argv) {
     std::printf("NW21_MONITOR=device:%ls primary:%u bounds:%ld,%ld,%ld,%ld\n",
         monitor.info.szDevice,monitor.viewport.primary?1u:0u,screen.left,screen.top,screen.right,screen.bottom);
     SetWindowTextW(hwnd, kWindowTitle);
+#ifdef NW21_DIAGNOSTIC_VARIANTS
+    if (postDisplay) return verifyPostDisplay(media,*postCue,window);
+#endif
 
     nw::player::PlayerConfig config;
     config.width = windowConfig.width;

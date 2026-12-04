@@ -287,3 +287,84 @@ def test_post_split_preserves_actual_near_first_and_shading_math_and_requires_sa
         with pytest.raises(ValueError,match='untransported'):
             post.sources(main.replace('    if(tinted)base=SURFACE_TINT;',
                                       '    if(tinted)base=SURFACE_TINT+hit.localHit;'))
+
+
+def test_post_primary_witness_compares_raw_independent_components(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    cxx=shutil.which('c++') or shutil.which('clang++')
+    if os.name=='nt' or not cxx:
+        pytest.skip('portable compiler witness, not native WARP execution')
+    source=tmp_path/'post-witness.cpp'
+    source.write_text(r'''
+#include "cube/post_split_words.h"
+#include <array>
+#include <cassert>
+namespace w=cube::post_witness;
+template<std::size_t N>
+void put(std::array<std::uint8_t,N>& bytes,std::size_t word,std::uint32_t value) {
+    for (auto i=0u;i<4u;++i) bytes[word*4u+i]=static_cast<std::uint8_t>(value>>(8u*i));
+}
+int main() {
+    std::array<std::uint8_t,32> a{}, b{};
+    std::array<std::uint8_t,24> n{}, m{};
+    assert(!w::Compare({a,{}},{b,m}));
+    put(n,0,0x3f800000); put(n,3,0x7fc00000); m=n;
+    const auto identical=w::Compare({a,n},{b,m});
+    assert(identical->exact() && identical->ordinary_hits==1 && identical->split_hits==1);
+    assert(identical->channels[4].nonfinite==1 && identical->channels[0].first==w::no_pixel);
+    put(a,0,0xbf800001); put(b,0,0xbf800000);
+    put(a,7,0x3f800000); put(b,7,0x3f800004);
+    put(m,1,0x80000000);
+    const auto changed=w::Compare({a,n},{b,m});
+    assert(!changed->exact());
+    assert(changed->channels[0].differences==1 && changed->channels[0].first==0);
+    assert(changed->channels[0].max_finite_ulp==1);
+    assert(changed->channels[3].differences==1 && changed->channels[3].first==1);
+    assert(changed->channels[3].original==0x3f800000 && changed->channels[3].split==0x3f800004);
+    assert(changed->channels[3].max_finite_ulp==4);
+    assert(changed->channels[5].differences==1 && changed->channels[5].max_finite_ulp==0);
+    assert(w::aa.size()==20 && w::aa.back().instruction==622 && w::ab.size()==13 && w::ab.back().instruction==676);
+    constexpr w::Range display{"display",0,0,1,1,{"r","g","b","a"},4,1};
+    const std::array<std::uint8_t,4> da{1,20,3,255}, db{1,22,3,255};
+    const auto d=w::CompareRange(display,da,db);
+    assert(d && (*d)[1].differences==1 && (*d)[1].first==0 && (*d)[1].max_finite_ulp==2);
+    assert((*d)[1].original==20 && (*d)[1].split==22 && !w::CompareRange(display,da,a));
+}
+''',encoding='utf-8',newline='\n')
+    binary=tmp_path/'post-witness'
+    subprocess.run([cxx,'-std=c++20','-Wall','-Wextra','-Werror','-Wshadow','-I',str(ROOT/'src'),
+                    str(source),'-o',str(binary)],check=True)
+    subprocess.run([str(binary)],check=True)
+
+
+def test_post_primary_warp_receipt_requires_bound_non_vacuous_exact_rows(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/'tools'/'ci'))
+    from nw21_probe_delivery import post_primary_warp_result
+    from nw21_post_split_probe import CUES
+    for cue in CUES:
+        common=f'tick:{cue.tick} vendor:1414 device:008c driver:unknown'
+        a=f'NW21_POST_PRIMARY_ARM=mode:post-baseline {common} fp32_image_sha256:{"a"*64} fp32_normals_sha256:{"b"*64}'
+        b=f'NW21_POST_PRIMARY_ARM=mode:{cue.key}-split {common} fp32_image_sha256:{"a"*64} fp32_normals_sha256:{"b"*64}'
+        rows=[f'NW21_POST_PRIMARY_COMPONENT=name:{x} differences:0 nonfinite:0 first_x:-1 first_y:-1 '
+              'ordinary:00000000 split:00000000 max_finite_ulp:0'
+              for x in ('r','g','b','depth','nx','ny','nz')]
+        summary=(f'NW21_POST_PRIMARY_WITNESS=software:1 cue:{cue.key.replace("post-","c_post_")} tick:{cue.tick} '
+                 'canvas:3840x2160 strip:3840x128 ordinary_hits:491520 split_hits:491520 exact:1')
+        exact='\n'.join([a,b,*rows,summary])
+        result=post_primary_warp_result(exact,cue)
+        assert result['exact'] and result['tick']==cue.tick
+        with pytest.raises(ValueError,match='vacuous'):
+            post_primary_warp_result(exact.replace('ordinary_hits:491520','ordinary_hits:0'),cue)
+        rows[0]=('NW21_POST_PRIMARY_COMPONENT=name:r differences:1 nonfinite:0 first_x:1 first_y:2 '
+                 'ordinary:3f800000 split:3f800001 max_finite_ulp:1')
+        b=b.replace('image_sha256:'+'a'*64,'image_sha256:'+'c'*64)
+        diff='\n'.join([a,b,*rows,summary.replace('exact:1','exact:0')])
+        result=post_primary_warp_result(diff,cue)
+        assert not result['exact'] and result['components'][0]['x']==1
+        with pytest.raises(ValueError,match='coordinate'):
+            post_primary_warp_result(diff.replace('first_x:1','first_x:3840'),cue)
+        with pytest.raises(ValueError,match='exact ordinary/split'):
+            post_primary_warp_result(diff.replace('driver:unknown fp32_image_sha256:'+'c'*64,
+                'driver:other fp32_image_sha256:'+'c'*64),cue)

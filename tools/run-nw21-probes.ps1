@@ -93,7 +93,8 @@ if($receipt.schema -ne 1 -or $receipt.pr -ne 70 -or $receipt.pr_head -notmatch '
 $focus=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'c_break_ab'
 $playback=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('c_break_playback','ordinary_uhd_playback')
 $preHeight=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'pre_height_ab'
-$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -eq 'post_split_diagnosis'
+$postStage=$receipt.PSObject.Properties['scope'] -and $receipt.scope -ceq 'post_split_stage_diagnosis'
+$postSplit=$receipt.PSObject.Properties['scope'] -and $receipt.scope -cin @('post_split_diagnosis','post_split_stage_diagnosis')
 $heights = if($focus -or $playback -or $preHeight -or $postSplit) { @(2160) } else { @(1080,1440,2160) }
 foreach($h in $heights) {
     $profile="${h}p"
@@ -133,6 +134,8 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
         }
         $lines = @(Get-Content -LiteralPath $out)
         if((-not $playback -and -not ($lines -match '^NW21_DIAGNOSTIC_VARIANT=')) -or ($ExpectNative -and -not ($lines -match ('^NW21_NATIVE=.* render:' + (switchWidth $Height) + 'x' + $Height + ' .*native_extent:1')))) { throw "$Case lacks native-size or variant receipt" }
+        $paired=$postStage -and $Arguments[0] -cin @('--probe-post-split-stages','--compare-post-split-display')
+        if($paired) { return $lines }
         if($preHeight -or $postSplit) {
             $arm=$Arguments[2]
             $baseArm=if($postSplit) { 'post-baseline' } else { 'pre-height-baseline' }
@@ -164,6 +167,9 @@ function Invoke-Cube([int]$Height,[string]$Case,[string[]]$Arguments,[bool]$Coll
                     throw "$Case is not the native hardware UHD probe at the admitted tick"
                 }
                 $identity=$Matches[1]
+                if($postStage -and $identity -cnotmatch '^vendor:10DE device:2C05 name:".*" driver:32\.0\.16\.1088$') {
+                    throw "$Case does not use the adapter and driver of the retained ordinary measurement"
+                }
                 if($script:postAdapterIdentity -and $identity -cne $script:postAdapterIdentity) {
                     throw "$Case adapter or driver differs from the first ordinary run"
                 }
@@ -512,18 +518,177 @@ function Add-PostSplitParity([string[]]$Baseline,[string[]]$Candidate,[string]$K
     }
     return $same
 }
+function Assert-PostSplitWitnessIdentity([string[]]$Lines,[string]$Key,$Cue,[string]$Package,$Gpu) {
+    $mode="$Key-split"
+    $variant=@($Lines -cmatch '^NW21_DIAGNOSTIC_VARIANT=')
+    $base="NW21_DIAGNOSTIC_VARIANT=post-baseline baseline_package_sha256:$Package modified_shaders:0"
+    $split="NW21_DIAGNOSTIC_VARIANT=$mode baseline_package_sha256:$Package modified_shaders:2"
+    $expected=@($Cue.variants.PSObject.Properties | Where-Object { $_.Name -clike "${mode}:*" })
+    if($variant.Count -ne 2 -or @($variant -ceq $base).Count -ne 1 -or @($variant -ceq $split).Count -ne 1 -or
+       $expected.Count -ne 2 -or @($Lines -cmatch '^NW21_SHADER_DELTA=').Count -ne 2) {
+        throw "$Key paired witness has an unbound package or variant"
+    }
+    foreach($record in $expected) {
+        $slot=$record.Name.Split(':')[1]
+        if($slot -cnotin @('1',[string]$Cue.primary.shader)) { throw "$Key paired witness has an unexpected shader" }
+        $delta="NW21_SHADER_DELTA=id:$slot from:$($record.Value.ordinary) to:$($record.Value.replacement)"
+        if(@($Lines -ceq $delta).Count -ne 1) { throw "$Key paired witness has a stale or incorrect DXIL identity" }
+    }
+    $adapters=@($Lines -cmatch '^NW21_POST_STAGE_ADAPTER=')
+    if($adapters.Count -ne 2) { throw "$Key paired witness is missing hardware adapter receipts" }
+    foreach($arm in @('post-baseline',$mode)) {
+        $expectedAdapter="NW21_POST_STAGE_ADAPTER=mode:$arm vendor:$($Gpu.vendor) device:$($Gpu.device) driver:$($Gpu.driver) software:0"
+        if(@($adapters -ceq $expectedAdapter).Count -ne 1) { throw "$Key paired witness adapter or driver mismatch" }
+    }
+}
+function Add-PostSplitWitness([string[]]$Lines,[string]$Key,$Cue,[string]$Scope) {
+    $pos=[long]$Cue.present
+    $steps=if($Scope -ceq 'raw') { @($Cue.witness_stages) } else {
+        @([pscustomobject]@{stage='display_rgba8';instruction=$pos;banks=@(
+            [pscustomobject]@{key='display';width=3840;height=2160;components=@('r','g','b','a')})})
+    }
+    $steps=@($steps)
+    $stepCount=if($Scope -ceq 'display') { 1 } elseif($Key -ceq 'post-aa') { 20 } else { 13 }
+    if($steps.Count -ne $stepCount -or ($Scope -ceq 'raw' -and
+       ($steps[0].stage -cne 'primary' -or $steps[0].instruction -ne $Cue.primary.instruction -or
+        $steps[-1].instruction -ge $pos))) { throw "$Key invalid $Scope witness stage inventory" }
+    $rows=@($Lines -cmatch '^NW21_POST_STAGE_RESULT=')
+    $pattern='^NW21_POST_STAGE_RESULT=cue:'+$Key+' tick:'+$Cue.tick+' scope:'+$Scope+' stage:([a-z][a-z0-9_]*) instruction:(\d+) passed:(\d+) exact:([01])$'
+    if($rows.Count -ne 1 -or $rows[0] -cnotmatch $pattern) { throw "$Key invalid $Scope witness result" }
+    $stage=$Matches[1];$instruction=[long]$Matches[2];$passed=[int]$Matches[3];$exact=$Matches[4] -ceq '1'
+    $checks=@($Lines -cmatch '^NW21_POST_STAGE_CHECK=')
+    $componentRows=@($Lines -cmatch '^NW21_POST_STAGE_COMPONENT=')
+    if($Scope -ceq 'raw' -and $exact) {
+        if($stage -cne 'raw_ladder_exact' -or $instruction -ne $steps[-1].instruction -or
+           $passed -ne $steps.Count -or $checks.Count -ne $steps.Count -or $componentRows.Count -ne 0) {
+            throw "$Key raw witness reported equality without completing the stage ladder"
+        }
+        $current=$null
+    } else {
+        if($passed -ge $steps.Count -or $checks.Count -ne $passed+1) {
+            throw "$Key invalid first unequal stage position in $Scope witness"
+        }
+        $current=$steps[$passed]
+        if($stage -cne $current.stage -or $instruction -ne $current.instruction) {
+            throw "$Key $Scope witness first stage is not the announced stage"
+        }
+    }
+    $previous=-1
+    for($i=0;$i -lt $checks.Count;$i++) {
+        $step=$steps[$i]
+        $exactBit=[int]($exact -or $i -lt $passed)
+        $wanted="NW21_POST_STAGE_CHECK=stage:$($step.stage) instruction:$($step.instruction) exact:$exactBit"
+        if($step.instruction -le $previous -or $checks[$i] -cne $wanted) { throw "$Key incorrect $Scope stage check order" }
+        $previous=$step.instruction
+    }
+    if($Scope -ceq 'display' -and $exact) {
+        if($componentRows.Count -ne 0) { throw "$Key exact display witness unexpectedly emitted mismatch components" }
+        $current=$null
+    }
+    $channels=[System.Collections.Generic.List[object]]::new()
+    $anyDifference=$false
+    if($current) {
+        $needed=@{}
+        foreach($bank in @($current.banks)) {
+            if($bank.width -lt 1 -or $bank.width -gt 3840 -or $bank.height -lt 1 -or $bank.height -gt 2160) {
+                throw "$Key invalid $Scope bank geometry"
+            }
+            foreach($channel in @($bank.components)) {
+                $componentKey="$($bank.key)/$channel"
+                if($needed.ContainsKey($componentKey)) { throw "$Key ambiguous $Scope component inventory" }
+                $needed[$componentKey]=$bank
+            }
+        }
+        if($needed.Count -lt 1 -or $componentRows.Count -ne $needed.Count) { throw "$Key incomplete $Scope mismatch component inventory" }
+        foreach($record in $componentRows) {
+            if($record -cnotmatch '^NW21_POST_STAGE_COMPONENT=bank:([a-z][a-z0-9_]*) component:([a-z][a-z0-9_]*) count:(\d+) nonfinite:(\d+) x:(-?\d+) y:(-?\d+) ordinary:([a-f0-9]{8}) split:([a-f0-9]{8}) max_ulp:(\d+)$') {
+                throw "$Key malformed $Scope witness component"
+            }
+            $bankKey=$Matches[1];$channel=$Matches[2];$n=[long]$Matches[3];$nonfinite=[long]$Matches[4]
+            $x=[int]$Matches[5];$y=[int]$Matches[6];$ordinary=$Matches[7];$split=$Matches[8];$ulp=[long]$Matches[9]
+            $componentKey="$bankKey/$channel"
+            if(-not $needed.ContainsKey($componentKey)) { throw "$Key unknown or repeated $Scope witness component" }
+            $bank=$needed[$componentKey]
+            $needed.Remove($componentKey)
+            $pixels=[long]$bank.width*$bank.height
+            if($n -gt $pixels -or $nonfinite -gt $pixels -or $ulp -gt 4294967295 -or
+               ($n -eq 0 -and ($x -ne -1 -or $y -ne -1 -or $ordinary -cne '00000000' -or $split -cne '00000000' -or $ulp -ne 0)) -or
+               ($n -ne 0 -and ($x -lt 0 -or $y -lt 0 -or $x -ge $bank.width -or $y -ge $bank.height -or $ordinary -ceq $split))) {
+                throw "$Key invalid $Scope witness counts, coordinates or words"
+            }
+            if($Scope -ceq 'display' -and ($nonfinite -ne 0 -or $ordinary -cnotmatch '^000000[0-9a-f]{2}$' -or
+                                            $split -cnotmatch '^000000[0-9a-f]{2}$' -or $ulp -gt 255)) {
+                throw "$Key display witness must report byte channels"
+            }
+            $anyDifference=$anyDifference -or $n -ne 0
+            $channels.Add([ordered]@{kind='post_split_witness_component';cue=$Key;tick=$Cue.tick;scope=$Scope;
+                stage=$stage;instruction=$instruction;bank=$bankKey;component=$channel;count=$n;nonfinite=$nonfinite;
+                x=$x;y=$y;ordinary_bits=$ordinary;split_bits=$split;max_ulp=$ulp})
+        }
+        if($exact -eq $anyDifference) { throw "$Key $Scope result and component differences disagree" }
+    }
+    foreach($channel in $channels) { $summary.Add($channel) }
+    $summary.Add([ordered]@{kind='post_split_witness';cue=$Key;tick=$Cue.tick;scope=$Scope;
+        stage=$stage;instruction=$instruction;preceding_exact=$passed;exact=$exact})
+    return $exact
+}
+function Add-PostSplitStageWitness([string]$Key,$Cue) {
+    $package=$receipt.profiles.'2160p'.production_nwp_sha256
+    $gpu=$receipt.previous_ordinary.gpu
+    $raw=Invoke-Cube 2160 "$Key-raw-witness" @('--probe-post-split-stages',$Key,'--hardware') $false $false
+    Assert-PostSplitWitnessIdentity $raw $Key $Cue $package $gpu
+    if(Add-PostSplitWitness $raw $Key $Cue 'raw') {
+        $display=Invoke-Cube 2160 "$Key-display-witness" @('--compare-post-split-display',$Key) $false $false
+        Assert-PostSplitWitnessIdentity $display $Key $Cue $package $gpu
+        $geometry='^NW21_NATIVE=tick:'+$Cue.tick+' render:3840x2160 output_rgba32f_bytes:132710400 display:3840x2160 backbuffer:3840x2160 buffer_count:\d+ dxgi_source:3840x2160 client:3840x2160 .* monitor_contains_client:1 native_extent:1 presented:[1-9]\d* package_sha256:'+$package+'$'
+        if(@($display -cmatch '^NW21_NATIVE=').Count -ne 2 -or @($display -cmatch $geometry).Count -ne 2) {
+            throw "$Key paired display witness lacks both native UHD presentations at the admitted tick"
+        }
+        if(Add-PostSplitWitness $display $Key $Cue 'display') {
+            $summary.Add([ordered]@{kind='post_split_not_localized_at_selected_tick';cue=$Key;tick=$Cue.tick;
+                reason='selected raw and paired display readbacks match despite a six-frame or re-entry parity failure; no phase timing'})
+        }
+    }
+}
 function Invoke-PostSplit {
     if($PresentMon -or $KeepFullFrames) { throw 'This focused bundle uses neither PresentMon nor frame dumps' }
     if($receipt.post_probe.ordinary_package_sha256 -cne $receipt.profiles.'2160p'.production_nwp_sha256) {
         throw 'The post split baseline is not the ordinary UHD package'
     }
     $selections=[ordered]@{'post-aa'=@(6888904,561,148);'post-ab'=@(7273384,636,169)}
+    $retained=[ordered]@{'post-aa'=@(58.70592,49.309152,0.840);'post-ab'=@(55.650144,51.426048,0.924)}
+    $priorHead='4647482c0603bcc59b5104fd304b7ca99f00f32e'
+    if($postStage) {
+        $prior=$receipt.previous_ordinary
+        $gpu=$prior.gpu
+        if($prior.head -cne $priorHead -or $prior.package_sha256 -cne $receipt.post_probe.ordinary_package_sha256 -or
+           $gpu.vendor -cne '10DE' -or $gpu.device -cne '2C05' -or $gpu.driver -cne '32.0.16.1088' -or
+           [long]$prior.artifact_id -ne 15784927861) {
+            throw 'Retained ordinary GPU measurements are not bound to the historical UHD package and adapter'
+        }
+    }
     $needsSplit=@{}
     foreach($key in $selections.Keys) {
         $cue=$receipt.post_probe.cues.$key
         $tuple=$selections[$key]
         if($cue.tick -ne $tuple[0] -or $cue.primary.instruction -ne $tuple[1] -or $cue.primary.shader -ne $tuple[2] -or
            $cue.spare_shader -ne 1) { throw "$key does not match the admitted cue and split" }
+        if($postStage) {
+            $evidence=$retained[$key]
+            $previous=$prior.cues.$key
+            if($previous.tick -ne $cue.tick -or $previous.primary_shader -ne $tuple[2] -or [decimal]$previous.frame_ms -ne [decimal]$evidence[0] -or
+               [decimal]$previous.primary_ms -ne [decimal]$evidence[1] -or [decimal]$previous.share -ne [decimal]$evidence[2]) {
+                throw "$key retained ordinary GPU medians no longer match the recorded result"
+            }
+            $summary.Add([ordered]@{kind='post_split_prior_ordinary';cue=$key;tick=$cue.tick;
+                instruction=$tuple[1];shader=$tuple[2];prior_head=$priorHead;artifact_id=$prior.artifact_id;
+                source='https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7396089361';
+                prior_archive='nw21-result-73320e043409.zip';hardware='10DE:2C05';driver='32.0.16.1088';
+                count=7;warmups=2;frame_median_ms=$evidence[0];primary_median_ms=$evidence[1];
+                primary_share_percent=100*[decimal]$evidence[2];measured_in_this_run=$false})
+            $needsSplit[$key]=$true
+            continue
+        }
         $case="$key-ordinary"
         $lines=Invoke-Cube 2160 $case @('--profile-post-split',$key,'post-baseline')
         $rows=@(Add-PostSplitTimings $lines $case $cue $false)
@@ -543,6 +708,7 @@ function Invoke-PostSplit {
         $b=Invoke-Cube 2160 "$key-parity-split" @('--verify-post-split',$key,$mode)
         if(-not (Add-PostSplitParity $a $b $key $cue)) {
             $summary.Add([ordered]@{kind='post_split_not_timed';cue=$key;reason='full-frame or re-entry parity mismatch'})
+            if($postStage) { Add-PostSplitStageWitness $key $cue }
             continue
         }
         $case="$key-phase-timing"
@@ -626,7 +792,7 @@ function Add-BreakFailureWitness {
 try {
     if($postSplit) {
         Invoke-PostSplit
-        $summary.Add([ordered]@{kind='complete';success=$true;scope='post_split_diagnosis'})
+        $summary.Add([ordered]@{kind='complete';success=$true;scope=$receipt.scope})
         return
     }
     if($preHeight) {

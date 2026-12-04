@@ -147,6 +147,7 @@ def build_post_split(head,dxc):
     linked=run('verify-post-split-assets',probe,'--verify-probe-assets',capture=True)
     lines=linked.splitlines()
     markers=[f'NW21_DIAGNOSTIC_VARIANT=post-baseline baseline_package_sha256:{package_sha} modified_shaders:0']
+    stages=[]
     for key,cue in probes['cues'].items():
         mode=f'{key}-split'
         markers.append(f'NW21_DIAGNOSTIC_VARIANT={mode} baseline_package_sha256:{package_sha} modified_shaders:2')
@@ -155,24 +156,106 @@ def build_post_split(head,dxc):
         for arm,record in cue['variants'].items():
             _,slot=arm.split(':')
             markers.append(f'NW21_SHADER_DELTA=id:{slot} from:{record["ordinary"]} to:{record["replacement"]}')
+        for stage in cue['witness_stages']:
+            for bank in stage['banks']:
+                stages.append(f'NW21_POST_STAGE_PLAN=cue:{key} stage:{stage["stage"]} '
+                              f'instruction:{stage["instruction"]} bank:{bank["key"]} resource:{bank["resource"]} '
+                              f'offset:{bank["offset"]} width:{bank["width"]} height:{bank["height"]} '
+                              f'components:{",".join(bank["components"])}')
     actual=[line for line in lines if line.startswith(('NW21_DIAGNOSTIC_VARIANT=','NW21_SHADER_DELTA='))]
     if (sorted(actual)!=sorted(markers) or
+            [line for line in lines if line.startswith('NW21_POST_STAGE_PLAN=')]!=stages or
             lines.count('NW21_PROBE_ASSETS=verified hardware:not_run')!=1):
-        raise ValueError('linked post split probe shader identities do not match the exact receipt')
+        raise ValueError('linked post split probe identities or stage bounds do not match the exact receipt')
     (out/'probe-assets.identity.txt').write_text(linked,encoding='utf-8')
     shutil.copyfile(probe,out/probe.name)
-    receipt.update(scope='post_split_diagnosis',post_probe=probes,profiles={
+    receipt.update(scope='post_split_stage_diagnosis',post_probe=probes,previous_ordinary=post.PREVIOUS_ORDINARY,profiles={
         '2160p':{'production_nwp_sha256':package_sha,'probe_exe_sha256':sha(out/probe.name)}})
     publish_delivery(out,run,timings,receipt,'nw21-post-split-profile.md')
+
+
+def post_primary_warp_result(output,cue):
+    """Bind the actual software result, including exact or divergent FP32."""
+    lines=output.splitlines()
+    arms=[re.fullmatch(
+        rf'NW21_POST_PRIMARY_ARM=mode:(post-baseline|{cue.key}-split) tick:{cue.tick} '
+        r'vendor:([a-f0-9]{4}) device:([a-f0-9]{4}) driver:(.*?) '
+        r'fp32_image_sha256:([a-f0-9]{64}) fp32_normals_sha256:([a-f0-9]{64})',line)
+        for line in lines if line.startswith('NW21_POST_PRIMARY_ARM=')]
+    if (len(arms)!=2 or not all(arms) or
+            [row[1] for row in arms]!=['post-baseline',cue.key+'-split'] or
+            arms[0].groups()[1:4]!=arms[1].groups()[1:4]):
+        raise ValueError('missing exact ordinary/split capture or WARP adapter changed')
+    components=[re.fullmatch(
+        r'NW21_POST_PRIMARY_COMPONENT=name:(r|g|b|depth|nx|ny|nz) differences:(\d+) nonfinite:(\d+) '
+        r'first_x:(-1|\d+) first_y:(-1|\d+) ordinary:([a-f0-9]{8}) split:([a-f0-9]{8}) max_finite_ulp:(\d+)',
+        line) for line in lines if line.startswith('NW21_POST_PRIMARY_COMPONENT=')]
+    if (len(components)!=7 or not all(components) or
+            [row[1] for row in components]!=['r','g','b','depth','nx','ny','nz']):
+        raise ValueError('incomplete raw component comparison')
+    pixels=3840*128
+    def component(row):
+        n,nonfinite,x,y=map(int,row.groups()[1:5])
+        o,s,delta=row[6],row[7],int(row[8])
+        if not (n<=pixels and nonfinite<=pixels and delta<=0xffffffff and
+                ((n==0 and x==y==-1 and o==s=='00000000' and delta==0) or
+                 (n>0 and 0<=x<3840 and 0<=y<128 and o!=s))):
+            raise ValueError('unbound component counts or first coordinate')
+        return dict(channel=row[1],different=n,nonfinite=nonfinite,x=x,y=y,ordinary=o,split=s,max_ulp=delta)
+    result=[component(row) for row in components]
+    totals=[re.fullmatch(
+        rf'NW21_POST_PRIMARY_WITNESS=software:1 cue:{cue.key.replace("post-","c_post_")} tick:{cue.tick} canvas:3840x2160 '
+        r'strip:3840x128 ordinary_hits:(\d+) split_hits:(\d+) exact:([01])',line)
+        for line in lines if line.startswith('NW21_POST_PRIMARY_WITNESS=')]
+    exact=all(row['different']==0 for row in result)
+    if (len(totals)!=1 or totals[0] is None or not 0<int(totals[0][1])<=pixels or
+            not 0<=int(totals[0][2])<=pixels or bool(int(totals[0][3]))!=exact or
+            (not any(row['different'] for row in result[:4]))!=(arms[0][5]==arms[1][5]) or
+            (not any(row['different'] for row in result[4:]))!=(arms[0][6]==arms[1][6])):
+        raise ValueError('inconsistent or vacuous WARP result')
+    return dict(scope='software-primary-strip-only',cue=cue.key,tick=cue.tick,exact=exact,
+                ordinary_hits=int(totals[0][1]),split_hits=int(totals[0][2]),components=result)
+
+
+def run_post_primary_warp(head):
+    """Run observational WARP evidence after the existing immutable ZIP upload."""
+    import nw21_post_split_probe as post
+
+    out=ROOT/'build/cube-post-split-delivery'
+    receipt=json.loads((out/'build-receipt.json').read_bytes())
+    probe=out/'nw_cube_probe_2160p.exe'
+    if (not re.fullmatch('[a-f0-9]{40}',head) or receipt.get('pr_head')!=head or
+            receipt.get('checkout')!=git('rev-parse','HEAD') or
+            receipt.get('tree')!=git('rev-parse','HEAD^{tree}') or
+            receipt.get('scope')!='post_split_stage_diagnosis' or
+            receipt.get('previous_ordinary')!=post.PREVIOUS_ORDINARY or
+            sha(probe)!=receipt['profiles']['2160p']['probe_exe_sha256']):
+        raise ValueError('not the exact built c_post diagnostic')
+    for cue in post.CUES:
+        try:
+            observation=subprocess.run([str(probe),'--probe-post-split-primary',cue.key,'--warp'],
+                cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=75)
+        except subprocess.TimeoutExpired as timeout:
+            print(timeout.stdout or '',flush=True)
+            raise RuntimeError(f'{cue.key} software witness did not complete') from timeout
+        print(observation.stdout,flush=True)
+        observation.check_returncode()
+        report=post_primary_warp_result(observation.stdout,cue)
+        print('NW21_POST_PRIMARY_WARP_RESULT='+json.dumps(report,separators=(',',':')),flush=True)
 
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--head',required=True)
     p.add_argument('--dxc',help='Opt in to the historical probe using exact pre-promotion assets')
-    p.add_argument('--post-split',action='store_true',help='Stage the two-cue diagnostic only')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--post-split',action='store_true',help='Stage the two-cue diagnostic only')
+    mode.add_argument('--post-primary-warp',action='store_true',help='Run a one-point software witness')
     a=p.parse_args()
-    if a.post_split:
+    if a.post_primary_warp:
+        if a.dxc is not None: p.error('--post-primary-warp uses the already sealed player')
+        run_post_primary_warp(a.head)
+    elif a.post_split:
         if a.dxc is None:
             p.error('--post-split requires pinned --dxc')
         build_post_split(a.head,a.dxc)

@@ -686,6 +686,28 @@ const package::RootBinding* FindRootBinding(
     return nullptr;
 }
 
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+struct CubePostWitnessCue {
+    std::size_t index;
+    std::uint32_t begin, end, tick, primary_instruction, primary_shader, last_dispatch;
+};
+constexpr CubePostWitnessCue kCubePostWitnessCues[]{
+    {9u, 6'418'300u, 7'076'587u, 6'888'904u, 561u, 148u, 622u},
+    {10u, 7'076'587u, 7'734'875u, 7'273'384u, 636u, 169u, 676u},
+};
+
+const CubePostWitnessCue* FindCubePostWitnessCue(PostSplitWitness mode,
+                                                 std::uint32_t instruction) noexcept {
+    for (const auto& cue : kCubePostWitnessCues) {
+        if (instruction == cue.primary_instruction ||
+            (mode == PostSplitWitness::HardwareStagePrefix &&
+             instruction > cue.primary_instruction && instruction <= cue.last_dispatch))
+            return &cue;
+    }
+    return nullptr;
+}
+#endif
+
 #if defined(_WIN32)
 // Metadata-only classification for evidence.  This value is never consulted
 // by capability eligibility or package selection.
@@ -6255,7 +6277,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "the diagnostic shade slot must not execute in another cue");
                 const bool post_split = post_split_enabled &&
                     op.instruction_index == config_.diagnostic_post_split_instruction;
+                const auto dispatch_groups_y =
+                    config_.diagnostic_post_split_witness == PostSplitWitness::WarpPrimaryStrip &&
+                        op.instruction_index == config_.diagnostic_dispatch_cutoff
+                    ? PlayerConfig::post_primary_witness_group_rows : op.group_y;
                 D3D12_RESOURCE_BARRIER split_handoff[2]{};
+#else
+                const auto dispatch_groups_y = op.group_y;
 #endif
                 ID3D12PipelineState* pipeline = nullptr;
                 for (const auto& candidate : state->pipelines) {
@@ -6379,7 +6407,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 const auto dispatch_query = stage_profile.Begin(list, dispatch_stage,
                     op.instruction_index, op.shader_id, composed ? tick : frame_tick);
 #endif
-                list->Dispatch(op.group_x, op.group_y, op.group_z);
+                list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 stage_profile.End(list, dispatch_query);
 #if NW_PACKAGE_AUDIO
@@ -6400,7 +6428,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     list->SetPipelineState(shade->pipeline_state);
                     const auto shade_query = stage_profile.Begin(list, "post_shade",
                         op.instruction_index, shade->shader_id, tick);
-                    list->Dispatch(op.group_x, op.group_y, op.group_z);
+                    list->Dispatch(op.group_x, dispatch_groups_y, op.group_z);
                     stage_profile.End(list, shade_query);
                 }
 #endif
@@ -7559,12 +7587,40 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                     "native D3D12 full player", "unavailable", "initialize",
                     "GPU stage profiling cannot run in the portable or frozen player");
 #endif
-#if NW_PACKAGE_AUDIO && (!defined(_WIN32) || NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL)
-    if (config_.diagnostic_post_split_instruction != UINT32_MAX)
+#if NW_PACKAGE_AUDIO
+    const auto post_witness = config_.diagnostic_post_split_witness;
+    const auto split_instruction = config_.diagnostic_post_split_instruction;
+#if !defined(_WIN32) || NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+    if (split_instruction != UINT32_MAX || post_witness != PostSplitWitness::None)
         return Fail(ExitCode::InvalidArguments, "profiling",
                     "post_split_requires_native_full_player", "device",
                     "native D3D12 full player", "unavailable", "initialize",
                     "the Cube split diagnostic cannot run in the portable or frozen player");
+#endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    const auto cutoff = config_.diagnostic_dispatch_cutoff;
+    const bool headless_post_witness = post_witness != PostSplitWitness::None;
+    const auto* post_cue = FindCubePostWitnessCue(post_witness,
+        headless_post_witness ? cutoff : split_instruction);
+    if (headless_post_witness) {
+        const bool warp = post_witness == PostSplitWitness::WarpPrimaryStrip;
+        const bool hardware = post_witness == PostSplitWitness::HardwareStagePrefix;
+        if ((!warp && !hardware) || !post_cue ||
+            (split_instruction != UINT32_MAX &&
+             split_instruction != post_cue->primary_instruction) ||
+            !config_.headless || config_.presentation_window || config_.create_window ||
+            config_.allow_software_adapter != warp ||
+            config_.diagnostic_software_adapter_only != warp ||
+            config_.profile_gpu_stages || !config_.wait_for_gpu_each_frame ||
+            width_ != 3840u || height_ != 2160u) {
+            return Fail(ExitCode::InvalidArguments, "profiling",
+                        "post_witness_config_invalid", "diagnostic_post_split_witness",
+                        "exact synchronous headless UHD dispatch prefix and adapter policy",
+                        std::to_string(cutoff), "initialize",
+                        "invalid Cube diagnostic witness configuration");
+        }
+    }
+#endif
 #endif
     if ((package_.flags & 1u) == 0u) {
         return Fail(ExitCode::PackageValidationFailed, "package_validation",
@@ -7762,13 +7818,13 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         return code;
     }
 #if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-    if (config_.diagnostic_post_split_instruction != UINT32_MAX) {
-        const auto instruction = config_.diagnostic_post_split_instruction;
-        const bool aa = instruction == 561u;
-        const auto primary = aa ? 148u : 169u;
-        const auto cue_index = aa ? 9u : 10u;
-        const auto op = std::find_if(frame_ops_.begin(), frame_ops_.end(),
-            [instruction](const auto& item) { return item.instruction_index == instruction; });
+    if (split_instruction != UINT32_MAX || headless_post_witness) {
+        const auto find_op = [this](std::uint32_t instruction) {
+            return std::find_if(frame_ops_.begin(), frame_ops_.end(),
+                [instruction](const auto& item) { return item.instruction_index == instruction; });
+        };
+        const auto op = post_cue ? find_op(post_cue->primary_instruction) : frame_ops_.end();
+        const auto cutoff_op = headless_post_witness ? find_op(cutoff) : op;
         const auto shader_matches = [this](std::uint32_t id) {
             return std::any_of(package_.shaders.begin(), package_.shaders.end(),
                 [id](const auto& shader) {
@@ -7788,24 +7844,31 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                     return true;
             return false;
         };
-        if ((instruction != 561u && instruction != 636u) || config_.headless ||
-            !config_.wait_for_gpu_each_frame || !config_.presentation_window ||
+        const auto cued = [this](auto candidate, const PlatformState::CueRange& range) {
+            const auto index = static_cast<std::size_t>(candidate - frame_ops_.begin());
+            return index >= range.first && index < range.past;
+        };
+        const bool windowed_split = !config_.headless && config_.presentation_window;
+        if (!post_cue || (!headless_post_witness && !windowed_split) ||
+            !config_.wait_for_gpu_each_frame ||
             present_source_width_ != 3840u || present_source_height_ != 2160u ||
             width_ != 3840u || height_ != 2160u || present_resource_id_ != 2u ||
             !present_source_geometry_explicit_ || !package_.history.empty() ||
             platform_->cues.size() != 15u || op == frame_ops_.end() ||
-            op->type != FrameOp::Type::Dispatch || op->shader_id != primary ||
+            cutoff_op == frame_ops_.end() || cutoff_op->type != FrameOp::Type::Dispatch ||
+            op->type != FrameOp::Type::Dispatch || op->shader_id != post_cue->primary_shader ||
             op->group_x != 480u || op->group_y != 270u || op->group_z != 1u ||
-            !shader_matches(primary) || !shader_matches(1u) ||
+            !shader_matches(post_cue->primary_shader) || !shader_matches(1u) ||
             !bound_uav(2u) || !bound_uav(7u) ||
-            platform_->cues[cue_index].begin != (aa ? 6'418'300u : 7'076'587u) ||
-            platform_->cues[cue_index].end != (aa ? 7'076'587u : 7'734'875u) ||
-            platform_->cues[cue_index].local != 0u ||
-            static_cast<std::size_t>(op - frame_ops_.begin()) < platform_->cues[cue_index].first ||
-            static_cast<std::size_t>(op - frame_ops_.begin()) >= platform_->cues[cue_index].past) {
+            platform_->cues[post_cue->index].begin != post_cue->begin ||
+            platform_->cues[post_cue->index].end != post_cue->end ||
+            platform_->cues[post_cue->index].local != 0u ||
+            !cued(op, platform_->cues[post_cue->index]) ||
+            !cued(cutoff_op, platform_->cues[post_cue->index])) {
             code = Fail(ExitCode::InvalidArguments, "profiling",
                         "post_split_schedule_invalid", "diagnostic_post_split_instruction",
-                        "exact UHD Cube primary and bound UAVs", std::to_string(instruction),
+                        "exact UHD Cube primary, cutoff dispatch and bound UAVs",
+                        std::to_string(headless_post_witness ? cutoff : split_instruction),
                         "initialize", "invalid Cube diagnostic split schedule");
             ReleasePlatform();
             return code;
@@ -8030,6 +8093,18 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
                     "renderAtTick",
                     "renderAtTick requires initialize(package) first");
     }
+#if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (config_.diagnostic_post_split_witness != PostSplitWitness::None) {
+        const auto* cue = FindCubePostWitnessCue(config_.diagnostic_post_split_witness,
+                                                config_.diagnostic_dispatch_cutoff);
+        if (!cue || tick != cue->tick)
+            return Fail(ExitCode::InvalidArguments, "profiling",
+                        "post_witness_tick_invalid", "tick",
+                        cue ? std::to_string(cue->tick) : "registered Cube witness tick",
+                        std::to_string(tick), "renderAtTick",
+                        "headless Cube diagnostic can only sample its registered tick");
+    }
+#endif
 #if NW_PLAYER_DLSS
     if(platform_ && platform_->reconstruction.terminal())
         return Fail(ExitCode::OptionalFeatureUnsupported,"reconstruction","vendor_player_failed",

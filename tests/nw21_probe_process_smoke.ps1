@@ -9,7 +9,7 @@ $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'tools/run-nw21-probes.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count) { throw ($errors -join [Environment]::NewLine) }
-$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity')
+$names=@('Start-NW21ProbeChild','Complete-NW21ProbeChild','Stop-NW21ProbeChild','Add-BreakTimings','Add-BreakParity','Add-ShippingCadence','Get-NW21Sha256','Add-PreHeightTimings','Add-PreHeightParity','Add-PostSplitTimings','Add-PostSplitParity','Assert-PostSplitWitnessIdentity','Add-PostSplitWitness')
 foreach($name in $names) {
     $functions=@($ast.FindAll({
         param($node)
@@ -273,7 +273,7 @@ public static class ShippingCadenceFixture {
         }
         $first=if($Parity) { $Cue.sequence[0] } else { $tick }
         $rows.Add($native.Replace('tick:0',"tick:$first"))
-        $rows.Add('NW21_ADAPTER=vendor:10DE device:2C05 name:"NVIDIA GeForce RTX 5070 Ti" driver:fixture software:0 fixture:1')
+        $rows.Add('NW21_ADAPTER=vendor:10DE device:2C05 name:"NVIDIA GeForce RTX 5070 Ti" driver:32.0.16.1088 software:0 fixture:1')
         if($Parity) {
             for($i=0;$i -lt 6;$i++) {
                 $digest=(('012345'[($i%5)]).ToString()*64)
@@ -322,6 +322,75 @@ public static class ShippingCadenceFixture {
         @{argv='--verify-post-split,post-aa,post-aa-split';rows=@(New-PostFixture $aa 'post-aa-split' $true)},
         @{argv='--profile-post-split,post-aa,post-aa-split';rows=@(New-PostFixture $aa 'post-aa-split' $false)}
     )
+    $stageBank=@([pscustomobject]@{key='image';width=3840;height=2160;components=@('r','g','b','w')},
+                 [pscustomobject]@{key='normal';width=3840;height=2160;components=@('x','y','z')})
+    $ab | Add-Member -NotePropertyName witness_stages -NotePropertyValue @(0..12 | ForEach-Object {
+        $stage=if($_ -eq 0) { 'primary' } else { "stage_$_" }
+        $instruction=if($_ -eq 12) { 676 } else { 636+$_ }
+        [pscustomobject]@{stage=$stage;instruction=$instruction;banks=$stageBank}
+    })
+    $aa | Add-Member -NotePropertyName witness_stages -NotePropertyValue @(0..19 | ForEach-Object {
+        $stage=if($_ -eq 0) { 'primary' } else { "stage_$_" }
+        [pscustomobject]@{stage=$stage;instruction=(561+$_);banks=$stageBank}
+    })
+    $right=@(New-PostFixture $ab 'post-ab-split' $true)
+    $right[-1]=$right[-1].Replace(('2'*64),('6'*64))
+    $right[-4]=$right[-4].Replace(('2'*64),('6'*64))
+    $paired=@((New-PostFixture $ab 'post-baseline' $true) -cmatch '^NW21_DIAGNOSTIC_VARIANT=') +
+        @($right -cmatch '^NW21_(DIAGNOSTIC_VARIANT|SHADER_DELTA)=') +
+        @('NW21_POST_STAGE_ADAPTER=mode:post-baseline vendor:10DE device:2C05 driver:32.0.16.1088 software:0',
+          'NW21_POST_STAGE_ADAPTER=mode:post-ab-split vendor:10DE device:2C05 driver:32.0.16.1088 software:0')
+    $raw=$paired+@($ab.witness_stages | ForEach-Object {"NW21_POST_STAGE_CHECK=stage:$($_.stage) instruction:$($_.instruction) exact:1"})+
+        @('NW21_POST_STAGE_RESULT=cue:post-ab tick:7273384 scope:raw stage:raw_ladder_exact instruction:676 passed:13 exact:1')
+    $display=$paired+@($native.Replace('tick:0','tick:7273384'),$native.Replace('tick:0','tick:7273384'))+@('NW21_POST_STAGE_CHECK=stage:display_rgba8 instruction:677 exact:0',
+        'NW21_POST_STAGE_COMPONENT=bank:display component:r count:7 nonfinite:0 x:127 y:19 ordinary:000000af split:000000ae max_ulp:1',
+        'NW21_POST_STAGE_COMPONENT=bank:display component:g count:0 nonfinite:0 x:-1 y:-1 ordinary:00000000 split:00000000 max_ulp:0',
+        'NW21_POST_STAGE_COMPONENT=bank:display component:b count:0 nonfinite:0 x:-1 y:-1 ordinary:00000000 split:00000000 max_ulp:0',
+        'NW21_POST_STAGE_COMPONENT=bank:display component:a count:0 nonfinite:0 x:-1 y:-1 ordinary:00000000 split:00000000 max_ulp:0',
+        'NW21_POST_STAGE_RESULT=cue:post-ab tick:7273384 scope:display stage:display_rgba8 instruction:677 passed:0 exact:0')
+    $post+=@(
+        @{argv='--verify-post-split,post-ab,post-baseline';rows=@(New-PostFixture $ab 'post-baseline' $true)},
+        @{argv='--verify-post-split,post-ab,post-ab-split';rows=$right},
+        @{argv='--probe-post-split-stages,post-ab,--hardware';rows=$raw},
+        @{argv='--compare-post-split-display,post-ab';rows=$display}
+    )
+    $gpu=[pscustomobject]@{vendor='10DE';device='2C05';driver='32.0.16.1088'}
+    $cueAb=(($ab | ConvertTo-Json -Depth 12) | ConvertFrom-Json)
+    Assert-PostSplitWitnessIdentity $display 'post-ab' $cueAb $sha $gpu
+    $badIdentity=$display -creplace 'device:2C05','device:2C04'
+    try {
+        Assert-PostSplitWitnessIdentity $badIdentity 'post-ab' $cueAb $sha $gpu
+        throw 'Wrong device accepted for paired stage witness'
+    } catch { if($_.Exception.Message -notlike '*adapter or driver mismatch*') { throw } }
+    $badIdentity=$display -creplace ('from:'+('a'*64)), ('from:'+('5'*64))
+    try {
+        Assert-PostSplitWitnessIdentity $badIdentity 'post-ab' $cueAb $sha $gpu
+        throw 'Wrong DXIL accepted for paired stage witness'
+    } catch { if($_.Exception.Message -notlike '*incorrect DXIL identity*') { throw } }
+    $badRaw=$raw -creplace 'stage:stage_9 instruction:645','stage:wrong_stage instruction:645'
+    try {
+        $null=Add-PostSplitWitness $badRaw 'post-ab' $ab 'raw'
+        throw 'Unexpected raw stage accepted for paired stage witness'
+    } catch { if($_.Exception.Message -notlike '*stage check order*') { throw } }
+    $localized=$paired+@('NW21_POST_STAGE_CHECK=stage:primary instruction:636 exact:0',
+        'NW21_POST_STAGE_COMPONENT=bank:image component:r count:7 nonfinite:10 x:1 y:2 ordinary:3f000001 split:3f000002 max_ulp:1')
+    foreach($bank in $stageBank) {
+        foreach($component in $bank.components) {
+            if($bank.key -eq 'image' -and $component -eq 'r') { continue }
+            $localized+="NW21_POST_STAGE_COMPONENT=bank:$($bank.key) component:$component count:0 nonfinite:0 x:-1 y:-1 ordinary:00000000 split:00000000 max_ulp:0"
+        }
+    }
+    $localized+='NW21_POST_STAGE_RESULT=cue:post-ab tick:7273384 scope:raw stage:primary instruction:636 passed:0 exact:0'
+    $summary.Clear()
+    if((Add-PostSplitWitness $localized 'post-ab' $ab 'raw') -or $summary.Count -ne 8 -or
+       $summary[0].nonfinite -ne 10 -or $summary[0].ordinary_bits -cne '3f000001') {
+        throw 'First localized primary mismatch was not carried into owner summary'
+    }
+    $invalidCoordinate=$localized -creplace 'x:1 y:2','x:3840 y:2'
+    try {
+        $null=Add-PostSplitWitness $invalidCoordinate 'post-ab' $ab 'raw'
+        throw 'Out-of-bank coordinates accepted for paired stage witness'
+    } catch { if($_.Exception.Message -notlike '*counts, coordinates or words*') { throw } }
     $summary.Clear()
     $hashRows=$post[2].rows.Clone()
     $mismatch=$hashRows.Clone()
@@ -388,6 +457,51 @@ public static class PostSplitFixture {
             throw 'Post split owner command did not report only parity-gated direct phase measurements'
         }
     } finally { $archive.Dispose() }
+    $stageDir=Join-Path $temp 'post-stage-collector'
+    $null=New-Item -ItemType Directory -Path $stageDir
+    Copy-Item -LiteralPath $postExe,$postScript -Destination $stageDir
+    $prior=@{head='4647482c0603bcc59b5104fd304b7ca99f00f32e';package_sha256=$sha;artifact_id=15784927861;gpu=$gpu;
+        cues=@{'post-aa'=@{tick=$aa.tick;frame_ms=58.70592;primary_ms=49.309152;share=0.840;primary_shader=148};
+               'post-ab'=@{tick=$ab.tick;frame_ms=55.650144;primary_ms=51.426048;share=0.924;primary_shader=169}}}
+    @{schema=1;pr=70;pr_head=('c'*40);scope='post_split_stage_diagnosis';script_sha256=(Get-NW21Sha256 $postScript);
+        profiles=@{'2160p'=@{probe_exe_sha256=(Get-NW21Sha256 $postExe);production_nwp_sha256=$sha}};
+        previous_ordinary=$prior;post_probe=@{ordinary_package_sha256=$sha;cues=@{'post-aa'=$aa;'post-ab'=$ab}}} |
+        ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $stageDir 'build-receipt.json') -Encoding ASCII
+    $out=Join-Path $temp 'post-stage.out'
+    $err=Join-Path $temp 'post-stage.err'
+    $collect=Start-NW21ProbeChild $exe @('-NoProfile','-ExecutionPolicy','Bypass','-File','run-nw21-probes.ps1') $stageDir $out $err
+    try {
+        if((Complete-NW21ProbeChild $collect 30000 'post stage owner command') -ne 0) {
+            throw "Post stage collector returned an error: $([IO.File]::ReadAllText($err))"
+        }
+    } finally { Stop-NW21ProbeChild $collect }
+    $zips=@(Get-ChildItem -LiteralPath $stageDir -Filter 'nw21-result-*.zip')
+    if($zips.Count -ne 1 -or $zips[0].Length -ge 131072) { throw 'Expected one compact post stage result archive' }
+    $archive=[IO.Compression.ZipFile]::OpenRead($zips[0].FullName)
+    try {
+        $entries=@($archive.Entries | ForEach-Object FullName | Sort-Object)
+        $wanted=@('build-receipt.json','summary.json')
+        foreach($case in @('post-aa-parity-ordinary','post-aa-parity-split','post-aa-phase-timing','post-ab-parity-ordinary',
+                           'post-ab-parity-split','post-ab-raw-witness','post-ab-display-witness')) {
+            $wanted+=@("$case.log","$case.stderr.log")
+        }
+        if(($entries -join ',') -cne (($wanted | Sort-Object) -join ',')) { throw 'Unexpected post stage child or output file' }
+        $reader=[IO.StreamReader]::new($archive.GetEntry('summary.json').Open())
+        try { $received=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        $baselines=@($received | Where-Object kind -ceq 'post_split_prior_ordinary')
+        $phases=@($received | Where-Object { $_.kind -ceq 'post_split_gpu_ms' -and $_.stage -cmatch '^post_' })
+        $witnesses=@($received | Where-Object kind -ceq 'post_split_witness')
+        $channels=@($received | Where-Object kind -ceq 'post_split_witness_component')
+        if($received[-1].scope -cne 'post_split_stage_diagnosis' -or -not $received[-1].success -or
+           $baselines.Count -ne 2 -or $baselines[0].measured_in_this_run -or $baselines[1].measured_in_this_run -or
+           $baselines[0].frame_median_ms -ne 58.70592 -or $baselines[1].primary_median_ms -ne 51.426048 -or
+           $phases.Count -ne 3 -or @($phases | Where-Object case -ne 'post-aa-phase-timing').Count -or
+           $witnesses.Count -ne 2 -or -not $witnesses[0].exact -or $witnesses[1].exact -or
+           $channels.Count -ne 4 -or $channels[0].x -ne 127 -or $channels[0].ordinary_bits -cne '000000af') {
+            throw 'Post stage owner command lost retained timing, parity gating or first-divergence receipts'
+        }
+    } finally { $archive.Dispose() }
+    Write-Output 'NW21_WINPS51_POST_STAGE=retained_ordinary,parity_gated_phases,first_unequal_bank_channel,bounded_display_fallback,one_command_zip'
     Write-Output 'NW21_WINPS51_POST_SPLIT=ordinary_first,exact_stage_order,full_frame_reentry,three_direct_spans,one_command_zip'
     Write-Output 'NW21_WINPS51_PRE_HEIGHT=warm_exclusions,exact_timestamp_math,two_ticks,full_frame_reentry_gate'
     Write-Output 'NW21_WINPS51_SHIPPING_CADENCE=native_4096_desktop,integer_qpc,same_cue_and_windows,p50_p95,fail_closed,one_command_zip'
