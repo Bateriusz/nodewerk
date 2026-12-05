@@ -35,6 +35,7 @@ graph semantics and `.nwgraph` schema.
 26. [NW-12 Optional Procedural Audio](procedural-audio.md)
 27. [ADR-0010: NW-13 Editable Procedural Film](architecture/0010-nw13-procedural-film.md)
 28. [NW-13 Editable Procedural Film](nw13-procedural-film.md)
+29. [Reconstruct a Soundtrack with The Cube B Method](procedural-audio-cube-b.md)
 
 ## Schemas & Recorded Baseline Artifacts
 
