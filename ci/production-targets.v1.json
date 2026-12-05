@@ -115,6 +115,12 @@
     }
   },
   "reference_sources": [
+    "productions/nw24/README.md",
+    "productions/nw24/build_score.py",
+    "productions/nw24/final-mix.json",
+    "productions/nw24/galloping_horse.arrangement.json",
+    "productions/nw24/verify_candidate.cpp",
+    "productions/nw24/verify_candidate.py",
     "fixtures/audio/sync_flash.nwgraph",
     "fixtures/graphs/invalid_bounded_resource.nwgraph",
     "fixtures/graphs/invalid_clamp01_nonfinite_material.nwgraph",
