@@ -17,6 +17,9 @@
 #include "player_instrumentation.h"
 #include "resource_plan.h"
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+#include "whole_film_dxr.h"
+#endif
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -57,6 +60,10 @@ struct PlayerConfig {
     // qualification never sets this flag.
     bool allow_software_adapter = false;
 #if NW_PACKAGE_AUDIO
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    // Headless WARP-only capability-fallback test, never a hardware sample.
+    bool disable_whole_film_dxr_for_testing = false;
+#endif
     // Opt-in headless diagnostic prefix. Leave all barriers and present-resource
     // bookkeeping in place while omitting later shader dispatches.
     std::uint32_t diagnostic_dispatch_cutoff = UINT32_MAX;
@@ -181,6 +188,15 @@ public:
     PackagePlayer(const PackagePlayer&) = delete;
     PackagePlayer& operator=(const PackagePlayer&) = delete;
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    // Borrowed authenticated plan. A rejected request is not silently downgraded.
+    bool SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept;
+    bool whole_film_dxr_active() const noexcept { return initialized_ && whole_dxr_ready_; }
+    std::uint32_t whole_film_dxr_last_dispatch_count() const noexcept { return whole_dxr_count_; }
+    std::span<const std::uint32_t> whole_film_dxr_last_shader_ids() const noexcept {
+        return std::span<const std::uint32_t>(whole_dxr_dispatched_).first(whole_dxr_count_);
+    }
+#endif
     // Primary NW-04 interfaces.
     ExitCode initialize(const package::Package& package);
     ExitCode initialize(const std::uint8_t* package_bytes,
@@ -387,6 +403,13 @@ private:
     bool CheckD3D12Validation(const char* stage);
     ExitCode CheckMemoryBudget(const char* stage);
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    bool BindWholeFilmDxrOps();
+    WholeFilmDxrPlan whole_dxr_plan_{};
+    bool whole_dxr_requested_=false, whole_dxr_valid_=false, whole_dxr_ready_=false;
+    std::array<std::uint32_t,2> whole_dxr_dispatched_{};
+    std::uint32_t whole_dxr_count_=0;
+#endif
     PlayerConfig config_{};
     ExitCode last_exit_ = ExitCode::Success;
     std::vector<PlayerDiagnostic> diagnostics_;
@@ -468,6 +491,9 @@ private:
         std::uint32_t descriptor_resource_count = 0u;
         std::array<bool, package::kMaxRootSignatureDwordCost>
             descriptor_resource_is_srv{};
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        std::uint32_t dxr_cue = UINT32_MAX;
+#endif
         std::uint32_t shader_id = 0u;
         std::uint32_t history_state_id = 0u;
         std::uint32_t group_x = 1u;

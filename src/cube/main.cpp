@@ -5,6 +5,10 @@
 
 #include "cube_assets.h"
 #include "whole_playback.h"
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+#include "nw23_dxr_assets.h"
+#include <memory>
+#endif
 #ifdef NW21_DIAGNOSTIC_VARIANTS
 #include "nw21_probe_variants.h"
 #include "post_split_words.h"
@@ -1517,7 +1521,14 @@ int verifyGraphics(Player& player, nw::platform::Win32Window& window,
     return 0;
 }
 
-int play(Player& player, nw::platform::Win32Window& window, const Media& media, bool sampleCadence=false) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+#include "nw23_dxr_cli.inl"
+#endif
+int play(Player& player, nw::platform::Win32Window& window, const Media& media, bool sampleCadence=false
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+         , const DxrMedia* comparison=nullptr, bool ray=false
+#endif
+) {
     const auto hwnd = static_cast<HWND>(window.NativeHandle());
     // Capture only after successful app Presents. No printing or blocking
     // GPU timestamp queries in the render loop. Not display scanout timing.
@@ -1535,6 +1546,10 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media, 
     if (code != Status::Success) return graphicsFailure(player, "initial_frame", code, 0, 0);
     if (!reportNative(player,hwnd,0,media.loaded.package_sha256))
         return static_cast<int>(Status::PresentationFailed);
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (comparison && !reportDxrFrame(player,*comparison,first.segment,0u,ray,true))
+        return static_cast<int>(Status::ComputeVerificationFailed);
+#endif
     if (!cursor.accept(0, first.segment)) return static_cast<int>(Status::ComputeVerificationFailed);
     std::printf("NW20_PRESENTED_CUE=cue:0 name:\"%s\" tick:0\n", segmentName(0));
     std::fflush(stdout);
@@ -1584,6 +1599,13 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media, 
             result = graphicsFailure(player, "active_frame", frame, observed, next.segment);
             break;
         }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        if (comparison && !reportDxrFrame(player,*comparison,next.segment,observed,ray,segment!=next.segment)) {
+            outcome="incorrect_dispatched_backend";
+            result=static_cast<int>(Status::ComputeVerificationFailed);
+            break;
+        }
+#endif
         if (!cursor.accept(observed, next.segment)) {
             outcome = "presentation_receipt_mismatch";
             result = static_cast<int>(Status::ComputeVerificationFailed);
@@ -1606,6 +1628,10 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media, 
             std::fflush(stdout);
         }
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (comparison && !result && std::strcmp(outcome,"natural")!=0)
+        result=static_cast<int>(Status::ComputeVerificationFailed);
+#endif
     audio.stop();
     const auto retired = player.shutdown();
     if (retired != Status::Success && result == 0) {
@@ -1730,6 +1756,12 @@ int main(int argc, char** argv) {
 #else
     constexpr bool wholeHash=false,wholeProfile=false,wholeCadence=false;
 #endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    const auto request=dxr::parse(argc,argv,presentationEnd);
+    if(request.action==dxr::Action::Invalid) return static_cast<int>(Status::InvalidArguments);
+    const bool compare=request.action!=dxr::Action::None;
+    if (!compare)
+#endif
     if (argc != 1 && !wholeHash && !wholeProfile && !wholeCadence && !assetsOnly && !graphics && !native && !single && !assetsProbe && !variantCapture && !warmProbe && !breakProbe && !breakParity && !stageVertices && !stagePrimary && !cadence && !shippingCadence && !preWarm && !preParity && !preWitness && !postWarm && !postParity && !postWitness && !postStage && !postTap && !postPacket && !postDisplay && !rowWarm && !rowParity && !rowWarp && !batchWarm && !batchParity && !batchWarp)
         return static_cast<int>(Status::InvalidArguments);
     std::size_t selection = kSegmentCount;
@@ -1742,6 +1774,19 @@ int main(int argc, char** argv) {
     Media media;
     if (!loadMedia(media,native)) return static_cast<int>(Status::PackageValidationFailed);
     if (assetsOnly) return verifyAssets(media);
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    DxrMedia optional;
+    if (compare) {
+        if (!loadDxr(media,optional)) return static_cast<int>(Status::PackageValidationFailed);
+        if (request.action==dxr::Action::Assets) {
+            std::printf("NW23_DXR_ASSETS=verified hardware:not_run package_sha256:%s sidecar_sha256:%s cues:%zu shaders:%zu\n",
+                        media.loaded.package_sha256.c_str(),optional.sidecarHash.c_str(),
+                        optional.sequence.size(),optional.assets.shaders.size());
+            return 0;
+        }
+        if (request.action==dxr::Action::Fallback) return verifyDxrFallback(media,optional);
+    }
+#endif
 #ifdef NW21_WHOLE_UHD_BATCH
     if ((wholeHash || wholeProfile || wholeCadence) && !applyWholeRequest(media,wholeRequest))
         return static_cast<int>(Status::PackageValidationFailed);
@@ -1847,6 +1892,22 @@ int main(int argc, char** argv) {
 #ifdef NW21_DIAGNOSTIC_VARIANTS
     if ((postWarm || postParity) && postSplit)
         config.diagnostic_post_split_instruction=postCue->instruction;
+#endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (compare) {
+        config.profile_gpu_stages=request.action==dxr::Action::Profile;
+        config.wait_for_gpu_each_frame=request.action!=dxr::Action::Play;
+        std::unique_ptr<Player> selected;
+        bool fellBack=false;
+        const auto started=startDxr(selected,config,media,optional,request.arm,fellBack);
+        if (started!=Status::Success) return graphicsFailure(*selected,"nw23_initialize",started,0,kSegmentCount);
+        media.loaded.package={};
+        ShowWindow(hwnd,SW_SHOW);
+        SetForegroundWindow(hwnd);
+        return request.action==dxr::Action::Play ?
+            play(*selected,window,media,true,&optional,selected->whole_film_dxr_active()) :
+            runDxrSamples(*selected,window,media,optional,request);
+    }
 #endif
     Player player(config);
     const auto status = player.initialize(media.loaded.package);

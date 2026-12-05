@@ -1,0 +1,341 @@
+"""One exact-Common-bound editable Cube DXR comparison payload."""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from hashlib import sha256
+import json
+from math import isfinite
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+import nw03_compiler as compiler
+import nw13_film
+import nw20_composition as composition
+import nw20_whole_film as whole
+import nw21_whole_uhd_batch as evidence
+import nw21_whole_uhd_promotion as prior
+import nw23_ray_sources as rays
+import nwp_package as nwp
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"tools/ci"))
+import cube_delivery
+
+SCHEMA="nw23.dxr.comparison.v1"
+SIDE="nw23-dxr.bin"
+MANIFEST="nw23-dxr-manifest.json"
+PLAYER="the-cube-nw23-dxr.exe"
+COLLECTOR="run-nw23-dxr.ps1"
+RAY_ENTRIES={"CSMain","FilmSurfaceDofDepth"}
+PE_TYPE,PE_ID=257,101
+# D3D_SHADER_REQUIRES_RAYTRACING_TIER_1_1 is the retail SFI0 bit.
+# Microsoft GetRequiresFlags, not the legacy Common-only validator label.
+RAY_TIER_1_1=0x00100000
+SIDE_MAX=16*1024*1024
+MAX_CUES=64
+MAX_BOXES=32768
+MAX_PARENT_WORDS=32768
+MAX_VARIANTS=2*MAX_CUES
+HEADER=struct.Struct("<4s7I32s")
+CUE=struct.Struct("<6I")
+ROW=struct.Struct("<4I")
+BOX=struct.Struct("<6f")
+WORD=struct.Struct("<I")
+
+
+def require(ok,why):
+    if not ok:
+        raise ValueError("NW-23: "+why)
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def values(operation):
+    return tuple(value.value for value in operation.operands)
+
+
+def graph(path):
+    document,issues=compiler.parse_graph_text(path.read_text(encoding="utf-8"),source_name=str(path.resolve()))
+    require(document is not None and not issues,"invalid editable graph")
+    return document,composition.read(document)
+
+
+def ordinary_sources(document,film,model,extent):
+    """Reuse the actual ordinary exporter lowering and bind its exact source plan."""
+    require(1<=len(film.clips)<=MAX_CUES and film.end==film.score_end,
+            "DXR needs a contiguous native film within the comparison bounds")
+    params={p.name:p.value for p in model.parameters}
+    require(model.audio_song==film.score and
+            params["nw.buffer.init.8"]==whole.overlay_atlas(film,extent) and
+            tuple(int.from_bytes(params[f"nw05.present.{axis}"],"little") for axis in ("width","height"))==extent,
+            "different score, titles or native extent in ordinary export")
+    start=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
+    require(len(start)==len(film.clips),"ordinary package cue schedule differs from the graph")
+    end=start[1:]+[len(model.frame)]
+    sources=[]; cases=[]
+    depth_end="FilmSurfaceDofDepth"
+    for i,(clip,a,b) in enumerate(zip(film.clips,start,end,strict=True)):
+        first=len(sources)+1
+        data,_scratch,entries,block=whole.scene_program(clip,i,16+i,first,extent,partition_stack=True)
+        require(tuple(block)==tuple(model.frame[a:a+len(block)]) and
+                data==params[f"nw.buffer.init.{16+i}"],"ordinary scene or frame program drift")
+        sources.extend(entries)
+        dispatches=[dict(instruction=j,shader=values(op)[-1],
+                        entry=model.shaders[values(op)[-1]-1].entry_point,groups=list(values(op)[:3]))
+                    for j,op in enumerate(model.frame[a:b],a) if op.opcode=="frame.dispatch"]
+        present,=[j for j,op in enumerate(model.frame[a:b],a) if op.opcode=="frame.present"]
+        child,errors=compiler.parse_graph_text(clip.graph,source_name=clip.target)
+        require(child is not None and not errors,"linked clip could not be re-admitted")
+        root,=compiler._reachable_shader_roots(child)
+        (_script,_recipes,bounds,scene,settings,_particles),_,_=nw13_film.admit_film(
+            child,root,composition_extent=None if extent==(1920,1080) else extent)
+        surface=scene.film_surfaces or {}
+        part=surface.get("partition")
+        loose,parents=rays.fine_cut_boxes(part)
+        world=tuple(tuple((*lo,*hi)) for lo,hi in nw13_film._swept_candidate_bounds(
+                    scene,bounds,settings["rendering"]["epsilon"]))
+        kinds=sorted({spec["kind"] for spec in surface.get("objects",{}).values()}) or ["implicit"]
+        if surface.get("layer_blend") is not None:
+            kinds.append("ordered_layers")
+        points=evidence.PROBES[i] if len(film.clips)==15 else ()
+        points=tuple((tick,n) for tick,n in points if clip.start<=tick<clip.end)
+        if not points:
+            points=((clip.start+(clip.end-clip.start)//2,3),)
+        parity=[*([clip.start-1] if clip.start>0 else []),clip.start,
+                *(t for t,_ in points),clip.end-1,
+                *([clip.end] if clip.end<film.end else []),points[0][0]]
+        ray_slots=[d["shader"] for d in dispatches if d["entry"] in RAY_ENTRIES]
+        require(ray_slots and len(ray_slots)<=2 and dispatches[-1]["entry"]=="FilmCompose",
+                "unexpected ray or output program")
+        expected_depth=bool(surface.get("screen") and surface["screen"]["depth_of_field"])
+        require(expected_depth==any(d["entry"]==depth_end for d in dispatches),"DoF depth is not represented")
+        cases.append(dict(index=i,name="c_outro" if i==len(film.clips)-1 and clip.label=="; outro" else clip.label,
+                         begin=clip.start,end=clip.end,local_begin=clip.local_start,
+                         points=[dict(tick=t,repeats=9) for t,_ in points],parity=parity,
+                         schedule=dispatches,present=present,ray_slots=ray_slots,geometry=kinds,
+                         as_world_bounds=len(world),as_partition_cut_bounds=len(loose),
+                         boxes=world+loose,partition=part,parents=parents))
+    # Identical local cut layouts share the same static BLAS even when their
+    # authored world animates differently. The world prefix is a broad-phase
+    # hint; unioning it can only add work, never remove a correct hit.
+    sharing={}
+    for c in cases:
+        k=c["as_world_bounds"]
+        if c["as_partition_cut_bounds"]:
+            sharing.setdefault((k,c["boxes"][k:],c["parents"]),[]).append(c)
+    for (count,local,_), peers in sharing.items():
+        union=tuple(tuple((min if j<3 else max)(c["boxes"][i][j] for c in peers) for j in range(6))
+                    for i in range(count))
+        for c in peers:
+            c["boxes"]=union+local
+    # Emit a receipt of actual identical static bytes, not a per-frame GPU
+    # refit claim. The runtime confirms allocation/reuse on its own device.
+    groups={}
+    for c in cases:
+        key=(tuple(BOX.pack(*box) for box in c["boxes"]),c["parents"])
+        c["as_static_group"]=groups.setdefault(key,len(groups))
+    sources.append(whole.overlay_shader(extent))
+    key=lambda ss:[(s.hlsl_sha256,s.entry_point,s.target) for s in ss]
+    fingerprint={"graph":document.semantic_identity().digest,"dxil":model.capability.toolchain_dxc_version,
+                 "optimization":"O2","scenes":[c.sources for c in film.clips],
+                 "shaders":key(sources),"overlay_sha256":digest(params["nw.buffer.init.8"]),
+                 "score_sha256":digest(film.score)}
+    if extent==(3840,2160):
+        sources,changed=prior.specialize(sources,fingerprint,model.frame,model.resources,model.parameters)
+        if changed:
+            fingerprint["shaders"]=key(sources)
+    require(model.capability.compiler_fingerprint=="sha256:v1:"+digest(nwp.canonical_json_bytes(fingerprint)),
+            "editable graph source does not rebind the ordinary Common export exactly")
+    require([(r.shader_id,r.entry_point,r.target) for r in model.shaders]==
+            [(i,s.entry_point,s.target) for i,s in enumerate(sources,1)],
+            "sidecar entries differ from the ordinary shader schedule")
+    return sources,cases
+
+
+def pack_sidecar(common,cases,shaders):
+    """Canonical little-endian resource, independent of host C++ layout."""
+    cue_rows=bytearray();box_data=bytearray();shader_rows=bytearray();payload=bytearray();parent_data=bytearray()
+    shaders_by_id={slot:(cue,data) for slot,cue,data in shaders}
+    require(len(shaders_by_id)==len(shaders),"duplicate ray slot")
+    for case in cases:
+        b=case["boxes"]
+        parents=case.get("parents",())
+        cue_rows+=CUE.pack(case["begin"],case["end"],len(box_data)//BOX.size,len(b),
+                           len(parent_data)//WORD.size,len(parents))
+        for value in parents:
+            parent_data.extend(WORD.pack(value))
+        for coords in b:
+            require(len(coords)==6 and all(isfinite(f) for f in coords)
+                    and all(coords[i]<coords[i+3] for i in range(3)),"invalid finite acceleration bounds")
+            packed=BOX.pack(*coords)
+            r=BOX.unpack(packed)
+            require(all(isfinite(f) for f in r) and all(r[i]<r[i+3] for i in range(3)),
+                    "packed acceleration box collapsed")
+            box_data.extend(packed)
+        for slot in case["ray_slots"]:
+            i,data=shaders_by_id.pop(slot)
+            require(i==case["index"] and len(data)%4==0 and data[:4]==b"DXBC","invalid DXIL payload order")
+            shader_rows+=ROW.pack(slot,i,len(payload),len(data))
+            payload.extend(data)
+    require(not shaders_by_id,"unbound optional shader payload")
+    header=HEADER.pack(b"NWD2",2,len(cue_rows)//CUE.size,len(shader_rows)//ROW.size,
+                       len(box_data)//BOX.size,len(parent_data)//WORD.size,len(payload),0,sha256(common).digest())
+    raw=bytes(header+cue_rows+shader_rows+box_data+parent_data+payload)
+    inspect_sidecar(raw,common)
+    return raw
+
+
+def inspect_sidecar(raw,common):
+    require(HEADER.size<=len(raw)<=SIDE_MAX,"bounded sidecar extent")
+    magic,version,nc,ns,nb,nw,payload,reserved,sha=HEADER.unpack_from(raw)
+    require(magic==b"NWD2" and version==2 and reserved==0 and 1<=nc<=MAX_CUES and nc<=ns<=MAX_VARIANTS
+            and nc<=nb<=MAX_BOXES and nw<=MAX_PARENT_WORDS and sha==sha256(common).digest(),
+            "sidecar header or Common SHA mismatch")
+    shader_start=HEADER.size+nc*CUE.size
+    box_start=shader_start+ns*ROW.size
+    word_start=box_start+nb*BOX.size
+    begin=word_start+nw*WORD.size
+    require(begin+payload==len(raw),"sidecar byte inventory drift")
+    cues=list(CUE.iter_unpack(raw[HEADER.size:shader_start]))
+    variants=list(ROW.iter_unpack(raw[shader_start:box_start]))
+    boxes=list(BOX.iter_unpack(raw[box_start:word_start]))
+    parent=[n for n, in WORD.iter_unpack(raw[word_start:begin])]
+    cursor=words=end=0
+    for start,stop,first,count,w,n in cues:
+        require(start==end and stop>start and first==cursor and 0<count<=nb-cursor
+                and w==words and 0<=n<=min(nw-words,4096,count-1),"invalid sidecar half-open cue order")
+        if n:
+            require(parent[w]&0xffff==0xffff and all(((v&0xffff)>>1)<i for i,v in enumerate(parent[w+1:w+n],1))
+                    and all(i<=v>>16<n for i,v in enumerate(parent[w:w+n])),
+                    "noncanonical forward partition ancestry or subtree range")
+        cursor+=count;words+=n;end=stop
+    require(cursor==nb and words==nw and
+            all(all(isfinite(x) for x in b) and all(b[i]<b[i+3] for i in range(3)) for b in boxes),
+            "sidecar box order or finite extent drift")
+    previous=(-1,0);at=0;counts=[0]*nc
+    out=[]
+    for slot,i,offset,size in variants:
+        require(0<=i<nc and slot>0 and (i,slot)>previous and offset==at and size%4==0
+                and 0<size<=payload-at,"invalid ordered shader table")
+        blob=raw[begin+at:begin+at+size]
+        v=compiler.validate_dxil_container(blob,reject_debug_reflection=True,qualified_shader_model="cs_6_5")
+        require(v["shader_model"]=="cs_6_5" and not v["is_test_container"]
+                and (v["feature_flags"] & RAY_TIER_1_1)!=0,"nonqualified DXIL ray program")
+        counts[i]+=1;at+=size;previous=i,slot
+        out.append(dict(id=slot,cue=i,dxil_sha256=digest(blob),bytes=size))
+    require(at==payload and all(1<=n<=2 for n in counts) and len({r["id"] for r in out})==ns,
+            "sidecar shader coverage mismatch")
+    return cues,out
+
+
+def prepare(graph_path,assets,output,dxc,dev=False):
+    raw=cube_delivery._load(assets/"the_cube.nwp",nwp.MAX_PACKAGE_BYTES)
+    ordinary=json.loads(cube_delivery._load(assets/"composition.json",1024*1024))
+    profile,extent=ordinary["render_profile"],tuple(ordinary["render_extent"])
+    require(whole.RENDER_PROFILES.get(profile)==extent and ordinary["package_sha256"]==digest(raw),
+            "ordinary export metadata mismatch")
+    document,film=graph(graph_path)
+    package=nwp.decode_package(raw,allow_dev=dev)
+    sources,cases=ordinary_sources(document,film,package,extent)
+    binary=compiler.resolve_dxc(dxc)
+    require(binary is not None,"offline DXC is required")
+    version=compiler.query_dxc_version(binary)
+    pin=compiler.load_pinned_dxc_version(ROOT)
+    require(version==package.capability.toolchain_dxc_version and (dev or pin in version),
+            "ordinary and DXR must use the same pinned build of DXC")
+    jobs=[(slot,c) for c in cases for slot in c["ray_slots"]]
+    require(output!=assets and not output.exists() and not output.is_symlink() and
+            not any(c in output.resolve().as_posix() for c in '"\r\n'),"output must be a distinct fresh directory")
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".nw23-",dir=output.parent) as tmp:
+        temp=Path(tmp)
+        stage=temp/"assets";stage.mkdir()
+        def compile_one(pair):
+            slot,c=pair
+            original=sources[slot-1]
+            hlsl=rays.specialize_fine_trace(original.hlsl,c["partition"],c["parents"])
+            shader=replace(original,target="cs_6_5",hlsl=hlsl)
+            compiled=compiler.compile_generated_shader(shader,temp/f"{slot}.dxil",dxc_executable=binary,
+                         optimization="O2",pinned_dxc_version=pin,allow_unpinned_dxc=dev,
+                         qualified_shader_model="cs_6_5")
+            return slot,c["index"],compiled["blob"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            compiled=list(pool.map(compile_one,jobs))
+        side=pack_sidecar(raw,cases,compiled)
+        cue_rows,shader_rows=inspect_sidecar(side,raw)
+        (stage/"the_cube.nwp").write_bytes(raw)
+        (stage/SIDE).write_bytes(side)
+        (stage/"cube_assets.h").write_bytes(cube_delivery._load(assets/"cube_assets.h",128*1024))
+        (stage/"cube_assets.rc").write_text('#pragma code_page(65001)\n'
+            +f'100 RCDATA "{(output/"the_cube.nwp").resolve().as_posix()}"\n'
+            +f'{PE_ID} {PE_TYPE} "{(output/SIDE).resolve().as_posix()}"\n',encoding="ascii",newline="\n")
+        data=dict(schema=SCHEMA,release=not dev,package=digest(raw),sidecar_sha256=digest(side),
+                  score=digest(film.score),extent=list(extent),dxc=version,shader_slots=shader_rows,
+                  cases=[{k:v for k,v in c.items() if k not in {"boxes","partition","parents"}} for c in cases])
+        require(len(cue_rows)==len(data["cases"]),"sidecar cue rows missing")
+        (stage/MANIFEST).write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8",newline="\n")
+        stage.rename(output)
+    print(f"NW23_DXR_PREPARE=ok cues:{len(cases)} shaders:{len(shader_rows)} sidecar_sha256:{digest(side)}")
+
+
+def seal(assets,exe,bundle,head,revision,tree):
+    for oid in (head,revision,tree):
+        require(bool(re.fullmatch(r"[a-f0-9]{40}",oid)),"invalid public source binding")
+    data=json.loads(cube_delivery._load(assets/MANIFEST,1024*1024))
+    raw=cube_delivery._load(assets/"the_cube.nwp",nwp.MAX_PACKAGE_BYTES)
+    side=cube_delivery._load(assets/SIDE,SIDE_MAX)
+    image=cube_delivery._load(exe,cube_delivery.IMAGE_MAX)
+    require(data["schema"]==SCHEMA and data["release"] is True and data["package"]==digest(raw)==prior.PROMOTED_NWP
+            and tuple(data["extent"])==(3840,2160) and data["score"]==evidence.SCORE
+            and data["sidecar_sha256"]==digest(side) and cube_delivery.embedded_package(image)==raw
+            and cube_delivery.embedded_resource(image,PE_TYPE,PE_ID,SIDE_MAX)==side,
+            "comparison link differs from authorized UHD release assets")
+    rows,shaders=inspect_sidecar(side,raw)
+    require(len(rows)==15 and len(shaders)==19 and shaders==data["shader_slots"],"incomplete sealed ray coverage")
+    checked=subprocess.run([str(exe.resolve()),"--verify-dxr-assets"],capture_output=True,text=True,check=True,timeout=60)
+    expected=f"NW23_DXR_ASSETS=verified hardware:not_run package_sha256:{digest(raw)} sidecar_sha256:{digest(side)} cues:15 shaders:19"
+    require(checked.stdout.splitlines().count(expected)==1,"native comparison asset verification did not match")
+    fallback=subprocess.run([str(exe.resolve()),"--nw23-verify-fallback"],capture_output=True,text=True,check=True,timeout=90)
+    require(fallback.stdout.splitlines().count("NW23_DXR_FALLBACK=verified hardware:not_run")==1,
+            "headless WARP Common fallback was not verified")
+    print(expected);print("NW23_DXR_FALLBACK=verified hardware:not_run")
+    bundle.mkdir(parents=True,exist_ok=False)
+    (bundle/PLAYER).write_bytes(image)
+    shutil.copyfile(ROOT/"tools"/COLLECTOR,bundle/COLLECTOR)
+    shutil.copyfile(ROOT/"docs/nw20/nw23-dxr-comparison.md",bundle/"README.md")
+    data.update(head=head,revision=revision,tree=tree,exe_sha256=digest(image),
+                collector_sha256=digest((bundle/COLLECTOR).read_bytes()))
+    (bundle/MANIFEST).write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8",newline="\n")
+    print(f"NW23_DXR_SEAL=ok head:{head} revision:{revision} exe_sha256:{digest(image)}")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest="command",required=True)
+    build=sub.add_parser("prepare")
+    for key in ("graph","assets","output","dxc"):
+        build.add_argument("--"+key,type=Path,required=True)
+    build.add_argument("--dev",action="store_true",help="local-only; rejected by seal")
+    final=sub.add_parser("seal")
+    for key in ("assets","exe","bundle"):
+        final.add_argument("--"+key,type=Path,required=True)
+    for key in ("head","revision","tree"):
+        final.add_argument("--"+key,required=True)
+    args=parser.parse_args()
+    if args.command=="prepare":
+        prepare(args.graph,args.assets,args.output,args.dxc,args.dev)
+    else:
+        seal(args.assets,args.exe,args.bundle,args.head,args.revision,args.tree)
+
+
+if __name__=="__main__":
+    main()

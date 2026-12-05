@@ -498,14 +498,29 @@ jobs:
           python tools/ci/profile_command.py tools/nodewerkc.py export $selected.graph "build/cube-assets-$renderProfile" --render-profile $renderProfile --cache-dir build/cube-profile-cache --dxc $dxc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
         }
+    - name: Prepare NW-23 UHD DXR comparison assets
+      if: github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $selected = ($env:PLAN | ConvertFrom-Json).cube_target
+        python tools/nw23_dxr.py prepare --graph $selected.graph --assets build/cube-assets-2160p --output build/cube-nw23-dxr-assets --dxc $dxc
+        exit $LASTEXITCODE
     - name: Link the three whole-film players with one shared build
       if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      env:
+        NW23_COMPARISON: ${{ github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p' }}
       shell: pwsh
       run: |
         $argsForAssets = @("-DNW_CUBE_ASSETS=$PWD/build/cube-assets-1080p","-DNW_CUBE_ASSETS_1440P=$PWD/build/cube-assets-1440p","-DNW_CUBE_ASSETS_2160P=$PWD/build/cube-assets-2160p")
+        $cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')
+        if ($env:NW23_COMPARISON -ceq 'true') {
+          $argsForAssets += "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets"
+          $cubeTargets += 'nw_cube_dxr_compare_2160p'
+        }
         python tools/ci/profile_command.py --exec cube-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON @argsForAssets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target nw_cube_player nw_cube_player_1440p nw_cube_player_2160p --parallel 2
+        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets --parallel 2
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         foreach ($renderProfile in ($env:PLAN | ConvertFrom-Json).cube_target.profiles) {
           $suffix = if ($renderProfile -eq '1080p') { '' } else { "_$renderProfile" }
@@ -593,6 +608,30 @@ jobs:
       with:
         name: the-cube-nw21-diagnostics-${{ github.event.pull_request.head.sha }}
         path: build/cube-probe-delivery/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Verify and seal the one NW-23 Common and DXR comparison
+      if: github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      env:
+        NW23_HEAD: ${{ github.event.pull_request.head.sha }}
+        NW23_TREE: ${{ fromJSON(needs.plan.outputs.plan).tree }}
+      shell: pwsh
+      run: |
+        $bundle = Join-Path $PWD 'build/cube-nw23-dxr-delivery'
+        python tools/ci/nw21_uhd_production_identity.py --build build --revision $env:CI_REVISION
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/nw23_dxr.py seal --assets build/cube-nw23-dxr-assets --exe build/nw07-release/nw_cube_dxr_compare_2160p.exe --bundle $bundle --head $env:NW23_HEAD --revision $env:CI_REVISION --tree $env:NW23_TREE
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $collector = Join-Path $bundle 'run-nw23-dxr.ps1'
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -SelfTest
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      with:
+        name: the-cube-nw23-dxr-${{ github.event.pull_request.head.sha }}
+        path: build/cube-nw23-dxr-delivery/
         if-no-files-found: error
         retention-days: 7
     - name: Seal native-common payload

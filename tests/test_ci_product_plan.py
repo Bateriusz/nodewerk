@@ -96,7 +96,8 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert legacy.count("&& !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]")==4
     assert "export $selected.graph" in current and "--render-profile $renderProfile --cache-dir build/cube-profile-cache" in current
     assert current.count("--build --preset nw07-release")==1
-    assert "--target nw_cube_player nw_cube_player_1440p nw_cube_player_2160p --parallel 2" in current
+    assert "$cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')" in current
+    assert "--target @cubeTargets --parallel 2" in current
     assert "foreach ($renderProfile in $selected.profiles)" in current and " --verify-assets" in current
     for role in ("1080p","1440p","2160p"):
         name=f"name: the-cube-{role}-"+"${{ fromJSON(needs.plan.outputs.plan).revision }}"
@@ -150,6 +151,37 @@ def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
         "        retention-days: 7",
     ]
     assert "tools/ci/nw21_probe_delivery.py --head" in history
+
+
+def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle():
+    import yaml
+    ci=yaml.safe_load((ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    src=ci["jobs"]["windows-production"]["steps"]
+    where=lambda label: next(i for i,s in enumerate(src) if s.get("name")==label)
+    prepare=where("Prepare NW-23 UHD DXR comparison assets")
+    attach=where("Link the three whole-film players with one shared build")
+    build=where("Verify and seal the one NW-23 Common and DXR comparison")
+    exact=("github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk'"
+           " && github.event.pull_request.head.repo.full_name == github.repository"
+           " && github.head_ref == 'nw23/whole-film-inline-dxr'"
+           " && fromJSON(needs.plan.outputs.plan).cube_player"
+           + "".join(f" && fromJSON(needs.plan.outputs.plan).cube_target.profiles[{i}] == '{p}'"
+                     for i,p in enumerate(("1080p","1440p","2160p"))))
+    assert attach==prepare+1 and build>where("Seal 2160p Cube payload")+1
+    assert src[prepare]["if"]==src[build]["if"]==src[build+1]["if"]==exact
+    assert src[attach]["env"]["NW23_COMPARISON"]=="${{ "+exact+" }}"
+    assert src[attach]["run"].count("cmake --build --preset nw07-release")==1
+    assert "if ($env:NW23_COMPARISON -ceq 'true') {" in src[attach]["run"]
+    assert src[attach]["run"].count("$cubeTargets += 'nw_cube_dxr_compare_2160p'")==1
+    assert "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets" in src[attach]["run"]
+    assert "--target @cubeTargets --parallel 2" in src[attach]["run"]
+    assert "--assets build/cube-assets-2160p" in src[prepare]["run"]
+    assert "cmake" not in src[prepare]["run"]+src[build]["run"]
+    assert src[build]["run"].index("nw21_uhd_production_identity.py") < src[build]["run"].index(
+        "nw23_dxr.py seal") < src[build]["run"].index("-SelfTest") < src[build]["run"].index("-VerifyBundle")
+    assert src[build+1]["with"]==dict(name="the-cube-nw23-dxr-${{ github.event.pull_request.head.sha }}",
+        path="build/cube-nw23-dxr-delivery/",**{"if-no-files-found":"error","retention-days":7})
+    assert plan(["tools/nw23_ray_sources.py"])["cube_player"]
 
 
 def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine_coverage(tmp_path):

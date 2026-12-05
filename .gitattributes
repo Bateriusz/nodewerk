@@ -202,3 +202,12 @@ tools/run-nw21-whole-uhd.ps1 text eol=lf
 # Byte-stable native UHD production promotion.
 tools/nw21_whole_uhd_promotion.py text eol=lf
 tests/test_nw20_whole_uhd_promotion.py text eol=lf
+
+# NW-23 optional exact Windows Common/DXR comparison.
+tools/nw23_*.py text eol=lf
+tools/run-nw23-dxr.ps1 text eol=lf
+src/player/whole_film_dxr*.h text eol=lf
+src/cube/nw23_* text eol=lf
+docs/nw20/nw23-dxr-comparison.md text eol=lf
+tests/nw23_* text eol=lf
+tests/test_nw23_*.py text eol=lf

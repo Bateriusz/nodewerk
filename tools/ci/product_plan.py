@@ -45,6 +45,8 @@ NW20_CUBE_ONLY=(
     "src/cube/**", "tools/nw21*.py", "tests/test_nw21*.py", "tests/nw21*.cpp", "tests/nw21_post_split_software.py",
     "tests/nw21_post_primary_taps_software.py", "tests/nw21_post_ab_row_software.py", "tests/nw21_six_cue_software.py",
     "tools/nw20_composition.py", "tools/nw20_whole_film.py",
+    "tools/nw23_*.py", "tools/run-nw23-dxr.ps1", "tests/test_nw23_*.py", "tests/nw23_*",
+    "docs/nw20/nw23-dxr-comparison.md",
     "tools/nw20_player_assets.py", "tools/nw20_film_assembly.py",
     "shaders/nw20/**", "shaders/cube/**", "tests/test_nw20_*.py", "tests/nw20_whole_playback.cpp", "tests/nw20_whole_player.cpp",
 )
