@@ -391,18 +391,91 @@ def warp_fence_record(row):
 
 
 
+WARP_OBSERVATION_PREFIX="NW23_WARP_OBSERVATION="
+WARP_LATE_IO_PREFIX="NW23_WARP_LATE_IO="
+WARP_OBSERVATION_SKIPPED=WARP_OBSERVATION_PREFIX+"skipped reason:no_failed_frame_fence"
+WARP_OBSERVATION_RECORD=re.compile(
+    r"NW23_WARP_OBSERVATION=outcome:(?P<outcome>completed|early_event|complete_without_event|not_completed|"
+    r"wait_failed|device_removed) requested:(?P<target>[1-9][0-9]{0,19}) "
+    r"before:(?P<before>[0-9]{1,20}) after:(?P<after>[0-9]{1,20}) deadline_ms:30000 "
+    r"wait:(?P<wait>0x[0-9A-F]{8}|na) elapsed_us:(?P<elapsed>[0-9]{1,20}|na) "
+    r"win32:(?P<win32>0x[0-9A-F]{8}|na) removed:0x(?P<removed>[0-9A-F]{8})"
+)
+WARP_LATE_READBACK=re.compile(
+    r"NW23_WARP_LATE_IO=stage:readback exit:(0|10|33|34|50|51|52|60|61) "
+    r"bytes:([0-9]{1,20}) rgba32f_sha256:([a-f0-9]{64}|na)"
+)
+WARP_LATE_RETIRE=re.compile(r"NW23_WARP_LATE_IO=stage:retire exit:(0|50|51|52|61)")
+WARP_FAILURE_PREFIXES=(WARP_FENCE_PREFIX,WARP_OBSERVATION_PREFIX,WARP_LATE_IO_PREFIX)
+
+
+def warp_observation(row, target):
+    match=WARP_OBSERVATION_RECORD.fullmatch(row)
+    if not match:
+        return None
+    r=match.groupdict()
+    before,after,requested=(int(r[x]) for x in ("before","after","target"))
+    maximum=(1<<64)-1
+    elapsed=r["elapsed"]
+    if (requested!=target or max(before,after,requested)>maximum
+            or (elapsed!="na" and int(elapsed)>maximum)):
+        return None
+    wait=r["wait"]
+    removed=before==maximum or after==maximum or int(r["removed"],16)>=1<<31
+    if wait=="na" and (not removed or elapsed!="na"):
+        return None
+    if (wait=="0xFFFFFFFF")!=(r["win32"]!="na"):
+        return None
+    if removed:
+        expected="device_removed"
+    elif wait=="0x00000000":
+        expected="completed" if after>=requested else "early_event"
+    elif wait=="0x00000102":
+        expected="complete_without_event" if after>=requested else "not_completed"
+    else:
+        expected="wait_failed"
+    return expected if r["outcome"]==expected else None
+
+
+def warp_late_readback(row):
+    match=WARP_LATE_READBACK.fullmatch(row)
+    if not match:
+        return False
+    status,size,image_hash=match.groups()
+    if status=="0":
+        return int(size)==3840*2160*16 and image_hash!="na"
+    return int(size)<1<<64 and image_hash=="na"
+
+
 def probe_excerpt(output):
     if isinstance(output,bytes):
         output=output.decode("utf-8",errors="replace")
     output=output or ""
     rows=output[-16384:].splitlines()
     known=[]
-    observed_fence=False
+    observed_fence=None
+    observation=None
+    late_io=0
     for row in rows[-64:]:
         if row.startswith(WARP_FENCE_PREFIX):
-            if not observed_fence and warp_fence_record(row):
+            if observed_fence is None and warp_fence_record(row):
                 known.append(row)
-                observed_fence=True
+                observed_fence=WARP_FENCE_RECORD.fullmatch(row)
+        elif row.startswith(WARP_OBSERVATION_PREFIX):
+            if observation is None and row==WARP_OBSERVATION_SKIPPED:
+                observation="skipped"
+                known.append(row)
+            elif observation is None and observed_fence and observed_fence["outcome"]=="timeout":
+                observation=warp_observation(row,int(observed_fence["requested"]))
+                if observation:
+                    known.append(row)
+        elif row.startswith(WARP_LATE_IO_PREFIX):
+            if observation=="completed" and late_io==0 and warp_late_readback(row):
+                known.append(row)
+                late_io=1
+            elif observation=="completed" and late_io==1 and WARP_LATE_RETIRE.fullmatch(row):
+                known.append(row)
+                late_io=2
         elif PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER:
             known.append(row)
         elif failed:=PROBE_FAILURE.fullmatch(row):
@@ -446,6 +519,8 @@ def linked_probe(exe,switch,timeout):
 
 def verify_warp_fallback(exe):
     switch="--nw23-verify-fallback"
+    # Preserve the hard outer deadline. The failure-only observation adds a
+    # single 30 s wait inside it; the actual frame and copy each still use 5 s.
     result=linked_probe(exe,switch,90)
     expected=("NW23_WARP_PHASE=initialize",
               "NW23_FALLBACK=requested:auto reason:optional_capability_unsupported exit:24",
@@ -455,7 +530,7 @@ def verify_warp_fallback(exe):
               "NW23_DXR_FALLBACK=verified hardware:not_run")
     prefixes=tuple({row.split("=",1)[0]+"=" for row in expected})
     found=tuple(row for row in result.stdout.splitlines() if row.startswith(prefixes))
-    if found!=expected or any(line.startswith(WARP_FENCE_PREFIX)
+    if found!=expected or any(line.startswith(WARP_FAILURE_PREFIXES)
                               for output in (result.stdout,result.stderr) for line in output.splitlines()):
         fail_linked_probe(switch,"missing or inconsistent headless WARP Common fallback evidence",
                           result.stdout,result.stderr)

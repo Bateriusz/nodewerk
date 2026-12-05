@@ -893,6 +893,9 @@ struct PlatformState {
 
     ID3D12Fence* fence = nullptr;
     HANDLE fence_event = nullptr;
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::uint64_t nw23_timed_out_frame_fence = 0u;
+#endif
 
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     ID3D12InfoQueue* info_queue = nullptr;
@@ -970,6 +973,85 @@ void ReportNw23WarpFence(ID3D12Fence* fence, ID3D12Device* device, std::uint64_t
                  static_cast<unsigned>(caps.windows_build_number), Nw23NumericDriver(caps.driver_version));
     std::fflush(stderr);
 }
+DWORD Nw23WaitFenceEvent(HANDLE fence_event, DWORD timeout_ms, Nw23WarpFenceTrace* trace) noexcept {
+    LARGE_INTEGER start{}, stop{}, frequency{};
+    const bool timed = trace && ::QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0 &&
+                       ::QueryPerformanceCounter(&start);
+    const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+    if (trace) {
+        if (wait_result == WAIT_FAILED) trace->win32 = ::GetLastError();
+        trace->wait_called = true;
+        trace->wait = wait_result;
+        trace->outcome = wait_result == WAIT_TIMEOUT ? "timeout" :
+                         wait_result == WAIT_FAILED ? "wait_failed" :
+                         wait_result == WAIT_OBJECT_0 ? "signaled" : "unexpected";
+        if (timed && ::QueryPerformanceCounter(&stop) && start.QuadPart >= 0 &&
+            stop.QuadPart >= start.QuadPart) {
+            const double us = 1'000'000.0 * static_cast<double>(stop.QuadPart - start.QuadPart) /
+                              static_cast<double>(frequency.QuadPart);
+            if (us < 9'007'199'254'740'992.0) { // integer-exact binary64 range
+                trace->timed = true;
+                trace->elapsed_us = static_cast<std::uint64_t>(us);
+            }
+        }
+    }
+    return wait_result;
+}
+
+constexpr DWORD kNw23WarpObservationMs = 30000u;
+struct Nw23WarpObservation {
+    const char* outcome = "device_removed";
+    std::uint64_t before{}, after{};
+    HRESULT removed = S_OK;
+    Nw23WarpFenceTrace trace{};
+    bool completed = false;
+};
+
+Nw23WarpObservation ObserveNw23RegisteredFence(ID3D12Fence& fence, ID3D12Device& device,
+                                              HANDLE event, std::uint64_t target) noexcept {
+    Nw23WarpObservation seen;
+    seen.before = seen.after = fence.GetCompletedValue();
+    seen.removed = device.GetDeviceRemovedReason();
+    if (seen.before == UINT64_MAX || FAILED(seen.removed)) return seen;
+    // Keep the original successful SetEventOnCompletion registration. The
+    // first wait timed out, so the existing auto-reset event was not consumed.
+    // Re-registering it would risk a second notification during readback.
+    const DWORD wait = Nw23WaitFenceEvent(event, kNw23WarpObservationMs, &seen.trace);
+    seen.after = fence.GetCompletedValue();
+    seen.removed = device.GetDeviceRemovedReason();
+    if (seen.after == UINT64_MAX || FAILED(seen.removed)) return seen;
+    if (wait == WAIT_OBJECT_0 && seen.after >= target) {
+        seen.outcome = "completed";
+        seen.completed = true;
+    } else if (wait == WAIT_OBJECT_0) {
+        seen.outcome = "early_event";
+    } else if (wait == WAIT_TIMEOUT) {
+        seen.outcome = seen.after >= target ? "complete_without_event" : "not_completed";
+    } else {
+        seen.outcome = "wait_failed";
+    }
+    return seen;
+}
+
+void ReportNw23WarpObservation(std::uint64_t target, const Nw23WarpObservation& seen) noexcept {
+    char wait[11]="na", win32[11]="na", elapsed[21]="na";
+    if (seen.trace.wait_called) {
+        std::snprintf(wait, sizeof(wait), "0x%08X", static_cast<unsigned>(seen.trace.wait));
+        if (seen.trace.wait == WAIT_FAILED)
+            std::snprintf(win32, sizeof(win32), "0x%08X", static_cast<unsigned>(seen.trace.win32));
+    }
+    if (seen.trace.timed)
+        std::snprintf(elapsed, sizeof(elapsed), "%llu", static_cast<unsigned long long>(seen.trace.elapsed_us));
+    std::fprintf(stderr,
+                 "NW23_WARP_OBSERVATION=outcome:%s requested:%llu before:%llu after:%llu "
+                 "deadline_ms:%lu wait:%s elapsed_us:%s win32:%s removed:0x%08X\n",
+                 seen.outcome, static_cast<unsigned long long>(target),
+                 static_cast<unsigned long long>(seen.before), static_cast<unsigned long long>(seen.after),
+                 static_cast<unsigned long>(kNw23WarpObservationMs), wait, elapsed, win32,
+                 static_cast<unsigned>(seen.removed));
+    std::fflush(stderr);
+}
+
 #endif
 
 ExitCode WaitForFenceValue(ID3D12Fence* fence,
@@ -1011,29 +1093,9 @@ ExitCode WaitForFenceValue(ID3D12Fence* fence,
         return ExitCode::GpuSubmissionFailed;
     }
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
-    LARGE_INTEGER start{}, stop{}, frequency{};
-    const bool timed = trace && ::QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0 &&
-                       ::QueryPerformanceCounter(&start);
-#endif
+    const DWORD wait_result = Nw23WaitFenceEvent(fence_event, timeout_ms, trace);
+#else
     const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
-#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
-    if (trace) {
-        if (wait_result == WAIT_FAILED) trace->win32 = ::GetLastError();
-        trace->wait_called = true;
-        trace->wait = wait_result;
-        trace->outcome = wait_result == WAIT_TIMEOUT ? "timeout" :
-                         wait_result == WAIT_FAILED ? "wait_failed" :
-                         wait_result == WAIT_OBJECT_0 ? "signaled" : "unexpected";
-        if (timed && ::QueryPerformanceCounter(&stop) && start.QuadPart >= 0 &&
-            stop.QuadPart >= start.QuadPart) {
-            const double us = 1'000'000.0 * static_cast<double>(stop.QuadPart - start.QuadPart) /
-                              static_cast<double>(frequency.QuadPart);
-            if (us < 9'007'199'254'740'992.0) { // integer-exact binary64 range
-                trace->timed = true;
-                trace->elapsed_us = static_cast<std::uint64_t>(us);
-            }
-        }
-    }
 #endif
     if (wait_result == WAIT_TIMEOUT) {
         return ExitCode::ExecutionFenceTimeout;
@@ -1637,6 +1699,27 @@ ExitCode PackagePlayer::VerifyWholeFilmDxrRoot(const package::Package& selectedP
     (void)selectedPackage;
     return ExitCode::OptionalFeatureUnsupported;
 #endif
+}
+
+bool PackagePlayer::ObserveNw23TimedOutWarpFrame() {
+#if defined(_WIN32)
+    auto* const state = platform_.get();
+    if (state && initialized_ && last_exit_ == ExitCode::ExecutionFenceTimeout && frames_rendered_ == 0u &&
+        config_.disable_whole_film_dxr_for_testing && config_.headless && config_.allow_software_adapter &&
+        config_.diagnostic_software_adapter_only && !whole_dxr_requested_) {
+        const auto target = std::exchange(state->nw23_timed_out_frame_fence, 0u);
+        if (target && !state->frames.empty() && state->frames.front().fence_value == target &&
+            state->fence && state->device && state->fence_event) {
+            const auto seen = ObserveNw23RegisteredFence(*state->fence, *state->device, state->fence_event, target);
+            ReportNw23WarpObservation(target, seen);
+            if (seen.completed) state->frames.front().fence_value = 0u;
+            return seen.completed;
+        }
+    }
+    std::fputs("NW23_WARP_OBSERVATION=skipped reason:no_failed_frame_fence\n", stderr);
+    std::fflush(stderr);
+#endif
+    return false;
 }
 
 bool PackagePlayer::SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept {
@@ -5639,6 +5722,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     "unavailable", "renderAtTick",
                     "frame execution requires an initialized direct queue");
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    state->nw23_timed_out_frame_fence = 0u;
+#endif
     const std::size_t slot_index =
         static_cast<std::size_t>(frames_rendered_ % frames_in_flight_);
     auto& frame = state->frames[slot_index];
@@ -7335,8 +7421,13 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         );
         if (wait != ExitCode::Success) {
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
-            if (warp_control)
+            if (warp_control) {
+                if (wait == ExitCode::ExecutionFenceTimeout && warp_trace.wait_called &&
+                    warp_trace.wait == WAIT_TIMEOUT && warp_trace.event_called &&
+                    SUCCEEDED(warp_trace.event_hr) && slot_index == 0u && frames_rendered_ == 0u)
+                    state->nw23_timed_out_frame_fence = fence_value;
                 ReportNw23WarpFence(state->fence, state->device, fence_value, kFenceTimeoutMs, warp_trace, capabilities_);
+            }
 #endif
             return Fail(wait, "gpu_execution", "fence_wait_failed", "fence",
                         "completed", "timeout_or_failure", "renderAtTick",

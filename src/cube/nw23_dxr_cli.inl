@@ -110,6 +110,29 @@ Status startDxr(std::unique_ptr<Player>& selected,const nw::player::PlayerConfig
     return Status::Success;
 }
 
+int reportFailedNw23WarpFrame(Player& player,const DxrMedia& opt,Status original) {
+    const int failed = graphicsFailure(player,"nw23_warp_common_frame",original,0,0);
+    if (original != Status::ExecutionFenceTimeout || !player.ObserveNw23TimedOutWarpFrame())
+        return failed;
+
+    // The failed frame is already submitted; run only readback and cleanup,
+    // never a retry. Preserve its original exit even if these succeed.
+    std::vector<std::uint8_t> pixels;
+    auto readback = reportDxrFrame(player,opt,0u,0u,false,false)
+        ? player.readbackPresentedOutput(&pixels) : Status::ComputeVerificationFailed;
+    constexpr auto expected_bytes = kProfile.w*kProfile.h*16u;
+    if (readback == Status::Success && pixels.size() != expected_bytes)
+        readback = Status::ComputeVerificationFailed;
+    const auto hash = readback == Status::Success ? nw::package::Sha256Hex(pixels) : "na";
+    std::fprintf(stderr,"NW23_WARP_LATE_IO=stage:readback exit:%d bytes:%zu rgba32f_sha256:%s\n",
+                 static_cast<int>(readback),pixels.size(),hash.c_str());
+    std::fflush(stderr);
+    const auto retired = player.shutdown();
+    std::fprintf(stderr,"NW23_WARP_LATE_IO=stage:retire exit:%d\n",static_cast<int>(retired));
+    std::fflush(stderr);
+    return failed;
+}
+
 int verifyDxrFallback(const Media& media,const DxrMedia& opt){
     nw::player::PlayerConfig config;
     config.width=kWidth; config.height=kHeight; config.create_window=false; config.visible_window=false;
@@ -129,7 +152,7 @@ int verifyDxrFallback(const Media& media,const DxrMedia& opt){
     if(!fellBack || selected->whole_film_dxr_active()) return static_cast<int>(Status::ComputeVerificationFailed);
     trace("frame");
     const auto frame=selected->renderAtTick(0);
-    if(frame!=Status::Success) return graphicsFailure(*selected,"nw23_warp_common_frame",frame,0,0);
+    if(frame!=Status::Success) return reportFailedNw23WarpFrame(*selected,opt,frame);
     if(!reportDxrFrame(*selected,opt,0u,0u,false,false)) return static_cast<int>(Status::ComputeVerificationFailed);
     trace("readback");
     std::vector<std::uint8_t> pixel;

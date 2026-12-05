@@ -194,6 +194,9 @@ public:
     // Windows offline asset verifier: serialize the exact root without
     // opening a graphics device, window, GPU queue or acceleration build.
     static ExitCode VerifyWholeFilmDxrRoot(const package::Package& package);
+    // Hosted WARP only: consume the exact first-frame timeout's existing
+    // fence registration once. This never repairs that frame's exit status.
+    bool ObserveNw23TimedOutWarpFrame();
     bool whole_film_dxr_active() const noexcept { return initialized_ && whole_dxr_ready_; }
     std::uint32_t whole_film_dxr_last_dispatch_count() const noexcept { return whole_dxr_count_; }
     std::span<const std::uint32_t> whole_film_dxr_last_shader_ids() const noexcept {
