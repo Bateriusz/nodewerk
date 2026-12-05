@@ -172,8 +172,120 @@ def test_admitted_editable_routes_and_utf8_paths(tmp_path):
 
 
 
+FENCE_ROW=("NW23_WARP_FENCE=phase:frame outcome:timeout requested:8 before:7 after:7 deadline_ms:5000 "
+           "wait:0x00000102 elapsed_us:5000019 event_hr:0x00000000 win32:na removed:0x00000000 "
+           "vendor:00001414 device:0000008C build:26100 driver:31.0.15.8")
+
+
+def check_native_warp_fence_trace(tmp_path):
+    """Compile the real Win32 wait/receipt bodies against deterministic API stand-ins."""
+    cxx=shutil.which("c++") or shutil.which("clang++")
+    if not cxx or sys.platform=="win32":
+        return # Actual MSVC and native fence in hosted Windows rather than stand-ins.
+    text=(ROOT/"src/player/package_player.cpp").read_text(encoding="utf-8")
+    a=text.rindex("#if defined(NW23_WHOLE_FILM_DXR)",0,text.index("struct Nw23WarpFenceTrace"))
+    b=text.index("\n#if NW_PACKAGE_PLAYER_D3D12_VALIDATION",a)
+    block=text[a:b]
+    program=tmp_path/"fence_trace.cpp"
+    binary=tmp_path/"fence_trace"
+    program.write_text(r"""#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+using HANDLE=void*;
+using DWORD=std::uint32_t;
+using HRESULT=std::int32_t;
+constexpr HRESULT S_OK=0;
+constexpr bool FAILED(HRESULT hr){return hr<0;}
+constexpr DWORD WAIT_FAILED=0xffffffffu,WAIT_TIMEOUT=0x102u,WAIT_OBJECT_0=0;
+enum class ExitCode { Success, GpuSubmissionFailed, DeviceRemoved, ExecutionFenceTimeout };
+struct LARGE_INTEGER { long long QuadPart=0; };
+static DWORD observed=WAIT_TIMEOUT;
+static unsigned waits=0,counters=0;
+static bool have_clock=true;
+static int QueryPerformanceFrequency(LARGE_INTEGER* v){v->QuadPart=1000000;return have_clock;}
+static int QueryPerformanceCounter(LARGE_INTEGER* v){
+    v->QuadPart=(++counters&1u)?100:5000119;return 1;
+}
+static DWORD WaitForSingleObject(HANDLE h,DWORD ms){assert(h && ms==5000);++waits;return observed;}
+static DWORD GetLastError(){assert(counters&1u);return 6;}
+struct ID3D12Fence {
+    std::uint64_t before=7,after=7;
+    HRESULT armed=S_OK;
+    unsigned reads=0,events=0;
+    std::uint64_t GetCompletedValue(){return reads++?after:before;}
+    HRESULT SetEventOnCompletion(std::uint64_t requested,HANDLE h){
+        assert(requested==8 && h); ++events;return armed;
+    }
+};
+struct ID3D12Device {
+    HRESULT removed=S_OK;
+    HRESULT GetDeviceRemovedReason(){return removed;}
+};
+struct QueriedAdapterCapabilities {
+    unsigned vendor_id=0x1414,device_id=0x008c,windows_build_number=26100;
+    std::string driver_version="31.0.15.8";
+};
+""" + block + r"""
+int main() {
+    int event=1;
+    ID3D12Fence fence;
+    ID3D12Device device;
+    QueriedAdapterCapabilities caps;
+    auto run=[&](ExitCode expected) {
+        Nw23WarpFenceTrace trace;
+        assert(WaitForFenceValue(&fence,8,&event,5000,&trace)==expected);
+        assert(fence.reads==1); // No second observation before the existing decision.
+        if(expected!=ExitCode::Success)
+            ReportNw23WarpFence(&fence,&device,8,5000,trace,caps);
+    };
+    run(ExitCode::ExecutionFenceTimeout);
+    assert(waits==1 && counters==2 && fence.events==1 && fence.reads==2);
+    fence={};fence.after=8;run(ExitCode::ExecutionFenceTimeout); // elapsed deadline cannot be turned into PASS
+    fence={};fence.after=UINT64_MAX;device.removed=static_cast<HRESULT>(0x887A0005u);
+    run(ExitCode::ExecutionFenceTimeout);
+    fence={};fence.before=UINT64_MAX;run(ExitCode::DeviceRemoved);
+    fence={};fence.armed=static_cast<HRESULT>(0x80070057u);
+    run(ExitCode::GpuSubmissionFailed);assert(fence.events==1);
+    observed=WAIT_FAILED;fence={};caps.driver_version="C:/Users/private/driver";
+    run(ExitCode::GpuSubmissionFailed);
+    observed=WAIT_TIMEOUT;fence={};have_clock=false;caps.driver_version="65536.0.0.0";
+    run(ExitCode::ExecutionFenceTimeout);
+    observed=WAIT_OBJECT_0;fence={};run(ExitCode::Success);
+    // Non-probe calls in the optional binary do not sample QPC or read back.
+    observed=WAIT_TIMEOUT;fence={};
+    const auto counter_count=counters;
+    assert(WaitForFenceValue(&fence,8,&event,5000)==ExitCode::ExecutionFenceTimeout);
+    assert(counters==counter_count && fence.reads==1 && fence.events==1);
+}
+""",encoding="utf-8",newline="\n")
+    subprocess.run([cxx,"-std=c++20","-Wall","-Wextra","-Werror","-Wshadow","-DNW23_WHOLE_FILM_DXR=1",
+                    str(program),"-o",str(binary)],check=True,capture_output=True,text=True)
+    result=subprocess.run([binary],check=True,capture_output=True,text=True)
+    rows=result.stderr.splitlines()
+    assert len(rows)==7 and rows[0]==FENCE_ROW and all(dxr.warp_fence_record(row) for row in rows)
+    assert "after:8" in rows[1] and "outcome:timeout" in rows[1]
+    assert "after:18446744073709551615" in rows[2] and "removed:0x887A0005" in rows[2]
+    assert "outcome:removed_before" in rows[3] and "elapsed_us:na" in rows[3]
+    assert "outcome:event_failed" in rows[4] and "event_hr:0x80070057" in rows[4]
+    assert "outcome:wait_failed" in rows[5] and "win32:0x00000006" in rows[5] and rows[5].endswith("driver:na")
+    assert "elapsed_us:na" in rows[6] and rows[6].endswith("driver:na")
+
+
+
 def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_evidence(tmp_path,monkeypatch):
-    """Both the Windows exit and the known phase survive the sealed child boundary."""
+    """The actual wait evidence survives exactly, while malformed data never escapes."""
+    check_native_warp_fence_trace(tmp_path)
+    for malformed in (FENCE_ROW.replace("driver:31.0.15.8","driver:C:/Users/private-driver"),
+                      FENCE_ROW.replace("driver:31.0.15.8","driver:65536.0.15.8"),
+                      FENCE_ROW.replace("after:7","after:18446744073709551616"),
+                      FENCE_ROW.replace("wait:0x00000102","wait:0x00000000"),
+                      FENCE_ROW.replace("deadline_ms:5000","deadline_ms:90000"),
+                      FENCE_ROW.replace("outcome:timeout","outcome:wait_failed"),
+                      FENCE_ROW+" ::error::private-injection"):
+        assert not dxr.warp_fence_record(malformed)
+        assert dxr.probe_excerpt(malformed)=="[no recognized records]"
+    assert dxr.probe_excerpt(FENCE_ROW+"\n"+FENCE_ROW)==FENCE_ROW
     exe=tmp_path/"comparison.exe"
     output=("NW23_CUE_ROUTE=cue:0 route:world\n"
             "NW23_WARP_PHASE=initialize\nNW23_BACKEND=requested:auto actual:common\n"
@@ -185,7 +297,7 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
             "NW23_STARTUP_FAILURE=phase:root op:create id:1 exit:41 hr:0x80070057 removed:0x00000000\n"
             "NW23_STARTUP_FAILURE=phase:root op:private id:1 exit:41 hr:0x80070057 removed:0x00000000\n"
             "NW20_GRAPHICS_ADAPTER=vendor:1414 device:008C driver:private-driver build:26100\n"
-            "::error::private-injection\n")
+            "::error::private-injection\n"+FENCE_ROW+"\n")
     calls=[]
     def failed(cmd,**kwargs):
         calls.append((cmd,kwargs))
@@ -199,6 +311,7 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
     assert "child returned exit 50" in text and "child stdout:" in text and "child stderr:" in text
     assert "NW23_WARP_PHASE=frame" in text and "phase:nw23_warp_common_frame exit:50(ExecutionFenceTimeout)" in text
     assert "category:gpu_execution code:fence_wait_failed stage:renderAtTick" in text
+    assert text.count(FENCE_ROW)==1
     assert "phase:root op:create id:1 exit:41 hr:0x80070057 removed:0x00000000" in text
     assert all(x not in text for x in ("private-","TestName",str(exe)))
 
@@ -224,6 +337,10 @@ def test_warp_seal_probe_requires_ordered_real_common_render_evidence(tmp_path,m
         monkeypatch.setattr(dxr.subprocess,"run",lambda cmd,**_k:
                             subprocess.CompletedProcess(cmd,exit_code,"\n".join(lines),""))
     set_result(expected);dxr.verify_warp_fallback(exe)
+    monkeypatch.setattr(dxr.subprocess,"run",lambda cmd,**_k:
+                        subprocess.CompletedProcess(cmd,0,"\n".join(expected),FENCE_ROW))
+    with pytest.raises(ValueError,match="inconsistent headless WARP"):
+        dxr.verify_warp_fallback(exe)
     set_result(expected,50)
     with pytest.raises(ValueError,match="child returned exit 50"):
         dxr.verify_warp_fallback(exe)

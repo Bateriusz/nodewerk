@@ -348,6 +348,47 @@ PROBE_FAILURE=re.compile(
     r'resource:[0-9]{1,4} phase:(nw23_warp_[a-z_]{1,40}) tick:[0-9]{1,10} '
     r'(?:cue_start:[0-9]{1,10} )?exit:([0-9]{1,3}\([A-Za-z]{1,50}\))'
 )
+WARP_FENCE_PREFIX="NW23_WARP_FENCE="
+WARP_FENCE_RECORD=re.compile(
+    r"NW23_WARP_FENCE=phase:frame outcome:(?P<outcome>invalid|removed_before|event_failed|timeout|wait_failed|unexpected) "
+    r"requested:(?P<requested>[1-9][0-9]{0,19}) "
+    r"before:(?P<before>[0-9]{1,20}|na) after:(?P<after>[0-9]{1,20}|na) deadline_ms:5000 "
+    r"wait:(?P<wait>0x[0-9A-F]{8}|na) elapsed_us:(?P<elapsed>[0-9]{1,20}|na) "
+    r"event_hr:(?P<event>0x[0-9A-F]{8}|na) win32:(?P<win32>0x[0-9A-F]{8}|na) "
+    r"removed:(?:0x[0-9A-F]{8}|na) vendor:[0-9A-F]{8} device:[0-9A-F]{8} build:(?P<build>[0-9]{1,10}) "
+    r"driver:(?P<driver>(?:[0-9]{1,5}\.){3}[0-9]{1,5}|na)"
+)
+
+
+def warp_fence_record(row):
+    match=WARP_FENCE_RECORD.fullmatch(row)
+    if not match:
+        return False
+    r=match.groupdict()
+    ints={k:None if r[k]=="na" else int(r[k]) for k in ("requested","before","after","elapsed")}
+    maximum=(1<<64)-1
+    if (any(v is not None and v>maximum for v in ints.values()) or int(r["build"])>=1<<32
+            or (r["driver"]!="na" and any(int(part)>65535 for part in r["driver"].split(".")))):
+        return False
+    outcome=r["outcome"]
+    if outcome in {"invalid","removed_before","event_failed"}:
+        if r["wait"]!="na" or r["win32"]!="na" or ints["elapsed"] is not None:
+            return False
+        if outcome=="invalid":
+            return ints["before"] is None and r["event"]=="na"
+        if outcome=="removed_before":
+            return ints["before"]==maximum and r["event"]=="na"
+        return (ints["before"] is not None and ints["before"]<ints["requested"]
+                and r["event"]!="na" and int(r["event"],16)>=1<<31)
+    if (ints["before"] is None or ints["before"]>=ints["requested"] or r["event"]=="na"
+            or int(r["event"],16)>=1<<31):
+        return False
+    if outcome=="timeout":
+        return r["wait"]=="0x00000102" and r["win32"]=="na"
+    if outcome=="wait_failed":
+        return r["wait"]=="0xFFFFFFFF" and r["win32"]!="na"
+    return r["wait"] not in {"na","0x00000000","0x00000102","0xFFFFFFFF"} and r["win32"]=="na"
+
 
 
 def probe_excerpt(output):
@@ -356,8 +397,13 @@ def probe_excerpt(output):
     output=output or ""
     rows=output[-16384:].splitlines()
     known=[]
+    observed_fence=False
     for row in rows[-64:]:
-        if PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER:
+        if row.startswith(WARP_FENCE_PREFIX):
+            if not observed_fence and warp_fence_record(row):
+                known.append(row)
+                observed_fence=True
+        elif PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER:
             known.append(row)
         elif failed:=PROBE_FAILURE.fullmatch(row):
             known.append(f"NW20_GRAPHICS_FAILURE=phase:{failed[1]} exit:{failed[2]}")
@@ -409,7 +455,8 @@ def verify_warp_fallback(exe):
               "NW23_DXR_FALLBACK=verified hardware:not_run")
     prefixes=tuple({row.split("=",1)[0]+"=" for row in expected})
     found=tuple(row for row in result.stdout.splitlines() if row.startswith(prefixes))
-    if found!=expected:
+    if found!=expected or any(line.startswith(WARP_FENCE_PREFIX)
+                              for output in (result.stdout,result.stderr) for line in output.splitlines()):
         fail_linked_probe(switch,"missing or inconsistent headless WARP Common fallback evidence",
                           result.stdout,result.stderr)
 
