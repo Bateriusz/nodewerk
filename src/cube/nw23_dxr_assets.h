@@ -169,12 +169,12 @@ inline bool topology(Bytes scene,ExpectedCue& cue){
     }
     return true;
 }
-inline bool fitRoutes(std::span<ExpectedCue> cues){
+inline bool fitRoutes(std::span<ExpectedCue> routeCandidates){
     std::uint64_t totalWorld=0;
-    for(const auto& cue:cues) totalWorld+=cue.worldBoxes;
+    for(const auto& cue:routeCandidates) totalWorld+=cue.worldBoxes;
     if(totalWorld>kMaxDxrBoxes) return false;
     auto boxes=kMaxDxrBoxes-static_cast<std::uint32_t>(totalWorld),words=kMaxDxrWords;
-    for(auto& cue:cues){
+    for(auto& cue:routeCandidates){
         if(cue.route!=RayRoute::PartitionFine) continue;
         const auto n=cue.parents.size();
         if(n>boxes || n>words){
