@@ -29,23 +29,54 @@ def test_audition_routes_only_changed_tracks_and_shared_dependencies():
 
 
 def test_audition_requires_main_same_repository_and_exact_parents(monkeypatch, tmp_path):
-    base, head, merge = ("a"*40, "b"*40, "c"*40)
-    event = {"repository":{"full_name":"source/r"}, "pull_request":{
-        "base":{"ref":"main","sha":base,"repo":{"full_name":"source/r"}},
-        "head":{"sha":head,"repo":{"full_name":"source/r"}}}}
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args]).decode().strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
     folder = tmp_path / "productions/nw24"
     folder.mkdir(parents=True)
     (folder / "audition.v1.json").write_text("{}")
+    git("add", "--", "productions/nw24/audition.v1.json")
+    empty = git("mktree")
+    tree = git("write-tree")
+
+    def commit(tr, message, *parents):
+        return git("commit-tree", tr, "-m", message, *[x for p in parents for x in ("-p",p)])
+
+    older = commit(empty, "advertised old main")
+    side = commit(empty, "merged side parent", older)
+    base = commit(empty, "actual main", older, side)
+    current = commit(empty, "main has advanced again", base)
+    head = commit(tree, "exact PR head", older)
+    merge = commit(tree, "trusted synthetic merge", base, head)
+    git("update-ref", "refs/remotes/origin/main", current)
+    git("checkout", "--detach", head)
+    event = {"repository":{"full_name":"source/r"}, "pull_request":{
+        "base":{"ref":"main","sha":base,"repo":{"full_name":"source/r"}},
+        "head":{"sha":head,"repo":{"full_name":"source/r"}}}}
     monkeypatch.setattr(audio, "ROOT", tmp_path)
-    answers = {("show","-s","--format=%P", merge):f"{base} {head}",
-               ("rev-parse","HEAD"):head, ("rev-parse","HEAD^{tree}"):"f"*40,
-               ("diff","--no-renames","--name-only","-z",base,merge):"productions/nw24/README.md\0"}
-    monkeypatch.setattr(audio, "git", lambda *args: answers[args].encode())
+
     assert audio.expected_plan(event, merge)["tracks"] == ["nw24"]
-    answers[("rev-parse","HEAD")] = base
-    reject(lambda: audio.expected_plan(event, merge))
-    answers[("rev-parse","HEAD")] = head
-    answers[("show","-s","--format=%P",merge)] = f"{head} {base}"
+    event["pull_request"]["base"]["sha"] = older
+    plan = audio.expected_plan(event, merge)
+    assert (plan["tracks"], plan["base"], plan["event_base"], plan["head"], plan["merge"], plan["tree"]) == (
+        ["nw24"], base, older, head, merge, tree)
+
+    # A side parent is an ancestor of main but not on the target's first-parent
+    # history. An advertised base that is ahead or unrelated also cannot pass.
+    reject(lambda: audio.expected_plan(event, commit(tree, "wrong base", side, head)))
+    reject(lambda: audio.expected_plan(event, commit(tree, "wrong head", base, side)))
+    reject(lambda: audio.expected_plan(event, commit(tree, "reversed", head, base)))
+    reject(lambda: audio.expected_plan(event, commit(tree, "three parents", base, head, older)))
+    for wrong_base in (current, side, commit(empty, "unrelated")):
+        event["pull_request"]["base"]["sha"] = wrong_base
+        reject(lambda: audio.expected_plan(event, merge))
+    event["pull_request"]["base"]["sha"] = older
+    git("checkout", "--detach", base)
     reject(lambda: audio.expected_plan(event, merge))
     event["pull_request"]["head"]["repo"]["full_name"] = "fork/r"
     reject(lambda: audio.expected_plan(event, merge))
@@ -129,7 +160,7 @@ def test_audition_download_rejects_foreign_receipt_and_extra_files(tmp_path, mon
     contract={"version":1,"manifest":"test.song.json","pcm_sha256":hashlib.sha256(pcm).hexdigest(),
               "nwas_sha256":"a"*64,"frames":4}
     (folder/"audition.v1.json").write_text(json.dumps(contract))
-    proof={"head":"b"*40,"base":"c"*40,"merge":"d"*40,"tree":"e"*40,"run_id":1,"run_attempt":2,
+    proof={"head":"b"*40,"base":"c"*40,"event_base":"a"*40,"merge":"d"*40,"tree":"e"*40,"run_id":1,"run_attempt":2,
            "tracks":["nw24"]}
     receipt = {**proof,"track":"nw24","manifest":"productions/nw24/test.song.json",
                "rate":48000,"channels":2,"bits":16,"frames":4,"clipped_samples":0,

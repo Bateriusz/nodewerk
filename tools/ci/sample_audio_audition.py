@@ -51,15 +51,25 @@ def expected_plan(event, merge_sha):
     repo = event["repository"]["full_name"]
     require(pr["base"]["ref"] == "main" and pr["base"]["repo"]["full_name"] == repo
             and pr["head"]["repo"]["full_name"] == repo, "not a same-repository PR to main")
-    base, head = pr["base"]["sha"], pr["head"]["sha"]
-    require(all(re.fullmatch(r"[a-f0-9]{40}", x) for x in (base, head, merge_sha)),
-            "invalid source identity")
+    event_base, head = pr["base"]["sha"], pr["head"]["sha"]
+    require(all(isinstance(x, str) and re.fullmatch(r"[a-f0-9]{40}", x)
+                for x in (event_base, head, merge_sha)), "invalid source identity")
     parents = git("show", "-s", "--format=%P", merge_sha).decode().split()
-    require(parents == [base, head], "synthetic merge has unexpected parents")
+    require(len(parents) == 2 and parents[1] == head,
+            "synthetic merge does not have the exact PR head as its second parent")
+    base = parents[0]
+    # GitHub can report the PR's original base in the event while the trusted
+    # runner merge already has a later main as its first parent. Accept only a
+    # forward movement on the authenticated target branch, never an arbitrary
+    # ancestor merged through a side branch or a wrong/ahead advertised base.
+    main_history = git("rev-list", "--first-parent", "refs/remotes/origin/main").decode().splitlines()
+    require(base in main_history, "synthetic merge first parent is not on origin/main")
+    require(event_base in main_history and main_history.index(event_base) >= main_history.index(base),
+            "event base is not on main at or before the synthetic merge base")
     require(git("rev-parse", "HEAD").decode().strip() == head, "not at event PR head")
     paths = git("diff", "--no-renames", "--name-only", "-z", base, merge_sha).decode().split("\0")
     registered = [t for t in TRACKS if (ROOT / "productions" / t / "audition.v1.json").is_file()]
-    return {"base": base, "head": head, "merge": merge_sha,
+    return {"base": base, "event_base": event_base, "head": head, "merge": merge_sha,
             "tree": git("rev-parse", "HEAD^{tree}").decode().strip(),
             "tracks": select(paths, registered)}
 
