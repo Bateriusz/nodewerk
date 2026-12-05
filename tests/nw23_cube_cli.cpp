@@ -137,9 +137,9 @@ void contract(){
     assert(command({"cube","--nw23-profile","common","7"}).action==Action::Profile);
     assert(command({"cube","--nw23-play","auto"}).action==Action::Play);
     assert(command({"cube","--nw23-verify-fallback"}).action==Action::Fallback);
-    assert(command({"cube","--nw23-verify-fallback-fhd"}).action==Action::FallbackFhd);
-    assert(command({"cube","--nw23-verify-fallback-fhd","arbitrary.nwp"}).action==Action::Invalid);
-    static_assert(kWarpFhdFixtureBytes==5979591u && kWarpFhdWidth*kWarpFhdHeight*16u==33177600u);
+    assert(command({"cube","--nw23-verify-fallback-smoke"}).action==Action::FallbackSmoke);
+    assert(command({"cube","--nw23-verify-fallback-smoke","arbitrary.nwp"}).action==Action::Invalid);
+    static_assert(kWarpSmokeWidth==64u && kWarpSmokeHeight==64u && kWarpSmokeBytes==65536u);
     assert(command({"cube","--verify-dxr-assets"}).action==Action::Assets);
     for(const auto* bad:{"","-1","22","42949672960","4,","1,,2"," 2","2x"})
         assert(command({"cube","--nw23-hash","dxr",bad}).action==Action::Invalid);
@@ -157,25 +157,27 @@ Vec read(const char* path){std::ifstream f(path,std::ios::binary);return {std::i
 int main(int argc,char** argv){
     contract();
 #ifdef NW23_VERIFY_EXPORTED
-    if(argc==3 && std::string_view(argv[1])=="--warp-fhd-pin"){
-        auto bytes=read(argv[2]);
-        if(!verifiedWarpFhdBytes(bytes)) return 5;
+    if(argc==3 && std::string_view(argv[1])=="--warp-smoke"){
+        const auto bytes=read(argv[2]);
+        if(bytes.empty() || bytes.size()>kWarpSmokePackageLimit) return 5;
         nw::package::Package package;
         std::vector<nw::package::Diagnostic> diagnostics;
         if(!nw::package::DecodePackage(bytes.data(),bytes.size(),package,diagnostics,true)) return 5;
-        std::vector<ExpectedCue> sequence;
-        if(!schedule(package,sequence) || sequence.size()!=15u) return 5;
+        if(package.shaders.size()!=1u || package.shaders[0].target!="cs_6_0" ||
+           package.resources.size()!=2u || package.resources[1].size_bytes!=kWarpSmokeBytes ||
+           package.root_signatures.size()!=1u || package.root_signatures[0].dword_cost!=5u ||
+           package.frame.size()!=5u || package.frame[3].opcode!="frame.dispatch" ||
+           package.frame[3].operands[0].u32!=256u || package.frame[4].opcode!="frame.present" ||
+           package.frame[4].operands[0].u32!=2u) return 5;
         bool width=false,height=false;
         for(const auto& parameter:package.parameters){
             if(parameter.name=="nw05.present.width")
-                width=parameter.value.size()==4u && le32(parameter.value,0)==kWarpFhdWidth;
+                width=parameter.value.size()==4u && le32(parameter.value,0)==kWarpSmokeWidth;
             if(parameter.name=="nw05.present.height")
-                height=parameter.value.size()==4u && le32(parameter.value,0)==kWarpFhdHeight;
+                height=parameter.value.size()==4u && le32(parameter.value,0)==kWarpSmokeHeight;
         }
         if(!width || !height) return 5;
-        bytes.back()^=1u;
-        if(verifiedWarpFhdBytes(bytes)) return 5;
-        std::cout<<"WARP_FHD_NATIVE_DECODE=verified extent:1920x1080 cues:15\n";
+        std::cout<<"WARP_SMOKE_NATIVE_DECODE=verified extent:64x64 dispatches:1 bytes:65536\n";
         return 0;
     }
     if(argc==3){

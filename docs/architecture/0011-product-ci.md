@@ -9,6 +9,8 @@ scheduled and manual regression run comprehensive coverage. Unknown files or
 unavailable diffs select comprehensive coverage. The only automatic verdict to
 require is **ci-verdict**. It consumes native Actions job outcomes and source-bound
 receipts. Do not infer a physical PASS from a hosted export or WARP result.
+All workflow changes must follow the [CI design contract](../ci/design-contract.md)
+and [CI preflight checklist](../ci/preflight.md).
 
 | Family | Portable obligation (single broad collection) | Additional actual native mode |
 |---|---|---|

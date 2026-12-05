@@ -251,6 +251,8 @@ separate physical evidence and `pending_unverified` until captured.
 [Product CI and artifact delivery](docs/architecture/0011-product-ci.md) documents
 the exact-source integration verdict, downloadable production player, manual
 build-only hardware packages, and separately authorized physical execution.
+Before changing CI, read the [CI design contract](docs/ci/design-contract.md) and
+complete the [contributor preflight checklist](docs/ci/preflight.md).
 
 ## NW-15 Original Procedural Films
 

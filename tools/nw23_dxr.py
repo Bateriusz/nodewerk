@@ -22,11 +22,14 @@ import nw20_whole_film as whole
 import nw21_whole_uhd_batch as evidence
 import nw21_whole_uhd_promotion as prior
 import nw23_ray_sources as rays
+import nw23_warp_fixture as warp
 import nwp_package as nwp
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools/ci"))
 import cube_delivery
+import payload
+import product_plan
 import nw21_uhd_production_identity as production_identity
 
 SCHEMA="nw23.dxr.comparison.v1"
@@ -37,21 +40,20 @@ COLLECTOR="run-nw23-dxr.ps1"
 RAY_ENTRIES={"CSMain","FilmSurfaceDofDepth"}
 PE_TYPE,PE_ID=257,101
 ROOT_SERIALIZER="NW23_ROOT_SERIALIZER=verified parameters:6 cost:11 hardware:not_run"
-WARP_FHD_SWITCH="--nw23-verify-fallback-fhd"
+WARP_SMOKE_SWITCH="--nw23-verify-fallback-smoke"
 WARP_UHD_READBACK_BYTES=3840*2160*16
-WARP_FHD_SHA256=production_identity.CAPTIONED_CONTROLS["1080p"]
-WARP_FHD_PACKAGE_BYTES=5979591
-WARP_FHD_WIDTH,WARP_FHD_HEIGHT=1920,1080
-WARP_FHD_READBACK_BYTES=WARP_FHD_WIDTH*WARP_FHD_HEIGHT*16
-WARP_FHD_FIXTURE=(f"NW23_WARP_FIXTURE=profile:1080p width:{WARP_FHD_WIDTH} height:{WARP_FHD_HEIGHT} "
-                  f"package_sha256:{WARP_FHD_SHA256} bytes:{WARP_FHD_PACKAGE_BYTES}")
-WARP_FHD_FRAME=f"NW23_WARP_FRAME=profile:1080p width:{WARP_FHD_WIDTH} height:{WARP_FHD_HEIGHT} tick:0 frames:1 dxr_dispatches:0"
-WARP_FHD_RETIRED="NW23_WARP_RETIRED=profile:1080p exit:0"
-WARP_FHD_READBACK=re.compile(
-    rf"NW23_WARP_READBACK=profile:1080p bytes:{WARP_FHD_READBACK_BYTES} rgba32f_sha256:([a-f0-9]{{64}})"
+WARP_SMOKE_FRAME=f"NW23_WARP_FRAME=role:native-smoke width:{warp.WIDTH} height:{warp.HEIGHT} tick:0 frames:1 dxr_dispatches:0"
+WARP_SMOKE_RETIRED="NW23_WARP_RETIRED=role:native-smoke exit:0"
+WARP_SMOKE_READBACK=f"NW23_WARP_READBACK=role:native-smoke bytes:{warp.OUTPUT_BYTES} sha256:{warp.ORACLE_SHA256}"
+WARP_SMOKE_ASSET=re.compile(
+    rf"NW23_WARP_FIXTURE=role:native-smoke width:{warp.WIDTH} height:{warp.HEIGHT} "
+    r"package_sha256:[a-f0-9]{64} bytes:[1-9][0-9]{0,4}"
 )
 WARP_FORCED_CAPABILITY=re.compile(r"NW23_DXR_CAPABILITY=sm65:([01]) tier11:([01]) device5:([01]) actual:([01]) forced_mask:1")
-WARP_FHD_FIXED=frozenset((WARP_FHD_FIXTURE,WARP_FHD_FRAME,WARP_FHD_RETIRED))
+WARP_SMOKE_FIXED=frozenset((WARP_SMOKE_FRAME,WARP_SMOKE_RETIRED,WARP_SMOKE_READBACK))
+PROOF_INPUT_ROLE="nw23-dxr-windows-input.v1"
+PROOF_OUTPUT_ROLE="nw23-dxr-verified-comparison.v1"
+PRODUCTION_PROOF="nw23-production-proof.json"
 # D3D_SHADER_REQUIRES_RAYTRACING_TIER_1_1 is the retail SFI0 bit.
 # Microsoft GetRequiresFlags, not the legacy Common-only validator label.
 RAY_TIER_1_1=0x00100000
@@ -67,9 +69,13 @@ BOX=struct.Struct("<6f")
 WORD=struct.Struct("<I")
 
 
+class ComparisonContractError(ValueError):
+    """Fixed source-defined contract language; no external values."""
+
+
 def require(ok,why):
     if not ok:
-        raise ValueError("NW-23: "+why)
+        raise ComparisonContractError("NW-23: "+why)
 
 
 def digest(data):
@@ -288,7 +294,8 @@ def write_resource_script(path,output):
     # absolute resource paths, even from a localized source or build folder.
     path.write_text('#pragma code_page(65001)\n'
         +f'100 RCDATA "{(output/"the_cube.nwp").resolve().as_posix()}"\n'
-        +f'{PE_ID} {PE_TYPE} "{(output/SIDE).resolve().as_posix()}"\n',encoding="utf-8",newline="\n")
+        +f'{PE_ID} {PE_TYPE} "{(output/SIDE).resolve().as_posix()}"\n'
+        +f'{warp.RESOURCE_ID} {warp.RESOURCE_TYPE} "{(output/warp.NAME).resolve().as_posix()}"\n',encoding="utf-8",newline="\n")
 
 
 def prepare(graph_path,assets,output,dxc,dev=False):
@@ -329,9 +336,16 @@ def prepare(graph_path,assets,output,dxc,dev=False):
         (stage/"the_cube.nwp").write_bytes(raw)
         (stage/SIDE).write_bytes(side)
         (stage/"cube_assets.h").write_bytes(cube_delivery._load(assets/"cube_assets.h",128*1024))
+        fixture,fixture_info=warp.build(binary,version,dev=dev)
+        (stage/warp.NAME).write_bytes(fixture)
+        with (stage/"nw23_warp_fixture_info.h").open("w",encoding="ascii",newline="\n") as header:
+            print("#pragma once",file=header)
+            print(f'inline constexpr char kNw23WarpSmokePackageSha256[]="{fixture_info["package_sha256"]}";',file=header)
+            print(f'inline constexpr std::size_t kNw23WarpSmokePackageBytes={len(fixture)}u;',file=header)
         write_resource_script(stage/"cube_assets.rc",output)
         data=dict(schema=SCHEMA,release=not dev,package=digest(raw),sidecar_sha256=digest(side),
                   score=digest(film.score),extent=list(extent),dxc=version,shader_slots=shader_rows,
+                  warp_fixture=fixture_info,
                   cases=[{k:v for k,v in c.items() if k not in {"boxes","partition","parents"}} for c in cases])
         require(len(cue_rows)==len(data["cases"]),"sidecar cue rows missing")
         (stage/MANIFEST).write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8",newline="\n")
@@ -412,6 +426,9 @@ WARP_LATE_IO_PREFIX="NW23_WARP_LATE_IO="
 WARP_TERMINAL_PREFIX="NW23_WARP_TERMINAL="
 WARP_TERMINAL_UNRESOLVED=WARP_TERMINAL_PREFIX+"policy:process_exit reason:unresolved_frame exit:50"
 WARP_TERMINAL_READBACK=WARP_TERMINAL_PREFIX+"policy:process_exit reason:unverified_readback exit:50"
+WARP_TERMINAL_PROBE_READBACK=WARP_TERMINAL_PREFIX+"policy:process_exit reason:unverified_probe_readback exit:"
+WARP_TERMINAL_PROBE_FRAME=WARP_TERMINAL_PREFIX+"policy:process_exit reason:unverified_probe_frame exit:"
+WARP_COPY_FAILURES={"50(ExecutionFenceTimeout)":"50","51(DeviceRemoved)":"51","52(GpuSubmissionFailed)":"52"}
 WARP_OBSERVATION_SKIPPED=WARP_OBSERVATION_PREFIX+"skipped reason:no_failed_frame_fence"
 WARP_OBSERVATION_RECORD=re.compile(
     r"NW23_WARP_OBSERVATION=outcome:(?P<outcome>completed|early_event|complete_without_event|not_completed|"
@@ -476,6 +493,8 @@ def probe_excerpt(output,*,expected_bytes=WARP_UHD_READBACK_BYTES):
     observation=None
     late_io=0
     readback_failed=False
+    probe_copy_failure=None
+    probe_frame_failure=None
     terminal=False
     for row in rows[-64:]:
         if row.startswith(WARP_FENCE_PREFIX):
@@ -502,13 +521,20 @@ def probe_excerpt(output,*,expected_bytes=WARP_UHD_READBACK_BYTES):
             if not terminal and (
                 (row==WARP_TERMINAL_UNRESOLVED and observation not in {None,"completed"})
                 or (row==WARP_TERMINAL_READBACK and observation=="completed" and late_io==1 and readback_failed)
+                or (probe_copy_failure and row==WARP_TERMINAL_PROBE_READBACK+probe_copy_failure)
+                or (probe_frame_failure and row==WARP_TERMINAL_PROBE_FRAME+probe_frame_failure)
             ):
                 known.append(row)
                 terminal=True
         elif (PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER
-              or row in WARP_FHD_FIXED or WARP_FHD_READBACK.fullmatch(row)):
+              or row in WARP_SMOKE_FIXED or WARP_SMOKE_ASSET.fullmatch(row)
+              or re.fullmatch(r"NW23_WARP_ORACLE_MISMATCH=bytes:65536 sha256:[0-9a-f]{64}",row)):
             known.append(row)
         elif failed:=PROBE_FAILURE.fullmatch(row):
+            if failed[1]=="nw23_warp_common_readback":
+                probe_copy_failure=WARP_COPY_FAILURES.get(failed[2])
+            if failed[1]=="nw23_warp_common_frame":
+                probe_frame_failure=WARP_COPY_FAILURES.get(failed[2])
             known.append(f"NW20_GRAPHICS_FAILURE=phase:{failed[1]} exit:{failed[2]}")
         elif row.startswith("NW_PLAYER_DIAGNOSTICS=") and len(row)<=4096:
             try:
@@ -529,10 +555,14 @@ def probe_excerpt(output,*,expected_bytes=WARP_UHD_READBACK_BYTES):
     return "\n".join(known) if known else ("[no recognized records]" if output else "[empty]")
 
 
+class LinkedProbeFailure(ValueError):
+    """Closed, sanitized action and child receipt lines only."""
+
+
 def fail_linked_probe(switch,reason,stdout=None,stderr=None):
-    expected_bytes=WARP_FHD_READBACK_BYTES if switch==WARP_FHD_SWITCH else WARP_UHD_READBACK_BYTES
+    expected_bytes=warp.OUTPUT_BYTES if switch==WARP_SMOKE_SWITCH else WARP_UHD_READBACK_BYTES
     excerpt=lambda stream:probe_excerpt(stream,expected_bytes=expected_bytes)
-    raise ValueError(f"{switch}: {reason}\nchild stdout:\n{excerpt(stdout)}"
+    raise LinkedProbeFailure(f"{switch}: {reason}\nchild stdout:\n{excerpt(stdout)}"
                      f"\nchild stderr:\n{excerpt(stderr)}") from None
 
 
@@ -549,102 +579,181 @@ def linked_probe(exe,switch,timeout,*,cwd=None):
     return result
 
 
-def warp_fallback_fixture(build,revision):
-    # Reuse the already-exported/staged ordinary FHD control. Check its
-    # upstream receipt and PE resource, not just a path or asserted digest.
-    directory=build/"cube-assets-1080p"
-    delivery=build/"cube-delivery-1080p"
-    require(all(p.is_dir() and not p.is_symlink() for p in (directory,delivery)),
-            "missing or linked ordinary FHD WARP fixture directories")
-    raw=cube_delivery._load(directory/cube_delivery.PACKAGE,WARP_FHD_PACKAGE_BYTES)
-    require(len(raw)==WARP_FHD_PACKAGE_BYTES and digest(raw)==WARP_FHD_SHA256,
-            "WARP Common fixture differs from the exact published FHD package")
-    image=cube_delivery._load(delivery/cube_delivery.PLAYER,cube_delivery.IMAGE_MAX)
-    receipt=json.loads(cube_delivery._load(delivery/cube_delivery.RECEIPT,64*1024))
-    fixture_binding={
-        "revision":revision,"id":"nw20.the_cube","render_profile":"1080p",
-        "render_extent":[WARP_FHD_WIDTH,WARP_FHD_HEIGHT],"render_output_bytes":WARP_FHD_READBACK_BYTES,
-        "package_sha256":WARP_FHD_SHA256,"package_bytes":WARP_FHD_PACKAGE_BYTES,
-        "score_sha256":evidence.SCORE,"executable_sha256":digest(image),"executable_bytes":len(image),
-    }
-    require(all(receipt.get(k)==v for k,v in fixture_binding.items()) and cube_delivery.embedded_package(image)==raw,
-            "WARP Common fixture differs from the linked FHD package or current checkout receipt")
-    return directory.resolve(strict=True)
+def native_asset_record(fixture):
+    return (f"NW23_WARP_FIXTURE=role:native-smoke width:{warp.WIDTH} height:{warp.HEIGHT} "
+            f"package_sha256:{fixture['package_sha256']} bytes:{fixture['package_bytes']}")
+
+
+def smoke_receipt(fixture):
+    return {"role":warp.ROLE,"render_extent":[warp.WIDTH,warp.HEIGHT],"tick":0,
+            "package_sha256":fixture["package_sha256"],"package_bytes":fixture["package_bytes"],
+            "readback_bytes":warp.OUTPUT_BYTES,"readback_sha256":warp.ORACLE_SHA256,
+            "requested":"auto","actual":"common","forced_optional_exit":24,"frames":1,"retire_exit":0}
 
 
 def verify_warp_fallback(exe,fixture):
-    switch=WARP_FHD_SWITCH
-    # Preserve the hard outer deadline. The failure-only observation adds a
-    # single 30 s wait inside it; the actual frame and copy each still use 5 s.
-    result=linked_probe(exe,switch,90,cwd=fixture)
-    expected=(WARP_FHD_FIXTURE,"NW23_WARP_PHASE=initialize","NW23_DXR_CAPABILITY=REQUIRED_FORCED",
+    # Both actual native waits retain their 5 s contracts. This dedicated
+    # headless mode has no failure-only continuation or hardware claims.
+    switch=WARP_SMOKE_SWITCH
+    result=linked_probe(exe,switch,30)
+    expected=(native_asset_record(fixture),"NW23_WARP_PHASE=initialize","NW23_DXR_CAPABILITY=REQUIRED_FORCED",
               "NW23_FALLBACK=requested:auto reason:optional_capability_unsupported exit:24",
-              "NW23_BACKEND=requested:auto actual:common","NW23_WARP_PHASE=frame",WARP_FHD_FRAME,
-              "NW23_WARP_PHASE=readback","NW23_WARP_READBACK=REQUIRED_FHD_HASH",
-              "NW23_WARP_PHASE=retire",WARP_FHD_RETIRED,
+              "NW23_BACKEND=requested:auto actual:common","NW23_WARP_PHASE=frame",WARP_SMOKE_FRAME,
+              "NW23_WARP_PHASE=readback",WARP_SMOKE_READBACK,
+              "NW23_WARP_PHASE=retire",WARP_SMOKE_RETIRED,
               "NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1",
               "NW23_DXR_FALLBACK=verified hardware:not_run")
-    prefixes=tuple({row.split("=",1)[0]+"=" for row in expected})
+    prefixes={row.split("=",1)[0]+"=" for row in expected}
     found=[]
-    readback_sha=None
     for row in result.stdout.splitlines():
-        if not row.startswith(prefixes):
+        if not row.startswith(tuple(prefixes)):
             continue
         if cap:=WARP_FORCED_CAPABILITY.fullmatch(row):
             sm65,tier11,device5,actual=(item=="1" for item in cap.groups())
             if actual==(sm65 and tier11 and device5):
                 row="NW23_DXR_CAPABILITY=REQUIRED_FORCED"
-        elif readback:=WARP_FHD_READBACK.fullmatch(row):
-            readback_sha=readback[1]
-            row="NW23_WARP_READBACK=REQUIRED_FHD_HASH"
-        elif row in {"NW23_DXR_CAPABILITY=REQUIRED_FORCED","NW23_WARP_READBACK=REQUIRED_FHD_HASH"}:
-            row="" # Internal tokens cannot be supplied by the child.
+        elif row=="NW23_DXR_CAPABILITY=REQUIRED_FORCED":
+            row="" # Internal token cannot be supplied by the child.
         found.append(row)
-    if (tuple(found)!=expected or readback_sha is None
-            or any(line.startswith(WARP_FAILURE_PREFIXES)
-                   for output in (result.stdout,result.stderr) for line in output.splitlines())):
+    if (tuple(found)!=expected or
+            any(line.startswith((*WARP_FAILURE_PREFIXES,"NW20_GRAPHICS_FAILURE=","NW23_WARP_ORACLE_MISMATCH="))
+                for output in (result.stdout,result.stderr) for line in output.splitlines())):
         fail_linked_probe(switch,"missing or inconsistent headless WARP Common fallback evidence",
                           result.stdout,result.stderr)
-    return {"profile":"1080p","render_extent":[WARP_FHD_WIDTH,WARP_FHD_HEIGHT],"tick":0,
-            "package_sha256":WARP_FHD_SHA256,"package_bytes":WARP_FHD_PACKAGE_BYTES,
-            "readback_bytes":WARP_FHD_READBACK_BYTES,"rgba32f_sha256":readback_sha,
-            "requested":"auto","actual":"common","forced_optional_exit":24,"frames":1,"retire_exit":0}
+    return smoke_receipt(fixture)
 
 
-def seal(assets,exe,bundle,head,revision,tree):
-    for oid in (head,revision,tree):
-        require(bool(re.fullmatch(r"[a-f0-9]{40}",oid)),"invalid public source binding")
-    data=json.loads(cube_delivery._load(assets/MANIFEST,1024*1024))
-    raw=cube_delivery._load(assets/"the_cube.nwp",nwp.MAX_PACKAGE_BYTES)
-    side=cube_delivery._load(assets/SIDE,SIDE_MAX)
-    image=cube_delivery._load(exe,cube_delivery.IMAGE_MAX)
+def comparison_plan(plan):
+    selected=plan.get("nw23_comparison")
+    require(isinstance(selected,dict) and plan.get("jobs",{}).get("windows-nw23-proof") is True
+            and selected.get("role")==product_plan.NW23_PLAN_ROLE
+            and re.fullmatch(r"[a-f0-9]{40}",selected.get("head","")),
+            "the independent plan did not select this scoped comparison")
+    return selected["head"],plan["revision"],plan["tree"]
+
+
+def production_proof(record,revision):
+    controls={**production_identity.CAPTIONED_CONTROLS,"2160p":prior.PROMOTED_NWP}
+    profiles=record.get("profiles")
+    require(record.get("revision")==revision and record.get("score_sha256")==evidence.SCORE
+            and type(profiles) is dict and set(profiles)==set(controls),"missing exact ordinary Windows production proof")
+    for profile,sha in controls.items():
+        row=profiles[profile]
+        name=cube_delivery.PLAYER if profile=="1080p" else f"the-cube-{profile}.exe"
+        require(row.get("package_sha256")==sha and row.get("render_extent")==list(cube_delivery.CUBE_EXTENTS[profile])
+                and row.get("file")==name and re.fullmatch(r"[a-f0-9]{64}",row.get("executable_sha256","")),
+                "stale or foreign ordinary Windows production proof")
+    return record
+
+
+def emit_json(file,data):
+    file.write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8",newline="\n")
+
+
+def stage_proof(build,output,plan):
+    head,revision,tree=comparison_plan(plan)
+    production=production_proof(production_identity.verify(build,revision),revision)
+    assets=build/"cube-assets-2160p"
+    emit_files={name:cube_delivery._load(assets/name,limit) for name,limit in
+                 (("composition.json",1024*1024),(cube_delivery.PACKAGE,nwp.MAX_PACKAGE_BYTES),
+                  ("cube_assets.h",128*1024))}
+    output.mkdir(parents=True,exist_ok=False)
+    for name,value in emit_files.items():
+        (output/name).write_bytes(value)
+    emit_json(output/PRODUCTION_PROOF,{"head":head,"revision":revision,"tree":tree,"ordinary":production})
+
+
+def verify_producer_proof(inputs,plan):
+    head,revision,tree=comparison_plan(plan)
+    proof=json.loads(cube_delivery._load(inputs/PRODUCTION_PROOF,64*1024))
+    require((proof.get("head"),proof.get("revision"),proof.get("tree"))==(head,revision,tree),
+            "stale or foreign production proof source binding")
+    ordinary=production_proof(proof["ordinary"],revision)
+    raw=cube_delivery._load(inputs/cube_delivery.PACKAGE,nwp.MAX_PACKAGE_BYTES)
+    require(digest(raw)==ordinary["profiles"]["2160p"]["package_sha256"],
+            "comparison input differs from qualified production bytes")
+    return ordinary
+
+
+def validate_assets(data,raw,side,fixture,image):
     require(data["schema"]==SCHEMA and data["release"] is True and data["package"]==digest(raw)==prior.PROMOTED_NWP
             and tuple(data["extent"])==(3840,2160) and data["score"]==evidence.SCORE
             and data["sidecar_sha256"]==digest(side) and cube_delivery.embedded_package(image)==raw
-            and cube_delivery.embedded_resource(image,PE_TYPE,PE_ID,SIDE_MAX)==side,
-            "comparison link differs from authorized UHD release assets")
+            and cube_delivery.embedded_resource(image,PE_TYPE,PE_ID,SIDE_MAX)==side
+            and cube_delivery.embedded_resource(image,warp.RESOURCE_TYPE,warp.RESOURCE_ID,warp.MAX_BYTES)==fixture,
+            "comparison link differs from authorized UHD release assets or native smoke resource")
+    package=nwp.decode_package(raw)
+    require(package.capability.toolchain_dxc_version==data["dxc"] and digest(package.audio_song)==evidence.SCORE,
+            "comparison toolchain or accepted score changed")
     rows,shaders=inspect_sidecar(side,raw)
     require(len(rows)==15 and len(shaders)==19 and shaders==data["shader_slots"],"incomplete sealed ray coverage")
+    info=warp.inspect(fixture,data["dxc"])
+    require(data["warp_fixture"]==info,"different native WARP smoke fixture identity")
+    return info
+
+
+def seal(inputs,assets,exe,bundle,plan):
+    head,revision,tree=comparison_plan(plan)
+    ordinary=verify_producer_proof(inputs,plan)
+    data=json.loads(cube_delivery._load(assets/MANIFEST,1024*1024))
+    raw=cube_delivery._load(assets/cube_delivery.PACKAGE,nwp.MAX_PACKAGE_BYTES)
+    side=cube_delivery._load(assets/SIDE,SIDE_MAX)
+    fixture=cube_delivery._load(assets/warp.NAME,warp.MAX_BYTES)
+    image=cube_delivery._load(exe,cube_delivery.IMAGE_MAX)
+    fixture_info=validate_assets(data,raw,side,fixture,image)
     checked=linked_probe(exe,"--verify-dxr-assets",60)
     expected=f"NW23_DXR_ASSETS=verified hardware:not_run package_sha256:{digest(raw)} sidecar_sha256:{digest(side)} cues:15 shaders:19"
-    if checked.stdout.splitlines().count(expected)!=1 or checked.stdout.splitlines().count(ROOT_SERIALIZER)!=1:
+    lines=checked.stdout.splitlines()
+    if any(lines.count(row)!=1 for row in (expected,ROOT_SERIALIZER,native_asset_record(fixture_info))):
         fail_linked_probe("--verify-dxr-assets","linked native comparison assets or root serializer did not verify",
                           checked.stdout,checked.stderr)
     routes=[f"NW23_CUE_ROUTE=cue:{c['index']} route:{c['ray_route']}" for c in data["cases"]]
-    require([line for line in checked.stdout.splitlines() if line.startswith("NW23_CUE_ROUTE=")]==routes,
+    require([line for line in lines if line.startswith("NW23_CUE_ROUTE=")]==routes,
             "linked native route differs from the exported scene plan")
-    fixture=warp_fallback_fixture(assets.parent,revision)
-    warp_receipt=verify_warp_fallback(exe,fixture)
+    warp_receipt=verify_warp_fallback(exe,fixture_info)
     print(expected);print(ROOT_SERIALIZER);print("NW23_DXR_FALLBACK=verified hardware:not_run")
-    print("NW23_WARP_FHD_RECEIPT="+json.dumps(warp_receipt,sort_keys=True,separators=(",",":")))
+    print("NW23_WARP_SMOKE_RECEIPT="+json.dumps(warp_receipt,sort_keys=True,separators=(",",":")))
     bundle.mkdir(parents=True,exist_ok=False)
     (bundle/PLAYER).write_bytes(image)
     shutil.copyfile(ROOT/"tools"/COLLECTOR,bundle/COLLECTOR)
     shutil.copyfile(ROOT/"docs/nw20/nw23-dxr-comparison.md",bundle/"README.md")
     data.update(head=head,revision=revision,tree=tree,exe_sha256=digest(image),
-                collector_sha256=digest((bundle/COLLECTOR).read_bytes()),hosted_warp_fallback=warp_receipt)
-    (bundle/MANIFEST).write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8",newline="\n")
+                collector_sha256=digest((bundle/COLLECTOR).read_bytes()),hosted_warp_fallback=warp_receipt,
+                ordinary_profiles=ordinary["profiles"],plans={"id":plan["id"],"role":PROOF_OUTPUT_ROLE},
+                hosted_root_serializer=ROOT_SERIALIZER)
+    emit_json(bundle/MANIFEST,data)
     print(f"NW23_DXR_SEAL=ok head:{head} revision:{revision} exe_sha256:{digest(image)}")
+
+
+def bundle_receipt(bundle,plan,expected=None,ordinary=None):
+    head,revision,tree=comparison_plan(plan)
+    require(set(p.name for p in bundle.iterdir())=={PLAYER,MANIFEST,COLLECTOR,"README.md"}
+            and all(p.is_file() and not p.is_symlink() for p in bundle.iterdir()),
+            "comparison ZIP must contain only the exact physical handoff members")
+    identity=product_plan.digest(payload.bind(bundle,plan,PROOF_OUTPUT_ROLE))
+    require(expected is None or expected==identity,"stale or foreign comparison bundle receipt")
+    data=json.loads(cube_delivery._load(bundle/MANIFEST,1024*1024))
+    image=cube_delivery._load(bundle/PLAYER,cube_delivery.IMAGE_MAX)
+    raw=cube_delivery.embedded_package(image)
+    side=cube_delivery.embedded_resource(image,PE_TYPE,PE_ID,SIDE_MAX)
+    fixture=cube_delivery.embedded_resource(image,warp.RESOURCE_TYPE,warp.RESOURCE_ID,warp.MAX_BYTES)
+    info=validate_assets(data,raw,side,fixture,image)
+    collector=cube_delivery._load(bundle/COLLECTOR,256*1024)
+    require((data["head"],data["revision"],data["tree"])==(head,revision,tree)
+            and data["plans"]=={"id":plan["id"],"role":PROOF_OUTPUT_ROLE}
+            and data["exe_sha256"]==digest(image)
+            and data["collector_sha256"]==digest(collector)==digest((ROOT/"tools"/COLLECTOR).read_bytes())
+            and data["hosted_root_serializer"]==ROOT_SERIALIZER
+            and data["hosted_warp_fallback"]==smoke_receipt(info),
+            "mismatched comparison, collector or mandatory native WARP evidence")
+    production_proof({"revision":revision,"score_sha256":data["score"],"profiles":data["ordinary_profiles"]},revision)
+    if ordinary is not None:
+        for profile in cube_delivery.CUBE_EXTENTS:
+            row=data["ordinary_profiles"][profile]
+            exe=cube_delivery._load(ordinary/profile/row["file"],cube_delivery.IMAGE_MAX)
+            require(digest(exe)==row["executable_sha256"] and digest(cube_delivery.embedded_package(exe))==row["package_sha256"],
+                    "comparison attests different ordinary profile bytes than the verified product")
+    return identity
 
 
 def main():
@@ -654,16 +763,42 @@ def main():
     for key in ("graph","assets","output","dxc"):
         build.add_argument("--"+key,type=Path,required=True)
     build.add_argument("--dev",action="store_true",help="local-only; rejected by seal")
+    stage=sub.add_parser("stage-proof")
+    for key in ("build","output"):
+        stage.add_argument("--"+key,type=Path,required=True)
+    verify_input=sub.add_parser("verify-input")
+    verify_input.add_argument("--inputs",type=Path,required=True)
     final=sub.add_parser("seal")
-    for key in ("assets","exe","bundle"):
+    for key in ("inputs","assets","exe","bundle","failure-report"):
         final.add_argument("--"+key,type=Path,required=True)
-    for key in ("head","revision","tree"):
-        final.add_argument("--"+key,required=True)
+    receipt=sub.add_parser("bundle-receipt")
+    receipt.add_argument("--bundle",type=Path,required=True)
+    receipt.add_argument("--expected")
+    receipt.add_argument("--ordinary",type=Path)
     args=parser.parse_args()
     if args.command=="prepare":
         prepare(args.graph,args.assets,args.output,args.dxc,args.dev)
+        return
+    import os
+    plan=json.loads(os.environ["PLAN"])
+    product_plan.check(plan)
+    if args.command=="stage-proof":
+        stage_proof(args.build,args.output,plan)
+    elif args.command=="verify-input":
+        verify_producer_proof(args.inputs,plan)
+    elif args.command=="seal":
+        try:
+            seal(args.inputs,args.assets,args.exe,args.bundle,plan)
+        except Exception as error:
+            args.failure_report.parent.mkdir(parents=True,exist_ok=True)
+            reason=str(error) if isinstance(error,(LinkedProbeFailure,ComparisonContractError)) else "sealed input or native verification contract rejected"
+            args.failure_report.write_text(reason+"\n",encoding="utf-8",newline="\n")
+            raise SystemExit(reason) from None
     else:
-        seal(args.assets,args.exe,args.bundle,args.head,args.revision,args.tree)
+        identity=bundle_receipt(args.bundle,plan,args.expected,args.ordinary)
+        if args.expected is None:
+            with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as file:
+                print("digest="+identity,file=file)
 
 
 if __name__=="__main__":

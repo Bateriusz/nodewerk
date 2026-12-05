@@ -181,8 +181,12 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
         count=jobs[start.end():limit].count("uses: ./.github/actions/windows-build")
         if count:
             owners[start.group(1)]=count
-    assert owners==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs"),1)
-    assert ci.count("uses: ./.github/actions/windows-build")==sum(owners.values())
+    ordinary={k:v for k,v in owners.items() if k!="windows-nw23-proof"}
+    assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs"),1)
+    assert owners["windows-nw23-proof"]==1
+    optional=product_plan.make("pull_request",["tools/nw23_warp_fixture.py"],"a"*40,"b"*40,"c"*40,
+                               nw23_head="d"*40)
+    assert {job for job in owners if optional["jobs"][job]}=={"windows-production","windows-nw23-proof"}
     assert "portable_cache_key.py" in setup and "NW01_DOWNLOAD_CACHE" in setup
     assert "actions/cache/restore@v4" in setup and "actions/cache/save@v4" in setup
     for job in (*owners,"gpu-runtime","generated-runtime"):

@@ -21,6 +21,7 @@ JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
         "windows-film": ("film",), "windows-native-proofs": ("core","gpu","work_graphs"),
         "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
 DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
+NW23_PLAN_ROLE = "nw23.native-comparison.v1"
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
 RECONSTRUCTION_INPUTS = (
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "shaders/nw13/**", "shaders/nw17/**",
@@ -69,7 +70,21 @@ def git(*args):
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
+def nw23_policy(event,raw,head):
+    """Authorize only the repository owner's exact NW-23 PR/branch."""
+    if event!="pull_request" or not SHA.fullmatch(head or ""):
+        return None
+    pr=raw.get("pull_request") or {}
+    branch=pr.get("head") or {}
+    repo=(raw.get("repository") or {}).get("full_name")
+    return head if (repo=="Bateriusz/nodewerk" and raw.get("number")==74
+                    and pr.get("number")==74 and branch.get("sha")==head
+                    and branch.get("ref")=="nw23/whole-film-inline-dxr"
+                    and (branch.get("repo") or {}).get("full_name")==repo
+                    and (pr.get("base") or {}).get("ref")=="main") else None
+
+
+def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None):
     if (event not in EVENTS or not isinstance(paths,(list,tuple)) or not all(type(p) is str for p in paths)
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
@@ -140,11 +155,18 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None):
     release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
     groups["release"] = release_template or cube_player
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
-    jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu"})
+    if nw23_head is not None and (event!="pull_request" or not SHA.fullmatch(nw23_head)):
+        raise ValueError("invalid NW-23 comparison head")
+    comparison={"role":NW23_PLAN_ROLE,"head":nw23_head} if (
+        nw23_head and cube_player and cube.get("profiles")==list(production_targets.CUBE_EXTENTS)
+    ) else None
+    jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu",
+                 "windows-nw23-proof":comparison is not None})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
+              "nw23_comparison":comparison,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record
@@ -210,7 +232,18 @@ def observed(context, *, conservative=False):
             paths=impact.git_changed_paths(base,rev)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
             err=DIFF_FALLBACK
-    return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,bad_diff=err)
+    observed_nw23=None
+    if event=="pull_request" and os.environ.get("GITHUB_ACTIONS")=="true":
+        raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        # Routing may become conservative but independent source identity
+        # never permits invoking this PR-specific deliverable on another head.
+        try:
+            if head and base==git("rev-parse","HEAD^1") and head==git("rev-parse","HEAD^2"):
+                observed_nw23=nw23_policy(event,raw,head)
+        except (OSError,subprocess.CalledProcessError):
+            pass
+    return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
+                bad_diff=err,nw23_head=observed_nw23)
 
 def check(plan):
     context=facts();expected=observed(context)
@@ -224,20 +257,101 @@ def check(plan):
     # delivery, target set, every boolean, source/tree and the derived plan ID.
     if digest(plan)!=digest(expected):raise ValueError("plan disagrees with independent event, checkout or required coverage")
 
+def require_job(plan,needs,name):
+    required=plan["jobs"].get(name)
+    if required is not True:
+        raise ValueError(f"{name}: job is not required by the independently validated plan")
+    state=needs.get(name,{}).get("result","missing")
+    if state!="success":
+        raise ValueError(f"{name}: required=True, actual={state}")
+    outputs=needs[name].get("outputs",{})
+    if outputs.get("receipt")!=digest([plan["id"],name,plan["revision"],plan["tree"]]):
+        raise ValueError(f"{name}: missing or stale completion receipt")
+    payloads=[]
+    if name=="windows-production":
+        if plan["groups"]["native"]:
+            payloads.append(("product",None))
+        if plan["cube_player"]:
+            profiles=plan["cube_target"].get("profiles")
+            if profiles:
+                payloads.extend((f"cube{profile}",None) for profile in profiles)
+            else:
+                payloads.append(("cube",None))
+        if plan["jobs"]["windows-nw23-proof"]:
+            payloads.append(("nw23_input","nw23_input_id"))
+    elif name=="windows-nw23-proof":
+        payloads.append(("comparison","comparison_id"))
+    for binding,identifier in payloads:
+        sha=outputs.get(binding)
+        exact_id=outputs.get(identifier) if identifier else None
+        if not isinstance(sha,str) or not re.fullmatch(r"[a-f0-9]{64}",sha) or (identifier and
+                (not isinstance(exact_id,str) or not re.fullmatch(r"[1-9][0-9]{0,19}",exact_id))):
+            raise ValueError(f"{name}: missing or malformed {binding} payload receipt")
+
+
+def report_failed_operations(needs):
+    # This optional explanation never downgrades the causal result and never
+    # asks for an artifact. Links are synthesized from trusted runner context.
+    if os.environ.get("GITHUB_ACTIONS")!="true" or not os.environ.get("GH_TOKEN"):
+        return
+    failed={name for name,value in needs.items() if isinstance(value,dict) and
+            value.get("result") in {"failure","cancelled"}}
+    if not failed:
+        return
+    import time
+    from wait_oracle import Api
+    try:
+        repo=os.environ["GITHUB_REPOSITORY"]
+        run=int(os.environ["GITHUB_RUN_ID"])
+        attempt=int(os.environ["GITHUB_RUN_ATTEMPT"])
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",repo) or min(run,attempt)<1:
+            return
+        jobs=Api(repo,os.environ["GH_TOKEN"],time.monotonic()+10).jobs(run,attempt)
+        for job in jobs:
+            name=job.get("name","").split(" / ")[-1]
+            jid=job.get("id")
+            if (name not in failed or job.get("run_id")!=run or job.get("run_attempt")!=attempt
+                    or type(jid) is not int or jid<1):
+                continue
+            url=f"https://github.com/{repo}/actions/runs/{run}/job/{jid}"
+            bad=next((step for step in job.get("steps",[]) if step.get("conclusion")=="failure"),None)
+            if bad is None:
+                print(f"{name}: exact job {url}",file=sys.stderr)
+            else:
+                number=bad.get("number")
+                stage=bad.get("name","")
+                # Do not log arbitrary step contents or a name outside the
+                # normal workflow label alphabet.
+                safe=stage if re.fullmatch(r"[ A-Za-z0-9.,_:/+'()-]{1,140}",stage) else "see exact job/step"
+                anchor=f"#step:{number}:1" if type(number) is int and number>0 else ""
+                print(f"{name}: original operation: {safe}; {url}{anchor}",file=sys.stderr)
+    except Exception:
+        print("Original Actions step metadata unavailable; required job status remains authoritative.",file=sys.stderr)
+
+
 def verdict(plan, needs):
-    if needs.get("plan",{}).get("result")!="success" or set(needs)!={"plan",*plan["jobs"]}:
-        raise ValueError("missing, failed or unexpected job")
+    plan_result=needs.get("plan",{}).get("result","missing")
+    if plan_result!="success":
+        raise ValueError(f"plan: required=True, actual={plan_result}")
+    states=[]
     for name, required in plan["jobs"].items():
-        state=needs[name]["result"]
+        state=needs.get(name,{}).get("result","missing")
         if state!=("success" if required else "skipped"):
-            raise ValueError(f"{name}: required={required}, actual={state}")
-        if required and name!="gpu-bundles" and name!="verify-delivered-gpu":
-            receipt=needs[name].get("outputs",{}).get("receipt")
-            if receipt!=digest([plan["id"],name,plan["revision"],plan["tree"]]):
-                raise ValueError(f"{name}: missing or stale completion receipt")
+            states.append(f"{name}: required={required}, actual={state}")
+    unknown=sorted(set(needs)-{"plan",*plan["jobs"]})
+    if unknown:
+        states.append("unexpected jobs: "+", ".join(unknown))
+    if states:
+        # Report failed owners first, not downstream artifact absence or
+        # receipt errors on otherwise successful independent producers.
+        raise ValueError("; ".join(states))
+    for name, required in plan["jobs"].items():
+        if required and name not in ("gpu-bundles","verify-delivered-gpu"):
+            require_job(plan,needs,name)
+
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument("command",choices=["plan","check","receipt","verdict"]); p.add_argument("--job")
+    p=argparse.ArgumentParser(); p.add_argument("command",choices=["plan","check","receipt","verdict","require-job"]); p.add_argument("--job")
     args=p.parse_args()
     if args.command=="plan":
         plan=observed(facts())
@@ -256,5 +370,12 @@ def main():
     if args.command=="receipt":
         if not plan["jobs"].get(args.job): raise ValueError("unexpected receipt")
         with open(os.environ["GITHUB_OUTPUT"],"a") as f: print("receipt="+digest([plan["id"],args.job,plan["revision"],plan["tree"]]),file=f)
-    if args.command=="verdict": verdict(plan,json.loads(os.environ["NEEDS"]))
+    if args.command=="require-job": require_job(plan,json.loads(os.environ["NEEDS"]),args.job)
+    if args.command=="verdict":
+        needs=json.loads(os.environ["NEEDS"])
+        try:
+            verdict(plan,needs)
+        except ValueError:
+            report_failed_operations(needs)
+            raise
 if __name__=="__main__": main()

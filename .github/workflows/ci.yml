@@ -326,6 +326,8 @@ jobs:
       cube1080p: ${{ steps.cube1080p.outputs.digest }}
       cube1440p: ${{ steps.cube1440p.outputs.digest }}
       cube2160p: ${{ steps.cube2160p.outputs.digest }}
+      nw23_input: ${{ steps.nw23_input.outputs.digest }}
+      nw23_input_id: ${{ steps.uploaded_nw23_input.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -498,26 +500,12 @@ jobs:
           python tools/ci/profile_command.py tools/nodewerkc.py export $selected.graph "build/cube-assets-$renderProfile" --render-profile $renderProfile --cache-dir build/cube-profile-cache --dxc $dxc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
         }
-    - name: Prepare NW-23 UHD DXR comparison assets
-      if: github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
-      shell: pwsh
-      run: |
-        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        $selected = ($env:PLAN | ConvertFrom-Json).cube_target
-        python tools/nw23_dxr.py prepare --graph $selected.graph --assets build/cube-assets-2160p --output build/cube-nw23-dxr-assets --dxc $dxc
-        exit $LASTEXITCODE
     - name: Link the three whole-film players with one shared build
       if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
-      env:
-        NW23_COMPARISON: ${{ github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p' }}
       shell: pwsh
       run: |
         $argsForAssets = @("-DNW_CUBE_ASSETS=$PWD/build/cube-assets-1080p","-DNW_CUBE_ASSETS_1440P=$PWD/build/cube-assets-1440p","-DNW_CUBE_ASSETS_2160P=$PWD/build/cube-assets-2160p")
         $cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')
-        if ($env:NW23_COMPARISON -ceq 'true') {
-          $argsForAssets += "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets"
-          $cubeTargets += 'nw_cube_dxr_compare_2160p'
-        }
         python tools/ci/profile_command.py --exec cube-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON @argsForAssets
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets --parallel 2
@@ -608,30 +596,6 @@ jobs:
       with:
         name: the-cube-nw21-diagnostics-${{ github.event.pull_request.head.sha }}
         path: build/cube-probe-delivery/
-        if-no-files-found: error
-        retention-days: 7
-    - name: Verify and seal the one NW-23 Common and DXR comparison
-      if: github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
-      env:
-        NW23_HEAD: ${{ github.event.pull_request.head.sha }}
-        NW23_TREE: ${{ fromJSON(needs.plan.outputs.plan).tree }}
-      shell: pwsh
-      run: |
-        $bundle = Join-Path $PWD 'build/cube-nw23-dxr-delivery'
-        python tools/ci/nw21_uhd_production_identity.py --build build --revision $env:CI_REVISION
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        python tools/nw23_dxr.py seal --assets build/cube-nw23-dxr-assets --exe build/nw07-release/nw_cube_dxr_compare_2160p.exe --bundle $bundle --head $env:NW23_HEAD --revision $env:CI_REVISION --tree $env:NW23_TREE
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        $collector = Join-Path $bundle 'run-nw23-dxr.ps1'
-        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -SelfTest
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
-        exit $LASTEXITCODE
-    - uses: actions/upload-artifact@v4
-      if: github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw23/whole-film-inline-dxr' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
-      with:
-        name: the-cube-nw23-dxr-${{ github.event.pull_request.head.sha }}
-        path: build/cube-nw23-dxr-delivery/
         if-no-files-found: error
         retention-days: 7
     - name: Seal native-common payload
@@ -792,12 +756,127 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
+    - name: Stage verified ordinary NW-23 comparison inputs
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      run: python tools/nw23_dxr.py stage-proof --build build --output build/nw23-proof-input
+    - name: Bind NW-23 input to the exact production plan
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      id: nw23_input
+      run: python tools/ci/payload.py seal nw23-dxr-windows-input.v1 build/nw23-proof-input
+    - name: Publish immutable NW-23 comparison inputs
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      id: uploaded_nw23_input
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('nw23-proof-input-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.nw23_input.outputs.digest) }}
+        path: build/nw23-proof-input/
+        if-no-files-found: error
+        retention-days: 7
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-production
       id: receipt
     permissions:
       contents: read
       actions: read
+  windows-nw23-proof:
+    needs:
+    - plan
+    - windows-production
+    if: needs.plan.result == 'success' && needs.windows-production.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      comparison: ${{ steps.comparison.outputs.digest }}
+      comparison_id: ${{ steps.uploaded_comparison.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Authorize exact successful production input before downloading
+      run: python tools/ci/product_plan.py require-job --job windows-production
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+    - uses: actions/download-artifact@v4
+      with:
+        artifact-ids: ${{ needs.windows-production.outputs.nw23_input_id }}
+        path: build/nw23-proof-input
+    - name: Verify immutable NW-23 production input
+      shell: pwsh
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.nw23_input }}
+      run: |
+        python tools/ci/payload.py verify nw23-dxr-windows-input.v1 build/nw23-proof-input --expected $env:EXPECTED
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/nw23_dxr.py verify-input --inputs build/nw23-proof-input
+        exit $LASTEXITCODE
+    - uses: ./.github/actions/windows-build
+    - name: Compile the 19 NW-23 sidecar kernels and one bounded native smoke fixture
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $selected = ($env:PLAN | ConvertFrom-Json).cube_target
+        python tools/ci/profile_command.py tools/nw23_dxr.py prepare --graph $selected.graph --assets build/nw23-proof-input --output build/cube-nw23-dxr-assets --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Link only the NW-23 comparison executable from existing UHD inputs
+      shell: pwsh
+      run: |
+        python tools/ci/profile_command.py --exec nw23-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/ci/profile_command.py --exec nw23-link cmake --build --preset nw07-release --target nw_cube_dxr_compare_2160p --parallel 2
+        exit $LASTEXITCODE
+    - name: Require exact UHD assets and the bounded native WARP Auto fallback
+      shell: pwsh
+      run: |
+        python tools/ci/profile_command.py tools/nw23_dxr.py seal --inputs build/nw23-proof-input --assets build/cube-nw23-dxr-assets --exe build/nw07-release/nw_cube_dxr_compare_2160p.exe --bundle build/cube-nw23-dxr-delivery --failure-report build/nw23-proof-failure.txt
+        exit $LASTEXITCODE
+    - name: Require the real Windows PowerShell 5.1 collector self-test and seal
+      shell: pwsh
+      run: |
+        $collector = Join-Path $PWD 'build/cube-nw23-dxr-delivery/run-nw23-dxr.ps1'
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -SelfTest
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
+        exit $LASTEXITCODE
+    - name: Bind exact four-member comparison archive content
+      id: comparison
+      run: python tools/nw23_dxr.py bundle-receipt --bundle build/cube-nw23-dxr-delivery
+    - name: Publish one qualified NW-23 paired comparison
+      uses: actions/upload-artifact@v4
+      id: uploaded_comparison
+      with:
+        name: ${{ format('the-cube-nw23-dxr-{0}-{1}', fromJSON(needs.plan.outputs.plan).nw23_comparison.head, github.run_attempt) }}
+        path: build/cube-nw23-dxr-delivery/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Upload bounded NW-23 probe failure only when available
+      if: failure() && hashFiles('build/nw23-proof-failure.txt') != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('nw23-proof-failure-{0}-{1}', fromJSON(needs.plan.outputs.plan).nw23_comparison.head, github.run_attempt) }}
+        path: build/nw23-proof-failure.txt
+        if-no-files-found: error
+        retention-days: 7
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: profile-windows-nw23-proof
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+    - name: Record exact-source completion
+      if: success()
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-nw23-proof
+    permissions:
+      contents: read
   windows-authoring:
     needs:
     - plan
@@ -2966,6 +3045,7 @@ jobs:
     - portable-contracts
     - cpu-reference
     - windows-production
+    - windows-nw23-proof
     - windows-authoring
     - windows-film
     - windows-native-proofs
@@ -2976,9 +3056,23 @@ jobs:
     - generated-ready
     - gpu-ready
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
     steps:
+    - name: Reject a failed planner before any plan-dependent checkout
+      shell: bash
+      env:
+        PLAN_RESULT: ${{ needs.plan.result }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [[ "$PLAN_RESULT" != 'success' ]]; then
+          printf 'Required planner failed (%s); see %s/%s/actions/runs/%s\n' "$PLAN_RESULT" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          timeout 10s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.name == "plan" or (.name | endswith(" / plan"))) | .html_url, (.steps[] | select(.conclusion == "failure") | ("First failed operation: step " + (.number | tostring)))' || true
+          exit 1
+        fi
     - uses: actions/checkout@v4
       with:
         ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -2989,6 +3083,19 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
+      shell: bash
+      run: |
+        # An authorized historical delivery runs its own exact old verifier.
+        # Omit only the newly added, truly skipped job for such an old plan.
+        if [[ "$HISTORICAL_NW23_SKIP" == 'true' ]]; then
+          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-nw23-proof")["result"]=="skipped"; print(json.dumps(value))')"
+        fi
+        python tools/ci/product_plan.py verdict
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+        HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
     - uses: actions/download-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -3058,9 +3165,16 @@ jobs:
     - name: Independently decode and compare all three actual embedded native film profiles
       if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       run: python tools/ci/cube_delivery.py verify-set --root build/delivered-profiles
-    - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
-      run: python tools/ci/product_plan.py verdict
+    - uses: actions/download-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      with:
+        artifact-ids: ${{ needs.windows-nw23-proof.outputs.comparison_id }}
+        path: build/delivered-nw23-comparison
+    - name: Independently verify the exact paired comparison and ordinary controls
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      shell: bash
       env:
-        NEEDS: ${{ toJSON(needs) }}
+        EXPECTED: ${{ needs.windows-nw23-proof.outputs.comparison }}
+      run: python tools/nw23_dxr.py bundle-receipt --bundle build/delivered-nw23-comparison --expected "$EXPECTED" --ordinary build/delivered-profiles
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check

@@ -289,18 +289,14 @@ inline bool decode(Bytes raw,std::string_view common,std::span<const ExpectedCue
     }
     return first==nb && firstParent==np && row==ns && cursor==bytes && nw::player::whole_dxr::ValidPlan(out.plan());
 }
-// Exact ordinary NW-21 FHD control, reused for only the hosted Auto
-// fallback smoke. It is not embedded in or shipped with the UHD bundle.
-inline constexpr std::string_view kWarpFhdFixtureSha256="43d943d14dea0fdaa4d6091b309e4d80623125b3dc4ea7658837f0e6b471d087";
-inline constexpr std::size_t kWarpFhdFixtureBytes=5979591u;
-inline constexpr std::uint32_t kWarpFhdWidth=1920u,kWarpFhdHeight=1080u;
+// Role-specific native WARP fixture; ordinary profiles never embed it.
+inline constexpr std::uint32_t kWarpSmokeResourceType=258u,kWarpSmokeResourceId=102u;
+inline constexpr std::uint32_t kWarpSmokeWidth=64u,kWarpSmokeHeight=64u;
+inline constexpr std::size_t kWarpSmokeBytes=kWarpSmokeWidth*kWarpSmokeHeight*16u;
+inline constexpr std::size_t kWarpSmokePackageLimit=64u*1024u;
+inline constexpr std::string_view kWarpSmokeOracle="37b76d0f9da2eba4e7d18fe0e28e32f5644834f472d991bf4b211d7437cef2c9";
 
-inline bool verifiedWarpFhdBytes(Bytes bytes) {
-    return bytes.size()==kWarpFhdFixtureBytes &&
-           nw::package::Sha256Hex(bytes.data(),bytes.size())==kWarpFhdFixtureSha256;
-}
-
-enum class Action {None,Invalid,Assets,Fallback,FallbackFhd,Hash,Profile,Play};
+enum class Action {None,Invalid,Assets,Fallback,FallbackSmoke,Hash,Profile,Play};
 enum class Arm {Common,Dxr,Auto};
 struct Request {Action action=Action::None; Arm arm=Arm::Common; std::vector<std::uint32_t> ticks;};
 inline Request parse(int argc,char** argv,std::uint32_t end){
@@ -309,9 +305,9 @@ inline Request parse(int argc,char** argv,std::uint32_t end){
     const std::string_view op=argv[1];
     if(op!="--verify-dxr-assets" && !op.starts_with("--nw23-")) return req;
     req.action=Action::Invalid;
-    if(argc==2 && (op=="--verify-dxr-assets" || op=="--nw23-verify-fallback" || op=="--nw23-verify-fallback-fhd")){
+    if(argc==2 && (op=="--verify-dxr-assets" || op=="--nw23-verify-fallback" || op=="--nw23-verify-fallback-smoke")){
         req.action=op=="--verify-dxr-assets"?Action::Assets:
-                   op=="--nw23-verify-fallback"?Action::Fallback:Action::FallbackFhd;
+                   op=="--nw23-verify-fallback"?Action::Fallback:Action::FallbackSmoke;
         return req;
     }
     if(argc<3 || (op!="--nw23-play" && op!="--nw23-hash" && op!="--nw23-profile")) return req;

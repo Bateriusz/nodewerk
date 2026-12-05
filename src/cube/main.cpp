@@ -1779,6 +1779,9 @@ int main(int argc, char** argv) {
     if (compare) {
         if (!loadDxr(media,optional)) return static_cast<int>(Status::PackageValidationFailed);
         if (request.action==dxr::Action::Assets) {
+            Nw23WarpFallbackFixture fixture;
+            if(!loadNw23WarpFallbackFixture(fixture)) return static_cast<int>(Status::PackageValidationFailed);
+            reportNw23WarpFixture(fixture);
             const auto rootResult=Player::VerifyWholeFilmDxrRoot(media.loaded.package);
             if(rootResult!=Status::Success) return static_cast<int>(rootResult);
             std::printf("NW23_DXR_ASSETS=verified hardware:not_run package_sha256:%s sidecar_sha256:%s cues:%zu shaders:%zu\n",
@@ -1786,8 +1789,8 @@ int main(int argc, char** argv) {
                         optional.sequence.size(),optional.assets.shaders.size());
             return 0;
         }
-        if (request.action==dxr::Action::Fallback || request.action==dxr::Action::FallbackFhd)
-            return verifyDxrFallback(media,optional,request.action==dxr::Action::FallbackFhd);
+        if (request.action==dxr::Action::Fallback || request.action==dxr::Action::FallbackSmoke)
+            return verifyDxrFallback(media,optional,request.action==dxr::Action::FallbackSmoke);
     }
 #endif
 #ifdef NW21_WHOLE_UHD_BATCH

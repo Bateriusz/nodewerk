@@ -86,27 +86,40 @@ int runDxrSamples(Player& player,nw::platform::Win32Window& window,const Media& 
     return static_cast<int>(player.shutdown());
 }
 
+#include "nw23_warp_fixture_info.h"
+
 struct Nw23WarpFallbackFixture {
     nw::player::PackageLoadResult loaded;
-    cube::Extent profile{dxr::kWarpFhdWidth,dxr::kWarpFhdHeight};
 };
+BOOL CALLBACK visitNw23WarpSmokeResource(HMODULE,LPCWSTR,LPWSTR name,LONG_PTR context){
+    auto& inventory=*reinterpret_cast<EmbeddedResourceInventory*>(context);
+    ++inventory.count;
+    inventory.expected=inventory.expected && IS_INTRESOURCE(name) &&
+                       reinterpret_cast<ULONG_PTR>(name)==dxr::kWarpSmokeResourceId;
+    return TRUE;
+}
 
 bool loadNw23WarpFallbackFixture(Nw23WarpFallbackFixture& fixture) {
-    // The seal sets the working directory to the verified ordinary FHD
-    // export. No arbitrary package path is accepted by the comparison CLI.
-    std::FILE* file=nullptr;
-    if (::fopen_s(&file,"the_cube.nwp","rb")!=0 || !file) return false;
-    const bool bounded=std::fseek(file,0,SEEK_END)==0 &&
-                       std::ftell(file)==static_cast<long>(dxr::kWarpFhdFixtureBytes) &&
-                       std::fseek(file,0,SEEK_SET)==0;
-    std::vector<std::uint8_t> bytes(bounded?dxr::kWarpFhdFixtureBytes:0u);
-    const auto read=bounded?std::fread(bytes.data(),1u,bytes.size(),file):0u;
-    std::uint8_t extra=0;
-    const bool exact=bounded && read==bytes.size() && std::fread(&extra,1u,1u,file)==0u && std::feof(file);
-    const int closed=std::fclose(file);
-    if (!exact || closed!=0 || !dxr::verifiedWarpFhdBytes(bytes)) return false;
-    fixture.loaded=nw::player::LoadPackageFromBytes(bytes.data(),bytes.size());
-    return fixture.loaded.exit_code==Status::Success && fixture.loaded.package_sha256==dxr::kWarpFhdFixtureSha256;
+    const auto module=GetModuleHandleW(nullptr);
+    const auto type=MAKEINTRESOURCEW(dxr::kWarpSmokeResourceType);
+    EmbeddedResourceInventory inventory;
+    if(!module || !EnumResourceNamesW(module,type,&visitNw23WarpSmokeResource,
+                                       reinterpret_cast<LONG_PTR>(&inventory)) ||
+       !inventory.expected || inventory.count!=1u) return false;
+    const auto item=FindResourceW(module,MAKEINTRESOURCEW(dxr::kWarpSmokeResourceId),type);
+    const auto size=item?SizeofResource(module,item):0u;
+    if(size==0u || size!=kNw23WarpSmokePackageBytes || size>dxr::kWarpSmokePackageLimit) return false;
+    const auto handle=LoadResource(module,item);
+    const auto* data=handle?static_cast<const std::uint8_t*>(LockResource(handle)):nullptr;
+    if(!data || nw::package::Sha256Hex(data,size)!=kNw23WarpSmokePackageSha256) return false;
+    fixture.loaded=nw::player::LoadPackageFromBytes(data,size);
+    return fixture.loaded.exit_code==Status::Success &&
+           fixture.loaded.package_sha256==kNw23WarpSmokePackageSha256;
+}
+
+void reportNw23WarpFixture(const Nw23WarpFallbackFixture& fixture){
+    std::printf("NW23_WARP_FIXTURE=role:native-smoke width:%u height:%u package_sha256:%s bytes:%zu\n",
+                dxr::kWarpSmokeWidth,dxr::kWarpSmokeHeight,fixture.loaded.package_sha256.c_str(),kNw23WarpSmokePackageBytes);
 }
 
 // Auto retries only a definite optional capability rejection. PSO, AS,
@@ -125,8 +138,8 @@ Status startDxr(std::unique_ptr<Player>& selected,const nw::player::PlayerConfig
         auto chosen_config=config;
         const auto* chosen_package=&media.loaded.package;
         if(!useRay && fixture){
-            chosen_config.width=fixture->profile.w;
-            chosen_config.height=fixture->profile.h;
+            chosen_config.width=dxr::kWarpSmokeWidth;
+            chosen_config.height=dxr::kWarpSmokeHeight;
             chosen_package=&fixture->loaded.package;
         }
         selected=std::make_unique<Player>(chosen_config);
@@ -141,29 +154,33 @@ Status startDxr(std::unique_ptr<Player>& selected,const nw::player::PlayerConfig
     return Status::Success;
 }
 
-enum class Nw23WarpTerminalReason { UnresolvedFrame, UnverifiedReadback };
+enum class Nw23WarpTerminalReason { UnresolvedFrame, UnverifiedReadback, UnverifiedProbeReadback, UnverifiedProbeFrame };
 
-[[noreturn]] void stopNw23WarpProbe(Nw23WarpTerminalReason reason) noexcept {
-    constexpr auto timeout = static_cast<UINT>(Status::ExecutionFenceTimeout);
-    std::fprintf(stderr,"NW23_WARP_TERMINAL=policy:process_exit reason:%s exit:%u\n",
-                 reason == Nw23WarpTerminalReason::UnresolvedFrame ? "unresolved_frame" : "unverified_readback",
-                 timeout);
+[[noreturn]] void stopNw23WarpProbe(Nw23WarpTerminalReason reason,Status failure) noexcept {
+    const auto status=static_cast<UINT>(failure);
+    const char* cause=reason==Nw23WarpTerminalReason::UnresolvedFrame?"unresolved_frame":
+                      reason==Nw23WarpTerminalReason::UnverifiedReadback?"unverified_readback":
+                      reason==Nw23WarpTerminalReason::UnverifiedProbeReadback?"unverified_probe_readback":
+                                                                        "unverified_probe_frame";
+    std::fprintf(stderr,"NW23_WARP_TERMINAL=policy:process_exit reason:%s exit:%u\n",cause,status);
     std::fflush(stdout);
     std::fflush(stderr);
     // This is the standalone hosted probe child, not a playback/runtime
     // shutdown. Keep the queue, resources, and event owned until process
-    // teardown. Stack unwinding would re-arm the same pending frame fence.
-    ::TerminateProcess(::GetCurrentProcess(),timeout);
+    // teardown. Stack unwinding would re-arm the same pending fence.
+    ::TerminateProcess(::GetCurrentProcess(),status);
     // Fail closed without C++ destructors even if self-termination fails.
     // The existing parent watchdog also covers native process teardown.
-    ::ExitProcess(timeout);
+    ::ExitProcess(status);
 }
 
 int reportFailedNw23WarpFrame(Player& player,const DxrMedia& opt,Status original,std::size_t expected_bytes) {
     const int failed = graphicsFailure(player,"nw23_warp_common_frame",original,0,0);
-    if (original != Status::ExecutionFenceTimeout) return failed;
+    if(original==Status::DeviceRemoved || original==Status::GpuSubmissionFailed)
+        stopNw23WarpProbe(Nw23WarpTerminalReason::UnverifiedProbeFrame,original);
+    if(original!=Status::ExecutionFenceTimeout) return failed;
     if (!player.ObserveNw23TimedOutWarpFrame())
-        stopNw23WarpProbe(Nw23WarpTerminalReason::UnresolvedFrame);
+        stopNw23WarpProbe(Nw23WarpTerminalReason::UnresolvedFrame,original);
 
     // The failed frame is already submitted; run only readback and cleanup,
     // never a retry. Preserve its original exit even if these succeed.
@@ -178,21 +195,20 @@ int reportFailedNw23WarpFrame(Player& player,const DxrMedia& opt,Status original
                  static_cast<int>(readback),pixels.size(),hash.c_str());
     std::fflush(stderr);
     if (!copy_retired)
-        stopNw23WarpProbe(Nw23WarpTerminalReason::UnverifiedReadback);
+        stopNw23WarpProbe(Nw23WarpTerminalReason::UnverifiedReadback,original);
     const auto retired = player.shutdown();
     std::fprintf(stderr,"NW23_WARP_LATE_IO=stage:retire exit:%d\n",static_cast<int>(retired));
     std::fflush(stderr);
     return failed;
 }
 
-int verifyDxrFallback(const Media& media,const DxrMedia& opt,bool smoke_fhd){
+int verifyDxrFallback(const Media& media,const DxrMedia& opt,bool smoke){
     Nw23WarpFallbackFixture fixture;
-    if(smoke_fhd){
+    if(smoke){
         if(!loadNw23WarpFallbackFixture(fixture)) return static_cast<int>(Status::PackageValidationFailed);
-        std::printf("NW23_WARP_FIXTURE=profile:1080p width:%u height:%u package_sha256:%s bytes:%zu\n",
-                    fixture.profile.w,fixture.profile.h,fixture.loaded.package_sha256.c_str(),dxr::kWarpFhdFixtureBytes);
+        reportNw23WarpFixture(fixture);
     }
-    const auto profile=smoke_fhd?fixture.profile:kProfile;
+    const auto profile=smoke?cube::Extent{dxr::kWarpSmokeWidth,dxr::kWarpSmokeHeight}:kProfile;
     const auto image_bytes=static_cast<std::size_t>(profile.w)*profile.h*16u;
     nw::player::PlayerConfig config;
     config.width=kWidth; config.height=kHeight; config.create_window=false; config.visible_window=false;
@@ -207,36 +223,58 @@ int verifyDxrFallback(const Media& media,const DxrMedia& opt,bool smoke_fhd){
     std::unique_ptr<Player> selected;
     bool fellBack=false;
     trace("initialize");
-    const auto code=startDxr(selected,config,media,opt,dxr::Arm::Auto,fellBack,smoke_fhd?&fixture:nullptr);
+    const auto code=startDxr(selected,config,media,opt,dxr::Arm::Auto,fellBack,smoke?&fixture:nullptr);
     if(code!=Status::Success) return graphicsFailure(*selected,"nw23_warp_control",code,0,0);
     if(!fellBack || selected->whole_film_dxr_active()) return static_cast<int>(Status::ComputeVerificationFailed);
     trace("frame");
     const auto frame=selected->renderAtTick(0);
-    if(frame!=Status::Success) return reportFailedNw23WarpFrame(*selected,opt,frame,image_bytes);
+    if(frame!=Status::Success){
+        if(!smoke) return reportFailedNw23WarpFrame(*selected,opt,frame,image_bytes);
+        const int failed=graphicsFailure(*selected,"nw23_warp_common_frame",frame,0,0);
+        // Required software smoke never observes a timed-out frame again.
+        if(frame==Status::ExecutionFenceTimeout || frame==Status::DeviceRemoved ||
+           frame==Status::GpuSubmissionFailed)
+            stopNw23WarpProbe(Nw23WarpTerminalReason::UnverifiedProbeFrame,frame);
+        return failed;
+    }
     if(!reportDxrFrame(*selected,opt,0u,0u,false,false)) return static_cast<int>(Status::ComputeVerificationFailed);
-    if(smoke_fhd){
+    if(smoke){
         if(!selected->present_source_geometry_explicit() || selected->present_resource_id()!=kFilmOutput ||
            selected->present_source_width()!=profile.w || selected->present_source_height()!=profile.h ||
            selected->width()!=profile.w || selected->height()!=profile.h ||
            selected->frames_rendered()!=1u || selected->last_tick()!=0u)
             return static_cast<int>(Status::ComputeVerificationFailed);
-        std::printf("NW23_WARP_FRAME=profile:1080p width:%u height:%u tick:0 frames:1 dxr_dispatches:0\n",
+        std::printf("NW23_WARP_FRAME=role:native-smoke width:%u height:%u tick:0 frames:1 dxr_dispatches:0\n",
                     selected->present_source_width(),selected->present_source_height());
     }
     trace("readback");
     std::vector<std::uint8_t> pixel;
     const auto readback=selected->readbackPresentedOutput(&pixel);
-    if(readback!=Status::Success) return graphicsFailure(*selected,"nw23_warp_common_readback",readback,0,0);
+    if(readback!=Status::Success){
+        const int failed=graphicsFailure(*selected,"nw23_warp_common_readback",readback,0,0);
+        // These are the non-retirement results from the native copy
+        // signal/wait. The probe must not unwind while an armed event or
+        // deferred readback can still belong to that submission.
+        if(readback==Status::ExecutionFenceTimeout || readback==Status::DeviceRemoved ||
+           readback==Status::GpuSubmissionFailed)
+            stopNw23WarpProbe(Nw23WarpTerminalReason::UnverifiedProbeReadback,readback);
+        return failed;
+    }
     if(pixel.size()!=image_bytes) return static_cast<int>(Status::ComputeVerificationFailed);
-    if(smoke_fhd)
-        std::printf("NW23_WARP_READBACK=profile:1080p bytes:%zu rgba32f_sha256:%s\n",
-                    pixel.size(),nw::package::Sha256Hex(pixel).c_str());
+    if(smoke){
+        const auto actual=nw::package::Sha256Hex(pixel);
+        if(actual!=dxr::kWarpSmokeOracle){
+            std::fprintf(stderr,"NW23_WARP_ORACLE_MISMATCH=bytes:%zu sha256:%s\n",pixel.size(),actual.c_str());
+            return static_cast<int>(Status::ComputeVerificationFailed);
+        }
+        std::printf("NW23_WARP_READBACK=role:native-smoke bytes:%zu sha256:%s\n",pixel.size(),actual.c_str());
+    }
     trace("retire");
     const auto retired=selected->shutdown();
     if(retired!=Status::Success) return graphicsFailure(*selected,"nw23_warp_common_retire",retired,0,0);
-    if(smoke_fhd) std::puts("NW23_WARP_RETIRED=profile:1080p exit:0");
+    if(smoke) std::puts("NW23_WARP_RETIRED=role:native-smoke exit:0");
     std::puts("NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1");
-    std::puts(smoke_fhd?"NW23_DXR_FALLBACK=verified hardware:not_run":
+    std::puts(smoke?"NW23_DXR_FALLBACK=verified hardware:not_run":
                         "NW23_WARP_UHD_DIAGNOSTIC=completed non_qualifying:1");
     return 0;
 }

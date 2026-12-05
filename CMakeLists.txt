@@ -625,7 +625,9 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
                 if(NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" OR
                    NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/cube_assets.h" OR
                    NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/the_cube.nwp" OR
-                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin")
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23_warp_fixture_info.h")
                     message(FATAL_ERROR "Missing matching NW-23 Cube Common/DXR resources")
                 endif()
                 # Only this opt-in target uses the comparison ABI. It still
@@ -646,7 +648,7 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
                 add_dependencies(nw23_player_bootstrap nw_offline_shaders nw_offline_display_shader)
                 nw_add_cube_profile(nw_cube_dxr_compare_2160p "${NW23_CUBE_DXR_ASSETS}" nw23_player_bootstrap)
                 set_property(SOURCE "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" APPEND PROPERTY
-                    OBJECT_DEPENDS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin")
+                    OBJECT_DEPENDS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin;${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp")
             endif()
             # Optional measurement EXEs only. Bind their diagnostic baseline NWP
             # and offline, package-bound DXIL. No run-time compiler or file load.
