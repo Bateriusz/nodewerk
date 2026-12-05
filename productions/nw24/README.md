@@ -1,69 +1,96 @@
-# Galloping Horse: procedural audio candidate
+# Galloping Horse: procedural audio (NW-24)
 
-NW-24 is an audio-only draft for the later Galloping Horse sample. This source
-contains note, timing, instrument, stereo and gain data. It does not contain
-recorded audio, stems, or samples. The ordinary Nodewerk native renderer
-synthesizes every audible candidate sample. No new player or engine operator
-is needed for this candidate.
+This is the selected full-length audio version for the later Galloping Horse
+sample. Nodewerk synthesizes it from editable NWAS4 oscillator and noise
+controls. No recording, stems, waveforms, playback binary, or rendered
+audio are included, and this change adds no shipping build target.
 
-The 48 kHz score ends at sample 11,717,632 (4:04.117333); the inferred tempo
-is about 175 BPM in four, with full entries around 43.96 and 131.72 seconds.
-The arrangement JSON records the section cues and editable part events.
-Synth timbres and envelope settings are in `build_score.py`; mix controls
-are in `final-mix.json`.
+The controls use the same fitting method as [The Cube version B](../../docs/nw20/score.md).
+Tonal frequency, gain and stereo-relative phase keys appear every 960 samples
+(20 ms). Independently synthesized stereo residual noise uses seven bands and
+keys every 240 samples (5 ms). No absolute source phase is carried into
+playback. The 11 control blocks share one clock and never reset synthesis.
+Their `sopho-b-control-XX.json` filenames are mandated by the stock manifest
+schema; each file in this directory belongs to Galloping Horse.
 
-## Build and audition
+The exact exclusive end is **11,717,632 stereo frames at 48 kHz**
+(4:04.117333), with no separate tail or coda. The accepted native NWAS4
+is 4,003,627 bytes and its SHA-256 is
+`e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99`.
+Peak synthesis work is 30 simultaneous oscillator lanes plus two filter
+paths per band (44 total). The accepted native local replay had zero
+clipped samples. That does not constitute a real-time endpoint test.
 
-Run from the Nodewerk repository root with Python, CMake, a C++20 toolchain and
-FFmpeg. Linux command names are shown; on Windows use the configured native
-build with `NW_BUILD_AUDIO=ON` and the corresponding `.exe` targets.
+## Compile, replay and optionally export FLAC
 
-```sh
-WORK="$PWD/build/nw24-candidate"
-cmake -S . -B "$WORK/native" -DCMAKE_BUILD_TYPE=Release \
-  -DNW_ENFORCE_PINNED_TOOLCHAIN=OFF -DNW_BUILD_AUDIO=ON
-cmake --build "$WORK/native" --target nw_audio_offline nw_audio_contract
-"$WORK/native/nw_audio_contract"
-python productions/nw24/build_score.py --repo . \
-  --arrangement productions/nw24/galloping_horse.arrangement.json \
-  --mix productions/nw24/final-mix.json --out "$WORK"
-"$WORK/native/nw_audio_offline" "$WORK/galloping_horse.nwas" \
-  "$WORK/galloping_horse.wav" "$WORK/frames.csv"
-ffmpeg -v error -i "$WORK/galloping_horse.wav" -map_metadata -1 \
-  -c:a flac "$WORK/galloping_horse.flac"
-```
-
-In Studio, set **Export Settings → Audio Song** to the generated
-`galloping_horse.song.json`. Use the same audio song input for ordinary CLI
-export and the section sample times in the arrangement for visual cues.
-
-For a private level-matched A/B with the separate reference, attenuate the
-reference by 11.2 dB before playback and leave this candidate unmodified.
-Useful windows in seconds are 0.03–8, 24.60–33.60, 40.0–52.4,
-87.84–101.60, 125.60–141.40, 225.10–237.55 and 236–244.117333.
-The recording is not needed to build, test, or render the candidate.
-
-## Local verification and limitations
-
-The native output matched a second render, a render partitioned into irregular
-blocks, and the FLAC round trip sample for sample. The candidate contains no
-clipped PCM samples. 73 existing audio tests passed; the ordinary Studio
-export compiler read the same generated NWAS. See the draft pull request for
-current review and CI status. For the stand-alone checks:
+From the repository root with Python and a C++20 toolchain:
 
 ```sh
-"$WORK/native/nw_audio_offline" "$WORK/galloping_horse.nwas" \
-  "$WORK/repeat.wav" "$WORK/repeat.csv"
-ffmpeg -v error -i "$WORK/galloping_horse.flac" -f s16le "$WORK/flac.raw"
-c++ -O3 -std=c++20 -Wall -Wextra -Werror -Isrc \
-  productions/nw24/verify_candidate.cpp "$WORK/native/libnw_procedural_audio.a" \
-  -o "$WORK/verify_candidate"
-"$WORK/verify_candidate" "$WORK/galloping_horse.nwas" "$WORK/irregular.raw"
-python productions/nw24/verify_candidate.py . "$WORK"
+mkdir -p build/nw24
+python productions/nw24/build_score.py compile \
+  --manifest productions/nw24/score/galloping_horse.song.json \
+  --native build/nw24/galloping_horse.nwas
+c++ -std=c++20 -O3 -DNDEBUG -Isrc src/audio/procedural_audio.cpp \
+  fixtures/audio/offline.cpp -o build/nw24/nw_audio_offline
+c++ -std=c++20 -O3 -DNDEBUG -Isrc src/audio/procedural_audio.cpp \
+  productions/nw24/verify_candidate.cpp -o build/nw24/verify_replay
+python productions/nw24/verify_candidate.py \
+  --offline build/nw24/nw_audio_offline --replay build/nw24/verify_replay
 ```
 
-This revision has measurable timbre, attack, and stereo differences. It has
-no intelligible vocal synthesis, and the presence of a significant vocal
-layer in the reference has not been established. A technical render pass is
-not an audition or acceptance of musical fidelity. No visual graph, release
-tag, hardware playback result, or licensed source recording is included.
+Append `--flac build/nw24/galloping_horse.flac` to the last command if
+FFmpeg is installed. It creates a new file only after comparing the
+lossless decode to the native PCM. The verifier checks the approved
+compiled identity, two complete native replays, sample plan, irregular
+render blocks, reset, nonzero start, bounded recovery and exact terminal
+behavior. Compilation and native rendering need neither the original
+source nor FFmpeg. This PR does not generate a hosted FLAC artifact.
+
+## Edit or bind the score
+
+`build_score.py unpack` reconstructs a single JSON file from the manifest
+and control blocks (NumPy is needed for the stock text writer).
+Tonal rows contain `[lane, frequency_millihertz, gain_l_q15, gain_r_q15,
+relative_phase_q16_turns]`; residual rows contain `[gain_l_q15, gain_r_q15,
+correlation_q15]` in the manifest's band order.
+
+```sh
+python productions/nw24/build_score.py unpack \
+  --manifest productions/nw24/score/galloping_horse.song.json \
+  --editable build/nw24/editable.json
+# After deliberate edits, stage into a new directory:
+python productions/nw24/build_score.py stage \
+  --editable build/nw24/editable.json --score-folder build/nw24/edited_score \
+  --native build/nw24/edited.nwas
+```
+
+The normal editable whole-film composition reader takes the manifest and
+its controls as sibling project assets. A future graph's `nw.film.score`
+node binds that manifest and the compiled NWAS4 hash, and its visual
+timeline must end at exactly the score endpoint. An edited score has
+a different identity and will deliberately fail the approved-score
+verifier until a new version is accepted. No visual graph is introduced
+here, and the standalone legacy score picker is not a v4 authoring path.
+
+## Clock and fidelity notes
+
+The onset grid is approximately 175 BPM (or 87.5 counted half-time); the
+strongest repeated grouping was about 1.37 s. The first and second main
+entries are near 43.96 s (tick 2,110,080) and 131.72 s (tick 6,322,560).
+The 87.84–109.77 s interval is a quieter middle passage and 240.04 s
+(tick 11,521,920) is a useful ending check. These are comparison points on
+the sample clock, not a hard-coded beat or loop quantization in the score.
+
+With separately supplied listening material, compare those four windows
+and the beginning side-by-side at equal loudness. Use a meter and reduce
+the louder signal rather than boosting or clipping the quieter one. The
+raw native candidate measures −15.2 LUFS at −0.3 dBTP; match on the listening
+copies only, not the authored controls.
+
+In a local fixed-window objective comparison, level-normalized six-band
+error was 0.61 dB, chroma cosine 0.984 and onset F1 0.833 at ±40 ms.
+All three improved from the previous note-based candidate. The opening
+and terminal levels still differ from the supplied source and one-second
+stereo correlation can be negative near the end. These measurements do
+not establish perceptual identity, separation of all audible layers, or
+Windows endpoint behavior.

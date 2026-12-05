@@ -1,79 +1,78 @@
-"""Validation of editable NW-24 audio, WAV, FLAC, ordinary Studio score hook."""
-from pathlib import Path
+"""Verify the approved authored score using the actual stock native offline player."""
+
 import argparse
-import hashlib
-import json
-import re
-import sys
+from hashlib import sha256
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
 import wave
 
-pa=argparse.ArgumentParser(description=__doc__)
-pa.add_argument("repo",type=Path);pa.add_argument("candidate",type=Path)
-o=pa.parse_args()
-r=o.repo.resolve();d=o.candidate.resolve()
-sys.path.insert(0,str(r/"tools"))
-import audio_song
-import nw13_audio
-import nw05_export
-import nw08_studio
+import build_score as score
 
-score=d/"galloping_horse.song.json"
-raw=(d/"galloping_horse.nwas").read_bytes()
-doc=json.loads(score.read_bytes())
-artifact=nw13_audio.compile_to_nwas(doc)
-assert raw==artifact
-decoded=audio_song.decode_song(raw)
-dur=decoded["duration_ticks"]
-assert decoded["version"]==3 and dur==11717632 and doc["tick_rate_hz"]==48000
-assert set(doc)=={"format","version","duration_ticks","tick_rate_hz","instruments","tracks","automation","budget"}
-assert set().union(*(set(n) for t in doc["tracks"] for n in t["notes"]))=={
-    "tick","duration","frequency_millihz","velocity","instrument"
-}
-assert all(re.fullmatch(r"[A-Za-z0-9_:-]+",n["id"]) for n in doc["instruments"])
-assert {i["waveform"] for i in doc["instruments"]}=={"sine","saw","square","triangle","noise"}
-inst={i["id"]:i for i in doc["instruments"]}
-for track in doc["tracks"]:
-    for n in track["notes"]:
-        e=inst[n["instrument"]]["envelope"]
-        assert sum(max(e[key],1) for key in ("attack_ticks","decay_ticks","release_ticks"))<=n["duration"]
-        assert n["tick"]+n["duration"]<=dur
-assert audio_song.peak_voices(decoded)<=64
-for a in doc["automation"]:
-    assert all(l["tick"]<r["tick"] for l,r in zip(a["keys"],a["keys"][1:]))
-    assert a["keys"][-1]=={"tick":dur,"value":0.0}
+APPROVED_NWAS = "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99"
+MANIFEST = Path(__file__).resolve().parent / "score/galloping_horse.song.json"
 
-# Test actual Studio score selection/configuration and real normal export
-# compiler against an unmodified non-film fixture graph. No GUI/D3D12/WASAPI.
-app=nw08_studio.create_application(r/"fixtures/audio/sync_flash.nwgraph",
-    export_settings={"audio_song_path":str(score)},width=256,height=144)
-assert app.audio_score_budget()==doc["budget"]
-copy=d/"studio-score-copy.json"
-copy.unlink(missing_ok=True)
-app.save_audio_score_budget_as(copy,doc["budget"])
-assert Path(app.export_settings["audio_song_path"])==copy
-assert nw05_export.read_audio_song(str(copy),film_document=app.session.document)==raw
 
-def read_wav(f):
-    with wave.open(str(f),"rb") as w:
-        assert (w.getframerate(),w.getnchannels(),w.getsampwidth(),w.getnframes())==(48000,2,2,dur)
-        pcm=w.readframes(dur+1)
-        assert not w.readframes(1)
-    return pcm
+def verify(root, offline, replay, output_flac):
+    with TemporaryDirectory(prefix="nw24-verified-audio-") as sandbox:
+        work = Path(sandbox)
+        compiled = work / "galloping_horse.nwas"
+        payload = score.compile_score(MANIFEST, compiled, score.modules(root))
+        if sha256(payload).hexdigest() != APPROVED_NWAS:
+            raise ValueError("the editable controls do not reproduce the approved NWAS4")
+        pcm, first_csv = None, None
+        for label in ("first", "repeat"):
+            audio, csv = work / (label + ".wav"), work / (label + ".csv")
+            result = subprocess.run([offline, compiled, audio, csv], check=True,
+                                    capture_output=True, text=True)
+            if result.stdout.splitlines() != ["NWAS_V4_CLIPPED_SAMPLES=0"]:
+                raise ValueError("native clip count was nonzero or not reported")
+            with wave.open(str(audio), "rb") as rendered:
+                if (rendered.getframerate(), rendered.getnchannels(),
+                    rendered.getsampwidth(), rendered.getnframes()) != (48000, 2, 2, score.FRAMES):
+                    raise ValueError("native render clock, channels, encoding or endpoint differs")
+                samples = rendered.readframes(score.FRAMES)
+                if len(samples) != 4 * score.FRAMES or rendered.readframes(1):
+                    raise ValueError("native PCM is truncated or contains an extra frame")
+            plan = csv.read_bytes()
+            # Check the sample plan as well as equality between executions.
+            expected = ["frame,tick,sample", *(f"{i},{i*800},{i*800}"
+                         for i in range((score.FRAMES+799)//800))]
+            if plan.decode("ascii").splitlines() != expected:
+                raise ValueError("unexpected native frame plan")
+            if pcm is None:
+                pcm, first_csv = samples, plan
+            elif pcm != samples or first_csv != plan:
+                raise ValueError("the two complete native replays differ")
+        binary = work / "verified.s16le"
+        binary.write_bytes(pcm)
+        subprocess.run([replay, compiled, binary], check=True)
+        if output_flac is not None:
+            ffmpeg = shutil.which("ffmpeg")
+            if ffmpeg is None:
+                raise ValueError("FFmpeg is required only for optional FLAC output")
+            flac = work / "verified.flac"
+            subprocess.run([ffmpeg, "-v", "error", "-i", work/"first.wav", "-map_metadata", "-1",
+                            "-c:a", "flac", "-compression_level", "8", flac], check=True)
+            decoded = subprocess.check_output([ffmpeg, "-v", "error", "-i", flac, "-f", "s16le", "-"])
+            if decoded != pcm:
+                raise ValueError("decoded FLAC does not match the native PCM")
+            with output_flac.open("xb") as target, flac.open("rb") as verified:
+                shutil.copyfileobj(verified, target)
+        print(f"Verified approved NWAS4, deterministic PCM, exact {score.FRAMES} frame endpoint.")
 
-wav=d/"galloping_horse.wav"
-main=read_wav(wav)
-assert main==read_wav(d/"repeat.wav")
-assert main==(d/"irregular.raw").read_bytes()
-assert main==(d/"flac.raw").read_bytes()
-assert len(main)==dur*4
-expected=[f"{i},{i*800},{i*800}" for i in range((dur+799)//800)]
-assert (d/"frames.csv").read_text().splitlines()==["frame,tick,sample",*expected]
-assert (d/"frames.csv").read_bytes()==(d/"repeat.csv").read_bytes()
-assert doc["tracks"] and all(n["velocity"]>0 for t in doc["tracks"] for n in t["notes"])
-def sha(x):return hashlib.sha256(x).hexdigest()
-print(json.dumps({"duration_ticks":dur,"native_stream_pcm_sha256":sha(main),"wav_sha256":sha(wav.read_bytes()),
- "lossless_flac_sha256":sha((d/"galloping_horse.flac").read_bytes()),"nwas_sha256":sha(raw),
- "nwas_bytes":len(raw),"score_sha256":sha(score.read_bytes()),"events":len(decoded["notes"]),
- "peak_voices":audio_song.peak_voices(decoded),"instruments":len(inst),
- "all_note_envelope_fit":True,"studio_authored_song_selection_compilation":True,"replay_exact":True,
- "irregular_native_render_exact":True,"flac_round_trip_exact":True,"frame_plan_exact":True},indent=2))
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--offline", type=Path, required=True, help="stock nw_audio_offline executable")
+    parser.add_argument("--replay", type=Path, required=True, help="compiled verify_candidate.cpp executable")
+    parser.add_argument("--flac", type=Path, help="optional new FLAC output path")
+    args = parser.parse_args()
+    verify(args.repo.resolve(strict=True), args.offline.resolve(strict=True),
+           args.replay.resolve(strict=True), args.flac)
+
+
+if __name__ == "__main__":
+    main()
