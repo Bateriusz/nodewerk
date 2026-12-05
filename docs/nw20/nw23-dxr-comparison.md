@@ -12,7 +12,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\run-nw23-dxr.ps1
 
 Let each window finish. The script starts one player process at a time, including two complete audio-driven playbacks after all cues pass image checks. Return **only** the fresh `nw23-dxr-result-<id>.zip` printed at the end. A failed gate produces an incomplete receipt, not a speed result. A nonzero player exit stops subsequent launches. Do not retry merely to erase an adverse result.
 
-`-SelfTest` checks the parser and decisions with synthetic observations; `-VerifyBundle` checks the collector and executable hashes, then asks the EXE to validate its embedded Common package and DXR payload. Neither is an RTX, playback or image test. CI's WARP fallback check is likewise not physical RayQuery execution.
+`-SelfTest` checks the parser and decisions with synthetic observations; `-VerifyBundle` checks the collector and executable hashes, then asks the EXE to validate its embedded Common package and DXR payload. Neither is an RTX, playback or image test. CI's WARP fallback check is likewise not physical RayQuery execution. The asset check also serializes the optional six-parameter root directly in Windows without opening a device. It preserves the four exact Common parameters and appends the two SRVs; that check is not hardware root-object creation. A nonzero child may return a bounded structured startup phase, operation, status, HRESULT when the API supplied one, and device-removal status. Raw stderr stays local.
 
 ## What changes in each cue?
 

@@ -11,6 +11,7 @@ from test_nw20_whole_player import ROOT, SOURCES
 DRIVER = r'''
 #include "player/package_player.h"
 #include "player/package_loader.h"
+#include "player/whole_film_dxr_root.h"
 #include <cassert>
 #include <fstream>
 #include <limits>
@@ -25,6 +26,36 @@ static std::vector<std::uint8_t> program(){
     std::memcpy(&b[40],"SFI0",4);w(44,8);w(48,0x100000);
     std::memcpy(&b[56],"DXIL",4);w(60,24);w(64,0x50065);std::memcpy(&b[72],"DXIL",4);
     return b;
+}
+static void checkRoot(){
+    using namespace whole_dxr;
+    constexpr auto& layout=kWholeDxrBindings;
+    assert(layout.size()==6 && WholeDxrRootCost(4)==7 && WholeDxrRootCost(6)==11);
+    assert(layout[0].kind==RootKind::Constants && layout[0].slot==0 && layout[0].count==4);
+    assert(layout[1].kind==RootKind::UavTable && layout[1].slot==0 && layout[1].count==1);
+    assert(layout[2].kind==RootKind::SrvTable && layout[2].slot==0 && layout[2].count==1);
+    assert(layout[3].kind==RootKind::UavTable && layout[3].slot==1 && layout[3].count==1);
+    assert(kTlasRootParameter==4 && kParentsRootParameter==5);
+    assert(layout[4].kind==RootKind::RootSrv && layout[4].slot==1);
+    assert(layout[5].kind==RootKind::RootSrv && layout[5].slot==2);
+    for(const auto& row:layout) assert(row.space==0);
+    RootSignatureRecord root{};
+    root.root_signature_id=1; root.family="compute.math_noise"; root.convention="compute.math_noise.v1";
+    root.dword_cost=7;
+    root.bindings={{"params","cbv",0,0,0},{"output","uav",0,0,1},
+                   {"input","srv",0,0,2},{"film_prepared","uav",1,0,3}};
+    root.blob=MakeRootSignatureBlob(root.family,root.bindings,0u);
+    assert(ExactWholeCommonRoot(root));
+    auto bad=root; bad.root_signature_id=2; assert(!ExactWholeCommonRoot(bad));
+    bad=root; bad.convention="different"; assert(!ExactWholeCommonRoot(bad));
+    bad=root; bad.dword_cost=8; assert(!ExactWholeCommonRoot(bad));
+    bad=root; bad.bindings[2].space=1; bad.blob=MakeRootSignatureBlob(bad.family,bad.bindings,0u);
+    assert(!ExactWholeCommonRoot(bad)); // Authenticated but incompatible SRV space.
+    bad=root; std::swap(bad.bindings[1].root_parameter,bad.bindings[2].root_parameter);
+    bad.blob=MakeRootSignatureBlob(bad.family,bad.bindings,0u); assert(!ExactWholeCommonRoot(bad));
+    bad=root; bad.blob=MakeRootSignatureBlob(bad.family,bad.bindings,1u); assert(!ExactWholeCommonRoot(bad));
+    bad=root; bad.blob[10]^=1u; assert(!ExactWholeCommonRoot(bad));
+    bad=root; bad.bindings[3]=bad.bindings[2]; assert(!ExactWholeCommonRoot(bad));
 }
 static void checkView(){
     const auto b=program(); assert(whole_dxr::Compute65(b));
@@ -64,7 +95,7 @@ static std::vector<std::uint8_t> file(const char* path){
     return {std::istreambuf_iterator<char>(in),{}};
 }
 int main(int argc,char** argv){
-    assert(argc==2 || argc==3);checkView();
+    assert(argc==2 || argc==3);checkRoot();checkView();
     auto data=file(argv[1]);Package pkg;std::vector<Diagnostic> diag;
     assert(DecodePackage(data.data(),data.size(),pkg,diag,true));
     const auto b=program();

@@ -35,6 +35,7 @@ PLAYER="the-cube-nw23-dxr.exe"
 COLLECTOR="run-nw23-dxr.ps1"
 RAY_ENTRIES={"CSMain","FilmSurfaceDofDepth"}
 PE_TYPE,PE_ID=257,101
+ROOT_SERIALIZER="NW23_ROOT_SERIALIZER=verified parameters:6 cost:11 hardware:not_run"
 # D3D_SHADER_REQUIRES_RAYTRACING_TIER_1_1 is the retail SFI0 bit.
 # Microsoft GetRequiresFlags, not the legacy Common-only validator label.
 RAY_TIER_1_1=0x00100000
@@ -333,6 +334,15 @@ PROBE_RECORD=re.compile(
     r"|DXR_FALLBACK=verified hardware:not_run"
     r"|CUE_ROUTE=cue:[0-9]{1,2} route:(?:world|partition-fine|partition-broad))"
 )
+STARTUP_RECORD=re.compile(
+    r"NW23_STARTUP_FAILURE=phase:(?:root|pso|display_root|display_pso|capability|as_(?:setup|query|query_readback|aabb_upload|"
+    r"parent_upload|parent_table|blas|instance_upload|tlas|scratch|submit)) "
+    r"op:(?:layout|serialize|serialized_blob|create|object|create_compute_pipeline|check_shader_model|"
+    r"check_options5|query_device5|query_list4|reset_allocator|reset_list|close_list|signal|retire|"
+    r"timestamp_frequency|create_query_heap|extent|allocation_info|create_resource|map_upload|prebuild|"
+    r"gpu_address|mapped_pointer|map_readback|timestamp_order) id:[0-9]{1,10} "
+    r"exit:(?:22|24|33|34|41|42|50|51|52|60|61) hr:(?:na|0x[0-9A-F]{8}) removed:(?:na|0x[0-9A-F]{8})"
+)
 PROBE_FAILURE=re.compile(
     r'NW20_GRAPHICS_FAILURE=cue:(?:[0-9]{1,2}|whole_film)(?: name:"[^"\r\n]*")? '
     r'resource:[0-9]{1,4} phase:(nw23_warp_[a-z_]{1,40}) tick:[0-9]{1,10} '
@@ -347,7 +357,7 @@ def probe_excerpt(output):
     rows=output[-16384:].splitlines()
     known=[]
     for row in rows[-64:]:
-        if PROBE_RECORD.fullmatch(row):
+        if PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER:
             known.append(row)
         elif failed:=PROBE_FAILURE.fullmatch(row):
             known.append(f"NW20_GRAPHICS_FAILURE=phase:{failed[1]} exit:{failed[2]}")
@@ -420,12 +430,14 @@ def seal(assets,exe,bundle,head,revision,tree):
     require(len(rows)==15 and len(shaders)==19 and shaders==data["shader_slots"],"incomplete sealed ray coverage")
     checked=linked_probe(exe,"--verify-dxr-assets",60)
     expected=f"NW23_DXR_ASSETS=verified hardware:not_run package_sha256:{digest(raw)} sidecar_sha256:{digest(side)} cues:15 shaders:19"
-    require(checked.stdout.splitlines().count(expected)==1,"native comparison asset verification did not match")
+    if checked.stdout.splitlines().count(expected)!=1 or checked.stdout.splitlines().count(ROOT_SERIALIZER)!=1:
+        fail_linked_probe("--verify-dxr-assets","linked native comparison assets or root serializer did not verify",
+                          checked.stdout,checked.stderr)
     routes=[f"NW23_CUE_ROUTE=cue:{c['index']} route:{c['ray_route']}" for c in data["cases"]]
     require([line for line in checked.stdout.splitlines() if line.startswith("NW23_CUE_ROUTE=")]==routes,
             "linked native route differs from the exported scene plan")
     verify_warp_fallback(exe)
-    print(expected);print("NW23_DXR_FALLBACK=verified hardware:not_run")
+    print(expected);print(ROOT_SERIALIZER);print("NW23_DXR_FALLBACK=verified hardware:not_run")
     bundle.mkdir(parents=True,exist_ok=False)
     (bundle/PLAYER).write_bytes(image)
     shutil.copyfile(ROOT/"tools"/COLLECTOR,bundle/COLLECTOR)

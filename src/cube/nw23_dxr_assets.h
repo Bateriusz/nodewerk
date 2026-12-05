@@ -4,6 +4,7 @@
 // The signed/sealed executable contains immutable resource views. The digest
 // binds the sidecar to the actual Common bytes, not a path or a profile label.
 #include "player/whole_film_dxr.h"
+#include "player/whole_film_dxr_root.h"
 #include "player/exit_codes.h"
 #include "package/nwp_format.h"
 
@@ -40,19 +41,21 @@ inline bool routeBindings(Bytes data,bool fine){
     if(!count || count>16u || data.size()-at<8u) return false;
     const auto stride=le32(data,at+4u);
     if((stride!=16u && stride!=24u) || count>(data.size()-at-8u)/stride) return false;
+    constexpr auto tlasSlot=nw::player::whole_dxr::kWholeDxrBindings[nw::player::whole_dxr::kTlasRootParameter];
+    constexpr auto parentsSlot=nw::player::whole_dxr::kWholeDxrBindings[nw::player::whole_dxr::kParentsRootParameter];
     bool tlas=false,parents=false;
     for(std::size_t i=0;i<count;++i){
         const auto row=at+8u+i*stride;
         const auto type=le32(data,row),space=le32(data,row+4u);
-        if(type<3u || type>5u || space) continue; // SRV descriptor namespace
+        if(type<3u || type>5u || (space!=tlasSlot.space && space!=parentsSlot.space)) continue; // SRV descriptor namespace
         const auto lo=le32(data,row+8u),hi=le32(data,row+12u);
         if(lo>hi) return false;
-        if(lo<=1u && 1u<=hi){
-            if(tlas || type!=4u || lo!=1u || hi!=1u || (stride==24u && le32(data,row+16u)!=16u)) return false;
+        if(space==tlasSlot.space && lo<=tlasSlot.slot && tlasSlot.slot<=hi){
+            if(tlas || type!=4u || lo!=tlasSlot.slot || hi!=tlasSlot.slot || (stride==24u && le32(data,row+16u)!=16u)) return false;
             tlas=true;
         }
-        if(lo<=2u && 2u<=hi){
-            if(parents || type!=4u || lo!=2u || hi!=2u || (stride==24u && le32(data,row+16u)!=11u)) return false;
+        if(space==parentsSlot.space && lo<=parentsSlot.slot && parentsSlot.slot<=hi){
+            if(parents || type!=4u || lo!=parentsSlot.slot || hi!=parentsSlot.slot || (stride==24u && le32(data,row+16u)!=11u)) return false;
             parents=true;
         }
     }

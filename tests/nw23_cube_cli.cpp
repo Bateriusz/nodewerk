@@ -78,6 +78,12 @@ void contract(){
     assert(accept(valid));
     assert(!accept(side(world,world))); // No t2 in a required fine program
     assert(!accept(side(fixture,fixture))); // t2 present on supposedly broad/world program
+    const auto psvPayload=le32(fixture,36u)+8u;
+    auto wrongSpace=fixture;put(wrongSpace,psvPayload+40u,1u);
+    assert(!accept(side(wrongSpace,world))); // TLAS in space 1 is not bound by the exact root.
+    wrongSpace=fixture;put(wrongSpace,psvPayload+64u,1u);
+    assert(!accept(side(wrongSpace,world))); // Hidden/mis-spaced parent SRV.
+
     assert(!accept(side(world,world,false))); // unauthorized blanket broad downgrade
     auto broad=sequence;broad[0].route=RayRoute::PartitionBroad;broad[0].parents.clear();
     Assets broadOut;
@@ -152,6 +158,8 @@ int main(int argc,char** argv){
         const auto common=read(argv[1]), raw=read(argv[2]);
         nw::package::Package package;std::vector<nw::package::Diagnostic> diagnostics;
         if(!nw::package::DecodePackage(common.data(),common.size(),package,diagnostics,true)) return 2;
+        if(package.root_signatures.size()!=1 ||
+           !nw::player::whole_dxr::ExactWholeCommonRoot(package.root_signatures.front())) return 4;
         std::vector<cube::dxr::ExpectedCue> sequence;
         cube::dxr::Assets out;
         if(!cube::dxr::schedule(package,sequence) ||

@@ -191,6 +191,9 @@ public:
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     // Borrowed authenticated plan. A rejected request is not silently downgraded.
     bool SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept;
+    // Windows offline asset verifier: serialize the exact root without
+    // opening a graphics device, window, GPU queue or acceleration build.
+    static ExitCode VerifyWholeFilmDxrRoot(const package::Package& package);
     bool whole_film_dxr_active() const noexcept { return initialized_ && whole_dxr_ready_; }
     std::uint32_t whole_film_dxr_last_dispatch_count() const noexcept { return whole_dxr_count_; }
     std::span<const std::uint32_t> whole_film_dxr_last_shader_ids() const noexcept {

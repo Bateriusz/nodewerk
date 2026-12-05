@@ -1516,6 +1516,27 @@ ExitCode PackagePlayer::CheckMemoryBudget(const char* stage) {
 }
 
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+ExitCode PackagePlayer::VerifyWholeFilmDxrRoot(const package::Package& selectedPackage) {
+#if defined(_WIN32)
+    const auto root=std::find_if(selectedPackage.root_signatures.begin(),selectedPackage.root_signatures.end(),
+        [](const auto& candidate){return candidate.root_signature_id==whole_dxr::kWholeCommonRootId;});
+    whole_dxr::ComPtr<ID3DBlob> serialized;
+    const auto call=root!=selectedPackage.root_signatures.end()?whole_dxr::SerializeRoot(*root,serialized):
+        whole_dxr::StartupCheck("root","layout",whole_dxr::kWholeCommonRootId);
+    if(!call){
+        constexpr auto code=ExitCode::RootSignatureCreationFailed;
+        whole_dxr::ReportStartupCall(call,static_cast<int>(code),nullptr);
+        return code;
+    }
+    std::printf("NW23_ROOT_SERIALIZER=verified parameters:%zu cost:%u hardware:not_run\n",
+                whole_dxr::kWholeDxrBindings.size(),whole_dxr::WholeDxrRootCost(whole_dxr::kWholeDxrBindings.size()));
+    return ExitCode::Success;
+#else
+    (void)selectedPackage;
+    return ExitCode::OptionalFeatureUnsupported;
+#endif
+}
+
 bool PackagePlayer::SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept {
     if(initialized_ || initialization_count_ || whole_dxr_requested_) return false;
     whole_dxr_requested_=true;
@@ -3480,11 +3501,22 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         const std::vector<std::uint8_t> display_root_blob =
             package::MakeRootSignatureBlob("nw04.display.fullscreen",
                                            display_bindings);
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        const HRESULT displayRootHr=display_root_blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
+            0u,display_root_blob.data(),display_root_blob.size(),IID_PPV_ARGS(&state->display_root_signature));
+        if(FAILED(displayRootHr) || state->display_root_signature==nullptr) {
+            if(whole_dxr_requested_) {
+                const auto call=display_root_blob.empty()?whole_dxr::StartupCheck("display_root","layout"):
+                    whole_dxr::StartupApi("display_root","create",displayRootHr);
+                whole_dxr::ReportStartupCall(call,static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
+            }
+#else
         if (display_root_blob.empty() ||
             FAILED(state->device->CreateRootSignature(
                 0u, display_root_blob.data(), display_root_blob.size(),
                 IID_PPV_ARGS(&state->display_root_signature))) ||
             state->display_root_signature == nullptr) {
+#endif
             return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
                         "display_root_signature_failed", "root_signature",
                         "fullscreen display", "creation failed", "swapchain",
@@ -3499,6 +3531,11 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         const HRESULT display_hr = state->device->CreateComputePipelineState(
                 &display_pso, IID_PPV_ARGS(&state->display_pipeline));
         if (FAILED(display_hr) || state->display_pipeline == nullptr) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            if(whole_dxr_requested_)
+                whole_dxr::ReportStartupCall(whole_dxr::StartupApi("display_pso","create_compute_pipeline",display_hr),
+                    static_cast<int>(ExitCode::PipelineStateCreationFailed),state->device);
+#endif
             return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                         "display_pipeline_failed", "pipeline",
                         "fullscreen display", PipelineFailureDetails(display_hr, state->device), "swapchain",
@@ -4214,11 +4251,24 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             PlatformState::RootSlot root_slot{};
             root_slot.root_signature_id = root_id;
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
-            const HRESULT root_hr = whole_dxr_requested_ && root_id==1u ?
-                (record->family=="compute.math_noise" ? whole_dxr::ExtendRoot(state->device,record->blob,&root_slot.root_signature) : E_INVALIDARG) :
-                (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
+            const bool optionalRoot=whole_dxr_requested_ && root_id==whole_dxr::kWholeCommonRootId;
+            if(optionalRoot){
+                const auto call=whole_dxr::ExtendRoot(state->device,*record,&root_slot.root_signature);
+                if(!call){
+                    constexpr auto code=ExitCode::RootSignatureCreationFailed;
+                    whole_dxr::ReportStartupCall(call,static_cast<int>(code),state->device);
+                    return Fail(code,"pipeline","nw23_root_signature_failed","root_signature",std::to_string(root_id),
+                                call.api?PipelineFailureDetails(call.hr,state->device):call.operation,
+                                "init.create_root_signature","Whole-film DXR root layout, serialization or creation failed");
+                }
+            }
+            const HRESULT root_hr=optionalRoot?S_OK:
+                (record->blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
                     0u,record->blob.data(),record->blob.size(),IID_PPV_ARGS(&root_slot.root_signature)));
             if(FAILED(root_hr) || !root_slot.root_signature) {
+                if(whole_dxr_requested_)
+                    whole_dxr::ReportStartupCall(whole_dxr::StartupApi("root","create",root_hr,root_id),
+                        static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
 #elif defined(NW13_INLINE_RAY)
             const HRESULT root_hr = root_id == film::kSampleRootId
                 ? (record->family == "compute.math_noise" ? film::Root(state->device, &root_slot.root_signature) : E_INVALIDARG)
@@ -4347,6 +4397,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 state->device->CreateComputePipelineState(
                     &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state));
             if (FAILED(compute_hr) || pipeline.pipeline_state == nullptr) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                if(whole_dxr_requested_)
+                    whole_dxr::ReportStartupCall(whole_dxr::StartupApi("pso","create_compute_pipeline",compute_hr,shader_id),
+                        static_cast<int>(ExitCode::PipelineStateCreationFailed),state->device);
+#endif
                 return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                             "compute_pso_failed", "pipeline",
                             std::to_string(shader_id), PipelineFailureDetails(compute_hr, state->device),
@@ -5203,33 +5258,59 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
         auto& frame=state->frames.front();
         whole_dxr::ComPtr<ID3D12GraphicsCommandList4> list4;
         const HRESULT list_hr=frame.command_list->QueryInterface(IID_PPV_ARGS(&list4));
-        if(FAILED(list_hr))
-            return Fail(list_hr==E_NOINTERFACE ? ExitCode::OptionalFeatureUnsupported : ExitCode::CommandListRecordingFailed,
-                        "capability","nw23_command_list4_unavailable","DXR","ID3D12GraphicsCommandList4",
+        if(FAILED(list_hr)){
+            const auto code=list_hr==E_NOINTERFACE?ExitCode::OptionalFeatureUnsupported:ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","query_list4",list_hr),static_cast<int>(code),state->device);
+            return Fail(code,"capability","nw23_command_list4_unavailable","DXR","ID3D12GraphicsCommandList4",
                         PipelineFailureDetails(list_hr,state->device),"init.nw23","Inline ray command interface unavailable");
-        if(FAILED(frame.allocator->Reset()) || FAILED(frame.command_list->Reset(frame.allocator,nullptr)))
-            return Fail(ExitCode::CommandListRecordingFailed,"command_list","nw23_as_reset_failed","DXR",
-                        "reset","failed","init.nw23","Acceleration build command list could not reset");
+        }
+        const HRESULT allocatorHr=frame.allocator->Reset();
+        const HRESULT resetHr=FAILED(allocatorHr)?allocatorHr:frame.command_list->Reset(frame.allocator,nullptr);
+        if(FAILED(resetHr)){
+            constexpr auto code=ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit",FAILED(allocatorHr)?"reset_allocator":"reset_list",resetHr),
+                                        static_cast<int>(code),state->device);
+            return Fail(code,"command_list","nw23_as_reset_failed","DXR",
+                        "reset",PipelineFailureDetails(resetHr,state->device),"init.nw23","Acceleration build command list could not reset");
+        }
         auto& native=state->whole_ray;
-        if(!native.Record(state->device,list4.Get(),state->queue,whole_dxr_plan_))
-            return Fail(ExitCode::ResourceAllocationFailed,"resource","nw23_as_setup_failed","DXR",
-                        "static acceleration structures and timestamp query","failed","init.nw23","Acceleration setup failed");
+        if(!native.Record(state->device,list4.Get(),state->queue,whole_dxr_plan_)){
+            constexpr auto code=ExitCode::ResourceAllocationFailed;
+            whole_dxr::ReportStartupCall(native.failure,static_cast<int>(code),state->device);
+            return Fail(code,"resource","nw23_as_setup_failed","DXR",
+                        "static acceleration structures and timestamp query",native.failure.operation,"init.nw23","Acceleration setup failed");
+        }
         NoteEngineAllocation(native.peak,0,false,false,false);
         const auto budget=CheckMemoryBudget("nw23_as_peak");
         if(budget!=ExitCode::Success) return budget;
-        if(FAILED(frame.command_list->Close()))
-            return Fail(ExitCode::CommandListRecordingFailed,"command_list","nw23_as_close_failed","DXR",
-                        "closed","failed","init.nw23","Acceleration build recording could not close");
+        const HRESULT closeHr=frame.command_list->Close();
+        if(FAILED(closeHr)){
+            constexpr auto code=ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","close_list",closeHr),static_cast<int>(code),state->device);
+            return Fail(code,"command_list","nw23_as_close_failed","DXR",
+                        "closed",PipelineFailureDetails(closeHr,state->device),"init.nw23","Acceleration build recording could not close");
+        }
         ID3D12CommandList* commands[]={frame.command_list};
         state->queue->ExecuteCommandLists(1,commands);
         frame.fence_value=next_fence_value_++;
-        if(FAILED(state->queue->Signal(state->fence,frame.fence_value)))
-            return Fail(ExitCode::GpuSubmissionFailed,"gpu_execution","nw23_as_signal_failed","DXR",
-                        "signaled","failed","init.nw23","Acceleration submission did not signal");
+        const HRESULT signalHr=state->queue->Signal(state->fence,frame.fence_value);
+        if(FAILED(signalHr)){
+            constexpr auto code=ExitCode::GpuSubmissionFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","signal",signalHr),static_cast<int>(code),state->device);
+            return Fail(code,"gpu_execution","nw23_as_signal_failed","DXR",
+                        "signaled",PipelineFailureDetails(signalHr,state->device),"init.nw23","Acceleration submission did not signal");
+        }
         const auto wait=WaitForAllFrames("nw23_as_build");
-        if(wait!=ExitCode::Success) return wait;
-        if(!native.Finish()) return Fail(ExitCode::ComputeVerificationFailed,"gpu_execution","nw23_as_timing_failed","DXR",
-                        "valid GPU timestamps","failed","init.nw23","Acceleration build timestamp readback failed");
+        if(wait!=ExitCode::Success){
+            whole_dxr::ReportStartupCall(whole_dxr::StartupCheck("as_submit","retire"),static_cast<int>(wait),state->device);
+            return wait;
+        }
+        if(!native.Finish()){
+            constexpr auto code=ExitCode::ComputeVerificationFailed;
+            whole_dxr::ReportStartupCall(native.failure,static_cast<int>(code),state->device);
+            return Fail(code,"gpu_execution","nw23_as_timing_failed","DXR",
+                        "valid GPU timestamps",native.failure.operation,"init.nw23","Acceleration build timestamp readback failed");
+        }
         RemoveEngineResourceAllocation(native.peak-native.retained);
         whole_dxr_ready_=true;
     }
@@ -6529,8 +6610,8 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     if(!whole_dxr_ready_ || !tlas || !parents || ray_count>=ray_ids.size())
                         return Fail(ExitCode::CommandListRecordingFailed,"command_list","nw23_as_not_bound","DXR",
                                     "active cue acceleration structure","unavailable","frame.dispatch","Invalid ray dispatch binding");
-                    list->SetComputeRootShaderResourceView(4,tlas);
-                    list->SetComputeRootShaderResourceView(5,parents);
+                    list->SetComputeRootShaderResourceView(whole_dxr::kTlasRootParameter,tlas);
+                    list->SetComputeRootShaderResourceView(whole_dxr::kParentsRootParameter,parents);
                     ray_ids[ray_count++]=op.shader_id;
                 }
 #endif
@@ -7850,6 +7931,8 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
 #if defined(_WIN32)
         const auto cap=whole_dxr::QueryCapability(platform_->device);
         if(FAILED(cap.error)){
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("capability",cap.operation,cap.error),
+                                        static_cast<int>(ExitCode::D3D12DeviceCreationFailed),platform_->device);
             code=Fail(ExitCode::D3D12DeviceCreationFailed,"capability","nw23_capability_query_failed","DXR",
                       "feature query completed",PipelineFailureDetails(cap.error,platform_->device),"initialize","DXR support query failed");
             ReleasePlatform();return code;

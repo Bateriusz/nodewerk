@@ -321,6 +321,14 @@ function Select-PlayerEvents([string[]]$lines){
     $pattern='\A(?:'+($allowed -join '|')+')\z'
     return ,([string[]]@($lines -cmatch $pattern))
 }
+function Select-StartupFailures([string[]]$lines){
+    # The child may fail before any frame. Retain at most four closed records;
+    # never copy stderr text or arbitrary diagnostic values.
+    $phase='(?:root|pso|display_root|display_pso|capability|as_(?:setup|query|query_readback|aabb_upload|parent_upload|parent_table|blas|instance_upload|tlas|scratch|submit))'
+    $op='(?:layout|serialize|serialized_blob|create|object|create_compute_pipeline|check_shader_model|check_options5|query_device5|query_list4|reset_allocator|reset_list|close_list|signal|retire|timestamp_frequency|create_query_heap|extent|allocation_info|create_resource|map_upload|prebuild|gpu_address|mapped_pointer|map_readback|timestamp_order)'
+    $pattern='\ANW23_STARTUP_FAILURE=phase:'+$phase+' op:'+$op+' id:[0-9]{1,10} exit:(?:22|24|33|34|41|42|50|51|52|60|61) hr:(?:na|0x[0-9A-F]{8}) removed:(?:na|0x[0-9A-F]{8})\z'
+    return ,([string[]]@($lines -cmatch $pattern | Select-Object -First 4))
+}
 function Reject([scriptblock]$test,[string]$why){
     $rejected=$false
     try { $null=& $test } catch { if(-not $_.Exception.Message.StartsWith('NW23:')){throw};$rejected=$true }
@@ -421,6 +429,14 @@ function Test-Collector {
     $archived=Select-PlayerEvents ($archiveRows+$spoofs)
     Check ($archived -is [string[]] -and $archived.Length -eq $archiveRows.Count -and
            ($archived -join '|') -ceq ($archiveRows -join '|')) 'Archive dropped native route evidence or accepted a spoofed row'
+    $rootFailure='NW23_STARTUP_FAILURE=phase:root op:serialize id:1 exit:41 hr:0x80070057 removed:0x00000000'
+    $asFailure='NW23_STARTUP_FAILURE=phase:as_blas op:prebuild id:5 exit:33 hr:na removed:0x00000000'
+    $badStartup=@(($rootFailure+' extra:path'),($rootFailure -creplace 'serialize','private'),
+                  ($rootFailure -creplace '80070057','not_a_hr'),($rootFailure+[char]10+'raw stderr'),
+                  ($asFailure -creplace 'exit:33','exit:0'), 'a local data path')
+    $startup=Select-StartupFailures (@($rootFailure,$asFailure)+$badStartup)
+    Check ($startup -is [string[]] -and ($startup -join '|') -ceq ($rootFailure+'|'+$asFailure)) 'Wrong closed native startup evidence'
+    Check ((Select-StartupFailures (@($rootFailure)*10)).Length -eq 4) 'Unbounded native startup diagnostics'
     Write-Output 'NW23_POWERSHELL_SELFTEST=pass hardware:not_run'
 }
 function Invoke-Player([string]$tag,[string[]]$argv){
@@ -455,7 +471,10 @@ function Invoke-Player([string]$tag,[string[]]$argv){
             # Export only closed-format numbers/enums from our executable. Never export arbitrary stderr,
             # environment, device paths, usernames, standalone frames, media, or the user's filesystem.
             [IO.File]::WriteAllLines((Join-Path $resultDir "$tag.events.txt"),(Select-PlayerEvents $lines),$utf8)
-            $runs.Add([ordered]@{arm=$tag;exit_code=$code;process_wall_seconds=[Math]::Round($started.Elapsed.TotalSeconds,2);stderr_bytes=(Get-Item -LiteralPath $stderr).Length})
+            $startupFailures=[string[]]@()
+            if($code -ne 0){$startupFailures=Select-StartupFailures ([IO.File]::ReadAllLines($stderr))}
+            $runs.Add([ordered]@{arm=$tag;exit_code=$code;process_wall_seconds=[Math]::Round($started.Elapsed.TotalSeconds,2);
+                stderr_bytes=(Get-Item -LiteralPath $stderr).Length;startup_failures=$startupFailures})
         }
         Check ($null -ne $code -and $code -eq 0) ("Player stopped in "+$tag+" (exit "+$code+"); remaining arms not launched")
         return ,$lines
@@ -477,6 +496,8 @@ function Verify-Assets($m){
     Check ((Sha $PSCommandPath) -ceq $m.collector_sha256 -and (Sha $exe) -ceq $m.exe_sha256) 'Collector or comparison executable does not match seal'
     $lines=Invoke-Player 'verify-assets' @('--verify-dxr-assets')
     Assert-Identity $lines $m
+    $root='NW23_ROOT_SERIALIZER=verified parameters:6 cost:11 hardware:not_run'
+    Check (@($lines -ceq $root).Count -eq 1) 'Executable did not verify the serialized whole-film DXR root'
     $stop='NW23_DXR_ASSETS=verified hardware:not_run package_sha256:'+$m.package+' sidecar_sha256:'+$m.sidecar_sha256+' cues:15 shaders:19'
     Check (@($lines -ceq $stop).Count -eq 1) 'Executable did not verify both embedded payloads'
 }

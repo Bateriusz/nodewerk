@@ -182,6 +182,8 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
             "tick:0 cue_start:0 exit:50(ExecutionFenceTimeout)\n"
             r'NW_PLAYER_DIAGNOSTICS=[{"category":"gpu_execution","code":"fence_wait_failed",'
             r'"stage":"renderAtTick","message":"private-message","observed_value":"C:\\Users\\TestName"}]' "\n"
+            "NW23_STARTUP_FAILURE=phase:root op:create id:1 exit:41 hr:0x80070057 removed:0x00000000\n"
+            "NW23_STARTUP_FAILURE=phase:root op:private id:1 exit:41 hr:0x80070057 removed:0x00000000\n"
             "NW20_GRAPHICS_ADAPTER=vendor:1414 device:008C driver:private-driver build:26100\n"
             "::error::private-injection\n")
     calls=[]
@@ -197,6 +199,7 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
     assert "child returned exit 50" in text and "child stdout:" in text and "child stderr:" in text
     assert "NW23_WARP_PHASE=frame" in text and "phase:nw23_warp_common_frame exit:50(ExecutionFenceTimeout)" in text
     assert "category:gpu_execution code:fence_wait_failed stage:renderAtTick" in text
+    assert "phase:root op:create id:1 exit:41 hr:0x80070057 removed:0x00000000" in text
     assert all(x not in text for x in ("private-","TestName",str(exe)))
 
     def timed_out(cmd,**kwargs):

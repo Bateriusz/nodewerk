@@ -1779,6 +1779,8 @@ int main(int argc, char** argv) {
     if (compare) {
         if (!loadDxr(media,optional)) return static_cast<int>(Status::PackageValidationFailed);
         if (request.action==dxr::Action::Assets) {
+            const auto rootResult=Player::VerifyWholeFilmDxrRoot(media.loaded.package);
+            if(rootResult!=Status::Success) return static_cast<int>(rootResult);
             std::printf("NW23_DXR_ASSETS=verified hardware:not_run package_sha256:%s sidecar_sha256:%s cues:%zu shaders:%zu\n",
                         media.loaded.package_sha256.c_str(),optional.sidecarHash.c_str(),
                         optional.sequence.size(),optional.assets.shaders.size());
