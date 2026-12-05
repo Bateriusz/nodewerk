@@ -307,6 +307,20 @@ function Cadence([string[]]$lines,$m,[string]$mode){
     return [ordered]@{kind='app_present_return_ms';backend=$mode;physical_scanout=$false;qpc_hz=$freq;returns=$count;
         whole_film=(Stats $all.ToArray());cuts=$cuts.ToArray();per_cue=@(foreach($i in 0..14){[ordered]@{cue=$i;name=$m.cases[$i].name;route=(Actual-Route $m $i $mode);within_cue=(Stats $cells[$i].ToArray())}})}
 }
+function Select-PlayerEvents([string[]]$lines){
+    # Closed, case-sensitive receipts only. Keep the actual route on native
+    # hash, warm and playback rows, and never write raw player output.
+    $route='(?:backend:common dxr_dispatches:0 route:common|backend:dxr dxr_dispatches:[12] route:(?:world|partition-fine|partition-broad))'
+    $allowed=@(
+        'NW_GPU_STAGE_V1=[0-9]+,[0-9]+,(?:frame|dispatch|display_dispatch|display_copy)(?:,[0-9]+){6}',
+        'NW21_APP_PRESENT=[0-9]+,[0-9]+,[0-9]+',
+        'NW21_CADENCE=app_present_return qpc_frequency:[0-9]+ count:[0-9]+',
+        ('NW23_(?:HASH=cue:[0-9]+ index:[0-9]+ tick:[0-9]+ rgba8:[0-9a-f]{64}|WARM=cue:[0-9]+ tick:[0-9]+ index:[0-9]+ measured:[01]|PLAY_CUE=cue:[0-9]+ tick:[0-9]+) '+$route),
+        'NW23_DXR_CAPABILITY=sm65:[01] tier11:[01] device5:[01] actual:[01] forced_mask:[01]'
+    )
+    $pattern='\A(?:'+($allowed -join '|')+')\z'
+    return ,([string[]]@($lines -cmatch $pattern))
+}
 function Reject([scriptblock]$test,[string]$why){
     $rejected=$false
     try { $null=& $test } catch { if(-not $_.Exception.Message.StartsWith('NW23:')){throw};$rejected=$true }
@@ -382,6 +396,31 @@ function Test-Collector {
     Reject {Cadence ($play.ToArray() -replace 'AUDIO_UNDERRUNS=0','AUDIO_UNDERRUNS=1') $m 'dxr'} 'Accepted audio discontinuity'
     Reject {Cadence ($play.ToArray() -replace 'closing_caption_presented:1','closing_caption_presented:0') $m 'dxr'} 'Accepted missing caption'
     Reject {Cadence ($play.ToArray() -replace 'backend:dxr','backend:common') $m 'dxr'} 'Accepted playback DXR fallback'
+    # Use the same typed fixtures consumed by the actual parity/timing/player
+    # validators above; the archive should not discard their physical evidence.
+    $hashRow=$dxr[0];$warmRow=$gpu[5];$playRow=$play[1]
+    $archiveRows=@($common[0],$hashRow,($hashRow -creplace 'route:world$','route:partition-fine'),
+        $warmRow,($warmRow -creplace 'route:world$','route:partition-broad'),$playRow,
+        ($playRow -creplace 'backend:dxr dxr_dispatches:2 route:world$','backend:common dxr_dispatches:0 route:common'),
+        $gpu[0],$play[2],$play[$play.Count-1],$geometry[2])
+    $spoofs=@(
+        ($hashRow -creplace ' route:world$',''),
+        ($hashRow -creplace 'route:world$','route:unknown'),
+        ($hashRow -creplace 'route:world$','route:common'),
+        ($hashRow -creplace 'dxr_dispatches:2','dxr_dispatches:0'),
+        ($hashRow -creplace 'rgba8:[a-f0-9]{64}','rgba8:not-a-hash'),
+        ($common[0] -creplace 'dxr_dispatches:0','dxr_dispatches:1'),
+        ($warmRow -creplace 'route:world$','route:World'),
+        ($warmRow -creplace 'measured:0','measured:2'),
+        ($playRow+' detail:private-data'),
+        ($playRow+[char]10+'raw stderr'),
+        ('untrusted prefix '+$playRow),
+        'NW_PLAYER_DIAGNOSTICS=["private stderr"]',
+        'C:\Users\private-name\Desktop\source'
+    )
+    $archived=Select-PlayerEvents ($archiveRows+$spoofs)
+    Check ($archived -is [string[]] -and $archived.Length -eq $archiveRows.Count -and
+           ($archived -join '|') -ceq ($archiveRows -join '|')) 'Archive dropped native route evidence or accepted a spoofed row'
     Write-Output 'NW23_POWERSHELL_SELFTEST=pass hardware:not_run'
 }
 function Invoke-Player([string]$tag,[string[]]$argv){
@@ -415,8 +454,7 @@ function Invoke-Player([string]$tag,[string[]]$argv){
         if(-not $VerifyBundle){
             # Export only closed-format numbers/enums from our executable. Never export arbitrary stderr,
             # environment, device paths, usernames, standalone frames, media, or the user's filesystem.
-            $allow='^(?:NW_GPU_STAGE_V1=\d+,\d+,(?:frame|dispatch|display_dispatch|display_copy)(?:,\d+){6}|NW21_APP_PRESENT=\d+,\d+,\d+|NW21_CADENCE=app_present_return qpc_frequency:\d+ count:\d+|NW23_(?:HASH=cue:\d+ index:\d+ tick:\d+ rgba8:[0-9a-f]{64} backend:(?:common|dxr) dxr_dispatches:\d+|WARM=cue:\d+ tick:\d+ index:\d+ measured:[01] backend:(?:common|dxr) dxr_dispatches:\d+|PLAY_CUE=cue:\d+ tick:\d+ backend:(?:common|dxr) dxr_dispatches:\d+|DXR_CAPABILITY=sm65:[01] tier11:[01] device5:[01] actual:[01] forced_mask:[01]))$'
-            [IO.File]::WriteAllLines((Join-Path $resultDir "$tag.events.txt"),[string[]]@($lines -cmatch $allow),$utf8)
+            [IO.File]::WriteAllLines((Join-Path $resultDir "$tag.events.txt"),(Select-PlayerEvents $lines),$utf8)
             $runs.Add([ordered]@{arm=$tag;exit_code=$code;process_wall_seconds=[Math]::Round($started.Elapsed.TotalSeconds,2);stderr_bytes=(Get-Item -LiteralPath $stderr).Length})
         }
         Check ($null -ne $code -and $code -eq 0) ("Player stopped in "+$tag+" (exit "+$code+"); remaining arms not launched")
