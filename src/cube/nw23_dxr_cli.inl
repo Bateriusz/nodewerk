@@ -117,17 +117,26 @@ int verifyDxrFallback(const Media& media,const DxrMedia& opt){
     config.allow_software_adapter=true; config.diagnostic_software_adapter_only=true;
     config.wait_for_gpu_each_frame=true;
     config.disable_whole_film_dxr_for_testing=true; // scoped, labelled capability-unavailable seam
+    const auto trace=[](const char* phase){
+        std::printf("NW23_WARP_PHASE=%s\n",phase);
+        std::fflush(stdout); // retain the last entered phase even on a process timeout
+    };
     std::unique_ptr<Player> selected;
     bool fellBack=false;
+    trace("initialize");
     const auto code=startDxr(selected,config,media,opt,dxr::Arm::Auto,fellBack);
     if(code!=Status::Success) return graphicsFailure(*selected,"nw23_warp_control",code,0,0);
     if(!fellBack || selected->whole_film_dxr_active()) return static_cast<int>(Status::ComputeVerificationFailed);
+    trace("frame");
     const auto frame=selected->renderAtTick(0);
     if(frame!=Status::Success) return graphicsFailure(*selected,"nw23_warp_common_frame",frame,0,0);
     if(!reportDxrFrame(*selected,opt,0u,0u,false,false)) return static_cast<int>(Status::ComputeVerificationFailed);
+    trace("readback");
     std::vector<std::uint8_t> pixel;
-    if(selected->readbackPresentedOutput(&pixel)!=Status::Success || pixel.size()!=kProfile.w*kProfile.h*16u)
-        return static_cast<int>(Status::ComputeVerificationFailed);
+    const auto readback=selected->readbackPresentedOutput(&pixel);
+    if(readback!=Status::Success) return graphicsFailure(*selected,"nw23_warp_common_readback",readback,0,0);
+    if(pixel.size()!=kProfile.w*kProfile.h*16u) return static_cast<int>(Status::ComputeVerificationFailed);
+    trace("retire");
     const auto retired=selected->shutdown();
     if(retired!=Status::Success) return graphicsFailure(*selected,"nw23_warp_common_retire",retired,0,0);
     std::puts("NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1");

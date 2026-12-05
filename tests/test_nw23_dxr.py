@@ -4,6 +4,7 @@ from pathlib import Path
 import math
 import shutil
 import struct
+import subprocess
 import sys
 
 import pytest
@@ -168,3 +169,64 @@ def test_admitted_editable_routes_and_utf8_paths(tmp_path):
     native=subprocess.run([str(reader),str(optional/"the_cube.nwp"),str(optional/dxr.SIDE)],
                           cwd=ROOT,check=True,capture_output=True,text=True,timeout=60)
     assert "NWD2_WITH_REAL_COMMON=verified cues:15" in native.stdout
+
+
+
+def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_evidence(tmp_path,monkeypatch):
+    """Both the Windows exit and the known phase survive the sealed child boundary."""
+    exe=tmp_path/"comparison.exe"
+    output=("NW23_CUE_ROUTE=cue:0 route:world\n"
+            "NW23_WARP_PHASE=initialize\nNW23_BACKEND=requested:auto actual:common\n"
+            "NW23_WARP_PHASE=frame\nprivate-stdout-check C:\\Users\\TestName\\secret\n")
+    errors=(r'NW20_GRAPHICS_FAILURE=cue:0 name:"private-label" resource:100 phase:nw23_warp_common_frame '
+            "tick:0 cue_start:0 exit:50(ExecutionFenceTimeout)\n"
+            r'NW_PLAYER_DIAGNOSTICS=[{"category":"gpu_execution","code":"fence_wait_failed",'
+            r'"stage":"renderAtTick","message":"private-message","observed_value":"C:\\Users\\TestName"}]' "\n"
+            "NW20_GRAPHICS_ADAPTER=vendor:1414 device:008C driver:private-driver build:26100\n"
+            "::error::private-injection\n")
+    calls=[]
+    def failed(cmd,**kwargs):
+        calls.append((cmd,kwargs))
+        return subprocess.CompletedProcess(cmd,50,output,errors)
+    monkeypatch.setattr(dxr.subprocess,"run",failed)
+    with pytest.raises(ValueError) as failure:
+        dxr.verify_warp_fallback(exe)
+    text=str(failure.value)
+    assert len(calls)==1 and calls[0][0]==[str(exe.resolve()),"--nw23-verify-fallback"]
+    assert calls[0][1]["timeout"]==90 and calls[0][1]["capture_output"]
+    assert "child returned exit 50" in text and "child stdout:" in text and "child stderr:" in text
+    assert "NW23_WARP_PHASE=frame" in text and "phase:nw23_warp_common_frame exit:50(ExecutionFenceTimeout)" in text
+    assert "category:gpu_execution code:fence_wait_failed stage:renderAtTick" in text
+    assert all(x not in text for x in ("private-","TestName",str(exe)))
+
+    def timed_out(cmd,**kwargs):
+        raise subprocess.TimeoutExpired(cmd,kwargs["timeout"],output.encode(),errors.encode())
+    monkeypatch.setattr(dxr.subprocess,"run",timed_out)
+    with pytest.raises(ValueError) as deadline:
+        dxr.verify_warp_fallback(exe)
+    assert "process deadline exceeded (90s)" in str(deadline.value)
+    assert "NW23_WARP_PHASE=frame" in str(deadline.value) and "private-" not in str(deadline.value)
+
+
+def test_warp_seal_probe_requires_ordered_real_common_render_evidence(tmp_path,monkeypatch):
+    exe=tmp_path/"comparison.exe"
+    expected=["NW23_WARP_PHASE=initialize",
+              "NW23_DXR_CAPABILITY=sm65:1 tier11:0 device5:1 actual:0 forced_mask:1",
+              "NW23_FALLBACK=requested:auto reason:optional_capability_unsupported exit:24",
+              "NW23_BACKEND=requested:auto actual:common",
+              "NW23_WARP_PHASE=frame","NW23_WARP_PHASE=readback","NW23_WARP_PHASE=retire",
+              "NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1",
+              "NW23_DXR_FALLBACK=verified hardware:not_run"]
+    def set_result(lines,exit_code=0):
+        monkeypatch.setattr(dxr.subprocess,"run",lambda cmd,**_k:
+                            subprocess.CompletedProcess(cmd,exit_code,"\n".join(lines),""))
+    set_result(expected);dxr.verify_warp_fallback(exe)
+    set_result(expected,50)
+    with pytest.raises(ValueError,match="child returned exit 50"):
+        dxr.verify_warp_fallback(exe)
+    for wrong in (expected[-1:],expected[:5]+expected[6:],expected[:5]+expected[4:5]+expected[5:],
+                  expected[:4]+[expected[5],expected[4]]+expected[6:],
+                  expected[:3]+["NW23_BACKEND=requested:auto actual:dxr"]+expected[4:]):
+        set_result(wrong)
+        with pytest.raises(ValueError,match="missing or inconsistent"):
+            dxr.verify_warp_fallback(exe)

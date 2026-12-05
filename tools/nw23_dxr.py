@@ -322,6 +322,88 @@ def prepare(graph_path,assets,output,dxc,dev=False):
     print(f"NW23_DXR_PREPARE=ok cues:{len(cases)} shaders:{len(shader_rows)} sidecar_sha256:{digest(side)}")
 
 
+# Keep the seal failure actionable without printing captured paths, raw driver
+# strings, arbitrary process output or unfiltered diagnostics in public CI.
+PROBE_RECORD=re.compile(
+    r"NW23_(?:WARP_PHASE=(?:initialize|frame|readback|retire)"
+    r"|DXR_CAPABILITY=sm65:[01] tier11:[01] device5:[01] actual:[01] forced_mask:[01]"
+    r"|FALLBACK=requested:auto reason:optional_capability_unsupported exit:[0-9]{1,3}"
+    r"|BACKEND=requested:(?:auto|common|dxr) actual:(?:common|dxr)"
+    r"|FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1"
+    r"|DXR_FALLBACK=verified hardware:not_run"
+    r"|CUE_ROUTE=cue:[0-9]{1,2} route:(?:world|partition-fine|partition-broad))"
+)
+PROBE_FAILURE=re.compile(
+    r'NW20_GRAPHICS_FAILURE=cue:(?:[0-9]{1,2}|whole_film)(?: name:"[^"\r\n]*")? '
+    r'resource:[0-9]{1,4} phase:(nw23_warp_[a-z_]{1,40}) tick:[0-9]{1,10} '
+    r'(?:cue_start:[0-9]{1,10} )?exit:([0-9]{1,3}\([A-Za-z]{1,50}\))'
+)
+
+
+def probe_excerpt(output):
+    if isinstance(output,bytes):
+        output=output.decode("utf-8",errors="replace")
+    output=output or ""
+    rows=output[-16384:].splitlines()
+    known=[]
+    for row in rows[-64:]:
+        if PROBE_RECORD.fullmatch(row):
+            known.append(row)
+        elif failed:=PROBE_FAILURE.fullmatch(row):
+            known.append(f"NW20_GRAPHICS_FAILURE=phase:{failed[1]} exit:{failed[2]}")
+        elif row.startswith("NW_PLAYER_DIAGNOSTICS=") and len(row)<=4096:
+            try:
+                entries=json.loads(row.split("=",1)[1])
+            except (ValueError,RecursionError):
+                continue
+            if not isinstance(entries,list):
+                continue
+            for entry in entries[:4]:
+                if not isinstance(entry,dict):
+                    continue
+                keys=("category","code","stage")
+                values=[entry.get(key) for key in keys]
+                if all(isinstance(v,str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,79}",v) for v in values):
+                    known.append("NW_PLAYER_DIAGNOSTICS="+" ".join(f"{k}:{v}" for k,v in zip(keys,values,strict=True)))
+    if len(known)>24:
+        known=known[-24:]
+    return "\n".join(known) if known else ("[no recognized records]" if output else "[empty]")
+
+
+def fail_linked_probe(switch,reason,stdout=None,stderr=None):
+    raise ValueError(f"{switch}: {reason}\nchild stdout:\n{probe_excerpt(stdout)}"
+                     f"\nchild stderr:\n{probe_excerpt(stderr)}") from None
+
+
+def linked_probe(exe,switch,timeout):
+    try:
+        result=subprocess.run([str(exe.resolve()),switch],capture_output=True,encoding="utf-8",
+                              errors="replace",check=False,timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        fail_linked_probe(switch,f"process deadline exceeded ({timeout}s)",e.stdout,e.stderr)
+    except OSError as e:
+        fail_linked_probe(switch,f"process start failed (errno {e.errno})")
+    if result.returncode!=0:
+        fail_linked_probe(switch,f"child returned exit {result.returncode}",result.stdout,result.stderr)
+    return result
+
+
+def verify_warp_fallback(exe):
+    switch="--nw23-verify-fallback"
+    result=linked_probe(exe,switch,90)
+    expected=("NW23_WARP_PHASE=initialize",
+              "NW23_FALLBACK=requested:auto reason:optional_capability_unsupported exit:24",
+              "NW23_BACKEND=requested:auto actual:common",
+              "NW23_WARP_PHASE=frame","NW23_WARP_PHASE=readback","NW23_WARP_PHASE=retire",
+              "NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1",
+              "NW23_DXR_FALLBACK=verified hardware:not_run")
+    prefixes=tuple({row.split("=",1)[0]+"=" for row in expected})
+    found=tuple(row for row in result.stdout.splitlines() if row.startswith(prefixes))
+    if found!=expected:
+        fail_linked_probe(switch,"missing or inconsistent headless WARP Common fallback evidence",
+                          result.stdout,result.stderr)
+
+
 def seal(assets,exe,bundle,head,revision,tree):
     for oid in (head,revision,tree):
         require(bool(re.fullmatch(r"[a-f0-9]{40}",oid)),"invalid public source binding")
@@ -336,15 +418,13 @@ def seal(assets,exe,bundle,head,revision,tree):
             "comparison link differs from authorized UHD release assets")
     rows,shaders=inspect_sidecar(side,raw)
     require(len(rows)==15 and len(shaders)==19 and shaders==data["shader_slots"],"incomplete sealed ray coverage")
-    checked=subprocess.run([str(exe.resolve()),"--verify-dxr-assets"],capture_output=True,text=True,check=True,timeout=60)
+    checked=linked_probe(exe,"--verify-dxr-assets",60)
     expected=f"NW23_DXR_ASSETS=verified hardware:not_run package_sha256:{digest(raw)} sidecar_sha256:{digest(side)} cues:15 shaders:19"
     require(checked.stdout.splitlines().count(expected)==1,"native comparison asset verification did not match")
     routes=[f"NW23_CUE_ROUTE=cue:{c['index']} route:{c['ray_route']}" for c in data["cases"]]
     require([line for line in checked.stdout.splitlines() if line.startswith("NW23_CUE_ROUTE=")]==routes,
             "linked native route differs from the exported scene plan")
-    fallback=subprocess.run([str(exe.resolve()),"--nw23-verify-fallback"],capture_output=True,text=True,check=True,timeout=90)
-    require(fallback.stdout.splitlines().count("NW23_DXR_FALLBACK=verified hardware:not_run")==1,
-            "headless WARP Common fallback was not verified")
+    verify_warp_fallback(exe)
     print(expected);print("NW23_DXR_FALLBACK=verified hardware:not_run")
     bundle.mkdir(parents=True,exist_ok=False)
     (bundle/PLAYER).write_bytes(image)
