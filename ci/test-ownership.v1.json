@@ -161,6 +161,7 @@
       "name": "nw20",
       "patterns": [
         "tests/test_nw20_*.py",
+        "tests/test_nw23_*.py",
         "tests/test_nw21_primary_diagnostic.py",
         "tests/test_nw21_post_ab_row.py",
         "tests/test_nw21_six_cue_probe.py",

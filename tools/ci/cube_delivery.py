@@ -46,6 +46,11 @@ def _load(path,maximum):
 
 def embedded_package(image):
     """Read exactly one RT_RCDATA/100 from a PE32+ image, never execute it."""
+    return embedded_resource(image,RT_RCDATA,PACKAGE_ID,nwp_package.MAX_PACKAGE_BYTES)
+
+
+def embedded_resource(image,resource_type,resource_id,maximum):
+    """Read an exact singleton type/id/language, preserving the RCDATA contract."""
     def take(fmt,at,end):
         size=struct.calcsize(fmt)
         if not 0<=at<=end-size:
@@ -89,14 +94,14 @@ def embedded_package(image):
     def child(entry):
         if entry is None or not entry&0x80000000:raise ValueError("missing PE resource table")
         return entries(entry&0x7fffffff)
-    resources=child(entries(0).get(RT_RCDATA))
-    if set(resources)!={PACKAGE_ID}:raise ValueError("expected only the whole-film RCDATA resource")
-    languages=child(resources[PACKAGE_ID])
+    resources=child(entries(0).get(resource_type))
+    if set(resources)!={resource_id}:raise ValueError("expected only the whole-film RCDATA resource")
+    languages=child(resources[resource_id])
     if len(languages)!=1:raise ValueError("duplicate PE package languages")
     language,entry=next(iter(languages.items()))
     if language>0xffff or entry&0x80000000:raise ValueError("invalid PE resource leaf")
     address,size=take("<II",root+entry,limit)
-    if not 0<size<=nwp_package.MAX_PACKAGE_BYTES:raise ValueError("invalid embedded package size")
+    if not 0<size<=maximum:raise ValueError("invalid embedded package size")
     found=offset(address,size)
     if not root<=found<=limit-size:raise ValueError("PE package outside its resource extent")
     return image[found:found+size]

@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from product_plan import check, digest
 FILE = "ci-payload.json"
+NW23_ATTEMPT_ROLES={"nw23-dxr-windows-input.v1","nw23-dxr-verified-comparison.v1"}
 def inventory(root):
     if not root.is_dir() or root.is_symlink(): raise ValueError("missing or linked artifact root")
     files={}
@@ -17,8 +19,14 @@ def inventory(root):
     if not files: raise ValueError("empty artifact")
     return files
 def bind(root,plan,role):
-    return {"version":1,"source":plan["revision"],"tree":plan["tree"],"plan":plan["id"],"configuration":role,
+    record={"version":1,"source":plan["revision"],"tree":plan["tree"],"plan":plan["id"],"configuration":role,
             "files":inventory(root)}
+    if role in NW23_ATTEMPT_ROLES:
+        run,attempt=(os.environ.get(name,"") for name in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"))
+        if any(not re.fullmatch(r"[1-9][0-9]{0,19}",value) for value in (run,attempt)):
+            raise ValueError("NW-23 immutable payload requires an exact run and attempt")
+        record.update(run=run,attempt=attempt)
+    return record
 def main():
     p=argparse.ArgumentParser();p.add_argument("mode",choices=["seal","verify"]);p.add_argument("role");p.add_argument("directory",type=Path);p.add_argument("--expected");a=p.parse_args()
     plan=json.loads(os.environ["PLAN"]);check(plan); record=bind(a.directory,plan,a.role); name=a.directory/FILE; sha=digest(record)
