@@ -70,18 +70,15 @@ def git(*args):
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-def nw23_policy(event,raw,head):
-    """Authorize only the repository owner's exact NW-23 PR/branch."""
-    if event!="pull_request" or not SHA.fullmatch(head or ""):
-        return None
+def nw23_policy(event,raw):
+    """Recognize the owner's NW-23 PR before authenticating its checkout."""
     pr=raw.get("pull_request") or {}
     branch=pr.get("head") or {}
     repo=(raw.get("repository") or {}).get("full_name")
-    return head if (repo=="Bateriusz/nodewerk" and raw.get("number")==74
-                    and pr.get("number")==74 and branch.get("sha")==head
-                    and branch.get("ref")=="nw23/whole-film-inline-dxr"
-                    and (branch.get("repo") or {}).get("full_name")==repo
-                    and (pr.get("base") or {}).get("ref")=="main") else None
+    return (event=="pull_request" and repo=="Bateriusz/nodewerk" and raw.get("number")==74
+            and pr.get("number")==74 and branch.get("ref")=="nw23/whole-film-inline-dxr"
+            and (branch.get("repo") or {}).get("full_name")==repo
+            and (pr.get("base") or {}).get("ref")=="main")
 
 
 def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, nw23_head=None):
@@ -224,24 +221,32 @@ def observed(context, *, conservative=False):
     event,expected,base,head,profile=context
     rev=git("rev-parse","HEAD");tree=git("rev-parse","HEAD^{tree}")
     if rev!=expected:raise ValueError("checkout does not match the independently requested source")
-    paths=[];err=None
+    paths=[];err=None;observed_nw23=None
     if event=="pull_request":
+        if os.environ.get("GITHUB_ACTIONS")=="true":
+            raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+            if nw23_policy(event,raw):
+                # The mandatory comparison may not disappear when we cannot
+                # authenticate the merge (including in a shallow checkout).
+                pr=raw["pull_request"]
+                try:
+                    parents=git("rev-list","--parents","-n","1",rev).split()
+                except (OSError,subprocess.CalledProcessError):
+                    parents=[]
+                if (not all(isinstance(sha,str) and SHA.fullmatch(sha) for sha in (base,head))
+                        or (base,head)!=(pr["base"].get("sha"),pr["head"].get("sha"))
+                        or parents!=[rev,base,head]):
+                    raise ValueError("NW-23 comparison requires an authenticated exact two-parent PR merge")
+                observed_nw23=head
         try:
-            if conservative or not base or not SHA.fullmatch(base) or base!=git("rev-parse","HEAD^1") or (head and head!=git("rev-parse","HEAD^2")):
-                raise ValueError("merge parent mismatch")
+            if conservative or (observed_nw23 is None and (
+                    not base or not SHA.fullmatch(base) or base!=git("rev-parse","HEAD^1")
+                    or (head and head!=git("rev-parse","HEAD^2")))):
+                raise ValueError("merge parent mismatch or conservative diff")
             paths=impact.git_changed_paths(base,rev)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
+            # A diff failure after authentication keeps the required proof.
             err=DIFF_FALLBACK
-    observed_nw23=None
-    if event=="pull_request" and os.environ.get("GITHUB_ACTIONS")=="true":
-        raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-        # Routing may become conservative but independent source identity
-        # never permits invoking this PR-specific deliverable on another head.
-        try:
-            if head and base==git("rev-parse","HEAD^1") and head==git("rev-parse","HEAD^2"):
-                observed_nw23=nw23_policy(event,raw,head)
-        except (OSError,subprocess.CalledProcessError):
-            pass
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
                 bad_diff=err,nw23_head=observed_nw23)
 

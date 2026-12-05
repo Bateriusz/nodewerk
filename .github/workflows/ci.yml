@@ -804,10 +804,11 @@ jobs:
       run: python tools/ci/product_plan.py require-job --job windows-production
       env:
         NEEDS: ${{ toJSON(needs) }}
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.windows-production.outputs.nw23_input_id }}
         path: build/nw23-proof-input
+        merge-multiple: true
     - name: Verify immutable NW-23 production input
       shell: pwsh
       env:
@@ -3165,11 +3166,12 @@ jobs:
     - name: Independently decode and compare all three actual embedded native film profiles
       if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
       run: python tools/ci/cube_delivery.py verify-set --root build/delivered-profiles
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
       with:
         artifact-ids: ${{ needs.windows-nw23-proof.outputs.comparison_id }}
         path: build/delivered-nw23-comparison
+        merge-multiple: true
     - name: Independently verify the exact paired comparison and ordinary controls
       if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
       shell: bash
