@@ -289,7 +289,18 @@ inline bool decode(Bytes raw,std::string_view common,std::span<const ExpectedCue
     }
     return first==nb && firstParent==np && row==ns && cursor==bytes && nw::player::whole_dxr::ValidPlan(out.plan());
 }
-enum class Action {None,Invalid,Assets,Fallback,Hash,Profile,Play};
+// Exact ordinary NW-21 FHD control, reused for only the hosted Auto
+// fallback smoke. It is not embedded in or shipped with the UHD bundle.
+inline constexpr std::string_view kWarpFhdFixtureSha256="43d943d14dea0fdaa4d6091b309e4d80623125b3dc4ea7658837f0e6b471d087";
+inline constexpr std::size_t kWarpFhdFixtureBytes=5979591u;
+inline constexpr std::uint32_t kWarpFhdWidth=1920u,kWarpFhdHeight=1080u;
+
+inline bool verifiedWarpFhdBytes(Bytes bytes) {
+    return bytes.size()==kWarpFhdFixtureBytes &&
+           nw::package::Sha256Hex(bytes.data(),bytes.size())==kWarpFhdFixtureSha256;
+}
+
+enum class Action {None,Invalid,Assets,Fallback,FallbackFhd,Hash,Profile,Play};
 enum class Arm {Common,Dxr,Auto};
 struct Request {Action action=Action::None; Arm arm=Arm::Common; std::vector<std::uint32_t> ticks;};
 inline Request parse(int argc,char** argv,std::uint32_t end){
@@ -298,8 +309,9 @@ inline Request parse(int argc,char** argv,std::uint32_t end){
     const std::string_view op=argv[1];
     if(op!="--verify-dxr-assets" && !op.starts_with("--nw23-")) return req;
     req.action=Action::Invalid;
-    if(argc==2 && (op=="--verify-dxr-assets" || op=="--nw23-verify-fallback")){
-        req.action=op=="--verify-dxr-assets"?Action::Assets:Action::Fallback;
+    if(argc==2 && (op=="--verify-dxr-assets" || op=="--nw23-verify-fallback" || op=="--nw23-verify-fallback-fhd")){
+        req.action=op=="--verify-dxr-assets"?Action::Assets:
+                   op=="--nw23-verify-fallback"?Action::Fallback:Action::FallbackFhd;
         return req;
     }
     if(argc<3 || (op!="--nw23-play" && op!="--nw23-hash" && op!="--nw23-profile")) return req;

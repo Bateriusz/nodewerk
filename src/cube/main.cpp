@@ -1786,7 +1786,8 @@ int main(int argc, char** argv) {
                         optional.sequence.size(),optional.assets.shaders.size());
             return 0;
         }
-        if (request.action==dxr::Action::Fallback) return verifyDxrFallback(media,optional);
+        if (request.action==dxr::Action::Fallback || request.action==dxr::Action::FallbackFhd)
+            return verifyDxrFallback(media,optional,request.action==dxr::Action::FallbackFhd);
     }
 #endif
 #ifdef NW21_WHOLE_UHD_BATCH

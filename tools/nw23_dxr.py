@@ -27,6 +27,7 @@ import nwp_package as nwp
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools/ci"))
 import cube_delivery
+import nw21_uhd_production_identity as production_identity
 
 SCHEMA="nw23.dxr.comparison.v1"
 SIDE="nw23-dxr.bin"
@@ -36,6 +37,21 @@ COLLECTOR="run-nw23-dxr.ps1"
 RAY_ENTRIES={"CSMain","FilmSurfaceDofDepth"}
 PE_TYPE,PE_ID=257,101
 ROOT_SERIALIZER="NW23_ROOT_SERIALIZER=verified parameters:6 cost:11 hardware:not_run"
+WARP_FHD_SWITCH="--nw23-verify-fallback-fhd"
+WARP_UHD_READBACK_BYTES=3840*2160*16
+WARP_FHD_SHA256=production_identity.CAPTIONED_CONTROLS["1080p"]
+WARP_FHD_PACKAGE_BYTES=5979591
+WARP_FHD_WIDTH,WARP_FHD_HEIGHT=1920,1080
+WARP_FHD_READBACK_BYTES=WARP_FHD_WIDTH*WARP_FHD_HEIGHT*16
+WARP_FHD_FIXTURE=(f"NW23_WARP_FIXTURE=profile:1080p width:{WARP_FHD_WIDTH} height:{WARP_FHD_HEIGHT} "
+                  f"package_sha256:{WARP_FHD_SHA256} bytes:{WARP_FHD_PACKAGE_BYTES}")
+WARP_FHD_FRAME=f"NW23_WARP_FRAME=profile:1080p width:{WARP_FHD_WIDTH} height:{WARP_FHD_HEIGHT} tick:0 frames:1 dxr_dispatches:0"
+WARP_FHD_RETIRED="NW23_WARP_RETIRED=profile:1080p exit:0"
+WARP_FHD_READBACK=re.compile(
+    rf"NW23_WARP_READBACK=profile:1080p bytes:{WARP_FHD_READBACK_BYTES} rgba32f_sha256:([a-f0-9]{{64}})"
+)
+WARP_FORCED_CAPABILITY=re.compile(r"NW23_DXR_CAPABILITY=sm65:([01]) tier11:([01]) device5:([01]) actual:([01]) forced_mask:1")
+WARP_FHD_FIXED=frozenset((WARP_FHD_FIXTURE,WARP_FHD_FRAME,WARP_FHD_RETIRED))
 # D3D_SHADER_REQUIRES_RAYTRACING_TIER_1_1 is the retail SFI0 bit.
 # Microsoft GetRequiresFlags, not the legacy Common-only validator label.
 RAY_TIER_1_1=0x00100000
@@ -393,6 +409,9 @@ def warp_fence_record(row):
 
 WARP_OBSERVATION_PREFIX="NW23_WARP_OBSERVATION="
 WARP_LATE_IO_PREFIX="NW23_WARP_LATE_IO="
+WARP_TERMINAL_PREFIX="NW23_WARP_TERMINAL="
+WARP_TERMINAL_UNRESOLVED=WARP_TERMINAL_PREFIX+"policy:process_exit reason:unresolved_frame exit:50"
+WARP_TERMINAL_READBACK=WARP_TERMINAL_PREFIX+"policy:process_exit reason:unverified_readback exit:50"
 WARP_OBSERVATION_SKIPPED=WARP_OBSERVATION_PREFIX+"skipped reason:no_failed_frame_fence"
 WARP_OBSERVATION_RECORD=re.compile(
     r"NW23_WARP_OBSERVATION=outcome:(?P<outcome>completed|early_event|complete_without_event|not_completed|"
@@ -406,7 +425,7 @@ WARP_LATE_READBACK=re.compile(
     r"bytes:([0-9]{1,20}) rgba32f_sha256:([a-f0-9]{64}|na)"
 )
 WARP_LATE_RETIRE=re.compile(r"NW23_WARP_LATE_IO=stage:retire exit:(0|50|51|52|61)")
-WARP_FAILURE_PREFIXES=(WARP_FENCE_PREFIX,WARP_OBSERVATION_PREFIX,WARP_LATE_IO_PREFIX)
+WARP_FAILURE_PREFIXES=(WARP_FENCE_PREFIX,WARP_OBSERVATION_PREFIX,WARP_LATE_IO_PREFIX,WARP_TERMINAL_PREFIX)
 
 
 def warp_observation(row, target):
@@ -437,17 +456,17 @@ def warp_observation(row, target):
     return expected if r["outcome"]==expected else None
 
 
-def warp_late_readback(row):
+def warp_late_readback(row, expected_bytes):
     match=WARP_LATE_READBACK.fullmatch(row)
     if not match:
         return False
     status,size,image_hash=match.groups()
     if status=="0":
-        return int(size)==3840*2160*16 and image_hash!="na"
+        return int(size)==expected_bytes and image_hash!="na"
     return int(size)<1<<64 and image_hash=="na"
 
 
-def probe_excerpt(output):
+def probe_excerpt(output,*,expected_bytes=WARP_UHD_READBACK_BYTES):
     if isinstance(output,bytes):
         output=output.decode("utf-8",errors="replace")
     output=output or ""
@@ -456,6 +475,8 @@ def probe_excerpt(output):
     observed_fence=None
     observation=None
     late_io=0
+    readback_failed=False
+    terminal=False
     for row in rows[-64:]:
         if row.startswith(WARP_FENCE_PREFIX):
             if observed_fence is None and warp_fence_record(row):
@@ -470,13 +491,22 @@ def probe_excerpt(output):
                 if observation:
                     known.append(row)
         elif row.startswith(WARP_LATE_IO_PREFIX):
-            if observation=="completed" and late_io==0 and warp_late_readback(row):
+            if observation=="completed" and not terminal and late_io==0 and warp_late_readback(row,expected_bytes):
                 known.append(row)
                 late_io=1
-            elif observation=="completed" and late_io==1 and WARP_LATE_RETIRE.fullmatch(row):
+                readback_failed=WARP_LATE_READBACK.fullmatch(row)[1]!="0"
+            elif observation=="completed" and not terminal and late_io==1 and WARP_LATE_RETIRE.fullmatch(row):
                 known.append(row)
                 late_io=2
-        elif PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER:
+        elif row.startswith(WARP_TERMINAL_PREFIX):
+            if not terminal and (
+                (row==WARP_TERMINAL_UNRESOLVED and observation not in {None,"completed"})
+                or (row==WARP_TERMINAL_READBACK and observation=="completed" and late_io==1 and readback_failed)
+            ):
+                known.append(row)
+                terminal=True
+        elif (PROBE_RECORD.fullmatch(row) or STARTUP_RECORD.fullmatch(row) or row==ROOT_SERIALIZER
+              or row in WARP_FHD_FIXED or WARP_FHD_READBACK.fullmatch(row)):
             known.append(row)
         elif failed:=PROBE_FAILURE.fullmatch(row):
             known.append(f"NW20_GRAPHICS_FAILURE=phase:{failed[1]} exit:{failed[2]}")
@@ -500,14 +530,16 @@ def probe_excerpt(output):
 
 
 def fail_linked_probe(switch,reason,stdout=None,stderr=None):
-    raise ValueError(f"{switch}: {reason}\nchild stdout:\n{probe_excerpt(stdout)}"
-                     f"\nchild stderr:\n{probe_excerpt(stderr)}") from None
+    expected_bytes=WARP_FHD_READBACK_BYTES if switch==WARP_FHD_SWITCH else WARP_UHD_READBACK_BYTES
+    excerpt=lambda stream:probe_excerpt(stream,expected_bytes=expected_bytes)
+    raise ValueError(f"{switch}: {reason}\nchild stdout:\n{excerpt(stdout)}"
+                     f"\nchild stderr:\n{excerpt(stderr)}") from None
 
 
-def linked_probe(exe,switch,timeout):
+def linked_probe(exe,switch,timeout,*,cwd=None):
     try:
         result=subprocess.run([str(exe.resolve()),switch],capture_output=True,encoding="utf-8",
-                              errors="replace",check=False,timeout=timeout)
+                              errors="replace",check=False,timeout=timeout,cwd=cwd)
     except subprocess.TimeoutExpired as e:
         fail_linked_probe(switch,f"process deadline exceeded ({timeout}s)",e.stdout,e.stderr)
     except OSError as e:
@@ -517,23 +549,66 @@ def linked_probe(exe,switch,timeout):
     return result
 
 
-def verify_warp_fallback(exe):
-    switch="--nw23-verify-fallback"
+def warp_fallback_fixture(build,revision):
+    # Reuse the already-exported/staged ordinary FHD control. Check its
+    # upstream receipt and PE resource, not just a path or asserted digest.
+    directory=build/"cube-assets-1080p"
+    delivery=build/"cube-delivery-1080p"
+    require(all(p.is_dir() and not p.is_symlink() for p in (directory,delivery)),
+            "missing or linked ordinary FHD WARP fixture directories")
+    raw=cube_delivery._load(directory/cube_delivery.PACKAGE,WARP_FHD_PACKAGE_BYTES)
+    require(len(raw)==WARP_FHD_PACKAGE_BYTES and digest(raw)==WARP_FHD_SHA256,
+            "WARP Common fixture differs from the exact published FHD package")
+    image=cube_delivery._load(delivery/cube_delivery.PLAYER,cube_delivery.IMAGE_MAX)
+    receipt=json.loads(cube_delivery._load(delivery/cube_delivery.RECEIPT,64*1024))
+    fixture_binding={
+        "revision":revision,"id":"nw20.the_cube","render_profile":"1080p",
+        "render_extent":[WARP_FHD_WIDTH,WARP_FHD_HEIGHT],"render_output_bytes":WARP_FHD_READBACK_BYTES,
+        "package_sha256":WARP_FHD_SHA256,"package_bytes":WARP_FHD_PACKAGE_BYTES,
+        "score_sha256":evidence.SCORE,"executable_sha256":digest(image),"executable_bytes":len(image),
+    }
+    require(all(receipt.get(k)==v for k,v in fixture_binding.items()) and cube_delivery.embedded_package(image)==raw,
+            "WARP Common fixture differs from the linked FHD package or current checkout receipt")
+    return directory.resolve(strict=True)
+
+
+def verify_warp_fallback(exe,fixture):
+    switch=WARP_FHD_SWITCH
     # Preserve the hard outer deadline. The failure-only observation adds a
     # single 30 s wait inside it; the actual frame and copy each still use 5 s.
-    result=linked_probe(exe,switch,90)
-    expected=("NW23_WARP_PHASE=initialize",
+    result=linked_probe(exe,switch,90,cwd=fixture)
+    expected=(WARP_FHD_FIXTURE,"NW23_WARP_PHASE=initialize","NW23_DXR_CAPABILITY=REQUIRED_FORCED",
               "NW23_FALLBACK=requested:auto reason:optional_capability_unsupported exit:24",
-              "NW23_BACKEND=requested:auto actual:common",
-              "NW23_WARP_PHASE=frame","NW23_WARP_PHASE=readback","NW23_WARP_PHASE=retire",
+              "NW23_BACKEND=requested:auto actual:common","NW23_WARP_PHASE=frame",WARP_FHD_FRAME,
+              "NW23_WARP_PHASE=readback","NW23_WARP_READBACK=REQUIRED_FHD_HASH",
+              "NW23_WARP_PHASE=retire",WARP_FHD_RETIRED,
               "NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1",
               "NW23_DXR_FALLBACK=verified hardware:not_run")
     prefixes=tuple({row.split("=",1)[0]+"=" for row in expected})
-    found=tuple(row for row in result.stdout.splitlines() if row.startswith(prefixes))
-    if found!=expected or any(line.startswith(WARP_FAILURE_PREFIXES)
-                              for output in (result.stdout,result.stderr) for line in output.splitlines()):
+    found=[]
+    readback_sha=None
+    for row in result.stdout.splitlines():
+        if not row.startswith(prefixes):
+            continue
+        if cap:=WARP_FORCED_CAPABILITY.fullmatch(row):
+            sm65,tier11,device5,actual=(item=="1" for item in cap.groups())
+            if actual==(sm65 and tier11 and device5):
+                row="NW23_DXR_CAPABILITY=REQUIRED_FORCED"
+        elif readback:=WARP_FHD_READBACK.fullmatch(row):
+            readback_sha=readback[1]
+            row="NW23_WARP_READBACK=REQUIRED_FHD_HASH"
+        elif row in {"NW23_DXR_CAPABILITY=REQUIRED_FORCED","NW23_WARP_READBACK=REQUIRED_FHD_HASH"}:
+            row="" # Internal tokens cannot be supplied by the child.
+        found.append(row)
+    if (tuple(found)!=expected or readback_sha is None
+            or any(line.startswith(WARP_FAILURE_PREFIXES)
+                   for output in (result.stdout,result.stderr) for line in output.splitlines())):
         fail_linked_probe(switch,"missing or inconsistent headless WARP Common fallback evidence",
                           result.stdout,result.stderr)
+    return {"profile":"1080p","render_extent":[WARP_FHD_WIDTH,WARP_FHD_HEIGHT],"tick":0,
+            "package_sha256":WARP_FHD_SHA256,"package_bytes":WARP_FHD_PACKAGE_BYTES,
+            "readback_bytes":WARP_FHD_READBACK_BYTES,"rgba32f_sha256":readback_sha,
+            "requested":"auto","actual":"common","forced_optional_exit":24,"frames":1,"retire_exit":0}
 
 
 def seal(assets,exe,bundle,head,revision,tree):
@@ -558,14 +633,16 @@ def seal(assets,exe,bundle,head,revision,tree):
     routes=[f"NW23_CUE_ROUTE=cue:{c['index']} route:{c['ray_route']}" for c in data["cases"]]
     require([line for line in checked.stdout.splitlines() if line.startswith("NW23_CUE_ROUTE=")]==routes,
             "linked native route differs from the exported scene plan")
-    verify_warp_fallback(exe)
+    fixture=warp_fallback_fixture(assets.parent,revision)
+    warp_receipt=verify_warp_fallback(exe,fixture)
     print(expected);print(ROOT_SERIALIZER);print("NW23_DXR_FALLBACK=verified hardware:not_run")
+    print("NW23_WARP_FHD_RECEIPT="+json.dumps(warp_receipt,sort_keys=True,separators=(",",":")))
     bundle.mkdir(parents=True,exist_ok=False)
     (bundle/PLAYER).write_bytes(image)
     shutil.copyfile(ROOT/"tools"/COLLECTOR,bundle/COLLECTOR)
     shutil.copyfile(ROOT/"docs/nw20/nw23-dxr-comparison.md",bundle/"README.md")
     data.update(head=head,revision=revision,tree=tree,exe_sha256=digest(image),
-                collector_sha256=digest((bundle/COLLECTOR).read_bytes()))
+                collector_sha256=digest((bundle/COLLECTOR).read_bytes()),hosted_warp_fallback=warp_receipt)
     (bundle/MANIFEST).write_text(json.dumps(data,sort_keys=True,indent=2)+"\n",encoding="utf-8",newline="\n")
     print(f"NW23_DXR_SEAL=ok head:{head} revision:{revision} exe_sha256:{digest(image)}")
 

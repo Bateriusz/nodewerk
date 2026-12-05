@@ -193,17 +193,30 @@ def check_native_warp_fence_trace(tmp_path):
     b=text.index("\n#if NW_PACKAGE_PLAYER_D3D12_VALIDATION",a)
     block=text[a:b]
     cli=(ROOT/"src/cube/nw23_dxr_cli.inl").read_text(encoding="utf-8")
-    a=cli.index("int reportFailedNw23WarpFrame(")
+    a=cli.index("enum class Nw23WarpTerminalReason")
     b=cli.index("int verifyDxrFallback(",a)
     failure_cli=cli[a:b]
+    a=text.index("PackagePlayer::~PackagePlayer()")
+    destructor=text[a:text.index("\n",a)]
+    a=text.index("ExitCode PackagePlayer::shutdown()")
+    shutdown=text[a:text.index("\nvoid PackagePlayer::ReleasePlatform",a)]
+    a=text.index("ExitCode PackagePlayer::WaitForAllFrames(")
+    drain=text[a:text.index("\nbool PackagePlayer::CheckDeviceRemoved",a)]
+    a=text.index("    if (state->fence != nullptr && state->fence_event != nullptr)",text.index(
+        "void PackagePlayer::ReleasePlatform()"))
+    release_drain=text[a:text.index("\n#if defined(NW23_WHOLE_FILM_DXR)",a)]
     program=tmp_path/"fence_trace.cpp"
     binary=tmp_path/"fence_trace"
     program.write_text(r"""#include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 using HANDLE=void*;
+using UINT=unsigned;
 using DWORD=std::uint32_t;
 using HRESULT=std::int32_t;
 constexpr HRESULT S_OK=0;
@@ -215,7 +228,18 @@ enum class ExitCode { Success=0, InvalidArguments=10, ResourceAllocationFailed=3
 struct LARGE_INTEGER { long long QuadPart=0; };
 static DWORD observed=WAIT_TIMEOUT, expected_wait_ms=5000;
 static unsigned waits=0,counters=0;
-static bool have_clock=true;
+static bool have_clock=true, report_lifetime=false, deny_self_terminate=false;
+static int self;
+static HANDLE GetCurrentProcess(){return &self;}
+static int TerminateProcess(HANDLE handle,UINT code){
+    assert(handle==&self && code==50);
+    if(deny_self_terminate){std::fputs("TEST_SELF_TERMINATE_FAILED\n",stderr);std::fflush(stderr);return 0;}
+    std::_Exit(static_cast<int>(code));
+}
+[[noreturn]] static void ExitProcess(UINT code){
+    assert(code==50);std::fputs("TEST_FALLBACK_EXIT\n",stderr);std::fflush(stderr);
+    std::_Exit(static_cast<int>(code));
+}
 static int QueryPerformanceFrequency(LARGE_INTEGER* v){v->QuadPart=1000000;return have_clock;}
 static int QueryPerformanceCounter(LARGE_INTEGER* v){
     v->QuadPart=(++counters&1u)?100:5000119;return 1;
@@ -228,7 +252,9 @@ struct ID3D12Fence {
     unsigned reads=0,events=0;
     std::uint64_t GetCompletedValue(){return reads++?after:before;}
     HRESULT SetEventOnCompletion(std::uint64_t requested,HANDLE h){
-        assert(requested==8 && h); ++events;return armed;
+        assert(requested==8 && h);
+        if(report_lifetime){std::fputs("TEST_ARM_FENCE\n",stderr);std::fflush(stderr);}
+        ++events;return armed;
     }
 };
 struct ID3D12Device {
@@ -241,17 +267,54 @@ struct QueriedAdapterCapabilities {
 };
 """ + block + r"""
 using Status=ExitCode;
-static constexpr struct Extent { unsigned w,h; } kProfile{4,3};
 struct DxrMedia {};
-struct Player {
-    bool completed=false, correct_size=true;
-    int reports=0,observations=0,readbacks=0,retires=0;
-    bool ObserveNw23TimedOutWarpFrame(){++observations;return completed;}
-    Status readbackPresentedOutput(std::vector<std::uint8_t>* data){
-        ++readbacks;data->resize(correct_size?192u:7u);return Status::Success;
-    }
-    Status shutdown(){++retires;return Status::Success;}
+constexpr DWORD kFenceTimeoutMs=5000;
+struct PlatformState {
+    struct Frame { std::uint64_t fence_value=8; };
+    std::vector<Frame> frames{{}};
+    ID3D12Fence storage{};
+    ID3D12Fence* fence=&storage;
+    HANDLE fence_event=&self;
 };
+struct PackagePlayer {
+    bool completed=false, correct_size=true, copy_failed=false, copy_signal_failed=false;
+    int reports=0,observations=0,readbacks=0;
+    bool shutting_down_=false,initialized_=true,minimized_=false,suspended_=false;
+    std::uint64_t shutdown_count_=0;
+    Status last_exit_=Status::ExecutionFenceTimeout;
+    std::unique_ptr<PlatformState> platform_=std::make_unique<PlatformState>();
+    bool ObserveNw23TimedOutWarpFrame(){
+        ++observations;
+        if(completed)platform_->frames.front().fence_value=0;
+        return completed;
+    }
+    Status readbackPresentedOutput(std::vector<std::uint8_t>* data){
+        ++readbacks;
+        if(copy_signal_failed)return Status::GpuSubmissionFailed; // deferred copy; no signaled copy token
+        platform_->frames.front().fence_value=8;
+        if(copy_failed)return Status::ExecutionFenceTimeout;
+        platform_->fence->before=platform_->fence->after=8;
+        data->resize(correct_size?192u:7u);return Status::Success;
+    }
+    Status Fail(Status code,const char*,const char*,const char*,const char*,const char*,const char*,const char*){
+        return last_exit_=code;
+    }
+    bool CheckD3D12Validation(const char*){return false;}
+    Status WaitForAllFrames(const char*);
+    Status shutdown();
+    void ReleasePlatform() noexcept;
+    ~PackagePlayer();
+};
+using Player=PackagePlayer;
+#define _WIN32 1
+""" + destructor + "\n" + shutdown + drain + r"""
+void PackagePlayer::ReleasePlatform() noexcept{
+    if(!platform_)return;
+    if(report_lifetime){std::fputs("TEST_RELEASE_PLATFORM\n",stderr);std::fflush(stderr);}
+    auto* const state=platform_.get();
+""" + release_drain + r"""
+    platform_.reset();
+}
 static int graphicsFailure(Player& p,const char*,Status code,int,int){
     assert(p.observations==0);++p.reports;return static_cast<int>(code);
 }
@@ -264,7 +327,18 @@ std::string Sha256Hex(const std::vector<std::uint8_t>& data){
 }
 }
 """ + failure_cli + r"""
-int main() {
+int main(int argc,char** argv) {
+    if(argc==2){
+        report_lifetime=true;
+        const std::string_view mode=argv[1];
+        Player active;
+        if(mode=="unsafe-control")return 0; // real destructor must expose R8's repeat registration
+        deny_self_terminate=mode=="termination-fallback";
+        active.copy_signal_failed=mode=="copy-signal-failed";
+        active.completed=mode=="copy-pending" || mode=="late-completed" || active.copy_signal_failed;
+        active.copy_failed=mode=="copy-pending";
+        return reportFailedNw23WarpFrame(active,DxrMedia{},Status::ExecutionFenceTimeout,192u);
+    }
     int event=1;
     ID3D12Fence fence;
     ID3D12Device device;
@@ -315,19 +389,17 @@ int main() {
     observe(WAIT_OBJECT_0,UINT64_MAX,UINT64_MAX,false);
     observe(WAIT_FAILED,7,7,false);
 
+    expected_wait_ms=5000;observed=WAIT_TIMEOUT;
     const DxrMedia media{};
     Player late;late.completed=true;
-    assert(reportFailedNw23WarpFrame(late,media,Status::ExecutionFenceTimeout)==50);
-    assert(late.reports==1 && late.observations==1 && late.readbacks==1 && late.retires==1);
-    Player no_frame;
-    assert(reportFailedNw23WarpFrame(no_frame,media,Status::ExecutionFenceTimeout)==50);
-    assert(no_frame.reports==1 && no_frame.observations==1 && !no_frame.readbacks && !no_frame.retires);
+    assert(reportFailedNw23WarpFrame(late,media,Status::ExecutionFenceTimeout,192u)==50);
+    assert(late.reports==1 && late.observations==1 && late.readbacks==1 && late.shutdown_count_==1);
     Player unrelated;unrelated.completed=true;
-    assert(reportFailedNw23WarpFrame(unrelated,media,Status::DeviceRemoved)==51);
-    assert(unrelated.reports==1 && !unrelated.observations && !unrelated.readbacks && !unrelated.retires);
+    assert(reportFailedNw23WarpFrame(unrelated,media,Status::DeviceRemoved,192u)==51);
+    assert(unrelated.reports==1 && !unrelated.observations && !unrelated.readbacks && !unrelated.shutdown_count_);
     Player bad_readback;bad_readback.completed=true;bad_readback.correct_size=false;
-    assert(reportFailedNw23WarpFrame(bad_readback,media,Status::ExecutionFenceTimeout)==50);
-    assert(bad_readback.readbacks==1 && bad_readback.retires==1);
+    assert(reportFailedNw23WarpFrame(bad_readback,media,Status::ExecutionFenceTimeout,192u)==50);
+    assert(bad_readback.readbacks==1 && bad_readback.shutdown_count_==1);
 }
 """,encoding="utf-8",newline="\n")
     subprocess.run([cxx,"-std=c++20","-Wall","-Wextra","-Werror","-Wshadow","-DNW23_WHOLE_FILM_DXR=1",
@@ -350,6 +422,29 @@ int main() {
     assert "outcome:wait_failed" in rows[5] and "win32:0x00000006" in rows[5] and rows[5].endswith("driver:na")
     assert "elapsed_us:na" in rows[6] and rows[6].endswith("driver:na")
 
+
+    def child(mode):
+        outcome=subprocess.run([binary,mode],capture_output=True,text=True,timeout=10)
+        return outcome.returncode,outcome.stderr.splitlines()
+
+    # With a truly pending faked target, the real C++ destructor, shutdown,
+    # WaitForAllFrames and ReleasePlatform wait loop reproduce the old bug.
+    code,events=child("unsafe-control")
+    assert code==0 and events==["TEST_ARM_FENCE","TEST_RELEASE_PLATFORM","TEST_ARM_FENCE"]
+
+    code,events=child("original-pending")
+    assert code==50 and events==[dxr.WARP_TERMINAL_UNRESOLVED]
+    code,events=child("termination-fallback")
+    assert code==50 and events==[dxr.WARP_TERMINAL_UNRESOLVED,"TEST_SELF_TERMINATE_FAILED","TEST_FALLBACK_EXIT"]
+    code,events=child("copy-pending")
+    assert code==50 and events==["NW23_WARP_LATE_IO=stage:readback exit:50 bytes:0 rgba32f_sha256:na",
+                                dxr.WARP_TERMINAL_READBACK]
+    code,events=child("copy-signal-failed")
+    assert code==50 and events==["NW23_WARP_LATE_IO=stage:readback exit:52 bytes:0 rgba32f_sha256:na",
+                                dxr.WARP_TERMINAL_READBACK]
+    code,events=child("late-completed")
+    assert code==50 and events==["NW23_WARP_LATE_IO=stage:readback exit:0 bytes:192 rgba32f_sha256:"+"a"*64,
+                                "TEST_RELEASE_PLATFORM",LATE_RETIRE_ROW]
 
 
 def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_evidence(tmp_path,monkeypatch):
@@ -377,8 +472,19 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
     assert dxr.probe_excerpt("\n".join([*records[:2],LATE_RETIRE_ROW]))=="\n".join(records[:2])
     bad_size=LATE_READBACK_ROW.replace("bytes:132710400","bytes:132710401")
     assert dxr.probe_excerpt("\n".join([*records[:2],bad_size,LATE_RETIRE_ROW]))=="\n".join(records[:2])
+    incomplete=OBSERVATION_ROW.replace("outcome:completed","outcome:not_completed").replace(
+        "after:8","after:7").replace("wait:0x00000000","wait:0x00000102")
+    incomplete_records=[FENCE_ROW,incomplete,dxr.WARP_TERMINAL_UNRESOLVED]
+    assert dxr.probe_excerpt("\n".join(incomplete_records+incomplete_records[-1:]))=="\n".join(incomplete_records)
+    copy_error="NW23_WARP_LATE_IO=stage:readback exit:50 bytes:0 rgba32f_sha256:na"
+    copy_records=[*records[:2],copy_error,dxr.WARP_TERMINAL_READBACK]
+    assert dxr.probe_excerpt("\n".join(copy_records+[LATE_RETIRE_ROW]))=="\n".join(copy_records)
+    assert dxr.probe_excerpt("\n".join(records[:2]+[dxr.WARP_TERMINAL_UNRESOLVED]))=="\n".join(records[:2])
+    assert dxr.probe_excerpt("\n".join(incomplete_records[:2]+[dxr.WARP_TERMINAL_UNRESOLVED+" private"]))==\
+        "\n".join(incomplete_records[:2])
+    fhd_records=[*records[:2],LATE_READBACK_ROW.replace("bytes:132710400","bytes:33177600"),LATE_RETIRE_ROW]
     exe=tmp_path/"comparison.exe"
-    output=("NW23_CUE_ROUTE=cue:0 route:world\n"
+    output=(dxr.WARP_FHD_FIXTURE+"\nNW23_CUE_ROUTE=cue:0 route:world\n"
             "NW23_WARP_PHASE=initialize\nNW23_BACKEND=requested:auto actual:common\n"
             "NW23_WARP_PHASE=frame\nprivate-stdout-check C:\\Users\\TestName\\secret\n")
     errors=(r'NW20_GRAPHICS_FAILURE=cue:0 name:"private-label" resource:100 phase:nw23_warp_common_frame '
@@ -388,21 +494,22 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
             "NW23_STARTUP_FAILURE=phase:root op:create id:1 exit:41 hr:0x80070057 removed:0x00000000\n"
             "NW23_STARTUP_FAILURE=phase:root op:private id:1 exit:41 hr:0x80070057 removed:0x00000000\n"
             "NW20_GRAPHICS_ADAPTER=vendor:1414 device:008C driver:private-driver build:26100\n"
-            "::error::private-injection\n"+"\n".join(records)+"\n")
+            "::error::private-injection\n"+"\n".join(fhd_records)+"\n")
     calls=[]
     def failed(cmd,**kwargs):
         calls.append((cmd,kwargs))
         return subprocess.CompletedProcess(cmd,50,output,errors)
     monkeypatch.setattr(dxr.subprocess,"run",failed)
     with pytest.raises(ValueError) as failure:
-        dxr.verify_warp_fallback(exe)
+        dxr.verify_warp_fallback(exe,tmp_path)
     text=str(failure.value)
-    assert len(calls)==1 and calls[0][0]==[str(exe.resolve()),"--nw23-verify-fallback"]
-    assert calls[0][1]["timeout"]==90 and calls[0][1]["capture_output"]
+    assert len(calls)==1 and calls[0][0]==[str(exe.resolve()),"--nw23-verify-fallback-fhd"]
+    assert calls[0][1]["timeout"]==90 and calls[0][1]["capture_output"] and calls[0][1]["cwd"]==tmp_path
     assert "child returned exit 50" in text and "child stdout:" in text and "child stderr:" in text
     assert "NW23_WARP_PHASE=frame" in text and "phase:nw23_warp_common_frame exit:50(ExecutionFenceTimeout)" in text
     assert "category:gpu_execution code:fence_wait_failed stage:renderAtTick" in text
-    assert all(text.count(row)==1 for row in records)
+    assert all(text.count(row)==1 for row in fhd_records)
+    assert LATE_READBACK_ROW not in text
     assert "phase:root op:create id:1 exit:41 hr:0x80070057 removed:0x00000000" in text
     assert all(x not in text for x in ("private-","TestName",str(exe)))
 
@@ -410,35 +517,175 @@ def test_warp_seal_probe_surfaces_fence_timeout_without_losing_or_leaking_eviden
         raise subprocess.TimeoutExpired(cmd,kwargs["timeout"],output.encode(),errors.encode())
     monkeypatch.setattr(dxr.subprocess,"run",timed_out)
     with pytest.raises(ValueError) as deadline:
-        dxr.verify_warp_fallback(exe)
+        dxr.verify_warp_fallback(exe,tmp_path)
     assert "process deadline exceeded (90s)" in str(deadline.value)
     assert "NW23_WARP_PHASE=frame" in str(deadline.value) and "private-" not in str(deadline.value)
 
 
+def check_actual_auto_selector(tmp_path):
+    """Compile the actual initialization callback with the real Auto policy."""
+    cxx=shutil.which("c++") or shutil.which("clang++")
+    if not cxx or sys.platform=="win32":
+        return # Native Windows executes the compiled comparison executable in CI.
+    cli=(ROOT/"src/cube/nw23_dxr_cli.inl").read_text(encoding="utf-8")
+    a=cli.index("Status startDxr(")
+    b=cli.index("enum class Nw23WarpTerminalReason",a)
+    source=tmp_path/"warp-auto.cpp"
+    binary=tmp_path/"warp-auto"
+    source.write_text(r"""#include "cube/nw23_dxr_assets.h"
+#include <cassert>
+#include <cstdio>
+#include <memory>
+#include <tuple>
+namespace dxr=cube::dxr;
+using Status=nw::player::ExitCode;
+namespace nw::player {
+struct PlayerConfig { unsigned width,height; bool mask; };
+}
+struct Media {struct Mesh {nw::package::Package package;} loaded;};
+struct DxrMedia {struct Side {int plan()const{return 19;}} assets;};
+struct Nw23WarpFallbackFixture {struct Fhd {nw::package::Package package;} loaded;
+                                struct Size {unsigned w,h;} profile{1920,1080};};
+using Visit=std::tuple<bool,unsigned,unsigned,const nw::package::Package*>;
+static std::vector<Visit> visits;
+static Status ray_status=Status::OptionalFeatureUnsupported;
+static Status common_status=Status::Success;
+static unsigned active=0,retired=0;
+struct Player {
+    nw::player::PlayerConfig cfg;
+    bool ray=false;
+    explicit Player(const nw::player::PlayerConfig& c):cfg(c){assert(active++==0);}
+    ~Player(){assert(active--==1);++retired;}
+    bool SetWholeFilmDxr(int plan){assert(cfg.mask && plan==19);ray=true;return true;}
+    Status initialize(const nw::package::Package& package){
+        assert(cfg.mask);visits.emplace_back(ray,cfg.width,cfg.height,&package);
+        return ray?ray_status:common_status;
+    }
+    bool whole_film_dxr_active()const{return ray;}
+};
+""" + cli[a:b] + r"""
+int main() {
+    const nw::player::PlayerConfig cfg{3840,2160,true};
+    const Media media{};
+    const DxrMedia optional{};
+    const Nw23WarpFallbackFixture fhd{};
+    std::unique_ptr<Player> selected;
+    bool fell_back=false;
+    auto run=[&](Status expected,bool fallback,std::vector<Visit> expected_visits,
+                 const Nw23WarpFallbackFixture* fixture) {
+        visits.clear();
+        assert(startDxr(selected,cfg,media,optional,dxr::Arm::Auto,fell_back,fixture)==expected);
+        assert(fell_back==fallback && visits==expected_visits);
+        selected.reset();
+    };
+    const Visit full_ray{true,3840,2160,&media.loaded.package};
+    const Visit full_common{false,3840,2160,&media.loaded.package};
+    const Visit fhd_common{false,1920,1080,&fhd.loaded.package};
+    run(Status::Success,true,{full_ray,fhd_common},&fhd);
+    assert(retired==2);
+    common_status=Status::ExecutionFenceTimeout;
+    run(Status::ExecutionFenceTimeout,true,{full_ray,fhd_common},&fhd);
+    ray_status=Status::RootSignatureCreationFailed;
+    run(Status::RootSignatureCreationFailed,false,{full_ray},&fhd);
+    ray_status=Status::Success;
+    run(Status::Success,false,{full_ray},&fhd);
+    ray_status=Status::OptionalFeatureUnsupported;common_status=Status::Success;
+    run(Status::Success,true,{full_ray,full_common},nullptr);
+}
+""",encoding="utf-8",newline="\n")
+    subprocess.run([cxx,"-std=c++20","-Wall","-Wextra","-Werror","-Wshadow","-I",str(ROOT/"src"),
+                    str(source),"-o",str(binary)],check=True,capture_output=True,text=True)
+    subprocess.run([binary],check=True,capture_output=True,text=True)
+
+
+def check_fhd_fixture_provenance(root,monkeypatch):
+    import json
+    from nw21_uhd_production_identity import CAPTIONED_CONTROLS
+    header=(ROOT/"src/cube/nw23_dxr_assets.h").read_text(encoding="utf-8")
+    assert f'kWarpFhdFixtureSha256="{CAPTIONED_CONTROLS["1080p"]}"' in header
+    assert f'kWarpFhdFixtureBytes={dxr.WARP_FHD_PACKAGE_BYTES}u' in header
+    assert f'kWarpFhdWidth={dxr.WARP_FHD_WIDTH}u,kWarpFhdHeight={dxr.WARP_FHD_HEIGHT}u' in header
+    export=root/"cube-assets-1080p"
+    delivery=root/"cube-delivery-1080p"
+    revision="1"*40
+    with pytest.raises(ValueError,match="fixture directories"):
+        dxr.warp_fallback_fixture(root,revision)
+    export.mkdir()
+    delivery.mkdir()
+    raw=b"ordinary fhd fixed input for fixture provenance contract"
+    path=export/"the_cube.nwp"
+    monkeypatch.setattr(dxr,"WARP_FHD_SHA256",dxr.digest(raw))
+    monkeypatch.setattr(dxr,"WARP_FHD_PACKAGE_BYTES",len(raw))
+    image=b"authenticated test image"
+    monkeypatch.setattr(dxr.cube_delivery,"embedded_package",lambda linked: raw if linked==image else b"wrong")
+    (delivery/dxr.cube_delivery.PLAYER).write_bytes(image)
+    receipt_file=delivery/dxr.cube_delivery.RECEIPT
+    receipt={
+        "revision":revision,"id":"nw20.the_cube","render_profile":"1080p","render_extent":[1920,1080],
+        "render_output_bytes":33177600,"package_sha256":dxr.digest(raw),"package_bytes":len(raw),
+        "score_sha256":dxr.evidence.SCORE,"executable_sha256":dxr.digest(image),"executable_bytes":len(image),
+    }
+    receipt_file.write_text(json.dumps(receipt),encoding="utf-8")
+    with pytest.raises(ValueError,match="missing, linked or unbounded file"):
+        dxr.warp_fallback_fixture(root,revision)
+    path.write_bytes(raw[:-1]+b"?")
+    with pytest.raises(ValueError,match="exact published FHD package"):
+        dxr.warp_fallback_fixture(root,revision)
+    path.write_bytes(raw)
+    for wrong in ({"render_extent":[3840,2160]},{"revision":"2"*40},{"render_profile":"2160p"},
+                  {"render_output_bytes":132710400},{"executable_sha256":"3"*64}):
+        receipt_file.write_text(json.dumps({**receipt,**wrong}),encoding="utf-8")
+        with pytest.raises(ValueError,match="FHD package or current checkout receipt"):
+            dxr.warp_fallback_fixture(root,revision)
+    receipt_file.write_text(json.dumps(receipt),encoding="utf-8")
+    assert dxr.warp_fallback_fixture(root,revision)==export.resolve()
+    monkeypatch.setattr(dxr.cube_delivery,"embedded_package",lambda _linked: b"another package")
+    with pytest.raises(ValueError,match="FHD package or current checkout receipt"):
+        dxr.warp_fallback_fixture(root,revision)
+
+
 def test_warp_seal_probe_requires_ordered_real_common_render_evidence(tmp_path,monkeypatch):
     exe=tmp_path/"comparison.exe"
-    expected=["NW23_WARP_PHASE=initialize",
+    fhd_hash="b"*64
+    readback=f"NW23_WARP_READBACK=profile:1080p bytes:33177600 rgba32f_sha256:{fhd_hash}"
+    expected=[dxr.WARP_FHD_FIXTURE,"NW23_WARP_PHASE=initialize",
               "NW23_DXR_CAPABILITY=sm65:1 tier11:0 device5:1 actual:0 forced_mask:1",
               "NW23_FALLBACK=requested:auto reason:optional_capability_unsupported exit:24",
-              "NW23_BACKEND=requested:auto actual:common",
-              "NW23_WARP_PHASE=frame","NW23_WARP_PHASE=readback","NW23_WARP_PHASE=retire",
+              "NW23_BACKEND=requested:auto actual:common","NW23_WARP_PHASE=frame",dxr.WARP_FHD_FRAME,
+              "NW23_WARP_PHASE=readback",readback,"NW23_WARP_PHASE=retire",dxr.WARP_FHD_RETIRED,
               "NW23_FALLBACK_CONTROL=software gate:forced_unsupported actual:common frames:1",
               "NW23_DXR_FALLBACK=verified hardware:not_run"]
     def set_result(lines,exit_code=0):
         monkeypatch.setattr(dxr.subprocess,"run",lambda cmd,**_k:
                             subprocess.CompletedProcess(cmd,exit_code,"\n".join(lines),""))
-    set_result(expected);dxr.verify_warp_fallback(exe)
-    for failure in (FENCE_ROW,OBSERVATION_ROW,LATE_READBACK_ROW,LATE_RETIRE_ROW):
+    set_result(expected)
+    assert dxr.verify_warp_fallback(exe,tmp_path)=={
+        "profile":"1080p","render_extent":[1920,1080],"tick":0,"package_sha256":dxr.WARP_FHD_SHA256,
+        "package_bytes":5979591,"readback_bytes":33177600,"rgba32f_sha256":fhd_hash,
+        "requested":"auto","actual":"common","forced_optional_exit":24,"frames":1,"retire_exit":0}
+    for failure in (FENCE_ROW,OBSERVATION_ROW,LATE_READBACK_ROW,LATE_RETIRE_ROW,dxr.WARP_TERMINAL_UNRESOLVED,
+                    dxr.WARP_TERMINAL_READBACK):
         monkeypatch.setattr(dxr.subprocess,"run",lambda cmd,**_k:
                             subprocess.CompletedProcess(cmd,0,"\n".join(expected),failure))
         with pytest.raises(ValueError,match="inconsistent headless WARP"):
-            dxr.verify_warp_fallback(exe)
+            dxr.verify_warp_fallback(exe,tmp_path)
     set_result(expected,50)
     with pytest.raises(ValueError,match="child returned exit 50"):
-        dxr.verify_warp_fallback(exe)
-    for wrong in (expected[-1:],expected[:5]+expected[6:],expected[:5]+expected[4:5]+expected[5:],
-                  expected[:4]+[expected[5],expected[4]]+expected[6:],
-                  expected[:3]+["NW23_BACKEND=requested:auto actual:dxr"]+expected[4:]):
+        dxr.verify_warp_fallback(exe,tmp_path)
+    malformed=[expected[-1:],expected[:5]+expected[4:5]+expected[5:],
+               expected[:8]+[expected[9],expected[8]]+expected[10:],
+               expected[:2]+[expected[2].replace("forced_mask:1","forced_mask:0")]+expected[3:],
+               expected[:2]+[expected[2].replace("actual:0","actual:1")]+expected[3:],
+               expected[:3]+[expected[3].replace("exit:24","exit:41")]+expected[4:],
+               expected[:4]+[expected[4].replace("actual:common","actual:dxr")]+expected[5:],
+               expected[:6]+[expected[6].replace("width:1920","width:3840")]+expected[7:],
+               expected[:8]+[expected[8].replace("bytes:33177600","bytes:132710400")]+expected[9:],
+               expected[:8]+["NW23_WARP_READBACK=REQUIRED_FHD_HASH"]+expected[9:]]
+    for missing in range(len(expected)):
+        malformed.append(expected[:missing]+expected[missing+1:])
+    for wrong in malformed:
         set_result(wrong)
         with pytest.raises(ValueError,match="missing or inconsistent"):
-            dxr.verify_warp_fallback(exe)
+            dxr.verify_warp_fallback(exe,tmp_path)
+    check_actual_auto_selector(tmp_path)
+    check_fhd_fixture_provenance(tmp_path,monkeypatch)
