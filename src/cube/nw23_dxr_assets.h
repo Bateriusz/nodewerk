@@ -27,7 +27,39 @@ inline bool exactCommon(Bytes hash,std::string_view hex) {
     return true;
 }
 
-inline bool releaseRayContainer(Bytes blob) {
+// DXC PSVResourceBindInfo0/1 describes actual compiled bindings. Require the
+// TLAS in space 0/t1 and require the raw parent SRV in space 0/t2 exactly
+// when this cue is admitted to the fine route; never bind fine code to dummy
+// broad metadata. No shader source labels or manifest fields authorize it.
+inline bool routeBindings(Bytes data,bool fine){
+    if(data.size()<8u) return false;
+    const auto runtime=le32(data,0);
+    if(runtime>data.size()-8u) return false;
+    const auto at=4u+std::size_t(runtime);
+    const auto count=le32(data,at);
+    if(!count || count>16u || data.size()-at<8u) return false;
+    const auto stride=le32(data,at+4u);
+    if((stride!=16u && stride!=24u) || count>(data.size()-at-8u)/stride) return false;
+    bool tlas=false,parents=false;
+    for(std::size_t i=0;i<count;++i){
+        const auto row=at+8u+i*stride;
+        const auto type=le32(data,row),space=le32(data,row+4u);
+        if(type<3u || type>5u || space) continue; // SRV descriptor namespace
+        const auto lo=le32(data,row+8u),hi=le32(data,row+12u);
+        if(lo>hi) return false;
+        if(lo<=1u && 1u<=hi){
+            if(tlas || type!=4u || lo!=1u || hi!=1u || (stride==24u && le32(data,row+16u)!=16u)) return false;
+            tlas=true;
+        }
+        if(lo<=2u && 2u<=hi){
+            if(parents || type!=4u || lo!=2u || hi!=2u || (stride==24u && le32(data,row+16u)!=11u)) return false;
+            parents=true;
+        }
+    }
+    return tlas && parents==fine;
+}
+
+inline bool releaseRayContainer(Bytes blob,bool fine) {
     using namespace nw::player::whole_dxr;
     if(!Compute65(blob) || le32(blob,20)!=1u || le32(blob,28)>64u ||
        std::none_of(blob.begin()+4,blob.begin()+20,[](auto b){return b!=0;})) return false;
@@ -48,7 +80,7 @@ inline bool releaseRayContainer(Bytes blob) {
             if(size!=8u || (le32(data,0)&0x100000u)==0u) return false; // RaytracingTier1_1
             feature=true;
         }else if(tag=="PSV0"){
-            if(size<24u) return false;
+            if(!routeBindings(data,fine)) return false;
             psv=true;
         }else if(tag=="DXIL"){
             if(size<28u || std::uint64_t(le32(data,4))*4u!=size || le32(data,12)!=0x105u) return false;
@@ -62,17 +94,29 @@ inline bool releaseRayContainer(Bytes blob) {
     return feature && psv && next==blob.size();
 }
 
+enum class RayRoute { World, PartitionBroad, PartitionFine };
+inline const char* routeName(RayRoute route) noexcept {
+    switch(route){
+    case RayRoute::World: return "world";
+    case RayRoute::PartitionBroad: return "partition-broad";
+    case RayRoute::PartitionFine: return "partition-fine";
+    }
+    return "invalid";
+}
+inline constexpr std::uint32_t kFinePlanes=4096u,kMaxDxrBoxes=32768u,kMaxDxrWords=32768u;
+
 struct ExpectedCue {
     std::uint32_t begin{}, end{};
     std::vector<std::uint32_t> slots; // actual ordinary scheduled ray entries, in dispatch order
     std::uint32_t worldBoxes{}, sceneResource{};
     std::vector<std::uint32_t> parents;
+    RayRoute route=RayRoute::World;
 };
 // The NWP reader already authenticated and validated this NFS1/SFM1/PRT1
 // scene. Read its ACTUAL partition child links to bind each supplied parent
 // index/side (including seams/ties) rather than trusting a second topology.
 inline bool topology(Bytes scene,ExpectedCue& cue){
-    cue.parents.clear();
+    cue.parents.clear();cue.route=RayRoute::World;
     if(scene.size()<120u || le32(scene,0)!=0x3153464eu || !(cue.worldBoxes=le32(scene,8))) return false;
     const auto version=le32(scene,4);
     if(version==1u || version==2u) return true;
@@ -91,7 +135,19 @@ inline bool topology(Bytes scene,ExpectedCue& cue){
     if(tail+36u>scene.size()) return false;
     const auto start=static_cast<std::size_t>(tail);
     const auto n=le32(scene,start+4u);
-    if(le32(scene,start)!=0x31545250u || !n || n>32768u || scene.size()-start!=36u+24u*n) return false;
+    if(le32(scene,start)!=0x31545250u || !n || scene.size()-start!=36ull+24ull*n) return false;
+    // The full NWP reader already proved the PRT1 tree even for broad-only
+    // inputs. Here only the range/slope analysis needed by fine DXR applies.
+    cue.route=RayRoute::PartitionBroad;
+    if(n>kFinePlanes) return true;
+    constexpr auto minNormal=0x2b800000u; // bit pattern of 2^-40 in binary32
+    for(std::uint32_t node=0;node<n;++node){
+        for(std::uint32_t axis=0;axis<3u;++axis){
+            const auto absNormal=le32(scene,start+36u+24u*node+4u*axis)&0x7fffffffu;
+            if(absNormal && absNormal<minNormal) return true;
+        }
+    }
+    cue.route=RayRoute::PartitionFine;
     cue.parents.assign(n,UINT32_MAX);
     for(std::uint32_t node=0; node<n; ++node){
         if(node && cue.parents[node]==UINT32_MAX) return false;
@@ -113,6 +169,25 @@ inline bool topology(Bytes scene,ExpectedCue& cue){
     }
     return true;
 }
+inline bool fitRoutes(std::span<ExpectedCue> cues){
+    std::uint64_t totalWorld=0;
+    for(const auto& cue:cues) totalWorld+=cue.worldBoxes;
+    if(totalWorld>kMaxDxrBoxes) return false;
+    auto boxes=kMaxDxrBoxes-static_cast<std::uint32_t>(totalWorld),words=kMaxDxrWords;
+    for(auto& cue:cues){
+        if(cue.route!=RayRoute::PartitionFine) continue;
+        const auto n=cue.parents.size();
+        if(n>boxes || n>words){
+            cue.parents.clear();
+            cue.route=RayRoute::PartitionBroad;
+        }else{
+            boxes-=static_cast<std::uint32_t>(n);
+            words-=static_cast<std::uint32_t>(n);
+        }
+    }
+    return true;
+}
+
 // The authoritative identities come from the already fully decoded NWP. No
 // editor names, CLI lists or separately supplied manifest can select a shader.
 inline bool schedule(const nw::package::Package& package,std::vector<ExpectedCue>& sequence) {
@@ -154,7 +229,7 @@ inline bool schedule(const nw::package::Package& package,std::vector<ExpectedCue
         }
     }
     return !sequence.empty() && std::all_of(sequence.begin(),sequence.end(),
-                      [](const auto& s){return !s.slots.empty();});
+                      [](const auto& s){return !s.slots.empty();}) && fitRoutes(sequence);
 }
 struct Assets {
     std::vector<nw::player::WholeFilmDxrBox> boxes;
@@ -173,7 +248,7 @@ inline bool decode(Bytes raw,std::string_view common,std::span<const ExpectedCue
     if(raw.size()<64u || raw.size()>16u*1024u*1024u || std::memcmp(raw.data(),"NWD2",4) ||
        le32(raw,4)!=2u || le32(raw,28)!=0u || !exactCommon(raw.subspan(32,32),common)) return false;
     const auto nc=le32(raw,8), ns=le32(raw,12), nb=le32(raw,16), np=le32(raw,20), bytes=le32(raw,24);
-    if(nc!=expected.size() || nc==0u || nc>64u || ns<nc || ns>2u*nc || nb<nc || nb>32768u || np>32768u) return false;
+    if(nc!=expected.size() || nc==0u || nc>64u || ns<nc || ns>2u*nc || nb<nc || nb>kMaxDxrBoxes || np>kMaxDxrWords) return false;
     const std::size_t shaderStart=64u+nc*24u, boxStart=shaderStart+ns*16u;
     const std::size_t parentStart=boxStart+nb*24u, payload=parentStart+np*4u;
     if(payload>raw.size() || raw.size()-payload!=bytes || bytes%4u) return false;
@@ -205,7 +280,7 @@ inline bool decode(Bytes raw,std::string_view common,std::span<const ExpectedCue
             if(le32(raw,s)!=id || le32(raw,s+4u)!=i || le32(raw,s+8u)!=cursor ||
                length%4u || !length || length>bytes-cursor) return false;
             const auto blob=raw.subspan(payload+cursor,length);
-            if(!releaseRayContainer(blob)) return false;
+            if(!releaseRayContainer(blob,want.route==RayRoute::PartitionFine)) return false;
             out.shaders.push_back({id,i,blob}); cursor+=length;
         }
     }

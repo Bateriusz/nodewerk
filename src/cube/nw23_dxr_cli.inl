@@ -30,6 +30,8 @@ bool loadDxr(const Media& media,DxrMedia& optional){
     std::printf("NW23_IDENTITY=package:%s sidecar:%s cues:%zu shaders:%zu boxes:%zu\n",
                 media.loaded.package_sha256.c_str(),optional.sidecarHash.c_str(),optional.sequence.size(),
                 optional.assets.shaders.size(),optional.assets.boxes.size());
+    for(std::size_t i=0;i<optional.sequence.size();++i)
+        std::printf("NW23_CUE_ROUTE=cue:%zu route:%s\n",i,dxr::routeName(optional.sequence[i].route));
     return true;
 }
 
@@ -42,8 +44,9 @@ bool reportDxrFrame(const Player& player,const DxrMedia& data,std::size_t cue,st
         std::fputs("NW23_BACKEND_FAILURE=unexpected_submitted_shader_sequence\n",stderr);
         return false;
     }
-    if(report) std::printf("NW23_PLAY_CUE=cue:%zu tick:%llu backend:%s dxr_dispatches:%zu\n",
-                           cue,static_cast<unsigned long long>(tick),ray?"dxr":"common",ids.size());
+    if(report) std::printf("NW23_PLAY_CUE=cue:%zu tick:%llu backend:%s dxr_dispatches:%zu route:%s\n",
+                           cue,static_cast<unsigned long long>(tick),ray?"dxr":"common",ids.size(),
+                           ray?dxr::routeName(data.sequence[cue].route):"common");
     return true;
 }
 
@@ -67,15 +70,16 @@ int runDxrSamples(Player& player,nw::platform::Win32Window& window,const Media& 
                 return static_cast<int>(Status::PresentationFailed);
             if(!reportDxrFrame(player,data,cue,tick,ray,false)) return static_cast<int>(Status::ComputeVerificationFailed);
             const char* backend=ray?"dxr":"common";
+            const char* route=ray?dxr::routeName(data.sequence[cue].route):"common";
             if(hash){
                 if(player.readbackDisplayOutput(&pixels)!=Status::Success || pixels.size()!=kProfile.w*kProfile.h*4u)
                     return static_cast<int>(Status::ComputeVerificationFailed);
-                std::printf("NW23_HASH=cue:%zu index:%zu tick:%u rgba8:%s backend:%s dxr_dispatches:%u\n",
+                std::printf("NW23_HASH=cue:%zu index:%zu tick:%u rgba8:%s backend:%s dxr_dispatches:%u route:%s\n",
                             cue,i,tick,nw::package::Sha256Hex(pixels).c_str(),backend,
-                            player.whole_film_dxr_last_dispatch_count());
+                            player.whole_film_dxr_last_dispatch_count(),route);
             }else{
-                std::printf("NW23_WARM=cue:%zu tick:%u index:%u measured:%u backend:%s dxr_dispatches:%u\n",
-                            cue,tick,pass,pass>=2u?1u:0u,backend,player.whole_film_dxr_last_dispatch_count());
+                std::printf("NW23_WARM=cue:%zu tick:%u index:%u measured:%u backend:%s dxr_dispatches:%u route:%s\n",
+                            cue,tick,pass,pass>=2u?1u:0u,backend,player.whole_film_dxr_last_dispatch_count(),route);
             }
         }
     }

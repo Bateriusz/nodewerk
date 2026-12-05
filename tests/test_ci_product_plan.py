@@ -154,10 +154,19 @@ def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
 
 
 def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle():
-    import yaml
-    ci=yaml.safe_load((ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    src=ci["jobs"]["windows-production"]["steps"]
-    where=lambda label: next(i for i,s in enumerate(src) if s.get("name")==label)
+    # The portable lane intentionally installs only pytest. Read the actual
+    # four-space workflow step boundaries like the adjacent CI contracts.
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    windows=ci.split("\n  windows-production:\n",1)[1].split("\n  windows-authoring:\n",1)[0]
+    steps=windows.split("\n    - ")[1:]
+    def where(label):
+        [index]=[i for i,step in enumerate(steps) if step.splitlines()[0]==f"name: {label}"]
+        return index
+    def commands(index):
+        step=steps[index]
+        header="\n      run: |\n"
+        assert step.count(header)==1
+        return step.split(header,1)[1]
     prepare=where("Prepare NW-23 UHD DXR comparison assets")
     attach=where("Link the three whole-film players with one shared build")
     build=where("Verify and seal the one NW-23 Common and DXR comparison")
@@ -168,19 +177,25 @@ def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle():
            + "".join(f" && fromJSON(needs.plan.outputs.plan).cube_target.profiles[{i}] == '{p}'"
                      for i,p in enumerate(("1080p","1440p","2160p"))))
     assert attach==prepare+1 and build>where("Seal 2160p Cube payload")+1
-    assert src[prepare]["if"]==src[build]["if"]==src[build+1]["if"]==exact
-    assert src[attach]["env"]["NW23_COMPARISON"]=="${{ "+exact+" }}"
-    assert src[attach]["run"].count("cmake --build --preset nw07-release")==1
-    assert "if ($env:NW23_COMPARISON -ceq 'true') {" in src[attach]["run"]
-    assert src[attach]["run"].count("$cubeTargets += 'nw_cube_dxr_compare_2160p'")==1
-    assert "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets" in src[attach]["run"]
-    assert "--target @cubeTargets --parallel 2" in src[attach]["run"]
-    assert "--assets build/cube-assets-2160p" in src[prepare]["run"]
-    assert "cmake" not in src[prepare]["run"]+src[build]["run"]
-    assert src[build]["run"].index("nw21_uhd_production_identity.py") < src[build]["run"].index(
-        "nw23_dxr.py seal") < src[build]["run"].index("-SelfTest") < src[build]["run"].index("-VerifyBundle")
-    assert src[build+1]["with"]==dict(name="the-cube-nw23-dxr-${{ github.event.pull_request.head.sha }}",
-        path="build/cube-nw23-dxr-delivery/",**{"if-no-files-found":"error","retention-days":7})
+    for step in (steps[prepare],steps[build]):
+        assert [line for line in step.splitlines() if line.startswith("      if:")]==[f"      if: {exact}"]
+    assert [line for line in steps[attach].splitlines() if line.startswith("        NW23_COMPARISON:")]==[
+        "        NW23_COMPARISON: ${{ "+exact+" }}"]
+    prep_run,attach_run,seal_run=map(commands,(prepare,attach,build))
+    assert attach_run.count("cmake --build --preset nw07-release")==1
+    assert "if ($env:NW23_COMPARISON -ceq 'true') {" in attach_run
+    assert attach_run.count("$cubeTargets += 'nw_cube_dxr_compare_2160p'")==1
+    assert "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets" in attach_run
+    assert "--target @cubeTargets --parallel 2" in attach_run
+    assert "--assets build/cube-assets-2160p" in prep_run
+    assert "cmake" not in prep_run+seal_run
+    assert seal_run.index("nw21_uhd_production_identity.py") < seal_run.index(
+        "nw23_dxr.py seal") < seal_run.index("-SelfTest") < seal_run.index("-VerifyBundle")
+    archive="        name: the-cube-nw23-dxr-${{ github.event.pull_request.head.sha }}"
+    assert windows.count(archive)==1
+    assert steps[build+1].splitlines()==[
+        "uses: actions/upload-artifact@v4",f"      if: {exact}","      with:",archive,
+        "        path: build/cube-nw23-dxr-delivery/","        if-no-files-found: error","        retention-days: 7"]
     assert plan(["tools/nw23_ray_sources.py"])["cube_player"]
 
 

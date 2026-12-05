@@ -53,6 +53,8 @@ function Validate-Manifest($m){
         $wanted.Add($end-1); if($end -lt $EndTick){$wanted.Add($end)}; $wanted.Add([int]$c.points[0].tick)
         Check (($wanted.ToArray() -join ',') -ceq ($c.parity -join ',')) 'Missing exact boundaries or re-entry'
         $local=@{}; $instr=-1
+        Check ($c.ray_route -cin @('world','partition-fine','partition-broad') -and
+            (($c.ray_route -ceq 'partition-fine') -eq ([int]$c.as_partition_cut_bounds -gt 0))) 'Unqualified DXR route or bounds'
         foreach($s in $c.schedule){
             $slot=[int]$s.shader; $pc=[int]$s.instruction
             Check ($slot -gt 0 -and $pc -gt $instr -and $pc -lt [int]$c.present -and
@@ -77,6 +79,15 @@ function Assert-Identity([string[]]$lines,$m){
     $rx=One $lines ('^NW23_IDENTITY=package:'+$m.package+' sidecar:'+$m.sidecar_sha256+' cues:15 shaders:(\d+) boxes:(\d+)$') 'Wrong embedded Common/DXR identity'
     $count=0;$boxCount=0;foreach($c in $m.cases){$count+=@($c.ray_slots).Count;$boxCount+=[int]$c.as_world_bounds+[int]$c.as_partition_cut_bounds}
     Check ([long]$rx.Groups[1].Value -eq $count -and [long]$rx.Groups[2].Value -eq $boxCount) 'Invalid DXR shader/bounds inventory'
+    $routes=@($lines -clike 'NW23_CUE_ROUTE=*')
+    Check ($routes.Count -eq $m.cases.Count) 'Missing compiled DXR route inventory'
+    foreach($c in $m.cases){
+        Check ($routes[[int]$c.index] -ceq "NW23_CUE_ROUTE=cue:$($c.index) route:$($c.ray_route)") 'Compiled DXR route differs from the sealed plan'
+    }
+}
+function Actual-Route($m,[int]$cue,[string]$mode){
+    if($mode -ceq 'dxr'){return [string]$m.cases[$cue].ray_route}
+    return 'common'
 }
 function AS-Stats([string[]]$lines,$m,[string]$mode){
     $as=@($lines -clike 'NW23_AS_*')
@@ -148,12 +159,12 @@ function Read-Hashes([string[]]$lines,$m,[int[]]$requested,[string]$mode){
     Check ($rows.Count -eq $requested.Length) 'Wrong full-frame count'
     $hashes=[Collections.Generic.List[string]]::new()
     for($i=0;$i -lt $rows.Count;$i++){
-        Check ($rows[$i] -cmatch '^NW23_HASH=cue:(\d+) index:(\d+) tick:(\d+) rgba8:([0-9a-f]{64}) backend:(common|dxr) dxr_dispatches:(\d+)$') 'Malformed full-frame row'
-        $cue,$index,$tick,$hash,$backend,$count=[int]$Matches[1],[int]$Matches[2],[int]$Matches[3],$Matches[4],$Matches[5],[int]$Matches[6]
+        Check ($rows[$i] -cmatch '^NW23_HASH=cue:(\d+) index:(\d+) tick:(\d+) rgba8:([0-9a-f]{64}) backend:(common|dxr) dxr_dispatches:(\d+) route:(common|world|partition-fine|partition-broad)$') 'Malformed full-frame row'
+        $cue,$index,$tick,$hash,$backend,$count,$route=[int]$Matches[1],[int]$Matches[2],[int]$Matches[3],$Matches[4],$Matches[5],[int]$Matches[6],$Matches[7]
         $actualCue=Select-Cue $m $requested[$i];$ray=0
         if($mode -ceq 'dxr'){$ray=@($m.cases[$actualCue].ray_slots).Count}
         Check ($cue -eq $actualCue -and $index -eq $i -and $tick -eq $requested[$i] -and
-            $backend -ceq $mode -and $count -eq $ray) 'Wrong actual cue, sequence, backend or dispatch count for hash'
+            $backend -ceq $mode -and $count -eq $ray -and $route -ceq (Actual-Route $m $actualCue $mode)) 'Wrong actual cue, sequence, backend or route for hash'
         $hashes.Add($hash)
     }
     return ,$hashes.ToArray()
@@ -179,7 +190,7 @@ function Compare-Hashes($m,[string[]]$common,[string[]]$dxr,$summary){
         }}
         $unstableTicks=@($c.parity | Where-Object {$unstable.ContainsKey([int]$_)} | Select-Object -Unique)
         $pass=$baseStable -and $dxrStable -and $diff.Count -eq 0 -and $unstableTicks.Count -eq 0
-        $summary.Add([ordered]@{kind='parity';cue=$c.index;frames=$n;exact=$pass;common_reentry=$baseStable;
+        $summary.Add([ordered]@{kind='parity';cue=$c.index;frames=$n;exact=$pass;dxr_route=$c.ray_route;common_reentry=$baseStable;
                 dxr_reentry=$dxrStable;unstable_ticks=$unstableTicks;differences=$diff.ToArray()})
         if($pass){$good.Add([int]$c.index)}
         $off+=$n
@@ -196,7 +207,7 @@ function Stage-Times([string[]]$lines,$m,[int[]]$requested,[string]$mode,[string
         $ordered[$key]=$m.cases[$cue]; $frames[$key]=@{}
         for($i=0;$i -lt 9;$i++){
             $measured=[int]($i -ge 2)
-            Check ($j -lt $markers.Count -and $markers[$j] -ceq "NW23_WARM=cue:$cue tick:$tick index:$i measured:$measured backend:$mode dxr_dispatches:$rays") 'Incorrect measured frame or actual DXR disposition'
+            Check ($j -lt $markers.Count -and $markers[$j] -ceq "NW23_WARM=cue:$cue tick:$tick index:$i measured:$measured backend:$mode dxr_dispatches:$rays route:$(Actual-Route $m $cue $mode)") 'Incorrect measured frame or actual DXR disposition'
             $j++
         }
     }
@@ -274,7 +285,7 @@ function Cadence([string[]]$lines,$m,[string]$mode){
         $t=[long]$x.Groups[1].Value; $rays=0
         if($mode -ceq 'dxr'){$rays=@($c.ray_slots).Count}
         Check ($t -ge $c.begin -and $t -lt $c.end -and ($i -ne 0 -or $t -eq 0)) 'Visible cue outside authored interval'
-        Check ($backendRows[$i] -ceq "NW23_PLAY_CUE=cue:$i tick:$t backend:$mode dxr_dispatches:$rays") 'Missing actual first successful ray frame of cue'
+        Check ($backendRows[$i] -ceq "NW23_PLAY_CUE=cue:$i tick:$t backend:$mode dxr_dispatches:$rays route:$(Actual-Route $m $i $mode)") 'Missing actual first successful ray frame of cue'
         $begins[$i]=$t
     }
     $oldCue=-1;$oldTick=-1L;$oldQpc=0L; $count=0
@@ -294,7 +305,7 @@ function Cadence([string[]]$lines,$m,[string]$mode){
     }
     Check ($count -eq $expect -and $cells.Count -eq 15 -and $cuts.Count -eq 14) 'Incomplete raw app return cadence'
     return [ordered]@{kind='app_present_return_ms';backend=$mode;physical_scanout=$false;qpc_hz=$freq;returns=$count;
-        whole_film=(Stats $all.ToArray());cuts=$cuts.ToArray();per_cue=@(foreach($i in 0..14){[ordered]@{cue=$i;name=$m.cases[$i].name;within_cue=(Stats $cells[$i].ToArray())}})}
+        whole_film=(Stats $all.ToArray());cuts=$cuts.ToArray();per_cue=@(foreach($i in 0..14){[ordered]@{cue=$i;name=$m.cases[$i].name;route=(Actual-Route $m $i $mode);within_cue=(Stats $cells[$i].ToArray())}})}
 }
 function Reject([scriptblock]$test,[string]$why){
     $rejected=$false
@@ -312,16 +323,19 @@ function Test-Collector {
         $name=if($i -eq 14){'c_outro'}else{"c_$i"};$label=if($i -eq 14){'; outro'}else{$name}
         $slots=@($i+1);if($i -lt 4){$slots+=16+$i}
         $stages=@(foreach($s in $slots){[pscustomobject]@{instruction=$s;shader=$s;entry='CSMain'}})
-        $cases+=[pscustomobject]@{index=$i;name=$name;begin=$b;end=$end;ray_slots=$slots;as_static_group=0;as_world_bounds=3;as_partition_cut_bounds=0;schedule=$stages;present=100;parity=$list;points=@([pscustomobject]@{tick=$t;repeats=9})}
+        $cases+=[pscustomobject]@{index=$i;name=$name;begin=$b;end=$end;ray_slots=$slots;as_static_group=0;as_world_bounds=3;as_partition_cut_bounds=0;schedule=$stages;present=100;ray_route='world';parity=$list;points=@([pscustomobject]@{tick=$t;repeats=9})}
         foreach($p in $list){$selected.Add($p)}
-        $play.Add("NW20_PRESENTED_CUE=cue:$i name:""$label"" tick:$b");$play.Add("NW23_PLAY_CUE=cue:$i tick:$b backend:dxr dxr_dispatches:$($slots.Count)")
+        $play.Add("NW20_PRESENTED_CUE=cue:$i name:""$label"" tick:$b");$play.Add("NW23_PLAY_CUE=cue:$i tick:$b backend:dxr dxr_dispatches:$($slots.Count) route:world")
         $play.Add("NW21_APP_PRESENT=$b,$i,$(1000+$b)");$play.Add("NW21_APP_PRESENT=$($b+33),$i,$(1033+$b)")
         $aRows.Add("NW23_AS_CUE=cue:$i build:0 primitives:3")
     }
     $m=[pscustomobject]@{schema='nw23.dxr.comparison.v1';release=$true;package=$CommonSha;score=$ScoreSha;
         sidecar_sha256=$z;collector_sha256=$z;exe_sha256=$z;head=('f'*40);revision=('0'*40);tree=('1'*40);extent=@(3840,2160);cases=$cases;shader_slots=@(foreach($c in $cases){foreach($k in $c.ray_slots){[pscustomobject]@{id=$k;cue=$c.index;bytes=500;dxil_sha256=$z}}})}
     Validate-Manifest $m;$m.cases[0].points[0].repeats=5;Reject {Validate-Manifest $m} 'Accepted unmeasured repeat count';$m.cases[0].points[0].repeats=9
-    Assert-Identity @("NW23_IDENTITY=package:$CommonSha sidecar:$z cues:15 shaders:19 boxes:45") $m
+    $inventory=@("NW23_IDENTITY=package:$CommonSha sidecar:$z cues:15 shaders:19 boxes:45")+
+        @(foreach($c in $m.cases){"NW23_CUE_ROUTE=cue:$($c.index) route:world"})
+    Assert-Identity $inventory $m
+    Reject {Assert-Identity ($inventory -creplace 'cue:3 route:world','cue:3 route:partition-fine') $m} 'Accepted the wrong actual scene route'
     Reject {Assert-Identity @("NW23_IDENTITY=package:$CommonSha sidecar:$z cues:15 shaders:18 boxes:45") $m} 'Accepted wrong shader inventory'
     $aRows.Add('NW23_AS_GPU=build:0 owner_cue:0 primitives:3 blas_begin:100 blas_end:100 tlas_begin:100 tlas_end:103 frequency:1000')
     $aRows.Add('NW23_AS_SUMMARY=builds:1 bound_cues:15 per_frame:0 per_cut:0 retained_bytes:400 peak_bytes:800')
@@ -337,8 +351,8 @@ function Test-Collector {
     $ticks=$selected.ToArray()
     for($i=0;$i -lt $ticks.Count;$i++){
         $tk=$ticks[$i];$c=Select-Cue $m $tk;$r=@($m.cases[$c].ray_slots).Count
-        $common.Add("NW23_HASH=cue:$c index:$i tick:$tk rgba8:$z backend:common dxr_dispatches:0")
-        $dxr.Add("NW23_HASH=cue:$c index:$i tick:$tk rgba8:$z backend:dxr dxr_dispatches:$r")
+        $common.Add("NW23_HASH=cue:$c index:$i tick:$tk rgba8:$z backend:common dxr_dispatches:0 route:common")
+        $dxr.Add("NW23_HASH=cue:$c index:$i tick:$tk rgba8:$z backend:dxr dxr_dispatches:$r route:world")
     }
     $l=Read-Hashes $common.ToArray() $m $ticks 'common';$r=Read-Hashes $dxr.ToArray() $m $ticks 'dxr'
     Reject {Read-Hashes ($dxr.ToArray() -replace 'backend:dxr','backend:common') $m $ticks 'dxr'} 'Accepted fallback on hash run'
@@ -352,7 +366,7 @@ function Test-Collector {
         foreach($id in @('frame,4294967295,0','dispatch,1,1','dispatch,16,16','display_dispatch,100,0','display_copy,100,0')){
             $gpu.Add("NW_GPU_STAGE_V1=$i,42,$id,42,$a,$b,1000")
         }
-        $gpu.Add("NW23_WARM=cue:0 tick:42 index:$i measured:$([int]($i -ge 2)) backend:dxr dxr_dispatches:2")
+        $gpu.Add("NW23_WARM=cue:0 tick:42 index:$i measured:$([int]($i -ge 2)) backend:dxr dxr_dispatches:2 route:world")
     }
     $measured=Stage-Times $gpu.ToArray() $m @(42) 'dxr' 'B1'
     $f=$measured['42/frame/4294967295/0'];Check ($f.stats.samples -eq 7 -and $f.stats.p50_ms -eq 20) 'Warm GPU stage self-test'

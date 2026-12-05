@@ -68,15 +68,26 @@ def test_unique_pr_guard_never_profiles_in_ci_or_changes_production_seal():
     yaml=(ROOT/'.github/workflows/ci.yml').read_text()
     a=yaml.index('    # Separate temporary physical-probe delivery;')
     b=yaml.index('    - name: Seal native-common payload',a)
-    block=yaml[a:b]
-    guards=[line for line in block.splitlines() if line.strip().startswith('if:')]
-    assert len(guards)==2 and guards[0]==guards[1]
+    # Select the named historic producer and its adjacent scoped upload;
+    # other projects' later comparison steps are not NW-21 guards.
+    steps=yaml[a:b].split("\n    - ")
+    title="name: Stage NW-21 ordinary UHD playback capture from the sealed player"
+    [i]=[i for i,step in enumerate(steps) if step.splitlines()[0]==title]
+    stage,upload=steps[i:i+2]
+    guards=[]
+    for step in (stage,upload):
+        [guard]=[line for line in step.splitlines() if line.startswith("      if:")]
+        guards.append(guard)
+    assert guards[0]==guards[1]
     assert all(term in guards[0] for term in ("github.event_name == 'pull_request'","number == 70",
         "github.repository == 'Bateriusz/nodewerk'","head.repo.full_name == github.repository",
         "github.head_ref == 'nw21/native-cube-resolution-profiles'","cube_target.profiles[0] == '1080p'"))
     assert yaml.index('    - name: Seal 2160p Cube payload')<a
-    assert 'Stage NW-21 ordinary UHD playback capture from the sealed player' in block
-    assert 'python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD' in block and '--dxc' not in block
+    assert 'python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD' in stage
+    assert '--dxc' not in stage+upload
+    assert upload.splitlines()[0]=="uses: actions/upload-artifact@v4"
+    assert "        name: the-cube-nw21-diagnostics-${{ github.event.pull_request.head.sha }}" in upload.splitlines()
+    assert "        path: build/cube-probe-delivery/" in upload.splitlines()
     impl=(ROOT/'tools/ci/nw21_probe_delivery.py').read_text()
     assert '--verify-assets' in impl and '--verify-probe-assets' in impl and 'powershell.exe' in impl
     assert '--profile-native-variant' not in impl and '--play-cadence-variant' not in impl

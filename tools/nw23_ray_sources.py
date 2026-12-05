@@ -9,7 +9,15 @@ from math import atan2
 
 from nw21_partition import one
 
-MAX_FINE_REPLICAS = 16
+FINE_MAX_PLANES = 4096
+
+
+def fine_partition_eligible(part):
+    # The static cut AS is queried with the existing replica-local ray;
+    # neither its tables nor its work arrays are indexed by replica count.
+    # The original admitted renderer already bounds that outer loop.
+    return (part is not None and 1<=len(part.planes)<=FINE_MAX_PLANES
+            and not any(0<abs(normal)<2**-40 for plane in part.planes for normal in plane[:3]))
 
 
 def dot(a,b):
@@ -146,8 +154,7 @@ def fine_cut_boxes(part):
     again before serializing float32. An uncertain empty hull emits the
     full replica box rather than relying on a double-precision empty test.
     """
-    if (part is None or len(part.planes)>4096 or part.replica_count>MAX_FINE_REPLICAS
-            or any(0<abs(normal)<2**-40 for plane in part.planes for normal in plane[:3])):
+    if not fine_partition_eligible(part):
         return (),()
     scale=max(1.,*part.half)
     slack=scale*2**-9

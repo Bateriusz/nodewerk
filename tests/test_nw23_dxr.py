@@ -24,7 +24,7 @@ def test_spatial_cut_boxes_bind_the_exact_authored_subtree_ranges():
     assert words==(0x2ffff,0x10000,0x20001)
     assert boxes[0][3]<.01 and boxes[0][0]>-.01
     assert boxes[1][3]<.01<=boxes[2][3] and boxes[2][0]>-.01
-    assert rays.fine_cut_boxes(replace(p,replicas=(32,1,1)))==((),())
+    assert rays.fine_cut_boxes(replace(p,replicas=(32,1,1)))==(boxes,words)
 
 
 def test_hint_source_preserves_complete_partition_and_deterministic_hit_work():
@@ -87,3 +87,84 @@ def test_real_inline_shader_requires_ray_query_and_cs65_when_dxc_available(tmp_p
     cases=[dict(index=0,begin=0,end=100,boxes=[(-1.,-1.,-1.,1.,1.,1.)],ray_slots=[1])]
     raw=dxr.pack_sidecar(b"common",cases,[(1,0,compiled["blob"])])
     assert dxr.inspect_sidecar(raw,b"common")[1][0]["dxil_sha256"]==dxr.digest(compiled["blob"])
+
+
+def test_comparison_resource_script_preserves_utf8_paths_without_dxc(tmp_path):
+    output=tmp_path/"Déma"/"Résultat"
+    rc=tmp_path/"cube_assets.rc"
+    dxr.write_resource_script(rc,output)
+    expected=(f'#pragma code_page(65001)\n100 RCDATA "{(output/"the_cube.nwp").as_posix()}"\n'
+              f'{dxr.PE_ID} {dxr.PE_TYPE} "{(output/dxr.SIDE).as_posix()}"\n')
+    assert rc.read_bytes()==expected.encode("utf-8")
+
+
+def test_admitted_editable_routes_and_utf8_paths(tmp_path):
+    """Use the ordinary editable exporter and independent native reader."""
+    import base64
+    import json
+    import re
+    import subprocess
+    import film_partition
+    dxc=shutil.which("dxc")
+    cxx=shutil.which("c++") or shutil.which("clang++")
+    if not dxc or not cxx:
+        return # Native Windows CI independently compiles and seals the canonical player.
+    local=tmp_path/"Déma"
+    author=local/"Autor"
+    shutil.copytree(ROOT/"productions/nw20",author)
+
+    def partition(stem,n,repeats=(1,1,1),tiny=False,source="c_post_ab"):
+        original=json.loads((author/f"{source}.production.json").read_text(encoding="utf-8"))
+        original["id"]="nw20."+stem
+        for key in ("graph","scene","geometry","song"):
+            original[key]=original[key].replace(source,stem)
+        for key in ("scene","geometry"):
+            shutil.copyfile(author/f"{source}.{key}.json",author/f"{stem}.{key}.json")
+        part=original["analytic_surfaces"]["partition"]
+        part.update(half=[.03125,.5,.5],replicas=list(repeats),plane_count=n)
+        stream=b"".join(film_partition.RECORD.pack(1.,2**-45 if tiny else 0.,0.,0.,
+                     2*i+1 if 2*i+1<n else -1,2*i+2 if 2*i+2<n else -1) for i in range(n))
+        part["planes_le"]=base64.b64encode(stream).decode("ascii")
+        (author/f"{stem}.production.json").write_text(json.dumps(original),encoding="utf-8")
+
+    partition("route_budget",4096)
+    partition("route_replica_17",1,(17,1,1))
+    partition("route_replica_32",1,(32,1,1))
+    # Keep one broad cue with an actual separate ray-dependent DoF pass.
+    partition("route_deep",4097,source="c_pre_d")
+    partition("route_tiny",1,tiny=True)
+    graph=author/"the_cube.nwgraph"
+    original=graph.read_text(encoding="utf-8")
+    inputs=iter(("route_budget",)*8+(None,"route_budget","route_replica_17","route_replica_32",
+                                  "route_deep","route_tiny",None))
+    def select(m):
+        chosen=next(inputs)
+        return m[0] if chosen is None else f'param production "{chosen}.production.json"'
+    edited,num=re.subn(r'param production "[^"]+\.production\.json"',select,original)
+    assert num==15
+    graph.write_text(edited,encoding="utf-8")
+
+    common,optional=local/"Ordinaire",local/"Résultat"
+    subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"export",str(graph),str(common),
+                    "--render-profile","1080p","--dxc",dxc,"--allow-unpinned-dxc"],
+                   cwd=ROOT,check=True,capture_output=True,text=True,timeout=240)
+    assert json.loads((common/"composition.json").read_bytes())["native_packages"]==1
+    dxr.prepare(graph,common,optional,Path(dxc),dev=True)
+    manifest=json.loads((optional/dxr.MANIFEST).read_bytes())
+    cases=manifest["cases"]
+    actual=[c["ray_route"] for c in cases]
+    assert actual==(["partition-fine"]*7+["partition-broad","world","partition-broad","partition-fine",
+                                        "partition-fine","partition-broad","partition-broad","world"])
+    assert [cases[i]["as_partition_cut_bounds"] for i in (0,7,9,10,11,12,13)]==[4096,0,0,1,1,0,0]
+    assert len(cases[12]["ray_slots"])==2 and (common/"the_cube.nwp").read_bytes()==(optional/"the_cube.nwp").read_bytes()
+    rc=(optional/"cube_assets.rc").read_bytes()
+    assert rc==(f'#pragma code_page(65001)\n100 RCDATA "{(optional/"the_cube.nwp").as_posix()}"\n'
+                f'{dxr.PE_ID} {dxr.PE_TYPE} "{(optional/dxr.SIDE).as_posix()}"\n').encode("utf-8")
+
+    reader=tmp_path/"native-route-reader"
+    subprocess.run([cxx,"-std=c++20","-O1","-DNW23_VERIFY_EXPORTED=1","-I","src","-I","src/package",
+                    "tests/nw23_cube_cli.cpp","src/package/nwp_format.cpp","-o",str(reader)],
+                   cwd=ROOT,check=True,capture_output=True,text=True,timeout=120)
+    native=subprocess.run([str(reader),str(optional/"the_cube.nwp"),str(optional/dxr.SIDE)],
+                          cwd=ROOT,check=True,capture_output=True,text=True,timeout=60)
+    assert "NWD2_WITH_REAL_COMMON=verified cues:15" in native.stdout

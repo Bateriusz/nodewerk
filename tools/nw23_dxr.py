@@ -69,6 +69,36 @@ def graph(path):
     return document,composition.read(document)
 
 
+def choose_routes(cases):
+    """Match the native reader: reserve all world AABBs, then admit eligible
+    fine cut tables greedily in exact ordinary cue order. A bound exceeded by
+    one cue never invalidates its ordinary world path or later small cues.
+    """
+    boxes=MAX_BOXES-sum(c["as_world_bounds"] for c in cases)
+    words=MAX_PARENT_WORDS
+    require(boxes>=0,"world acceleration bounds exceed the comparison sidecar limit")
+    for c in cases:
+        part=c["partition"]
+        if part is None:
+            c["ray_route"]="world"
+        elif not rays.fine_partition_eligible(part):
+            c["ray_route"]="partition-broad"
+        else:
+            n=len(part.planes)
+            if n>boxes or n>words:
+                c["ray_route"]="partition-broad"
+            else:
+                c["ray_route"]="partition-fine"
+                boxes-=n;words-=n
+        cut,parent=rays.fine_cut_boxes(part) if c["ray_route"]=="partition-fine" else ((),())
+        require(len(cut)==len(parent) and
+                len(cut)==(len(part.planes) if c["ray_route"]=="partition-fine" else 0),
+                "partition acceleration layout drift")
+        c["as_partition_cut_bounds"]=len(cut)
+        c["boxes"]+=cut
+        c["parents"]=parent
+
+
 def ordinary_sources(document,film,model,extent):
     """Reuse the actual ordinary exporter lowering and bind its exact source plan."""
     require(1<=len(film.clips)<=MAX_CUES and film.end==film.score_end,
@@ -100,7 +130,6 @@ def ordinary_sources(document,film,model,extent):
             child,root,composition_extent=None if extent==(1920,1080) else extent)
         surface=scene.film_surfaces or {}
         part=surface.get("partition")
-        loose,parents=rays.fine_cut_boxes(part)
         world=tuple(tuple((*lo,*hi)) for lo,hi in nw13_film._swept_candidate_bounds(
                     scene,bounds,settings["rendering"]["epsilon"]))
         kinds=sorted({spec["kind"] for spec in surface.get("objects",{}).values()}) or ["implicit"]
@@ -122,8 +151,8 @@ def ordinary_sources(document,film,model,extent):
                          begin=clip.start,end=clip.end,local_begin=clip.local_start,
                          points=[dict(tick=t,repeats=9) for t,_ in points],parity=parity,
                          schedule=dispatches,present=present,ray_slots=ray_slots,geometry=kinds,
-                         as_world_bounds=len(world),as_partition_cut_bounds=len(loose),
-                         boxes=world+loose,partition=part,parents=parents))
+                         as_world_bounds=len(world),boxes=world,partition=part))
+    choose_routes(cases)
     # Identical local cut layouts share the same static BLAS even when their
     # authored world animates differently. The world prefix is a broad-phase
     # hint; unioning it can only add work, never remove a correct hit.
@@ -237,6 +266,14 @@ def inspect_sidecar(raw,common):
     return cues,out
 
 
+def write_resource_script(path,output):
+    # Match the ordinary exporter: the pragma selects UTF-8 for both
+    # absolute resource paths, even from a localized source or build folder.
+    path.write_text('#pragma code_page(65001)\n'
+        +f'100 RCDATA "{(output/"the_cube.nwp").resolve().as_posix()}"\n'
+        +f'{PE_ID} {PE_TYPE} "{(output/SIDE).resolve().as_posix()}"\n',encoding="utf-8",newline="\n")
+
+
 def prepare(graph_path,assets,output,dxc,dev=False):
     raw=cube_delivery._load(assets/"the_cube.nwp",nwp.MAX_PACKAGE_BYTES)
     ordinary=json.loads(cube_delivery._load(assets/"composition.json",1024*1024))
@@ -275,9 +312,7 @@ def prepare(graph_path,assets,output,dxc,dev=False):
         (stage/"the_cube.nwp").write_bytes(raw)
         (stage/SIDE).write_bytes(side)
         (stage/"cube_assets.h").write_bytes(cube_delivery._load(assets/"cube_assets.h",128*1024))
-        (stage/"cube_assets.rc").write_text('#pragma code_page(65001)\n'
-            +f'100 RCDATA "{(output/"the_cube.nwp").resolve().as_posix()}"\n'
-            +f'{PE_ID} {PE_TYPE} "{(output/SIDE).resolve().as_posix()}"\n',encoding="ascii",newline="\n")
+        write_resource_script(stage/"cube_assets.rc",output)
         data=dict(schema=SCHEMA,release=not dev,package=digest(raw),sidecar_sha256=digest(side),
                   score=digest(film.score),extent=list(extent),dxc=version,shader_slots=shader_rows,
                   cases=[{k:v for k,v in c.items() if k not in {"boxes","partition","parents"}} for c in cases])
@@ -304,6 +339,9 @@ def seal(assets,exe,bundle,head,revision,tree):
     checked=subprocess.run([str(exe.resolve()),"--verify-dxr-assets"],capture_output=True,text=True,check=True,timeout=60)
     expected=f"NW23_DXR_ASSETS=verified hardware:not_run package_sha256:{digest(raw)} sidecar_sha256:{digest(side)} cues:15 shaders:19"
     require(checked.stdout.splitlines().count(expected)==1,"native comparison asset verification did not match")
+    routes=[f"NW23_CUE_ROUTE=cue:{c['index']} route:{c['ray_route']}" for c in data["cases"]]
+    require([line for line in checked.stdout.splitlines() if line.startswith("NW23_CUE_ROUTE=")]==routes,
+            "linked native route differs from the exported scene plan")
     fallback=subprocess.run([str(exe.resolve()),"--nw23-verify-fallback"],capture_output=True,text=True,check=True,timeout=90)
     require(fallback.stdout.splitlines().count("NW23_DXR_FALLBACK=verified hardware:not_run")==1,
             "headless WARP Common fallback was not verified")
