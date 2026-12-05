@@ -1,0 +1,66 @@
+name: Sample audio audition
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'productions/nw24/**'
+      - 'productions/nw25/**'
+      - 'productions/nw26/**'
+      - '.github/workflows/sample-audio-audition.yml'
+      - 'tools/ci/sample_audio_audition.py'
+      - 'tests/test_ci_sample_audio_audition.py'
+      - 'tools/audio_trajectory.py'
+      - 'src/audio/**'
+      - 'src/player/clock_provider.h'
+      - 'fixtures/audio/offline.cpp'
+permissions:
+  contents: read
+jobs:
+  audition:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select exact PR head without altering the merge proof
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git checkout --detach "$HEAD_SHA"
+      - name: Build stock reference-free native renderer once
+        run: |
+          c++ -std=c++20 -O3 -DNDEBUG -Isrc src/audio/procedural_audio.cpp fixtures/audio/offline.cpp \
+            -o "$RUNNER_TEMP/nw_audio_offline"
+      - name: Compile approved scores and verify full repeated lossless renders
+        run: |
+          python3 tools/ci/sample_audio_audition.py --event "$GITHUB_EVENT_PATH" --merge "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --offline "$RUNNER_TEMP/nw_audio_offline" --out "$RUNNER_TEMP/audition"
+      - name: Upload verified listening files, instructions and receipts
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-audio-${{ github.event.pull_request.head.sha }}-attempt-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/audition/*/candidate.wav
+            ${{ runner.temp }}/audition/*/README.md
+            ${{ runner.temp }}/audition/*/receipt.json
+
+      - name: Download the immutable artifact just uploaded
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded-audition
+      - name: Verify the downloaded files against the published score contract
+        run: |
+          python3 tools/ci/sample_audio_audition.py --event "$GITHUB_EVENT_PATH" --merge "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --verify-downloaded --out "$RUNNER_TEMP/downloaded-audition"

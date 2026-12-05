@@ -116,6 +116,7 @@
   },
   "reference_sources": [
     "productions/nw24/README.md",
+    "productions/nw24/audition.v1.json",
     "productions/nw24/build_score.py",
     "productions/nw24/score/galloping_horse.song.json",
     "productions/nw24/score/sopho-b-control-00.json",

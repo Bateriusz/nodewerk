@@ -44,7 +44,11 @@ lossless decode to the native PCM. The verifier checks the approved
 compiled identity, two complete native replays, sample plan, irregular
 render blocks, reset, nonzero start, bounded recovery and exact terminal
 behavior. Compilation and native rendering need neither the original
-source nor FFmpeg. This PR does not generate a hosted FLAC artifact.
+source nor FFmpeg. The separate **Sample audio audition** check publishes lossless PCM16 WAV.
+Download the artifact named for the exact PR head and attempt. The
+`nw24/` folder holds `candidate.wav`, this README and `receipt.json`; its
+approved PCM SHA-256 is `0babe373cf8f987f49ac069b5f4f907b9db5d4513dc5e980dedccabe0c5729d5`.
+The receipt records the native render time, input identity, output identity and frame plan.
 
 ## Edit or bind the score
 
@@ -94,3 +98,5 @@ and terminal levels still differ from the supplied source and one-second
 stereo correlation can be negative near the end. These measurements do
 not establish perceptual identity, separation of all audible layers, or
 Windows endpoint behavior.
+
+For reproducible source-private, level-matched excerpts, follow the [full fitting and A/B guide](https://github.com/Bateriusz/nodewerk/blob/aeff83c7d7036cc910b2bef870b1ce104542fd95/docs/procedural-audio-cube-b.md#4-compare-at-the-same-loudness) using the sample-clock landmarks above. Never include the reference in a downloadable audition.
