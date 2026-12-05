@@ -492,6 +492,8 @@ def test_foreign_receipt_missing_or_unselected_execution():
     p=plan(["unknown"]);n=states(p);n["windows-production"]["outputs"]={}
     with pytest.raises(ValueError):pp.verdict(p,n)
 def test_exact_work_group_manifest_and_revision(monkeypatch):
+    # This fictional generic PR is not the hosted run's owner PR.
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
     p=plan(["unknown"])
     monkeypatch.setattr(pp,"facts",lambda:("pull_request","a"*40,"c"*40,"d"*40,"none"))
     monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
@@ -906,6 +908,8 @@ def test_probe_transfer_uses_reproducibility_lane_when_gpu_and_film_selected():
     assert "Verify film capability probe source, configuration and binary hash" in ci
 
 def test_forged_plan_with_resigned_digest_cannot_skip_required_jobs(monkeypatch):
+    # This fictional generic PR is not the hosted run's owner PR.
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
     import copy
     p=plan(["unknown"]);context=("pull_request","a"*40,"c"*40,"d"*40,"none")
     monkeypatch.setattr(pp,"facts",lambda:context)
