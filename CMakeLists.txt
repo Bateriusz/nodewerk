@@ -599,7 +599,8 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
         set(NW_CUBE_ASSETS "" CACHE PATH "Exported Full HD Cube resource directory")
         set(NW_CUBE_ASSETS_1440P "" CACHE PATH "Exported QHD Cube resource directory")
         set(NW_CUBE_ASSETS_2160P "" CACHE PATH "Exported 4K UHD Cube resource directory")
-        if(NW_CUBE_ASSETS OR NW_CUBE_ASSETS_1440P OR NW_CUBE_ASSETS_2160P)
+        set(NW23_CUBE_DXR_ASSETS "" CACHE PATH "Optional NW-23 comparison resource directory")
+        if(NW_CUBE_ASSETS OR NW_CUBE_ASSETS_1440P OR NW_CUBE_ASSETS_2160P OR NW23_CUBE_DXR_ASSETS)
             enable_language(RC)
             function(nw_add_cube_profile target assets)
                 if(NOT assets)
@@ -609,12 +610,46 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
                 add_executable(${target} src/cube/main.cpp "${resource}")
                 set_property(SOURCE "${resource}" APPEND PROPERTY OBJECT_DEPENDS "${assets}/the_cube.nwp")
                 target_include_directories(${target} PRIVATE "${assets}")
-                target_link_libraries(${target} PRIVATE nw_wasapi_output nw_player_bootstrap nw_package_player_diagnostic gdi32)
+                if(ARGC GREATER 2)
+                    set(bootstrap "${ARGV2}")
+                else()
+                    set(bootstrap nw_player_bootstrap)
+                endif()
+                target_link_libraries(${target} PRIVATE nw_wasapi_output ${bootstrap} nw_package_player_diagnostic gdi32)
                 nw_apply_player_profile(${target})
             endfunction()
             nw_add_cube_profile(nw_cube_player "${NW_CUBE_ASSETS}")
             nw_add_cube_profile(nw_cube_player_1440p "${NW_CUBE_ASSETS_1440P}")
             nw_add_cube_profile(nw_cube_player_2160p "${NW_CUBE_ASSETS_2160P}")
+            if(NW23_CUBE_DXR_ASSETS)
+                if(NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/cube_assets.h" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/the_cube.nwp" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23_warp_fixture_info.h")
+                    message(FATAL_ERROR "Missing matching NW-23 Cube Common/DXR resources")
+                endif()
+                # Only this opt-in target uses the comparison ABI. It still
+                # shares DXC-generated display code, decoder and audio inputs.
+                add_library(nw23_player_bootstrap STATIC ${NW_PLAYER_BOOTSTRAP_SOURCES})
+                target_include_directories(nw23_player_bootstrap PUBLIC
+                    "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/player"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform")
+                nw_apply_player_profile(nw23_player_bootstrap)
+                target_compile_definitions(nw23_player_bootstrap PUBLIC NW23_WHOLE_FILM_DXR=1)
+                target_compile_definitions(nw23_player_bootstrap PRIVATE NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>)
+                target_link_libraries(nw23_player_bootstrap PUBLIC d3d12 dxgi user32 kernel32)
+                if(NW10_COMPACT_PACKAGE)
+                    target_link_libraries(nw23_player_bootstrap PUBLIC cabinet)
+                endif()
+                add_dependencies(nw23_player_bootstrap nw_offline_shaders nw_offline_display_shader)
+                nw_add_cube_profile(nw_cube_dxr_compare_2160p "${NW23_CUBE_DXR_ASSETS}" nw23_player_bootstrap)
+                set_property(SOURCE "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" APPEND PROPERTY
+                    OBJECT_DEPENDS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin;${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp")
+            endif()
             # Optional measurement EXEs only. Bind their diagnostic baseline NWP
             # and offline, package-bound DXIL. No run-time compiler or file load.
             foreach(nw_probe_height IN ITEMS 1080 1440 2160)

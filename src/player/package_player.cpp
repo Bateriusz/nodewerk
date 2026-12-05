@@ -119,6 +119,9 @@
 #endif
 #include <windows.h>
 #include <d3d12.h>
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+#include "whole_film_dxr_native.h"
+#endif
 #include <dxgi1_6.h>
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "gpu_stage_profile.h"
@@ -776,6 +779,9 @@ struct PlatformState {
 #if defined(NW13_INLINE_RAY)
     film::Acceleration film_ray;
 #endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr::Native whole_ray;
+#endif
     struct ResourceSlot {
         std::uint32_t resource_id = 0u;
         ID3D12Resource* resource = nullptr;
@@ -887,6 +893,9 @@ struct PlatformState {
 
     ID3D12Fence* fence = nullptr;
     HANDLE fence_event = nullptr;
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::uint64_t nw23_timed_out_frame_fence = 0u;
+#endif
 
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
     ID3D12InfoQueue* info_queue = nullptr;
@@ -909,24 +918,185 @@ struct PlatformState {
 #if defined(_WIN32)
 namespace {
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+struct Nw23WarpFenceTrace {
+    const char* outcome = "invalid";
+    std::uint64_t before = 0u, elapsed_us = 0u;
+    DWORD wait = 0u, win32 = 0u;
+    HRESULT event_hr = S_OK;
+    bool read_before = false, event_called = false, wait_called = false, timed = false;
+};
+
+const char* Nw23NumericDriver(const std::string& version) noexcept {
+    // DXGI supplies a dotted four-word version. Never echo a description,
+    // free-form driver string or other runtime path from a diagnostic.
+    unsigned words = 1u, digits = 0u, value = 0u;
+    for (const char ch : version) {
+        if (ch == '.' && digits && ++words <= 4u) {
+            digits = value = 0u;
+        } else if (ch >= '0' && ch <= '9' && ++digits <= 5u) {
+            value = value * 10u + static_cast<unsigned>(ch - '0');
+            if (value > 65535u) return "na";
+        } else {
+            return "na";
+        }
+    }
+    return words == 4u && digits ? version.c_str() : "na";
+}
+
+void ReportNw23WarpFence(ID3D12Fence* fence, ID3D12Device* device, std::uint64_t requested,
+                         DWORD timeout_ms, const Nw23WarpFenceTrace& trace,
+                         const QueriedAdapterCapabilities& caps) noexcept {
+    char before[21] = "na", after[21] = "na", elapsed[21] = "na";
+    char wait[11] = "na", win32[11] = "na", eventHr[11] = "na", removed[11] = "na";
+    if (trace.read_before)
+        std::snprintf(before, sizeof(before), "%llu", static_cast<unsigned long long>(trace.before));
+    if (fence)
+        std::snprintf(after, sizeof(after), "%llu", static_cast<unsigned long long>(fence->GetCompletedValue()));
+    if (trace.timed)
+        std::snprintf(elapsed, sizeof(elapsed), "%llu", static_cast<unsigned long long>(trace.elapsed_us));
+    if (trace.event_called)
+        std::snprintf(eventHr, sizeof(eventHr), "0x%08X", static_cast<unsigned>(trace.event_hr));
+    if (trace.wait_called) {
+        std::snprintf(wait, sizeof(wait), "0x%08X", static_cast<unsigned>(trace.wait));
+        if (trace.wait == WAIT_FAILED)
+            std::snprintf(win32, sizeof(win32), "0x%08X", static_cast<unsigned>(trace.win32));
+    }
+    if (device)
+        std::snprintf(removed, sizeof(removed), "0x%08X", static_cast<unsigned>(device->GetDeviceRemovedReason()));
+    std::fprintf(stderr,
+                 "NW23_WARP_FENCE=phase:frame outcome:%s requested:%llu before:%s after:%s deadline_ms:%lu "
+                 "wait:%s elapsed_us:%s event_hr:%s win32:%s removed:%s vendor:%08X device:%08X build:%u driver:%s\n",
+                 trace.outcome, static_cast<unsigned long long>(requested), before, after,
+                 static_cast<unsigned long>(timeout_ms), wait, elapsed, eventHr, win32, removed,
+                 static_cast<unsigned>(caps.vendor_id), static_cast<unsigned>(caps.device_id),
+                 static_cast<unsigned>(caps.windows_build_number), Nw23NumericDriver(caps.driver_version));
+    std::fflush(stderr);
+}
+DWORD Nw23WaitFenceEvent(HANDLE fence_event, DWORD timeout_ms, Nw23WarpFenceTrace* trace) noexcept {
+    LARGE_INTEGER start{}, stop{}, frequency{};
+    const bool timed = trace && ::QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0 &&
+                       ::QueryPerformanceCounter(&start);
+    const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+    if (trace) {
+        if (wait_result == WAIT_FAILED) trace->win32 = ::GetLastError();
+        trace->wait_called = true;
+        trace->wait = wait_result;
+        trace->outcome = wait_result == WAIT_TIMEOUT ? "timeout" :
+                         wait_result == WAIT_FAILED ? "wait_failed" :
+                         wait_result == WAIT_OBJECT_0 ? "signaled" : "unexpected";
+        if (timed && ::QueryPerformanceCounter(&stop) && start.QuadPart >= 0 &&
+            stop.QuadPart >= start.QuadPart) {
+            const double us = 1'000'000.0 * static_cast<double>(stop.QuadPart - start.QuadPart) /
+                              static_cast<double>(frequency.QuadPart);
+            if (us < 9'007'199'254'740'992.0) { // integer-exact binary64 range
+                trace->timed = true;
+                trace->elapsed_us = static_cast<std::uint64_t>(us);
+            }
+        }
+    }
+    return wait_result;
+}
+
+constexpr DWORD kNw23WarpObservationMs = 30000u;
+struct Nw23WarpObservation {
+    const char* outcome = "device_removed";
+    std::uint64_t before{}, after{};
+    HRESULT removed = S_OK;
+    Nw23WarpFenceTrace trace{};
+    bool completed = false;
+};
+
+Nw23WarpObservation ObserveNw23RegisteredFence(ID3D12Fence& fence, ID3D12Device& device,
+                                              HANDLE event, std::uint64_t target) noexcept {
+    Nw23WarpObservation seen;
+    seen.before = seen.after = fence.GetCompletedValue();
+    seen.removed = device.GetDeviceRemovedReason();
+    if (seen.before == UINT64_MAX || FAILED(seen.removed)) return seen;
+    // Keep the original successful SetEventOnCompletion registration. The
+    // first wait timed out, so the existing auto-reset event was not consumed.
+    // Re-registering it would risk a second notification during readback.
+    const DWORD wait = Nw23WaitFenceEvent(event, kNw23WarpObservationMs, &seen.trace);
+    seen.after = fence.GetCompletedValue();
+    seen.removed = device.GetDeviceRemovedReason();
+    if (seen.after == UINT64_MAX || FAILED(seen.removed)) return seen;
+    if (wait == WAIT_OBJECT_0 && seen.after >= target) {
+        seen.outcome = "completed";
+        seen.completed = true;
+    } else if (wait == WAIT_OBJECT_0) {
+        seen.outcome = "early_event";
+    } else if (wait == WAIT_TIMEOUT) {
+        seen.outcome = seen.after >= target ? "complete_without_event" : "not_completed";
+    } else {
+        seen.outcome = "wait_failed";
+    }
+    return seen;
+}
+
+void ReportNw23WarpObservation(std::uint64_t target, const Nw23WarpObservation& seen) noexcept {
+    char wait[11]="na", win32[11]="na", elapsed[21]="na";
+    if (seen.trace.wait_called) {
+        std::snprintf(wait, sizeof(wait), "0x%08X", static_cast<unsigned>(seen.trace.wait));
+        if (seen.trace.wait == WAIT_FAILED)
+            std::snprintf(win32, sizeof(win32), "0x%08X", static_cast<unsigned>(seen.trace.win32));
+    }
+    if (seen.trace.timed)
+        std::snprintf(elapsed, sizeof(elapsed), "%llu", static_cast<unsigned long long>(seen.trace.elapsed_us));
+    std::fprintf(stderr,
+                 "NW23_WARP_OBSERVATION=outcome:%s requested:%llu before:%llu after:%llu "
+                 "deadline_ms:%lu wait:%s elapsed_us:%s win32:%s removed:0x%08X\n",
+                 seen.outcome, static_cast<unsigned long long>(target),
+                 static_cast<unsigned long long>(seen.before), static_cast<unsigned long long>(seen.after),
+                 static_cast<unsigned long>(kNw23WarpObservationMs), wait, elapsed, win32,
+                 static_cast<unsigned>(seen.removed));
+    std::fflush(stderr);
+}
+
+#endif
+
 ExitCode WaitForFenceValue(ID3D12Fence* fence,
                            std::uint64_t value,
                            HANDLE fence_event,
-                           DWORD timeout_ms) noexcept {
+                           DWORD timeout_ms
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                           , Nw23WarpFenceTrace* trace = nullptr
+#endif
+                           ) noexcept {
     if (fence == nullptr || fence_event == nullptr) {
         return ExitCode::GpuSubmissionFailed;
     }
     const std::uint64_t completed = fence->GetCompletedValue();
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if (trace) {
+        trace->read_before = true;
+        trace->before = completed;
+        if (completed == UINT64_MAX) trace->outcome = "removed_before";
+    }
+#endif
     if (completed == UINT64_MAX) {
         return ExitCode::DeviceRemoved;
     }
     if (completed >= value) {
         return ExitCode::Success;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    const HRESULT eventHr = fence->SetEventOnCompletion(value, fence_event);
+    if (trace) {
+        trace->event_called = true;
+        trace->event_hr = eventHr;
+        if (FAILED(eventHr)) trace->outcome = "event_failed";
+    }
+    if (FAILED(eventHr)) {
+#else
     if (FAILED(fence->SetEventOnCompletion(value, fence_event))) {
+#endif
         return ExitCode::GpuSubmissionFailed;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    const DWORD wait_result = Nw23WaitFenceEvent(fence_event, timeout_ms, trace);
+#else
     const DWORD wait_result = WaitForSingleObject(fence_event, timeout_ms);
+#endif
     if (wait_result == WAIT_TIMEOUT) {
         return ExitCode::ExecutionFenceTimeout;
     }
@@ -1509,6 +1679,86 @@ ExitCode PackagePlayer::CheckMemoryBudget(const char* stage) {
         "accounted peak memory exceeds the generated artifact budget");
 }
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+ExitCode PackagePlayer::VerifyWholeFilmDxrRoot(const package::Package& selectedPackage) {
+#if defined(_WIN32)
+    const auto root=std::find_if(selectedPackage.root_signatures.begin(),selectedPackage.root_signatures.end(),
+        [](const auto& candidate){return candidate.root_signature_id==whole_dxr::kWholeCommonRootId;});
+    whole_dxr::ComPtr<ID3DBlob> serialized;
+    const auto call=root!=selectedPackage.root_signatures.end()?whole_dxr::SerializeRoot(*root,serialized):
+        whole_dxr::StartupCheck("root","layout",whole_dxr::kWholeCommonRootId);
+    if(!call){
+        constexpr auto code=ExitCode::RootSignatureCreationFailed;
+        whole_dxr::ReportStartupCall(call,static_cast<int>(code),nullptr);
+        return code;
+    }
+    std::printf("NW23_ROOT_SERIALIZER=verified parameters:%zu cost:%u hardware:not_run\n",
+                whole_dxr::kWholeDxrBindings.size(),whole_dxr::WholeDxrRootCost(whole_dxr::kWholeDxrBindings.size()));
+    return ExitCode::Success;
+#else
+    (void)selectedPackage;
+    return ExitCode::OptionalFeatureUnsupported;
+#endif
+}
+
+bool PackagePlayer::ObserveNw23TimedOutWarpFrame() {
+#if defined(_WIN32)
+    auto* const state = platform_.get();
+    if (state && initialized_ && last_exit_ == ExitCode::ExecutionFenceTimeout && frames_rendered_ == 0u &&
+        config_.disable_whole_film_dxr_for_testing && config_.headless && config_.allow_software_adapter &&
+        config_.diagnostic_software_adapter_only && !whole_dxr_requested_) {
+        const auto target = std::exchange(state->nw23_timed_out_frame_fence, 0u);
+        if (target && !state->frames.empty() && state->frames.front().fence_value == target &&
+            state->fence && state->device && state->fence_event) {
+            const auto seen = ObserveNw23RegisteredFence(*state->fence, *state->device, state->fence_event, target);
+            ReportNw23WarpObservation(target, seen);
+            if (seen.completed) state->frames.front().fence_value = 0u;
+            return seen.completed;
+        }
+    }
+    std::fputs("NW23_WARP_OBSERVATION=skipped reason:no_failed_frame_fence\n", stderr);
+    std::fflush(stderr);
+#endif
+    return false;
+}
+
+bool PackagePlayer::SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept {
+    if(initialized_ || initialization_count_ || whole_dxr_requested_) return false;
+    whole_dxr_requested_=true;
+    whole_dxr_valid_=whole_dxr::ValidPlan(plan);
+    if(whole_dxr_valid_) whole_dxr_plan_=plan;
+    return whole_dxr_valid_;
+}
+
+bool PackagePlayer::BindWholeFilmDxrOps() {
+    const auto& cues=platform_->cues;
+    if(cues.size()!=whole_dxr_plan_.cues.size()) return false;
+    std::size_t matched=0;
+    for(std::size_t c=0;c<cues.size();++c) {
+        const auto& range=cues[c];
+        bool primary=false, depth=false;
+        if(range.first>range.past || range.past>frame_ops_.size()) return false;
+        for(std::size_t j=range.first;j<range.past;++j) {
+            auto& op=frame_ops_[j];
+            if(op.type!=FrameOp::Type::Dispatch) continue;
+            const auto shader=std::find_if(package_.shaders.begin(),package_.shaders.end(),
+                [&](const auto& entry){return entry.shader_id==op.shader_id;});
+            if(shader==package_.shaders.end()) return false;
+            const auto* variant=whole_dxr::Find(whole_dxr_plan_,op.shader_id);
+            const bool is_primary=shader->entry_point=="CSMain", is_depth=shader->entry_point=="FilmSurfaceDofDepth";
+            if(!is_primary && !is_depth){ if(variant) return false; continue; }
+            if(!variant || variant->cue_index!=c || shader->target!="cs_6_0" || shader->root_signature_id!=1u ||
+               shader->thread_group_x!=8u || shader->thread_group_y!=8u || shader->thread_group_z!=1u ||
+               (is_primary ? primary : depth)) return false;
+            (is_primary ? primary : depth)=true;
+            op.dxr_cue=static_cast<std::uint32_t>(c);++matched;
+        }
+        if(!primary) return false;
+    }
+    return matched==whole_dxr_plan_.shaders.size();
+}
+
+#endif
 bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
     // The generated NW-07 release has already verified the exact embedded
@@ -3436,11 +3686,22 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         const std::vector<std::uint8_t> display_root_blob =
             package::MakeRootSignatureBlob("nw04.display.fullscreen",
                                            display_bindings);
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        const HRESULT displayRootHr=display_root_blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
+            0u,display_root_blob.data(),display_root_blob.size(),IID_PPV_ARGS(&state->display_root_signature));
+        if(FAILED(displayRootHr) || state->display_root_signature==nullptr) {
+            if(whole_dxr_requested_) {
+                const auto call=display_root_blob.empty()?whole_dxr::StartupCheck("display_root","layout"):
+                    whole_dxr::StartupApi("display_root","create",displayRootHr);
+                whole_dxr::ReportStartupCall(call,static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
+            }
+#else
         if (display_root_blob.empty() ||
             FAILED(state->device->CreateRootSignature(
                 0u, display_root_blob.data(), display_root_blob.size(),
                 IID_PPV_ARGS(&state->display_root_signature))) ||
             state->display_root_signature == nullptr) {
+#endif
             return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
                         "display_root_signature_failed", "root_signature",
                         "fullscreen display", "creation failed", "swapchain",
@@ -3455,6 +3716,11 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
         const HRESULT display_hr = state->device->CreateComputePipelineState(
                 &display_pso, IID_PPV_ARGS(&state->display_pipeline));
         if (FAILED(display_hr) || state->display_pipeline == nullptr) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            if(whole_dxr_requested_)
+                whole_dxr::ReportStartupCall(whole_dxr::StartupApi("display_pso","create_compute_pipeline",display_hr),
+                    static_cast<int>(ExitCode::PipelineStateCreationFailed),state->device);
+#endif
             return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                         "display_pipeline_failed", "pipeline",
                         "fullscreen display", PipelineFailureDetails(display_hr, state->device), "swapchain",
@@ -4169,7 +4435,26 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             PlatformState::RootSlot root_slot{};
             root_slot.root_signature_id = root_id;
-#if defined(NW13_INLINE_RAY)
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            const bool optionalRoot=whole_dxr_requested_ && root_id==whole_dxr::kWholeCommonRootId;
+            if(optionalRoot){
+                const auto call=whole_dxr::ExtendRoot(state->device,*record,&root_slot.root_signature);
+                if(!call){
+                    constexpr auto code=ExitCode::RootSignatureCreationFailed;
+                    whole_dxr::ReportStartupCall(call,static_cast<int>(code),state->device);
+                    return Fail(code,"pipeline","nw23_root_signature_failed","root_signature",std::to_string(root_id),
+                                call.api?PipelineFailureDetails(call.hr,state->device):call.operation,
+                                "init.create_root_signature","Whole-film DXR root layout, serialization or creation failed");
+                }
+            }
+            const HRESULT root_hr=optionalRoot?S_OK:
+                (record->blob.empty()?E_INVALIDARG:state->device->CreateRootSignature(
+                    0u,record->blob.data(),record->blob.size(),IID_PPV_ARGS(&root_slot.root_signature)));
+            if(FAILED(root_hr) || !root_slot.root_signature) {
+                if(whole_dxr_requested_)
+                    whole_dxr::ReportStartupCall(whole_dxr::StartupApi("root","create",root_hr,root_id),
+                        static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
+#elif defined(NW13_INLINE_RAY)
             const HRESULT root_hr = root_id == film::kSampleRootId
                 ? (record->family == "compute.math_noise" ? film::Root(state->device, &root_slot.root_signature) : E_INVALIDARG)
                 : (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
@@ -4253,6 +4538,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             pso_desc.pRootSignature = root;
             pso_desc.CS.pShaderBytecode = shader->blob.data();
             pso_desc.CS.BytecodeLength = shader->blob.size();
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            const auto* ray_variant=whole_dxr_requested_ ? whole_dxr::Find(whole_dxr_plan_,shader_id) : nullptr;
+            if(ray_variant) pso_desc.CS={ray_variant->dxil.data(),ray_variant->dxil.size()};
+#endif
 #if defined(NW13_INLINE_RAY)
             if (shader_id == film::kSampleShaderId) pso_desc.CS = film::kShader;
 #endif
@@ -4273,6 +4562,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     const auto previous = std::find_if(package_.shaders.begin(), package_.shaders.end(),
                         [&](const auto& sh) { return sh.shader_id == other.shader_id; });
                     if (other.pipeline_state && previous != package_.shaders.end() &&
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                        // Equal Common payloads are not necessarily equal ray variants.
+                        !ray_variant && (!whole_dxr_requested_ || !whole_dxr::Find(whole_dxr_plan_,other.shader_id)) &&
+#endif
                         previous->root_signature_id == root_id && previous->target == shader->target &&
                         previous->blob == shader->blob) {
                         pipeline.pipeline_state = other.pipeline_state;
@@ -4289,12 +4582,23 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 state->device->CreateComputePipelineState(
                     &pso_desc, IID_PPV_ARGS(&pipeline.pipeline_state));
             if (FAILED(compute_hr) || pipeline.pipeline_state == nullptr) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                if(whole_dxr_requested_)
+                    whole_dxr::ReportStartupCall(whole_dxr::StartupApi("pso","create_compute_pipeline",compute_hr,shader_id),
+                        static_cast<int>(ExitCode::PipelineStateCreationFailed),state->device);
+#endif
                 return Fail(ExitCode::PipelineStateCreationFailed, "pipeline",
                             "compute_pso_failed", "pipeline",
                             std::to_string(shader_id), PipelineFailureDetails(compute_hr, state->device),
                             "init.create_pipeline",
                             "CreateComputePipelineState failed for offline DXIL entry " +
-                                shader->entry_point + " (" + shader->target + ")");
+                                shader->entry_point + " (" +
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                                (ray_variant ? "cs_6_5" : shader->target) +
+#else
+                                shader->target +
+#endif
+                                ")");
             }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
             if (config_.profile_gpu_stages && config_.headless) {
@@ -5134,6 +5438,68 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
         const ExitCode wait = WaitForAllFrames("initialization_complete");
         if (wait != ExitCode::Success) return wait;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if(whole_dxr_requested_) {
+        auto& frame=state->frames.front();
+        whole_dxr::ComPtr<ID3D12GraphicsCommandList4> list4;
+        const HRESULT list_hr=frame.command_list->QueryInterface(IID_PPV_ARGS(&list4));
+        if(FAILED(list_hr)){
+            const auto code=list_hr==E_NOINTERFACE?ExitCode::OptionalFeatureUnsupported:ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","query_list4",list_hr),static_cast<int>(code),state->device);
+            return Fail(code,"capability","nw23_command_list4_unavailable","DXR","ID3D12GraphicsCommandList4",
+                        PipelineFailureDetails(list_hr,state->device),"init.nw23","Inline ray command interface unavailable");
+        }
+        const HRESULT allocatorHr=frame.allocator->Reset();
+        const HRESULT resetHr=FAILED(allocatorHr)?allocatorHr:frame.command_list->Reset(frame.allocator,nullptr);
+        if(FAILED(resetHr)){
+            constexpr auto code=ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit",FAILED(allocatorHr)?"reset_allocator":"reset_list",resetHr),
+                                        static_cast<int>(code),state->device);
+            return Fail(code,"command_list","nw23_as_reset_failed","DXR",
+                        "reset",PipelineFailureDetails(resetHr,state->device),"init.nw23","Acceleration build command list could not reset");
+        }
+        auto& native=state->whole_ray;
+        if(!native.Record(state->device,list4.Get(),state->queue,whole_dxr_plan_)){
+            constexpr auto code=ExitCode::ResourceAllocationFailed;
+            whole_dxr::ReportStartupCall(native.failure,static_cast<int>(code),state->device);
+            return Fail(code,"resource","nw23_as_setup_failed","DXR",
+                        "static acceleration structures and timestamp query",native.failure.operation,"init.nw23","Acceleration setup failed");
+        }
+        NoteEngineAllocation(native.peak,0,false,false,false);
+        const auto budget=CheckMemoryBudget("nw23_as_peak");
+        if(budget!=ExitCode::Success) return budget;
+        const HRESULT closeHr=frame.command_list->Close();
+        if(FAILED(closeHr)){
+            constexpr auto code=ExitCode::CommandListRecordingFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","close_list",closeHr),static_cast<int>(code),state->device);
+            return Fail(code,"command_list","nw23_as_close_failed","DXR",
+                        "closed",PipelineFailureDetails(closeHr,state->device),"init.nw23","Acceleration build recording could not close");
+        }
+        ID3D12CommandList* commands[]={frame.command_list};
+        state->queue->ExecuteCommandLists(1,commands);
+        frame.fence_value=next_fence_value_++;
+        const HRESULT signalHr=state->queue->Signal(state->fence,frame.fence_value);
+        if(FAILED(signalHr)){
+            constexpr auto code=ExitCode::GpuSubmissionFailed;
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("as_submit","signal",signalHr),static_cast<int>(code),state->device);
+            return Fail(code,"gpu_execution","nw23_as_signal_failed","DXR",
+                        "signaled",PipelineFailureDetails(signalHr,state->device),"init.nw23","Acceleration submission did not signal");
+        }
+        const auto wait=WaitForAllFrames("nw23_as_build");
+        if(wait!=ExitCode::Success){
+            whole_dxr::ReportStartupCall(whole_dxr::StartupCheck("as_submit","retire"),static_cast<int>(wait),state->device);
+            return wait;
+        }
+        if(!native.Finish()){
+            constexpr auto code=ExitCode::ComputeVerificationFailed;
+            whole_dxr::ReportStartupCall(native.failure,static_cast<int>(code),state->device);
+            return Fail(code,"gpu_execution","nw23_as_timing_failed","DXR",
+                        "valid GPU timestamps",native.failure.operation,"init.nw23","Acceleration build timestamp readback failed");
+        }
+        RemoveEngineResourceAllocation(native.peak-native.retained);
+        whole_dxr_ready_=true;
+    }
+#endif
 #if defined(NW13_INLINE_RAY)
     {
         auto& frame = state->frames.front();
@@ -5323,6 +5689,9 @@ bool PackagePlayer::SelectFrameRange(std::uint64_t tick, FrameSelection& out) {
 #endif
 
 ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
+#if defined(_WIN32) && defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    std::array<std::uint32_t,2> ray_ids{}; std::uint32_t ray_count=0;
+#endif
     // Frame planning was completed during initialization.  This loop performs
     // no graph traversal, reflection, readback, or engine-owned heap allocation.
 #if defined(_WIN32)
@@ -5353,6 +5722,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     "unavailable", "renderAtTick",
                     "frame execution requires an initialized direct queue");
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    state->nw23_timed_out_frame_fence = 0u;
+#endif
     const std::size_t slot_index =
         static_cast<std::size_t>(frames_rendered_ % frames_in_flight_);
     auto& frame = state->frames[slot_index];
@@ -6419,6 +6791,18 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #endif
                     }
                 }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+                if(op.dxr_cue!=UINT32_MAX) {
+                    const auto tlas=state->whole_ray.Address(op.dxr_cue,false);
+                    const auto parents=state->whole_ray.Address(op.dxr_cue,true);
+                    if(!whole_dxr_ready_ || !tlas || !parents || ray_count>=ray_ids.size())
+                        return Fail(ExitCode::CommandListRecordingFailed,"command_list","nw23_as_not_bound","DXR",
+                                    "active cue acceleration structure","unavailable","frame.dispatch","Invalid ray dispatch binding");
+                    list->SetComputeRootShaderResourceView(whole_dxr::kTlasRootParameter,tlas);
+                    list->SetComputeRootShaderResourceView(whole_dxr::kParentsRootParameter,parents);
+                    ray_ids[ray_count++]=op.shader_id;
+                }
+#endif
                 list->SetPipelineState(pipeline);
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (config_.profile_gpu_stages && config_.headless) {
@@ -7021,9 +7405,30 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             std::fflush(stderr);
         }
 #endif
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        // Only the explicit hosted WARP Common fallback control observes this
+        // fence. A timed-out frame still fails, even if it later retires.
+        const bool warp_control = config_.disable_whole_film_dxr_for_testing && config_.headless &&
+                                  config_.allow_software_adapter && config_.diagnostic_software_adapter_only &&
+                                  !whole_dxr_requested_;
+        Nw23WarpFenceTrace warp_trace{};
+#endif
         const ExitCode wait = WaitForFenceValue(
-            state->fence, fence_value, state->fence_event, kFenceTimeoutMs);
+            state->fence, fence_value, state->fence_event, kFenceTimeoutMs
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            , warp_control ? &warp_trace : nullptr
+#endif
+        );
         if (wait != ExitCode::Success) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+            if (warp_control) {
+                if (wait == ExitCode::ExecutionFenceTimeout && warp_trace.wait_called &&
+                    warp_trace.wait == WAIT_TIMEOUT && warp_trace.event_called &&
+                    SUCCEEDED(warp_trace.event_hr) && slot_index == 0u && frames_rendered_ == 0u)
+                    state->nw23_timed_out_frame_fence = fence_value;
+                ReportNw23WarpFence(state->fence, state->device, fence_value, kFenceTimeoutMs, warp_trace, capabilities_);
+            }
+#endif
             return Fail(wait, "gpu_execution", "fence_wait_failed", "fence",
                         "completed", "timeout_or_failure", "renderAtTick",
                         "frame fence wait failed");
@@ -7063,6 +7468,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     if (CheckD3D12Validation("renderAtTick_present")) {
         return last_exit_;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_dispatched_=ray_ids;whole_dxr_count_=ray_count;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     if (history_schedule_done && sample_tick != SampledHistoryCache::invalid)
         sampled_history_cache_.Commit(predecessor_tick_to_publish, sample_tick);
@@ -7725,6 +8133,34 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if(whole_dxr_requested_){
+        bool supported=false;
+        const bool mask=config_.disable_whole_film_dxr_for_testing;
+#if defined(_WIN32)
+        const auto cap=whole_dxr::QueryCapability(platform_->device);
+        if(FAILED(cap.error)){
+            whole_dxr::ReportStartupCall(whole_dxr::StartupApi("capability",cap.operation,cap.error),
+                                        static_cast<int>(ExitCode::D3D12DeviceCreationFailed),platform_->device);
+            code=Fail(ExitCode::D3D12DeviceCreationFailed,"capability","nw23_capability_query_failed","DXR",
+                      "feature query completed",PipelineFailureDetails(cap.error,platform_->device),"initialize","DXR support query failed");
+            ReleasePlatform();return code;
+        }
+        supported=cap.supported();
+        std::printf("NW23_DXR_CAPABILITY=sm65:%d tier11:%d device5:%d actual:%d forced_mask:%d\n",
+                    cap.sm65,cap.tier11,cap.device5,supported,mask);
+#endif
+        if(!whole_dxr_valid_ || (mask && !(config_.headless && config_.allow_software_adapter && config_.diagnostic_software_adapter_only))) {
+            code=Fail(ExitCode::InvalidArguments,"capability","nw23_bad_plan_or_test_mode","DXR",
+                      "validated sidecar; headless WARP only for forced absence","invalid","initialize","Invalid optional request");
+        } else if(!supported || mask) {
+            code=Fail(ExitCode::OptionalFeatureUnsupported,"capability","nw23_dxr_unsupported","DXR",
+                      "shader model 6.5 and inline RayQuery tier 1.1",mask?"explicit WARP-only capability mask":"unsupported",
+                      "initialize","Requested DXR path is not active; reopen Common without a DXR plan");
+        }
+        if(code!=ExitCode::Success){ReleasePlatform();return code;}
+    }
+#endif
     const PackageCapabilityEvaluation capability_result =
         EvaluatePackageCapabilities(package_, capabilities_);
     if (!capability_result.ok()) {
@@ -7851,6 +8287,13 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return code;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    if(whole_dxr_requested_ && !BindWholeFilmDxrOps()){
+        code=Fail(ExitCode::PackageValidationFailed,"package_validation","nw23_ray_schedule_mismatch","DXR",
+                  "exact ray shader/entry/cue bindings","mismatch","initialize","Optional variant is not the package schedule");
+        ReleasePlatform();return code;
+    }
+#endif
 #if NW_PACKAGE_AUDIO && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     if (split_instruction != UINT32_MAX || headless_post_witness) {
         const auto find_op = [this](std::uint32_t instruction) {
@@ -7985,6 +8428,9 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         ReleasePlatform();
         return budget_code;
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_plan_={}; // All DXIL and AABB CPU inputs consumed; PSOs/AS are player-owned.
+#endif
     initialized_ = true;
     initialization_count_ = 1u;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -8129,6 +8575,9 @@ void PackagePlayer::resetReconstructionHistory() noexcept {
 }
 
 ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_count_=0;
+#endif
     if (!initialized_) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
                     "render_before_initialize", "initialized", "true", "false",
@@ -8225,6 +8674,9 @@ ExitCode PackagePlayer::renderAtTick(std::uint64_t tick) {
         return code;
     }
     if (CheckD3D12Validation("renderAtTick")) {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        whole_dxr_count_=0;
+#endif
         return last_exit_;
     }
 #if NW_PLAYER_DIAGNOSTICS
@@ -8417,6 +8869,9 @@ ExitCode PackagePlayer::shutdown() {
 }
 
 void PackagePlayer::ReleasePlatform() noexcept {
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    whole_dxr_ready_=false;whole_dxr_count_=0;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     sampled_history_cache_ = {};
     sampled_history_reuse_enabled_ = false;
@@ -8435,6 +8890,9 @@ void PackagePlayer::ReleasePlatform() noexcept {
             }
         }
     }
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    state->whole_ray={};
+#endif
     for (auto& deferred : state->deferred_readbacks) {
         if (deferred.first != nullptr) deferred.first->Release();
         RemoveEngineResourceAllocation(deferred.second);
@@ -8655,7 +9113,11 @@ bool PackagePlayer::BuildFramePlanForTesting(const package::Package& pkg) {
     timeline_parameter_id_ = 0u;
     timeline_tick_ = 0u;
     timeline_override_active_ = false;
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    return BuildFrameInstructionPlan() && (!whole_dxr_requested_ || (whole_dxr_valid_ && BindWholeFilmDxrOps()));
+#else
     return BuildFrameInstructionPlan();
+#endif
 }
 
 bool PackagePlayer::ApplyFramePlanForTesting(std::uint64_t tick) {

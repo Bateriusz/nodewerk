@@ -13,8 +13,14 @@ import payload
 def plan(files,event="pull_request",profile="none"):
     return pp.make(event,files,'a'*40,'b'*40,'c'*40,profile)
 def states(p):
-    return {"plan":{"result":"success"}, **{k:{"result":"success" if v else "skipped",
+    needs={"plan":{"result":"success"}, **{k:{"result":"success" if v else "skipped",
         "outputs":{"receipt":pp.digest([p["id"],k,p["revision"],p["tree"]])}} for k,v in p["jobs"].items()}}
+    for key in ("product","cube","cube1080p","cube1440p","cube2160p","nw23_input"):
+        needs["windows-production"]["outputs"][key]="1"*64
+    needs["windows-production"]["outputs"]["nw23_input_id"]="101"
+    needs["windows-nw23-proof"]["outputs"].update(comparison="2"*64,comparison_id="102")
+    return needs
+
 def test_owned_plans():
     d=plan(["docs/architecture/contract.md"]); assert d["docs_only"] and not any(d["jobs"].values())
     assert all(plan(["docs/inputs.py"])["groups"].values())
@@ -96,7 +102,8 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert legacy.count("&& !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]")==4
     assert "export $selected.graph" in current and "--render-profile $renderProfile --cache-dir build/cube-profile-cache" in current
     assert current.count("--build --preset nw07-release")==1
-    assert "--target nw_cube_player nw_cube_player_1440p nw_cube_player_2160p --parallel 2" in current
+    assert "$cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')" in current
+    assert "--target @cubeTargets --parallel 2" in current
     assert "foreach ($renderProfile in $selected.profiles)" in current and " --verify-assets" in current
     for role in ("1080p","1440p","2160p"):
         name=f"name: the-cube-{role}-"+"${{ fromJSON(needs.plan.outputs.plan).revision }}"
@@ -108,7 +115,7 @@ def test_nw20_ci_builds_one_package_and_authenticates_the_same_executable():
     assert "--verify-assets" in section and "tools/ci/cube_delivery.py stage" in section
     assert "payload.py seal cube-player" in section
     assert all("name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}" in value for value in (section,verdict))
-    assert verdict.index("payload.py verify cube-player")<verdict.index("cube_delivery.py verify")<verdict.index("product_plan.py verdict")
+    assert verdict.index("product_plan.py verdict")<verdict.index("actions/download-artifact")<verdict.index("payload.py verify cube-player")<verdict.index("cube_delivery.py verify")
 
 
 def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
@@ -152,6 +159,120 @@ def test_nw21_whole_uhd_build_is_separate_and_restricted_to_its_approved_pr():
     assert "tools/ci/nw21_probe_delivery.py --head" in history
 
 
+def test_nw23_comparison_is_one_shared_link_and_one_scoped_bundle(tmp_path):
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    main=ci.split("\n  windows-production:\n",1)[1]
+    ordinary,extra=main.split("\n  windows-nw23-proof:\n",1)
+    proof=extra.split("\n  windows-authoring:\n",1)[0]
+    verdict=ci.split("\n  ci-verdict:\n",1)[1]
+    assert "needs:" in proof and "    - windows-production\n" in proof
+    assert "jobs['windows-nw23-proof']" in proof and "nw23/whole-film-inline-dxr" not in ci
+    # Prep, independent optional target link, and WARP seal can each fail
+    # without any path suppressing already-qualified ordinary artifacts.
+    for marker in ("nw23_dxr.py prepare","--target nw_cube_dxr_compare_2160p","nw23_dxr.py seal"):
+        assert marker not in ordinary and marker in proof
+    assert ordinary.index("path: build/cube-delivery-2160p/") < ordinary.index("Stage verified ordinary NW-23")
+    assert ordinary.index("path: build/current-production/") < ordinary.index("Stage verified ordinary NW-23")
+    assert "nw23_dxr.py stage-proof" in ordinary and "payload.py seal nw23-dxr-windows-input.v1" in ordinary
+    assert proof.index("require-job --job windows-production") < proof.index("artifact-ids:") < proof.index("payload.py verify") < proof.index("nw23_dxr.py prepare")
+    assert "nodewerkc.py export" not in proof and "nw_cube_player_" not in proof
+    assert (proof.index("nw23_dxr.py seal") < proof.index(" -SelfTest") < proof.index(" -VerifyBundle")
+            < proof.index("nw23_dxr.py bundle-receipt") < proof.index("path: build/cube-nw23-dxr-delivery/"))
+    assert "if: failure() && hashFiles('build/nw23-proof-failure.txt') != ''" in proof
+    assert "continue-on-error" not in proof
+    assert " --ordinary build/delivered-profiles" in verdict
+    assert "artifact-ids: ${{ needs.windows-nw23-proof.outputs.comparison_id }}" in verdict
+    early=verdict.split("    - name: Reject a failed planner before any plan-dependent checkout\n",1)[1].split(
+        "    - uses: actions/checkout",1)[0]
+    assert "fromJSON" not in early
+    command=early.split("      run: |\n",1)[1]
+    command="\n".join(line[8:] for line in command.splitlines())
+    shim=tmp_path/"gh"
+    shim.write_text("#!/bin/sh\nexit 1\n",encoding="utf-8")
+    shim.chmod(0o755)
+    env={**os.environ,"PATH":str(tmp_path)+os.pathsep+os.environ["PATH"],"GITHUB_SERVER_URL":"https://github.com",
+         "GITHUB_REPOSITORY":"Bateriusz/nodewerk","GITHUB_RUN_ID":"12","GITHUB_RUN_ATTEMPT":"1"}
+    for result,output in (("failure",""),("failure",json.dumps(plan(["README.md"]))),("cancelled",""),("skipped","")):
+        failed=subprocess.run(["bash","-c",command],env={**env,"PLAN_RESULT":result,"PLAN":output},
+                              capture_output=True,text=True)
+        assert failed.returncode==1 and f"Required planner failed ({result})" in failed.stdout
+    assert subprocess.run(["bash","-c",command],env={**env,"PLAN_RESULT":"success"}).returncode==0
+    assert verdict.index("product_plan.py verdict") < verdict.index("actions/download-artifact")
+    assert verdict.index("cube_delivery.py verify-set") < verdict.index("nw23_dxr.py bundle-receipt")
+    assert "HISTORICAL_NW23_SKIP" in verdict and 'value.pop("windows-nw23-proof")["result"]=="skipped"' in verdict
+    assert plan(["tools/nw23_ray_sources.py"])["cube_player"]
+    assert plan(["tools/nw23_warp_fixture.py"])["cube_player"]
+    assert not plan(["tools/nw23_ray_sources.py"])["jobs"]["windows-nw23-proof"]
+
+    repo="Bateriusz/nodewerk"
+    head="d"*40
+    policy={"number":74,"repository":{"full_name":repo},
+            "pull_request":{"number":74,"base":{"ref":"main"},"head":{"sha":head,
+                "ref":"nw23/whole-film-inline-dxr","repo":{"full_name":repo}}}}
+    assert pp.nw23_policy("pull_request",policy)
+    assert not pp.nw23_policy("workflow_dispatch",policy)
+    for changed in ({"number":99},{"repository":{"full_name":"another/nodewerk"}}):
+        assert not pp.nw23_policy("pull_request",{**policy,**changed})
+    for key,foreign in (("repo",{"full_name":"fork/nodewerk"}),("ref","main")):
+        request=policy["pull_request"]
+        altered={**policy,"pull_request":{**request,"head":{**request["head"],key:foreign}}}
+        assert not pp.nw23_policy("pull_request",altered)
+    p=pp.make("pull_request",["tools/nw23_ray_sources.py"],"a"*40,"b"*40,"c"*40,nw23_head=head)
+    actual=states(p)
+    pp.verdict(p,actual)
+    # Exact required job errors win over downstream receipt failure noise.
+    from copy import deepcopy
+    for owner in ("windows-production","windows-nw23-proof"):
+        for bad in ("failure","cancelled","skipped","missing"):
+            result=deepcopy(actual)
+            if bad=="missing":
+                del result[owner]
+            else:
+                result[owner]["result"]=bad
+            if "windows-production" in result:
+                result["windows-production"]["outputs"]={}
+            with pytest.raises(ValueError,match=rf"{owner}: required=True, actual={bad}"):
+                pp.verdict(p,result)
+    for job,key,bad in (("windows-production","nw23_input_id",""),("windows-nw23-proof","comparison_id","other"),
+                        ("windows-nw23-proof","comparison",""),("windows-nw23-proof","receipt","x"*64)):
+        n=deepcopy(actual);n[job]["outputs"][key]=bad
+        with pytest.raises(ValueError,match=rf"{job}: missing"):
+            pp.verdict(p,n)
+
+
+@pytest.mark.parametrize(("job","producer","key","directory","verifier"),(
+    ("windows-nw23-proof","windows-production","nw23_input","build/nw23-proof-input",
+     "payload.py verify nw23-dxr-windows-input.v1 build/nw23-proof-input --expected $env:EXPECTED"),
+    ("ci-verdict","windows-nw23-proof","comparison","build/delivered-nw23-comparison",
+     'nw23_dxr.py bundle-receipt --bundle build/delivered-nw23-comparison --expected "$EXPECTED" --ordinary build/delivered-profiles'),
+))
+def test_nw23_immutable_single_id_is_extracted_to_the_verifier_root(job,producer,key,directory,verifier):
+    ci=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    content=re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",ci.split(f"\n  {job}:\n",1)[1],maxsplit=1)[0]
+    steps=content.split("\n    - ")[1:]
+    artifact_id=f"${{{{ needs.{producer}.outputs.{key}_id }}}}"
+    expected=f"${{{{ needs.{producer}.outputs.{key} }}}}"
+    [(index,download)]=[(i,step) for i,step in enumerate(steps)
+                        if f"        artifact-ids: {artifact_id}\n" in step]
+    pinned="actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
+    assert download.startswith(f"uses: {pinned}\n")
+    # Default ID-mode extraction nests even one archive. Require explicit
+    # direct layout without introducing a name/range selector or extra ID.
+    assert download.split("      with:\n",1)[1].splitlines()==[
+        f"        artifact-ids: {artifact_id}",
+        f"        path: {directory}",
+        "        merge-multiple: true",
+    ]
+    assert verifier in steps[index+1] and f"        EXPECTED: {expected}\n" in steps[index+1]
+    if job=="windows-nw23-proof":
+        assert "require-job --job windows-production" in steps[index-1]
+        assert f"verify-input --inputs {directory}" in steps[index+1]
+    else:
+        scope="      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']\n"
+        assert scope in download and scope in steps[index+1]
+        assert any("product_plan.py verdict" in previous for previous in steps[:index])
+
+
 def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine_coverage(tmp_path):
     """Run the actual entry point on two independent Actions-style merge parents."""
     checkout=tmp_path/"repo"
@@ -177,8 +298,10 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         event=tmp_path/f"event-{i}.json"
         output=tmp_path/f"output-{i}.txt"
         summary=tmp_path/f"summary-{i}.md"
-        event.write_text(json.dumps({"action":"synchronize","pull_request":{"base":{"sha":base},
-                                    "head":{"sha":head}}}),encoding="utf-8")
+        event.write_text(json.dumps({"action":"synchronize","number":74,"repository":{"full_name":"Bateriusz/nodewerk"},
+                        "pull_request":{"number":74,"base":{"sha":base,"ref":"main"},
+                            "head":{"sha":head,"ref":"nw23/whole-film-inline-dxr","repo":{"full_name":"Bateriusz/nodewerk"}}}}),
+                        encoding="utf-8")
         env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
              "GITHUB_SHA":merge,"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
              "GITHUB_STEP_SUMMARY":str(summary)}
@@ -188,6 +311,7 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         assert (record["revision"],record["tree"],record["base"],record["paths"])==(merge,tree,base,[path])
         assert record["routing_error"] is None and record["cube_player"]
         assert record["cube_target"]["id"]=="nw20.the_cube"
+        assert record["jobs"]["windows-nw23-proof"] and record["nw23_comparison"]=={"role":pp.NW23_PLAN_ROLE,"head":head}
         source_roles=json.loads(git("show",merge+":ci/production-targets.v1.json"))["whole_film"]
         assert record["cube_target"].get("profiles")==source_roles.get("profiles")
         assert record["cube_target"]["inputs"]["productions/nw20/the_cube.nwgraph"]==git(
@@ -202,6 +326,124 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         result=subprocess.run([*command,"check"],cwd=checkout,env={**env,"PLAN":json.dumps(forged)},
                               capture_output=True,text=True)
         assert result.returncode and "plan disagrees" in result.stderr
+
+
+def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failure(tmp_path):
+    """Call plan/check/verdict against real Git objects, not a fake Git backend."""
+    from copy import deepcopy
+
+    checkout=tmp_path/"repo"
+    local_git={**os.environ,"GIT_AUTHOR_NAME":"CI fixture","GIT_AUTHOR_EMAIL":"ci@example.invalid",
+               "GIT_COMMITTER_NAME":"CI fixture","GIT_COMMITTER_EMAIL":"ci@example.invalid"}
+    subprocess.run(["git","clone","-q","--no-local","--depth","1",str(ROOT),str(checkout)],
+                   check=True,env=local_git)
+
+    def git(*args,cwd=checkout):
+        return subprocess.check_output(["git",*args],cwd=cwd,env=local_git,text=True).strip()
+
+    origin=git("rev-parse","HEAD")
+    (checkout/"base-only-marker.txt").write_text("different base tree\n",encoding="utf-8")
+    git("add","base-only-marker.txt")
+    base_tree=git("write-tree")
+    base_object=checkout/".git"/"objects"/base_tree[:2]/base_tree[2:]
+    base=git("commit-tree",base_tree,"-p",origin,"-m","fixture PR base")
+    git("reset","--hard",origin)
+    with (checkout/"src/cube/main.cpp").open("ab") as file:file.write(b"\n")
+    git("add","src/cube/main.cpp")
+    tree=git("write-tree")
+    head=git("commit-tree",tree,"-p",base,"-m","fixture PR head")
+    merge=git("commit-tree",tree,"-p",base,"-p",head,"-m","fixture Actions merge")
+    reverse=git("commit-tree",tree,"-p",head,"-p",base,"-m","reversed parents")
+    triple=git("commit-tree",tree,"-p",base,"-p",head,"-p",origin,"-m","unexpected third parent")
+    git("branch","event-merge",merge)
+    shallow=tmp_path/"shallow"
+    subprocess.run(["git","clone","-q","--no-local","--depth","1","--branch","event-merge",
+                    str(checkout),str(shallow)],check=True,env=local_git)
+    assert git("rev-list","--parents","-n","1",merge,cwd=shallow)==merge
+
+    repo="Bateriusz/nodewerk"
+    event=tmp_path/"event.json"
+    output=tmp_path/"output.txt"
+    summary=tmp_path/"summary.md"
+    policy={"action":"synchronize","number":74,"repository":{"full_name":repo},
+            "pull_request":{"number":74,"base":{"sha":base,"ref":"main"},
+                            "head":{"sha":head,"ref":"nw23/whole-film-inline-dxr","repo":{"full_name":repo}}}}
+
+    def invoke(verb,revision,policy=policy,*,cwd=checkout,record=None,needs=None):
+        output.unlink(missing_ok=True)
+        summary.unlink(missing_ok=True)
+        event.write_text(json.dumps(policy),encoding="utf-8")
+        env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
+             "GITHUB_SHA":revision,"GITHUB_EVENT_PATH":str(event),"GITHUB_OUTPUT":str(output),
+             "GITHUB_STEP_SUMMARY":str(summary),"PLAN":json.dumps(record),"NEEDS":json.dumps(needs),
+             "GH_TOKEN":""}
+        return subprocess.run([sys.executable,"tools/ci/product_plan.py",verb],cwd=cwd,env=env,
+                              capture_output=True,text=True)
+
+    def plan_output(revision,policy=policy,*,cwd=checkout):
+        result=invoke("plan",revision,policy,cwd=cwd)
+        assert result.returncode==0,result.stderr
+        return json.loads(output.read_text(encoding="utf-8").split("=",1)[1])
+
+    def omitted(revision):
+        return pp.make("pull_request",[],revision,tree,base,bad_diff=pp.DIFF_FALLBACK)
+
+    refusal="NW-23 comparison requires an authenticated exact two-parent PR merge"
+    for revision,cwd in ((reverse,checkout),(triple,checkout),(merge,shallow)):
+        git("-c","core.autocrlf=false","checkout","-q","--detach",revision,cwd=cwd)
+        result=invoke("plan",revision,cwd=cwd)
+        assert result.returncode!=0 and refusal in result.stderr
+        assert not output.exists() and not summary.exists()
+        waived=omitted(revision)
+        for verb in ("check","verdict"):
+            result=invoke(verb,revision,cwd=cwd,record=waived,needs=states(waived))
+            assert result.returncode!=0 and refusal in result.stderr
+
+    # A fork must retain the ordinary comprehensive fallback, never acquire
+    # owner-only comparison authority through a matching branch label/PR.
+    fork=deepcopy(policy);fork["pull_request"]["head"]["repo"]["full_name"]="fork/nodewerk"
+    record=plan_output(merge,fork,cwd=shallow)
+    assert record["routing_error"]==pp.DIFF_FALLBACK and record["cube_player"]
+    assert record["nw23_comparison"] is None and not record["jobs"]["windows-nw23-proof"]
+    assert invoke("verdict",merge,fork,cwd=shallow,record=record,needs=states(record)).returncode==0
+
+    git("-c","core.autocrlf=false","checkout","-q","--detach",merge)
+    for bad_sha in ("a"*40,"not-a-sha"):
+        bad_event=deepcopy(policy);bad_event["pull_request"]["head"]["sha"]=bad_sha
+        result=invoke("plan",merge,bad_event)
+        assert result.returncode!=0 and refusal in result.stderr and not output.exists()
+    normal=plan_output(merge)
+    assert normal["routing_error"] is None and normal["jobs"]["windows-nw23-proof"]
+
+    # Drop only the *base tree* object: both commit parents remain independently
+    # authentic and both HEAD's tree and the worktree remain usable.
+    stored=base_object.read_bytes()
+    base_object.unlink()
+    assert git("rev-list","--parents","-n","1",merge)==f"{merge} {base} {head}"
+    diff=subprocess.run(["git","diff","--name-only",base,merge],cwd=checkout,
+                        env=local_git,capture_output=True)
+    assert diff.returncode!=0
+    repaired=plan_output(merge)
+    assert repaired["routing_error"]==pp.DIFF_FALLBACK and repaired["paths"]==[]
+    assert repaired["nw23_comparison"]=={"role":pp.NW23_PLAN_ROLE,"head":head}
+    assert repaired["jobs"]["windows-nw23-proof"]
+    assert invoke("check",merge,record=repaired).returncode==0
+    broken=states(repaired);broken["windows-nw23-proof"]={"result":"skipped"}
+    result=invoke("verdict",merge,record=repaired,needs=broken)
+    assert result.returncode!=0 and "windows-nw23-proof: required=True, actual=skipped" in result.stderr
+    waived=omitted(merge)
+    for verb in ("check","verdict"):
+        result=invoke(verb,merge,record=waived,needs=states(waived))
+        assert result.returncode!=0 and "plan disagrees" in result.stderr
+
+    # The canonical conservative envelope remains checkable if Git's diff
+    # failure recovered before consumers started; no skipped-proof exception.
+    base_object.write_bytes(stored)
+    assert invoke("check",merge,record=repaired).returncode==0
+    result=invoke("verdict",merge,record=repaired,needs=states(repaired))
+    assert result.returncode==0,result.stderr
+    result=invoke("verdict",merge,record=waived,needs=states(waived))
+    assert result.returncode!=0 and "plan disagrees" in result.stderr
 
 
 def test_nw20_reference_gate_uses_existing_portable_checkout_and_runs_before_receipt():
@@ -250,6 +492,8 @@ def test_foreign_receipt_missing_or_unselected_execution():
     p=plan(["unknown"]);n=states(p);n["windows-production"]["outputs"]={}
     with pytest.raises(ValueError):pp.verdict(p,n)
 def test_exact_work_group_manifest_and_revision(monkeypatch):
+    # This fictional generic PR is not the hosted run's owner PR.
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
     p=plan(["unknown"])
     monkeypatch.setattr(pp,"facts",lambda:("pull_request","a"*40,"c"*40,"d"*40,"none"))
     monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
@@ -258,11 +502,30 @@ def test_exact_work_group_manifest_and_revision(monkeypatch):
     with pytest.raises(ValueError):pp.check(p)
     p=plan(["unknown"]);monkeypatch.setattr(pp,"git",lambda *args:"d"*40)
     with pytest.raises(ValueError):pp.check(p)
-def test_payload_bytes_extras_and_configuration(tmp_path):
+def test_payload_bytes_extras_and_configuration(tmp_path,monkeypatch):
     p=plan(["unknown"]);f=tmp_path/"fixture.exe";f.write_bytes(b"one");a=payload.bind(tmp_path,p,"release")
     assert a!=payload.bind(tmp_path,p,"diagnostics");f.write_bytes(b"two")
     assert a!=payload.bind(tmp_path,p,"release");f.write_bytes(b"one");(tmp_path/"lib").write_bytes(b"x")
     assert a!=payload.bind(tmp_path,p,"release")
+    for scope in sorted(payload.NW23_ATTEMPT_ROLES):
+        monkeypatch.delenv("GITHUB_RUN_ID",raising=False)
+        monkeypatch.delenv("GITHUB_RUN_ATTEMPT",raising=False)
+        with pytest.raises(ValueError,match="exact run and attempt"):
+            payload.bind(tmp_path,p,scope)
+        monkeypatch.setenv("GITHUB_RUN_ID","100")
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+        exact=payload.bind(tmp_path,p,scope)
+        with pytest.raises(ValueError,match="exact run and attempt"):
+            monkeypatch.setenv("GITHUB_RUN_ATTEMPT","bad")
+            payload.bind(tmp_path,p,scope)
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT","2")
+        assert exact!=payload.bind(tmp_path,p,scope)
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+        monkeypatch.setenv("GITHUB_RUN_ID","101")
+        assert exact!=payload.bind(tmp_path,p,scope)
+        monkeypatch.setenv("GITHUB_RUN_ID","100")
+        assert exact==payload.bind(tmp_path,p,scope)
+    assert "run" not in payload.bind(tmp_path,p,"release")
 def test_delivery_is_offline_and_explicit():
     with pytest.raises(ValueError):plan(["unknown"],event="push",profile="gpu")
     assert all(plan(["unknown"],profile="gpu")["groups"].values())
@@ -645,6 +908,8 @@ def test_probe_transfer_uses_reproducibility_lane_when_gpu_and_film_selected():
     assert "Verify film capability probe source, configuration and binary hash" in ci
 
 def test_forged_plan_with_resigned_digest_cannot_skip_required_jobs(monkeypatch):
+    # This fictional generic PR is not the hosted run's owner PR.
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
     import copy
     p=plan(["unknown"]);context=("pull_request","a"*40,"c"*40,"d"*40,"none")
     monkeypatch.setattr(pp,"facts",lambda:context)
