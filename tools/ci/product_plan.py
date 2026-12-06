@@ -28,7 +28,8 @@ WHOLE_FILM_ROLE = "whole-film-signal.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
 WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
 WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
-                            "tools/film_executable.py", "tools/film_pe.py",
+                            "tools/film_executable.py", "tools/film_pe.py", "tools/nw23_*.py",
+                            "tools/ci/film_dxr_proof.py",
                             "shaders/cube/**", "shaders/nw20/**",
                             "src/package/**", "src/player/**", "src/audio/**")
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}

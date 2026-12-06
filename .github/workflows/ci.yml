@@ -2001,6 +2001,15 @@ jobs:
         path: build/signal-proof/
         if-no-files-found: error
         retention-days: 7
+    - name: Build and verify the optional inline-ray comparison on an independent editable graph
+      shell: powershell
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/ci/film_dxr_proof.py --player build/rings/rings.exe --ordinary build/signal-export/signal.exe
+        exit $LASTEXITCODE
     - name: Acknowledge exact successful Signal proof
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof

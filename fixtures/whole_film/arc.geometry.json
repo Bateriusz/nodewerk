@@ -1,0 +1,10 @@
+{
+  "format": "nw13.geometry",
+  "schema_version": 1,
+  "root": {
+    "id": "ring",
+    "operator": "nw.geom.torus",
+    "version": "1.0.0",
+    "parameters": {"major_radius": 0.72, "minor_radius": 0.14}
+  }
+}

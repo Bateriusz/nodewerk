@@ -84,7 +84,7 @@ def _publish(files):
                 shutil.rmtree(backup, ignore_errors=True)
 
 
-def link(graph, output, asset_directory, *, build_directory, export_options, report_path):
+def link(graph, output, asset_directory, *, build_directory, export_options, report_path, dxr_comparison=False):
     """Build against a private stage; a failed compile/link/check never replaces the EXE."""
     _check_windows()
     if export_options.get("allow_unpinned_dxc") or export_options.get("allow_test_payloads"):
@@ -132,9 +132,15 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
         dxc = nw03_compiler.resolve_dxc(export_options.get("dxc_executable"))
         if not dxc:
             raise nw05_export.ExportError("release DXC is unavailable for the player")
+        comparison = None
+        if dxr_comparison:
+            import whole_film_dxr
+            comparison = whole_film_dxr.prepare(graph, staged_assets, manifest, dxc,
+                                                 export_options.get("optimization","O2"))
         _run(["cmake","--preset","nw07-release","-B",str(build),"-DNW_BUILD_AUDIO=ON",
               "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",f"-DNW_DXC_EXECUTABLE={Path(dxc).resolve().as_posix()}",
               f"-DNW_FILM_ASSETS={staged_assets.as_posix()}",
+              f"-DNW_FILM_DXR_COMPARISON:BOOL={'ON' if dxr_comparison else 'OFF'}",
               *(f"-D{key}:PATH=" for key in _LEGACY_SELECTORS)], cwd=ROOT)
         _run(["cmake","--build",str(build),"--target",target,"--parallel","2"], cwd=ROOT)
         exe = build / (target+".exe")
@@ -159,13 +165,17 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
                         f"score_end:{manifest['score_end']} presentation_end:{manifest['presentation_end']}") in checked)
         if not matched:
             raise nw05_export.ExportError("native verifier did not confirm the linked package and graph identity")
+        if comparison is not None:
+            whole_film_dxr.verify_native(exe, image, package, comparison)
+            manifest["dxr_comparison"] = comparison
         manifest.update(delivery_state="whole-film-executable", executable_bytes=len(image),
                         executable_sha256=hashlib.sha256(image).hexdigest(), native_assets_verified=True)
         encoded = (json.dumps(manifest, indent=2, sort_keys=True)+"\n").encode()
         (staged_assets/"composition.json").write_bytes(encoded)
         # Rebuilds from the published resource directory must not point into our temp stage.
         rc = staged_assets / "film_assets.rc"
-        rc.write_text(f'#pragma code_page(65001)\n100 RCDATA "{(assets/package_name).as_posix()}"\n',
+        rc.write_text(whole_film_dxr.resource_script(assets) if comparison is not None else
+                      f'#pragma code_page(65001)\n100 RCDATA "{(assets/package_name).as_posix()}"\n',
                       encoding="utf-8", newline="\n")
         staged_exe = stage/"verified.exe"
         staged_exe.write_bytes(image)

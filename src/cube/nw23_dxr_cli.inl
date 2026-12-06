@@ -1,4 +1,7 @@
 // Included in the private Cube implementation, solely in the optional comparison EXE.
+#ifdef NW_GENERIC_FILM
+#include "film_dxr_identity.h"
+#endif
 namespace dxr=cube::dxr;
 struct DxrMedia {
     dxr::Assets assets;
@@ -27,6 +30,9 @@ bool loadDxr(const Media& media,DxrMedia& optional){
     const dxr::Bytes raw(data,SizeofResource(module,item));
     if(!dxr::decode(raw,media.loaded.package_sha256,optional.sequence,optional.assets)) return false;
     optional.sidecarHash=nw::package::Sha256Hex(raw.data(),raw.size());
+#ifdef NW_GENERIC_FILM
+    if(optional.sidecarHash!=kFilmDxrSideSha256) return false;
+#endif
     std::printf("NW23_IDENTITY=package:%s sidecar:%s cues:%zu shaders:%zu boxes:%zu\n",
                 media.loaded.package_sha256.c_str(),optional.sidecarHash.c_str(),optional.sequence.size(),
                 optional.assets.shaders.size(),optional.assets.boxes.size());

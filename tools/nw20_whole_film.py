@@ -260,6 +260,21 @@ def overlay_shader(render_extent=(WIDTH,HEIGHT)):
                 source_map=(),root_expression="whole-film overlay",root_node_ids=(),thread_group=(8,8,1))
 
 
+def uses_reference_lowering(document):
+    return (document.semantic_identity().digest == "sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
+                 or reference_delivery(document))
+
+
+def linked_overlay(film, extent, reference):
+    overlay = overlay_shader(extent)
+    if not reference or len(film.titles) > 100:
+        # Keep the qualified reference shader byte-identical. The general
+        # compositor bounds the table against its actual SRV instead.
+        overlay = replace(overlay, hlsl=overlay.hlsl.replace("titles>100u",
+                             "titles>((words-7u)/10u)"))
+    return overlay
+
+
 def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
                   render_extent=(WIDTH,HEIGHT),stats=None):
     require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
@@ -277,8 +292,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     # A relocation does not change compiled content for the exact shipped
     # graph. Historical regression/edit probes in its source project keep
     # their existing qualification checks; independent projects use stock lowering.
-    reference = (identity.digest == "sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
-                 or reference_delivery(document))
+    reference = uses_reference_lowering(document)
     resources=[
         gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
         gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
@@ -307,12 +321,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         generated.extend(shaders)
         blocks.append(frame)
     resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
-    overlay = overlay_shader(render_extent)
-    if not reference or len(film.titles) > 100:
-        # Keep the qualified reference shader byte-identical. The general
-        # compositor bounds the table against its actual SRV instead.
-        overlay = replace(overlay, hlsl=overlay.hlsl.replace("titles>100u",
-                             "titles>((words-7u)/10u)"))
+    overlay = linked_overlay(film,render_extent,reference)
     generated.append(overlay)
 
     selected=nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
