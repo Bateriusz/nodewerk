@@ -1140,6 +1140,8 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
+    if scene.film_solid_surfaces:
+        raise ValueError("solid-surface fields require Common, not inline DXR")
     rendering = settings["rendering"]
     if dispatch.profile != "production-v1" and rendering["max_distance"] > 64.0:
         raise ValueError("inline ray lowering admits rays of at most 64 units")

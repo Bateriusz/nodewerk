@@ -99,18 +99,23 @@ def test_stationary_occluder_and_world_static_mirror_are_retained():
     assert m[0][0]<0 and abs(m[0][0])!=m[1][1]
     h=tread.renderer.trace((.25,0.,3.),(0.,0.,-1.))
     cfg=tread.scene.film_solid_surfaces[h.material]
-    _,ns=surface.response(cfg,m,h.local_point,h.normal,(.5,.5,.5))
+    p=surface.material_point(m,h.position)
+    _,ns=surface.response(cfg,m,p,h.normal,(.5,.5,.5))
     assert ns!=h.normal and rend._dot(ns,h.normal)>0
-    # Finite difference against the live packed world→local gradient.
+    # Finite difference of the mathematical smooth field, not a difference
+    # across unrelated f32 rounding steps in its canonical input representation.
     field,amp=cfg.bump
     eps=1e-5
-    def height(p):
-        return amp*surface._sample(field,p)[0]
-    local=h.local_point
+    def height(point):
+        import math
+        u,v=(sum(a*x for a,x in zip(row,point,strict=True))+phase
+             for row,phase in zip(field.axes,field.phase,strict=True))
+        u,v=u-math.floor(u),v-math.floor(v)
+        return amp*16*u*u*(1-u)**2*16*v*v*(1-v)**2
     dx=tuple(row[0]*eps for row in m[:3])
-    fd=(height(tuple(a+b for a,b in zip(local,dx,strict=True)))-
-        height(tuple(a-b for a,b in zip(local,dx,strict=True))))/(2*eps)
-    assert -ns[0]/ns[2]==pytest.approx(fd,abs=1e-7)
+    fd=(height(tuple(a+b for a,b in zip(p,dx,strict=True)))-
+        height(tuple(a-b for a,b in zip(p,dx,strict=True))))/(2*eps)
+    assert -ns[0]/ns[2]==pytest.approx(fd,abs=2e-6)
 
 
 def test_partial_authoring_edit_is_saved_reopened_and_unsupported_paths_fail(tmp_path):
@@ -148,3 +153,50 @@ def test_bad_projections_and_tracked_ancestor_reject():
     d,r=changed("tread","production",lambda p:p[surface.KEY]["materials"].update(unknown={}))
     with pytest.raises(ValueError,match="unknown solid material"):
         film.admit_film(d,r)
+
+
+def test_shader_and_reference_share_the_large_translated_material_coordinate():
+    d,r=changed("wall","scene",lambda s:(
+        s["objects"][0].update(transform={"position":[3999.6,0,0]}),
+        s["objects"].pop(),
+        s["cameras"][0]["shots"][0].update(position=[4000.25,0,3],target=[4000.25,0,0]),
+        s["bounds"].update(maximum=[4016.,16.,16.])))
+    production=json.loads(r.params["production"][0])
+    cfg=production[surface.KEY]["materials"]["plaster"]
+    cfg.pop("bump")
+    cfg["color"].update(axes=[[800,0,0],[0,1,0]],phase=[.23,.5],low=[.25]*3,high=[.85]*3)
+    r.params["production"]=[json.dumps(production)]
+    ref=film.FrameOracle(d,r)
+    hit=ref.renderer.trace((4000.25,0.,3.),(0.,0.,-1.))
+    assert hit.object_id=="tile" and hit.local_point[0]==pytest.approx(.65)
+    packed=ref.scene.film_portable_transforms["tile"]
+    canonical=surface.material_point(packed,hit.position)
+    assert canonical[0]==0.64990234375
+    recipe=ref.scene.film_solid_surfaces["plaster"]
+    fixed=surface.response(recipe,packed,canonical,hit.normal,(.5,)*3)[0][0]
+    old=surface.response(recipe,packed,hit.local_point,hit.normal,(.5,)*3)[0][0]
+    # For these endpoints q=520.15185546875 with all canonical
+    # product/add rounding. Compute the pulse independently in host math.
+    phase=.15185546875
+    expect=.25+(.85-.25)*16*phase**2*(1-phase)**2
+    assert fixed==pytest.approx(expect,abs=1e-7) and abs(fixed-old)>.09
+    # No key light: the CPU renderer exposes the actual material base via
+    # its existing constant fill, independently of BRDF tolerances.
+    ref.renderer.light_gain=dict.fromkeys(ref.scene.lights,0.)
+    assert ref.renderer.shade(hit,(0.,0.,-1.))[0]==pytest.approx(.025+fixed*.04)
+    emitted=film.emit(d,r,entry_point="CSMain",portable_scene=True)
+    assert "float3 world=hit.position;" in emitted
+    assert "precise float result=abc+row.w;" in emitted
+    assert "solidAffine(inverse[0],world)" in emitted and "dot(hit.localHit," not in emitted
+
+
+def test_legacy_inline_ray_export_rejects_before_compiler_or_output(tmp_path):
+    d,r=load("tread")
+    out=tmp_path/"must-not-be-created"
+    with pytest.raises(ValueError,match="not inline DXR"):
+        film.compile_inline_ray_payload(d,out,tmp_path/"nonexistent.dxc")
+    assert not out.exists()
+    generated,diagnostics=compiler.lower_to_fused_hlsl(d,target="cs_6_5")
+    assert not generated and "Common cs_6_0" in str(diagnostics)
+    generated,diagnostics=compiler.lower_to_fused_hlsl(load("tread-neutral")[0],target="cs_6_5")
+    assert len(generated)==1 and not diagnostics and surface.MARKER not in generated[0].hlsl

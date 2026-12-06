@@ -496,8 +496,12 @@ Include color, bump, or both. Each projection maps the local solid point
 to two phases in periods; changing a row's scale changes spacing. The
 periodic cell has a smooth boundary; color interpolates linear RGB
 endpoints, and signed bump height perturbs only the shading normal.
-Height is a world-distance scalar; the actual world-to-local inverse
-maps the field derivative back to the world tangent plane. A zero bump
+The material point is reconstructed only for shading, from the accepted
+binary32 world-space hit and canonical prepared inverse. CPU preview and
+Common use ordered binary32 products/additions for that mapping and the
+field projection, not the CPU marcher's double-precision local point.
+Height is a world-distance scalar; the same world-to-local inverse maps
+the field derivative back to the world tangent plane. A zero bump
 height has no shading effect. Neither channel changes opacity, hit,
 depth, silhouette, geometry, occlusion rays, reflection direction, cut
 or audio. Nonuniform and reflected static ancestry are supported when

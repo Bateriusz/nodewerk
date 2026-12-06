@@ -347,7 +347,8 @@ class Renderer:
         field = fields.get(hit.material) if fields else None
         if field is not None:
             inverse = self.scene.film_portable_transforms[hit.object_id]
-            base, shading_normal = film_solid_surface.response(field,inverse,hit.local_point,normal,base)
+            p = film_solid_surface.material_point(inverse,hit.position)
+            base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
         color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)

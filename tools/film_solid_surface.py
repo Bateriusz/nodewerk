@@ -6,7 +6,7 @@ import json
 import math
 import struct
 
-from film_wire_numeric import FLOAT32_NORMAL_MIN, fp32
+from film_wire_numeric import FLOAT32_MAX, FLOAT32_NORMAL_MIN, fp32
 import film_wire_transform
 
 
@@ -90,9 +90,22 @@ def _field(raw, name):
     return Field((u,v), _vec(raw["phase"], 2, name+".phase"))
 
 
+def _material_extent(box, inverse, context):
+    # Starting with the existing admitted local SDF envelope, bound the
+    # actual packed-affine image of that envelope in world space. Add the
+    # rounding margin of the shading-only world→local conversion, including
+    # the magnitude of the terms that may cancel under large translations.
+    lo,hi=film_wire_transform.static_bounds((box.minimum,box.maximum),inverse)
+    w=tuple(max(abs(a),abs(b)) for a,b in zip(lo,hi,strict=True))
+    terms=tuple(abs(row[3])+sum(abs(row[i])*w[i] for i in range(3)) for row in inverse[:3])
+    if not all(math.isfinite(x) and x*(1+_MARGIN)<FLOAT32_MAX for x in (*w,*terms)):
+        raise ValueError(f"{context}: canonical shading coordinate is not safely representable")
+    return tuple(max(abs(a),abs(b))+m*_MARGIN
+                 for a,b,m in zip(box.minimum,box.maximum,terms,strict=True))
+
+
 def _bounds(field, extent, inverse, height, context):
-    # The static, table-backed local hit uses the admitted SDF envelope
-    # (including its epsilon pad); certify unrelated color and bump phases.
+    # Certify unrelated color and bump phases at the canonical material point.
     magnitude = [abs(p)+sum(abs(a)*x for a,x in zip(row,extent,strict=True))
                  for p,row in zip(field.phase, field.axes, strict=True)]
     if not all(math.isfinite(x) and _MARGIN*x < _PHASE_RESOLUTION for x in magnitude):
@@ -147,7 +160,7 @@ def admit(settings, scene, dispatch, bounds, epsilon, feedback, emitter):
             if obj.id not in inverses:
                 raise ValueError(f"{name}: {obj.id!r} requires an isolated world-static instance with canonical inverse (tracked ancestry or dependent)")
             box=bounds[obj.geometry].expanded(4*epsilon)
-            extent=tuple(max(abs(a),abs(b)) for a,b in zip(box.minimum,box.maximum,strict=True))
+            extent=_material_extent(box,inverses[obj.id],name)
             if color:
                 _bounds(color[0],extent,inverses[obj.id],None,name+".color")
             if bump:
@@ -163,13 +176,29 @@ def admit(settings, scene, dispatch, bounds, epsilon, feedback, emitter):
     return result
 
 
+def _round(value):
+    x=fp32(value)
+    return math.copysign(0.,x) if abs(x)<FLOAT32_NORMAL_MIN else x
+
+
+def _affine(row,p):
+    x,y,z=(_round(_round(a)*b) for a,b in zip(row[:3],p,strict=True))
+    return _round(_round(_round(x+y)+z)+_round(row[3]))
+
+
+def material_point(inverse,world):
+    """Common's shading-only material position; never fed back into a ray."""
+    p=tuple(map(_round,world))
+    return tuple(_affine(row,p) for row in inverse[:3])
+
+
 def _pulse(x):
-    f=x-math.floor(x)
+    f=_round(x-math.floor(x))
     return 16*f*f*(1-f)*(1-f),32*f*(1-f)*(1-2*f)
 
 
 def _sample(field, p):
-    (a,da),(b,db)=(_pulse(_dot(row,p)+phase) for row,phase in zip(field.axes,field.phase,strict=True))
+    (a,da),(b,db)=(_pulse(_affine((*row,phase),p)) for row,phase in zip(field.axes,field.phase,strict=True))
     return a*b,tuple(da*b*field.axes[0][i]+db*a*field.axes[1][i] for i in range(3))
 
 
@@ -185,7 +214,8 @@ def response(config, inverse, p, geometric, albedo):
         g=tuple(height*sum(inverse[i][j]*local[i] for i in range(3)) for j in range(3))
         dn=_dot(g,geometric)
         raw=tuple(n-(x-dn*n) for n,x in zip(geometric,g,strict=True))
-        normal=tuple(v/math.hypot(*raw) for v in raw)
+        length=math.hypot(*raw)
+        normal=tuple(v/length for v in raw)
     return albedo,normal
 
 
@@ -196,8 +226,8 @@ def _literal(x):
 
 
 def _coords(field,var):
-    u,v=map(_literal,field.axes)
-    return f"float2(dot({var},{u}),dot({var},{v}))+{_literal(field.phase)}"
+    u,v=map(_literal,tuple((*row,p) for row,p in zip(field.axes,field.phase,strict=True)))
+    return f"float2(solidAffine({u},{var}),solidAffine({v},{var}))"
 
 
 def _shader_source(scene):
@@ -206,18 +236,22 @@ def _shader_source(scene):
     groups={recipe:i for i,recipe in enumerate(dict.fromkeys(recipe for idx,recipe in rows))}
     routines=[]
     for recipe,i in groups.items():
-        lines=[f"void solidSurface{i}(Hit hit,uint stateBase,inout float3 base,inout float3 shadingNormal){{"]
+        lines=[f"void solidSurface{i}(Hit hit,uint stateBase,inout float3 base,inout float3 shadingNormal){{",
+               "    float4x4 inverse=readPreparedFrame(stateBase,hit.objectId).inverse;",
+               "    float3 world=hit.position;",
+               "    precise float3 local=float3(solidAffine(inverse[0],world),"
+               "solidAffine(inverse[1],world),solidAffine(inverse[2],world));"]
         if recipe.color:
             field,lo,hi=recipe.color
-            lines.extend((f"precise float2 colorUV=frac({_coords(field,'hit.localHit')});",
+            lines.extend((f"precise float2 colorUV=frac({_coords(field,'local')});",
                           f"base=lerp({_literal(lo)},{_literal(hi)},solidPulse(colorUV.x)*solidPulse(colorUV.y));"))
         if recipe.bump:
             field,height=recipe.bump
             u,v=map(_literal,field.axes)
-            lines.extend((f"precise float2 bumpUV=frac({_coords(field,'hit.localHit')});",
+            lines.extend((f"precise float2 bumpUV=frac({_coords(field,'local')});",
                           f"float3 localGradient=solidSlope(bumpUV.x)*solidPulse(bumpUV.y)*{u}"
                           f"+solidSlope(bumpUV.y)*solidPulse(bumpUV.x)*{v};",
-                          f"float3 gradient={_literal(height)}*mul(localGradient,(float3x3)readPreparedFrame(stateBase,hit.objectId).inverse);",
+                          f"float3 gradient={_literal(height)}*mul(localGradient,(float3x3)inverse);",
                           "float3 tangent=gradient-hit.normal*dot(hit.normal,gradient);",
                           "shadingNormal=normalize(hit.normal-tangent);"))
         routines.append("\n".join((*lines,"}")))
@@ -230,6 +264,18 @@ def _shader_source(scene):
         return f"if(index<{rows[mid][0]}u){{{branch(a,mid)}}}else{{{branch(mid,b)}}}"
 
     return "\n".join((MARKER,
+        "#ifdef INLINE_RAY",
+        "#error solid-surface fields require Common, not inline DXR",
+        "#endif",
+        # Keep each binary32 rounding visible: no fused MAD or reassociation.
+        "float solidAffine(float4 row,float3 p){",
+        "    precise float a=row.x*p.x;",
+        "    precise float b=row.y*p.y;",
+        "    precise float c=row.z*p.z;",
+        "    precise float ab=a+b;",
+        "    precise float abc=ab+c;",
+        "    precise float result=abc+row.w;return result;",
+        "}",
         "float solidPulse(float f){float k=f*(1-f);return 16*k*k;}",
         "float solidSlope(float f){return 32*f*(1-f)*(1-2*f);}",
         *routines,"void solidSurface(Hit hit,uint stateBase,inout float3 base,inout float3 shadingNormal){",
@@ -255,7 +301,7 @@ def admit_work(scene, rendering, report, policy):
     # One bounded lookup and at most one pair of evaluations per shaded hit.
     # This charge is deliberately conservative; shader module size is also
     # subject to the existing blob limit, not a bespoke material-count cap.
-    cost=(len(scene.film_solid_surfaces).bit_length()+96)*rendering["samples"]*(1+rendering["reflection_bounces"])
+    cost=(len(scene.film_solid_surfaces).bit_length()+128)*rendering["samples"]*(1+rendering["reflection_bounces"])
     code_bytes=len(_shader_source(scene).encode("ascii"))
     from film_resources import require
     from nwp_package import MAX_BLOB_BYTES

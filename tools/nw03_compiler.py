@@ -2540,6 +2540,8 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             dispatch_groups=dispatch_groups, width=image_width, height=image_height,
             composition_extent=composition_extent, portable_scene=portable_scene,
         )
+        if target != SHADER_TARGET and nw13_film.film_solid_surface.MARKER in hlsl:
+            raise ValueError("solid-surface fields require the Common cs_6_0 film target")
     except (KeyError, ValueError, TypeError, OSError) as error:
         diagnostics = getattr(error, "diagnostics", []) or [
             _diagnostic("invalid_film", str(error), node_id=root.node_id, operator_id=root.operator_id)
