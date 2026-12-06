@@ -1,0 +1,151 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 9600,
+  "bounds": {
+    "minimum": [
+      -5,
+      -5,
+      -5
+    ],
+    "maximum": [
+      5,
+      5,
+      5
+    ]
+  },
+  "materials": [
+    {
+      "id": "amber",
+      "base_color": [
+        0.8,
+        0.2,
+        0.04,
+        1
+      ],
+      "emission": [
+        0.7,
+        0.13,
+        0.025
+      ]
+    },
+    {
+      "id": "cyan",
+      "base_color": [
+        0.04,
+        0.5,
+        0.8,
+        1
+      ],
+      "emission": [
+        0.02,
+        0.38,
+        0.7
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "id": "foreground",
+      "geometry": "ring",
+      "material": "amber",
+      "transform": {
+        "position": [
+          -0.4,
+          0,
+          0.7
+        ],
+        "rotation": [
+          70,
+          18,
+          0
+        ]
+      }
+    },
+    {
+      "id": "middle",
+      "geometry": "ring",
+      "material": "cyan",
+      "transform": {
+        "position": [
+          0.25,
+          0,
+          -0.5
+        ],
+        "rotation": [
+          65,
+          -28,
+          20
+        ]
+      }
+    },
+    {
+      "id": "far_rim",
+      "geometry": "ring",
+      "material": "amber",
+      "transform": {
+        "position": [
+          0.05,
+          0.05,
+          -1.7
+        ],
+        "rotation": [
+          42,
+          37,
+          8
+        ]
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "camera",
+      "shots": [
+        {
+          "id": "entry",
+          "start_tick": 0,
+          "end_tick": 4800,
+          "position": [
+            0.0,
+            0.38,
+            3.8
+          ],
+          "target": [
+            0,
+            0,
+            -0.8
+          ],
+          "projection": {
+            "fov_degrees": 44,
+            "near": 0.05,
+            "far": 15
+          }
+        },
+        {
+          "id": "reverse",
+          "start_tick": 4800,
+          "end_tick": 9600,
+          "position": [
+            0.45,
+            0.15,
+            -3.6
+          ],
+          "target": [
+            0,
+            0,
+            0.4
+          ],
+          "projection": {
+            "fov_degrees": 44,
+            "near": 0.05,
+            "far": 15
+          }
+        }
+      ]
+    }
+  ],
+  "cuts": [
+    4800
+  ]
+}

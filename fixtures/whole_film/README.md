@@ -19,3 +19,11 @@ python tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph out/film.nwp
 
 This creates one NWP and the resource inputs for the normal whole-film player.
 The package is not itself a Windows executable.
+
+## Transit Rings: a genuine optional inline-ray comparison
+
+`rings.nwgraph` is a second editable film. Three tilted toruses are seen from
+opposite sides across the cut, sharing Signal's small procedural score. Its
+ordinary NWP has different geometry from Signal; identical duration, score or
+shader-slot numbers alone cannot authorize an optional payload. See the
+[standalone film DXR procedure](../../docs/film-inline-dxr.md).
