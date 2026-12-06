@@ -1,12 +1,13 @@
 """Portable checks of the distributable project, not reverse-engineered fixture bytes."""
-import sys
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import project
+SPEC = importlib.util.spec_from_file_location('nw30_barbarella_project', HERE / 'project.py')
+project = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(project)
 
 
 class BarbarellaSample(unittest.TestCase):
@@ -26,6 +27,12 @@ class BarbarellaSample(unittest.TestCase):
         self.assertEqual(r['score_sha256'], project.SCORE_SHA)
         self.assertEqual(len(r['cues']), 12)
         self.assertGreater(r['shots'], 1)
+
+    def test_visible_crest_crossing_hits_the_unmodified_score_landmark(self):
+        r = project.inspect(self.graph)
+        self.assertEqual(r['cues']['independent_exit'], 6739680)
+        self.assertLessEqual(abs(r['exit_crossing_tick'] - 6739680), 800)
+        self.assertEqual(r['exit_arch_x'], 4.1)
 
     def test_dependency_closure_matches_native_loader(self):
         film, _, _, _ = project.load(self.graph)
