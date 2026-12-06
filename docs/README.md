@@ -5,6 +5,12 @@ inventory, build profile contracts, exit-code recovery semantics, and experiment
 preservation logs established in **NW-01**, plus the **NW-02** typed operator
 graph semantics and `.nwgraph` schema.
 
+## Engineering process proposal
+
+[NW-40 process draft](engineering-process.md) · [audit](engineering-audit.md) ·
+[task inventory](engineering-inventory.md) · [working templates and exercises](engineering-playbook.md).
+These are under review and do not replace the existing contracts.
+
 ## Index
 
 1. [ADR-0001: Three-Product Architecture, Data Flow & Backend-Neutral Compiler IR](architecture/0001-three-product-architecture.md)

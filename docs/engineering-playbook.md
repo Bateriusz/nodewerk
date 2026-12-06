@@ -1,0 +1,195 @@
+# Applying the proposed engineering process
+
+> **NW-40 review draft.** These templates exercise the
+> [proposed process](engineering-process.md); they are not in force.
+
+Use the issue and the existing PR conversation. Don't duplicate the same
+receipt in several documents. A light change can fit its intake and proof in
+one paragraph. Use the longer shapes only where they resolve real uncertainty.
+
+## Copyable records
+
+**Intake / design**
+
+```text
+Goal / excluded work / acceptance claims:
+Risk route and why:
+Pinned base, dependencies/order and what must remain unchanged:
+Observed gap or desired discretionary change; evidence and smallest repro:
+Existing route / smaller alternative / proposed contract and trade-off:
+Source authority, consumers (incl. optional/fallback), compatibility:
+Verification plan by claim; negative and legacy witnesses:
+Authority/merge/closure intent; stop or escalate if:
+High only: carry independent design verdicts, decision and dispositions:
+```
+
+**Factual failure / repeat-class sweep**
+
+```text
+Exact published head/source, tree, toolchain, run+attempt, artifact/receipt:
+First failing operation + expected/actual or minimal sanitized diagnostic:
+Reproduced mechanism / remaining hypotheses / how to distinguish:
+Affected and analogous producer -> representation -> consumer routes:
+Why prior relevant evidence did not exercise it (known vs inferred):
+Bounded fix / boundary cases / prior behavior to preserve:
+Objective exit; if not possible, what remains blocked and who decides:
+```
+
+**Author and independent reviews**
+
+```text
+Author: exact published head/base, elapsed effort, affected scope,
+what changed, evidence links and claims still untested; no PII.
+Reviewer: exact head, independent role/scope, elapsed work, commands /
+witnesses, findings; each finding has severity, source or artifact link,
+actual/expected consequence, and what would verify a repair.
+Verdict: APPROVED or REVISE. An approval of one diagnostic arm is not a
+full-head approval. No approval on pending local work or on an old head.
+```
+
+Use **P1** for a critical blocking defect or fundamental integrity/safety
+regression, **P2** for an actionable material defect in a supported path.
+An optional simplification, uncertainty or unmeasured optimization is not a
+blocking finding without a concrete violated claim and evidence. If reviewers
+disagree, record the disputed invariant and obtain the smallest distinguishing
+witness; don't select an answer by model rank. If a reviewer proposes scope
+expansion, make it an explicit owner/authorized-engineering decision.
+
+**Validation / closure**
+
+```text
+Approved exact head / CI-tested merge and tree / required jobs and status:
+Artifact actual byte/source/toolchain identities; run+attempt and verifier:
+Local/reference / hosted / real hardware / owner acceptance (separate):
+Compatibility or pending evidence; exact authorization and requested end state:
+Before integration: current base/head and required exact evidence.
+After integration: resulting main and issue state, linked proof and residual work.
+```
+
+## Worked dry runs
+
+These retrace decisions against pinned historical proof, not a claim that the
+proposed process actually ran or certainly would have prevented the failure.
+The [audit finding matrix](engineering-audit.md#findings-and-controls)
+provides the associated risks and evidence.
+
+### A — Correct a wording typo without changing policy (light)
+
+**Goal:** correct a misspelling in a Markdown description; no executable
+snippet, source role, normative requirement, or evidence policy changes.
+**Proof:** inspect the diff and changed links. The existing CI plan should
+classify the edit as documentation; review and merge still use existing
+authority, exact-head reviews and applicable CI. No design review, native
+build, separate fixture or physical check. If a “documentation” change alters
+an authored runtime input, command semantics, or a governing rule, reclassify
+it instead of assuming docs-only.
+
+From a clean checkout with the documented tooling:
+
+```bash
+BASE=cbc971aa7363426fb5ddfc589a51e4d1601b10f3
+git diff --check "$BASE"..HEAD
+python -B tools/schema_validator.py
+python -m pytest -q -p no:cacheprovider tests/test_ci_product_plan.py
+```
+
+This example pins the audited baseline; substitute the actual verified base
+for a different PR. Existing CI, not this example, determines the checks
+that are required for an actual PR.
+
+### B — A saved non-Cube film must build and play (high)
+
+**History:** NW-29, NW-31, NW-32 and NW-33 separated four different consumers:
+ordinary linking, saved child authority, artifact ownership and portable test
+collection. **Intervention:** before three full samples, use the same minimal
+two-clip film to (1) save and reopen one changed child, (2) export dry/changed
+packages to observe a changed scene and unchanged score/timebase, (3) build
+one standard EXE in hosted Windows and independently inspect the exact
+archive, and (4) verify that a standalone test run and full collection resolve
+the same tests. Give the fixture a different cue count/title than the
+historical reference; include a wrong child and wrong archive negative. Keep
+the old acceptance route untouched. This could have surfaced the hidden
+interfaces earlier; the actual repairs and proofs are in the inventory.
+
+The real maintained commands are in [whole-film export](whole-film-export.md)
+and [editable sample delivery](ci/editable-release-samples.md); Windows x64
+pinned toolchain setup is required to link or play. Offline asset/transport
+checks do not validate the appearance or sound on physical hardware.
+
+### C — The CI change itself must be measurable (high)
+
+**History:** NW-10A, NW-14A, NW-18 and NW-23 changed responsibility, job routing,
+or timing. **Intervention:** begin with the existing preflight's fixture matrix
+(docs-only, isolated production, mixed shared + production, unknown, manual
+historical delivery). Trace the scoped first failing job or critical path
+before changing workers. Hold toolchain/cache context and applicable product
+inputs steady for the comparison and separate wall/runner time. Authenticate
+the exact same-attempt produced and independently downloaded artifact;
+deliberately give the verifier a wrong role or stale attempt. Compare observed
+work, not an arbitrary time budget. Preserve any honest inconclusive result.
+Follow the actual [CI preflight](ci/preflight.md), not a new suite.
+
+### D — Same source, different Windows/Linux bytes (high)
+
+**History:** NW-34 partition order, NW-35 live world-static TRS and NW-39
+unused inverse on directly tracked rows are related but distinct boundaries.
+**Intervention:** first join admitted leaf/row IDs and compare bit-preserved
+payloads before looking at whole-file digests. Cross-check both builders,
+every versioned reader, and which shader pathways actually consume the field.
+Include equal wire bounds with differing host centers, authored fractional
+controls versus a structural zero, static and tracked ancestry, and a
+deliberately wrong archive. Canonicalizing a non-read cache is not permission
+to replace a live runtime inverse, shrink swept bounds, or accept byte
+mismatch. Historical archive equivalence and new ordinary-film admission are
+separate assertions. This would encourage checking neighboring producer
+boundaries together, without pretending that one number policy fixes all math.
+
+
+A short producer-to-consumer record for the observed cases:
+
+| Path | Authored / canonical representation | Live consumer and compatibility | Witness on the existing lane |
+| --- | --- | --- | --- |
+| NW-34 BVH | Authored object IDs and swept bounds; quantize the actual outward wire box upstream of axis/split keys; deterministic axis and ID ties. | Common traversal consumes valid bounds/topology; keep the historical reference policy and reader shape. | Perturb host centers that collapse to equal wire bounds; exact scene bytes and conservative traversal. |
+| NW-35 world-static TRS | Preserve authoritative local degree/scale/translation inputs; derive the live cached inverse from deterministic arithmetic and build a wire-consistent swept bound. | Unanimated native callers really read the cache; preserve containment, leave tracked/mixed authority and legacy readers explicit. | Structural zero, a small nonzero control, cancellation through static parents and an animated negative. |
+| NW-39 directly tracked row | Authoritative track and parent kept; the unused serialized cached inverse alone has an explicit canonical finite value. | Common/DXR derive the real transform from authored tracks; static children cannot read a stale tracked cache. Layout and historical export stay compatible. | Perturb the two original saved inputs in existing Chromatic Transit; verify exact archive bytes, live rows and unchanged dispatch/track content. |
+
+Reuse the existing Windows producer and independent Linux **Chromatic
+Transit** qualification; this table does not request another CI lane.
+
+### E — An optional GPU feature must earn its default (high design)
+
+**History:** NW-23/NW-37 qualify separate DXR routes; NW-36/NW-38 add reusable
+media/shape capabilities, not a promise of cinematic quality. **Intervention:**
+first show that the stock Common path cannot meet the specific claim or that
+the optional experiment matters. Test a representative matched scene,
+capability rejection/fallback, exact ordinary output, and a real optional
+execution. Compare image/depth, startup/cadence or sustained dispatch costs
+only when claimed and on matched arms/hardware. A green native software test
+or code review does not choose the fastest or preferred picture. Keep the
+accepted Common default if the evidence doesn't support a switch.
+
+**Repeated numerical class variant:** after a second visible threshold
+failure, map the full term-to-output path (admission, per-cell/ray transport,
+multi-ray mean, signed bloom mean, exposure), then add directly observable
+adjacent/negative/normal witnesses at the affected shared boundaries before
+another qualification run. Separate real CPU output plus emitted code from
+inferred FTZ behavior and from actual native or physical captures. NW-36
+shows why this plan is more useful than repeatedly chasing a single pixel;
+it does not require a general float library or universal bitwise image
+equivalence.
+
+### F — A working sample is not its final art brief (standard unless it expands the engine)
+
+**History:** NW-27’s original working playback and the later cinematic goal
+are different acceptances, as are both procedural sound synthesis and the
+owner's preferred mix. **Intervention:** if the revised artistic target is a real risk, inspect
+one cheap representative motion strip or procedural shot at the intended
+lens, movement and lighting before authoring the full film. It is not a
+mandatory art pipeline. Horse R5’s sampled speed and planted-contact
+figures answer mechanical questions; a technically approved stride can
+still look wrong in the forelegs. The reported technical results do not
+settle the appearance judgment or constitute release acceptance. Log
+exact source, playback, artifact qualification and that judgment separately. If a fair
+stock solution cannot meet the revised brief, show that evidence and the cost
+of a reusable feature; avoid turning discretionary realism into a release
+engine blocker without an explicit decision.
