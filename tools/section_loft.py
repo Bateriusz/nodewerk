@@ -271,7 +271,9 @@ def _center_rotation_lane(values):
 
     Never wrap individual keys: [350, 710] still advances +360°, and a
     smoothstep/linear/step key keeps its exact original interpolation. No
-    subtracting two enormous binary64 angles to derive a small phase.
+    subtracting two enormous binary64 angles to derive a small phase. If
+    a common lift is not lossless (ordinary decimal keys can do this), keep
+    the exact authored lane and let the existing geometry budget certify it.
     """
     from fractions import Fraction
     exact=[Fraction.from_float(float(v)) for v in values]
@@ -279,10 +281,11 @@ def _center_rotation_lane(values):
     shift=360*int((min(exact)+max(exact))/720)
     if not shift:return list(values)
     result=[float(v-shift) for v in exact]
-    # Winding deltas must survive the *authoring* representation as well.
-    # Reject an unsafe lift, never silently change its interpolation.
+    # Do not silently perturb a winding delta in authoring precision. A
+    # failed *optional* lift says nothing about the actual binary32 lane:
+    # _rotation_error will measure the unchanged lane for live transforms.
     if any(Fraction.from_float(f)+shift!=v for v,f in zip(exact,result)):
-        raise ValueError('section precision exceeds the selected hit epsilon while centering rotation; author a local rotation phase')
+        return list(values)
     return result
 
 

@@ -442,3 +442,53 @@ def test_common_whole_turn_lift_keeps_unwrapped_signed_motion_and_rejects_unreso
     node.params['production']=[json.dumps(rendering,separators=(',',':'),sort_keys=True)]
     _,_,_,admitted=film.section_scene_inputs(doc,node);z=[k['value'][2] for k in admitted['objects'][0]['tracks'][0]['keys']]
     assert z[1]-z[0]==3600
+
+
+def test_live_decimal_rotation_keeps_certifiable_signed_curves_through_studio_and_film(tmp_path):
+    import film_scene_table as table
+    import nw20_composition
+    import section_loft_delivery as d
+    parent=proof.stage(tmp_path/'decimal');child=parent.parent/proof.CONTROL.name
+    d.edge_source(child,'live-phase')
+    doc=compiler.load_graph(child);node,=compiler._reachable_shader_roots(doc)
+    editor=nw08_editor.GraphEditorSession.open(child)
+    settings=json.loads(node.params['production'][0])
+    settings['rendering']['epsilon']=.0001
+    assert editor.set_parameter(node.node_id,'production',[json.dumps(settings)]).valid
+    draw=json.loads(node.params['scene'][0]);head=draw['objects'][0]
+    head['transform']={'rotation':[0,0,.1]}
+    theta=math.radians(.1);x,y=-1.3*math.sin(theta),1.3*math.cos(theta)
+    for shot in draw['cameras'][0]['shots']:
+        shot.update(position=[x,y,.15],target=[x+.000039825748,y-.000039825748,0])
+    # Positive and negative unwrapped motion, integer turn loss measurable
+    # at the midpoint/quarter-point, and true smoothstep byte in the NFS1.
+    for end in (900.1,720.1,720,-899.9,-719.9):
+        head['tracks']=[dict(channel='transform.rotation',value_type='vec3',keys=[
+            dict(tick=0,value=[0,0,.1],interpolation='step'),
+            dict(tick=9599,value=[0,0,end],interpolation='smoothstep')])]
+        source=json.dumps(draw)
+        result=editor.set_parameter(node.node_id,'scene',[source])
+        assert result.valid, result.diagnostics
+        editor.save(child)
+        doc=compiler.load_graph(child);node,=compiler._reachable_shader_roots(doc)
+        assert json.loads(node.params['scene'][0])==draw
+        data,_,_=film.admit_film(doc,node,portable_scene=True);_,_,_,scene,_,_=data
+        obj=scene.objects['vessel'];track=obj.tracks['transform.rotation']
+        assert tuple(k.value[2] for k in track.keys)==(.1,end)
+        assert track.value_at(9599/4)[2]==pytest.approx(.1+(end-.1)*.15625)
+        _,keys,_=table._object_records([obj],{'vessel':0},{obj.material:0},{obj.geometry:0},scene,portable=True)
+        assert list(table.KEY.iter_unpack(keys))==[(0,0,0,loft.f32(.1),1),(9599,0,0,loft.f32(end),2)]
+        rgba,depth,_=film.FrameOracle(doc,node).sample(0,(959,539,960,540))
+        assert .145<depth[0]<.15 and rgba[1]>.09
+        assert len(nw20_composition.read(compiler.load_graph(parent)).clips)==2
+
+    # Decimal fallback does not bypass the geometric error bound: restore
+    # the tight witness hit epsilon while keeping the same thin tube and
+    # a real decimal angular motion and require the actual Studio error.
+    saved=child.read_bytes()
+    settings['rendering']['epsilon']=1e-5
+    result=editor.set_parameter(node.node_id,'production',[json.dumps(settings)])
+    assert not result.valid and any(e['code']=='invalid_geometry_precision' and
+        'live angular phase' in e['message'] for e in result.diagnostics)
+    editor.save(child)
+    assert child.read_bytes()==saved
