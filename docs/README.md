@@ -10,7 +10,10 @@ graph semantics and `.nwgraph` schema.
 [NW-40 process draft](engineering-process.md) · [audit](engineering-audit.md) ·
 [task inventory](engineering-inventory.md) · [historical PR ledger](engineering-history.md) ·
 [working templates and exercises](engineering-playbook.md).
-These are under review and do not replace the existing contracts.
+These are under review and are not active requirements. The final accepted and
+merged engineering process will be the applicable entry point for coordinators,
+authors and reviewers; see [adoption and precedence](engineering-process.md#adoption-and-applicability).
+Existing technical contracts, permissions and merge rules still govern.
 
 ## Index
 

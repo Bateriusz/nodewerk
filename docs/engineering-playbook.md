@@ -1,7 +1,11 @@
 # Applying the proposed engineering process
 
 > **NW-40 review draft.** These templates exercise the
-> [proposed process](engineering-process.md); they are not in force.
+> [proposed process](engineering-process.md); they are not in force. Upon
+> explicit owner acceptance and merge, follow the applicable engineering
+> requirements via [AGENTS.md](../AGENTS.md); these examples illustrate the
+> [process and authoritative contracts](engineering-process.md#precedence-and-boundaries),
+> not an independent set of gates.
 
 Use the issue and the existing PR conversation. Don't duplicate the same
 receipt in several documents. A light change can fit its intake and proof in
@@ -20,7 +24,11 @@ Existing route / smaller alternative / proposed contract and trade-off:
 Source authority, consumers (incl. optional/fallback), compatibility:
 Verification plan by claim; negative and legacy witnesses:
 Authority/merge/closure intent; stop or escalate if:
-High only: carry independent design verdicts, decision and dispositions:
+Relevant prior/concurrent manifestations and the shared invariant, if any:
+High only: independent design verdicts and material objection dispositions:
+High only (coordinator, before handoff): proceed / narrow / escalate;
+why (need/class, consumers, generality/alternatives, compatibility,
+authorized scope, cost and validation), and any condition for implementation:
 ```
 
 **Factual failure / repeat-class sweep**
@@ -29,6 +37,8 @@ High only: carry independent design verdicts, decision and dispositions:
 Exact published head/source, tree, toolchain, run+attempt, artifact/receipt:
 First failing operation + expected/actual or minimal sanitized diagnostic:
 Reproduced mechanism / remaining hypotheses / how to distinguish:
+Linked earlier/current tasks, RCA/design and contracts; shared invariant or
+why apparently similar failures differ; name the high-risk route if recurrent:
 Affected and analogous producer -> representation -> consumer routes:
 Why prior relevant evidence did not exercise it (known vs inferred):
 Bounded fix / boundary cases / prior behavior to preserve:
@@ -68,6 +78,12 @@ gates, and one-disposition scope or deferred owner/deadline/reopening trigger.
 Before integration: current base/head and required exact evidence.
 After integration: resulting main and issue state, linked proof and residual work.
 ```
+
+**For the NW-40 final exact-head review only:** check that AGENTS directs
+all three roles to the applicable requirements, that the linked process,
+playbook and index state the same activation condition, and that no separate
+activation, approval or CI job was added. This checks this process change; it
+is not a new sign-off for ordinary engineering tasks.
 
 ## Worked dry runs
 
@@ -134,8 +150,21 @@ Follow the actual [CI preflight](ci/preflight.md), not a new suite.
 
 ### D — Same source, different Windows/Linux bytes (high)
 
-**History:** NW-34 partition order, NW-35 live world-static TRS and NW-39
-unused inverse on directly tracked rows are related but distinct boundaries.
+**History:** [F04](engineering-audit.md#findings-and-controls) links NW-34
+partition order, NW-35 live world-static TRS and NW-39 unused inverse on
+directly tracked rows. They are distinct mechanisms for the same portable
+serialization obligation: the same accepted edit must produce the canonical
+scene bytes used by the independent verifier. Do not reset the count because
+the next failure is in another component, sample or PR.
+
+**Coordinator’s retrospective decision:** narrow the high-risk design to
+ordinary-film writer and consumer boundaries. Link the earlier reproduction
+and proposed scope in the current design/RCA receipt before the next symptom
+patch. Keep legacy behavior, bounds containment and live inverses intact;
+the existing two-producer test and separate compatibility controls are the
+least-cost evidence needed. A proposal only to mask the latest mismatched
+field would not be ready to hand off.
+
 **Intervention:** first join admitted leaf/row IDs and compare bit-preserved
 payloads before looking at whole-file digests. Cross-check both builders,
 every versioned reader, and which shader pathways actually consume the field.
@@ -181,23 +210,21 @@ shows why this plan is more useful than repeatedly chasing a single pixel;
 it does not require a general float library or universal bitwise image
 equivalence.
 
-### F — A working sample is not its final art brief (standard unless it expands the engine)
+### F — Playback, engineering claims and perception are different evidence
 
-**History:** NW-27’s original working playback and the later cinematic goal
-are different acceptances, as are both procedural sound synthesis and the
-owner's preferred mix. **Intervention:** if the revised artistic target is a
-real risk, inspect one cheap representative motion strip or procedural shot at the intended
-lens, movement and lighting before authoring the full film. It is not a
-mandatory art pipeline or owner veto at each iteration; use an owner decision
-only for materially changed scope or acceptance already reserved in the task.
-Horse R5’s sampled speed and planted-contact
-figures answer mechanical questions; a technically approved stride can
-still look wrong in the forelegs. The reported technical results do not
-settle the appearance judgment or constitute release acceptance. Log
-exact source, playback, artifact qualification and that judgment separately. If a fair
-stock solution cannot meet the revised brief, show that evidence and the cost
-of a reusable feature; avoid turning discretionary realism into a release
-engine blocker without an explicit decision.
+**History:** Horse R5’s sampled speed and planted-contact figures answer
+mechanical questions. They do not establish that the gait looks convincing
+or that its Windows archive qualifies. Likewise, The Cube’s synchronized
+cuts do not establish changing in-scene reference geometry, and a
+deterministic procedural render does not establish a preferred mix.
+
+**Engineering decision:** attach exact source, playback, artifact identity
+and the evidence required for the assigned technical claim separately. For
+example, compare a contact window only when the task requires that contact
+behavior; do not make a visual checkpoint a routine gate. Demonstrate a
+stock-engine limitation before proposing a shared capability. If the owner
+reserved a separate product judgment, record it as such; this example neither
+requires a creative method nor adds an artistic approval step.
 
 ### G — A missing hardware report may be an unverified residual, not a pass
 
