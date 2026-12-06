@@ -212,3 +212,115 @@ def test_studio_and_cli_export_receive_the_same_edited_whole_graph(tmp_path, mon
     with pytest.raises(compiler.CompilerError, match="overrides"):
         compiler.compile_package(saved,compiled,shader_thread_group=(8,8,1))
     assert len(calls)==3 and compiled.read_bytes()==requested.read_bytes()
+
+
+LINKED_FILM = ROOT / "fixtures/nw08/linked-film"
+
+
+def test_linked_studio_graph_save_changes_preview_and_native_scene(tmp_path, monkeypatch):
+    """Use real graph/Studio/NFS1/NWP paths; substitute DXC, never the scene or package."""
+    import nodewerkc
+    import film_scene_table as wire
+    import nw04_fixture
+    import nw08_preview as preview
+    import nwp_package
+
+    project = tmp_path / "source"
+    shutil.copytree(LINKED_FILM, project)
+    source = project / "sequence.nwgraph"
+    original_parent = source.read_bytes()
+    parent = editor.GraphEditorSession.open(source)
+    child_path = project / "lens.nwgraph"
+    child = editor.GraphEditorSession.open(child_path)
+    previous = child.semantic_digest
+    scene = json.loads(child.node("film").params["scene"][0])
+
+    # The adjacent historical import recipe is not a fallback or a second
+    # authority. Even this malformed file is never consumed by graph mode.
+    (project / "lens.production.json").write_text("not a production", encoding="utf-8")
+    exe = tmp_path / "fixture.exe"
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(compiler, "resolve_dxc", lambda _: exe)
+    monkeypatch.setattr(compiler, "query_dxc_version", lambda _: compiler.load_pinned_dxc_version(ROOT))
+    monkeypatch.setattr(compiler, "compile_generated_shader",
+                        lambda *a, **k: {"blob": nw04_fixture.make_dxil_container()})
+
+    def package(path, expected_fov):
+        raw = path.read_bytes()
+        model = nwp_package.decode_package(raw)
+        blob, = (p.value for p in model.parameters if p.type == "film_scene_v1")
+        assert wire.validate(blob)
+        # NFS1 header field 20 is the shot table offset; shot field 13
+        # contains the float32 vertical FOV consumed by the shader.
+        assert wire.SHOT.unpack_from(blob, wire.HEADER.unpack_from(blob)[20])[13] == expected_fov
+        cues = [tuple(o.value for o in cmd.operands) for cmd in model.frame
+                if cmd.opcode == "frame.select_cue"]
+        assert cues == [(0, 12000, 0)]
+        assert sha256(model.audio_song).hexdigest() == "18691151722d31857e8b1c8d68fec9622396339a4ac87667291b182be83a769d"
+        return raw, blob
+
+    backend = preview.WindowsRuntimePreviewBackend(exe)
+    try:
+        def preview_bundle():
+            return backend._ensure_bundle(parent.document, width=1920, height=1080)[:2]
+
+        key, before = preview_bundle()
+        first, old_table = package(before.package_path, 47)
+        assert before.sources_match(parent.document)
+        assert {d.name for d in before.composition_sources} == {"lens.nwgraph", "tone.song.json"}
+        scene["cameras"][0]["shots"][0]["projection"]["fov_degrees"] = 39
+        edit = child.set_parameter("film", "scene", [json.dumps(scene, separators=(",", ":"), sort_keys=True)])
+        assert edit.valid and edit.semantic_digest != previous
+        assert before.sources_match(parent.document)  # unsaved changes in another document are not visible
+        child.save(child_path)
+        reopened = editor.GraphEditorSession.open(child_path)
+        assert reopened.semantic_digest == edit.semantic_digest
+        assert not before.sources_match(parent.document) and source.read_bytes() == original_parent
+        key2, after = preview_bundle()
+        assert key2 != key and after.sources_match(parent.document)
+        second, new_table = package(after.package_path, 39)
+        assert second != first and new_table != old_table
+        assert preview_bundle()[1] is after
+        film = composition.read(parent.document)
+        assert film.clips[0].sources == {"graph": sha256(child_path.read_bytes()).hexdigest()}
+        assert film.score_end == film.end == 12000
+        reopened.save(child_path)
+        assert after.sources_match(parent.document)
+        for name in ("delivered.nwp", "repeated.nwp"):
+            delivery = tmp_path / name
+            assert nodewerkc.main(["export", str(source), str(delivery)]) == 0
+            assert package(delivery, 39) == (second, new_table)
+    finally:
+        backend.close()
+
+
+def test_linked_film_rejects_missing_invalid_recursive_and_unconfined_children(tmp_path):
+    project = tmp_path / "source"
+    shutil.copytree(LINKED_FILM, project)
+    source, child = project / "sequence.nwgraph", project / "lens.nwgraph"
+    parent = compiler.load_graph(source)
+    for name in ("../lens.nwgraph", "/lens.nwgraph", "nul.nwgraph"):
+        parent.nodes["shot"].params["production"] = [name]
+        with pytest.raises(ValueError, match="unsafe composition source"):
+            composition.read(parent)
+
+    child_text = child.read_text(encoding="utf-8")
+    child.unlink()
+    (project / "lens.production.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or linked composition source: lens.nwgraph"):
+        _read(source)
+    for content, diagnostic in [(b"\xff", "invalid linked film graph lens.nwgraph"),
+                                (b"???", "invalid linked film graph lens.nwgraph"),
+                                (source.read_bytes(), "nested film compositions"),
+                                ((child_text + "\nnode unused nw.geom.sphere@1.0.0 frequency=initialization residency=logical\n  param radius 3\n").encode(),
+                                 "outside the presented film")]:
+        child.write_bytes(content)
+        with pytest.raises(ValueError, match=diagnostic):
+            _read(source)
+    # A legitimate Studio document may still be inadmissible for this parent.
+    child.write_text(child_text.replace("1920", "1280"), encoding="utf-8")
+    with pytest.raises(ValueError, match="authored canvas"):
+        _read(source)
+    parent.nodes["shot"].params["production"] = ["sequence.nwgraph"]
+    with pytest.raises(ValueError, match="nested film compositions"):
+        composition.read(parent)

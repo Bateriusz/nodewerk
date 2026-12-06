@@ -113,6 +113,7 @@
     },
     "nw08": {
       "patterns": [
+        "fixtures/nw08/linked-film/**",
         "tools/nw08_*.py",
         "tests/test_nw08_*",
         "benchmarks/nw08/**",
