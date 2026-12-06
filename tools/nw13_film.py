@@ -316,12 +316,6 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
                                                          material_instances=patterned)
         if patterned:
             import film_solid_precision
-            for obj_id,inverse in packed.items():
-                name=scene.objects[obj_id].material
-                bump=scene.film_solid_surfaces[name].bump
-                if bump is not None:
-                    film_solid_surface.gradient_bounds(bump[0],inverse,bump[1],
-                        f"solid_surface material {name!r} instance {obj_id!r}.bump Common")
             film_solid_precision.certify(scene,rendering,packed,scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))

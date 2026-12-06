@@ -228,6 +228,120 @@ def phase_error(inverse,axes,phases,world,world_error):
         yield projected+local_rounding+projection_rounding+_WRAP
 
 
+# Independent arithmetic allowances, not bounds on authoring controls.
+_U32 = Q(2)**-24
+_MIN32 = Q(FLOAT32_NORMAL_MIN)
+_RSQ_REL = 8*_U32
+
+
+def _symmetric(m):
+    return -m,m
+
+
+def _dot_stage(lhs,rhs):
+    """Finite, separately rounded three products, then the two ordered sums."""
+    (a,ae),(b,be),(c,ce)=(_mul(x,y,native=True) for x,y in zip(lhs,rhs,strict=True))
+    ab,e1=_sum(a,b,native=True)
+    total,e2=_sum(ab,c,native=True)
+    return total,ae+be+ce+e1+e2
+
+
+def _unit_error(vector,min_norm):
+    # Explicitly prove finite products and sums for the executed squared
+    # length. For nonnegative terms its lower end is better bounded by
+    # relative error, rather than subtracting an unrelated maximum ULP.
+    _dot_stage(vector,vector)
+    square=min_norm*min_norm
+    if min_norm<=0:
+        raise ValueError("raw shading normal is not provably nonzero")
+    # Three products/two sums, including our input and output FTZ envelope.
+    relative=8*_U32+8*_MIN32/square
+    if square*(1-relative)<=_MIN32:
+        raise ValueError("raw shading normal squared length is not provably normal and positive")
+    # Reciprocal square root relative error against actual dot + reciprocal
+    # sensitivity to that dot. Then one multiply per component and FTZ.
+    perturbation=relative/(1-relative)
+    scale=(1+perturbation)*(1+_RSQ_REL)
+    return scale-1+_U32*scale+8*_MIN32
+
+
+def _input_unit_error():
+    # The stock normal is already a normalize result. For any finite
+    # nonzero result, its largest component has magnitude in [1/4,5/4]:
+    # the positive source square sum is no more than 3*max(src)^2,
+    # rounded/denormal positive terms are at most twice their real value,
+    # and rsq's relative error leaves margin both ways. The HLSL defends
+    # this operational input domain without changing the geometric normal.
+    # Each /max component is at most 1; an allowed reciprocal + multiply
+    # uses at most (8+1+small)u relative error, conservatively 16u.
+    divide=16*_U32
+    # The normalizing map moves by at most twice the L2 input error.
+    # sqrt(3)<2, so divide is charged 4x and the raw rescale norm is >=1-2e.
+    return 4*divide+_unit_error((_symmetric(1+divide),)*3,1-2*divide)
+
+
+def bump_error(inverse,axes,height,phase_errors):
+    """Bound numerical chord error against the same valid selected geometry.
+
+    The exact target uses a unit copy of Ng, never a modified geometric hit.
+    Color has no derivative consumer and is not included in this certificate.
+    """
+    u,v=phase_errors
+    weights=(32*u+16*v,32*v+16*u)
+    axes=tuple(tuple(map(Q,row)) for row in axes)
+    height=Q(height)
+    effective=tuple(tuple(height*sum(row[i]*Q(inverse[i][j]) for i in range(3))
+                          for j in range(3)) for row in axes)
+    phase=sum(e*abs(x) for e,row in zip(weights,effective,strict=True) for x in row)
+    ideal_magnitude=4*sum(abs(x) for row in effective for x in row)
+
+    # In the bump-only split pulse/slope expression, k=f(1-f)<=1/4,
+    # and the pulse/slope errors are bounded by 18u and 96u. The
+    # multiply produces an error <192u on a derivative weight (with FTZ).
+    # Propagate that separately from the input phase error above.
+    coeff=192*_U32
+    w=_symmetric(4+coeff)
+    local=[]
+    for a,b in zip(*axes,strict=True):
+        try:
+            ax,ea=_mul(w,_point(a),native=True)
+            bx,eb=_mul(w,_point(b),native=True)
+            value,es=_sum(ax,bx,native=True)
+        except ValueError as exc:
+            raise ValueError("pre-inverse local bump derivative is not finite") from exc
+        local.append((value,coeff*(abs(a)+abs(b))+ea+eb+es))
+    world=[]
+    for j in range(3):
+        col=tuple(_point(inverse[i][j]) for i in range(3))
+        try:
+            transformed,e=_dot_stage(tuple(x[0] for x in local),col)
+            scaled,es=_mul(_point(height),transformed,native=True)
+        except ValueError as exc:
+            raise ValueError("bump inverse derivative or signed height operation is not finite") from exc
+        inherited=sum(abs(Q(inverse[i][j]))*local[i][1] for i in range(3))
+        world.append((scaled,abs(height)*(e+inherited)+es))
+    e_gradient=phase+sum(e for _,e in world)
+
+    n_error=_input_unit_error()
+    n=(_symmetric(1+n_error),)*3
+    g=tuple(x for x,_ in world)
+    dot,e_dot=_dot_stage(n,g)
+    raw=[]
+    for ni,gi in zip(n,g,strict=True):
+        along,e1=_mul(ni,dot,native=True)
+        # Intervals here are symmetric: changing sign leaves their bounds.
+        tangent,e2=_sum(gi,along,native=True)
+        final,e3=_sum(ni,tangent,native=True)
+        raw.append((final,_magnitude(ni)*e_dot+e1+e2+e3))
+    # For exact unit n, P=I-n*n^T is an orthogonal projector. The ideal
+    # raw vector n-PG has norm >= 1 under both signed height directions.
+    projector=(2+n_error)*n_error
+    delta=n_error+e_gradient+projector*(ideal_magnitude+e_gradient)+sum(e for _,e in raw)
+    if 2*delta>=_PHASE:
+        return 2*delta
+    return 2*delta+_unit_error(tuple(x for x,_ in raw),1-delta)
+
+
 def certify(scene,rendering,packed,host_inverses,*,native_limit,native_epsilon):
     count=rendering["reflection_bounces"]
     materials={scene.materials[obj.material].metallic for obj in scene.objects.values()}
@@ -258,5 +372,13 @@ def certify(scene,rendering,packed,host_inverses,*,native_limit,native_epsilon):
                         if error>=_PHASE:
                             raise ValueError(f"{where} {coordinate}: projected phase would lose binary32 period precision "
                                              f"(error bound {float(error):.6g} periods; need <1/256)")
+                    if channel=="bump":
+                        try:
+                            chord=bump_error(inverse,binding[0].axes,binding[1],bounds)
+                        except ValueError as exc:
+                            raise ValueError(f"{where}: {exc}") from exc
+                        if chord>=_PHASE:
+                            raise ValueError(f"{where}: normalized bump numerical error cannot be certified "
+                                             f"(unit normal chord bound {float(chord):.6g}; need <1/256)")
     except (OverflowError,ValueError) as exc:
         raise ValueError(f"solid_surface {exc}; rebase, reorient, reduce effective frequency, or shorten an unused ray segment") from exc

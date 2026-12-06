@@ -245,6 +245,12 @@ def test_world_hit_rounding_rejects_lattice_and_accepts_rebased_or_orthogonal_fi
                            ([[.03125,0,0],[0,1,0]],x,eye,floor),
                            ([[0,128,0],[0,0,1]],x,eye,floor)):
             d,r=_phase_clip(e,t,20,axes,offset=o,kind=kind)
+            if kind=="bump":
+                # Keep the R3a phase control while also meeting the newly
+                # certified response at the high rebased field frequency.
+                data=json.loads(r.params["production"][0])
+                data[surface.KEY]["materials"]["plaster"]["bump"]["height"]=.00003
+                r.params["production"]=[json.dumps(data)]
             oracle=film.FrameOracle(d,r)
             assert oracle.renderer.trace(e,(0.,0.,-1.)).object_id=="tile"
             shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
@@ -371,3 +377,115 @@ def test_phase_budget_encloses_exact_split_hits_and_circular_wrap():
         assert Q(1,256)<min(real,1-real)<=u
     # Neighbors on opposite sides of a wrap are close on the phase circle.
     assert surface._pulse(-2**-27)[0]==pytest.approx(surface._pulse(2**-27)[0],abs=1e-13)
+
+
+def _roundtrip_clip(tmp_path,root):
+    path=tmp_path/"wall.nwgraph"
+    path.write_bytes((FIX/"wall.nwgraph").read_bytes())
+    session=studio.GraphEditorSession.open(path)
+    assert session.set_parameter("film","scene",root.params["scene"]).valid
+    update=session.set_parameter("film","production",root.params["production"])
+    assert update.valid
+    session.save(path)
+    assert studio.GraphEditorSession.open(path).semantic_digest==update.semantic_digest
+    d=compiler.load_graph(path)
+    return d,d.nodes["film"]
+
+
+def _bump_edit(root,*,height,phase):
+    settings=json.loads(root.params["production"][0])
+    settings[surface.KEY]["materials"]["plaster"]["bump"].update(height=height,phase=phase)
+    root.params["production"]=[json.dumps(settings)]
+
+
+def test_reopened_bump_phase_amplification_rejects_without_hiding_steep_signed_controls(tmp_path):
+    from film_solid_precision import bump_error
+    x=100.0000037
+    d,r=_phase_clip([x,0,3],[x,0,0],20,[[256,0,0],[0,1.5,0]],offset=100.,kind="bump")
+    _bump_edit(r,height=.5,phase=[.5,.5])
+    d,r=_roundtrip_clip(tmp_path,r)
+    shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
+    assert not shaders and "normalized bump numerical error cannot be certified" in str(errors)
+    with pytest.raises(ValueError,match=r"plaster.*tile.*bump Common.*unit normal chord bound"):
+        film.FrameOracle(d,r)
+
+    # Reproduce the original wrong normal independently against the same
+    # supported hit with only phase-conditioned shading changed.
+    u=.5+256*(x-100.)
+    ideal_slope=32*u*(1-u)*(1-2*u)
+    desired_angle=math.degrees(math.atan(abs(128*ideal_slope)))
+    assert desired_angle==pytest.approx(62.7288276)
+    d,r=_phase_clip([x,0,3],[x,0,0],20,[[1.5,0,0],[0,1.5,0]],offset=100.,kind="bump")
+    _bump_edit(r,height=-.12,phase=[.5,.5])
+    d,r=_roundtrip_clip(tmp_path,r)
+    o=film.FrameOracle(d,r)
+    assert o.renderer.trace((x,0,3),(0,0,-1)).distance==pytest.approx(2.7496)
+    shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
+    assert shaders and not errors
+
+    normals=[]
+    both=[]
+    for height in (-1.,1.):
+        d,r=_phase_clip([0,0,3],[0,0,0],5,[[1,0,0],[0,1,0]],kind="bump")
+        _bump_edit(r,height=height,phase=[.25,.5])
+        d,r=_roundtrip_clip(tmp_path,r)
+        o=film.FrameOracle(d,r)
+        rr=o.renderer; ray=(0,0,-1)
+        hit=rr.trace((0,0,3),ray)
+        assert hit.normal==(0.,0.,1.) and hit.distance==pytest.approx(2.7496)
+        inv=o.scene.film_portable_transforms[hit.object_id]
+        cfg=o.scene.film_solid_surfaces[hit.material]
+        _,ns=surface.response(cfg,inv,surface.material_point(inv,hit.position),hit.normal,(.5,)*3)
+        assert math.degrees(math.acos(ns[2]))==pytest.approx(71.56505118)
+        assert ns[0]*height<0. and math.hypot(*ns)==pytest.approx(1.)
+        assert float(bump_error(inv,cfg.bump[0].axes,cfg.bump[1],(0,0)))<1/256
+        normals.append(ns)
+        # Actual opposite key response with the same signed perturbation.
+        side=[]
+        for tick in (599,1799):
+            rr.light_gain=o.light_gains(tick)
+            side.append(rr.shade(hit,ray)[0])
+        assert side[0]!=pytest.approx(side[1])
+        both.append(side)
+    assert normals[0][0]==-normals[1][0]
+    assert (both[0][0]-both[0][1])*(both[1][0]-both[1][1])<0
+
+
+def test_reopened_bump_rejects_preheight_overflow_but_admits_finite_neighbor(tmp_path):
+    for axis in (2e38,2e36):
+        d,r=_phase_clip([0,0,1e-31],[0,0,-1],1e-31,[[axis,0,0],[0,1,0]],kind="bump",near=1.2e-38)
+        scene=json.loads(r.params["scene"][0])
+        scene["objects"][0]["transform"]={"position":[0,0,-.25],"scale":[2e11,2e11,1.]}
+        scene["bounds"]={"minimum":[-3e11,-3e11,-4],"maximum":[3e11,3e11,4]}
+        scene["cameras"][0]["shots"][0]["projection"]["far"]=1e-31
+        r.params["scene"]=[json.dumps(scene)]
+        _bump_edit(r,height=1.2e-38,phase=[.25,.5])
+        d,r=_roundtrip_clip(tmp_path,r)
+        shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
+        if axis>1e38:
+            assert not shaders and "pre-inverse local bump derivative is not finite" in str(errors)
+        else:
+            assert shaders and not errors
+            hlsl=shaders[0].hlsl
+            assert hlsl.index("precise float3 du=")<hlsl.index("precise float3 worldGradient=")<hlsl.index(
+                "precise float3 gradient=")
+            assert "precise float inverseLength=rsqrt(d)" in hlsl
+            rr=film.FrameOracle(d,r).renderer
+            rgb,depth=rr.render_region(0,(960,540,961,541))
+            assert all(map(math.isfinite,rgb)) and depth==pytest.approx([1.2e-38],rel=1e-6,abs=0)
+
+
+def test_unit_certificate_bounds_positive_raw_denominator_and_signed_ftz_neighbors():
+    from fractions import Fraction as Q
+    from film_solid_precision import _dot_stage,_input_unit_error,_unit_error,_symmetric
+    from film_wire_numeric import FLOAT32_NORMAL_MIN
+    tiny=Q(FLOAT32_NORMAL_MIN)
+    for sign in (-1,1):
+        v=((Q(1),Q(1)),(sign*tiny/2,sign*tiny/2),(-tiny,tiny))
+        _,err=_dot_stage(v,v)
+        assert err>=0 and 0<_unit_error(v,Q(1))<Q(1,256)
+    assert 0<_input_unit_error()<Q(1,256)
+    with pytest.raises(ValueError,match="not provably nonzero"):
+        _unit_error((_symmetric(tiny),)*3,Q(0))
+    with pytest.raises(ValueError,match="squared length is not provably normal and positive"):
+        _unit_error((_symmetric(tiny),)*3,tiny)

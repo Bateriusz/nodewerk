@@ -88,15 +88,6 @@ def _field(raw, name):
     return Field((u,v), _vec(raw["phase"], 2, name+".phase"))
 
 
-def gradient_bounds(field, inverse, height, context):
-    # max |g'| < 4 and max |g| = 1; absolute pre-cancellation terms.
-    # Keep the arithmetic margin well below the unit normal component.
-    m = 4*abs(height)*sum(abs(row[i])*abs(inverse[i][j])
-                          for row in field.axes for i in range(3) for j in range(3))
-    if not math.isfinite(m) or _MARGIN*max(m,1.) >= .25:
-        raise ValueError(f"{context}: world bump gradient is not safely representable")
-
-
 def admit(settings, scene, dispatch, feedback, emitter):
     if KEY not in settings:
         return None
@@ -137,8 +128,6 @@ def admit(settings, scene, dispatch, feedback, emitter):
         for obj in by_mat.get(material,()):
             if obj.id not in inverses:
                 raise ValueError(f"{name}: {obj.id!r} requires an isolated world-static instance with canonical inverse (tracked ancestry or dependent)")
-            if bump and bump[1]:
-                gradient_bounds(bump[0],inverses[obj.id],bump[1],f"{name} instance {obj.id!r}.bump")
         if material not in by_mat:
             raise ValueError(f"{name}: bound material is not used by a solid")
         if bump and not bump[1]:
@@ -182,14 +171,21 @@ def response(config, inverse, p, geometric, albedo):
         field,lo,hi=config.color
         w,_=_sample(field,p)
         albedo=tuple(a+(b-a)*w for a,b in zip(lo,hi,strict=True))
-    if config.bump:
-        field,height=config.bump
-        _,local=_sample(field,p)
-        g=tuple(height*sum(inverse[i][j]*local[i] for i in range(3)) for j in range(3))
-        dn=_dot(g,geometric)
-        raw=tuple(n-(x-dn*n) for n,x in zip(geometric,g,strict=True))
-        length=math.hypot(*raw)
-        normal=tuple(v/length for v in raw)
+    if config.bump and all(map(math.isfinite,geometric)):
+        size=max(map(abs,geometric))
+        # Same operational domain as the Common geometric-normal producer.
+        # No bump for an invalid legacy direction; never modify Ng itself.
+        if .25<=size<=1.25:
+            scaled=tuple(v/size for v in geometric)
+            length=math.hypot(*scaled)
+            shading=tuple(v/length for v in scaled)
+            field,height=config.bump
+            _,local=_sample(field,p)
+            g=tuple(height*sum(inverse[i][j]*local[i] for i in range(3)) for j in range(3))
+            dn=_dot(g,shading)
+            raw=tuple(n-(x-dn*n) for n,x in zip(shading,g,strict=True))
+            length=math.hypot(*raw)
+            normal=tuple(v/length for v in raw)
     return albedo,normal
 
 
@@ -202,6 +198,42 @@ def _literal(x):
 def _coords(field,var):
     u,v=map(_literal,tuple((*row,p) for row,p in zip(field.axes,field.phase,strict=True)))
     return f"float2(solidAffine({u},{var}),solidAffine({v},{var}))"
+
+
+# Bump-only arithmetic mirrors film_solid_precision's certified operation
+# graph. Do not let a fused dot or reassociation move the height ahead of
+# a certified primitive, nor specialize the color-only helper.
+_BUMP_HLSL = """
+float solidBumpWeight(float u,float v){
+    precise float ku=u*(1-u),kv=v*(1-v);
+    precise float slope=(32*ku)*(1-2*u);
+    precise float pulse=(16*kv)*kv;
+    precise float w=slope*pulse;return w;
+}
+float solidBumpDot(float3 a,float3 b){
+    precise float x=a.x*b.x;
+    precise float y=a.y*b.y;
+    precise float z=a.z*b.z;
+    precise float ab=x+y;
+    precise float r=ab+z;return r;
+}
+float3 solidBumpUnit(float3 v){
+    precise float d=solidBumpDot(v,v);
+    precise float inverseLength=rsqrt(d);
+    precise float3 unit=v*inverseLength;return unit;
+}
+float3 solidBumpNormal(float3 geometric,float3 gradient){
+    float size=max(abs(geometric.x),max(abs(geometric.y),abs(geometric.z)));
+    if(!all(isfinite(geometric)) || size<.25 || size>1.25)return geometric;
+    precise float3 scaled=geometric/size;
+    precise float3 n=solidBumpUnit(scaled);
+    precise float d=solidBumpDot(n,gradient);
+    precise float3 along=n*d;
+    precise float3 tangent=gradient-along;
+    precise float3 raw=n-tangent;
+    return solidBumpUnit(raw);
+}
+"""
 
 
 def _shader_source(scene):
@@ -223,11 +255,15 @@ def _shader_source(scene):
             field,height=recipe.bump
             u,v=map(_literal,field.axes)
             lines.extend((f"precise float2 bumpUV=frac({_coords(field,'local')});",
-                          f"float3 localGradient=solidSlope(bumpUV.x)*solidPulse(bumpUV.y)*{u}"
-                          f"+solidSlope(bumpUV.y)*solidPulse(bumpUV.x)*{v};",
-                          f"float3 gradient={_literal(height)}*mul(localGradient,(float3x3)inverse);",
-                          "float3 tangent=gradient-hit.normal*dot(hit.normal,gradient);",
-                          "shadingNormal=normalize(hit.normal-tangent);"))
+                          f"precise float3 du=solidBumpWeight(bumpUV.x,bumpUV.y)*{u};",
+                          f"precise float3 dv=solidBumpWeight(bumpUV.y,bumpUV.x)*{v};",
+                          "precise float3 localGradient=du+dv;",
+                          "precise float3 worldGradient=float3("+
+                          ",".join("solidBumpDot(localGradient,float3("+
+                                   ",".join(f"inverse[{i}][{j}]" for i in range(3))+"))"
+                                   for j in range(3))+");",
+                          f"precise float3 gradient={_literal(height)}*worldGradient;",
+                          "shadingNormal=solidBumpNormal(hit.normal,gradient);"))
         routines.append("\n".join((*lines,"}")))
 
     def branch(a,b):
@@ -252,6 +288,7 @@ def _shader_source(scene):
         "}",
         "float solidPulse(float f){float k=f*(1-f);return 16*k*k;}",
         "float solidSlope(float f){return 32*f*(1-f)*(1-2*f);}",
+        *([_BUMP_HLSL] if any(recipe.bump for _,recipe in rows) else []),
         *routines,"void solidSurface(Hit hit,uint stateBase,inout float3 base,inout float3 shadingNormal){",
         "uint index=word(sceneObject(hit.objectId)+8u);",branch(0,len(rows)),"}"))
 

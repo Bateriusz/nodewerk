@@ -520,6 +520,20 @@ diagnostic. Rebase or reorient the scene, reduce effective frequency, or
 shorten an unneeded ray segment; no fixed world-distance/frequency cap is
 imposed. A disabled bump does not activate this check.
 
+An active bump additionally requires every executed derivative intermediate
+to be finite, including the weighted local axis **before** inverse and
+signed height. The compiler propagates the phase and arithmetic errors
+through the tangent and normalization, requiring a numerical chord error
+below 1/256 on the unit shading normal for the same valid selected hit.
+This is not a limit on the authored tilt. Only the shading copy of the
+geometric normal is safely conditioned; the geometric ray, hit, depth,
+shadow and reflection decisions still use the original normal. An invalid
+legacy geometric direction keeps the unperturbed result instead of claiming
+a certified bump. For a fixed unit light direction the chord bounds
+diffuse-cosine error; for a non-unit vector scale by its length and add
+dot rounding. It does not claim exact gate parity at grazing, or exact
+specular/final color.
+
 Supported for stateless ordinary linked-film Common solids. It is not
 a texture operator, a portable material graph interface, an animation
 of the transform, or a displacement. Unsupported profiles, tracked
