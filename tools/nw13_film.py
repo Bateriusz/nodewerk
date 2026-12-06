@@ -189,7 +189,7 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
-def admit_film(document, root, **dispatch_options):
+def admit_film(document, root, *, portable_bvh=False, **dispatch_options):
     tree, recipes = graph_geometry(document, root)
     settings = json.loads(root.params["production"][0])
     scene_doc = json.loads(root.params["scene"][0])
@@ -275,7 +275,7 @@ def admit_film(document, root, **dispatch_options):
         scene.film_surfaces["screen"]["reference_scale"] = dispatch.height / 1080
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
     if production:
-        scene.film_tree=_bounds_tree(scene,bounds,epsilon)
+        scene.film_tree=_bounds_tree(scene,bounds,epsilon,portable=portable_bvh)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
         workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy,
@@ -566,7 +566,7 @@ def _swept_candidate_bounds(scene, bounds, epsilon):
         yield tuple(v - slack for v in low), tuple(v + slack for v in high)
 
 
-def _bounds_tree(scene, bounds, epsilon):
+def _bounds_tree(scene, bounds, epsilon, *, portable=False):
     """A deterministic median-split hierarchy of conservative swept boxes.
 
     Leaves retain their authored index. The historical path emits a mask;
@@ -574,6 +574,17 @@ def _bounds_tree(scene, bounds, epsilon):
     """
     boxes = [(index, low, high) for index, (low, high) in
              enumerate(_swept_candidate_bounds(scene, bounds, epsilon))]
+    if portable:
+        # The producer and independent consumer use the same NFS1 precision
+        # for both the median key and longest axis selection. Host double
+        # tails from swept rotations/sqrt can otherwise reorder exact ties.
+        # Swept boxes already include outward rounding slack; their numeric
+        # wire bounds are unchanged. Normalize signed zero before min/max
+        # so coincident degenerate bounds have one representation.
+        from film_wire_numeric import fp32
+        def wire_box(v):
+            return tuple(fp32(x) or 0.0 for x in v)
+        boxes = [(i, wire_box(low), wire_box(high)) for i, low, high in boxes]
 
     def split(rows):
         low = tuple(min(row[1][a] for row in rows) for a in range(3))
@@ -682,10 +693,10 @@ def _film_profile_source(template, *, production):
 
 
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None,
-         composition_extent=None):
+         composition_extent=None, portable_bvh=False):
     (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
-        composition_extent=composition_extent,
+        composition_extent=composition_extent, portable_bvh=portable_bvh,
     )
     feedback = history.read_feedback(document)
     shared = dispatch.profile != "verification-v1"
