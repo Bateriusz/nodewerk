@@ -57,16 +57,38 @@ class OutputEffects:
                    _number(bloom.get("intensity", 0), "bloom gain"), "tonemap" in effects,
                    _number(tone.get("exposure", 1), "tone exposure"), gamma)
 
-    def reference_settings(self, settings):
-        # Gain zero omits bloom just as constant-folded Common does. Keep
-        # the authored halo radius for both CPU and dispatch work accounting.
-        effects = {}
+    def apply_reference(self, image: list[float], width: int, height: int) -> list[float]:
+        """Match Common's signed raw RGB postprocess, leaving opaque alpha alone."""
+        if not self.bloom_gain and not self.tone_enabled:
+            return image
+        result = image.copy()
         if self.bloom_gain:
-            effects["bloom"] = dict(radius=self.bloom_radius, threshold=self.bloom_threshold,
-                                    intensity=self.bloom_gain)
+            taps = []
+            for i in range(0, len(image), 4):
+                r, g, b = image[i:i+3]
+                excess = max(r*.2126 + g*.7152 + b*.0722 - self.bloom_threshold, 0.)
+                taps.append((r*excess, g*excess, b*excess))
+            radius = self.bloom_radius
+            for y in range(height):
+                top, bottom = max(0, y-radius), min(height, y+radius+1)
+                for x in range(width):
+                    left, right = max(0, x-radius), min(width, x+radius+1)
+                    rgb = [0., 0., 0.]
+                    for row in range(top, bottom):
+                        for col in range(left, right):
+                            for c, v in enumerate(taps[row*width+col]):
+                                rgb[c] += v
+                    gain = self.bloom_gain / ((bottom-top)*(right-left))
+                    i = 4*(y*width+x)
+                    for c, v in enumerate(rgb):
+                        result[i+c] += v*gain
         if self.tone_enabled:
-            effects["tonemap"] = dict(operator="reinhard", gamma=self.tone_gamma, exposure=self.tone_exposure)
-        return dict(settings, effects=effects)
+            reciprocal = 1. / self.tone_gamma
+            for i in range(0, len(result), 4):
+                for c in range(3):
+                    value = max(result[i+c], 0.) * self.tone_exposure
+                    result[i+c] = (value/(1.+value)) ** reciprocal
+        return result
 
 
 @dataclass(frozen=True)
@@ -255,8 +277,8 @@ def _validate_radiance(settings, scene, medium):
         bound((luma,bright), "bloom luminance")
         taps = (2*controls.bloom_radius+1)**2
         # Common stores the unnormalised RGB*luma neighborhood in binary32
-        # before dividing by valid taps. The CPU applies gain before its
-        # sum (binary64), but that cannot rescue Common.
+        # before applying the signed gain divided by the valid tap count.
+        # The CPU uses the same order, but binary64 cannot validate this limit.
         bound((x*bright*taps for x in rgb), "unnormalised bloom neighborhood")
         rgb = bound((x+x*bright*abs(gain) for x in rgb), "bloom combination")
     if controls.tone_enabled:

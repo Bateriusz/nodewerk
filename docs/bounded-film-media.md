@@ -111,8 +111,14 @@ binary32 controls for opted-in media, shared by admission, CPU and Common.
 Authored zero or subnormal magnitude becomes positive zero, including
 negative subnormal exposure. When the effective gain is zero, the renderer
 omits the bloom arithmetic instead of computing a large unnormalized sum
-and multiplying it by zero. The editable graph retains the original
-authoring values.
+and multiplying it by zero. Bloom adds the mean of the valid in-raster
+RGB × excess luminance taps, multiplied by the signed gain. The raw RGB
+result remains signed if Reinhard is off; the optional Reinhard stage
+clamps to nonnegative before applying exposure. Bloom and tone alter
+only RGB: the output alpha of the opaque film is always 1. This is the
+Common shader's raw RGBA contract, not display clipping. Neither the
+legacy CPU postprocess nor no-media shader bytes change. The editable
+graph retains the original authoring values.
 
 The opt-in scene table keeps the usual NFS1 header and indexed tables; v4
 ends with a checked finite NFM1 record table. Both package decoders
@@ -121,8 +127,11 @@ independently re-lowers and compares the *entire* scene table, including
 the media bytes. The neutral [Chromatic Media fixture](../fixtures/release-samples/chromatic-media/README.md)
 uses this exact ordinary FHD export lane, with real Windows packaging and
 independent Linux verification; the Windows native headless ray-control
-job separately verifies actual Common radiance at three ticks against the
-CPU renderer. A separate submitted headless frame includes a high but
-finite Reinhard/bloom control and a thin resolved slab. The frozen physical
+job separately compares all four unmodified Common readback channels
+against actual CPU RGBA at three ticks with bloom enabled and tone off.
+A separate tone-disabled readback must retain negative radiance when
+a finite negative bloom gain lowers it below zero. The other headless
+frames include high but finite HDR through Reinhard and a thin resolved
+slab, with both enabled and canonically disabled bloom. The frozen physical
 validation helper includes the small wire-only NFM1 reader, not authoring
 code or shaders. Neither test represents live RTX presentation or audio timing.

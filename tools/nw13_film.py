@@ -879,10 +879,8 @@ class FrameOracle:
         self.feedback = history.read_feedback(document)
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
-        self.output_settings = self.settings
         if self.scene.film_media is not None:
             rendering = dict(rendering, max_distance=self.scene.film_media.distance)
-            self.output_settings = self.scene.film_media.effects.reference_settings(self.settings)
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
                                              production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
@@ -921,7 +919,10 @@ class FrameOracle:
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
-        image = nw13_production._tone_image(self.output_settings, image, w, h)
+        if (medium := self.scene.film_media) is not None:
+            image = medium.effects.apply_reference(image, w, h)
+        else:
+            image = nw13_production._tone_image(self.settings, image, w, h)
         if expanded != (x0,y0,x1,y1):
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]

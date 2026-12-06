@@ -254,7 +254,7 @@ def test_visual_fixture_motion_occlusion_and_actual_interval_skip():
     assert len(rows)==len(proof.TICKS)
     assert all(r["work"]["steps"] < r["work"]["rays"]*32 for _,_,r in rows)
     # Both geometry and changing footage are measured, not just timestamps.
-    assert len({tuple(r["probes"]["center"]["media_rgb"]) for _,_,r in rows})==3
+    assert len({tuple(r["probes"]["center"]["media_rgba"]) for _,_,r in rows})==3
     assert len({round(r["probes"]["off-axis"]["opaque_first_depth"],2) for _,_,r in rows})==3
 
 
@@ -293,10 +293,10 @@ def test_bloom_rejects_nonrepresentable_stock_intermediate_and_preserves_high_fi
     s=proof.stress_source()
     image,_,probe=proof.compare_cpu(s,ticks=(0,),points=proof.STRESS_PROBES)[0]
     assert all(map(math.isfinite,image))
-    assert probe["probes"]["finite-reinhard"]["media_rgb"][0]>.999
+    assert probe["probes"]["finite-reinhard"]["media_rgba"][0]>.999
     thin=probe["probes"]["resolved-thin"]
-    assert thin["media_rgb"][2]-thin["plain_rgb"][2]>.2
-    assert abs(probe["probes"]["sky"]["media_rgb"][0]-probe["probes"]["sky"]["plain_rgb"][0])<1e-6
+    assert thin["media_rgba"][2]-thin["plain_rgba"][2]>.2
+    assert abs(probe["probes"]["sky"]["media_rgba"][0]-probe["probes"]["sky"]["plain_rgba"][0])<1e-6
 
 
 def test_unresolved_thin_binary32_support_rejected_in_both_wire_readers(tmp_path,native_reader):
@@ -380,7 +380,6 @@ def test_opted_in_effect_controls_have_one_binary32_shader_cpu_and_proof_identit
     cpu = film.FrameOracle(graph,root)
     pixel = cpu.sample(0,(74,27,75,28))[0]
     assert canonical.effects.bloom_gain == cpu.scene.film_media.effects.bloom_gain == 0.
-    assert "bloom" not in cpu.output_settings["effects"]
     assert "#define BLOOM_GAIN asfloat(0x00000000u)\n" in shader
     assert "#define GAMMA asfloat(0x400ccccdu)\n" in shader
     assert pixel[0] == pytest.approx(1) and all(map(math.isfinite,pixel))
@@ -412,6 +411,48 @@ def test_opted_in_effect_controls_have_one_binary32_shader_cpu_and_proof_identit
     assert normal.scene.film_media.effects.bloom_gain==media.fp32(.18)
     assert "#define BLOOM_GAIN asfloat(0x3e3851ecu)\n" in n_source
     assert normal.sample(0,(74,27,75,28))[0][0]>.999
+
+
+def test_opted_in_bloom_postprocess_preserves_signed_raw_rgb_and_opaque_alpha():
+    # Only the red tap exceeds threshold. The valid neighborhood contains
+    # two pixels, not nine; both use the same normalized bloom correction.
+    raw=[4.,0.,0.,1.,0.,0.,1.,1.]
+    controls=media.OutputEffects(1,.2,.18,False,1.,2.2)
+    positive=controls.apply_reference(raw,2,1)
+    assert positive==pytest.approx([4.234144,0.,0.,1.,.234144,0.,1.,1.],abs=1e-12)
+    signed=replace(controls,bloom_gain=-4.)
+    assert signed.apply_reference(raw,2,1)==pytest.approx([-1.2032,0.,0.,1.,-5.2032,0.,1.,1.],abs=1e-12)
+    enabled=replace(signed,tone_enabled=True)
+    assert enabled.apply_reference(raw,2,1)==pytest.approx([0.,0.,0.,1.,0.,0.,.5**(1/2.2),1.],abs=1e-12)
+    assert raw==[4.,0.,0.,1.,0.,0.,1.,1.]
+
+
+def test_media_proof_uses_real_cpu_rgba_for_both_bloom_signs_and_rejects_mismatch():
+    import film_media_proof as proof
+
+    normal=proof.source()
+    oracle=film.FrameOracle(normal,normal.nodes["film"])
+    assert oracle.scene.film_media.effects.bloom_gain>0 and not oracle.scene.film_media.effects.tone_enabled
+    image,_,data=proof.compare_cpu(normal,ticks=(0,))[0]
+    assert set(image[3::4])=={1.}
+    for name in ("sky","foreground"):
+        row=data["probes"][name]
+        x,y=row["xy"]
+        rgba=proof._pixel(image,x,y)
+        assert row["media_rgba"]==rgba and rgba[3]==1.
+        assert proof._compare_rgba(rgba,tuple(rgba),name)==0
+        with pytest.raises(ValueError,match=name):  # Historical CPU alpha 2 cannot be masked.
+            proof._compare_rgba([*rgba[:3],2.],tuple(rgba),name)
+
+    signed=proof.signed_bloom_source()
+    oracle=film.FrameOracle(signed,signed.nodes["film"])
+    assert oracle.scene.film_media.effects.bloom_gain==-1 and not oracle.scene.film_media.effects.tone_enabled
+    signed_image,_,data=proof.compare_cpu(signed,ticks=(0,),points=proof.SIGNED_BLOOM_PROBES)[0]
+    row=data["probes"]["signed-linear-bloom"]
+    rgba=proof._pixel(signed_image,*row["xy"])
+    assert row["media_rgba"]==rgba and rgba[0]<-.5 and rgba[3]==1.
+    with pytest.raises(ValueError,match="unclamped"):
+        proof._compare_rgba(rgba,(0.,*rgba[1:]),"unclamped")
 
 
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):

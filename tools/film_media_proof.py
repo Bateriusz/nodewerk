@@ -65,7 +65,20 @@ def zero_gain_source():
     return graph
 
 
+def signed_bloom_source():
+    """A finite negative bloom arm whose raw RGB must cross zero without Reinhard."""
+    graph=stress_source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"][0]["emission"]=[100,0,0]
+    p["effects"]["bloom"].update(radius=0,intensity=-1.)
+    del p["effects"]["tonemap"]
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
 STRESS_PROBES={"sky":(4,4),"finite-reinhard":(74,27),"resolved-thin":(15,27)}
+SIGNED_BLOOM_PROBES={"sky":(4,4),"signed-linear-bloom":(74,27)}
 
 
 def _pixel(image,x,y):
@@ -91,15 +104,23 @@ def compare_cpu(graph,ticks=TICKS,points=None):
         probes={}
         for name,(x,y) in (PROBES if points is None else points).items():
             va,vb=_pixel(a,x,y),_pixel(b,x,y)
-            probes[name]={"xy":[x,y],"media_rgb":va[:3],"plain_rgb":vb[:3],
+            probes[name]={"xy":[x,y],"media_rgba":va,"plain_rgba":vb,
                           "opaque_first_depth":z[y*SIZE[0]+x] if math.isfinite(z[y*SIZE[0]+x]) else None}
-        if points is None and (probes["sky"]["media_rgb"]!=probes["sky"]["plain_rgb"] or
-                max(abs(a-b) for a,b in zip(probes["foreground"]["media_rgb"],
-                    probes["foreground"]["plain_rgb"],strict=True))<.25 or
+        if points is None and (probes["sky"]["media_rgba"][:3]!=probes["sky"]["plain_rgba"][:3] or
+                max(abs(a-b) for a,b in zip(probes["foreground"]["media_rgba"][:3],
+                    probes["foreground"]["plain_rgba"][:3],strict=True))<.25 or
                 probes["off-axis"]["opaque_first_depth"] is None):
             raise ValueError("the media proof lost its observable miss, emission or opaque controls")
         result.append((a,b,{"tick":tick,"work":asdict(work),"probes":probes}))
     return result
+
+
+def _compare_rgba(expected, observed, label):
+    delta=max(abs(x-y) for x,y in zip(observed,expected,strict=True))
+    if (not all(map(math.isfinite,(*observed,*expected))) or delta>MEDIA_ABS_TOL
+            or observed[3]!=expected[3]):
+        raise ValueError(f"native media probe {label} differs by {delta}: {observed} vs {expected}")
+    return delta
 
 
 def _native_arm(root,template,dxc,graph,*,build,ticks,points=None):
@@ -139,9 +160,7 @@ def _native_arm(root,template,dxc,graph,*,build,ticks,points=None):
         for label,p in expected["probes"].items():
             x,y=p["xy"]
             observed=struct.unpack_from("<4f",raw,16*(y*SIZE[0]+x))
-            delta=max(abs(x-y) for x,y in zip(observed,(*p["media_rgb"],1.),strict=True))
-            if not all(map(math.isfinite,observed)) or delta>MEDIA_ABS_TOL:
-                raise ValueError(f"native media probe {label}/{tick} differs by {delta}: {observed} vs {p}")
+            delta=_compare_rgba(p["media_rgba"],observed,f"{label}/{tick}")
             p.update(actual_rgba32f=observed,max_abs_delta=delta)
         expected.update(capture_sha256=sha256(raw).hexdigest(),
                         gpu_frame_ms=profiles[0]["total"]["ms"])
@@ -160,12 +179,17 @@ def native(root,template,dxc):
     stress=_native_arm(root/"precision",template,dxc,stress_source(),build=shared,ticks=(0,),points=STRESS_PROBES)
     canonical=_native_arm(root/"canonical-zero-gain",template,dxc,zero_gain_source(),build=shared,
                           ticks=(0,),points=STRESS_PROBES)
+    signed=_native_arm(root/"signed-bloom-no-tone",template,dxc,signed_bloom_source(),build=shared,
+                       ticks=(0,),points=SIGNED_BLOOM_PROBES)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
-            probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgb"][2]<.2 or
-            abs(probes["sky"]["actual_rgba32f"][0]-probes["sky"]["plain_rgb"][0])>1e-5):
+            probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgba"][2]<.2 or
+            abs(probes["sky"]["actual_rgba32f"][0]-probes["sky"]["plain_rgba"][0])>1e-5):
         raise ValueError("native precision fixture lost the high-HDR, thin or dry witness")
     if canonical["frames"][0]["probes"]["finite-reinhard"]["actual_rgba32f"][0]<.999:
         raise ValueError("canonical disabled bloom did not preserve the unclipped HDR witness before tone mapping")
+    signed_red=signed["frames"][0]["probes"]["signed-linear-bloom"]["actual_rgba32f"][0]
+    if signed_red>=-.5:
+        raise ValueError("the signed bloom witness did not preserve negative raw radiance")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
-            **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical}
+            **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed}
