@@ -77,22 +77,22 @@ def comparison(old, new, out):
 
 def encode_clips(graph, output, cache):
     import subprocess
-    for stem, begin in (("astrolabe",4.5),("the_gilt_leaf",21.10),
-                        ("the_violet_arcade",138.0),("after_the_threshold",160.0)):
-        ticks=[tick(begin)+i*6000 for i in range(16)]
-        missing=[t for t in ticks if not target(cache,320,t).is_file()]
-        if missing:project.capture(graph,cache,320,missing)
+    for stem, begin, count in project.REFERENCE_CLIPS:
+        ticks=project.reference_ticks(begin,count)
+        width=project.REFERENCE_WIDTH
+        missing=[t for t in ticks if not target(cache,width,t).is_file()]
+        if missing:project.capture(graph,cache,width,missing)
         with (output/(stem+".mp4")).open("wb") as out:
             subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-f","image2pipe",
-                "-vcodec","png","-framerate","8","-i","pipe:0","-an","-vcodec","libx264",
+                "-vcodec","png","-framerate",str(project.REFERENCE_FPS),"-i","pipe:0","-an","-vcodec","libx264",
                 "-threads","1","-pix_fmt","yuv420p","-crf","17","-preset","fast",
                 "-movflags","frag_keyframe+empty_moov","-f","mp4","pipe:1"],
-                input=b"".join(target(cache,320,t).read_bytes() for t in ticks),stdout=out,check=True)
+                input=b"".join(target(cache,width,t).read_bytes() for t in ticks),stdout=out,check=True)
 
 if __name__=='__main__':
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('graph',type=Path);a.add_argument('output',type=Path)
     a.add_argument('--compare-r4', type=Path, help='optional owner-played R4 prepared parent for same-score-time comparison')
-    a.add_argument('--clips',action='store_true',help='also render and encode four MP4 extracts (requires ffmpeg)');a.add_argument('--frames',type=Path);args=a.parse_args()
+    a.add_argument('--clips',action='store_true',help='also render and encode five MP4 extracts (requires ffmpeg)');a.add_argument('--frames',type=Path);args=a.parse_args()
     with tempfile.TemporaryDirectory() as work:
         cache=args.frames or Path(work);cache.mkdir(parents=True,exist_ok=True)
         render(args.graph,cache);compose(cache,args.output)

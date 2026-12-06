@@ -24,6 +24,22 @@ SCORE = 'nw26.song.json'
 BLOCKS = tuple(f'sopho-b-control-{i:02}.json' for i in range(10))
 SCORE_SHA = 'a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a'
 END, RATE = 10939392, 48000
+REFERENCE_FPS, REFERENCE_WIDTH = 8, 320
+# Presentation clock, inclusive first frame, count. Never fit a short clip
+# to a cue label: cover the performance on both sides of the actual beat.
+REFERENCE_CLIPS = (
+    ('astrolabe', 216000, 16),
+    ('the_gilt_leaf', 1012800, 16),
+    ('still_life', 4698000, 114),
+    ('the_violet_arcade', 6648000, 63),
+    ('after_the_threshold', 7656000, 70),
+)
+
+
+def reference_ticks(begin, count):
+    step = RATE // REFERENCE_FPS
+    return tuple(range(begin, begin + count * step, step))
+
 # Presentation cue ticks; action ticks legitimately differ after transport turns.
 CUES = {'first_signal':7248,'transit':399360,'impact':1046400,'first_contact':2598720,
         'signal_reply':3504480,'held_pulse':4667520,'recovery':5705280,
@@ -151,6 +167,78 @@ def inspect(path):
                 score_sha256=SHA(film.score),pulse_speeds_m_per_second=[round(x,4) for x in speeds],
                 freeze_ticks=[4848000,4992000],reverse_ticks=[4992000,5184000],original_titles=len(film.titles))
 
+
+
+def corridor_grounding(path):
+    """Certify the visible outsole support against the original solid runner."""
+    from itertools import product
+    import math
+    import nw13_film as film
+    import nw13_geometry as geometry
+    import nw13_scene as scene_api
+    from nw13_render import invert_matrix
+
+    clip = next(c for c in load(path).clips if c.target == 'after_the_threshold.nwgraph')
+    doc, root = picture(clip)
+    (_, recipes, _, scene, settings, _), _, _ = film.admit_film(doc,root)
+    timeline = film.film_timing(scene,settings)[0]
+    outsole = recipes[scene.objects['comet_l_outsole'].geometry]
+    base, bevel = outsole['children']
+    require(outsole['operator']=='nw.geom.intersection' and base['operator']=='nw.geom.box'
+            and bevel['operator']=='nw.geom.rotate' and bevel['parameters']['axis']=='z'
+            and bevel['children'][0]['operator']=='nw.geom.box', 'outsole witness needs clipped-box geometry')
+    ax,ay,az = base['parameters']['half_extents']
+    bx,by,bz = bevel['children'][0]['parameters']['half_extents']
+    angle = math.radians(bevel['parameters']['degrees'])
+    u,v = math.cos(angle),math.sin(angle)
+    # Intersect the actual editable box half-planes and extrude their common Z
+    # interval. An affine transform reaches its minimum Y at one of these
+    # true vertices, not a corner of a larger conservative shoe AABB.
+    face = [(-ax,-ay),(ax,-ay),(ax,ay),(-ax,ay)]
+    for nx,ny,limit in ((u,v,bx),(-u,-v,bx),(-v,u,by),(v,-u,by)):
+        out = []
+        for a,b in zip(face,face[1:]+face[:1]):
+            l,r = (nx*x+ny*y-limit for x,y in (a,b))
+            if l <= 0: out.append(a)
+            if l*r < 0: out.append(tuple(x+(y-x)*l/(l-r) for x,y in zip(a,b)))
+        face = out
+    vertices = [(x,y,z) for (x,y),z in product(face,(-min(az,bz),min(az,bz)))]
+    require(len(vertices)>=8 and all(abs(geometry.evaluate_node(outsole,p))<1e-10 for p in vertices),
+            'outsole witness is not on the reconstructed solid')
+
+    runner = scene.objects['woven_runner']
+    plane = runner.local_matrix(0)
+    inverse = invert_matrix(plane)
+    carpet = recipes[runner.geometry]
+    box = geometry.bounds_node(carpet)
+    require(carpet['operator']=='nw.geom.box' and all(plane[i][j]==0 for i in range(3)
+            for j in range(3) if i!=j), 'runner must be a static horizontal solid')
+    top = scene_api.transform_point(plane,box.maximum)[1]
+    require(abs(top-.035)<1e-10, 'the original runner must not be reprofiled to hide footing')
+    feet = {k:[scene.objects[f'{k}_{side}_outsole'] for side in ('l','r')] for k in ('comet','b')}
+    require(all(recipes[o.geometry]==outsole for shoes in feet.values() for o in shoes), 'expected the actual four outsoles')
+    samples = {}
+    supports = {k:float('inf') for k in feet}
+    for tick in range(clip.start,clip.end,RATE//8):
+        action = timeline.at(clip.local_start+tick-clip.start)['action_tick']
+        for who,shoes in feet.items():
+            spans = []
+            for shoe in shoes:
+                transform = scene_api.world_matrix(scene,shoe.id,action)
+                points = [scene_api.transform_point(transform,p) for p in vertices]
+                signed = min(geometry.evaluate_node(carpet,scene_api.transform_point(inverse,p))*runner.scale[1]
+                             for p in points)
+                lower,upper = min(p[1] for p in points)-top,max(p[1] for p in points)-top
+                require(min(signed,lower)>0, f'{shoe.id} enters the actual corridor runner at {tick}')
+                supports[who] = min(supports[who], lower)
+                spans.append([signed,lower,upper])
+            if tick in (7584000,7680000,7728000,7770000,7776000,7848000,7968000,8064000):
+                samples.setdefault(str(tick),{})[who] = spans
+    for tick in (7584000,7680000,7728000,7770000):
+        pair = samples[str(tick)]['comet']
+        require(max(row[1] for row in pair)<.020, 'both standing outsoles need near support')
+    return {'runner_top':top,'minimum_clearance':supports,'supports_at_score_ticks':samples,
+            'probes_per_second':8,'actual_outsole_vertices':len(vertices)}
 
 def capture(path, output, width, ticks):
     from PIL import Image

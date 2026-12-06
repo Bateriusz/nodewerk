@@ -164,7 +164,7 @@
     "mercury_exchange.nwgraph": "555cc5bb5a675f9212a4767adc40c962e86a06387c8e0829969074f6b5b4f655",
     "still_life.nwgraph": "b7daf057212b5d4a0831fcf769b155a5d798bc3c81cda37421d20c53eb74501d",
     "the_violet_arcade.nwgraph": "7b4e4acc830270389790b002c1aa5e2cd6d9522a429f98ee7bda81b7963c91dc",
-    "after_the_threshold.nwgraph": "1642b8b72944c8acfe08ba1b8744f58c1ce6bf99e832ec0d27794e485628d26d",
+    "after_the_threshold.nwgraph": "e43d0e1448b55cec8de2d297b6b59c1f646b3487774cea80fe3bfc96cb726d10",
     "last_guest.nwgraph": "51516f05d7ace0068829ec73ceedb5ca0d7bf1c2181d175b25d1f71f3af49d11",
     "the_register.nwgraph": "30a9d9dabaf4e77d51c9c8c11b1945bc7d8abd36d7a81778df59fdb02b072ce6",
     "letterpress.json": "25f0f7be62d4fc0140147c5fe24d39f3df0a6e457c0896013dde4e4d48dd1004"
@@ -173,8 +173,8 @@
     "edits": "Studio save/reopen of costume and head, material, cue and FOV in child 7; changed scene table 6 only. Separate station edit on bridge hair; original whole-film package recovered.",
     "studio_and_cli": {
       "intact": {
-        "nwp": "b2ea7437738865ec69a3ee94d667624cdb970bfe3e10d06c3a2bd15aab06d704",
-        "bytes": 6982487,
+        "nwp": "14a3345cf20cec3109bcbf305ade182488585b7c4f54dc4845a936d1458cfc93",
+        "bytes": 7031367,
         "scenes": [
           "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
           "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
@@ -183,7 +183,7 @@
           "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
           "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
           "5f4fc5d48602e7cc506bdc877a6b11046784f63747ae52b7d443a40a49a4bc8c",
-          "2e95c58612868ced982b828e643c1687c77cabb0981fa521539a9fb86ea2a2ad",
+          "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
           "8a246ae99e629b8d7c366e82774b0d3af938f0bf3cae6e2bb5accc1f90b9ca48",
           "b74fe34029b27ebf80687be1befa965aacd207bf1743097f8c7e6c18292e985a"
         ],
@@ -202,8 +202,8 @@
         "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
       },
       "edited": {
-        "nwp": "ba997ea74ef25ac3303105482a9de4bd3793af5a02d567577c229b6ace08c335",
-        "bytes": 6982487,
+        "nwp": "3165a941a48fc1b56f7a2c6fa719db46bd356598fc409efbc459f4980ea98688",
+        "bytes": 7031367,
         "scenes": [
           "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
           "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
@@ -212,7 +212,7 @@
           "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
           "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
           "e32df511d539733470a4bbaaac7f1c1efb91456f584d64a638a2225b778b8083",
-          "2e95c58612868ced982b828e643c1687c77cabb0981fa521539a9fb86ea2a2ad",
+          "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
           "8a246ae99e629b8d7c366e82774b0d3af938f0bf3cae6e2bb5accc1f90b9ca48",
           "b74fe34029b27ebf80687be1befa965aacd207bf1743097f8c7e6c18292e985a"
         ],
@@ -231,8 +231,8 @@
         "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
       },
       "restored": {
-        "nwp": "b2ea7437738865ec69a3ee94d667624cdb970bfe3e10d06c3a2bd15aab06d704",
-        "bytes": 6982487,
+        "nwp": "14a3345cf20cec3109bcbf305ade182488585b7c4f54dc4845a936d1458cfc93",
+        "bytes": 7031367,
         "scenes": [
           "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
           "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
@@ -241,7 +241,7 @@
           "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
           "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
           "5f4fc5d48602e7cc506bdc877a6b11046784f63747ae52b7d443a40a49a4bc8c",
-          "2e95c58612868ced982b828e643c1687c77cabb0981fa521539a9fb86ea2a2ad",
+          "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
           "8a246ae99e629b8d7c366e82774b0d3af938f0bf3cae6e2bb5accc1f90b9ca48",
           "b74fe34029b27ebf80687be1befa965aacd207bf1743097f8c7e6c18292e985a"
         ],
@@ -260,7 +260,7 @@
         "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
       }
     },
-    "bridge_station_edited_nwp_sha256": "46bb30a2c04a7299089c946df04486b122cd6933b230c91d1f57cfbf9d077576"
+    "bridge_station_edited_nwp_sha256": "de6a431bf1aed4484ff8dc1e16d5b4396d8353c57f35204dfb1cd30e66ab1f2f"
   },
   "audio_native": {
     "format": "PCM16LE 48 kHz stereo",
@@ -271,8 +271,8 @@
   "optional_inline_dxr": {
     "default_backend": "common",
     "hardware": "not_run",
-    "common_sha256": "b2ea7437738865ec69a3ee94d667624cdb970bfe3e10d06c3a2bd15aab06d704",
-    "sidecar_sha256": "6351a78508f09e8fd1de77483c6280a17ed2d5230d1d048ea1797157d99f6dc0",
+    "common_sha256": "14a3345cf20cec3109bcbf305ade182488585b7c4f54dc4845a936d1458cfc93",
+    "sidecar_sha256": "2d5519ce055ad76bd999ad0475040376353ff3c4a9818a53cac1f477fd38990d",
     "comparison_tick": 7788000,
     "comparison_cue": {
       "index": 7,
@@ -288,16 +288,58 @@
   },
   "reference_images": {
     "before-after": "7a28cc585bd91428a750ab3d9072c6db465a38379a4f53cd3f5b04d4ce9846c7",
-    "storyboard": "b5e1c367c1acc878951b7cff00d9659050bf2d5d2f0374e034a0bb8d1c3b81bb",
-    "motion": "284a0c9eb45581f9e77f61986653580ea3a6a0ccb21f9e990af6d0ec9bc8979e",
+    "storyboard": "b3a8435d7fb7ef1b9b121fc4e82739d008367845c76d97cc3aa0a8973f8698bc",
+    "motion": "ab5ccf5d2e58e99122c76add50b4697cb0a567fe79009394892a8af882aaf361",
     "portrait": "921aadc565ae75f8b029e265894e66ce2d0c8b17671222e2ca61782c1973c53a",
     "exit-cue": "1369274f44038b7ba4b5f15399b19bf1f99c94ac3b36214399b4a827fdb2f405"
   },
-  "motion": "Four individually source-bound 8 fps clips: see motion.json. Encoder-dependent evidence, never runtime inputs.",
+  "motion": "Five source-bound silent 8 fps excerpts. Continuous witnesses span the Still Life hold/rewind/resume, the independent escape crossing and aftermath, and the mirror-corridor posture reversal. See motion.json for exact presentation samples and RGB frame checks; these references are never runtime inputs.",
   "tested_engine_source": {
     "pr": "https://github.com/Bateriusz/nodewerk/pull/105",
     "revision": "4e0a3f56a75ec8950313df780ecac9de5dd3fecb",
     "tree": "f839cde6d7652a92c3b2ea4d8bc45bdbd6e1e333",
     "note": "Inputs include the canonical unused tracked inverse from NW-39. Windows qualification for this film is always on the exact sample PR head."
+  },
+  "corridor_grounding": {
+    "geometry": "Original static woven runner and its raised weft; only editable actor pose curves changed.",
+    "runner_top": 0.035,
+    "minimum_signed_vertical_clearance_against_runner": {
+      "comet": 0.008622279455523213,
+      "b": 0.0077284816020488645
+    },
+    "min_clearance_including_conservative_raised_weft_bounds_192_hz": {
+      "comet": 0.0022,
+      "b": 0.001006962
+    },
+    "baseline_upper_bounds_at_161_875": {
+      "l": 0.02195362547891315,
+      "r": 0.021474128931733425
+    },
+    "corrected_contact_at_161_875": [
+      [
+        0.014660333606591714,
+        0.014660333606591712,
+        0.05727970451651071
+      ],
+      [
+        0.008622349785213316,
+        0.008622349785213312,
+        0.056800207969330996
+      ]
+    ],
+    "corrected_contact_at_166": [
+      [
+        0.00960002812222018,
+        0.009600028122220175,
+        0.2132663276722607
+      ],
+      [
+        0.04648811206051248,
+        0.04648811206051247,
+        0.24710154845688811
+      ]
+    ],
+    "columns": "SIGNED_DISTANCE_TO_RUNNER, LOWEST_VERTEX_MINUS_RUNNER_TOP, HIGHEST_VERTEX_MINUS_RUNNER_TOP",
+    "clip": "evidence/after_the_threshold.mp4"
   }
 }
