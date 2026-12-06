@@ -3707,6 +3707,8 @@ def compile_package(
             film_options = dict(thread_group=shader_thread_group, dispatch_groups=dispatch_groups,
                                 width=image_width, height=image_height)
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
+            if film_data[3].film_solid_surfaces:
+                raise ValueError("solid-surface fields require the ordinary linked-film export")
             feedback = nw13_film.history.read_feedback(document)
             if generated_shaders_override is None:
                 if feedback is not None:

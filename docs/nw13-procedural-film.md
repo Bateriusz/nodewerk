@@ -460,3 +460,55 @@ recorded only as observed.
 | Mesh shader, SER, OMM and Micro-Mesh | adoption status recorded per technique and workload |
 | real display/audio alignment | pending; use the NW-12 physical validation path |
 
+
+
+## Optional color and bump for ordinary solids
+
+In the film node's `production` JSON, the versioned `solid_surface`
+option binds source controls to an existing solid material ID. Edit the
+child in Studio, save it, reopen the parent and export the ordinary linked
+film. For example, with a solid material named `plaster`:
+
+```json
+{
+  "solid_surface": {
+    "version": 1,
+    "materials": {
+      "plaster": {
+        "color": {
+          "axes": [[1, 0, 0], [0, 1, 0]],
+          "phase": [0.5, 0.5],
+          "low": [0.25, 0.24, 0.21],
+          "high": [0.85, 0.39, 0.2]
+        },
+        "bump": {
+          "axes": [[1.25, 0, 0], [0, 1.5, 0]],
+          "phase": [0.625, 0.5],
+          "height": -0.12
+        }
+      }
+    }
+  }
+}
+```
+
+Include color, bump, or both. Each projection maps the local solid point
+to two phases in periods; changing a row's scale changes spacing. The
+periodic cell has a smooth boundary; color interpolates linear RGB
+endpoints, and signed bump height perturbs only the shading normal.
+Height is a world-distance scalar; the actual world-to-local inverse
+maps the field derivative back to the world tangent plane. A zero bump
+height has no shading effect. Neither channel changes opacity, hit,
+depth, silhouette, geometry, occlusion rays, reflection direction, cut
+or audio. Nonuniform and reflected static ancestry are supported when
+a canonical prepared inverse and safe binary32 phase/gradient bounds
+are available.
+
+Supported for stateless ordinary linked-film Common solids. It is not
+a texture operator, a portable material graph interface, an animation
+of the transform, or a displacement. Unsupported profiles, tracked
+ancestors and optional patterned DXR/DLSS builds fail explicitly.
+Existing objects without these controls and existing optional paths
+do not enable new rendering behavior. See the [editable qualification
+fixture](../fixtures/release-samples/solid-surface/) and [independent
+archive verification](ci/editable-release-samples.md).

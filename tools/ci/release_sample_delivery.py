@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import film_solid_surface
 import nw03_compiler
 import nw20_composition
 import nw20_whole_film
@@ -146,6 +147,117 @@ def describe(slug,target,film,image,report):
     for key,value in fields.items():
         need(key in report and same(value,report[key]),"compiler/embedded/author disagreement: "+key)
     return fields
+def declares_pattern(film):
+    # Source-derived opt-in. Never infer it from the optional compiled slot or
+    # a claim in a producer report: a stale shader could suppress that check.
+    for clip in film.clips:
+        parsed,issues=nw03_compiler.parse_graph_text(clip.graph,source_name=clip.target)
+        need(parsed is not None and not issues,"invalid authored linked child")
+        for root in nw03_compiler._reachable_shader_roots(parsed):
+            if root.operator_id!="nw.shader.film":
+                continue
+            production=film_solid_surface.strict_production(root.params["production"][0])
+            if film_solid_surface.KEY in production:
+                rows=production[film_solid_surface.KEY]["materials"]
+                if any("color" in row or ("bump" in row and row["bump"]["height"]!=0) for row in rows.values()):
+                    return True
+    return False
+
+def pattern_program(source, image):
+    """Run only with the separately authenticated exact shipping compiler."""
+    document=nw03_compiler.load_graph(source)
+    film=nw20_composition.read(document)
+    raw=embedded_package(image)
+    model=nwp_package.decode_package(raw,allow_dev=False)
+    atlas=nw20_whole_film.overlay_atlas(film,EXTENT)
+    resources,params,init,frame,root,shaders,_=nw20_whole_film.lower_program(document,film,atlas,EXTENT)
+    cases=[(slot,shader) for slot,shader in enumerate(shaders,1)
+           if shader.entry_point=="CSMain" and film_solid_surface.MARKER in shader.hlsl]
+    need(bool(cases)==declares_pattern(film),"authored patterned primary was not emitted")
+    if not cases:
+        return []
+    need(model.capability.toolchain_dxc_version=="1.8.2407.7" and
+         model.capability.toolchain_identity=="dxc:1.8.2407.7","unexpected Windows DXC for patterned proof")
+    need(list(model.resources)==resources and list(model.parameters)==params and
+         list(model.frame)==frame and list(model.initialization)==init and
+         list(model.root_signatures)==[root] and model.audio_song==film.score,
+         "patterned film's embedded scene, root, resource, timing or dispatch disagrees with source")
+    need(len(model.shaders)==len(shaders),"patterned film shader inventory disagrees with source")
+    # Index by the canonical dispatch references and require every native
+    # entry and binding descriptor to match. Do not select by an archive name.
+    for slot,(actual,want) in enumerate(zip(model.shaders,shaders,strict=True),1):
+        need(actual==nwp_package.ShaderRecord(slot,want.entry_point,want.target,actual.blob,1,want.family,*want.thread_group),
+             f"patterned film's shader slot {slot} has wrong order, entry, model or binding")
+    ordinals={}
+    for shader in shaders:
+        key=shader.hlsl_sha256,shader.entry_point,shader.target
+        ordinals.setdefault(key,len(ordinals))
+    return [dict(slot=slot,ordinal=ordinals[(sh.hlsl_sha256,sh.entry_point,sh.target)],hlsl=sh.hlsl)
+            for slot,sh in cases]
+
+
+def replay_patterns(root,ident,source,player,work,replay,slug):
+    sdk=work/"shipping"
+    # Checked commit IDs are hashes fixed by identity(), not an archive ref.
+    rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
+    try:
+        need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong replay checkout")
+        # Strip the potentially ambient Python/module paths and git credentials
+        # from this independently staged lowering process.
+        env={key:os.environ[key] for key in ("PATH","TMPDIR","LANG","LC_ALL") if key in os.environ}
+        env["PYTHONDONTWRITEBYTECODE"]="1"
+        result=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
+                 "_pattern-program","--source",str(source),"--image",str(player)],
+                cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+        candidates=json.loads(result.stdout)
+    finally:
+        rs.git(root,"worktree","remove","--force",str(sdk))
+    if slug==rs.SOLID_SURFACE_FIXTURE:
+        need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
+    need(bool(candidates),"source-selected patterned film lacks an independently lowered primary")
+    model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
+    for row in candidates:
+        slot=row["slot"]
+        need(type(slot) is int and 0<slot<=len(model.shaders) and model.shaders[slot-1].shader_id==slot,
+             "patterned primary slot is absent")
+        receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=model.shaders[slot-1].blob)
+        print("Patterned primary replay",slug,"slot",slot,json.dumps(receipt,sort_keys=True),flush=True)
+    if slug==rs.SOLID_SURFACE_FIXTURE:
+        fixture_pattern_negatives(model,candidates,replay)
+    print("Independently matched patterned primary slots",slug,[row["slot"] for row in candidates],
+          "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
+
+def fixture_pattern_negatives(model,candidates,replay):
+    from dataclasses import replace
+    slots=[s for s in model.shaders if s.entry_point=="CSMain"]
+    need(len(slots)==5 and [c["slot"] for c in candidates]==[s.shader_id for s in (*slots[:3],slots[4])],
+         "wrong patterned fixture clip/primary order")
+    tables=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    need(len(tables)==5 and tables[:4]==[tables[0]]*4,"fixture color/bump controls do not have the same NFS1")
+    first=candidates[0]
+    slot=first["slot"]-1
+    prep=next(s for s in model.shaders if s.entry_point=="FilmPrepare")
+    for label,wrong in zip(("color","bump","stale-stock","wrong-entry"),(*slots[1:4],prep),strict=True):
+        # Exercise only private negative packages, never modified or uploaded
+        # archives. These are real Windows programs from this actual same-run
+        # artifact, with valid package integrity and unchanged dispatch.
+        records=list(model.shaders)
+        records[slot]=replace(records[slot],blob=wrong.blob)
+        reencoded=nwp_package.encode_package(replace(model,shaders=records))
+        mutated=nwp_package.decode_package(reencoded,allow_dev=False)
+        need((mutated.parameters,mutated.frame,mutated.initialization,mutated.audio_song,mutated.root_signatures,mutated.resources)
+             ==(model.parameters,model.frame,model.initialization,model.audio_song,model.root_signatures,model.resources),
+             "invalid same-scene negative fixture")
+        try:
+            replay.verify(hlsl=first["hlsl"],slot=first["ordinal"],actual_dxil=mutated.shaders[slot].blob)
+        except ValueError as exc:
+            expected = ("not the scheduled Common primary entry" if label=="wrong-entry"
+                        else "sealed primary differs from independently compiled program")
+            need(expected in str(exc),f"wrong patterned negative failure ({label}): {exc}")
+        else:
+            raise ValueError(f"patterned shader replay unexpectedly accepted {label} control")
+    print("Independent same-scene patterned controls rejected: color, bump, stale-stock, wrong-entry",flush=True)
+
 def markers(fields):
     end=fields["score_end"]; n=fields["clip_count"]
     common=[f'NW_FILM_ASSETS=verified cues:{n} titles:{fields["title_count"]} score_end:{end} presentation_end:{end}',
@@ -186,7 +298,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         z.writestr(slug+".exe",image); z.writestr("OPEN.md",GUIDE.format(slug).encode())
         z.writestr("composition.json",report); z.writestr("receipt.json",(json.dumps(evidence,sort_keys=True,indent=2)+"\n").encode())
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
-def verify_one(root,slug,target,ident,archive,work,config):
+def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
@@ -204,6 +316,8 @@ def verify_one(root,slug,target,ident,archive,work,config):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
+        if replay is not None and (slug==rs.SOLID_SURFACE_FIXTURE or declares_pattern(film)):
+            replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug)
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
     # Setup ran on the qualified merge, export will run in the event head.
@@ -241,9 +355,18 @@ def run(command,plan,root,output,dxc=None):
         if command=="verify":inventory.add("ci-payload.json")
         need(output.is_dir() and {p.name for p in output.iterdir()}==inventory and
              all(p.is_file() and not p.is_symlink() for p in output.iterdir()),"wrong selected sample artifact inventory")
-        for slug,target in sorted(targets.items()):
-            with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
-                verify_one(root,slug,target,ident,output/(slug+"-fhd.zip"),Path(temp),cfg)
+        from contextlib import nullcontext
+        if command=="verify":
+            from solid_surface_shader_verify import SolidSurfaceReplay
+            check_shaders=SolidSurfaceReplay()
+        else:
+            check_shaders=nullcontext(None)
+        with check_shaders as replay:
+            for slug,target in sorted(targets.items()):
+                with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
+                    verify_one(root,slug,target,ident,output/(slug+"-fhd.zip"),Path(temp),cfg,replay=replay)
+            if replay is not None and replay.compile_count:
+                print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
     else:
         for slug,target in sorted(targets.items()):
             with tempfile.TemporaryDirectory(prefix="nw32-preflight-") as temp:
@@ -251,6 +374,13 @@ def run(command,plan,root,output,dxc=None):
     label="editable graph/score closure only; no native execution" if command=="preflight" else HOST
     print("Release sample "+command+": "+", ".join(sorted(targets))+"; "+label)
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=="_pattern-program":
+        probe=argparse.ArgumentParser(description="Internal independent exact shipping-source lowering")
+        probe.add_argument("--source",type=Path,required=True)
+        probe.add_argument("--image",type=Path,required=True)
+        args=probe.parse_args(sys.argv[2:])
+        print(json.dumps(pattern_program(args.source,args.image.read_bytes()),separators=(",",":")))
+        return
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("command",choices=["preflight","build","verify"])
     parser.add_argument("--out",type=Path,required=True);parser.add_argument("--dxc",type=Path)
     args=parser.parse_args();plan=rs.load(os.environ["PLAN"]);check(plan)

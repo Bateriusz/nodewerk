@@ -12,6 +12,7 @@ import film_effects
 import film_media
 import film_resources
 import film_surfaces
+import film_solid_surface
 import film_scene_table as scene_table
 import nw13_geometry as geometry
 import nw13_history as history
@@ -198,7 +199,7 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 def section_scene_inputs(document,root):
     tree,recipes=graph_geometry(document,root)
-    settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
+    settings=film_solid_surface.strict_production(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
     if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
         geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
                                             float(settings["rendering"]["max_distance"]),
@@ -290,6 +291,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("the selected feedback must bind this exact film root")
     if dispatch.composition_output and (feedback is not None or emitter is not None):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
+    scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, bounds, epsilon, feedback, emitter)
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     if dispatch.composition_output and scene.film_surfaces and scene.film_surfaces["screen"]:
@@ -301,6 +303,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
         workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy,
                                           composition_output=dispatch.composition_output)
+        workload=film_solid_surface.admit_work(scene,rendering,workload,film_resources.policy(rendering))
         import film_numeric
         # The configured scene-table envelope also bounds the offline camera
         # proof's record-sized work units; not a limit on authored shot count.
@@ -850,7 +853,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
     source=film_media.specialize(source,scene.film_media)
-    return film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
+    source=film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
+    return film_solid_surface.specialize(source,scene)
 
 
 def reconstruction_jitter_source():
@@ -875,6 +879,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
         raise ValueError("analytic surface reconstruction guides not implemented")
+    if film_solid_surface.MARKER in source:
+        raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     if "#define MEDIA_COUNT " in source:
         raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")
     if "#define RAY_SAMPLES " not in source:
@@ -1091,7 +1097,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media")
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:

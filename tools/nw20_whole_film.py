@@ -275,24 +275,11 @@ def linked_overlay(film, extent, reference):
     return overlay
 
 
-def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
-                  render_extent=(WIDTH,HEIGHT),stats=None):
-    require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+def lower_program(document,film,atlas,render_extent):
+    """Deterministic ordinary scene and frame lowering, without invoking DXC."""
     width,height=render_extent
-    binary=compiler.resolve_dxc(dxc)
-    if not binary:
-        raise compiler.CompilerError("whole-film export requires offline DXC")
-    version=compiler.query_dxc_version(binary)
-    pin=compiler.load_pinned_dxc_version(ROOT)
-    if not allow_unpinned_dxc and pin not in version:
-        raise compiler.CompilerError(f"DXC version {version!r} does not match pinned {pin!r}")
-    identity=document.semantic_identity()
-    if identity.is_test:
-        raise compiler.CompilerError("whole-film export requires the native canonical graph identity")
-    # A relocation does not change compiled content for the exact shipped
-    # graph. Historical regression/edit probes in its source project keep
-    # their existing qualification checks; independent projects use stock lowering.
-    reference = uses_reference_lowering(document)
+    # Match the existing reference promotion and ordinary portable scene policy.
+    reference=uses_reference_lowering(document)
     resources=[
         gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
         gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
@@ -338,6 +325,29 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[insn for block in blocks for insn in (*block,*titles)]
+
+    return resources,parameters,init,frame,selected,generated,maximum
+
+
+def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
+                  render_extent=(WIDTH,HEIGHT),stats=None):
+    require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+    width,height=render_extent
+    binary=compiler.resolve_dxc(dxc)
+    if not binary:
+        raise compiler.CompilerError("whole-film export requires offline DXC")
+    version=compiler.query_dxc_version(binary)
+    pin=compiler.load_pinned_dxc_version(ROOT)
+    if not allow_unpinned_dxc and pin not in version:
+        raise compiler.CompilerError(f"DXC version {version!r} does not match pinned {pin!r}")
+    identity=document.semantic_identity()
+    if identity.is_test:
+        raise compiler.CompilerError("whole-film export requires the native canonical graph identity")
+    # A relocation does not change compiled content for the exact shipped
+    # graph. Historical regression/edit probes in its source project keep
+    # their existing qualification checks; independent projects use stock lowering.
+    reference = uses_reference_lowering(document)
+    resources,parameters,init,frame,selected,generated,maximum=lower_program(document,film,atlas,render_extent)
 
     # One compilation transaction; reusable identical entry/source pairs
     # compile once, against a scoped deterministic DXC/cache identity.
