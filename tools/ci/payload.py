@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 from release_samples import ROLE as EDITABLE_SAMPLES_ROLE
-from product_plan import WHOLE_FILM_ROLE, check, digest
+from product_plan import FILM_DXR_ROLE, SECTION_LOFT_ROLE, WHOLE_FILM_ROLE, check, digest
 FILE = "ci-payload.json"
 NW23_ATTEMPT_ROLES={"nw23-dxr-windows-input.v1","nw23-dxr-verified-comparison.v1"}
 def inventory(root):
@@ -22,7 +22,7 @@ def inventory(root):
 def bind(root,plan,role):
     record={"version":1,"source":plan["revision"],"tree":plan["tree"],"plan":plan["id"],"configuration":role,
             "files":inventory(root)}
-    if role in NW23_ATTEMPT_ROLES | {WHOLE_FILM_ROLE,EDITABLE_SAMPLES_ROLE}:
+    if role in NW23_ATTEMPT_ROLES | {SECTION_LOFT_ROLE,WHOLE_FILM_ROLE,FILM_DXR_ROLE,EDITABLE_SAMPLES_ROLE}:
         run,attempt=(os.environ.get(name,"") for name in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"))
         if any(not re.fullmatch(r"[1-9][0-9]{0,19}",value) for value in (run,attempt)):
             raise ValueError("immutable payload requires an exact run and attempt")

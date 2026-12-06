@@ -1963,6 +1963,10 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       signal: ${{ steps.signal.outputs.digest }}
       signal_id: ${{ steps.uploaded_signal.outputs.artifact-id }}
+      rings: ${{ steps.rings.outputs.digest }}
+      rings_id: ${{ steps.uploaded_rings.outputs.artifact-id }}
+      loft: ${{ steps.loft.outputs.digest }}
+      loft_id: ${{ steps.uploaded_loft.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2001,22 +2005,55 @@ jobs:
         path: build/signal-proof/
         if-no-files-found: error
         retention-days: 7
-    - name: Verify the closed-section control on the ordinary Windows player
+    - name: Build and verify the optional inline-ray comparison on an independent editable graph
+      shell: powershell
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/ci/film_dxr_proof.py stage --player build/rings/rings.exe --ordinary build/signal-export/signal.exe --build-tree build/signal-ninja --directory build/rings-proof
+        exit $LASTEXITCODE
+    - name: Bind the standalone Rings ZIP inventory to this plan and attempt
+      id: rings
+      run: python tools/ci/payload.py seal whole-film-rings-inline-dxr.v1 build/rings-proof
+    - uses: actions/upload-artifact@v4
+      id: uploaded_rings
+      with:
+        name: ${{ format('rings-inline-dxr-{0}-{1}', fromJSON(needs.plan.outputs.plan).revision, github.run_attempt) }}
+        path: build/rings-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Export, edit, restore and capture the closed-section control on actual Common
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       shell: pwsh
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
-        python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja
+        $runtime = (Resolve-Path build/signal-ninja).Path
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/section-control-host --target nodewerk-studio-preview --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
+        python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja --common-reader "$hostExe"
         exit $LASTEXITCODE
-    - name: Publish the verified closed-section EXE, independent NWP and receipt
+    - name: Bind the closed-section delivery to plan, source, run and attempt
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      id: loft
+      run: python tools/ci/payload.py seal whole-film-closed-sections.v1 build/section-loft-proof
+    - name: Publish the closed-section player and both Common readbacks
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      id: uploaded_loft
       uses: actions/upload-artifact@v4
       with:
         name: section-loft-control-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
         path: build/section-loft-proof/
         if-no-files-found: error
         retention-days: 7
-    - name: Acknowledge exact successful Signal proof
+    - name: Acknowledge exact successful Signal and Rings proofs
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof
   windows-film:
@@ -3320,6 +3357,34 @@ jobs:
       run: |
         python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
         python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.rings_id }}
+        path: build/delivered-rings
+        merge-multiple: true
+    - name: Authenticate immutable Rings ZIP and independently lower its editable source
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.rings }}
+      run: |
+        python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
+        python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.loft_id }}
+        path: build/delivered-section-loft
+        merge-multiple: true
+    - name: Independently decode and qualify the exact closed-section player and pixels
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.loft }}
+      run: |
+        python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
+        python tools/section_loft_delivery.py verify build/delivered-section-loft
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
       with:

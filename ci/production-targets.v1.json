@@ -118,6 +118,10 @@
     "fixtures/whole_film/lantern.geometry.json",
     "fixtures/whole_film/lantern.production.json",
     "fixtures/whole_film/lantern.scene.json",
+    "fixtures/whole_film/arc.geometry.json",
+    "fixtures/whole_film/rings.nwgraph",
+    "fixtures/whole_film/arc.production.json",
+    "fixtures/whole_film/arc.scene.json",
     "fixtures/whole_film/signal.nwgraph",
     "fixtures/whole_film/signal.song.json",
     "fixtures/whole_film/sopho-b-control-00.json"

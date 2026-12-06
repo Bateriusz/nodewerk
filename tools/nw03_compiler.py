@@ -1704,6 +1704,15 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
                 )
             continue
         if kind == "string":
+            if node.operator_id=="nw.geom.section_loft" and name=="sections":
+                import section_loft
+                try:
+                    raw=node.params.get(name,[])
+                    if len(raw)!=1:raise ValueError("sections requires one quoted JSON table")
+                    section_loft.parse(raw[0])
+                except ValueError as exc:
+                    diagnostics.append(_diagnostic("invalid_parameter_value",str(exc),
+                        node_id=node.node_id,operator_id=node.operator_id,port_id=name))
             continue
         numeric_values: list[float] = []
         for token in tokens:

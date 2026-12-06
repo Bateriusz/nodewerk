@@ -158,7 +158,7 @@ def test_admitted_editable_routes_and_utf8_paths(tmp_path):
     assert actual==(["partition-fine"]*7+["partition-broad","world","partition-broad","partition-fine",
                                         "partition-fine","partition-broad","partition-broad","world"])
     assert [cases[i]["as_partition_cut_bounds"] for i in (0,7,9,10,11,12,13)]==[4096,0,0,1,1,0,0]
-    assert len(cases[12]["ray_slots"])==2 and (common/"the_cube.nwp").read_bytes()==(optional/"the_cube.nwp").read_bytes()
+    assert len(cases[12]["ray_slots"])==2 and (common/"film.nwp").read_bytes()==(optional/"the_cube.nwp").read_bytes()
     rc=(optional/"cube_assets.rc").read_bytes()
     assert rc==(f'#pragma code_page(65001)\n100 RCDATA "{(optional/"the_cube.nwp").as_posix()}"\n'
                 f'{dxr.PE_ID} {dxr.PE_TYPE} "{(optional/dxr.SIDE).as_posix()}"\n'

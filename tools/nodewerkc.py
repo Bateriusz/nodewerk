@@ -369,12 +369,14 @@ def command_export(args: argparse.Namespace) -> int:
             )
             requested_file = requested_output
         film_exe = False
-        if (requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest or args.film_build_dir:
+        if (requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest or args.film_build_dir or args.film_dxr_comparison:
             import nw20_composition
             is_film = nw20_composition.is_composition(nw03_compiler.load_graph(args.graph))
             if is_film and args.link_manifest:
                 raise nw05_export.ExportError("whole films carry composition.json; single-scene link manifests are not applicable")
             film_exe = bool(is_film and requested_file and requested_file.suffix.lower() == ".exe")
+            if args.film_dxr_comparison and not film_exe:
+                raise nw05_export.ExportError("--film-dxr-comparison requires a whole-film .exe output")
             if args.film_build_dir and not film_exe:
                 raise nw05_export.ExportError("--film-build-dir requires a whole-film .exe output")
         options = dict(settings=settings, dxc_executable=args.dxc, optimization=args.optimization,
@@ -384,7 +386,8 @@ def command_export(args: argparse.Namespace) -> int:
         if film_exe:
             import film_executable
             report = film_executable.link(args.graph, requested_file, artifact_directory,
-                        build_directory=args.film_build_dir, export_options=options, report_path=args.report)
+                        build_directory=args.film_build_dir, export_options=options, report_path=args.report,
+                        dxr_comparison=args.film_dxr_comparison)
             _emit({"ok": True,"valid": True,"output_directory": str(artifact_directory),
                    "artifact": str(requested_file),"common_artifact_key": report["package_sha256"],
                    "artifacts": [nwp_package.COMMON_PROFILE_ID],"report": report})
@@ -615,6 +618,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--optimization", default="O2", choices=["O0", "O1", "O2", "O3"]
     )
     export.add_argument("--cache-dir", help="content-addressed shader cache")
+    export.add_argument("--film-dxr-comparison", action="store_true",
+                        help="embed an opt-in inline DXR comparison; ordinary playback stays Common")
     export.add_argument("--film-build-dir", help="optional reusable Windows CMake build directory for a whole-film EXE")
     export.add_argument("--render-profile", choices=("1080p", "1440p", "2160p"),
                         help="native whole-film output raster (default: 1080p)")

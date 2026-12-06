@@ -7,6 +7,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -50,7 +51,7 @@ def check_native(exe, expected):
     return output
 
 
-def proof(out,dxc,*,development=False,windows=False,build_dir=None):
+def proof(out,dxc,*,development=False,windows=False,build_dir=None,reader=None):
     if out.exists():raise ValueError("proof destination must be new")
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work:
@@ -86,7 +87,12 @@ def proof(out,dxc,*,development=False,windows=False,build_dir=None):
             args=['--film-build-dir',str(build_dir)] if build_dir else []
             subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(graph),str(exe),
                             '--dxc',dxc,'--cache-dir',str(work/'cache'),*args],check=True)
-            receipt.update(native=check_native(exe,restored),exe_sha256=sha(exe.read_bytes()))
+            import section_loft_delivery as delivery
+            if reader is None:raise ValueError("two native Common readbacks require the stock Studio preview host")
+            plan=json.loads(os.environ['PLAN']);delivery.product_plan.check(plan)
+            receipt.update(native=check_native(exe,restored),exe_sha256=sha(exe.read_bytes()),
+                           source_files=delivery.inputs(plan),shader_fingerprint=delivery.rebind(restored),
+                           common_views=delivery.capture(out,exe,reader),edge_cases=delivery.edge_proof(out,dxc,reader))
         (out/'section-loft.nwp').write_bytes(restored)
         (out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8',newline='\n')
         return receipt
@@ -96,5 +102,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('out',type=Path);p.add_argument('--dxc',required=True)
     p.add_argument('--windows',action='store_true');p.add_argument('--film-build-dir',type=Path)
-    p.add_argument('--development-dxc',action='store_true')
-    a=p.parse_args();print(json.dumps(proof(a.out,a.dxc,development=a.development_dxc,windows=a.windows,build_dir=a.film_build_dir),indent=2))
+    p.add_argument('--development-dxc',action='store_true');p.add_argument('--common-reader',type=Path)
+    a=p.parse_args();print(json.dumps(proof(a.out,a.dxc,development=a.development_dxc,windows=a.windows,build_dir=a.film_build_dir,reader=a.common_reader),indent=2))

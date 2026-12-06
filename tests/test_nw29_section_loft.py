@@ -116,4 +116,98 @@ def test_planner_runs_the_windows_control_only_when_affected_or_comprehensive():
     def plan(paths):return pp.make('pull_request',paths,'a'*40,'b'*40,'c'*40)
     for path in ('tools/section_loft.py','fixtures/section_loft/vessel.nwgraph','tools/section_loft_proof.py','tools/nw13_film.py'):
         p=plan([path]);assert p['section_loft_proof'] and p['jobs'][pp.WHOLE_FILM_JOB]
-    assert not plan([pp.WHOLE_FILM_GRAPH])['section_loft_proof']
+    assert plan([pp.WHOLE_FILM_GRAPH])['section_loft_proof']
+    assert not plan(['docs/section-loft.md'])['section_loft_proof']
+
+def test_skinny_station_stock_film_cpu_hits_and_misses_at_unmodified_epsilon():
+    rows=[[-.82,0,0,.0004,.3],[-.3,0,0,.0004,.3],[.2,0,0,.7,.3],[.8,0,0,.7,.3]]
+    doc=compiler.load_graph(proof.CONTROL);root,=compiler._reachable_shader_roots(doc)
+    doc.nodes['vessel_sections'].params['sections']=[json.dumps(rows)]
+    oracle=film.FrameOracle(doc,root)
+    assert oracle.renderer.epsilon==.0008
+    hit=oracle.renderer.trace((2,-.5,0),(-1,0,0))
+    assert hit and abs(hit.position[0]-.0004)<=.0008
+    assert oracle.renderer.trace((.3,-.5,2),(0,0,-1)) is None
+    assert 'nwSectionEllipseDistance' in film._sdf(recipe(rows),{},production=True)
+
+
+def test_offset_centers_preserve_shared_tangent_and_representable_common_normals():
+    rows=[[0,32768,0,.4,.32],[.002,32768.00390625,0,.4,.32],[1.002,32769.95703125,0,.4,.32]]
+    p=loft.parse(json.dumps(rows));y=p.knots[1]
+    near=[field_normal(p.field,surface(p,y+t,0),1e-8) for t in (-1e-7,1e-7)]
+    assert math.degrees(math.acos(min(1.,sum(x*y for x,y in zip(*near)))))<.1
+    assert p.segments[0][3]==p.segments[1][2]
+    import struct
+    val=131072.;eps=.0008
+    q=loft.parse(json.dumps([[val,val,val,.375,.5],[val+1,val,val,.375,.5]]))
+    pos=(val,val+.5,val+.5);nn=[]
+    for axis in range(3):
+        hi=list(pos);lo=list(pos);u=struct.unpack('<I',struct.pack('<f',pos[axis]))[0]
+        assert loft.f32(pos[axis]-2*eps)==loft.f32(pos[axis]+2*eps)==pos[axis]
+        hi[axis]=struct.unpack('<f',struct.pack('<I',u+1))[0]
+        lo[axis]=struct.unpack('<f',struct.pack('<I',u-1))[0]
+        h=max(hi[axis]-pos[axis],pos[axis]-lo[axis]);hi[axis]=loft.f32(pos[axis]+h);lo[axis]=loft.f32(pos[axis]-h)
+        nn.append((q.field(hi)-q.field(lo))/(hi[axis]-lo[axis]))
+    assert norm(nn)==pytest.approx((0,0,1))
+    # Clipped/elliptical distance, through the real compiler, emits a valid width.
+    child=compiler.load_graph(proof.CONTROL)
+    child.nodes['vessel_sections'].params['sections']=[json.dumps([[0,val,val,.375,.5],[1,val,val,.375,.5]])]
+    node,=compiler._reachable_shader_roots(child)
+    scene=json.loads(node.params['scene'][0]);scene['objects'][0]['transform']={'position':[-val,0,-val]}
+    node.params['scene']=[json.dumps(scene)]
+    generated,issues=compiler.lower_to_fused_hlsl(child)
+    assert not issues and 'hi[axis]-lo[axis]' in generated[0].hlsl
+
+
+def test_studio_rejects_bad_sections_without_replacing_last_valid_saved_doc(tmp_path):
+    base=proof.stage(tmp_path/'graph');fn=base.parent/proof.CONTROL.name
+    editor=nw08_editor.GraphEditorSession.open(fn);prior=fn.read_bytes();digest=editor.semantic_digest
+    valid=editor.node('vessel_sections').params['sections'][0]
+    for args in ([valid,'junk'],['not JSON'],['[[0,0,0,1,1],[1,0,0,0,1]]']):
+        result=editor.set_parameter('vessel_sections','sections',args)
+        assert not result.valid and editor.semantic_digest==digest and fn.read_bytes()==prior
+        assert nw08_editor.GraphEditorSession.open(fn).semantic_digest==digest
+        direct=compiler.load_graph(fn);n,=compiler._reachable_shader_roots(direct)
+        direct.nodes['vessel_sections'].params['sections']=args
+        with pytest.raises((ValueError,geom.GeometryError)):film.graph_geometry(direct,n)
+
+
+def test_selected_delivery_and_missing_receipts_are_mandatory(monkeypatch,tmp_path):
+    import section_loft_delivery as d
+    import payload
+    from test_ci_product_plan import states
+    pp=d.product_plan
+    for changes in (pp.WHOLE_FILM_GRAPH,'tools/nw03_compiler.py','src/graph/nw_graph.cpp','tools/nw08_editor.py',
+                    'shaders/nw13/film.hlsl','tools/film_resources.py','tools/film_pe.py','fixtures/whole_film/sopho-b-control-00.json'):
+        plan=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40)
+        assert plan['section_loft_proof'] and plan['jobs'][pp.WHOLE_FILM_JOB]
+        ok=states(plan);pp.verdict(plan,ok)
+        for key in ('loft','loft_id'):
+            incomplete=states(plan);incomplete[pp.WHOLE_FILM_JOB]['outputs'].pop(key)
+            with pytest.raises(ValueError,match='loft payload'):pp.verdict(plan,incomplete)
+    import zlib
+    for data in (b'bad',zlib.compress(b'short'),zlib.compress(b'x')+b'trailing'):
+        with pytest.raises((ValueError,zlib.error)):d.exact_frame(data)
+    monkeypatch.setenv('GITHUB_RUN_ID','42');monkeypatch.setenv('GITHUB_RUN_ATTEMPT','1')
+    (tmp_path/'section-loft.exe').write_bytes(b'test coverage only')
+    item=payload.bind(tmp_path,plan,pp.SECTION_LOFT_ROLE)
+    assert item['run']=='42' and item['attempt']=='1' and item['configuration']==pp.SECTION_LOFT_ROLE
+    monkeypatch.setenv('GITHUB_RUN_ATTEMPT','2')
+    assert item!=payload.bind(tmp_path,plan,pp.SECTION_LOFT_ROLE)
+
+
+def test_returned_edge_pixels_bind_to_actual_cameras_and_do_not_accept_blank_witness(tmp_path):
+    import section_loft_delivery as d
+    for case,ticks in d.EDGE_TICKS.items():
+        parent=proof.stage(tmp_path/case);child=parent.parent/proof.CONTROL.name
+        d.edge_source(child,case);ref=d.oracle(child)
+        for tick in ticks:
+            values=[ref.render_crop(tick,(x,y,x+1,y+1)) for x,y in d.EDGE_PIXELS]
+            d.check_edge(values,ref,case,tick)
+            broken=[list(r) for r in values];broken[0][0]+=.1
+            with pytest.raises(ValueError,match='Common edge mismatch'):d.check_edge(broken,ref,case,tick)
+    with pytest.raises(ValueError,match='missing edge'):d.verify_edges(tmp_path,{})
+
+def test_extreme_metric_derivative_rejects_cleanly_before_float32_conversion():
+    with pytest.raises(ValueError,match='slopes exceed'):
+        loft.parse(json.dumps([[0,0,0,1,1],[1e-37,1e5,0,1,1],[2e-37,2e5,0,1,1]]))
