@@ -31,6 +31,75 @@ class HorseSourceTests(unittest.TestCase):
                 sample.stage(d)
             self.assertEqual(marker.read_bytes(), b"keep")
 
+    def test_modified_artifact_manifest_cannot_copy_arbitrary_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            data = json.loads((sample.HERE / "delivery.json").read_text(encoding="utf-8"))
+            data["docs"].append("../not-in-project.md")
+            (top / "delivery.json").write_text(json.dumps(data), encoding="utf-8")
+            with patch.object(sample, "HERE", top), self.assertRaisesRegex(ValueError, "source closure"):
+                sample.stage(top / "staged")
+
+    def test_cinematic_children_have_shadows_weather_and_finite_authored_gaits(self):
+        import nw03_compiler as compiler
+        board = json.loads((sample.HERE / "storyboard.json").read_text(encoding="utf-8"))["chapters"]
+        names = list(dict.fromkeys(q["clip"] for q in board))
+        self.assertEqual(len(names), 4)
+        self.assertEqual(len(board), 16)
+        self.assertEqual([q["end_tick"] for q in board[:-1]], [q["start_tick"] for q in board[1:]])
+        self.assertEqual((board[0]["start_tick"], board[-1]["end_tick"]), (0, sample.FRAMES))
+        for name in names:
+            doc = compiler.load_graph(sample.HERE / name)
+            scene = json.loads(doc.nodes["film"].params["scene"][0])
+            render = json.loads(doc.nodes["film"].params["production"][0])["rendering"]
+            objects = {o["id"]: o for o in scene["objects"]}
+            self.assertTrue(render["shadows"])
+            self.assertTrue(all(leg + "_hoof" in objects for leg in ("LH","RH","LF","RF")))
+            self.assertEqual(objects["near_eye"]["parent"], "head_poll")
+            self.assertTrue(any("wind_tuft" in o and objects[o]["tracks"] for o in objects))
+            if "cloudburst" in name:
+                self.assertEqual(render["reflection_bounces"], 1)
+                self.assertTrue(any("standing_water" in o for o in objects))
+                self.assertTrue(any("rain_cell" in o and objects[o]["tracks"] for o in objects))
+            if "moon-run" in name:
+                self.assertIn("moon_disk", objects)
+            if "grass-sea" in name:
+                self.assertIn("turkey_vulture_0", objects)
+                self.assertIn("prairie_fritillary", objects)
+
+    def test_photographic_evidence_belongs_to_the_editable_graphs(self):
+        # Without the closure hashes an old attractive still can be accidentally
+        # shipped alongside a new film. Decode the sheet, not just its JSON.
+        from hashlib import sha256
+        import evidence
+        home = sample.HERE
+        board = json.loads((home / "storyboard.json").read_bytes())["chapters"]
+        sources = {c["clip"]: sha256((home / c["clip"]).read_bytes()).hexdigest() for c in board}
+        root = sha256((home / sample.GRAPH).read_bytes()).hexdigest()
+        origin = {c: min(q["start_tick"] for q in board if q["clip"] == c) for c in sources}
+        for filename, arcs, stills in (("capture-receipt.json", evidence.MOTION, evidence.STILLS),
+                                      ("transition-receipt.json", evidence.TRANSITIONS, ())):
+            receipt = json.loads((home / "evidence" / filename).read_bytes())
+            self.assertEqual(receipt["master"], root)
+            self.assertEqual(receipt["children_sha256"], sources)
+            wanted = {name: (round(t*evidence.RATE), [256, 144]) for name, t in stills}
+            for label, t, count in arcs:
+                for i in range(count):
+                    wanted[f"{label}-{i:03d}"] = (round(t*evidence.RATE) + i*4000, [128, 72])
+            records = {r["name"]: r for r in receipt["frames"]}
+            self.assertEqual(len(records), len(receipt["frames"]))
+            self.assertEqual(set(records), set(wanted))
+            for name, (tick, extent) in wanted.items():
+                ref = records[name]
+                expected_cut, = [c for c in board if c["start_tick"] <= tick < c["end_tick"]]
+                self.assertEqual((ref["clip"], ref["global_tick"], ref["clip_tick"], ref["raster"]),
+                                 (expected_cut["clip"], tick, tick-origin[expected_cut["clip"]], extent))
+            expected_files = {"views.png", "five-gaits.gif"} if stills else {"transitions.gif"}
+            self.assertEqual(set(receipt["artifacts_sha256"]), expected_files)
+            for filename in expected_files:
+                self.assertEqual(sha256((home / "evidence" / filename).read_bytes()).hexdigest(),
+                                 receipt["artifacts_sha256"][filename])
+
     def test_staged_project_and_release_evidence_are_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "new"

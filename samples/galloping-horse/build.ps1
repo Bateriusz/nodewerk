@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Output,
     [Parameter(Mandatory=$true)][string]$Dxc,
     [string]$RepoRoot,
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [switch]$CompareDxr
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -33,7 +34,10 @@ try {
     & $Python (Join-Path $PSScriptRoot 'sample.py') inspect $source
     if ($LASTEXITCODE -ne 0) { throw 'Score identity, clock or locomotion verification failed.' }
     $exe = Join-Path $dest 'galloping-horse.exe'
-    & $Python $cli export (Join-Path $source 'galloping-horse.nwgraph') $exe --dxc $dxcPath --report (Join-Path $dest 'build-receipt.json')
+    $exportArgs = @('export', (Join-Path $source 'galloping-horse.nwgraph'), $exe, '--dxc', $dxcPath,
+                    '--report', (Join-Path $dest 'build-receipt.json'))
+    if ($CompareDxr) { $exportArgs += '--film-dxr-comparison' }
+    & $Python $cli @exportArgs
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Ordinary full-film EXE export failed. Do not rename a Cube binary or substitute an unverified template.'
     }
@@ -49,6 +53,21 @@ try {
         throw 'Embedded film/score digest did not match the independent NWP and accepted NW-24 score.'
     }
     $verification | Set-Content -LiteralPath (Join-Path $dest 'verify-assets.txt') -Encoding UTF8
+    if ($CompareDxr) {
+        # Verify the linked comparison assets separately, without asking for
+        # physical hardware execution or pretending the SDK selected DXR.
+        $optional = @(& $exe --verify-dxr-assets)
+        if ($LASTEXITCODE -ne 0) { throw 'The generic native player rejected the optional DXR assets.' }
+        $receipt = Get-Content -Raw -LiteralPath (Join-Path $dest 'build-receipt.json') | ConvertFrom-Json
+        $side = $receipt.dxr_comparison
+        if ($side.common_sha256 -cne $packageHash -or $side.score_sha256 -cne $scoreHash -or
+            $side.default_backend -cne 'common' -or $side.cues.Count -ne 4 -or $side.shader_slots.Count -ne 4) {
+            throw 'DXR comparison does not match the ordinary four-act film.'
+        }
+        $marker = "NW23_DXR_ASSETS=verified hardware:not_run package_sha256:$packageHash sidecar_sha256:$($side.sidecar_sha256) cues:4 shaders:4"
+        if ($optional -cnotcontains $marker) { throw 'The independent native DXR verification did not match the export receipt.' }
+        $optional | Set-Content -LiteralPath (Join-Path $dest 'verify-dxr-assets.txt') -Encoding UTF8
+    }
     $entry = Get-Item -LiteralPath $exe
     $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Output ("Windows standalone: {0} ({1} bytes, SHA-256 {2})" -f $entry.FullName,$entry.Length,$digest)
