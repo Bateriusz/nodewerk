@@ -1,0 +1,304 @@
+{
+  "duration_ticks": 2256000,
+  "format": "nw13.instrument-sequence",
+  "instruments": [
+    {
+      "envelope": {
+        "attack_ticks": 24000,
+        "decay_ticks": 4800,
+        "release_ticks": 42000,
+        "sustain": 0.79
+      },
+      "filter": {
+        "cutoff_hz": 125,
+        "type": "one_pole_lowpass"
+      },
+      "gain": 0.46,
+      "id": "sub",
+      "pan": 0.0,
+      "seed": 21,
+      "waveform": "sine"
+    },
+    {
+      "envelope": {
+        "attack_ticks": 18000,
+        "decay_ticks": 4800,
+        "release_ticks": 30000,
+        "sustain": 0.79
+      },
+      "filter": {
+        "cutoff_hz": 410,
+        "type": "one_pole_lowpass"
+      },
+      "gain": 0.14,
+      "id": "air_left",
+      "pan": -0.46,
+      "seed": 93,
+      "waveform": "noise"
+    },
+    {
+      "envelope": {
+        "attack_ticks": 18000,
+        "decay_ticks": 4800,
+        "release_ticks": 32000,
+        "sustain": 0.79
+      },
+      "filter": {
+        "cutoff_hz": 495,
+        "type": "one_pole_lowpass"
+      },
+      "gain": 0.14,
+      "id": "air_right",
+      "pan": 0.46,
+      "seed": 189,
+      "waveform": "noise"
+    },
+    {
+      "envelope": {
+        "attack_ticks": 1800,
+        "decay_ticks": 4800,
+        "release_ticks": 23000,
+        "sustain": 0.79
+      },
+      "filter": {
+        "cutoff_hz": 820,
+        "type": "one_pole_lowpass"
+      },
+      "gain": 0.23,
+      "id": "pipe",
+      "pan": 0.15,
+      "seed": 367,
+      "waveform": "triangle"
+    }
+  ],
+  "tick_rate_hz": 48000,
+  "tracks": [
+    {
+      "bus": "music",
+      "id": "foundation",
+      "notes": [
+        {
+          "duration": 534000,
+          "frequency_millihz": 55100,
+          "id": "sub.1",
+          "instrument": "sub",
+          "tick": 0,
+          "velocity": 0.34
+        },
+        {
+          "duration": 464000,
+          "frequency_millihz": 55100,
+          "id": "sub.2",
+          "instrument": "sub",
+          "tick": 552000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 551000,
+          "frequency_millihz": 55100,
+          "id": "sub.3",
+          "instrument": "sub",
+          "tick": 1044000,
+          "velocity": 0.27
+        },
+        {
+          "duration": 592000,
+          "frequency_millihz": 55100,
+          "id": "sub.4",
+          "instrument": "sub",
+          "tick": 1632000,
+          "velocity": 0.26
+        }
+      ]
+    },
+    {
+      "bus": "music",
+      "id": "air",
+      "notes": [
+        {
+          "duration": 546000,
+          "frequency_millihz": 17300,
+          "id": "air_left.1",
+          "instrument": "air_left",
+          "tick": 0,
+          "velocity": 0.32
+        },
+        {
+          "duration": 544000,
+          "frequency_millihz": 19100,
+          "id": "air_right.1",
+          "instrument": "air_right",
+          "tick": 0,
+          "velocity": 0.31
+        },
+        {
+          "duration": 464000,
+          "frequency_millihz": 17300,
+          "id": "air_left.2",
+          "instrument": "air_left",
+          "tick": 552000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 464000,
+          "frequency_millihz": 19100,
+          "id": "air_right.2",
+          "instrument": "air_right",
+          "tick": 552000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 552000,
+          "frequency_millihz": 17300,
+          "id": "air_left.3",
+          "instrument": "air_left",
+          "tick": 1044000,
+          "velocity": 0.26
+        },
+        {
+          "duration": 552000,
+          "frequency_millihz": 19100,
+          "id": "air_right.3",
+          "instrument": "air_right",
+          "tick": 1044000,
+          "velocity": 0.26
+        },
+        {
+          "duration": 604000,
+          "frequency_millihz": 17300,
+          "id": "air_left.4",
+          "instrument": "air_left",
+          "tick": 1632000,
+          "velocity": 0.25
+        },
+        {
+          "duration": 604000,
+          "frequency_millihz": 19100,
+          "id": "air_right.4",
+          "instrument": "air_right",
+          "tick": 1632000,
+          "velocity": 0.25
+        }
+      ]
+    },
+    {
+      "bus": "effect",
+      "id": "resonance",
+      "notes": [
+        {
+          "duration": 27000,
+          "frequency_millihz": 110200,
+          "id": "pipe.1",
+          "instrument": "pipe",
+          "tick": 133000,
+          "velocity": 0.22
+        },
+        {
+          "duration": 24000,
+          "frequency_millihz": 165300,
+          "id": "pipe.2",
+          "instrument": "pipe",
+          "tick": 300000,
+          "velocity": 0.17
+        },
+        {
+          "duration": 40000,
+          "frequency_millihz": 82700,
+          "id": "pipe.3",
+          "instrument": "pipe",
+          "tick": 443000,
+          "velocity": 0.23
+        },
+        {
+          "duration": 34000,
+          "frequency_millihz": 110200,
+          "id": "pipe.4",
+          "instrument": "pipe",
+          "tick": 666000,
+          "velocity": 0.21
+        },
+        {
+          "duration": 34000,
+          "frequency_millihz": 147000,
+          "id": "pipe.5",
+          "instrument": "pipe",
+          "tick": 800000,
+          "velocity": 0.21
+        },
+        {
+          "duration": 34000,
+          "frequency_millihz": 82700,
+          "id": "pipe.6",
+          "instrument": "pipe",
+          "tick": 940000,
+          "velocity": 0.21
+        },
+        {
+          "duration": 36000,
+          "frequency_millihz": 98100,
+          "id": "pipe.7",
+          "instrument": "pipe",
+          "tick": 1164000,
+          "velocity": 0.24
+        },
+        {
+          "duration": 36000,
+          "frequency_millihz": 147000,
+          "id": "pipe.8",
+          "instrument": "pipe",
+          "tick": 1339000,
+          "velocity": 0.24
+        },
+        {
+          "duration": 36000,
+          "frequency_millihz": 110200,
+          "id": "pipe.9",
+          "instrument": "pipe",
+          "tick": 1499000,
+          "velocity": 0.24
+        },
+        {
+          "duration": 42000,
+          "frequency_millihz": 110200,
+          "id": "pipe.10",
+          "instrument": "pipe",
+          "tick": 1682000,
+          "velocity": 0.2
+        },
+        {
+          "duration": 42000,
+          "frequency_millihz": 146800,
+          "id": "pipe.11",
+          "instrument": "pipe",
+          "tick": 1840000,
+          "velocity": 0.24
+        },
+        {
+          "duration": 42000,
+          "frequency_millihz": 98700,
+          "id": "pipe.12",
+          "instrument": "pipe",
+          "tick": 1967000,
+          "velocity": 0.21
+        },
+        {
+          "duration": 42000,
+          "frequency_millihz": 196000,
+          "id": "pipe.13",
+          "instrument": "pipe",
+          "tick": 2090000,
+          "velocity": 0.23
+        },
+        {
+          "duration": 42000,
+          "frequency_millihz": 73400,
+          "id": "pipe.14",
+          "instrument": "pipe",
+          "tick": 2200000,
+          "velocity": 0.2
+        }
+      ]
+    }
+  ],
+  "version": 2
+}

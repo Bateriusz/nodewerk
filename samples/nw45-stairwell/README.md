@@ -1,0 +1,53 @@
+# NW-45 · The stairwell and terminal gallery
+
+A 47-second, ten-window production candidate, following the selected
+`s.end.stairs01` architectural route from the `sc.en01` threshold through
+`sc.es07`. It is not a level or a recreation of the interactive game.
+Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the qualified
+solid-surface baseline `c496d506a5c781a56355662e2b206c731ba213c0` or compatible
+later. Keep its four linked editable scenes and `passage.song.json` beside it.
+There are no imported visual or audio assets.
+
+| Presentation ticks (48 kHz) | Authored camera window | Child |
+|---|---|---|
+| 0–192000 | Approach from the sc.en01 side of 17164 | passage.nwgraph |
+| 192000–432000 | Two rising sc.es01 modules | passage.nwgraph |
+| 432000–576000 | 17160 / sc.es02 landing | passage.nwgraph |
+| 576000–816000 | Turn from sc.es02 toward the half-pipe based timber roof | vault.nwgraph |
+| 816000–1056000 | Cross 17155 into sc.es03; approach 17151 | vault.nwgraph |
+| 1056000–1344000 | Cross 17151 into sc.es04 | high-stair.nwgraph |
+| 1344000–1632000 | Cross 17145 and look back into warm sc.es05 | high-stair.nwgraph |
+| 1632000–1840000 | Turn back and cross 17138 from sc.es05 into sc.es06 | end-gallery.nwgraph |
+| 1840000–2048000 | The last bowed stair flight in sc.es06 | end-gallery.nwgraph |
+| 2048000–2256000 | Cross translated 17133 and reveal the wider sc.es07 roof | end-gallery.nwgraph |
+
+The first seven windows and all three previous child graphs are unchanged
+from the [34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
+The fourth child starts at the same camera point and direction after rebase
+`(x+32,y−10,z)` from the third child's coordinates. Camera paths, lens,
+cut timing and the final look up are the new cinematic choreography, not
+source motion reproduction. This is a match of written poses across the
+cut, not proof of equal adjacent render frames. New original score events
+start no earlier than tick 1632000 and end on the 2256000-tick master.
+The score is compiled from editable procedural note/instrument controls,
+not a reconstruction of the original music or use of source recordings.
+
+See [source coverage and material limits](SOURCE-MAP.md) for what is actually
+mapped and where native/reference evidence is still required.
+
+## Ordinary Windows follow-on
+
+Use a pinned [Windows SDK developer shell](https://github.com/Bateriusz/nodewerk/blob/c496d506a5c781a56355662e2b206c731ba213c0/docs/whole-film-export.md).
+Set both path values:
+```powershell
+.\build.ps1 -SdkRoot C:\src\nodewerk -OutputDirectory C:\out\nw45-test
+```
+The wrapper validates the editable master, exports one FHD Common EXE,
+checks its asset and controlled sample-clock transport markers for ten cues
+and both endpoints at 2256000, then reports its SHA-256. These commands
+prepare native evidence, not proof of visual quality, audible sync or
+authoritative playback timing on RTX. The wrapper was not run on Windows
+for this checkpoint. The ordinary shipping planner does not yet admit this
+production slug and score kind: no fixture identity is used. Hosted native
+and independent EXE/ZIP qualification, real RTX playback, and reference
+still/motion comparison remain separate, incomplete items.

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "children": [
+    "passage.nwgraph",
+    "vault.nwgraph",
+    "high-stair.nwgraph",
+    "end-gallery.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md",
+    "SOURCE-MAP.md"
+  ],
+  "tools": [
+    "build.ps1"
+  ],
+  "evidence": []
+}
