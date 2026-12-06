@@ -111,6 +111,28 @@ compositing should be compared in representative source/native stills first;
 record a concrete requirement and a reduced control before enlarging the
 operator contract.
 
+## Reusable editable composition recipes
+
+Use a scratch copy of the complete linked project in Studio. These are
+existing generic Common operators, not new engine requirements. The values
+below are from the actual editable children; the expected properties
+describe what a focused check should distinguish, not new native observations.
+
+| Recipe / child | Editable operator chain and controls | Positive and negative witness |
+|---|---|---|
+| Open architectural threshold, `passage.nwgraph` | `box_entry_gate_solid` half extents (0.24, 3.2, 6.45); `opening_entry_gate` half extents (0.36, 2.4, 2.4) → `offset_entry_gate` translate (0, −0.65, 0); subtract the latter from the former in `portal_entry_gate`. | At the instance transform, a ray through the aperture clears while a lateral ray hits the jamb. A solid-only control closes the opening; keep the ray, camera and instance placement fixed. Visibility bounds from the source are not this drawable solid. |
+| Hollow elliptical rib, `vault.nwgraph` | Scale radius-1 cylinders `rib_master_outer` and `rib_master_inner` by (4.94,1,5.78) and (4.67,1,5.51), respectively; half heights 0.115 and 0.235. Subtract the inner from the outer (`rib_master_hollow`), then intersect with translated `rib_master_top` in `rib_master_sweep`. | Compare the center void, shell and cut side at one instance. Removing the subtraction fills the void; removing the intersection restores the full ring. The wider/longer cutter must pass through the shell, not leave a coincident cap. |
+| Independent surface appearance, `wood-side.nwgraph` | In `film.production.solid_surface.materials.brick`, edit `color.high` independently of `bump.height` (0.041). The color axes are (0,0,0.88) and (0,1.32,0); bump axes (0,0,0.91) and (0,1.34,0), keeping fields on the X-facing walls. | Compare color/depth at identical camera, tick and lighting; a color-only edit and bump-to-zero edit should change shaded RGB without changing hit depth. Use a visible brick patch; do not infer a texture/UV reproduction or test a face with collapsed projected coordinates. |
+| Open basin and separate grate, `wood-side.nwgraph` | `open_basin` subtracts `raised_void` (cylinder radius 2.52, half height 0.58, Y offset 0.18) from `basin_outer` (radius 3.03, half height 0.48). `platform_grate` repeats a box of half extents (0.05,0.046,1.7), seven copies at X spacing 0.48. | Check rim hit and cavity ray separately from grate hit/gap; preserve the basin and platform instance transforms. A solid-only basin control fills its cavity. A grate is separate stationary geometry, not an animated elevator or historical collision proof. |
+
+For a changed child use the normal linked master Save/Reopen and export path.
+Retain the unchanged master timeline and score when the edit is visual only.
+Compare like-for-like render extent and camera sample; archive the exact
+editable revision, actual source/EXE/NWP identities, and the observed
+color/depth or ray result separately. Do not modify the shipping graph merely
+to run these controls. The current R4/R5 author receipts are local evidence;
+native reference-aligned stills and moving sequences remain outstanding.
+
 Further evidence to converge on production: capture aligned entrance,
 high/low stair, transition, terminal roof, fixed frame and basin stills + one moving traverse with
 legal reference handling; check proportional discrepancies, brace/roof

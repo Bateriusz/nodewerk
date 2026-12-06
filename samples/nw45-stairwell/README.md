@@ -56,8 +56,12 @@ Set both path values:
 .\build.ps1 -SdkRoot C:\src\nodewerk -OutputDirectory C:\out\nw45-test
 ```
 The wrapper validates the editable master, exports one FHD Common EXE,
-checks its asset and controlled sample-clock transport markers for thirteen cues
-and both endpoints at 2976000, then reports its SHA-256. These commands
+checks the exact asset and controlled sample-clock transport markers for
+thirteen cues and both endpoints at 2976000, including the SHA-256 of the
+exported `film.nwp` and the NWAS score digest declared in the master. Both
+native observations must identify those same bytes, and the EXE/package
+hashes must remain unchanged during the checks. The wrapper then reports
+the EXE SHA-256. These commands
 prepare native evidence, not proof of visual quality, audible sync or
 authoritative playback timing on RTX. The wrapper was not run on Windows
 for this checkpoint. The ordinary shipping planner does not yet admit this

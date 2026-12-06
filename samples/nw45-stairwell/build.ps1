@@ -34,16 +34,36 @@ try {
     Pop-Location
 }
 
+# The ordinary exporter writes film.nwp next to the executable in its
+# .export directory. Bind the native observations to that exact package
+# and to the score digest declared in the editable master.
+$package = Join-Path ([IO.Path]::ChangeExtension($exe, '.export')) 'film.nwp'
+$packageHash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+$exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$scoreHash = 'eb53c5e16a64b9bf08d12f48e4be3738401befe8360ffdf6ea4b961ad8f693cf'
+$assets = 'NW_FILM_ASSETS=verified cues:13 titles:0 score_end:2976000 presentation_end:2976000'
+$identity = "NW_FILM_PACKAGE_SHA256=$packageHash NW_FILM_SCORE_SHA256=$scoreHash"
+$transport = 'NW_FILM_TRANSPORT=natural segments:13 score_end:2976000 presentation_end:2976000'
+
 foreach ($option in @('--verify-assets', '--verify-transport')) {
     $observed = @(& $exe $option)
     if ($LASTEXITCODE -ne 0) { throw "$option failed (exit $LASTEXITCODE)." }
     $observed
-    if ($observed -notcontains 'NW_FILM_ASSETS=verified cues:13 titles:0 score_end:2976000 presentation_end:2976000') {
-        throw "$option did not prove the expected asset identity and endpoint."
+    $markers = @($observed | Where-Object { $_ -clike 'NW_FILM_*' })
+    $expected = @($assets, $identity)
+    if ($option -eq '--verify-transport') { $expected += $transport }
+    if ($markers.Count -ne $expected.Count) {
+        throw "$option returned an unexpected number of film verification markers."
     }
-    if ($option -eq '--verify-transport' -and
-        $observed -notcontains 'NW_FILM_TRANSPORT=natural segments:13 score_end:2976000 presentation_end:2976000') {
-        throw "$option did not reach natural completion on the controlled sample clock."
+    foreach ($marker in $expected) {
+        if ($markers -cnotcontains $marker) {
+            throw "$option did not prove the expected package, score or transport marker: $marker"
+        }
     }
+}
+
+if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() -cne $packageHash -or
+    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $exeHash) {
+    throw 'The verified package or executable changed during the checks.'
 }
 Get-FileHash -LiteralPath $exe -Algorithm SHA256
