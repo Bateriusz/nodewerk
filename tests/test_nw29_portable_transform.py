@@ -213,6 +213,102 @@ def test_packed_affine_envelope_rounds_outward():
     assert Fraction(low[2]) <= Fraction(-1,3) and Fraction(high[2]) >= Fraction(1,3)
 
 
+def _edited_scene(tmp_path, change):
+    source=tmp_path/"source"
+    target=rs.catalog(ROOT)[rs.FIXTURE]
+    delivery.stage_sources(ROOT,target,source)
+    child=source/"orb.nwgraph"
+    edit=nw08_editor.GraphEditorSession.open(child)
+    doc=json.loads(edit.node("film").params["scene"][0])
+    change(doc,edit)
+    assert edit.set_parameter("film","scene",[json.dumps(doc)]).valid
+    edit.save(child)
+    return source, target
+
+
+def _scene_archive(tmp_path, source, target):
+    author=delivery.composition(source,rs.FIXTURE,target)
+    out=tmp_path/"stock-export"
+    assert nodewerkc.main(["export",str(source/(rs.FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
+    data=(out/"film.nwp").read_bytes()
+    model=nwp_package.decode_package(data)
+    scene_data,=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    h=table.HEADER.unpack_from(scene_data)
+    objects=[table.OBJECT.unpack_from(scene_data,h[7]+i*table.OBJECT.size) for i in range(h[2])]
+    branches=list(table.BRANCH.iter_unpack(scene_data[h[10]:h[11]]))
+    leaves={row[-1]:row for row in branches if row[-1]!=table.NONE}
+    fields=[r for r in table.FIELD.iter_unpack(scene_data[h[8]:h[9]])]
+    keys=list(table.KEY.iter_unpack(scene_data[h[11]:h[12]]))
+    report=json.loads((out/"composition.json").read_bytes())
+    image=pe(data)
+    report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),
+                  delivery_state="whole-film-executable",native_assets_verified=True)
+    assert delivery.describe(rs.FIXTURE,target,author,image,report)["package_sha256"]==rs.sha(data)
+    return objects,leaves,fields,keys
+
+
+@pytest.mark.parametrize("scale", (1.0,3.7), ids=("unit-exact","nonunit-roundoff"))
+def test_mixed_animated_parent_uses_wire_controls_and_composed_bounds(tmp_path, portable_dxc, scale):
+    def edit(doc,_):
+        doc["bounds"]["minimum"]=[-40000000,-6,-6]
+        doc["bounds"]["maximum"]=[40000000,6,6]
+        m=doc["objects"][0]["material"]
+        doc["objects"]=[
+            dict(id="animated",geometry="sphere",material=m,transform=dict(scale=[scale,1,1]),tracks=[
+                dict(channel="transform.position",keys=[dict(tick=0,value=[33554433,0,0]),
+                                                        dict(tick=12000,value=[33554433,1,0])])]),
+            dict(id="attached",geometry="sphere",material=m,parent="animated",
+                 transform=dict(position=[-33554433/scale,0,0])),
+        ]
+    source,target=_edited_scene(tmp_path,edit)
+    objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
+    a,c=objects
+    assert keys[0][1] == keys[1][1] == 33554432
+    assert c[18]==0 and c[19]==1.0
+    assert a[9]==wire.fp32(scale)
+    field=fields[c[1]]
+    sx=wire.fp32(1.0/a[9])
+    # Decoded shader path: inverse of the moving, zero-angle parent, then
+    # compose the child's packed inverse exactly as frameAt does.
+    residual=wire.fp32(c[22]+wire.fp32(-keys[0][1]*sx))
+    x0=(field[0]-residual)/sx; x1=(field[3]-residual)/sx
+    leaf=leaves[1]
+    assert leaf[0]<=x0<=x1<=leaf[4] and leaf[1]<=field[1] and leaf[5]>=field[4]+1.
+    if scale==1.:
+        assert residual==0.
+        assert -.1<leaf[0]<0.<leaf[4]<.1
+    else:
+        assert residual != 0.
+
+
+@pytest.mark.parametrize("scale,edge,valid", ((25.,3.125,True),(10.,1.24999999,False)),
+                         ids=("closed-author-boundary","outside-author-boundary"))
+def test_author_scene_declaration_is_not_wire_bvh_admission(tmp_path, portable_dxc, scale, edge, valid):
+    def edit(doc,session):
+        doc["bounds"]["minimum"]=[-edge,-6,-6]
+        doc["bounds"]["maximum"]=[edge,6,6]
+        m=doc["objects"][0]["material"]
+        doc["objects"]=[dict(id="globe",geometry="sphere",material=m,transform=dict(scale=[scale,1,1]))]
+        assert session.set_parameter("sphere","radius",["0.125"]).valid
+    source,target=_edited_scene(tmp_path,edit)
+    if not valid:
+        # The original authored sphere reaches 1.25, even though its rounded
+        # wire inverse would yield an envelope slightly narrower than that.
+        assert .125/wire.fp32(1/scale)<edge
+        with pytest.raises(ValueError,match="world-space extents exceed scene bounds"):
+            whole.nw13_film.admit_film(
+                (g:=whole.compiler.load_graph(source/"orb.nwgraph")),whole.compiler._reachable_shader_roots(g)[0],
+                portable_scene=True)
+        assert nodewerkc.main(["export",str(source/(rs.FIXTURE+".nwgraph")),
+                               str(tmp_path/"must-not-publish"),"--allow-unpinned-dxc"]) != 0
+        assert not (tmp_path/"must-not-publish").exists()
+        return
+    objects,leaves,fields,_=_scene_archive(tmp_path,source,target)
+    assert abs(.125/objects[0][19]) > edge
+    assert leaves[0][4] >= fields[0][3]/objects[0][19]
+    assert leaves[0][0] <= fields[0][0]/objects[0][19]
+
+
 def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
     author=nw20_composition.read(whole.compiler.load_graph(ROOT/"fixtures/whole_film/signal.nwgraph"))
     clip=author.clips[0]

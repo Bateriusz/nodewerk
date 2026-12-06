@@ -76,9 +76,15 @@ through static ancestor contraction and converts only the final cached
 matrix to binary32. Exact zero-roll coefficients stay zero without erasing
 real small rotations or large nested offsets that cancel in the final world
 pose. The swept BVH encloses the same delivered affine block and uses the
-same parent jump as the player. Dynamic-track evaluation keeps its existing
-policy. The Windows producer and independent Linux verifier still compare
-every scene-table byte. Existing qualified archives remain
+same parent jump as the player. Mixed hierarchies sweep the actual packed
+animated controls and their shader interpolation, carry composition
+roundoff through the inverse chain, and keep exact post-cancellation
+bounds for signed unit-scale translation chains. The shader's dynamic-track
+evaluation itself is unchanged. Closed authored-scene declarations remain
+validated in the source domain; a slightly different decoded extent is
+included by the runtime BVH without allowing an invalid authored bound.
+The Windows producer and independent Linux verifier still compare every
+scene-table byte. Existing qualified archives remain
 bound to their original source; legacy direct or reference exports keep their
 historical numeric policy.
 
