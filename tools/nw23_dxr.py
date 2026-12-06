@@ -153,6 +153,8 @@ def ordinary_sources(document,film,model,extent,*,generic=False,optimization="O2
         root,=compiler._reachable_shader_roots(child)
         (_script,_recipes,bounds,scene,settings,_particles),_,_=nw13_film.admit_film(
             child,root,composition_extent=None if extent==(1920,1080) else extent,portable_scene=not reference)
+        if scene.film_solid_surfaces:
+            raise ValueError("solid-surface fields require Common, not inline DXR")
         surface=scene.film_surfaces or {}
         part=surface.get("partition")
         world=tuple(tuple((*lo,*hi)) for lo,hi in nw13_film._swept_candidate_bounds(

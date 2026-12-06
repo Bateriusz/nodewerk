@@ -71,7 +71,9 @@ small original `chromatic-transit` fixture under `fixtures/release-samples/`.
 Its two isolated zero-roll ellipsoids exercise the portable cached TRS
 transforms. Its animated sphere, motion anchor and attached bead exercise
 the retained historical animated path through both Windows build and
-independent Linux scene re-lowering. No scene byte has a tolerance.
+independent Linux scene re-lowering. The shared regression also selects the
+original `solid-surface` fixture (two surface consumers, with same-scene
+shader counterparts in one EXE). No scene byte has a tolerance.
 Explicit historical delivery profiles do not start film delivery; their
 original required gates remain intact. No sample causes CPU frame-generation
 or physical GPU probes to run by default.
@@ -98,7 +100,28 @@ parent can be opened **offline** in a compatible Nodewerk Studio. `OPEN.md`
 shows the ordinary SDK editing/build command. Raw source recordings,
 toolchains, caches and temporary exports are not shipped. The immutable
 `receipt.json` and compiler `composition.json` bind the actual PE package,
-render raster, score, timeline, inbox DLL imports and toolchain. The verifier regenerates the visual scene buffers from the actual editable child graphs as ordinary typed data; it neither recompiles DXIL nor links another EXE. A GitHub artifact ID is assigned
+render raster, score, timeline, inbox DLL imports and toolchain. The verifier regenerates the visual scene buffers from the actual editable
+child graphs as ordinary typed data. For an ordinary unpatterned or
+historical delivery it neither recompiles DXIL nor links another EXE.
+
+**Patterned Common exception.** When the authenticated editable child uses
+a live `solid_surface` field, the existing independent Linux verifier
+checks the actual scheduled primary in the sealed PE. It regenerates the
+program from a separate checkout of the exact **shipping** source and the
+verified Git peer blobs, checks the complete scene/dispatch/root/resource
+contract, and recompiles only the distinct requested primary inputs using
+the official digest-pinned Linux DXC archive. No second EXE, Windows
+producer, job dependency or Linux DXC work for unpatterned samples.
+Windows/Linux share compiler commit `416fab6b5` but do not produce
+identical signed bytes. Both original containers must validate without a
+change, match the exact expected structural envelope, and agree on every
+program semantic and binding. Only the recomputed HASH display and the
+isolated allowlisted compiler identity leaf may be normalized. Unexpected
+differences fail; producer-reported source/shader hashes cannot qualify an
+embedded program. The fixture checks actual Windows color, bump, stale
+and wrong-entry shader alternatives at unchanged scene and dispatch.
+The receipt records exact original shader digests and replay work;
+shader verification does not observe GPU rendering. A GitHub artifact ID is assigned
 *after* upload and therefore belongs to the CI producer output/download
 receipt, not inside the already sealed ZIP.
 

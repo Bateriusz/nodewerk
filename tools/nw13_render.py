@@ -19,6 +19,7 @@ from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 
 import nw13_geometry as geometry
 import film_surfaces
+import film_solid_surface
 import nw13_particles as particles
 import nw13_scene as scene_module
 
@@ -341,7 +342,14 @@ class Renderer:
                 camera_distance=math.dist(hit.position,eye)
             return film_surfaces.shade(config,config["objects"][hit.object_id],self.action_tick,
                                        material.base_color,hit.position,normal,camera_distance,hit.local_point,hit.local_normal)
-        color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
+        base, shading_normal = material.base_color[:3], normal
+        fields = self.scene.film_solid_surfaces
+        field = fields.get(hit.material) if fields else None
+        if field is not None:
+            inverse = self.scene.film_portable_transforms[hit.object_id]
+            p = film_solid_surface.material_point(inverse,hit.position)
+            base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
+        color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
@@ -355,13 +363,17 @@ class Renderer:
             ndotl = max(0.0, _dot(normal, direction))
             if ndotl <= 0.0:
                 continue
+            if field is not None and field.bump is not None:
+                ndotl = _dot(shading_normal,direction)
+                if ndotl <= 0.0:
+                    continue
             falloff = (1.0 - distance / light.range) ** 2
             attenuation = falloff * intensity / (1.0 + distance * distance)
             shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
             for channel in range(3):
-                color[channel] += material.base_color[channel] * light.color[channel] * ndotl * attenuation * shadow
+                color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
-            specular = max(0.0, _dot(normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
+            specular = max(0.0, _dot(shading_normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
             specular_strength = material.specular * (0.25 + material.metallic)
             for channel in range(3):
                 color[channel] += specular * specular_strength * light.color[channel] * attenuation * shadow
