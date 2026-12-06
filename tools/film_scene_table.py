@@ -228,7 +228,7 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
     return rows,curves,curve
 
 
-def validate_authored_transforms(scene,cpu_check, *, portable=False):
+def validate_authored_transforms(scene,cpu_check, *, portable=False, material_instances=()):
     """Check the very same binary32 table the production shader will traverse."""
     from film_affine_wire import transform_failure
     objects=list(scene.objects.values())
@@ -242,6 +242,15 @@ def validate_authored_transforms(scene,cpu_check, *, portable=False):
     if failure:
         index,tick,reason=failure
         raise ValueError(f"film object {objects[index].id} at tick {tick}: {reason} not safe for binary32 ray or offset; normalize scene units or separate the controls")
+    if material_instances:
+        packed={}
+        for identifier in material_instances:
+            record=OBJECT.unpack_from(rows,ids[identifier]*OBJECT.size)
+            if record[-17]!=NONE:
+                raise ValueError(f"solid_surface instance {identifier!r}: prepared inverse is not a single packed static transform")
+            flat=record[-16:]
+            packed[identifier]=tuple(flat[i:i+4] for i in range(0,16,4))
+        return packed
 
 
 def pack(scene, recipes, bounds, geometry_ids, tree, epsilon, *, portable=False):

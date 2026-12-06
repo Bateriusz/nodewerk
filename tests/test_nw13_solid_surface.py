@@ -1,6 +1,7 @@
 """Portable #117 evidence through actual editable children and renderer."""
 import hashlib
 import json
+import math
 from pathlib import Path
 import struct
 import sys
@@ -166,6 +167,10 @@ def test_shader_and_reference_share_the_large_translated_material_coordinate():
     cfg.pop("bump")
     cfg["color"].update(axes=[[800,0,0],[0,1,0]],phase=[.23,.5],low=[.25]*3,high=[.85]*3)
     r.params["production"]=[json.dumps(production)]
+    with pytest.raises(ValueError,match="tile.*color Common bounce 0 U.*period precision"):
+        film.FrameOracle(d,r)
+    cfg["color"]["axes"][0][0]=8.0
+    r.params["production"]=[json.dumps(production)]
     ref=film.FrameOracle(d,r)
     hit=ref.renderer.trace((4000.25,0.,3.),(0.,0.,-1.))
     assert hit.object_id=="tile" and hit.local_point[0]==pytest.approx(.65)
@@ -175,11 +180,11 @@ def test_shader_and_reference_share_the_large_translated_material_coordinate():
     recipe=ref.scene.film_solid_surfaces["plaster"]
     fixed=surface.response(recipe,packed,canonical,hit.normal,(.5,)*3)[0][0]
     old=surface.response(recipe,packed,hit.local_point,hit.normal,(.5,)*3)[0][0]
-    # For these endpoints q=520.15185546875 with all canonical
-    # product/add rounding. Compute the pulse independently in host math.
-    phase=.15185546875
+    # Independent ordered binary32 projection of the canonical world hit.
+    from film_wire_numeric import fp32
+    phase=fp32(fp32(8*canonical[0])+fp32(.23))%1
     expect=.25+(.85-.25)*16*phase**2*(1-phase)**2
-    assert fixed==pytest.approx(expect,abs=1e-7) and abs(fixed-old)>.09
+    assert fixed==pytest.approx(expect,abs=1e-7) and abs(fixed-old)>1e-4
     # No key light: the CPU renderer exposes the actual material base via
     # its existing constant fill, independently of BRDF tolerances.
     ref.renderer.light_gain=dict.fromkeys(ref.scene.lights,0.)
@@ -200,3 +205,169 @@ def test_legacy_inline_ray_export_rejects_before_compiler_or_output(tmp_path):
     assert not generated and "Common cs_6_0" in str(diagnostics)
     generated,diagnostics=compiler.lower_to_fused_hlsl(load("tread-neutral")[0],target="cs_6_5")
     assert len(generated)==1 and not diagnostics and surface.MARKER not in generated[0].hlsl
+
+
+def _phase_clip(eye,target,distance,axes,*,offset=0,kind="color",reflector=None,near=.1):
+    d,r=load("wall")
+    src=json.loads(r.params["scene"][0])
+    src["objects"]=src["objects"][:1]
+    src["objects"][0]["transform"]={"position":[offset,0,0]}
+    src["bounds"]["minimum"][0]=min(-16,eye[0]-16,offset-16)
+    src["bounds"]["maximum"][0]=max(16,eye[0]+16,offset+16)
+    src["bounds"]["maximum"][2]=max(16,eye[2]+16)
+    shot=src["cameras"][0]["shots"][0]
+    shot.update(position=eye,target=target)
+    shot["projection"].update(near=near,far=max(distance,12.))
+    settings=json.loads(r.params["production"][0])
+    settings["rendering"].update(max_distance=distance,epsilon=max(.002,distance*2**-24*1.01),
+                                 reflection_bounces=int(reflector is not None),shadows=False)
+    if reflector is not None:
+        src["objects"][0]["material"]="trim"
+        src["materials"][1]["metallic"]=reflector
+        src["objects"].append({"id":"ceiling","geometry":"panel","material":"plaster",
+                               "transform":{"position":[0,0,5]}})
+    field={"axes":axes,"phase":[.23,.5]}
+    field.update({"low":[.25]*3,"high":[.85]*3} if kind=="color" else {"height":.001})
+    settings[surface.KEY]["materials"]={"plaster":{kind:field}}
+    r.params["scene"]=[json.dumps(src)]
+    r.params["production"]=[json.dumps(settings)]
+    return d,r
+
+
+def test_world_hit_rounding_rejects_lattice_and_accepts_rebased_or_orthogonal_fields():
+    for x,rate,kind in ((65540.,128.,"color"),(63999.6,512.,"bump")):
+        eye=[x+.25,0,3]
+        floor=[x+.25,0,0]
+        axes=[[rate,0,0],[0,1,0]]
+        with pytest.raises(ValueError,match=f"tile.*{kind} Common bounce 0 U.*period precision"):
+            film.FrameOracle(*_phase_clip(eye,floor,20,axes,offset=x,kind=kind))
+        for axes,o,e,t in (([[rate,0,0],[0,1,0]],0,[.25,0,3],[.25,0,0]),
+                           ([[.03125,0,0],[0,1,0]],x,eye,floor),
+                           ([[0,128,0],[0,0,1]],x,eye,floor)):
+            d,r=_phase_clip(e,t,20,axes,offset=o,kind=kind)
+            oracle=film.FrameOracle(d,r)
+            assert oracle.renderer.trace(e,(0.,0.,-1.)).object_id=="tile"
+            shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
+            assert len(shaders)==1 and not errors and surface.MARKER in shaders[0].hlsl
+
+
+    # A reflected nonuniform static parent rotates the vulnerable world X
+    # axis into material-local Y. The compiler must not guard world axes by
+    # names, and a rebased parent with the same packed linear part still fits.
+    for offset in (0.,65540.):
+        d,r=load("tread")
+        src=json.loads(r.params["scene"][0])
+        stand=next(obj for obj in src["objects"] if obj["id"]=="stand")
+        stand["transform"].update(position=[offset,0,-1.5],rotation=[0,0,90],
+                                  scale=[-1.5,1,1])
+        tile=next(obj for obj in src["objects"] if obj["id"]=="tile")
+        tile["transform"]["scale"][1]=1.
+        clip=src["cameras"][0]["shots"][0]
+        clip.update(position=[offset+.25,0,3],target=[offset+.25,0,0])
+        src["bounds"]["maximum"][0]=max(src["bounds"]["maximum"][0],offset+8)
+        settings=json.loads(r.params["production"][0])
+        cfg=settings[surface.KEY]["materials"]["plaster"]
+        cfg.pop("bump")
+        cfg["color"]["axes"]=[[0,128,0],[1,0,0]]
+        r.params["scene"]=[json.dumps(src)]
+        r.params["production"]=[json.dumps(settings)]
+        if offset:
+            with pytest.raises(ValueError,match="tile.*color Common bounce 0 U.*period precision"):
+                film.FrameOracle(d,r)
+        else:
+            assert film.FrameOracle(d,r).scene.film_solid_surfaces
+
+
+def test_long_oblique_cancellation_fails_compiler_after_studio_roundtrip(tmp_path):
+    cases=[([2048,0,2048],[.25,0,.25],4096,512,[[1.,0,0],[0,1,0]]),
+           ([65000,0,48750],[.25,0,.25],100000,128,[[.03125,0,0],[0,.03125,0]]),
+           ([-65000,0,48750],[-.25,0,.25],100000,128,[[.03125,0,0],[0,.03125,0]])]
+    path=tmp_path/"wall.nwgraph"
+    path.write_bytes((FIX/"wall.nwgraph").read_bytes())
+    for eye,target,limit,rate,low in cases:
+        for axes,expected in (([[rate,0,0],[0,1,0]],False),(low,True)):
+            _,root=_phase_clip(eye,target,limit,axes)
+            session=studio.GraphEditorSession.open(path)
+            assert session.set_parameter("film","scene",root.params["scene"]).valid
+            result=session.set_parameter("film","production",root.params["production"])
+            assert result.valid
+            session.save(path)
+            assert studio.GraphEditorSession.open(path).semantic_digest==result.semantic_digest
+            doc=compiler.load_graph(path)
+            shaders,errors=compiler.lower_to_fused_hlsl(doc,portable_scene=True)
+            if expected:
+                assert len(shaders)==1 and not errors and surface.MARKER in shaders[0].hlsl
+            else:
+                assert not shaders and "Common bounce 0 U" in str(errors)
+    d,r=_phase_clip([3,0,3],[.25,0,.25],5,[[800,0,0],[0,1,0]])
+    assert film.FrameOracle(d,r).renderer.trace((3,0,3),(-1,0,-1)).object_id=="tile"
+
+
+def test_cpu_near_clip_and_unpatterned_reflector_use_actual_consumer_paths(monkeypatch):
+    from film_wire_numeric import fp32
+    near_results=[]
+    for near in (.4,2.4,3.4,5.1):
+        for metal,index in ((.2,0),(.200000001,1),(.20000002,2)):
+            d,r=_phase_clip([.25,0,3],[.25,0,0],5,[[1,0,0],[0,1,0]],reflector=metal,near=near)
+            renderer=film.FrameOracle(d,r).renderer
+            calls=[]
+            trace=renderer.trace
+            def record(origin,direction,**kw):
+                h=trace(origin,direction,**kw)
+                calls.append((origin,kw,h))
+                return h
+            monkeypatch.setattr(renderer,"trace",record)
+            _,depth=renderer.render_region(0,(960,540,961,541))
+            origin,options,primary=calls[0]
+            assert options["max_distance"]+math.dist((.25,0,3),origin)==pytest.approx(5.)
+            assert (fp32(metal)>fp32(.2))==(index==2)
+            if near<3.4:
+                assert primary.object_id=="tile"
+                assert len(calls)==(2 if index else 1)
+                if index:assert calls[1][2].object_id=="ceiling"
+                near_results.append(depth[0])
+            else:
+                assert primary is None and math.isinf(depth[0])
+    assert len(set(near_results))==1
+
+    # Only the unpatterned primary can initiate the reflection. The native
+    # cutoff still equals packed .2, but the CPU-reachable secondary has a
+    # wider phase certificate than the two primary rays.
+    args=([.25,0,3],[.25,0,0],5,[[3200,0,0],[0,1,0]])
+    film.FrameOracle(*_phase_clip(*args,reflector=.2))
+    with pytest.raises(ValueError,match="ceiling.*CPU secondary bounce 1 U.*period precision"):
+        film.FrameOracle(*_phase_clip(*args,reflector=.200000001))
+
+
+def test_disabled_bump_bypasses_phase_guard_without_enabling_a_shader():
+    d,r=_phase_clip([.25,0,3],[.25,0,0],20,[[1,0,0],[0,1,0]],kind="bump")
+    p=json.loads(r.params["production"][0])
+    p[surface.KEY]["materials"]["plaster"]["bump"].update(height=0.,phase=[1e12,-1e12])
+    r.params["production"]=[json.dumps(p)]
+    hlsl=film.emit(d,r,entry_point="CSMain")
+    assert surface.MARKER not in hlsl
+    p.pop(surface.KEY)
+    r.params["production"]=[json.dumps(p)]
+    assert hlsl==film.emit(d,r,entry_point="CSMain")
+
+
+def test_phase_budget_encloses_exact_split_hits_and_circular_wrap():
+    from fractions import Fraction as Q
+    from film_solid_precision import _segment,phase_error
+    from film_wire_numeric import fp32
+    identity=((1,0,0,0),(0,1,0,0),(0,0,1,0))
+    cases=[(2048.,-.7071067690849304,2895.95458984375,512),
+           (65000.,-.800000011920929,81249.5703125,128),
+           (-65000.,.800000011920929,81249.5703125,128)]
+    for o,r,t,rate in cases:
+        exact=Q(o)+Q(r)*Q(t)
+        split=fp32(o+fp32(r*t))
+        _,box,e=_segment((Q(o),Q(o)),Q(5,4),Q(t),native=True,near_seed=False)
+        assert box[0]<=Q(split)<=box[1]
+        assert abs(exact-Q(split))<=e
+        u=next(phase_error(identity,((rate,0,0),(0,1,0)),(.23,.5),
+                           (box,(Q(0),Q(0)),(Q(0),Q(0))),(e,0,0)))
+        real=abs((exact*rate+Q(fp32(.23)))%1-(Q(fp32(fp32(split*rate)+fp32(.23)))%1))
+        assert Q(1,256)<min(real,1-real)<=u
+    # Neighbors on opposite sides of a wrap are close on the phase circle.
+    assert surface._pulse(-2**-27)[0]==pytest.approx(surface._pulse(2**-27)[0],abs=1e-13)

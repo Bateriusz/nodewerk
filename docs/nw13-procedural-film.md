@@ -508,6 +508,18 @@ or audio. Nonuniform and reflected static ancestry are supported when
 a canonical prepared inverse and safe binary32 phase/gradient bounds
 are available.
 
+The compiler requires less than 1/256-period phase error per active row,
+relative to finite operands of the same selected hit. It includes the rounded
+ray product and sum, the packed affine and projection, and circular wrapping.
+The CPU reference accounts for its near-advanced origin without extending
+the ray budget; native Common starts at the packed eye and can use different
+reflection reach at the metallic cutoff. The check is not backend geometry
+parity or screen-space antialiasing. A fine pattern that cannot be certified
+on a long ray or at a large offset fails with a material/instance and path
+diagnostic. Rebase or reorient the scene, reduce effective frequency, or
+shorten an unneeded ray segment; no fixed world-distance/frequency cap is
+imposed. A disabled bump does not activate this check.
+
 Supported for stateless ordinary linked-film Common solids. It is not
 a texture operator, a portable material graph interface, an animation
 of the transform, or a displacement. Unsupported profiles, tracked

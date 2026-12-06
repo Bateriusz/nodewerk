@@ -291,7 +291,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("the selected feedback must bind this exact film root")
     if dispatch.composition_output and (feedback is not None or emitter is not None):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
-    scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, bounds, epsilon, feedback, emitter)
+    scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     if dispatch.composition_output and scene.film_surfaces and scene.film_surfaces["screen"]:
@@ -309,7 +309,22 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         # proof's record-sized work units; not a limit on authored shot count.
         visits=min(film_resources.policy(rendering)["max_scene_bytes"], nwp.MAX_BLOB_BYTES)//scene_table.KEY.size
         cpu_check=film_numeric.validate_scene(scene,camera_visit_budget=max(1,visits))
-        scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene)
+        patterned=(tuple(obj.id for obj in scene.objects.values()
+                          if obj.material in scene.film_solid_surfaces)
+                   if scene.film_solid_surfaces else ())
+        packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
+                                                         material_instances=patterned)
+        if patterned:
+            import film_solid_precision
+            for obj_id,inverse in packed.items():
+                name=scene.objects[obj_id].material
+                bump=scene.film_solid_surfaces[name].bump
+                if bump is not None:
+                    film_solid_surface.gradient_bounds(bump[0],inverse,bump[1],
+                        f"solid_surface material {name!r} instance {obj_id!r}.bump Common")
+            film_solid_precision.certify(scene,rendering,packed,scene.film_portable_transforms,
+                native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
+                native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")

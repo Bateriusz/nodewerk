@@ -14,8 +14,6 @@ KEY = "solid_surface"
 MARKER = "#define NW_SOLID_SURFACE_V1 1"
 # Conservative forward error of the small projected-phase/normal expression.
 _MARGIN = 64 * 2.0**-24
-# An interval reaching this error cannot prove 1/256-period phase resolution.
-_PHASE_RESOLUTION = 1.0 / 256
 
 
 @dataclass(frozen=True)
@@ -90,36 +88,16 @@ def _field(raw, name):
     return Field((u,v), _vec(raw["phase"], 2, name+".phase"))
 
 
-def _material_extent(box, inverse, context):
-    # Starting with the existing admitted local SDF envelope, bound the
-    # actual packed-affine image of that envelope in world space. Add the
-    # rounding margin of the shading-only world→local conversion, including
-    # the magnitude of the terms that may cancel under large translations.
-    lo,hi=film_wire_transform.static_bounds((box.minimum,box.maximum),inverse)
-    w=tuple(max(abs(a),abs(b)) for a,b in zip(lo,hi,strict=True))
-    terms=tuple(abs(row[3])+sum(abs(row[i])*w[i] for i in range(3)) for row in inverse[:3])
-    if not all(math.isfinite(x) and x*(1+_MARGIN)<FLOAT32_MAX for x in (*w,*terms)):
-        raise ValueError(f"{context}: canonical shading coordinate is not safely representable")
-    return tuple(max(abs(a),abs(b))+m*_MARGIN
-                 for a,b,m in zip(box.minimum,box.maximum,terms,strict=True))
+def gradient_bounds(field, inverse, height, context):
+    # max |g'| < 4 and max |g| = 1; absolute pre-cancellation terms.
+    # Keep the arithmetic margin well below the unit normal component.
+    m = 4*abs(height)*sum(abs(row[i])*abs(inverse[i][j])
+                          for row in field.axes for i in range(3) for j in range(3))
+    if not math.isfinite(m) or _MARGIN*max(m,1.) >= .25:
+        raise ValueError(f"{context}: world bump gradient is not safely representable")
 
 
-def _bounds(field, extent, inverse, height, context):
-    # Certify unrelated color and bump phases at the canonical material point.
-    magnitude = [abs(p)+sum(abs(a)*x for a,x in zip(row,extent,strict=True))
-                 for p,row in zip(field.phase, field.axes, strict=True)]
-    if not all(math.isfinite(x) and _MARGIN*x < _PHASE_RESOLUTION for x in magnitude):
-        raise ValueError(f"{context}: projected phase would lose binary32 period precision")
-    if height is not None:
-        # max |g'| < 4 and max |g| = 1; absolute pre-cancellation terms.
-        # Keep the arithmetic margin well below the unit normal component.
-        m = 4*abs(height)*sum(abs(row[i])*abs(inverse[i][j])
-                             for row in field.axes for i in range(3) for j in range(3))
-        if not math.isfinite(m) or _MARGIN*max(m,1.) >= .25:
-            raise ValueError(f"{context}: world bump gradient is not safely representable")
-
-
-def admit(settings, scene, dispatch, bounds, epsilon, feedback, emitter):
+def admit(settings, scene, dispatch, feedback, emitter):
     if KEY not in settings:
         return None
     raw = settings[KEY]
@@ -159,12 +137,8 @@ def admit(settings, scene, dispatch, bounds, epsilon, feedback, emitter):
         for obj in by_mat.get(material,()):
             if obj.id not in inverses:
                 raise ValueError(f"{name}: {obj.id!r} requires an isolated world-static instance with canonical inverse (tracked ancestry or dependent)")
-            box=bounds[obj.geometry].expanded(4*epsilon)
-            extent=_material_extent(box,inverses[obj.id],name)
-            if color:
-                _bounds(color[0],extent,inverses[obj.id],None,name+".color")
-            if bump:
-                _bounds(bump[0],extent,inverses[obj.id],bump[1],name+".bump")
+            if bump and bump[1]:
+                gradient_bounds(bump[0],inverses[obj.id],bump[1],f"{name} instance {obj.id!r}.bump")
         if material not in by_mat:
             raise ValueError(f"{name}: bound material is not used by a solid")
         if bump and not bump[1]:
