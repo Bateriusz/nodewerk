@@ -409,6 +409,7 @@ class Renderer:
         action_tick: int | None = None,
         camera_tick: float | None = None,
         light_gain: Mapping[str, float] | None = None,
+        media_work=None,
     ) -> tuple[list[float], list[float]]:
         """Render a compact crop at this renderer's full-raster pixel centers."""
         x0, y0, x1, y1 = region
@@ -421,6 +422,9 @@ class Renderer:
         self.light_gain = light_gain or {}
         camera = scene_module.camera_state(self.scene, tick if camera_tick is None else camera_tick, action_tick=self.action_tick)
         self.surface_camera_position=camera.position
+        medium = self.scene.film_media
+        if medium:
+            import film_media
         forward = _normalize(camera.forward)
         right = _normalize(_cross(forward, camera.up))
         up = _normalize(_cross(right, forward))
@@ -450,6 +454,10 @@ class Renderer:
                     else:
                         color = self.shade(hit, direction)
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
+                    if medium:
+                        end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)
+                        color = film_media.composite(medium, camera.position, direction, near_distance, end,
+                                                     self.action_tick / film_media.TICK_RATE, color, work=media_work)
                     for c in range(3): image[pixel+c]+=color[c]/self.samples
                 image[pixel + 3] = 1.0
         return image, depth

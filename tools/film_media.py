@@ -1,0 +1,364 @@
+"""Opt-in bounded primary-ray media for ordinary procedural films."""
+from dataclasses import dataclass
+from hashlib import sha256
+import math
+from pathlib import Path
+import struct
+
+from film_wire_numeric import FLOAT32_MAX, FLOAT32_NORMAL_MIN, fp32
+
+MAGIC = 0x314d464e  # NFM1
+HEADER = struct.Struct("<IIffII")
+RECORD = struct.Struct("<19fI")
+TICK_RATE = 48000
+# Normalized ray arithmetic below squares at most two differences of world
+# positions. Reserve exponent room for keeping those products finite.
+COORD_LIMIT = 2.0**56
+NOISE_COORD_LIMIT = 2.0**23 - 2
+_VOLUME_KEYS = {"id", "kind", "center", "axis", "inner_radius", "outer_radius",
+                "half_height", "density", "absorption", "emission"}
+
+
+@dataclass(frozen=True)
+class Volume:
+    center: tuple
+    axis: tuple
+    inner: float
+    outer: float
+    height: float
+    density: float
+    absorption: float
+    emission: tuple
+    frequency: float
+    strength: float
+    advection: tuple
+    seed: int
+
+    def bytes(self):
+        return RECORD.pack(*self.center, *self.axis, self.inner, self.outer,
+                           self.height, self.density, self.absorption,
+                           *self.emission, self.frequency, self.strength,
+                           *self.advection, self.seed)
+
+
+@dataclass(frozen=True)
+class Media:
+    step: float
+    volumes: tuple[Volume, ...]
+    max_cells: int
+    distance: float
+    duration: int
+
+    @property
+    def size(self):
+        return HEADER.size + RECORD.size * len(self.volumes)
+
+    def wire(self):
+        return HEADER.pack(MAGIC, len(self.volumes), self.step, self.distance, self.duration, self.max_cells) + b"".join(
+            v.bytes() for v in self.volumes)
+
+
+def _require(condition, explanation):
+    if not condition:
+        raise ValueError(f"film media: {explanation}")
+
+
+def _number(value, name):
+    _require(type(value) in (int, float), f"{name} must be a finite binary32 number")
+    try:
+        # Treat signed zero and hardware flush-to-zero consistently.
+        x = fp32(value)
+    except (OverflowError, struct.error):
+        raise ValueError(f"film media: {name} must be a finite binary32 number") from None
+    _require(math.isfinite(x), f"{name} must be a finite binary32 number")
+    return x if abs(x) >= FLOAT32_NORMAL_MIN else 0.
+
+
+def _vector(value, name):
+    _require(isinstance(value, list) and len(value) == 3, f"{name} must have three components")
+    return tuple(_number(x, name) for x in value)
+
+
+def _positive(value, name, *, allow_zero=False):
+    x = _number(value, name)
+    _require(x >= 0 if allow_zero else x > 0, f"{name} must be {'nonnegative' if allow_zero else 'positive'}")
+    return x
+
+
+def compile_media(settings, scene, dispatch, emitter, feedback):
+    if "media" not in settings:
+        return None
+    doc = settings["media"]
+    _require(isinstance(doc, dict) and set(doc) == {"volumes", "step_m"}
+             and isinstance(doc["volumes"], list), "expected an ordered volumes list and step_m")
+    step = _positive(doc["step_m"], "step_m")
+    if not doc["volumes"]:
+        return None
+    _require(dispatch.profile == "production-v1" and "analytic_surfaces" not in settings
+             and emitter is None and feedback is None,
+             "nonempty media uses ordinary production-v1, without analytic surfaces, particle emitters or History")
+    distance = fp32(settings["rendering"]["max_distance"])
+    durations = scene.duration_ticks / TICK_RATE
+    eyes = max(abs(x) for shot in scene.shots
+               for p in ([shot.position] + ([k.value for k in shot.position_track.keys] if shot.position_track else []))
+               for x in p)
+    _require(eyes + distance <= COORD_LIMIT, "camera and distance overflow binary32 intersection arithmetic; normalize scene units")
+    # Use integer-indexed segment cells, but ensure nearby centers remain
+    # distinguishable at the longest legal depth under binary32 rounding.
+    _require(step >= distance * 2.0**-21,
+             "step_m is below binary32 resolution at max_distance")
+    volumes = []
+    ids = set()
+    for raw in doc["volumes"]:
+        _require(isinstance(raw, dict) and set(raw) in (_VOLUME_KEYS, _VOLUME_KEYS | {"noise"}),
+                 "each volume needs the tapered annulus fields and optionally noise")
+        ident = raw["id"]
+        _require(isinstance(ident, str) and ident and ident not in ids, "volume IDs must be distinct nonempty strings")
+        ids.add(ident)
+        _require(raw["kind"] == "tapered_annulus", "unknown volume kind")
+        center = _vector(raw["center"], "center")
+        axis = _vector(raw["axis"], "axis")
+        axis_len = math.hypot(*axis)
+        _require(axis_len > 0, "axis cannot be zero")
+        axis = tuple(_number(x / axis_len, "normalized axis") for x in axis)
+        inner = _positive(raw["inner_radius"], "inner_radius", allow_zero=True)
+        outer = _positive(raw["outer_radius"], "outer_radius")
+        height = _positive(raw["half_height"], "half_height")
+        _require(0 <= inner < outer and outer - inner >= math.ldexp(outer, -21)
+                 and min(outer, height) >= 2.0**-60 and max(outer, height, *map(abs, center)) <= COORD_LIMIT,
+                 "annular radii, thickness or center cannot be represented safely in binary32")
+        density = _positive(raw["density"], "density", allow_zero=True)
+        absorption = _positive(raw["absorption"], "absorption", allow_zero=True)
+        emission = _vector(raw["emission"], "emission")
+        _require(min(emission) >= 0, "emission must be nonnegative linear RGB")
+        freq, strength, advection = 0., 0., (0., 0., 0.)
+        if "noise" in raw:
+            noise = raw["noise"]
+            _require(isinstance(noise, dict) and set(noise) == {"frequency", "strength", "advection"},
+                     "noise needs frequency, strength and advection")
+            freq = _positive(noise["frequency"], "noise.frequency")
+            strength = _positive(noise["strength"], "noise.strength", allow_zero=True)
+            advection = _vector(noise["advection"], "noise.advection")
+            _require(strength <= 1, "noise.strength must be in [0,1]")
+            # Noise uses a signed integer lattice and two spatial octaves.
+            # Charge the full local cylinder radius and the action-time drift.
+            _require(3 * freq * (math.hypot(outer, height) + durations * max(map(abs, advection)))
+                     <= NOISE_COORD_LIMIT, "noise lattice exceeds binary32 integer-cell resolution; rescale frequency or drift")
+            _require(durations * max(map(abs, advection)) <= COORD_LIMIT, "advection overflows safe coordinates")
+        if density and (absorption or any(emission)):
+            seed = int.from_bytes(sha256(ident.encode("utf-8")).digest()[:4], "little")
+            volumes.append(Volume(center, axis, inner, outer, height, density, absorption,
+                                  emission, freq, strength, advection, seed))
+    if not volumes:
+        return None
+    # Check the arithmetic, not an arbitrary HDR or object count limit.
+    _require(max(1., distance) * math.fsum(v.density * max(v.absorption, *v.emission) for v in volumes)
+             <= FLOAT32_MAX / 16, "density/coefficient product overflows integrated binary32 radiance")
+    # There are at most four boundaries per annulus. Each occupied subsegment
+    # contributes one ceil rounding, in addition to the occupied distance.
+    # Charge all finite depth, not a numerically delicate tangent estimate.
+    max_cells = math.ceil(distance / step * (1. + 2.0**-20)) + 4 * len(volumes)
+    _require(max_cells <= 0xfffffffe, "step proof cannot be represented by the native loop")
+    return Media(step, tuple(volumes), max_cells, distance, scene.duration_ticks)
+
+
+def valid_tail(data, start):
+    """Independent content validation for the exact typed media resource."""
+    if start < 120 or start % 4 or start + HEADER.size > len(data):
+        return False
+    magic, count, step, distance, duration, max_cells = HEADER.unpack_from(data, start)
+    if magic != MAGIC or not count or start + HEADER.size + count * RECORD.size != len(data):
+        return False
+    if (not FLOAT32_NORMAL_MIN <= step <= FLOAT32_MAX or not FLOAT32_NORMAL_MIN <= distance <= COORD_LIMIT
+            or not duration or step < distance * 2.0**-21 or max_cells > 0xfffffffe
+            or max_cells != math.ceil(distance / step * (1. + 2.0**-20)) + 4 * count):
+        return False
+    total_coefficient = 0.
+    cursor = start + HEADER.size
+    for row in RECORD.iter_unpack(memoryview(data)[cursor:]):
+        if not all(math.isfinite(x) and (not x or abs(x) >= FLOAT32_NORMAL_MIN) for x in row[:-1]):
+            return False
+        c, axis = row[:3], row[3:6]
+        inner, outer, h, den, sigma = row[6:11]
+        emission, freq, strength, advection = row[11:14], row[14], row[15], row[16:19]
+        if (max(*map(abs, c), outer, h) > COORD_LIMIT or abs(math.hypot(*axis) - 1.) > 2.0**-20
+                or not 0 <= inner < outer or outer - inner < outer * 2.0**-21 or min(outer, h) < 2.0**-60
+                or den <= 0 or min(sigma, *emission, freq, strength) < 0 or strength > 1
+                or not (sigma or any(emission)) or (freq == 0. and (strength or any(advection)))):
+            return False
+        drift = duration / TICK_RATE * max(map(abs, advection))
+        if drift > COORD_LIMIT or 3 * freq * (math.hypot(outer, h) + drift) > NOISE_COORD_LIMIT:
+            return False
+        total_coefficient += den * max(sigma, *emission)
+    return max(1., distance) * total_coefficient <= FLOAT32_MAX / 8
+
+
+def _dot(a, b):
+    return sum(x*y for x, y in zip(a, b, strict=True))
+
+
+def _cross(a, b):
+    return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
+
+
+def _cylinder(p, d, radius, lo, hi):
+    speed = math.hypot(*d)
+    if speed == 0:
+        return (lo, hi) if math.hypot(*p) < radius else (lo, lo)
+    direction = tuple(x/speed for x in d)
+    along = _dot(p, direction)
+    radial = math.hypot(*(x - along*y for x, y in zip(p, direction, strict=True)))
+    if radial >= radius:
+        return lo, lo
+    delta = math.sqrt((radius-radial)*(radius+radial))
+    return max(lo, (-along-delta)/speed), min(hi, (-along+delta)/speed)
+
+
+def intervals(volume, origin, ray, lo, hi):
+    """Half-open annular cylinder support; actual radial/height taper is sampled inside."""
+    p = tuple(x-y for x, y in zip(origin, volume.center, strict=True))
+    h, speed = _dot(p, volume.axis), _dot(ray, volume.axis)
+    if speed == 0:
+        if abs(h) >= volume.height:
+            return ()
+    else:
+        a, b = (-volume.height-h)/speed, (volume.height-h)/speed
+        lo, hi = max(lo, min(a,b)), min(hi, max(a,b))
+        if lo >= hi:
+            return ()
+    o, d = _cross(p, volume.axis), _cross(ray, volume.axis)
+    lo, hi = _cylinder(o, d, volume.outer, lo, hi)
+    if lo >= hi:
+        return ()
+    if not volume.inner:
+        return ((lo, hi),)
+    a, b = _cylinder(o, d, volume.inner, lo, hi)
+    if a >= b:
+        return ((lo, hi),)
+    return tuple((start, end) for start, end in ((lo, a), (b, hi)) if start < end)
+
+
+def _mix(x):
+    x = ((x ^ (x >> 16))*0x7feb352d) & 0xffffffff
+    x = ((x ^ (x >> 15))*0x846ca68b) & 0xffffffff
+    return (x ^ (x >> 16)) * 2.0**-32
+
+
+def _noise(p, seed):
+    q = tuple(map(math.floor, p))
+    f = tuple(x-i for x, i in zip(p, q, strict=True))
+    f = tuple(x*x*x*(x*(x*6.-15.)+10.) for x in f)
+    def mix(a,b,x):
+        return a+(b-a)*x
+    def corner(x,y,z):
+        return _mix((((q[0]+x)*0x9e3779b9) ^ ((q[1]+y)*0x85ebca6b)
+                     ^ ((q[2]+z)*0xc2b2ae35) ^ seed) & 0xffffffff)
+    def row(y,z):
+        return mix(corner(0,y,z),corner(1,y,z),f[0])
+    return mix(mix(row(0,0),row(1,0),f[1]),mix(row(0,1),row(1,1),f[1]),f[2])
+
+
+def density_at(v, p, seconds):
+    p = tuple(x-y for x, y in zip(p, v.center, strict=True))
+    h = _dot(p,v.axis)
+    r = math.hypot(*_cross(p,v.axis))
+    u = min(1., max(0., (r-v.inner)/(v.outer-v.inner)))
+    edge = 4.*u*(1.-u) if v.inner else 1.-u*u
+    slab = h / v.height
+    density = v.density * max(0., edge - slab*slab)
+    if v.inner and r < v.inner:
+        return 0.
+    if density and v.strength:
+        q = tuple(v.frequency*(x-seconds*y) for x,y in zip(p,v.advection,strict=True))
+        n = .73*_noise(q,v.seed)+.27*_noise(tuple(2.*x for x in q),v.seed^0x7f4a7c15)
+        density *= 1.-v.strength*(1.-n)
+    return density
+
+
+@dataclass
+class Work:
+    rays: int = 0
+    interval_tests: int = 0
+    intersecting_rays: int = 0
+    occupied_segments: int = 0
+    steps: int = 0
+    density_samples: int = 0
+
+
+def composite(media, origin, ray, lo, hi, seconds, background, work=None):
+    if work is not None:
+        work.rays += 1
+    if hi <= lo:
+        return background
+    events = []
+    for i, v in enumerate(media.volumes):
+        if work is not None:
+            work.interval_tests += 1
+        for a,b in intervals(v,origin,ray,lo,hi):
+            events.extend(((a,i,True),(b,i,False)))
+    if not events:
+        return background
+    if work is not None:
+        work.intersecting_rays += 1
+    events.sort()
+    active = set()
+    prev = events[0][0]
+    out, transmit = [0.,0.,0.], 1.
+    cells = 0
+    for bound,i,entries in events:
+        if prev < bound and active:
+            if work is not None:
+                work.occupied_segments += 1
+            count = math.ceil((bound-prev)/media.step)
+            dt = (bound-prev)/count
+            cells += count
+            _require(cells <= media.max_cells, "ray exceeded the admitted step proof")
+            # Sum overlapping media in authored order, not layer sorting.
+            volumes = [media.volumes[k] for k in sorted(active)]
+            for j in range(count):
+                if work is not None:
+                    work.steps += 1
+                    work.density_samples += len(volumes)
+                t = prev+(j+.5)*dt
+                p = tuple(a+t*d for a,d in zip(origin,ray,strict=True))
+                sigma, emit = 0., [0.,0.,0.]
+                for v in volumes:
+                    den = density_at(v,p,seconds)
+                    sigma += den*v.absorption
+                    for k, e in enumerate(v.emission):
+                        emit[k] += den*e
+                optical = sigma*dt
+                weight = -math.expm1(-optical)/optical if optical else 1.
+                for k, e in enumerate(emit):
+                    out[k] += transmit*(dt*weight)*e
+                transmit *= math.exp(-optical)
+                if transmit == 0:
+                    return tuple(out)
+        if entries:
+            active.add(i)
+        else:
+            active.discard(i)
+        prev = bound
+    return tuple(a+transmit*b for a,b in zip(out,background,strict=True))
+
+
+def specialize(source, media):
+    if not media:
+        return source
+    def once(old,new):
+        nonlocal source
+        if source.count(old) != 1:
+            raise ValueError(f"film media specialization requires one stock entry: {old!r}")
+        source = source.replace(old,new,1)
+    entry = "float3 sceneSample(int2 pixel"
+    module = Path(__file__).resolve().parents[1] / "shaders/nw13/film_media.hlsl"
+    wire = f"#define MEDIA_COUNT {len(media.volumes)}u\n#define MEDIA_MAX_CELLS {media.max_cells}u\n"
+    once(entry, wire + module.read_text(encoding="utf-8") + "\n" + entry)
+    hit = "    float projection=dot(ray,forward);\n    Hit hit;"
+    once(hit, hit.replace("    Hit hit;","    float3 mediaRay=ray;\n"
+        "    float mediaBegin=cam.lens.z/projection,mediaEnd=min(cam.lens.w/projection,TRACE_LIMIT);\n    Hit hit;"))
+    stop = "        depth=hit.distance*projection;"
+    once(stop, stop+"\n        mediaEnd=min(mediaEnd,hit.distance);")
+    end = "    return color;\n}\nfloat3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase"
+    once(end, end.replace("    return color;", "    return mediaComposite(cam.eye,mediaRay,mediaBegin,mediaEnd,actionAt(t),color);"))
+    return source

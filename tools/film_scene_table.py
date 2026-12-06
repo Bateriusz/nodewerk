@@ -271,11 +271,12 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
     surfaces=getattr(scene,"film_surfaces",None)
     partition=surfaces.get("partition") if surfaces else None
     maps=pack_scalar_map_tail(surfaces,directory=partition is not None)
-    tail=maps+(pack_table(partition) if partition else b"")
+    media=scene.film_media
+    tail=media.wire() if media else maps+(pack_table(partition) if partition else b"")
     offset+=len(tail)
     if offset > 0xffffffff:
         raise ValueError(f"film scene table requires {offset} bytes; addressable 4294967295. Split the scene.")
-    return HEADER.pack(0x3153464e,3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
+    return HEADER.pack(0x3153464e,4 if media else 3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
                        len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets[:5],
                        *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)+tail
 
@@ -424,7 +425,7 @@ def validate(data):
         return False
     magic,ver,n,g,m,b,k,*sections=HEADER.unpack_from(data)
     starts=sections[:5]+sections[5::2]; extra=sections[6::2]
-    if magic!=0x3153464e or ver not in (1,2,3) or not n or not g or not m or b!=2*n-1:
+    if magic!=0x3153464e or ver not in (1,2,3,4) or not n or not g or not m or b!=2*n-1:
         return False
     sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k,*(fmt.size*c for fmt,c in zip((LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET),extra)))
     at=HEADER.size
@@ -433,6 +434,9 @@ def validate(data):
         at+=size
     if ver==1:
         if at!=len(data): return False
+    elif ver==4:
+        from film_media import valid_tail
+        if not valid_tail(data,at): return False
     else:
         from film_heightfield import scalar_map_end
         end=scalar_map_end(data,at,allow_empty=ver==3)
