@@ -227,7 +227,8 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
         if entry["graph_authority"] != "derived-from-tracked-json":
             inputs.add(graph["graph"])
         inputs.update(item["path"] for item in entry["additional_inputs"])
-    for path in set(REQUIRED) | inputs | {"ci/impact-map.v1.json", "tools/ci/changed_scope.py"}:
+    for path in set(REQUIRED) | inputs | {"ci/impact-map.v1.json", "tools/ci/changed_scope.py",
+                                         "tools/ci/release_samples.py"}:
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(ROOT / path, target)

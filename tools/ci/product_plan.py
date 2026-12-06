@@ -12,6 +12,7 @@ import sys
 
 import changed_scope as impact
 import production_targets
+import release_samples
 
 SHA = re.compile(r"[0-9a-f]{40}")
 PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
@@ -98,6 +99,13 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     # Shared/runtime edits keep the old matrix and independently add the proof.
     neutral_paths={p for p in paths if p!=production_targets.WHOLE_FILM_FIXTURE_DOC
                    and _matches(p,WHOLE_FILM_ONLY)}
+    # Explicit, complete sample sources have a distinct Windows owner. Never
+    # neutralize an unknown input or a legacy runtime/score consumer.
+    fixture_neutral=set(neutral_paths)
+    release_catalog=release_samples.catalog(production_targets.ROOT)
+    release_owned=release_samples.owned(release_catalog)
+    removed=release_samples.removed_inputs(release_catalog,paths,production_targets.ROOT,base)
+    neutral_paths |= (set(paths)&release_owned)|set(removed)
     historical_paths=[p for p in paths if p not in neutral_paths]
     targets,native_inputs,cube=production_targets.resolve(historical_paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
@@ -160,10 +168,25 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
                 "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
             groups[k] = True
     whole_film = (event!="workflow_dispatch" or profile=="none") and (
-        bool(neutral_paths) or fallback or any(
+        bool(fixture_neutral) or fallback or any(
             _matches(p,NW20_CUBE_SHARED + WHOLE_FILM_PLAYER_INPUTS) for p in historical_paths
         )
     )
+    # The legacy matrix may conservatively cover a previously reference-only
+    # soundtrack. That does not make *other* films consumers of those exact
+    # controls. Unknown/missing diffs still select all enrolled samples.
+    sample_inputs={p for item in release_catalog.values() for p in item["inputs"]}
+    other_sample_paths=[p for p in paths if p not in sample_inputs]
+    isolated_sample=bool(set(paths)&sample_inputs) and (not other_sample_paths or
+        impact.classify(event,other_sample_paths,impact.DEFAULT_MAP).docs_only)
+    all_samples=fallback and not (event=="pull_request" and isolated_sample and not bad_diff and not result.error)
+    film_samples=release_samples.select(release_catalog,paths,comprehensive=all_samples,
+                                       explicit=(event=="workflow_dispatch" and profile!="none"))
+    if not (event=="workflow_dispatch" and profile!="none"):
+        film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
+    if film_samples:
+        groups["portable"]=True
+        docs=False
     if whole_film:
         groups["portable"] = True
         docs = False
@@ -179,12 +202,12 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         nw23_head and cube_player and cube.get("profiles")==list(production_targets.CUBE_EXTENTS)
     ) else None
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu",
-                 "windows-nw23-proof":comparison is not None, WHOLE_FILM_JOB:whole_film})
+                 "windows-nw23-proof":comparison is not None, WHOLE_FILM_JOB:whole_film,release_samples.JOB:bool(film_samples)})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
-              "nw23_comparison":comparison,
+              "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record
@@ -309,6 +332,8 @@ def require_job(plan,needs,name):
         payloads.append(("comparison","comparison_id"))
     elif name==WHOLE_FILM_JOB:
         payloads.append(("signal","signal_id"))
+    elif name==release_samples.JOB:
+        payloads.append(("samples","samples_id"))
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None
@@ -389,6 +414,9 @@ def main():
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
             print(f"Tested `{rev}` / tree `{tree}`; delivery `{plan['delivery']}`",file=f)
             for name,value in plan["groups"].items(): print(f"- {name}: {value}",file=f)
+            for slug,target in sorted(plan["release_samples"].items()):
+                print(f'- Editable FHD film: `{slug}`; {len(target["inputs"])} exact inputs; '
+                      f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
             if plan["jobs"][WHOLE_FILM_JOB]:
                 print(f'- Whole-film proof: one native export of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}); hosted software only',file=f)
             if plan["cube_player"]:
