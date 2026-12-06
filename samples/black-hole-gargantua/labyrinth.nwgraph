@@ -1,0 +1,338 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+node all-negative-lattices nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part7.out
+  input b negative-lattice-2-2.out
+node all-negative-lattices_part1 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a void-l0-0.out
+  input b void-l0-1.out
+node all-negative-lattices_part2 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part1.out
+  input b void-l0-2.out
+node all-negative-lattices_part3 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part2.out
+  input b negative-lattice-1-0.out
+node all-negative-lattices_part4 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part3.out
+  input b negative-lattice-1-1.out
+node all-negative-lattices_part5 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part4.out
+  input b negative-lattice-1-2.out
+node all-negative-lattices_part6 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part5.out
+  input b negative-lattice-2-0.out
+node all-negative-lattices_part7 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a all-negative-lattices_part6.out
+  input b negative-lattice-2-1.out
+node cold-stack nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a cold-stack_part2.out
+  input b spiral-rise-4.out
+node cold-stack_part1 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a spiral-rise-1.out
+  input b spiral-rise-2.out
+node cold-stack_part2 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a cold-stack_part1.out
+  input b spiral-rise-3.out
+node conductor-facet-x-0 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -1.268 0 0
+  input child conductor-seed-0.out
+node conductor-facet-x-1 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.44133333333333336 0 0
+  input child conductor-x-array-1.out
+node conductor-facet-x-2 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.16577777777777777 0 0
+  input child conductor-x-array-2.out
+node conductor-facet-y-0 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 1.273 0
+  input child conductor-stud-repeat-0.out
+node conductor-facet-y-1 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.44633333333333336 0
+  input child conductor-stud-repeat-1.out
+node conductor-facet-y-2 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.17077777777777778 0
+  input child conductor-stud-repeat-2.out
+node conductor-registered-0 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a conductor-facet-x-0.out
+  input b conductor-facet-y-0.out
+node conductor-registered-1 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a conductor-facet-x-1.out
+  input b conductor-facet-y-1.out
+node conductor-registered-2 nw.geom.union@1.0.0 frequency=initialization residency=logical
+  input a conductor-facet-x-2.out
+  input b conductor-facet-y-2.out
+node conductor-seed-0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.022 1.116 0.038
+node conductor-seed-1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.025 0.372 0.029
+node conductor-seed-2 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.028 0.124 0.02
+node conductor-stud-repeat-0 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 90.0
+  input child conductor-seed-0.out
+node conductor-stud-repeat-1 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 90.0
+  input child conductor-x-array-1.out
+node conductor-stud-repeat-2 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 90.0
+  input child conductor-x-array-2.out
+node conductor-x-array-1 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 3 3 1
+  param spacing 2.48 2.48 1.0
+  input child conductor-seed-1.out
+node conductor-x-array-2 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 9 9 1
+  param spacing 0.8266666666666667 0.8266666666666667 1.0
+  input child conductor-seed-2.out
+node copper-axial-array nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 3 3 5
+  param spacing 0.93 0.84 1.34
+  input child rectilinear-conductor-primitive.out
+node copper-network nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a copper-axial-array.out
+  input b inset-channel.out
+node corner-fillet nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 5.654400000000001
+node diaphragm-band nw.geom.torus@1.0.0 frequency=initialization residency=logical
+  param major_radius 0.961
+  param minor_radius 0.033
+node diaphragm-ellipsoid nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 1.0 0.945 1.0
+  input child diaphragm-xy.out
+node diaphragm-inset-bite nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.001 0.17 0.1
+node diaphragm-inset-cross nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 36
+  input child diaphragm-inset-bite.out
+node diaphragm-xy nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis x
+  param degrees 90.0
+  input child diaphragm-band.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"effects\":{\"bloom\":{\"intensity\":0.145,\"radius\":2,\"threshold\":0.8},\"tonemap\":{\"exposure\":1.0,\"gamma\":1.0,\"operator\":\"reinhard\"}},\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.0012,\"height\":1080,\"max_distance\":88,\"max_steps\":128,\"miss_radiance\":[0.0006,0.001,0.0024],\"reflection_bounces\":0,\"regions\":[{\"maximum_luma\":1,\"minimum_luma\":0,\"name\":\"picture-center\",\"rect\":[0.15,0.15,0.85,0.85]}],\"samples\":1,\"shadows\":false,\"tolerances\":{\"max_abs_channel_error\":0.02,\"rmse\":0.01},\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[96,96,96],\"minimum\":[-96,-96,-96]},\"cameras\":[{\"id\":\"camera\",\"shots\":[{\"end_tick\":849600,\"id\":\"shot-09\",\"position\":[-9.8,5.4,13.7],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[-9.8,5.4,13.7]},{\"interpolation\":\"smoothstep\",\"tick\":492768,\"value\":[-7.3,4.0,10.4]},{\"interpolation\":\"smoothstep\",\"tick\":849600,\"value\":[-5.4,3.6,9.6]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":88,\"fov_degrees\":55,\"near\":0.015},\"start_tick\":0,\"target\":[0.0,0.08,0.2],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":0,\"value\":[0.0,0.08,0.2]},{\"interpolation\":\"smoothstep\",\"tick\":492768,\"value\":[0.05,0.07,0.45]},{\"interpolation\":\"smoothstep\",\"tick\":849600,\"value\":[0.0,0.0,0.0]}],\"value_type\":\"vec3\"},\"up\":[0.015,1.0,0.0]},{\"end_tick\":2256000,\"id\":\"shot-10\",\"position\":[-4.1,2.0,9.2],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":849600,\"value\":[-4.1,2.0,9.2]},{\"interpolation\":\"smoothstep\",\"tick\":1763760,\"value\":[-1.65,0.85,6.8]},{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[-0.55,0.27,5.16]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":88,\"fov_degrees\":48,\"near\":0.015},\"start_tick\":849600,\"target\":[0.15,0.16,0.4],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":849600,\"value\":[0.15,0.16,0.4]},{\"interpolation\":\"smoothstep\",\"tick\":1763760,\"value\":[0.07,0.04,0.48]},{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.04,0.04,0.2]}],\"value_type\":\"vec3\"},\"up\":[-0.018,1.0,0.0]},{\"end_tick\":3340800,\"id\":\"shot-11\",\"position\":[-0.51,0.32,5.26],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[-0.51,0.32,5.26]},{\"interpolation\":\"smoothstep\",\"tick\":2613984,\"value\":[-0.22,0.19,4.56]},{\"interpolation\":\"smoothstep\",\"tick\":2722464,\"value\":[-0.06,0.12,4.11]},{\"interpolation\":\"smoothstep\",\"tick\":2939424,\"value\":[0.08,0.08,2.43]},{\"interpolation\":\"smoothstep\",\"tick\":3340800,\"value\":[0.16,0.09,2.14]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":88,\"fov_degrees\":66,\"near\":0.015},\"start_tick\":2256000,\"target\":[0.16,0.04,-1.4],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":2256000,\"value\":[0.16,0.04,-1.4]},{\"interpolation\":\"smoothstep\",\"tick\":2613984,\"value\":[0.22,0.15,-1.3]},{\"interpolation\":\"smoothstep\",\"tick\":2722464,\"value\":[0.15,0.11,-1.25]},{\"interpolation\":\"smoothstep\",\"tick\":2939424,\"value\":[0.05,0.11,-1.5]},{\"interpolation\":\"smoothstep\",\"tick\":3340800,\"value\":[0.13,0.08,-1.9]}],\"value_type\":\"vec3\"},\"up\":[0.1,1.0,0.0]},{\"end_tick\":4711200,\"id\":\"shot-12\",\"position\":[0.09,0.12,2.14],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":3340800,\"value\":[0.09,0.12,2.14]},{\"interpolation\":\"smoothstep\",\"tick\":3724512,\"value\":[0.15,-0.06,1.71]},{\"interpolation\":\"smoothstep\",\"tick\":4231560,\"value\":[-0.02,-0.2,1.07]},{\"interpolation\":\"smoothstep\",\"tick\":4711200,\"value\":[-0.14,-0.28,0.29]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":88,\"fov_degrees\":77,\"near\":0.015},\"start_tick\":3340800,\"target\":[0.7,0.4,-1.4],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"smoothstep\",\"tick\":3340800,\"value\":[0.7,0.4,-1.4]},{\"interpolation\":\"smoothstep\",\"tick\":3724512,\"value\":[0.76,0.38,-1.4]},{\"interpolation\":\"smoothstep\",\"tick\":4231560,\"value\":[0.49,0.39,-1.3]},{\"interpolation\":\"smoothstep\",\"tick\":4711200,\"value\":[0.34,0.26,-1.85]}],\"value_type\":\"vec3\"},\"up\":[0.19,1.0,0.0]},{\"end_tick\":6276000,\"id\":\"shot-13\",\"position\":[-0.19,-0.18,0.37],\"position_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":4711200,\"value\":[-0.19,-0.18,0.37]},{\"interpolation\":\"linear\",\"tick\":5290176,\"value\":[-0.1,0.03,-0.83]},{\"interpolation\":\"smoothstep\",\"tick\":5853504,\"value\":[0.14,0.2,-2.03]},{\"interpolation\":\"smoothstep\",\"tick\":6276000,\"value\":[0.24,0.13,-3.58]}],\"value_type\":\"vec3\"},\"projection\":{\"aspect\":1.7777777777777777,\"far\":88,\"fov_degrees\":64,\"near\":0.015},\"start_tick\":4711200,\"target\":[-0.58,0.54,-1.95],\"target_track\":{\"channel\":\"transform.position\",\"keys\":[{\"interpolation\":\"linear\",\"tick\":4711200,\"value\":[-0.58,0.54,-1.95]},{\"interpolation\":\"linear\",\"tick\":5290176,\"value\":[-0.41,0.4,-3.1]},{\"interpolation\":\"smoothstep\",\"tick\":5853504,\"value\":[0.18,0.24,-3.7]},{\"interpolation\":\"smoothstep\",\"tick\":6276000,\"value\":[0.18,0.0,-9.6]}],\"value_type\":\"vec3\"},\"up\":[-0.16,1.0,0.0]}]}],\"cues\":[],\"cuts\":[849600,2256000,3340800,4711200],\"duration_ticks\":6276000,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.31,0.62,1.0],\"id\":\"cold-rim\",\"intensity\":118.0,\"position\":[-4.2,3.8,6.0],\"range\":22.0,\"type\":\"point\"},{\"color\":[1.0,0.57,0.32],\"id\":\"pale-amber-fill\",\"intensity\":80.0,\"position\":[4.9,-1.8,5.6],\"range\":20.0,\"type\":\"point\"},{\"color\":[0.31,0.51,1.0],\"id\":\"contour-sidelight\",\"intensity\":66.0,\"position\":[-7.3,1.8,-1.8],\"range\":18.0,\"type\":\"point\"},{\"color\":[0.3,0.64,1.0],\"id\":\"deep-coil\",\"intensity\":5.7,\"position\":[0.32,0.38,-1.74],\"range\":6.6,\"type\":\"point\"},{\"color\":[1.0,0.49,0.22],\"id\":\"cross-flash\",\"intensity\":9.5,\"position\":[-0.22,-0.48,2.52],\"range\":4.7,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.19,0.25,0.34,1.0],\"emission\":[0.65,1.09,1.88],\"id\":\"ice-white\",\"metallic\":0.0,\"roughness\":0.95,\"specular\":0.0},{\"base_color\":[0.26,0.22,0.16,1.0],\"emission\":[0.98,0.65,0.39],\"id\":\"torch-white\",\"metallic\":0.0,\"roughness\":0.95,\"specular\":0.0},{\"base_color\":[0.1,0.12,0.17,1.0],\"emission\":[0.51,0.68,0.91],\"id\":\"silvery\",\"metallic\":0.0,\"roughness\":0.95,\"specular\":0.0},{\"base_color\":[0.22,0.15,0.076,1.0],\"emission\":[0.45,0.16,0.06],\"id\":\"dust-seed\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.26,0.33,0.41,1.0],\"emission\":[0.004,0.008,0.016],\"id\":\"slate-ceramic\",\"metallic\":0.26,\"roughness\":0.37,\"specular\":0.68},{\"base_color\":[0.14,0.26,0.33,1.0],\"emission\":[0.011,0.096,0.173],\"id\":\"cobalt-inset\",\"metallic\":0.4,\"roughness\":0.36,\"specular\":0.71},{\"base_color\":[0.4,0.27,0.15,1.0],\"emission\":[0.225,0.053,0.013],\"id\":\"oxidized-filigree\",\"metallic\":0.67,\"roughness\":0.315,\"specular\":0.67},{\"base_color\":[0.13,0.21,0.27,1.0],\"emission\":[0.079,0.54,0.99],\"id\":\"ice-scaffold\",\"metallic\":0.48,\"roughness\":0.32,\"specular\":0.62},{\"base_color\":[0.35,0.25,0.14,1.0],\"emission\":[1.73,0.46,0.085],\"id\":\"ember-filament\",\"metallic\":0.28,\"roughness\":0.49,\"specular\":0.34},{\"base_color\":[0.093,0.116,0.14,1.0],\"emission\":[0.005,0.007,0.013],\"id\":\"dark-shell\",\"metallic\":0.42,\"roughness\":0.57,\"specular\":0.48}],\"objects\":[{\"geometry\":\"stellar-seed\",\"id\":\"star-00\",\"material\":\"ice-white\",\"transform\":{\"position\":[-31.92673936,-27.2980276,-9.27168628],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.07056879,0.07056879,0.07056879]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-01\",\"material\":\"torch-white\",\"transform\":{\"position\":[49.59058147,-19.12166931,9.93245436],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.01977283,0.01977283,0.01977283]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-02\",\"material\":\"silvery\",\"transform\":{\"position\":[42.13998287,-18.91481017,-12.711018],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.01853333,0.01853333,0.01853333]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-03\",\"material\":\"ice-white\",\"transform\":{\"position\":[15.90650041,-31.64264893,-21.34364437],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.03215295,0.03215295,0.03215295]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-04\",\"material\":\"torch-white\",\"transform\":{\"position\":[21.53075106,8.77856063,15.17819664],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04428389,0.04428389,0.04428389]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-05\",\"material\":\"silvery\",\"transform\":{\"position\":[9.95194459,3.10583506,37.5713344],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02411394,0.02411394,0.02411394]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-06\",\"material\":\"ice-white\",\"transform\":{\"position\":[11.80406894,-4.03745334,-47.27843515],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.01992356,0.01992356,0.01992356]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-07\",\"material\":\"torch-white\",\"transform\":{\"position\":[2.25950523,-43.33249474,41.34814986],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04287904,0.04287904,0.04287904]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-08\",\"material\":\"silvery\",\"transform\":{\"position\":[-16.5216897,18.46076498,6.31906169],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02280562,0.02280562,0.02280562]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-09\",\"material\":\"ice-white\",\"transform\":{\"position\":[36.92334042,-31.90441801,10.94844279],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02297179,0.02297179,0.02297179]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-10\",\"material\":\"torch-white\",\"transform\":{\"position\":[-22.71875192,26.46448166,5.21156612],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02021077,0.02021077,0.02021077]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-11\",\"material\":\"silvery\",\"transform\":{\"position\":[-49.45081523,-24.16283975,12.20141698],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.05321547,0.05321547,0.05321547]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-12\",\"material\":\"ice-white\",\"transform\":{\"position\":[6.65771068,-53.10160689,34.54178356],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04638797,0.04638797,0.04638797]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-13\",\"material\":\"torch-white\",\"transform\":{\"position\":[20.09047718,23.32859176,-24.13319318],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02230204,0.02230204,0.02230204]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-14\",\"material\":\"silvery\",\"transform\":{\"position\":[-18.38502957,-5.06789214,17.69180088],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04499017,0.04499017,0.04499017]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-15\",\"material\":\"ice-white\",\"transform\":{\"position\":[12.07315385,32.15866383,-17.46189116],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04624821,0.04624821,0.04624821]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-16\",\"material\":\"torch-white\",\"transform\":{\"position\":[49.50092071,29.80403985,15.24110612],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.03307231,0.03307231,0.03307231]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-17\",\"material\":\"silvery\",\"transform\":{\"position\":[-2.34092456,-4.96058778,34.56744911],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04273136,0.04273136,0.04273136]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-18\",\"material\":\"ice-white\",\"transform\":{\"position\":[-37.57446778,-19.95815078,-25.73727107],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02979534,0.02979534,0.02979534]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-19\",\"material\":\"torch-white\",\"transform\":{\"position\":[27.50745785,-46.83675973,-22.28998083],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.0238033,0.0238033,0.0238033]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-20\",\"material\":\"silvery\",\"transform\":{\"position\":[-26.14943296,18.45520301,-25.35981901],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02442508,0.02442508,0.02442508]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-21\",\"material\":\"ice-white\",\"transform\":{\"position\":[34.54602261,37.6156879,10.12090745],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.03717179,0.03717179,0.03717179]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-22\",\"material\":\"torch-white\",\"transform\":{\"position\":[28.3437442,-31.57803431,-22.72352071],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.05848555,0.05848555,0.05848555]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-23\",\"material\":\"silvery\",\"transform\":{\"position\":[-27.53183116,7.31160374,12.68291052],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.03177348,0.03177348,0.03177348]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-24\",\"material\":\"ice-white\",\"transform\":{\"position\":[43.51253118,-12.58857683,1.85104776],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.0423739,0.0423739,0.0423739]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-25\",\"material\":\"torch-white\",\"transform\":{\"position\":[27.50918146,44.75639955,-11.3078826],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04253558,0.04253558,0.04253558]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-26\",\"material\":\"silvery\",\"transform\":{\"position\":[-31.29375048,37.20137087,-7.75040511],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02264298,0.02264298,0.02264298]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-27\",\"material\":\"ice-white\",\"transform\":{\"position\":[-17.33271353,-11.68705175,50.56767369],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02604207,0.02604207,0.02604207]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-28\",\"material\":\"torch-white\",\"transform\":{\"position\":[24.05227253,23.66556842,-4.51040686],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02403384,0.02403384,0.02403384]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-29\",\"material\":\"silvery\",\"transform\":{\"position\":[30.61626204,28.66998581,-45.15689329],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04266428,0.04266428,0.04266428]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-30\",\"material\":\"ice-white\",\"transform\":{\"position\":[-5.74877903,6.18618871,32.52659051],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.03276173,0.03276173,0.03276173]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-31\",\"material\":\"torch-white\",\"transform\":{\"position\":[-30.26759598,12.43596974,-21.25786],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.03328612,0.03328612,0.03328612]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-32\",\"material\":\"silvery\",\"transform\":{\"position\":[0.89910985,-19.94725618,-29.53299954],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.04087178,0.04087178,0.04087178]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-33\",\"material\":\"ice-white\",\"transform\":{\"position\":[-33.02097712,20.82237546,41.53650723],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.07139713,0.07139713,0.07139713]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-34\",\"material\":\"torch-white\",\"transform\":{\"position\":[-24.41580945,4.43106157,-24.64084455],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02970963,0.02970963,0.02970963]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-35\",\"material\":\"silvery\",\"transform\":{\"position\":[42.270951,27.05383882,7.32443687],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.0194151,0.0194151,0.0194151]}},{\"geometry\":\"stellar-seed\",\"id\":\"star-36\",\"material\":\"ice-white\",\"transform\":{\"position\":[-11.11967046,13.61881894,23.2797825],\"rotation\":[0.0,0.0,0.0],\"scale\":[0.02822002,0.02822002,0.02822002]}},{\"geometry\":\"rounded-menger-envelope\",\"id\":\"lattice\",\"material\":\"slate-ceramic\",\"transform\":{\"position\":[0.0,0.0,0.0],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"conductor-registered-0\",\"id\":\"filigree-0-front\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,3.702],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"conductor-registered-0\",\"id\":\"filigree-0-side\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[-3.702,0.0,0.0],\"rotation\":[0.0,-90.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"conductor-registered-1\",\"id\":\"filigree-1-front\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[0.0,0.0,3.702],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"conductor-registered-1\",\"id\":\"filigree-1-side\",\"material\":\"ember-filament\",\"transform\":{\"position\":[-3.702,0.0,0.0],\"rotation\":[0.0,-90.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"conductor-registered-2\",\"id\":\"filigree-2-front\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,3.702],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"conductor-registered-2\",\"id\":\"filigree-2-side\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[-3.702,0.0,0.0],\"rotation\":[0.0,-90.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"copper-network\",\"id\":\"copper-capillary-0\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,0.0],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"copper-network\",\"id\":\"copper-capillary-1\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,0.0],\"rotation\":[0.0,0.0,90.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"large-depth-grid\",\"id\":\"blue-tunnel-pinpoints\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[0.0,0.0,0.04],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"mid-depth-grid\",\"id\":\"copper-tunnel-pinpoints\",\"material\":\"ember-filament\",\"transform\":{\"position\":[0.0,0.0,-0.1],\"rotation\":[0.0,0.0,13.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-00\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,-3.25],\"rotation\":[0.0,0.0,-29.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-01\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[0.0,0.0,-2.16],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,0.95,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-02\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[0.0,0.0,-1.34],\"rotation\":[0.0,0.0,29.0],\"scale\":[1.0,0.9,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-03\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,-0.53],\"rotation\":[0.0,0.0,-29.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-04\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[0.0,0.0,0.39],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,0.95,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-05\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[0.0,0.0,1.33],\"rotation\":[0.0,0.0,29.0],\"scale\":[1.0,0.9,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-06\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[0.0,0.0,2.17],\"rotation\":[0.0,0.0,-29.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-07\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[0.0,0.0,3.3],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,0.95,1.0]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-daughter-0\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[-1.65,0.53,1.55],\"rotation\":[0.0,0.0,25.0],\"scale\":[0.43,0.43,0.43]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-daughter-1\",\"material\":\"ember-filament\",\"transform\":{\"position\":[1.6,0.55,0.72],\"rotation\":[18.0,27.0,63.0],\"scale\":[0.34,0.34,0.34]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-daughter-2\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[-1.52,-0.3,-0.86],\"rotation\":[36.0,54.0,101.0],\"scale\":[0.43,0.43,0.43]}},{\"geometry\":\"observation-diaphragm\",\"id\":\"diaphragm-daughter-3\",\"material\":\"ember-filament\",\"transform\":{\"position\":[0.48,1.62,-2.55],\"rotation\":[54.0,81.0,139.0],\"scale\":[0.4,0.4,0.4]}},{\"geometry\":\"rounded-menger-envelope\",\"id\":\"recursive-pocket-0\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[-1.85,0.22,1.7],\"rotation\":[0.0,29.0,-20.0],\"scale\":[0.18,0.18,0.18]}},{\"geometry\":\"rounded-menger-envelope\",\"id\":\"recursive-pocket-1\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[1.6,0.55,0.65],\"rotation\":[13.0,46.0,-6.0],\"scale\":[0.12,0.12,0.12]}},{\"geometry\":\"rounded-menger-envelope\",\"id\":\"recursive-pocket-2\",\"material\":\"oxidized-filigree\",\"transform\":{\"position\":[-1.45,-0.17,-0.91],\"rotation\":[26.0,63.0,8.0],\"scale\":[0.16,0.16,0.16]}},{\"geometry\":\"rounded-menger-envelope\",\"id\":\"recursive-pocket-3\",\"material\":\"cobalt-inset\",\"transform\":{\"position\":[0.54,1.76,-2.6],\"rotation\":[39.0,80.0,22.0],\"scale\":[0.135,0.135,0.135]}},{\"geometry\":\"torn-cold-stack\",\"id\":\"locked-side-energy-0\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[-2.28,0.03,1.15],\"rotation\":[0.0,0.0,0.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"torn-cold-stack\",\"id\":\"locked-side-energy-1\",\"material\":\"ember-filament\",\"transform\":{\"position\":[1.9,-0.35,-1.4],\"rotation\":[24.0,17.0,39.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"torn-cold-stack\",\"id\":\"locked-side-energy-2\",\"material\":\"ice-scaffold\",\"transform\":{\"position\":[0.14,1.95,-0.55],\"rotation\":[48.0,34.0,78.0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"tilted-flake-shape\",\"id\":\"threshold-fragment\",\"material\":\"dark-shell\",\"transform\":{\"position\":[0.83,-0.59,3.55],\"rotation\":[11.0,36.0,21.0],\"scale\":[1.0,1.0,1.0]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry world-library.out
+node flake-seed nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 0.31
+node inset-channel nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.47 0.47 3.74
+node large-depth-grid nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 2 2 9
+  param spacing 1.54 1.48 0.63
+  input child small-cavity-glint.out
+node lattice-bounding-cube nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 3.72 3.72 3.72
+node mid-depth-grid nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 2 2 10
+  param spacing 1.31 1.29 0.7
+  input child small-cavity-glint.out
+node negative-lattice-1-0 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 3 3 3
+  param spacing 2.48 2.48 2.48
+  input child void-l1-0.out
+node negative-lattice-1-1 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 3 3 3
+  param spacing 2.48 2.48 2.48
+  input child void-l1-1.out
+node negative-lattice-1-2 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 3 3 3
+  param spacing 2.48 2.48 2.48
+  input child void-l1-2.out
+node negative-lattice-2-0 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 9 9 9
+  param spacing 0.8266666666666667 0.8266666666666667 0.8266666666666667
+  input child void-l2-0.out
+node negative-lattice-2-1 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 9 9 9
+  param spacing 0.8266666666666667 0.8266666666666667 0.8266666666666667
+  input child void-l2-1.out
+node negative-lattice-2-2 nw.geom.repeat@1.0.0 frequency=initialization residency=logical
+  param counts 9 9 9
+  param spacing 0.8266666666666667 0.8266666666666667 0.8266666666666667
+  input child void-l2-2.out
+node observation-diaphragm nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a diaphragm-ellipsoid.out
+  input b diaphragm-inset-cross.out
+node project_present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image project_render.image
+node project_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node rectilinear-conductor-primitive nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.046 0.043 0.66
+node recursive-cavity-structure nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a lattice-bounding-cube.out
+  input b all-negative-lattices.out
+node rounded-menger-envelope nw.geom.intersection@1.0.0 frequency=initialization residency=logical
+  input a recursive-cavity-structure.out
+  input b corner-fillet.out
+node small-cavity-glint nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.012 0.025 0.014
+node spiral-rise-1 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.16 0
+  input child spiral-turn-1.out
+node spiral-rise-2 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.32 0
+  input child spiral-turn-2.out
+node spiral-rise-3 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.48 0
+  input child spiral-turn-3.out
+node spiral-rise-4 nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0.64 0
+  input child spiral-turn-4.out
+node spiral-turn-1 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 27.0
+  input child twisted-rift-profile.out
+node spiral-turn-2 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 54.0
+  input child twisted-rift-profile.out
+node spiral-turn-3 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 81.0
+  input child twisted-rift-profile.out
+node spiral-turn-4 nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees 108.0
+  input child twisted-rift-profile.out
+node stellar-seed nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 1.0
+node tilted-flake-shape nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 0.8 1.0 0.32
+  input child flake-seed.out
+node torn-cold-stack nw.geom.bend@1.0.0 frequency=initialization residency=logical
+  param half_width 1.37
+  param max_degrees 28.0
+  input child cold-stack.out
+node twisted-rift-profile nw.geom.torus@1.0.0 frequency=initialization residency=logical
+  param major_radius 0.399
+  param minor_radius 0.047
+node void-l0-0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 3.738 1.24 1.24
+node void-l0-1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.24 3.738 1.24
+node void-l0-2 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.24 1.24 3.738
+node void-l1-0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 1.258 0.41333333 0.41333333
+node void-l1-1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.41333333 1.258 0.41333333
+node void-l1-2 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.41333333 0.41333333 1.258
+node void-l2-0 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.43133333 0.13777778 0.13777778
+node void-l2-1 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.13777778 0.43133333 0.13777778
+node void-l2-2 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.13777778 0.13777778 0.43133333
+node world-library nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part9.out
+  input b tilted-flake-shape.out
+node world-library_part1 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a stellar-seed.out
+  input b rounded-menger-envelope.out
+node world-library_part2 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part1.out
+  input b conductor-registered-0.out
+node world-library_part3 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part2.out
+  input b conductor-registered-1.out
+node world-library_part4 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part3.out
+  input b conductor-registered-2.out
+node world-library_part5 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part4.out
+  input b copper-network.out
+node world-library_part6 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part5.out
+  input b large-depth-grid.out
+node world-library_part7 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part6.out
+  input b mid-depth-grid.out
+node world-library_part8 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part7.out
+  input b observation-diaphragm.out
+node world-library_part9 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a world-library_part8.out
+  input b torn-cold-stack.out
+layout all-negative-lattices 400 1275
+layout cold-stack 600 4500
+layout conductor-facet-x-0 600 1650
+layout conductor-facet-x-1 600 2100
+layout conductor-facet-x-2 600 2550
+layout conductor-facet-y-0 600 1800
+layout conductor-facet-y-1 600 2250
+layout conductor-facet-y-2 600 2700
+layout conductor-registered-0 800 1875
+layout conductor-registered-1 800 2325
+layout conductor-registered-2 800 2775
+layout conductor-seed-0 200 1575
+layout conductor-seed-1 0 1950
+layout conductor-seed-2 0 2400
+layout conductor-stud-repeat-0 400 1725
+layout conductor-stud-repeat-1 400 2175
+layout conductor-stud-repeat-2 400 2625
+layout conductor-x-array-1 200 2025
+layout conductor-x-array-2 200 2475
+layout copper-axial-array 600 2925
+layout copper-network 800 3075
+layout corner-fillet 600 1425
+layout diaphragm-band 200 3375
+layout diaphragm-ellipsoid 600 3525
+layout diaphragm-inset-bite 400 3600
+layout diaphragm-inset-cross 600 3675
+layout diaphragm-xy 400 3450
+layout film 1220 300
+layout flake-seed 600 4650
+layout inset-channel 600 3000
+layout large-depth-grid 800 3225
+layout lattice-bounding-cube 400 75
+layout mid-depth-grid 800 3300
+layout negative-lattice-1-0 200 450
+layout negative-lattice-1-1 200 600
+layout negative-lattice-1-2 200 750
+layout negative-lattice-2-0 200 900
+layout negative-lattice-2-1 200 1050
+layout negative-lattice-2-2 200 1200
+layout observation-diaphragm 800 3750
+layout rectilinear-conductor-primitive 400 2850
+layout recursive-cavity-structure 600 1350
+layout rounded-menger-envelope 800 1500
+layout small-cavity-glint 600 3150
+layout spiral-rise-1 400 3975
+layout spiral-rise-2 400 4125
+layout spiral-rise-3 400 4275
+layout spiral-rise-4 400 4425
+layout spiral-turn-1 200 3900
+layout spiral-turn-2 200 4050
+layout spiral-turn-3 200 4200
+layout spiral-turn-4 200 4350
+layout stellar-seed 800 0
+layout tilted-flake-shape 800 4725
+layout torn-cold-stack 800 4575
+layout twisted-rift-profile 0 3825
+layout void-l0-0 200 150
+layout void-l0-1 200 225
+layout void-l0-2 200 300
+layout void-l1-0 0 375
+layout void-l1-1 0 525
+layout void-l1-2 0 675
+layout void-l2-0 0 825
+layout void-l2-1 0 975
+layout void-l2-2 0 1125
+layout world-library 1000 4800

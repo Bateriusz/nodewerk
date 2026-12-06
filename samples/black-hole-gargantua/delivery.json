@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "children": [
+    "afterlight.nwgraph",
+    "horizon.nwgraph",
+    "labyrinth.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "PROMPT.md",
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "project.py",
+    "test_gargantua_project.py"
+  ],
+  "evidence": [
+    "evidence/README.md",
+    "evidence/above-the-flow.png",
+    "evidence/admission.json",
+    "evidence/aster-crossing.png",
+    "evidence/aster-flyby.mp4",
+    "evidence/canonical-window.mp4",
+    "evidence/cold-eclipse.png",
+    "evidence/controlled-media.json",
+    "evidence/far-image.mp4",
+    "evidence/motion-receipt.json",
+    "evidence/nested-throat-entrance.png",
+    "evidence/nested-throat.mp4",
+    "evidence/outer-fold.png",
+    "evidence/portable-receipt.json",
+    "evidence/sequence.png",
+    "evidence/through-the-threshold.mp4"
+  ]
+}
