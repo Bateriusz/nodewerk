@@ -634,6 +634,15 @@
       "rgb8_sha256": "2f6fbbd2ceeb2e28d7bd68244ef16a8a909f99e75dae31af724ea23de7579eac"
     },
     {
+      "name": "trot-three-quarter",
+      "tick": 1200000,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "11ec7fef09168832d628473441213952880275d41448b22d631ae675ff4c9d73"
+    },
+    {
       "name": "walk-000",
       "tick": 528000,
       "raster": [
@@ -830,15 +839,6 @@
         72
       ],
       "rgb8_sha256": "b9f798aa5df58b652c7d1f2eb67e68619ae5633cbbf652c0237e74b952c9deb3"
-    },
-    {
-      "name": "walk-three-quarter",
-      "tick": 1200000,
-      "raster": [
-        320,
-        180
-      ],
-      "rgb8_sha256": "11ec7fef09168832d628473441213952880275d41448b22d631ae675ff4c9d73"
     }
   ]
 }

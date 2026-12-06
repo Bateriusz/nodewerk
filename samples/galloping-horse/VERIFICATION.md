@@ -32,6 +32,15 @@ clip-relative resampling. The two principal entrances are 2,110,080 and
 6,322,560 ticks on the same timeline, with zero nominal discrepancy at the
 authored boundary; that is not a measured physical audio/display latency.
 
+## SDK selection when extracted
+
+Run `powershell -NoProfile -File samples/galloping-horse/verify-build-root.ps1`
+in Windows PowerShell 5.1 (or run the same file with PowerShell 7).
+The test stages temporary projects with paths containing spaces, then checks
+the documented environment-only, explicit-over-environment and checkout-relative
+choices in the real build helper. A controlled compiler test double stops
+at invocation. This checks argument/environment forwarding, not native linking.
+
 ## Earlier-main control and genuine authoring dependency
 
 On `9d7edfca466e71876625b5d4147e2e75a5b57c4b`, a test using the ordinary

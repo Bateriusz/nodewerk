@@ -4,16 +4,24 @@
 param(
     [Parameter(Mandatory=$true)][string]$Output,
     [Parameter(Mandatory=$true)][string]$Dxc,
-    [string]$RepoRoot = (Join-Path $PSScriptRoot '..\..'),
+    [string]$RepoRoot,
     [string]$Python = 'python'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# An extracted editable project is not necessarily inside the SDK checkout.
+# Honour an explicit binding first; a configured but invalid path must fail
+# rather than silently selecting another SDK/version.
+if (-not $PSBoundParameters.ContainsKey('RepoRoot')) {
+    $RepoRoot = [Environment]::GetEnvironmentVariable('NODEWERK_ROOT','Process')
+    if ([string]::IsNullOrWhiteSpace($RepoRoot)) { $RepoRoot = Join-Path $PSScriptRoot '../..' }
+}
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) { throw 'RepoRoot cannot be empty.' }
 $root = (Resolve-Path -LiteralPath $RepoRoot).Path
 $dxcPath = (Resolve-Path -LiteralPath $Dxc).Path
 $dest = [IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $dest) { throw 'Output must be a new directory (existing editor projects are never overwritten).' }
-$cli = Join-Path $root 'tools\nodewerkc.py'
+$cli = Join-Path (Join-Path $root 'tools') 'nodewerkc.py'
 if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw 'RepoRoot must be a Nodewerk checkout with the ordinary compiler.' }
 $priorRoot = [Environment]::GetEnvironmentVariable('NODEWERK_ROOT','Process')
 try {
