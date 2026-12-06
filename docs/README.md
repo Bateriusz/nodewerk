@@ -22,9 +22,10 @@ process. They are historical records, not policy.
 ## Reference capability audit
 
 [NW-41 capability audit](nw41-capability-audit.md) and its
-[pinned reference traces and plans](nw41-reference-plans.md) are provisional
-engineering evidence for design review, not active policy, license clearance, or
-authorization to start later productions.
+[pinned reference traces and plans](nw41-reference-plans.md) record the
+source-backed findings, remaining uncertainties, and recommended next
+investigations. They are evidence and a planning reference, not policy,
+license clearance, or authorization to start a production.
 
 ## Index
 
