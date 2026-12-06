@@ -33,14 +33,19 @@ Routine discussion stays in the source timeline, not copied here.
   qualifying workflow was never launched, absence of an ID is not a skip.
 - **Review provenance.** The PR review REST pages and PR Conversation API
   (`issues/<PR>/comments`, newest state of pre-cutoff entries) were paged to
-  the end; no separate inline comments were returned. The current formal
-  review object supplies exact `commit_id`; for older Conversation records
-  the pAIrallel review marker or explicitly resolved source SHA supplies the
-  binding. An **Unbound** receipt has no safely resolved published revision.
-  Labels index the disposition asserted in the linked public record, not an
-  attestation that a full-scope independent review ran or counted for merge.
-  Local, limited and superseded approvals remain historical. Older author
-  receipts and owner decisions are different roles, not reviewer votes.
+  the end; no separate inline comments were returned. A GitHub review
+  object's `commit_id` and state are separate from a model verdict in its
+  text: a review filed as `COMMENTED` is not a GitHub `APPROVED` state.
+  Older pAIrallel records retain their marked head, stage, round and explicit
+  decision when present; stage or round does not establish full review
+  coverage. Conversation notes bind to an explicitly identified reviewed
+  or published SHA when that identity can be confirmed. The ledger names a
+  freeform verdict only in the annotated cases where the message itself
+  states its current decision and scope. Otherwise the link remains a
+  receipt, not a vote. In particular a status update that mentions another
+  approval is not itself an approval. A record without a confirmed head stays
+  under its PR and is not evidence that no review or authoring occurred.
+  Author checkpoints, evidence and owner decisions never count as reviews.
 - **Gaps and physical evidence.** The four legacy migration PR placeholders
   and any private/deleted reviews, historical pre-edit text, excluded main
   branches, expired logs or private physical returns cannot be reconstructed
@@ -77,38 +82,38 @@ b0c8f7c0  P42897250270
 
 </details>
 
-- `c3b4959d`:
-  - Author [6754633789](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6754633789)
 - `69a258df`:
-  - Approve (regular 1) [6765347120](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6765347120)
-  - Revise (regular 1) [6765518896](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6765518896)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6765347120](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6765347120)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6765518896](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6765518896)
 - `37a1f601`:
-  - Approve (regular 2) [6766031859](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6766031859)
-  - Approve (regular 2) [6766136804](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6766136804)
-  - Revise (regular 2) [6773622861](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6773622861)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6766031859](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6766031859)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6766136804](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6766136804)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6773622861](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6773622861)
 - `64de63c5`:
-  - Approve (regular 2) [6773995607](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6773995607)
-  - Approve (regular 2) [6774069518](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774069518)
-  - Revise (regular 3) [6774306077](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774306077)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6773995607](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6773995607)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6774069518](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774069518)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6774306077](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774306077)
 - `ac8b2b76`:
-  - Approve (regular 2) [6774611155](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774611155)
-  - Revise (regular 2) [6774682161](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774682161)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6774611155](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774611155)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6774682161](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774682161)
 - `49322533`:
-  - Approve (regular 2) [6774924777](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774924777)
-  - Approve (regular 2) [6774942741](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774942741)
-  - Revise (regular 5) [6775063088](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6775063088)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6774924777](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774924777)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6774942741](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6774942741)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [6775063088](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6775063088)
 - `c4fb0576`:
-  - Approve (regular 2) [6775323711](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6775323711)
-  - Approve (regular 2) [6775362253](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6775362253)
-  - Revise (regular 6) [6777311897](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6777311897)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6775323711](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6775323711)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6775362253](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6775362253)
+  - Recorded pAIrallel regular review, round 6; `REVISE` as filed [6777311897](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6777311897)
 - `0dc2c704`:
-  - Revise (final 1) [6777630534](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6777630534)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6777630534](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6777630534)
 - `3409825e`:
-  - Revise (final 2) [6778194342](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6778194342)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6778194342](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6778194342)
 - `64ee5ab8`:
-  - Revise (final 3) [6778626682](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6778626682)
+  - Recorded pAIrallel final review, round 3; `REVISE` as filed [6778626682](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6778626682)
 - `b0c8f7c0`:
-  - Approve (final 4) [6778879921](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6778879921)
+  - Recorded pAIrallel final review, round 4; `APPROVE` as filed [6778879921](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6778879921)
+- **No confirmed public head binding:**
+  - Author checkpoint [6754633789](https://github.com/Bateriusz/nodewerk/pull/21#issuecomment-6754633789)
 
 ## PR 22
 
@@ -141,50 +146,45 @@ b8ff9756  P43017912009
 
 </details>
 
-- `5ef0168d`:
-  - Author [6780567169](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6780567169)
-- `6c637082`:
-  - Author [6780821199](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6780821199)
-- `f0035fe7`:
-  - Author [6781075542](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6781075542)
-- `a6c35103`:
-  - Author [6781254568](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6781254568)
-- `8d710147`:
-  - Author [6781474498](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6781474498)
 - `abaf09e4`:
-  - Revise (regular 1) [6782670006](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6782670006)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6782670006](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6782670006)
 - `d5d55040`:
-  - Approve (regular 2) [6782904509](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6782904509)
-  - Revise (regular 2) [6783058029](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783058029)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6782904509](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6782904509)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6783058029](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783058029)
 - `71e05a54`:
-  - Approve (regular 3) [6783421015](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783421015)
-  - Revise (regular 3) [6783555033](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783555033)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6783421015](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783421015)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6783555033](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783555033)
 - `fad21de4`:
-  - Approve (regular 4) [6783767729](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783767729)
-  - Revise (regular 4) [6792948108](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6792948108)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6783767729](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6783767729)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6792948108](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6792948108)
 - `088ed3fb`:
-  - Approve (regular 5) [6793452784](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793452784)
-  - Revise (regular 5) [6793489559](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793489559)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6793452784](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793452784)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [6793489559](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793489559)
 - `71838b82`:
-  - Approve (regular 6) [6793747155](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793747155)
-  - Approve (regular 6) [6793756885](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793756885)
-  - Approve (regular 6) [6794095809](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6794095809)
-  - Revise (final 1) [6794160601](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6794160601)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6793747155](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793747155)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6793756885](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6793756885)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6794095809](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6794095809)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6794160601](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6794160601)
 - `1c5beadf`:
-  - Revise (final 2) [6794803586](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6794803586)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6794803586](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6794803586)
 - `efe9bfef`:
-  - Revise (final 3) [6795208670](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795208670)
+  - Recorded pAIrallel final review, round 3; `REVISE` as filed [6795208670](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795208670)
 - `b8ff9756`:
-  - Approve (regular 1) [6795709314](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795709314)
-  - Approve (regular 1) [6795861287](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795861287)
-  - Approve (regular 1) [6795920773](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795920773)
-  - Revise (final 1) [6795984411](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795984411)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6795709314](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795709314)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6795861287](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795861287)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6795920773](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795920773)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6795984411](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795984411)
 - `730a325d`:
-  - Revise (final 2) [6796279202](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6796279202)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6796279202](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6796279202)
 - `112f7b2e`:
-  - Approve (final 3) [6796564819](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6796564819)
-- **Unbound** (missing exact public binding):
-  - Review [6795314798](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795314798)
+  - Recorded pAIrallel final review, round 3; `APPROVE` as filed [6796564819](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6796564819)
+- **No confirmed public head binding:**
+  - Author checkpoint [6780567169](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6780567169)
+  - Author checkpoint [6780821199](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6780821199)
+  - Author checkpoint [6781075542](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6781075542)
+  - Author checkpoint [6781254568](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6781254568)
+  - Author checkpoint [6781474498](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6781474498)
+  - Review receipt; read stated verdict and scope [6795314798](https://github.com/Bateriusz/nodewerk/pull/22#issuecomment-6795314798)
 
 ## PR 23
 
@@ -235,58 +235,53 @@ f2030296  P43223488135
 
 </details>
 
-- `87c1cf45`:
-  - Author [6797882216](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6797882216)
-- `e6fc6a6c`:
-  - Author [6798534605](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6798534605)
-- `944c3dec`:
-  - Author [6799023947](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799023947)
-- `290d112e`:
-  - Author [6799346725](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799346725)
-- `44afb135`:
-  - Author [6799633359](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799633359)
 - `431c3847`:
-  - Approve (regular 1) [6803008529](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803008529)
-  - Revise (regular 1) [6803117284](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803117284)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6803008529](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803008529)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6803117284](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803117284)
 - `3bbe0398`:
-  - Approve (regular 2) [6803594679](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803594679)
-  - Revise (regular 2) [6803664073](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803664073)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6803594679](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803594679)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6803664073](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6803664073)
 - `b4c3d740`:
-  - Approve (regular 1) [6805508566](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805508566)
-  - Revise (regular 1) [6805587622](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805587622)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6805508566](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805508566)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6805587622](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805587622)
 - `182221e7`:
-  - Approve (regular 2) [6805876849](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805876849)
-  - Approve (regular 2) [6805894566](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805894566)
-  - Revise (regular 2) [6806854259](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6806854259)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6805876849](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805876849)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6805894566](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6805894566)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6806854259](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6806854259)
 - `13d14938`:
-  - Approve (regular 1) [6808181945](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808181945)
-  - Revise (regular 1) [6808251279](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808251279)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6808181945](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808181945)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6808251279](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808251279)
 - `406328b5`:
-  - Approve (regular 2) [6808498959](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808498959)
-  - Approve (regular 2) [6808510788](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808510788)
-  - Approve (regular 2) [6808730044](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808730044)
-  - Revise (final 1) [6808771440](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808771440)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6808498959](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808498959)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6808510788](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808510788)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6808730044](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808730044)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6808771440](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6808771440)
 - `52826f61`:
-  - Revise (final 1) [6820830093](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6820830093)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6820830093](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6820830093)
 - `0a437dab`:
-  - Revise (final 2) [6821300056](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821300056)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6821300056](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821300056)
 - `3074442a`:
-  - Revise (final 3) [6821625925](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821625925)
+  - Recorded pAIrallel final review, round 3; `REVISE` as filed [6821625925](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821625925)
 - `90a0475c`:
-  - Revise (final 4) [6821874910](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821874910)
-  - Review [6821901836](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821901836)
+  - Recorded pAIrallel final review, round 4; `REVISE` as filed [6821874910](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821874910)
 - `f2030296`:
-  - Approve (final 1) [6824747738](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6824747738)
-- **Unbound** (missing exact public binding):
-  - Evidence [6798112501](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6798112501)
-  - Evidence [6798790812](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6798790812)
-  - Evidence [6799280203](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799280203)
-  - Evidence [6799570686](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799570686)
-  - Evidence [6799806924](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799806924)
-  - Evidence [6804070937](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6804070937)
-  - Evidence [6807150712](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6807150712)
-  - Evidence [6809371520](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6809371520)
-  - Review [6809372678](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6809372678)
+  - Recorded pAIrallel final review, round 1; `APPROVE` as filed [6824747738](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6824747738)
+- **No confirmed public head binding:**
+  - Author checkpoint [6797882216](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6797882216)
+  - Conversation receipt [6798112501](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6798112501)
+  - Author checkpoint [6798534605](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6798534605)
+  - Conversation receipt [6798790812](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6798790812)
+  - Author checkpoint [6799023947](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799023947)
+  - Conversation receipt [6799280203](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799280203)
+  - Author checkpoint [6799346725](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799346725)
+  - Conversation receipt [6799570686](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799570686)
+  - Author checkpoint [6799633359](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799633359)
+  - Conversation receipt [6799806924](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6799806924)
+  - Conversation receipt [6804070937](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6804070937)
+  - Conversation receipt [6807150712](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6807150712)
+  - Conversation receipt [6809371520](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6809371520)
+  - Review receipt; read stated verdict and scope [6809372678](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6809372678)
+  - Review receipt; read stated verdict and scope [6821901836](https://github.com/Bateriusz/nodewerk/pull/23#issuecomment-6821901836)
 
 ## PR 24
 
@@ -348,89 +343,88 @@ a59bf5ea  F43465990997
 
 </details>
 
-- `49c60a88`:
-  - Author [6828431716](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6828431716)
 - `82909962`:
-  - Author [6828656965](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6828656965)
-  - Revise (regular 1) [6829119870](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6829119870)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6829119870](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6829119870)
 - `7567e25f`:
-  - Approve (regular 2) [6829460477](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6829460477)
-  - Revise (regular 2) [6829626425](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6829626425)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6829460477](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6829460477)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6829626425](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6829626425)
 - `aeec5cc9`:
-  - Approve (regular 3) [6831632708](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6831632708)
-  - Revise (regular 3) [6831765886](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6831765886)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6831632708](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6831632708)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6831765886](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6831765886)
 - `cfc989d3`:
-  - Approve (regular 4) [6832483168](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832483168)
-  - Revise (regular 4) [6832538502](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832538502)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6832483168](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832483168)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6832538502](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832538502)
 - `1a0582e8`:
-  - Approve (regular 1) [6833578494](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6833578494)
-  - Revise (regular 1) [6833635006](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6833635006)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6833578494](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6833578494)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6833635006](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6833635006)
 - `a201b4ce`:
-  - Approve (regular 2) [6834001048](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834001048)
-  - Revise (regular 2) [6834061037](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834061037)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6834001048](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834001048)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6834061037](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834061037)
 - `befa9b14`:
-  - Approve (regular 3) [6834379902](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834379902)
-  - Revise (regular 3) [6834410440](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834410440)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6834379902](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834379902)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6834410440](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834410440)
 - `07074ee0`:
-  - Approve (regular 4) [6834982127](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834982127)
-  - Revise (regular 4) [6835017201](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6835017201)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6834982127](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834982127)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6835017201](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6835017201)
 - `df8ed2b4`:
-  - Approve (regular 5) [6835332923](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6835332923)
-  - Approve (regular 5) [6835351245](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6835351245)
-  - Approve (regular 5) [6836138660](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6836138660)
-  - Revise (final 1) [6836237566](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6836237566)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6835332923](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6835332923)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6835351245](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6835351245)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6836138660](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6836138660)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6836237566](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6836237566)
 - `9b8d07fd`:
-  - Revise (final 2) [6838107461](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6838107461)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6838107461](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6838107461)
 - `a8bf2595`:
-  - Revise (final 3) [6838791591](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6838791591)
+  - Recorded pAIrallel final review, round 3; `REVISE` as filed [6838791591](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6838791591)
 - `2a56e990`:
-  - Approve (regular 1) [6846940536](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6846940536)
-  - Revise (regular 1) [6850010250](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6850010250)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6846940536](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6846940536)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6850010250](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6850010250)
 - `288c6937`:
-  - Approve (regular 2) [6853377107](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853377107)
-  - Revise (regular 2) [6853427507](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853427507)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6853377107](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853377107)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6853427507](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853427507)
 - `2c087f79`:
-  - Approve (regular 3) [6853778321](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853778321)
-  - Revise (regular 3) [6853801395](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853801395)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6853778321](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853778321)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6853801395](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6853801395)
 - `0e279b2f`:
-  - Approve (regular 4) [6854173909](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854173909)
-  - Revise (regular 4) [6854195367](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854195367)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6854173909](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854173909)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6854195367](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854195367)
 - `0964f581`:
-  - Approve (regular 5) [6854614742](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854614742)
-  - Revise (regular 5) [6854634533](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854634533)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6854614742](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854614742)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [6854634533](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6854634533)
 - `a8ffd317`:
-  - Approve (regular 1) [6856202715](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6856202715)
-  - Revise (regular 1) [6856251534](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6856251534)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6856202715](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6856202715)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6856251534](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6856251534)
 - `59fac2e5`:
-  - Approve (regular 2) [6857508741](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6857508741)
-  - Revise (regular 2) [6857546812](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6857546812)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6857508741](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6857508741)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6857546812](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6857546812)
 - `70a00296`:
-  - Approve (regular 1) [6858085038](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858085038)
-  - Revise (regular 1) [6858110736](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858110736)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6858085038](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858085038)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6858110736](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858110736)
 - `cfca6035`:
-  - Approve (regular 1) [6858580142](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858580142)
-  - Approve (regular 1) [6858591913](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858591913)
-  - Approve (regular 1) [6858672599](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858672599)
-  - Revise (final 1) [6858802475](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858802475)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6858580142](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858580142)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6858591913](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858591913)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6858672599](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858672599)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6858802475](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6858802475)
 - `54cca118`:
-  - Approve (regular 1) [6859971615](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6859971615)
-  - Approve (regular 1) [6860014215](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860014215)
-  - Approve (regular 1) [6860138453](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860138453)
-  - Revise (final 1) [6860219650](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860219650)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6859971615](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6859971615)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6860014215](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860014215)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6860138453](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860138453)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6860219650](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860219650)
 - `88a11cf7`:
-  - Approve (regular 1) [6860894397](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860894397)
-  - Approve (regular 1) [6860911306](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860911306)
-  - Approve (regular 1) [6861048553](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6861048553)
-  - Approve (final 1) [6861067393](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6861067393)
-- **Unbound** (missing exact public binding):
-  - Evidence [6828603488](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6828603488)
-  - Evidence [6830299852](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6830299852)
-  - Evidence [6830644303](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6830644303)
-  - Evidence [6832149890](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832149890)
-  - Evidence [6832990301](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832990301)
-  - Evidence [6834664066](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834664066)
-  - Evidence [6837223520](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6837223520)
-  - Evidence [6837629838](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6837629838)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6860894397](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860894397)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6860911306](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6860911306)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6861048553](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6861048553)
+  - Recorded pAIrallel final review, round 1; `APPROVE` as filed [6861067393](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6861067393)
+- **No confirmed public head binding:**
+  - Author checkpoint [6828431716](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6828431716)
+  - Conversation receipt [6828603488](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6828603488)
+  - Author checkpoint [6828656965](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6828656965)
+  - Conversation receipt [6830299852](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6830299852)
+  - Conversation receipt [6830644303](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6830644303)
+  - Conversation receipt [6832149890](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832149890)
+  - Conversation receipt [6832990301](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6832990301)
+  - Conversation receipt [6834664066](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6834664066)
+  - Conversation receipt [6837223520](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6837223520)
+  - Conversation receipt [6837629838](https://github.com/Bateriusz/nodewerk/pull/24#issuecomment-6837629838)
 
 ## PR 25
 
@@ -474,58 +468,55 @@ e0da90c1  P43572999134
 
 </details>
 
-- `a76dc3ef`:
-  - Author [6862441331](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862441331)
-- `dd071152`:
-  - Author [6862582389](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862582389)
-- `396e77d1`:
-  - Author [6862782146](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862782146)
 - `7051705a`:
-  - Author [6862939848](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862939848)
-  - Approve (regular 1) [6863301826](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6863301826)
-  - Revise (regular 1) [6863460992](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6863460992)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6863301826](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6863301826)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6863460992](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6863460992)
 - `9168c6e2`:
-  - Approve (regular 2) [6864013257](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864013257)
-  - Revise (regular 2) [6864119398](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864119398)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6864013257](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864013257)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6864119398](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864119398)
 - `d6881d85`:
-  - Approve (regular 3) [6864635781](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864635781)
-  - Revise (regular 3) [6864673763](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864673763)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6864635781](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864635781)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6864673763](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6864673763)
 - `040d072c`:
-  - Approve (regular 4) [6865042717](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865042717)
-  - Approve (regular 4) [6865056526](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865056526)
-  - Revise (regular 4) [6865253285](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865253285)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6865042717](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865042717)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6865056526](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865056526)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6865253285](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865253285)
 - `e935ca2b`:
-  - Approve (regular 5) [6865651130](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865651130)
-  - Revise (regular 5) [6865709884](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865709884)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6865651130](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865651130)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [6865709884](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865709884)
 - `a76f9127`:
-  - Approve (regular 6) [6865997905](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865997905)
-  - Approve (regular 6) [6866004031](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866004031)
-  - Approve (regular 6) [6866157394](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866157394)
-  - Revise (final 1) [6866220264](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866220264)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6865997905](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6865997905)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6866004031](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866004031)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6866157394](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866157394)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6866220264](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866220264)
 - `ea65d9a9`:
-  - Revise (final 2) [6866977161](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866977161)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6866977161](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866977161)
 - `97e670ec`:
-  - Approve (regular 1) [6873208032](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873208032)
-  - Revise (regular 1) [6873314350](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873314350)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6873208032](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873208032)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6873314350](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873314350)
 - `f201044e`:
-  - Approve (regular 2) [6873506155](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873506155)
-  - Approve (regular 2) [6873519196](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873519196)
-  - Revise (regular 2) [6873545109](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873545109)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6873506155](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873506155)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6873519196](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873519196)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6873545109](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873545109)
 - `d144c442`:
-  - Approve (regular 3) [6873856332](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873856332)
-  - Approve (regular 3) [6873859980](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873859980)
-  - Approve (regular 3) [6873864601](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873864601)
-  - Revise (final 1) [6873892860](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873892860)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6873856332](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873856332)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6873859980](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873859980)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6873864601](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873864601)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6873892860](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6873892860)
 - `e0da90c1`:
-  - Revise (final 1) [6874296110](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6874296110)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6874296110](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6874296110)
 - `2fda140b`:
-  - Approve (final 2) [6874458848](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6874458848)
-- **Unbound** (missing exact public binding):
-  - Evidence [6862477559](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862477559)
-  - Evidence [6862721539](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862721539)
-  - Evidence [6862917329](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862917329)
-  - Evidence [6866694221](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866694221)
-  - Review [6874083725](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6874083725)
+  - Recorded pAIrallel final review, round 2; `APPROVE` as filed [6874458848](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6874458848)
+- **No confirmed public head binding:**
+  - Author checkpoint [6862441331](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862441331)
+  - Conversation receipt [6862477559](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862477559)
+  - Author checkpoint [6862582389](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862582389)
+  - Conversation receipt [6862721539](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862721539)
+  - Author checkpoint [6862782146](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862782146)
+  - Conversation receipt [6862917329](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862917329)
+  - Author checkpoint [6862939848](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6862939848)
+  - Conversation receipt [6866694221](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6866694221)
+  - Review receipt; read stated verdict and scope [6874083725](https://github.com/Bateriusz/nodewerk/pull/25#issuecomment-6874083725)
 
 ## PR 26
 
@@ -613,63 +604,62 @@ ce9450aa  P43727718341 P43727718493
 
 </details>
 
-- `891ca99b`:
-  - Author [6887141836](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887141836)
 - `b64e03e4`:
-  - Author [6887282870](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887282870)
-  - Revise (regular 1) [6887531724](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887531724)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6887531724](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887531724)
 - `d404b42f`:
-  - Approve (regular 2) [6887736844](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887736844)
-  - Revise (regular 2) [6887783442](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887783442)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6887736844](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887736844)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6887783442](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887783442)
 - `f17ed0e1`:
-  - Approve (regular 3) [6888015127](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888015127)
-  - Revise (regular 3) [6888079103](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888079103)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6888015127](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888015127)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6888079103](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888079103)
 - `be676b8d`:
-  - Approve (regular 4) [6888321674](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888321674)
-  - Revise (regular 4) [6888363669](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888363669)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6888321674](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888321674)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6888363669](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888363669)
 - `5eadc74b`:
-  - Approve (regular 5) [6888517647](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888517647)
-  - Revise (regular 5) [6888555437](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888555437)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6888517647](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888517647)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [6888555437](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888555437)
 - `e1fe0c5c`:
-  - Approve (regular 6) [6888725327](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888725327)
-  - Approve (regular 6) [6888744469](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888744469)
-  - Revise (regular 6) [6888920505](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888920505)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6888725327](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888725327)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6888744469](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888744469)
+  - Recorded pAIrallel regular review, round 6; `REVISE` as filed [6888920505](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6888920505)
 - `d8d3d94d`:
-  - Revise (final 1) [6889163156](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6889163156)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6889163156](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6889163156)
 - `e546d509`:
-  - Revise (final 1) [6892376946](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6892376946)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6892376946](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6892376946)
 - `7ce5ec32`:
-  - Approve (regular 1) [6893070297](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893070297)
-  - Revise (regular 1) [6893157139](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893157139)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6893070297](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893070297)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6893157139](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893157139)
 - `fdbd7020`:
-  - Approve (regular 2) [6893393190](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893393190)
-  - Revise (regular 2) [6893434873](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893434873)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6893393190](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893393190)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6893434873](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893434873)
 - `de883c5a`:
-  - Approve (regular 1) [6893977881](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893977881)
-  - Approve (regular 1) [6894004606](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894004606)
-  - Approve (regular 1) [6894110458](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894110458)
-  - Revise (final 1) [6894160875](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894160875)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6893977881](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6893977881)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6894004606](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894004606)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6894110458](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894110458)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6894160875](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894160875)
 - `52eb4a94`:
-  - Revise (final 1) [6894631407](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894631407)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6894631407](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894631407)
 - `c2a98287`:
-  - Revise (final 2) [6894837904](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894837904)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6894837904](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894837904)
 - `d17cba13`:
-  - Approve (regular 1) [6896111750](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896111750)
-  - Revise (regular 1) [6896152288](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896152288)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6896111750](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896111750)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6896152288](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896152288)
 - `539bd7af`:
-  - Revise (regular 1) [6896524422](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896524422)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6896524422](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896524422)
 - `ce9450aa`:
-  - Approve (regular 2) [6896866366](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896866366)
-  - Approve (regular 2) [6896874729](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896874729)
-  - Approve (regular 2) [6896890630](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896890630)
-  - Approve (final 1) [6896899858](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896899858)
-- **Unbound** (missing exact public binding):
-  - Evidence [6887237149](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887237149)
-  - Evidence [6889010555](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6889010555)
-  - Review [6889447729](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6889447729)
-  - Review [6890967742](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6890967742)
-  - Review [6894305338](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894305338)
-  - Review [6894933836](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894933836)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6896866366](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896866366)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6896874729](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896874729)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6896890630](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896890630)
+  - Recorded pAIrallel final review, round 1; `APPROVE` as filed [6896899858](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6896899858)
+- **No confirmed public head binding:**
+  - Author checkpoint [6887141836](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887141836)
+  - Conversation receipt [6887237149](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887237149)
+  - Author checkpoint [6887282870](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6887282870)
+  - Conversation receipt [6889010555](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6889010555)
+  - Review receipt; read stated verdict and scope [6889447729](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6889447729)
+  - Review receipt; read stated verdict and scope [6890967742](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6890967742)
+  - Review receipt; read stated verdict and scope [6894305338](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894305338)
+  - Review receipt; read stated verdict and scope [6894933836](https://github.com/Bateriusz/nodewerk/pull/26#issuecomment-6894933836)
 
 ## PR 27
 
@@ -729,37 +719,38 @@ bd38671a  P43770824953 P43770824971 P43770825119
 </details>
 
 - `ad18f3d9`:
-  - Author [6897562804](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6897562804)
-  - Approve (regular 1) [6897763547](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6897763547)
-  - Revise (regular 1) [6897827005](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6897827005)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6897763547](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6897763547)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6897827005](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6897827005)
 - `f4a1de7c`:
-  - Approve (regular 2) [6898299374](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898299374)
-  - Revise (regular 2) [6898378450](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898378450)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6898299374](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898299374)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6898378450](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898378450)
 - `332b6b29`:
-  - Approve (regular 3) [6898688155](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898688155)
-  - Revise (regular 3) [6898729661](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898729661)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6898688155](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898688155)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6898729661](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898729661)
 - `0df448ad`:
-  - Approve (regular 4) [6898966727](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898966727)
-  - Revise (regular 4) [6898994000](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898994000)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6898966727](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898966727)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6898994000](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6898994000)
 - `c293a6c7`:
-  - Approve (regular 5) [6899196607](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899196607)
-  - Approve (regular 5) [6899210790](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899210790)
-  - Approve (regular 5) [6899346407](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899346407)
-  - Revise (final 1) [6899376817](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899376817)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6899196607](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899196607)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6899210790](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899210790)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6899346407](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899346407)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6899376817](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899376817)
 - `37d81684`:
-  - Revise (final 2) [6899898636](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899898636)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6899898636](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6899898636)
 - `fa2a6332`:
-  - Approve (regular 1) [6902006586](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902006586)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6902006586](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902006586)
 - `14debb8e`:
-  - Approve (regular 1) [6902495012](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902495012)
-  - Revise (regular 1) [6902503959](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902503959)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6902495012](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902495012)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6902503959](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902503959)
 - `bd38671a`:
-  - Approve (regular 2) [6902739211](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902739211)
-  - Approve (regular 2) [6902762859](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902762859)
-  - Approve (regular 2) [6902783130](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902783130)
-  - Revise (final 1) [6902862006](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902862006)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6902739211](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902739211)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6902762859](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902762859)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6902783130](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902783130)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6902862006](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6902862006)
 - `0a9b2268`:
-  - Approve (final 2) [6903202952](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6903202952)
+  - Recorded pAIrallel final review, round 2; `APPROVE` as filed [6903202952](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6903202952)
+- **No confirmed public head binding:**
+  - Author checkpoint [6897562804](https://github.com/Bateriusz/nodewerk/pull/27#issuecomment-6897562804)
 
 ## PR 30
 
@@ -832,20 +823,20 @@ be8070e9  P43848589467 P43848589575 P43848589659 P43848589689
 </details>
 
 - `e317c349`:
-  - Author [6903588016](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6903588016)
-  - Approve (regular 1) [6903765032](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6903765032)
-  - Revise (regular 1) [6903879849](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6903879849)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6903765032](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6903765032)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6903879849](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6903879849)
 - `1d4de7b9`:
-  - Approve (regular 2) [6904131813](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904131813)
-  - Approve (regular 2) [6904158360](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904158360)
-  - Approve (regular 2) [6904203774](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904203774)
-  - Revise (final 1) [6904222417](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904222417)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6904131813](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904131813)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6904158360](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904158360)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6904203774](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904203774)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6904222417](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904222417)
 - `237e0b41`:
-  - Revise (final 2) [6904533303](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904533303)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6904533303](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6904533303)
 - `be8070e9`:
-  - Approve (final 3) [6914067869](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6914067869)
-- **Unbound** (missing exact public binding):
-  - Evidence [6913718433](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6913718433)
+  - Recorded pAIrallel final review, round 3; `APPROVE` as filed [6914067869](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6914067869)
+- **No confirmed public head binding:**
+  - Author checkpoint [6903588016](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6903588016)
+  - Conversation receipt [6913718433](https://github.com/Bateriusz/nodewerk/pull/31#issuecomment-6913718433)
 
 ## PR 32
 
@@ -902,56 +893,51 @@ fa91e638  C43982727821 C43982727838 C43982727848 C43982727870
 
 </details>
 
-- `13de3432`:
-  - Author [6917042256](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917042256)
-- `b4d2f2ae`:
-  - Author [6917146542](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917146542)
-- `6757d96e`:
-  - Author [6917359213](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917359213)
-- `29855f61`:
-  - Author [6917753483](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917753483)
-- `496a928e`:
-  - Author [6918178319](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6918178319)
 - `c0f2bd75`:
-  - Approve (regular 1) [6924104932](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6924104932)
-  - Revise (regular 1) [6924246869](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6924246869)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6924104932](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6924104932)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [6924246869](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6924246869)
 - `1050cdaf`:
-  - Approve (regular 2) [6925390769](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6925390769)
-  - Revise (regular 2) [6925496046](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6925496046)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [6925390769](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6925390769)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [6925496046](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6925496046)
 - `f9440aea`:
-  - Approve (regular 3) [6926349370](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6926349370)
-  - Revise (regular 3) [6926421825](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6926421825)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [6926349370](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6926349370)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [6926421825](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6926421825)
 - `2bcea4bd`:
-  - Approve (regular 4) [6927352418](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927352418)
-  - Revise (regular 4) [6927395581](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927395581)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [6927352418](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927352418)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [6927395581](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927395581)
 - `212ffaa1`:
-  - Approve (regular 5) [6927906334](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927906334)
-  - Revise (regular 5) [6927935215](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927935215)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [6927906334](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927906334)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [6927935215](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6927935215)
 - `e940f0df`:
-  - Approve (regular 6) [6928558934](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6928558934)
-  - Revise (regular 6) [6928597912](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6928597912)
+  - Recorded pAIrallel regular review, round 6; `APPROVE` as filed [6928558934](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6928558934)
+  - Recorded pAIrallel regular review, round 6; `REVISE` as filed [6928597912](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6928597912)
 - `ebd34f1b`:
-  - Approve (regular 1) [6930117111](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6930117111)
-  - Approve (regular 1) [6930168741](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6930168741)
-  - Approve (regular 1) [6930911092](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6930911092)
-  - Revise (final 1) [6931011355](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6931011355)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6930117111](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6930117111)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6930168741](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6930168741)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6930911092](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6930911092)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [6931011355](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6931011355)
 - `7bb77fea`:
-  - Revise (final 2) [6932230793](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6932230793)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [6932230793](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6932230793)
 - `4c65c797`:
-  - Approve (regular 1) [6941371177](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941371177)
-  - Approve (regular 1) [6941438303](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941438303)
-  - Approve (regular 1) [6941720473](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941720473)
-  - Approve (final 1) [6941755025](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941755025)
-- **Unbound** (missing exact public binding):
-  - Evidence [6917111533](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917111533)
-  - Evidence [6917327868](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917327868)
-  - Evidence [6917681210](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917681210)
-  - Evidence [6918081780](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6918081780)
-  - Evidence [6920203780](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6920203780)
-  - Evidence [6924976481](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6924976481)
-  - Evidence [6925915830](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6925915830)
-  - Evidence [6926911637](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6926911637)
-  - Evidence [6931804801](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6931804801)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6941371177](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941371177)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6941438303](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941438303)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [6941720473](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941720473)
+  - Recorded pAIrallel final review, round 1; `APPROVE` as filed [6941755025](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6941755025)
+- **No confirmed public head binding:**
+  - Author checkpoint [6917042256](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917042256)
+  - Conversation receipt [6917111533](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917111533)
+  - Author checkpoint [6917146542](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917146542)
+  - Conversation receipt [6917327868](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917327868)
+  - Author checkpoint [6917359213](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917359213)
+  - Conversation receipt [6917681210](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917681210)
+  - Author checkpoint [6917753483](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6917753483)
+  - Conversation receipt [6918081780](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6918081780)
+  - Author checkpoint [6918178319](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6918178319)
+  - Conversation receipt [6920203780](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6920203780)
+  - Conversation receipt [6924976481](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6924976481)
+  - Conversation receipt [6925915830](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6925915830)
+  - Conversation receipt [6926911637](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6926911637)
+  - Conversation receipt [6931804801](https://github.com/Bateriusz/nodewerk/pull/32#issuecomment-6931804801)
 
 ## PR 34
 
@@ -1213,106 +1199,106 @@ a095bb3d  C45237518310 C45237518316 C45237518325 C45237518364 C45237518406
 </details>
 
 - `c4c79186`:
-  - Approve (regular 1) [7007059601](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7007059601)
-  - Revise (regular 1) [7007222821](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7007222821)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7007059601](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7007059601)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7007222821](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7007222821)
 - `58f24080`:
-  - Approve (regular 1) [7013973361](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7013973361)
-  - Revise (regular 1) [7014083662](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7014083662)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7013973361](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7013973361)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7014083662](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7014083662)
 - `7ecec247`:
-  - Approve (regular 1) [7019116269](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7019116269)
-  - Revise (regular 1) [7019266032](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7019266032)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7019116269](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7019116269)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7019266032](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7019266032)
 - `c994b752`:
-  - Approve (regular 1) [7020405665](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7020405665)
-  - Revise (regular 1) [7020472065](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7020472065)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7020405665](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7020405665)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7020472065](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7020472065)
 - `87f0087c`:
-  - Approve (regular 1) [7021832546](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7021832546)
-  - Revise (regular 1) [7021911864](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7021911864)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7021832546](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7021832546)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7021911864](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7021911864)
 - `e9694b7b`:
-  - Approve (regular 1) [7023040408](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7023040408)
-  - Revise (regular 1) [7023080476](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7023080476)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7023040408](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7023040408)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7023080476](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7023080476)
 - `445ca3b0`:
-  - Approve (regular 2) [7030467179](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7030467179)
-  - Revise (regular 2) [7030499328](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7030499328)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7030467179](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7030467179)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [7030499328](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7030499328)
 - `d74d00cc`:
-  - Approve (regular 1) [7045496878](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7045496878)
-  - Revise (regular 1) [7045550829](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7045550829)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7045496878](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7045496878)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7045550829](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7045550829)
 - `44fc94ad`:
-  - Approve (regular 1) [7046989505](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7046989505)
-  - Revise (regular 1) [7047012888](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7047012888)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7046989505](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7046989505)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7047012888](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7047012888)
 - `6fcb314c`:
-  - Approve (regular 1) [7049110459](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049110459)
-  - Revise (regular 1) [7049122706](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049122706)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7049110459](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049110459)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7049122706](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049122706)
 - `c49712ad`:
-  - Approve (regular 2) [7049486767](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049486767)
-  - Approve (regular 2) [7049511119](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049511119)
-  - Approve (regular 2) [7049706734](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049706734)
-  - Review (final 1) [7049720645](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049720645)
-  - Approve (regular 1) [7055634763](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7055634763)
-  - Review (regular 1) [7055652088](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7055652088)
-  - Review (final 1) [7055662448](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7055662448)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7049486767](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049486767)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7049511119](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049511119)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7049706734](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049706734)
+  - Recorded pAIrallel final review, round 1 [7049720645](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7049720645)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7055634763](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7055634763)
+  - Recorded pAIrallel regular review, round 1 [7055652088](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7055652088)
+  - Recorded pAIrallel final review, round 1 [7055662448](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7055662448)
 - `5f2784ca`:
-  - Approve (regular 1) [7086346313](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7086346313)
-  - Revise (regular 1) [7086610312](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7086610312)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7086346313](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7086346313)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7086610312](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7086610312)
 - `920e6e3e`:
-  - Approve (regular 1) [7087050615](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087050615)
-  - Revise (regular 2) [7087146425](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087146425)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7087050615](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087050615)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [7087146425](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087146425)
 - `4cd808c9`:
-  - Approve (regular 1) [7087558620](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087558620)
-  - Revise (regular 3) [7087629472](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087629472)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7087558620](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087558620)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [7087629472](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087629472)
 - `899c0c81`:
-  - Approve (regular 1) [7087960905](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087960905)
-  - Revise (regular 4) [7088024215](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088024215)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7087960905](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7087960905)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [7088024215](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088024215)
 - `3eef4bd9`:
-  - Approve (regular 1) [7088351942](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088351942)
-  - Revise (regular 5) [7088480537](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088480537)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7088351942](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088351942)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [7088480537](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088480537)
 - `8b6c2bfd`:
-  - Approve (regular 1) [7088729666](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088729666)
-  - Revise (regular 6) [7088812279](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088812279)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7088729666](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088729666)
+  - Recorded pAIrallel regular review, round 6; `REVISE` as filed [7088812279](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7088812279)
 - `4f70d30a`:
-  - Approve (regular 1) [7097360573](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7097360573)
-  - Revise (regular 1) [7097614200](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7097614200)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7097360573](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7097360573)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7097614200](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7097614200)
 - `ef3d38fb`:
-  - Approve (regular 2) [7098186656](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098186656)
-  - Revise (regular 2) [7098301904](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098301904)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7098186656](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098186656)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [7098301904](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098301904)
 - `e12f0efe`:
-  - Approve (regular 3) [7098833698](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098833698)
-  - Revise (regular 3) [7098902421](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098902421)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [7098833698](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098833698)
+  - Recorded pAIrallel regular review, round 3; `REVISE` as filed [7098902421](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7098902421)
 - `81323094`:
-  - Approve (regular 4) [7099563328](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7099563328)
-  - Revise (regular 4) [7099651586](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7099651586)
+  - Recorded pAIrallel regular review, round 4; `APPROVE` as filed [7099563328](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7099563328)
+  - Recorded pAIrallel regular review, round 4; `REVISE` as filed [7099651586](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7099651586)
 - `29c5b02e`:
-  - Approve (regular 5) [7100030658](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7100030658)
-  - Revise (regular 5) [7100058632](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7100058632)
+  - Recorded pAIrallel regular review, round 5; `APPROVE` as filed [7100030658](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7100030658)
+  - Recorded pAIrallel regular review, round 5; `REVISE` as filed [7100058632](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7100058632)
 - `c7190797`:
-  - Approve (regular 1) [7101862672](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7101862672)
-  - Revise (regular 1) [7101892632](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7101892632)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7101862672](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7101862672)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7101892632](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7101892632)
 - `c7ef42d9`:
-  - Approve (regular 2) [7102502001](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7102502001)
-  - Approve (regular 2) [7102561582](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7102561582)
-  - Review [7107114254](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7107114254)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7102502001](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7102502001)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7102561582](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7102561582)
+  - Conversation receipt [7107114254](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7107114254)
 - `63a21fe8`:
-  - Review [7108791713](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7108791713)
+  - Conversation receipt [7108791713](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7108791713)
 - `f51d61f5`:
-  - Review [7109762965](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7109762965)
+  - Conversation receipt [7109762965](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7109762965)
 - `923d80f9`:
-  - Revise [7113915314](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7113915314)
-- **Unbound** (missing exact public binding):
-  - Author [6950744861](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950744861)
-  - Evidence [6950761791](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950761791)
-  - Author [6950808917](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950808917)
-  - Evidence [6950970537](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950970537)
-  - Author [6951064941](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951064941)
-  - Evidence [6951279534](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951279534)
-  - Author [6951332613](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951332613)
-  - Evidence [6951680504](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951680504)
-  - Author [6951793941](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951793941)
-  - Evidence [6952132790](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6952132790)
-  - Evidence [7007830761](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7007830761)
-  - Evidence [7008122187](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7008122187)
-  - Evidence [7008404414](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7008404414)
-  - Evidence [7008814605](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7008814605)
-  - Review (limited/local) [7107076440](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7107076440)
-  - Disposition [7115476736](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7115476736)
+  - Conversation receipt [7113915314](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7113915314)
+- **No confirmed public head binding:**
+  - Author checkpoint [6950744861](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950744861)
+  - Conversation receipt [6950761791](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950761791)
+  - Author checkpoint [6950808917](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950808917)
+  - Conversation receipt [6950970537](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6950970537)
+  - Author checkpoint [6951064941](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951064941)
+  - Conversation receipt [6951279534](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951279534)
+  - Author checkpoint [6951332613](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951332613)
+  - Conversation receipt [6951680504](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951680504)
+  - Author checkpoint [6951793941](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6951793941)
+  - Conversation receipt [6952132790](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-6952132790)
+  - Conversation receipt [7007830761](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7007830761)
+  - Conversation receipt [7008122187](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7008122187)
+  - Conversation receipt [7008404414](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7008404414)
+  - Conversation receipt [7008814605](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7008814605)
+  - Review receipt; read stated verdict and scope [7107076440](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7107076440)
+  - Conversation receipt [7115476736](https://github.com/Bateriusz/nodewerk/pull/35#issuecomment-7115476736)
 
 ## PR 38
 
@@ -1570,42 +1556,42 @@ c3f432ab  C45850822225 C45850822231 C45850822246 C45850822249 C45850822338 C4585
 </details>
 
 - `790d02b4`:
-  - Author [7131980237](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7131980237)
-  - Approve (regular 1) [7132392562](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7132392562)
-  - Revise (regular 1) [7132506779](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7132506779)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7132392562](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7132392562)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7132506779](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7132506779)
 - `e75326ff`:
-  - Approve (regular 2) [7137384577](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7137384577)
-  - Revise (regular 2) [7137576286](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7137576286)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7137384577](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7137384577)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [7137576286](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7137576286)
 - `0d9ad0e9`:
-  - Approve (regular 3) [7138706866](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7138706866)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [7138706866](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7138706866)
 - `2a34bca8`:
-  - Approve (regular 1) [7146627102](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7146627102)
-  - Revise (regular 1) [7146853230](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7146853230)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7146627102](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7146627102)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7146853230](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7146853230)
 - `aefef682`:
-  - Approve (regular 2) [7147394258](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7147394258)
-  - Revise (regular 2) [7147464965](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7147464965)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7147394258](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7147394258)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [7147464965](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7147464965)
 - `6765b4e8`:
-  - Approve (regular 3) [7147863440](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7147863440)
-  - Approve (regular 3) [7161862831](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7161862831)
-  - Revise (final 1) [7161982172](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7161982172)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [7147863440](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7147863440)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [7161862831](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7161862831)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [7161982172](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7161982172)
 - `0b1dbe09`:
-  - Revise (final 2) [7163276484](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7163276484)
+  - Recorded pAIrallel final review, round 2; `REVISE` as filed [7163276484](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7163276484)
 - `10f42530`:
-  - Revise (final 1) [7174343745](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7174343745)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [7174343745](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7174343745)
 - `3f43102a`:
-  - Revise [7187948133](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7187948133)
+  - Review receipt; read stated verdict and scope [7187948133](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7187948133)
 - `032f3a2f`:
-  - Revise [7198630978](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7198630978)
-- **Unbound** (missing exact public binding):
-  - Author [7141741497](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7141741497)
-  - Author [7145675698](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7145675698)
-  - Review [7163040563](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7163040563)
-  - Review [7164304180](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7164304180)
-  - Evidence [7174908856](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7174908856)
-  - Author [7188290392](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7188290392)
-  - Disposition [7193456327](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7193456327)
-  - Author [7198824685](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7198824685)
-  - Disposition [7199368588](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7199368588)
+  - Review receipt; read stated verdict and scope [7198630978](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7198630978)
+- **No confirmed public head binding:**
+  - Author checkpoint [7131980237](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7131980237)
+  - Conversation receipt [7141741497](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7141741497)
+  - Conversation receipt [7145675698](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7145675698)
+  - Review receipt; read stated verdict and scope [7163040563](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7163040563)
+  - Review receipt; read stated verdict and scope [7164304180](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7164304180)
+  - Conversation receipt [7174908856](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7174908856)
+  - Conversation receipt [7188290392](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7188290392)
+  - Conversation receipt [7193456327](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7193456327)
+  - Conversation receipt [7198824685](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7198824685)
+  - Owner decision about aggregate evidence for NW-11 closure, not a reviewer verdict [7199368588](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7199368588)
 
 ## PR 45
 
@@ -1640,38 +1626,38 @@ f5cca104  P46027976313 P46027976345 P46027976361 P46027976388 P46027976402 P4602
 </details>
 
 - `7b9dd101`:
-  - Author [7200207523](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7200207523)
+  - Review receipt; read stated verdict and scope [7200207523](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7200207523)
 - `52533bed`:
-  - Approve (regular 1) [7203118662](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7203118662)
-  - Revise (regular 1) [7203272087](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7203272087)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7203118662](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7203118662)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7203272087](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7203272087)
 - `f8fbf42f`:
-  - Approve (regular 1) [7203990166](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7203990166)
-  - Revise (regular 1) [7204059597](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204059597)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7203990166](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7203990166)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7204059597](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204059597)
 - `aa293b2b`:
-  - Approve (regular 1) [7204417927](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204417927)
-  - Revise (regular 1) [7204445737](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204445737)
-  - Review [7221950670](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7221950670)
-  - Review [7221951886](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7221951886)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7204417927](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204417927)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7204445737](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204445737)
+  - Review receipt; read stated verdict and scope [7221950670](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7221950670)
+  - Review receipt; read stated verdict and scope [7221951886](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7221951886)
 - `500c5db1`:
-  - Author [7222161715](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222161715)
-  - Review [7222162933](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222162933)
-  - Review [7222207132](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222207132)
+  - Author checkpoint [7222161715](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222161715)
+  - Review receipt; read stated verdict and scope [7222162933](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222162933)
+  - Review receipt; read stated verdict and scope [7222207132](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222207132)
 - `a92068f3`:
-  - Author [7222301640](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222301640)
-  - Review [7222303662](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222303662)
-  - Review [7222304833](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222304833)
+  - Author checkpoint [7222301640](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222301640)
+  - Review receipt; read stated verdict and scope [7222303662](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222303662)
+  - Review receipt; read stated verdict and scope [7222304833](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222304833)
 - `70457e66`:
-  - Author [7222433181](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222433181)
-  - Review [7222434230](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222434230)
-  - Review [7222435292](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222435292)
+  - Author checkpoint [7222433181](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222433181)
+  - Review receipt; read stated verdict and scope [7222434230](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222434230)
+  - Review receipt; read stated verdict and scope [7222435292](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222435292)
 - `f5cca104`:
-  - Author [7222492650](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222492650)
-  - Review [7222493700](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222493700)
-  - Review [7222494732](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222494732)
-  - Receipt [7223310925](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7223310925)
-- **Unbound** (missing exact public binding):
-  - Author [7200584117](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7200584117)
-  - Review [7204182814](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204182814)
+  - Author checkpoint [7222492650](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222492650)
+  - Review receipt; read stated verdict and scope [7222493700](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222493700)
+  - Review receipt; read stated verdict and scope [7222494732](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7222494732)
+  - Conversation receipt [7223310925](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7223310925)
+- **No confirmed public head binding:**
+  - Conversation receipt [7200584117](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7200584117)
+  - Review receipt; read stated verdict and scope [7204182814](https://github.com/Bateriusz/nodewerk/pull/45#issuecomment-7204182814)
 
 ## PR 47
 
@@ -1690,7 +1676,7 @@ bdbd189d  C46051571400 C46051571404 C46051571406 C46051571407 C46051571432 C4605
 </details>
 
 - `3cc9b42b`:
-  - Author [7224195051](https://github.com/Bateriusz/nodewerk/pull/47#issuecomment-7224195051)
+  - Conversation receipt [7224195051](https://github.com/Bateriusz/nodewerk/pull/47#issuecomment-7224195051)
 
 ## PR 48
 
@@ -1736,46 +1722,46 @@ df50c45b  P46139875268 P46139875271 P46139875281 P46139875286 P46139875301 P4613
 </details>
 
 - `72e020fc`:
-  - Approve (regular 1) [7228966623](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7228966623)
-  - Review (regular 1) [7229028501](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229028501)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7228966623](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7228966623)
+  - Recorded pAIrallel regular review, round 1; `REVISE` as filed [7229028501](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229028501)
 - `e20f82b3`:
-  - Approve (regular 2) [7229448423](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229448423)
-  - Review (regular 2) [7229517108](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229517108)
+  - Recorded pAIrallel regular review, round 2; `APPROVE` as filed [7229448423](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229448423)
+  - Recorded pAIrallel regular review, round 2; `REVISE` as filed [7229517108](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229517108)
 - `2378a2a2`:
-  - Approve (regular 3) [7229907713](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229907713)
-  - Review (regular 3) [7229971306](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229971306)
-  - Revise (final 1) [7230060912](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7230060912)
-- `f9891939`:
-  - Author [7236414864](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7236414864)
-- `d57f490f`:
-  - Author [7236632834](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7236632834)
-  - Revise [7237028308](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7237028308)
-- `df50c45b`:
-  - Author [7238553815](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238553815)
-  - Approve [7238554938](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238554938)
-  - Approve [7238556061](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238556061)
-- `85822d2a`:
-  - Receipt [7258642194](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7258642194)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [7229907713](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229907713)
+  - Recorded pAIrallel regular review, round 3; `APPROVE` as filed [7229971306](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7229971306)
+  - Recorded pAIrallel final review, round 1; `REVISE` as filed [7230060912](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7230060912)
 - `27fe546a`:
-  - Author [7231488366](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231488366)
+  - Conversation receipt [7231488366](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231488366)
 - `a8839d71`:
-  - Author [7231680054](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231680054)
+  - Conversation receipt [7231680054](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231680054)
 - `24c345f7`:
-  - Author [7231902084](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231902084)
-- **Unbound** (missing exact public binding):
-  - Author [7227659676](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7227659676)
-  - Evidence [7227912431](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7227912431)
-  - Author [7227939650](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7227939650)
-  - Evidence [7230785769](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7230785769)
-  - Revise [7231111503](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231111503)
-  - Author [7231360273](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231360273)
-  - Approve [7231903016](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231903016)
-  - Review [7236634040](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7236634040)
-  - Review (limited/local) [7238498769](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238498769)
-  - Review (limited/local) [7239589192](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239589192)
-  - Author [7239590384](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239590384)
-  - Approve [7239591479](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239591479)
-  - Approve [7239592651](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239592651)
+  - Conversation receipt [7231902084](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231902084)
+- `f9891939`:
+  - Author checkpoint [7236414864](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7236414864)
+- `d57f490f`:
+  - Author checkpoint [7236632834](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7236632834)
+  - Review receipt; read stated verdict and scope [7236634040](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7236634040)
+  - Review receipt; read stated verdict and scope [7237028308](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7237028308)
+- `df50c45b`:
+  - Conversation receipt [7238553815](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238553815)
+  - Review receipt; read stated verdict and scope [7238554938](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238554938)
+  - Review receipt; read stated verdict and scope [7238556061](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238556061)
+- `85822d2a`:
+  - Conversation receipt [7258642194](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7258642194)
+- **No confirmed public head binding:**
+  - Author checkpoint [7227659676](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7227659676)
+  - Conversation receipt [7227912431](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7227912431)
+  - Author checkpoint [7227939650](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7227939650)
+  - Conversation receipt [7230785769](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7230785769)
+  - Review receipt; read stated verdict and scope [7231111503](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231111503)
+  - Conversation receipt [7231360273](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231360273)
+  - Review receipt; read stated verdict and scope [7231903016](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7231903016)
+  - Review receipt; read stated verdict and scope [7238498769](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7238498769)
+  - Review receipt; read stated verdict and scope [7239589192](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239589192)
+  - Author checkpoint [7239590384](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239590384)
+  - Review receipt; read stated verdict and scope [7239591479](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239591479)
+  - Review receipt; read stated verdict and scope [7239592651](https://github.com/Bateriusz/nodewerk/pull/49#issuecomment-7239592651)
 
 ## PR 53
 
@@ -1800,42 +1786,42 @@ bb76d534  P46295072304 P46295072318 P46295072327 P46295072334 P46295072341 P4629
 </details>
 
 - `b3402f46`:
-  - Review [7258968252](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7258968252)
-  - Review [7258970481](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7258970481)
-  - Author [7259075991](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259075991)
-- `9da085cb`:
-  - Review [7259081847](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259081847)
-  - Author [7259083923](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259083923)
-  - Review [7259086000](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259086000)
+  - Review receipt; read stated verdict and scope [7258968252](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7258968252)
+  - Review receipt; read stated verdict and scope [7258970481](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7258970481)
+  - Author checkpoint [7259075991](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259075991)
 - `3cf2e3f3`:
-  - Review [7259165725](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259165725)
-  - Author [7259167952](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259167952)
-  - Review [7259194979](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259194979)
-- `b05d84f6`:
-  - Review [7259277284](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259277284)
-  - Author [7259280997](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259280997)
-  - Review [7259284710](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259284710)
-- `51d1c97f`:
-  - Review [7259299003](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259299003)
-  - Author [7259300086](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259300086)
-  - Review [7259302969](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259302969)
-- `6bb9b5a2`:
-  - Approve [7259340716](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259340716)
-  - Approve [7259342331](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259342331)
-  - Author [7259344486](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259344486)
+  - Review receipt; read stated verdict and scope [7259165725](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259165725)
+  - Author checkpoint [7259167952](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259167952)
+  - Review receipt; read stated verdict and scope [7259194979](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259194979)
 - `aee15246`:
-  - Approve [7259682643](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259682643)
-  - Author [7259684687](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259684687)
-  - Approve [7259686758](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259686758)
+  - Review receipt; read stated verdict and scope [7259682643](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259682643)
+  - Author checkpoint [7259684687](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259684687)
+  - Review receipt; read stated verdict and scope [7259686758](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259686758)
+- `9da085cb`:
+  - Review receipt; read stated verdict and scope [7259081847](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259081847)
+  - Author checkpoint [7259083923](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259083923)
+  - Review receipt; read stated verdict and scope [7259086000](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259086000)
+- `b05d84f6`:
+  - Review receipt; read stated verdict and scope [7259277284](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259277284)
+  - Author checkpoint [7259280997](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259280997)
+  - Review receipt; read stated verdict and scope [7259284710](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259284710)
+- `51d1c97f`:
+  - Review receipt; read stated verdict and scope [7259299003](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259299003)
+  - Author checkpoint [7259300086](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259300086)
+  - Review receipt; read stated verdict and scope [7259302969](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259302969)
+- `6bb9b5a2`:
+  - Review receipt; read stated verdict and scope [7259340716](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259340716)
+  - Review receipt; read stated verdict and scope [7259342331](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259342331)
+  - Author checkpoint [7259344486](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7259344486)
 - `1e16db84`:
-  - Author [7260032645](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260032645)
-  - Approve [7260034809](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260034809)
-  - Approve [7260036999](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260036999)
+  - Author checkpoint [7260032645](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260032645)
+  - Review receipt; read stated verdict and scope [7260034809](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260034809)
+  - Review receipt; read stated verdict and scope [7260036999](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260036999)
 - `bb76d534`:
-  - Approve [7260466909](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260466909)
-  - Author [7260469038](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260469038)
-  - Approve [7260471218](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260471218)
-  - Disposition [7261338899](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7261338899)
+  - Review receipt; read stated verdict and scope [7260466909](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260466909)
+  - Author checkpoint [7260469038](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260469038)
+  - Review receipt; read stated verdict and scope [7260471218](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7260471218)
+  - Conversation receipt [7261338899](https://github.com/Bateriusz/nodewerk/pull/53#issuecomment-7261338899)
 
 ## PR 56
 
@@ -1857,24 +1843,24 @@ bcd07f8d  P46311449528
 </details>
 
 - `ea7f97c6`:
-  - Author [7261809806](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261809806)
+  - Conversation receipt [7261809806](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261809806)
 - `df388b3e`:
-  - Author [7261980265](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261980265)
-  - Revise (limited/local) [7261981668](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261981668)
-  - Revise (limited/local) [7261983364](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261983364)
-- **Unbound** (missing exact public binding):
-  - Revise (limited/local) [7261811243](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261811243)
-  - Revise (limited/local) [7261812979](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261812979)
-  - Author [7262127368](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262127368)
-  - Revise (limited/local) [7262129064](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262129064)
-  - Revise [7262130802](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262130802)
-  - Author [7262627492](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262627492)
-  - Approve (limited/local) [7262628835](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262628835)
-  - Approve [7262630020](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262630020)
-  - Author [7262782478](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262782478)
-  - Approve [7262783779](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262783779)
-  - Approve [7262785106](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262785106)
-  - Receipt [7263025672](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7263025672)
+  - Conversation receipt [7261980265](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261980265)
+  - Conversation receipt [7261981668](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261981668)
+  - Conversation receipt [7261983364](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261983364)
+- **No confirmed public head binding:**
+  - Conversation receipt [7261811243](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261811243)
+  - Conversation receipt [7261812979](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7261812979)
+  - Conversation receipt [7262127368](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262127368)
+  - Conversation receipt [7262129064](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262129064)
+  - Conversation receipt [7262130802](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262130802)
+  - Conversation receipt [7262627492](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262627492)
+  - Conversation receipt [7262628835](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262628835)
+  - Conversation receipt [7262630020](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262630020)
+  - Conversation receipt [7262782478](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262782478)
+  - Conversation receipt [7262783779](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262783779)
+  - Conversation receipt [7262785106](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7262785106)
+  - Conversation receipt [7263025672](https://github.com/Bateriusz/nodewerk/pull/56#issuecomment-7263025672)
 
 ## PR 58
 
@@ -1891,15 +1877,15 @@ Recorded final head [`76686996`](https://github.com/Bateriusz/nodewerk/pull/58/c
 
 </details>
 
-- **Unbound** (missing exact public binding):
-  - Author [7263245395](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263245395)
-  - Revise [7263246980](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263246980)
-  - Revise [7263248536](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263248536)
-  - Author [7263505218](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263505218)
-  - Approve [7263506720](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263506720)
-  - Approve [7263508270](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263508270)
-  - Evidence [7263760381](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263760381)
-  - Disposition [7264424066](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7264424066)
+- **No confirmed public head binding:**
+  - Conversation receipt [7263245395](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263245395)
+  - Conversation receipt [7263246980](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263246980)
+  - Conversation receipt [7263248536](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263248536)
+  - Conversation receipt [7263505218](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263505218)
+  - Conversation receipt [7263506720](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263506720)
+  - Conversation receipt [7263508270](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263508270)
+  - Conversation receipt [7263760381](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7263760381)
+  - Conversation receipt [7264424066](https://github.com/Bateriusz/nodewerk/pull/58#issuecomment-7264424066)
 
 ## PR 60
 
@@ -1937,38 +1923,38 @@ b4ac5523  P46524705404
 </details>
 
 - `f65a36cf`:
-  - Revise [7293197406](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293197406)
-  - Revise [7293199969](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293199969)
+  - Conversation receipt [7293197406](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293197406)
+  - Conversation receipt [7293199969](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293199969)
 - `b4ac5523`:
-  - Approve (limited) [7293665797](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293665797)
-  - Approve (limited) [7293667830](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293667830)
-  - Revise (limited/local) [7293941500](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293941500)
-  - Revise [7293982942](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293982942)
-  - Approve (regular 1) [7294497798](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7294497798)
-  - Revise [7295240691](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295240691)
+  - Stated APPROVED, hit-selection delta only [7293665797](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293665797)
+  - Stated APPROVED, limited runtime re-review [7293667830](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293667830)
+  - Stated CHANGES REQUESTED, full PR review [7293982942](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293982942)
+  - Recorded pAIrallel regular review, round 1; `APPROVE` as filed [7294497798](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7294497798)
+  - Review receipt; read stated verdict and scope [7295240691](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295240691)
 - `7b27dccf`:
-  - Author [7296458109](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296458109)
-  - Approve (limited/local) [7296485761](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296485761)
-- `26adcf21`:
-  - Author [7264534633](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7264534633)
-- `7675c373`:
-  - Evidence [7265888431](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265888431)
+  - Author checkpoint [7296458109](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296458109)
+  - Review receipt; read stated verdict and scope [7296478652](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296478652)
+  - Review receipt; read stated verdict and scope [7296485761](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296485761)
 - `33107393`:
-  - Approve [7296897964](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296897964)
-  - Approve [7296901567](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296901567)
-- **Unbound** (missing exact public binding):
-  - Revise (limited/local) [7265176196](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265176196)
-  - Revise (limited/local) [7265205195](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265205195)
-  - Approve [7265264595](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265264595)
-  - Revise [7265268550](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265268550)
-  - Approve [7265316283](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265316283)
-  - Approve [7265320164](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265320164)
-  - Approve (limited/local) [7265889908](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265889908)
-  - Approve (limited/local) [7265891451](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265891451)
-  - Author [7295449921](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295449921)
-  - Revise [7295714974](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295714974)
-  - Revise [7295717478](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295717478)
-  - Approve [7296478652](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296478652)
+  - Stated APPROVED, complete 110-path code review [7296897964](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296897964)
+  - Stated APPROVED, complete 110-path code review [7296901567](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7296901567)
+- `26adcf21`:
+  - Conversation receipt [7264534633](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7264534633)
+- `7675c373`:
+  - Evidence receipt [7265888431](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265888431)
+- **No confirmed public head binding:**
+  - Conversation receipt [7265176196](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265176196)
+  - Conversation receipt [7265205195](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265205195)
+  - Conversation receipt [7265264595](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265264595)
+  - Conversation receipt [7265268550](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265268550)
+  - Conversation receipt [7265316283](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265316283)
+  - Conversation receipt [7265320164](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265320164)
+  - Conversation receipt [7265889908](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265889908)
+  - Conversation receipt [7265891451](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7265891451)
+  - Review receipt; read stated verdict and scope [7293941500](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7293941500)
+  - Conversation receipt [7295449921](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295449921)
+  - Review receipt; read stated verdict and scope [7295714974](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295714974)
+  - Review receipt; read stated verdict and scope [7295717478](https://github.com/Bateriusz/nodewerk/pull/60#issuecomment-7295717478)
 
 ## PR 62
 
@@ -2002,8 +1988,8 @@ Recorded final head [`7273cce5`](https://github.com/Bateriusz/nodewerk/pull/63/c
 </details>
 
 - `7273cce5`:
-  - Approve [7304625470](https://github.com/Bateriusz/nodewerk/pull/63#issuecomment-7304625470)
-  - Approve [7304655515](https://github.com/Bateriusz/nodewerk/pull/63#issuecomment-7304655515)
+  - Conversation receipt [7304625470](https://github.com/Bateriusz/nodewerk/pull/63#issuecomment-7304625470)
+  - Conversation receipt [7304655515](https://github.com/Bateriusz/nodewerk/pull/63#issuecomment-7304655515)
 
 ## PR 64
 
@@ -2020,12 +2006,14 @@ Recorded final head [`626529df`](https://github.com/Bateriusz/nodewerk/pull/64/c
 
 </details>
 
-- **Unbound** (missing exact public binding):
-  - Approve [7308005861](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308005861)
-  - Approve [7308008365](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308008365)
-  - Approve [7308506022](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308506022)
-  - Approve [7308508359](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308508359)
-  - Approve [7309072072](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7309072072)
+- `5b07d7cb`:
+  - Review receipt; read stated verdict and scope [7308005861](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308005861)
+  - Review receipt; read stated verdict and scope [7308008365](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308008365)
+- `626529df`:
+  - Stated APPROVED, 44-path scope with two post-CI JSON checks rechecked [7308506022](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308506022)
+  - Stated APPROVED, 44-path scope with a two-line benchmark delta [7308508359](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7308508359)
+- **No confirmed public head binding:**
+  - Conversation receipt [7309072072](https://github.com/Bateriusz/nodewerk/pull/64#issuecomment-7309072072)
 
 ## PR 65
 
@@ -2048,38 +2036,38 @@ ca9e227f  P46689964122 P46690060895
 </details>
 
 - `6824c8b0`:
-  - Author [7313829475](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313829475)
-  - Approve [7313832325](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313832325)
-  - Revise [7314082224](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314082224)
+  - Author checkpoint [7313829475](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313829475)
+  - Conversation receipt [7313832325](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313832325)
+  - Conversation receipt [7313834967](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313834967)
+  - Conversation receipt [7314082224](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314082224)
 - `dff09d57`:
-  - Author [7314683203](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314683203)
-  - Approve (limited/local) [7316515345](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7316515345)
+  - Author checkpoint [7314683203](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314683203)
+  - Review receipt; read stated verdict and scope [7316515345](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7316515345)
+  - Review receipt; read stated verdict and scope [7316518078](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7316518078)
+  - Hosted WARP diagnostic; exact failure held open [7317153395](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317153395)
 - `ca9e227f`:
-  - Author [7317464458](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317464458)
-  - Approve (limited/local) [7317471568](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317471568)
-- **Unbound** (missing exact public binding):
-  - Author [7309559990](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7309559990)
-  - Review [7309562229](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7309562229)
-  - Review [7309564533](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7309564533)
-  - Author [7310388838](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7310388838)
-  - Review [7310391420](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7310391420)
-  - Review [7310394273](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7310394273)
-  - Author [7311102864](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311102864)
-  - Review [7311105152](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311105152)
-  - Review [7311107341](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311107341)
-  - Evidence [7311835982](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311835982)
-  - Author [7313001034](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313001034)
-  - Review [7313004060](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313004060)
-  - Review [7313006452](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313006452)
-  - Approve [7313834967](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313834967)
-  - Revise (limited/local) [7314481321](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314481321)
-  - Revise (limited/local) [7314483760](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314483760)
-  - Approve (limited/local) [7314685880](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314685880)
-  - Approve (limited/local) [7314689683](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314689683)
-  - Approve [7316518078](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7316518078)
-  - Receipt [7317153395](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317153395)
-  - Approve [7317476468](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317476468)
-  - Review [7318598745](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7318598745)
+  - Author checkpoint [7317464458](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317464458)
+  - Stated APPROVED, final 35-path code review [7317471568](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317471568)
+  - Stated APPROVED, final 35-path code review [7317476468](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7317476468)
+- **No confirmed public head binding:**
+  - Author checkpoint [7309559990](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7309559990)
+  - Review receipt; read stated verdict and scope [7309562229](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7309562229)
+  - Review receipt; read stated verdict and scope [7309564533](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7309564533)
+  - Author checkpoint [7310388838](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7310388838)
+  - Review receipt; read stated verdict and scope [7310391420](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7310391420)
+  - Review receipt; read stated verdict and scope [7310394273](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7310394273)
+  - Author checkpoint [7311102864](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311102864)
+  - Review receipt; read stated verdict and scope [7311105152](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311105152)
+  - Review receipt; read stated verdict and scope [7311107341](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311107341)
+  - Evidence receipt [7311835982](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7311835982)
+  - Author checkpoint [7313001034](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313001034)
+  - Review receipt; read stated verdict and scope [7313004060](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313004060)
+  - Review receipt; read stated verdict and scope [7313006452](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7313006452)
+  - Conversation receipt [7314481321](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314481321)
+  - Conversation receipt [7314483760](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314483760)
+  - Evidence receipt [7314685880](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314685880)
+  - Evidence receipt [7314689683](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7314689683)
+  - Evidence receipt [7318598745](https://github.com/Bateriusz/nodewerk/pull/65#issuecomment-7318598745)
 
 ## PR 66
 
@@ -2128,137 +2116,139 @@ b71b43c5  C46970644581 P46978820347m
 
 </details>
 
-- `d8f680e8`:
-  - Author [7319151928](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319151928)
 - `e93308c9`:
-  - Author [7319857899](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319857899)
-  - Approve (limited/local) [7319860493](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319860493)
+  - Author checkpoint [7319857899](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319857899)
+  - Evidence receipt [7319860493](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319860493)
+  - Evidence receipt [7319863072](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319863072)
 - `95091782`:
-  - Author [7321134917](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7321134917)
-  - Approve (limited/local) [7321137250](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7321137250)
-- `71087e61`:
-  - Author [7322892189](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7322892189)
+  - Author checkpoint [7321134917](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7321134917)
+  - Evidence receipt [7321137250](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7321137250)
+  - Evidence receipt [7321139610](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7321139610)
 - `fe9c4da0`:
-  - Author [7324416630](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7324416630)
+  - Stated APPROVED, diagnostic delta only; DXR finding remains open [7324418842](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7324418842)
+  - Stated APPROVED, diagnostic delta only; DXR finding remains open [7324421362](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7324421362)
 - `4be6f3ee`:
-  - Author [7329551178](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329551178)
-  - Revise [7329591840](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329591840)
-  - Revise [7329615146](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329615146)
+  - Author checkpoint [7329551178](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329551178)
+  - Review receipt; read stated verdict and scope [7329591840](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329591840)
+  - Conversation receipt [7329615146](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329615146)
 - `0eb8194a`:
-  - Author [7329863098](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329863098)
-  - Revise [7329910299](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329910299)
-  - Revise [7329911394](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329911394)
+  - Author checkpoint [7329863098](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329863098)
+  - Review receipt; read stated verdict and scope [7329910299](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329910299)
+  - Conversation receipt [7329911394](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329911394)
 - `dc4daba0`:
-  - Author [7330021662](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330021662)
-  - Revise [7330060977](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330060977)
-  - Revise [7330066308](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330066308)
+  - Author checkpoint [7330021662](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330021662)
+  - Conversation receipt [7330060977](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330060977)
+  - Review receipt; read stated verdict and scope [7330066308](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330066308)
 - `804f7c51`:
-  - Author [7330356900](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330356900)
-  - Revise [7330402557](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330402557)
-  - Revise [7330413894](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330413894)
+  - Author checkpoint [7330356900](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330356900)
+  - Conversation receipt [7330402557](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330402557)
+  - Review receipt; read stated verdict and scope [7330413894](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330413894)
 - `88b2b2f0`:
-  - Author [7330827391](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330827391)
-  - Approve [7330857005](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330857005)
-  - Approve (limited/local) [7330864060](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330864060)
+  - Author checkpoint [7330827391](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330827391)
+  - Review receipt; read stated verdict and scope [7330857005](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330857005)
+  - Conversation receipt [7330864060](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7330864060)
 - `2edfb06d`:
-  - Author [7331524586](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331524586)
-  - Revise [7331582527](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331582527)
-  - Revise [7331598613](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331598613)
+  - Author checkpoint [7331524586](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331524586)
+  - Review receipt; read stated verdict and scope [7331582527](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331582527)
+  - Conversation receipt [7331598613](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331598613)
 - `31ea84a0`:
-  - Author [7331704627](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331704627)
-  - Approve [7331728329](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331728329)
-  - Approve [7331730698](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331730698)
+  - Author checkpoint [7331704627](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331704627)
+  - Review receipt; read stated verdict and scope [7331728329](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331728329)
+  - Conversation receipt [7331730698](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331730698)
 - `d4630fa6`:
-  - Author [7331858993](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331858993)
-  - Revise [7332124792](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332124792)
-  - Revise [7332140702](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332140702)
+  - Author checkpoint [7331858993](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7331858993)
+  - Review receipt; read stated verdict and scope [7332124792](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332124792)
+  - Conversation receipt [7332140702](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332140702)
 - `a45f3120`:
-  - Author [7332256978](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332256978)
-  - Approve [7332288521](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332288521)
-  - Revise [7332323058](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332323058)
+  - Author checkpoint [7332256978](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332256978)
+  - Review receipt; read stated verdict and scope [7332288521](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332288521)
 - `6c56d40e`:
-  - Author [7332467390](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332467390)
-  - Approve [7332506274](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332506274)
-  - Approve [7332524043](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332524043)
+  - Author checkpoint [7332467390](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332467390)
+  - Review receipt; read stated verdict and scope [7332506274](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332506274)
+  - Conversation receipt [7332524043](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332524043)
 - `72fe1247`:
-  - Author [7333124679](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333124679)
-  - Approve [7333187340](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333187340)
-  - Approve [7333189498](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333189498)
+  - Author checkpoint [7333124679](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333124679)
+  - Review receipt; read stated verdict and scope [7333187340](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333187340)
+  - Conversation receipt [7333189498](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333189498)
 - `b782a6b7`:
-  - Author [7333789811](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333789811)
-  - Revise [7333845805](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333845805)
-  - Approve (limited/local) [7333846630](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333846630)
+  - Author checkpoint [7333789811](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333789811)
+  - Conversation receipt [7333845805](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333845805)
+  - Review receipt; read stated verdict and scope [7333846630](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7333846630)
 - `59962c9c`:
-  - Approve [7334041002](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334041002)
-  - Approve (limited/local) [7334044956](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334044956)
+  - Conversation receipt [7334041002](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334041002)
+  - Review receipt; read stated verdict and scope [7334044956](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334044956)
 - `b08f2f78`:
-  - Revise (limited/local) [7334777716](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334777716)
-  - Approve [7334820560](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334820560)
+  - Review receipt; read stated verdict and scope [7334777716](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334777716)
+  - Conversation receipt [7334820560](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334820560)
 - `4cf6c757`:
-  - Author [7334950712](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334950712)
-  - Approve [7334992013](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334992013)
-  - Approve (limited/local) [7335050680](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7335050680)
+  - Author checkpoint [7334950712](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334950712)
+  - Conversation receipt [7334992013](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7334992013)
+  - Review receipt; read stated verdict and scope [7335050680](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7335050680)
 - `5789c831`:
-  - Author [7336068031](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336068031)
-  - Revise (limited/local) [7336218501](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336218501)
-  - Revise [7336229972](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336229972)
+  - Author checkpoint [7336068031](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336068031)
+  - Review receipt; read stated verdict and scope [7336218501](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336218501)
+  - Conversation receipt [7336229972](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336229972)
 - `33da804c`:
-  - Author [7336356978](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336356978)
-  - Approve [7336393697](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336393697)
-  - Approve (limited/local) [7336394071](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336394071)
+  - Author checkpoint [7336356978](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336356978)
+  - Conversation receipt [7336393697](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336393697)
+  - Review receipt; read stated verdict and scope [7336394071](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7336394071)
 - `b0ca19b0`:
-  - Author [7338212776](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338212776)
-  - Revise (limited/local) [7338303639](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338303639)
-  - Revise [7338318557](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338318557)
+  - Author checkpoint [7338212776](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338212776)
+  - Review receipt; read stated verdict and scope [7338303639](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338303639)
+  - Conversation receipt [7338318557](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338318557)
 - `bf0ef196`:
-  - Author [7338483627](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338483627)
-  - Approve (limited/local) [7338545639](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338545639)
-  - Approve [7338581222](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338581222)
+  - Conversation receipt [7338483627](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338483627)
+  - Review receipt; read stated verdict and scope [7338545639](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338545639)
+  - Conversation receipt [7338581222](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7338581222)
 - `e5ebfa7e`:
-  - Author [7341394173](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7341394173)
-- `1a7bf607`:
-  - Author [7343611102](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7343611102)
-- `8b871f14`:
-  - Author [7355423977](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7355423977)
-- `70284ff4`:
-  - Author [7358087562](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358087562)
-  - Revise [7358284196](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358284196)
-  - Revise [7358288675](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358288675)
+  - Author checkpoint [7341394173](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7341394173)
 - `e0fc9066`:
-  - Author [7345640020](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7345640020)
-- **Unbound** (missing exact public binding):
-  - Revise (limited/local) [7319395970](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319395970)
-  - Revise (limited/local) [7319398421](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319398421)
-  - Revise (limited/local) [7319499129](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319499129)
-  - Approve (limited/local) [7319501647](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319501647)
-  - Revise (limited/local) [7319703271](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319703271)
-  - Approve (limited/local) [7319706173](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319706173)
-  - Approve (limited/local) [7319863072](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319863072)
-  - Revise (limited/local) [7319973772](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319973772)
-  - Revise (limited/local) [7319976310](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319976310)
-  - Approve (limited/local) [7319998813](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319998813)
-  - Approve (limited/local) [7320001840](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320001840)
-  - Revise (limited/local) [7320732434](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320732434)
-  - Revise (limited/local) [7320736375](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320736375)
-  - Revise (limited/local) [7320815006](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320815006)
-  - Approve (limited/local) [7320817524](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320817524)
-  - Approve (limited/local) [7321139610](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7321139610)
-  - Approve [7322895204](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7322895204)
-  - Approve [7322897963](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7322897963)
-  - Approve [7324418842](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7324418842)
-  - Approve [7324421362](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7324421362)
-  - Receipt [7326269053](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7326269053)
-  - Revise [7328267600](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328267600)
-  - Revise (limited/local) [7328871814](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328871814)
-  - Revise (limited/local) [7328886845](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328886845)
-  - Revise [7328935179](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328935179)
-  - Revise (limited/local) [7329149263](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329149263)
-  - Revise (limited/local) [7329152881](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329152881)
-  - Author [7346830052](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7346830052)
-  - Author [7348066738](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7348066738)
-  - Author [7353877263](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7353877263)
-  - Author [7358800556](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358800556)
-  - Author [7361983689](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7361983689)
+  - Author checkpoint [7345640020](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7345640020)
+- `70284ff4`:
+  - Review receipt; read stated verdict and scope [7358284196](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358284196)
+  - Conversation receipt [7358288675](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358288675)
+- `d8f680e8`:
+  - Author checkpoint [7319151928](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319151928)
+- `71087e61`:
+  - Conversation receipt [7322895204](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7322895204)
+  - Conversation receipt [7322897963](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7322897963)
+- `1a7bf607`:
+  - Author checkpoint [7343611102](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7343611102)
+- `a0e45c56`:
+  - Author checkpoint [7346830052](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7346830052)
+- `a5fff37d`:
+  - Conversation receipt [7348066738](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7348066738)
+- `1a226d1c`:
+  - Author checkpoint [7353877263](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7353877263)
+- **No confirmed public head binding:**
+  - Conversation receipt [7319395970](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319395970)
+  - Conversation receipt [7319398421](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319398421)
+  - Conversation receipt [7319499129](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319499129)
+  - Evidence receipt [7319501647](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319501647)
+  - Conversation receipt [7319703271](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319703271)
+  - Evidence receipt [7319706173](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319706173)
+  - Conversation receipt [7319973772](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319973772)
+  - Conversation receipt [7319976310](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319976310)
+  - Evidence receipt [7319998813](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7319998813)
+  - Evidence receipt [7320001840](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320001840)
+  - Conversation receipt [7320732434](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320732434)
+  - Conversation receipt [7320736375](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320736375)
+  - Conversation receipt [7320815006](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320815006)
+  - Evidence receipt [7320817524](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7320817524)
+  - Author checkpoint [7322892189](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7322892189)
+  - Author checkpoint [7324416630](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7324416630)
+  - Conversation receipt [7326269053](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7326269053)
+  - Conversation receipt [7328267600](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328267600)
+  - Conversation receipt [7328871814](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328871814)
+  - Conversation receipt [7328886845](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328886845)
+  - Conversation receipt [7328935179](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7328935179)
+  - Conversation receipt [7329149263](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329149263)
+  - Conversation receipt [7329152881](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7329152881)
+  - Conversation receipt [7332323058](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7332323058)
+  - Author checkpoint [7355423977](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7355423977)
+  - Conversation receipt [7358087562](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358087562)
+  - Author checkpoint [7358800556](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7358800556)
+  - Author checkpoint [7361983689](https://github.com/Bateriusz/nodewerk/pull/66#issuecomment-7361983689)
 
 ## PR 68
 
@@ -2315,34 +2305,33 @@ d6269a91  P47087454692 P47087454709
 </details>
 
 - `028c8b08`:
-  - Revise [7332290447](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332290447)
-  - Revise [7332310682](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332310682)
+  - Review receipt; read stated verdict and scope [7332290447](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332290447)
+  - Review receipt; read stated verdict and scope [7332310682](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332310682)
 - `4a1ea024`:
-  - Author [7332443836](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332443836)
-  - Approve (limited/local) [7332499799](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332499799)
-  - Approve (limited/local) [7332511574](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332511574)
-- `2c8ddc70`:
-  - Author [7353581170](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7353581170)
+  - Author checkpoint [7332443836](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332443836)
+  - Review receipt; read stated verdict and scope [7332499799](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332499799)
+  - Review receipt; read stated verdict and scope [7332511574](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7332511574)
 - `144f9f0f`:
-  - Author [7373376749](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7373376749)
+  - Author checkpoint [7373376749](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7373376749)
 - `3d32b623`:
-  - Author [7374444582](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7374444582)
-  - Revise [7374836410](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7374836410)
+  - Author checkpoint [7374444582](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7374444582)
+  - Conversation receipt [7374836410](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7374836410)
 - `4f222ce0`:
-  - Author [7375066344](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375066344)
-  - Revise [7375140949](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375140949)
+  - Author checkpoint [7375066344](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375066344)
+  - Review receipt; read stated verdict and scope [7375140949](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375140949)
+  - Conversation receipt [7375158203](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375158203)
 - `d6269a91`:
-  - Author [7375464148](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375464148)
-  - Approve [7375501423](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375501423)
-  - Approve [7375513344](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375513344)
-- **Unbound** (missing exact public binding):
-  - Evidence [7338009174](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338009174)
-  - Evidence [7338091610](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338091610)
-  - Disposition [7371495106](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7371495106)
-  - Disposition [7373456886](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7373456886)
-  - Revise [7374786609](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7374786609)
-  - Revise [7375158203](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375158203)
-  - Disposition [7375748127](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375748127)
+  - Author checkpoint [7375464148](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375464148)
+  - Review receipt; read stated verdict and scope [7375501423](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375501423)
+  - Conversation receipt [7375513344](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375513344)
+- **No confirmed public head binding:**
+  - Evidence receipt [7338009174](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338009174)
+  - Evidence receipt [7338091610](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7338091610)
+  - Author checkpoint [7353581170](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7353581170)
+  - Conversation receipt [7371495106](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7371495106)
+  - Owner decision receipt [7373456886](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7373456886)
+  - Review receipt; read stated verdict and scope [7374786609](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7374786609)
+  - Owner acceptance of the earlier packaged B playback, not the later exact code head [7375748127](https://github.com/Bateriusz/nodewerk/pull/68#issuecomment-7375748127)
 
 ## PR 70
 
@@ -2381,63 +2370,58 @@ ee09453e  P47305042744
 </details>
 
 - `849087cb`:
-  - Author [7376907781](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7376907781)
-  - Revise [7376981396](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7376981396)
+  - Author checkpoint [7376907781](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7376907781)
+  - Review receipt; read stated verdict and scope [7376981396](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7376981396)
+  - Stated REVISE, full 33-path PR review [7377007528](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377007528)
 - `0bd1d505`:
-  - Author [7377245846](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377245846)
-  - Approve [7377313598](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377313598)
+  - Author checkpoint [7377245846](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377245846)
+  - Stated APPROVED, R2 delta with prior full-source scope referenced [7377302452](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377302452)
+  - Review receipt; read stated verdict and scope [7377313598](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377313598)
 - `62ea7eeb`:
-  - Author [7381487443](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7381487443)
-  - Author [7381492432](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7381492432)
+  - Author checkpoint [7381487443](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7381487443)
+  - Author checkpoint [7381492432](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7381492432)
+  - Conversation receipt [7382393814](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7382393814)
 - `4a07f5f1`:
-  - Author [7385779962](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7385779962)
+  - Author checkpoint [7385779962](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7385779962)
 - `f3c7adc8`:
-  - Review (limited/local) [7388549390](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7388549390)
+  - Author checkpoint [7388549390](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7388549390)
 - `90fcdc12`:
-  - Author [7390021936](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7390021936)
-- `09932de5`:
-  - Author [7390121168](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7390121168)
+  - Author checkpoint [7390021936](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7390021936)
 - `26e3b1e0`:
-  - Author [7391011693](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7391011693)
+  - Author checkpoint [7391011693](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7391011693)
 - `b8a4f903`:
-  - Author [7392616049](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7392616049)
+  - Author checkpoint [7392616049](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7392616049)
 - `f3460653`:
-  - Author [7394164893](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7394164893)
+  - Author checkpoint [7394164893](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7394164893)
 - `4647482c`:
-  - Author [7395282154](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7395282154)
+  - Author checkpoint [7395282154](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7395282154)
 - `3cd74b43`:
-  - Author [7396548220](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7396548220)
+  - Author checkpoint [7396548220](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7396548220)
 - `0fcd741e`:
-  - Author [7403812615](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7403812615)
-- `fb0f0643`:
-  - Author [7405016364](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7405016364)
-- `1f1c6dfd`:
-  - Author [7406336647](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7406336647)
-- `ee09453e`:
-  - Author [7407105100](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7407105100)
-- `62e1b9e7`:
-  - Author [7409226272](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7409226272)
+  - Author checkpoint [7403812615](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7403812615)
 - `9db6e288`:
-  - Revise [7418176847](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7418176847)
-  - Revise [7418179326](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7418179326)
+  - Author checkpoint [7414965331](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7414965331)
+  - Conversation receipt [7418176847](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7418176847)
+  - Conversation receipt [7418179326](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7418179326)
 - `95498289`:
-  - Author [7419993734](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7419993734)
+  - Author checkpoint [7419993734](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7419993734)
 - `7d9be7ca`:
-  - Author [7425249985](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7425249985)
-  - Approve [7425331215](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7425331215)
-  - Approve [7425337361](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7425337361)
-  - Receipt [7426012510](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7426012510)
-- **Unbound** (missing exact public binding):
-  - Revise [7377007528](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377007528)
-  - Approve [7377302452](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7377302452)
-  - Author [7378142794](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7378142794)
-  - Evidence [7382393814](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7382393814)
-  - Evidence [7393766506](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7393766506)
-  - Evidence [7408022092](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7408022092)
-  - Evidence [7408070216](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7408070216)
-  - Review [7414399739](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7414399739)
-  - Author [7414965331](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7414965331)
-  - Receipt [7423650031](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7423650031)
+  - Review receipt; read stated verdict and scope [7425331215](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7425331215)
+  - Conversation receipt [7425337361](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7425337361)
+  - Artifact verification report, not a reviewer verdict [7426012510](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7426012510)
+- **No confirmed public head binding:**
+  - Conversation receipt [7378142794](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7378142794)
+  - Author checkpoint [7390121168](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7390121168)
+  - Evidence receipt [7393766506](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7393766506)
+  - Author checkpoint [7405016364](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7405016364)
+  - Author checkpoint [7406336647](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7406336647)
+  - Author checkpoint [7407105100](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7407105100)
+  - Evidence receipt [7408022092](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7408022092)
+  - Evidence receipt [7408070216](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7408070216)
+  - Author checkpoint [7409226272](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7409226272)
+  - Conversation receipt [7414399739](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7414399739)
+  - Conversation receipt [7423650031](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7423650031)
+  - Author checkpoint [7425249985](https://github.com/Bateriusz/nodewerk/pull/70#issuecomment-7425249985)
 
 ## PR 72
 
@@ -2456,19 +2440,19 @@ c595e734  P47131689162 S47131689185 P47131689248
 </details>
 
 - `fb8da5cb`:
-  - Author [7381381520](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381381520)
-  - Revise [7381504439](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381504439)
+  - Author checkpoint [7381381520](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381381520)
+  - Conversation receipt [7381477187](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381477187)
+  - Review receipt; read stated verdict and scope [7381504439](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381504439)
 - `30b33012`:
-  - Author [7381926287](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381926287)
-  - Revise [7382054223](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382054223)
+  - Author checkpoint [7381926287](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381926287)
+  - Conversation receipt [7382001831](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382001831)
+  - Review receipt; read stated verdict and scope [7382054223](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382054223)
 - `c595e734`:
-  - Approve (limited/local) [7382278378](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382278378)
-- **Unbound** (missing exact public binding):
-  - Revise [7381477187](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7381477187)
-  - Approve (limited/local) [7382001831](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382001831)
-  - Author [7382184232](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382184232)
-  - Approve (limited/local) [7382223045](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382223045)
-  - Disposition [7383742138](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7383742138)
+  - Author checkpoint [7382184232](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382184232)
+  - Review receipt; read stated verdict and scope [7382278378](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382278378)
+- **No confirmed public head binding:**
+  - Conversation receipt [7382223045](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7382223045)
+  - Conversation receipt [7383742138](https://github.com/Bateriusz/nodewerk/pull/72#issuecomment-7383742138)
 
 ## PR 74
 
@@ -2499,63 +2483,63 @@ cbc6502c  F47511755109
 </details>
 
 - `ce58c17e`:
-  - Author [7427796564](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7427796564)
-  - Revise [7427868826](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7427868826)
-  - Revise [7427873815](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7427873815)
+  - Review receipt; read stated verdict and scope [7427868826](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7427868826)
+  - Conversation receipt [7427873815](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7427873815)
 - `84dcbc13`:
-  - Author [7428351603](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428351603)
-  - Approve [7428388764](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428388764)
-  - Approve [7428390618](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428390618)
+  - Author checkpoint [7428351603](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428351603)
+  - Review receipt; read stated verdict and scope [7428388764](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428388764)
+  - Conversation receipt [7428390618](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428390618)
 - `ca029e91`:
-  - Author [7428903020](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428903020)
-  - Approve [7428932935](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428932935)
-  - Approve [7428934782](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428934782)
+  - Author checkpoint [7428903020](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428903020)
+  - Conversation receipt [7428932935](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428932935)
+  - Conversation receipt [7428934782](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7428934782)
 - `b145df5b`:
-  - Author [7429571656](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7429571656)
-  - Approve [7429601196](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7429601196)
-  - Approve [7429604493](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7429604493)
+  - Author checkpoint [7429571656](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7429571656)
+  - Review receipt; read stated verdict and scope [7429601196](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7429601196)
+  - Review receipt; read stated verdict and scope [7429604493](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7429604493)
 - `abf10641`:
-  - Author [7430024182](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7430024182)
-  - Approve [7430051532](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7430051532)
-  - Approve [7430054267](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7430054267)
+  - Author checkpoint [7430024182](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7430024182)
+  - Review receipt; read stated verdict and scope [7430051532](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7430051532)
+  - Conversation receipt [7430054267](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7430054267)
 - `7a820ef7`:
-  - Author [7435177123](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7435177123)
-  - Approve [7435216900](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7435216900)
-  - Approve [7435237105](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7435237105)
+  - Author checkpoint [7435177123](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7435177123)
+  - Review receipt; read stated verdict and scope [7435216900](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7435216900)
+  - Review receipt; read stated verdict and scope [7435237105](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7435237105)
 - `cf556b36`:
-  - Approve [7436275902](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436275902)
-  - Approve [7436276222](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436276222)
+  - Author checkpoint [7436252665](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436252665)
+  - Review receipt; read stated verdict and scope [7436275902](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436275902)
+  - Review receipt; read stated verdict and scope [7436276222](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436276222)
 - `cbc6502c`:
-  - Revise [7436820586](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436820586)
-  - Approve [7436826936](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436826936)
+  - Author checkpoint [7436794653](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436794653)
+  - Review receipt; read stated verdict and scope [7436820586](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436820586)
+  - Review receipt; read stated verdict and scope [7436826936](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436826936)
 - `7156517b`:
-  - Revise [7437467025](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437467025)
-  - Revise [7437473948](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437473948)
+  - Author checkpoint [7437442196](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437442196)
+  - Review receipt; read stated verdict and scope [7437467025](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437467025)
+  - Review receipt; read stated verdict and scope [7437473948](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437473948)
 - `18ec307a`:
-  - Author [7438360122](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438360122)
-  - Revise [7438412688](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438412688)
-  - Revise [7438421047](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438421047)
+  - Author checkpoint [7438360122](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438360122)
+  - Review receipt; read stated verdict and scope [7438412688](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438412688)
+  - Review receipt; read stated verdict and scope [7438421047](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438421047)
 - `75e5ffe1`:
-  - Author [7439053021](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439053021)
-  - Approve [7439087949](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439087949)
-  - Approve [7439090729](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439090729)
+  - Author checkpoint [7439053021](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439053021)
+  - Review receipt; read stated verdict and scope [7439087949](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439087949)
+  - Review receipt; read stated verdict and scope [7439090729](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439090729)
 - `35327aa5`:
-  - Author [7439762291](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439762291)
-  - Approve [7439781837](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439781837)
-  - Approve [7439793330](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439793330)
-  - Approve [7440160979](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7440160979)
-- **Unbound** (missing exact public binding):
-  - Author [7436252665](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436252665)
-  - Author [7436794653](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7436794653)
-  - Receipt [7437313134](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437313134)
-  - Author [7437442196](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437442196)
-  - Approve [7437509405](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437509405)
-  - Evidence [7437735544](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437735544)
-  - Evidence [7437900825](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437900825)
-  - Evidence [7438892348](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438892348)
-  - Evidence [7439723144](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439723144)
-  - Evidence [7444112825](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7444112825)
-  - Receipt [7444142280](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7444142280)
+  - Author checkpoint [7439762291](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439762291)
+  - Stated APPROVED, full 36-path comparison rebound through approved parent [7439781837](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439781837)
+  - Stated APPROVED, full 36-path comparison rebound through approved parent [7439793330](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439793330)
+  - Evidence receipt [7440160979](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7440160979)
+  - RTX comparison and disposition; keep Common, no DXR promotion [7444142280](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7444142280)
+- **No confirmed public head binding:**
+  - Author checkpoint [7427796564](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7427796564)
+  - Conversation receipt [7437313134](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437313134)
+  - Coordination ACK; publication authority pending [7437509405](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437509405)
+  - Conversation receipt [7437735544](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437735544)
+  - Coordination ACK [7437900825](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7437900825)
+  - Evidence receipt [7438892348](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7438892348)
+  - Evidence receipt [7439723144](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7439723144)
+  - Coordination ACK [7444112825](https://github.com/Bateriusz/nodewerk/pull/74#issuecomment-7444112825)
 
 ## PR 78
 
@@ -2576,21 +2560,21 @@ bb1cef72  P47584543512 P47584543517
 </details>
 
 - `8054a5b3`:
-  - Author [7445215670](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7445215670)
+  - Author checkpoint [7445215670](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7445215670)
 - `7e8dbe73`:
-  - Author [7446945211](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7446945211)
-  - Revise (formal) [6206792336](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206792336)
-  - Revise (formal) [6206793792](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206793792)
+  - Author checkpoint [7446945211](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7446945211)
+  - GitHub review `COMMENTED`; stated model REVISE [6206792336](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206792336)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6206793792](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206793792)
 - `fcbc8709`:
-  - Author [7447840314](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7447840314)
-  - Revise (formal) [6206946273](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206946273)
-  - Revise (formal) [6206951971](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206951971)
+  - Author checkpoint [7447840314](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7447840314)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6206946273](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206946273)
+  - GitHub review `COMMENTED`; stated model REVISE [6206951971](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206951971)
 - `bb1cef72`:
-  - Author [7447883694](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7447883694)
-  - Approve (formal) [6206965432](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206965432)
-  - Approve (formal) [6206965486](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206965486)
-- **Unbound** (missing exact public binding):
-  - Evidence [7445345684](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7445345684)
+  - Author checkpoint [7447883694](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7447883694)
+  - GitHub review `COMMENTED`; stated model APPROVED [6206965432](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206965432)
+  - GitHub review `COMMENTED`; stated model APPROVED [6206965486](https://github.com/Bateriusz/nodewerk/pull/78#pullrequestreview-6206965486)
+- **No confirmed public head binding:**
+  - Conversation receipt [7445345684](https://github.com/Bateriusz/nodewerk/pull/78#issuecomment-7445345684)
 
 ## PR 79
 
@@ -2607,8 +2591,8 @@ aeff83c7  P47574622137
 </details>
 
 - `aeff83c7`:
-  - Approve (formal) [6206787267](https://github.com/Bateriusz/nodewerk/pull/79#pullrequestreview-6206787267)
-  - Approve (formal) [6206787348](https://github.com/Bateriusz/nodewerk/pull/79#pullrequestreview-6206787348)
+  - GitHub review `COMMENTED`; stated model APPROVED [6206787267](https://github.com/Bateriusz/nodewerk/pull/79#pullrequestreview-6206787267)
+  - GitHub review `COMMENTED`; stated model APPROVED [6206787348](https://github.com/Bateriusz/nodewerk/pull/79#pullrequestreview-6206787348)
 
 ## PR 80
 
@@ -2626,13 +2610,14 @@ Recorded final head [`229304c1`](https://github.com/Bateriusz/nodewerk/pull/80/c
 </details>
 
 - `6eba9ea2`:
-  - Author [7446460764](https://github.com/Bateriusz/nodewerk/pull/80#issuecomment-7446460764)
-  - Revise (formal) [6206792075](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6206792075)
-  - Revise (formal) [6206796647](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6206796647)
+  - GitHub review `COMMENTED`; stated model REVISE [6206792075](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6206792075)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6206796647](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6206796647)
 - `229304c1`:
-  - Author [7448943779](https://github.com/Bateriusz/nodewerk/pull/80#issuecomment-7448943779)
-  - Approve (formal) [6207355819](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6207355819)
-  - Approve (formal) [6207356229](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6207356229)
+  - Author checkpoint [7448943779](https://github.com/Bateriusz/nodewerk/pull/80#issuecomment-7448943779)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207355819](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6207355819)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207356229](https://github.com/Bateriusz/nodewerk/pull/80#pullrequestreview-6207356229)
+- **No confirmed public head binding:**
+  - Conversation receipt [7446460764](https://github.com/Bateriusz/nodewerk/pull/80#issuecomment-7446460764)
 
 ## PR 81
 
@@ -2650,13 +2635,13 @@ a810f531  P47587920582 P47587920613
 </details>
 
 - `d37d36cb`:
-  - Author [7446936787](https://github.com/Bateriusz/nodewerk/pull/81#issuecomment-7446936787)
-  - Revise (formal) [6206792559](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6206792559)
-  - Revise (formal) [6206795373](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6206795373)
+  - Author checkpoint [7446936787](https://github.com/Bateriusz/nodewerk/pull/81#issuecomment-7446936787)
+  - GitHub review `COMMENTED`; stated model REVISE [6206792559](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6206792559)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6206795373](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6206795373)
 - `a810f531`:
-  - Author [7448400990](https://github.com/Bateriusz/nodewerk/pull/81#issuecomment-7448400990)
-  - Approve (formal) [6207149482](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6207149482)
-  - Approve (formal) [6207151010](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6207151010)
+  - Author checkpoint [7448400990](https://github.com/Bateriusz/nodewerk/pull/81#issuecomment-7448400990)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207149482](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6207149482)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207151010](https://github.com/Bateriusz/nodewerk/pull/81#pullrequestreview-6207151010)
 
 ## PR 87
 
@@ -2677,25 +2662,25 @@ f2833253  C47597812290
 </details>
 
 - `f2833253`:
-  - Author [7449886326](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7449886326)
-  - Revise (formal) [6207768497](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207768497)
-  - Revise (formal) [6207772126](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207772126)
+  - Author checkpoint [7449886326](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7449886326)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6207768497](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207768497)
+  - GitHub review `COMMENTED`; stated model REVISE [6207772126](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207772126)
 - `44257419`:
-  - Author [7449978036](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7449978036)
-  - Approve (formal) [6207789455](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207789455)
-  - Approve (formal) [6207792495](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207792495)
+  - Author checkpoint [7449978036](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7449978036)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207789455](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207789455)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207792495](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207792495)
 - `56fa3d53`:
-  - Author [7450224917](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7450224917)
-  - Approve (formal) [6207879937](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207879937)
-  - Approve (formal) [6207880038](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207880038)
+  - Author checkpoint [7450224917](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7450224917)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207879937](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207879937)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207880038](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207880038)
 - `0b6a6078`:
-  - Author [7450362335](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7450362335)
-  - Approve (formal) [6207938685](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207938685)
-  - Approve (formal) [6207939062](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207939062)
+  - Author checkpoint [7450362335](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7450362335)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207938685](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207938685)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207939062](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6207939062)
 - `4344426e`:
-  - Author [7450789513](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7450789513)
-  - Approve (formal) [6208106174](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6208106174)
-  - Approve (formal) [6208107438](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6208107438)
+  - Author checkpoint [7450789513](https://github.com/Bateriusz/nodewerk/pull/87#issuecomment-7450789513)
+  - GitHub review `COMMENTED`; stated model APPROVED [6208106174](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6208106174)
+  - GitHub review `COMMENTED`; stated model APPROVED [6208107438](https://github.com/Bateriusz/nodewerk/pull/87#pullrequestreview-6208107438)
 
 ## PR 88
 
@@ -2715,24 +2700,24 @@ e082d6b3  C47619056914
 
 </details>
 
-- `40384240`:
-  - Author [7449938214](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7449938214)
 - `723b2295`:
-  - Author [7452732115](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7452732115)
-  - Revise (formal) [6208963988](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6208963988)
-  - Revise (formal) [6208973971](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6208973971)
+  - Author checkpoint [7452732115](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7452732115)
+  - GitHub review `COMMENTED`; stated model REVISE [6208963988](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6208963988)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6208973971](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6208973971)
 - `e082d6b3`:
-  - Author [7453143471](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7453143471)
-  - Revise (formal) [6209024796](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209024796)
-  - Revise (formal) [6209030942](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209030942)
+  - Author checkpoint [7453143471](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7453143471)
+  - GitHub review `COMMENTED`; stated model REVISE [6209024796](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209024796)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6209030942](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209030942)
 - `77ac2bf4`:
-  - Author [7453208871](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7453208871)
-  - Approve (formal) [6209049196](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209049196)
-  - Approve (formal) [6209053211](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209053211)
+  - Author checkpoint [7453208871](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7453208871)
+  - GitHub review `COMMENTED`; stated model APPROVED [6209049196](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209049196)
+  - GitHub review `COMMENTED`; stated model APPROVED [6209053211](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6209053211)
 - `3fa837bd`:
-  - Author [7459649128](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7459649128)
-  - Approve (formal) [6211440640](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6211440640)
-  - Approve (formal) [6211457262](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6211457262)
+  - Author checkpoint [7459649128](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7459649128)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211440640](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6211440640)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211457262](https://github.com/Bateriusz/nodewerk/pull/88#pullrequestreview-6211457262)
+- `40384240`:
+  - Author checkpoint [7449938214](https://github.com/Bateriusz/nodewerk/pull/88#issuecomment-7449938214)
 
 ## PR 89
 
@@ -2749,9 +2734,9 @@ Recorded final head [`22ed5804`](https://github.com/Bateriusz/nodewerk/pull/89/c
 </details>
 
 - `22ed5804`:
-  - Author [7449961529](https://github.com/Bateriusz/nodewerk/pull/89#issuecomment-7449961529)
-  - Approve (formal) [6207786155](https://github.com/Bateriusz/nodewerk/pull/89#pullrequestreview-6207786155)
-  - Approve (formal) [6207788746](https://github.com/Bateriusz/nodewerk/pull/89#pullrequestreview-6207788746)
+  - Author checkpoint [7449961529](https://github.com/Bateriusz/nodewerk/pull/89#issuecomment-7449961529)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207786155](https://github.com/Bateriusz/nodewerk/pull/89#pullrequestreview-6207786155)
+  - GitHub review `COMMENTED`; stated model APPROVED [6207788746](https://github.com/Bateriusz/nodewerk/pull/89#pullrequestreview-6207788746)
 
 ## PR 91
 
@@ -2771,20 +2756,19 @@ fdc4336c  F47615990201
 </details>
 
 - `3cbd28c2`:
-  - Author [7450016974](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7450016974)
+  - Author checkpoint [7450016974](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7450016974)
 - `fdc4336c`:
-  - Revise (formal) [6208856385](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6208856385)
-  - Revise (formal) [6208861962](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6208861962)
+  - Author checkpoint [7452714376](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7452714376)
+  - GitHub review `COMMENTED`; stated model REVISE [6208856385](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6208856385)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6208861962](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6208861962)
 - `5578a6fd`:
-  - Approve (formal) [6209014233](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6209014233)
-  - Approve (formal) [6209017301](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6209017301)
+  - Author checkpoint [7453122850](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7453122850)
+  - GitHub review `COMMENTED`; stated model APPROVED [6209014233](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6209014233)
+  - GitHub review `COMMENTED`; stated model APPROVED [6209017301](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6209017301)
 - `7c21e1e3`:
-  - Author [7455836294](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7455836294)
-  - Approve (formal) [6210082768](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6210082768)
-  - Approve (formal) [6210094459](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6210094459)
-- **Unbound** (missing exact public binding):
-  - Author [7452714376](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7452714376)
-  - Author [7453122850](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7453122850)
+  - Author checkpoint [7455836294](https://github.com/Bateriusz/nodewerk/pull/91#issuecomment-7455836294)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210082768](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6210082768)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210094459](https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6210094459)
 
 ## PR 92
 
@@ -2802,13 +2786,13 @@ Recorded final head [`763cef23`](https://github.com/Bateriusz/nodewerk/pull/92/c
 </details>
 
 - `3b3620a6`:
-  - Author [7451609181](https://github.com/Bateriusz/nodewerk/pull/92#issuecomment-7451609181)
-  - Revise (formal) [6208431425](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208431425)
-  - Revise (formal) [6208433158](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208433158)
+  - Author checkpoint [7451609181](https://github.com/Bateriusz/nodewerk/pull/92#issuecomment-7451609181)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6208431425](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208431425)
+  - GitHub review `COMMENTED`; stated model REVISE [6208433158](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208433158)
 - `763cef23`:
-  - Author [7451948107](https://github.com/Bateriusz/nodewerk/pull/92#issuecomment-7451948107)
-  - Approve (formal) [6208628847](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208628847)
-  - Approve (formal) [6208629335](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208629335)
+  - Author checkpoint [7451948107](https://github.com/Bateriusz/nodewerk/pull/92#issuecomment-7451948107)
+  - GitHub review `COMMENTED`; stated model APPROVED [6208628847](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208628847)
+  - GitHub review `COMMENTED`; stated model APPROVED [6208629335](https://github.com/Bateriusz/nodewerk/pull/92#pullrequestreview-6208629335)
 
 ## PR 94
 
@@ -2825,9 +2809,9 @@ Recorded final head [`67168292`](https://github.com/Bateriusz/nodewerk/pull/94/c
 </details>
 
 - `67168292`:
-  - Author [7452796473](https://github.com/Bateriusz/nodewerk/pull/94#issuecomment-7452796473)
-  - Approve (formal) [6208875229](https://github.com/Bateriusz/nodewerk/pull/94#pullrequestreview-6208875229)
-  - Approve (formal) [6208877977](https://github.com/Bateriusz/nodewerk/pull/94#pullrequestreview-6208877977)
+  - Author checkpoint [7452796473](https://github.com/Bateriusz/nodewerk/pull/94#issuecomment-7452796473)
+  - GitHub review `COMMENTED`; stated model APPROVED [6208875229](https://github.com/Bateriusz/nodewerk/pull/94#pullrequestreview-6208875229)
+  - GitHub review `COMMENTED`; stated model APPROVED [6208877977](https://github.com/Bateriusz/nodewerk/pull/94#pullrequestreview-6208877977)
 
 ## PR 96
 
@@ -2846,10 +2830,9 @@ bc247279  F47621455786/1 C47621455786/2 P47621455786/3
 </details>
 
 - `bc247279`:
-  - Approve (formal) [6209156943](https://github.com/Bateriusz/nodewerk/pull/96#pullrequestreview-6209156943)
-  - Approve (formal) [6209163160](https://github.com/Bateriusz/nodewerk/pull/96#pullrequestreview-6209163160)
-- **Unbound** (missing exact public binding):
-  - Author [7453483615](https://github.com/Bateriusz/nodewerk/pull/96#issuecomment-7453483615)
+  - Author checkpoint [7453483615](https://github.com/Bateriusz/nodewerk/pull/96#issuecomment-7453483615)
+  - GitHub review `COMMENTED`; stated model APPROVED [6209156943](https://github.com/Bateriusz/nodewerk/pull/96#pullrequestreview-6209156943)
+  - GitHub review `COMMENTED`; stated model APPROVED [6209163160](https://github.com/Bateriusz/nodewerk/pull/96#pullrequestreview-6209163160)
 
 ## PR 97
 
@@ -2870,25 +2853,25 @@ c87b17ac  F47652109652
 </details>
 
 - `2a2de9a3`:
-  - Author [7455817891](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7455817891)
-  - Revise (formal) [6210078838](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210078838)
-  - Revise (formal) [6210084689](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210084689)
+  - Author checkpoint [7455817891](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7455817891)
+  - GitHub review `COMMENTED`; stated model REVISE [6210078838](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210078838)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210084689](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210084689)
 - `35d96489`:
-  - Author [7455914531](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7455914531)
-  - Approve (formal) [6210102758](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210102758)
-  - Approve (formal) [6210106232](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210106232)
+  - Author checkpoint [7455914531](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7455914531)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210102758](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210102758)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210106232](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210106232)
 - `35bc0583`:
-  - Author [7457127134](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7457127134)
-  - Approve (formal) [6210554908](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210554908)
-  - Approve (formal) [6210569781](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210569781)
+  - Author checkpoint [7457127134](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7457127134)
+  - GitHub review `COMMENTED`; stated model APPROVED, technical baseline only [6210554908](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210554908)
+  - GitHub review `COMMENTED`; stated model APPROVED, technical baseline only [6210569781](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210569781)
 - `c87b17ac`:
-  - Author [7457778862](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7457778862)
-  - Revise (formal) [6210767640](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210767640)
-  - Revise (formal) [6210769823](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210769823)
+  - Author checkpoint [7457778862](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7457778862)
+  - GitHub review `COMMENTED`; stated model REVISE [6210767640](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210767640)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210769823](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6210769823)
 - `7d6c0aa6`:
-  - Author [7458914353](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7458914353)
-  - Approve (formal) [6211195661](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6211195661)
-  - Approve (formal) [6211207795](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6211207795)
+  - Author checkpoint [7458914353](https://github.com/Bateriusz/nodewerk/pull/97#issuecomment-7458914353)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211195661](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6211195661)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211207795](https://github.com/Bateriusz/nodewerk/pull/97#pullrequestreview-6211207795)
 
 ## PR 99
 
@@ -2909,26 +2892,25 @@ b5a5cfa7  C47641528467
 </details>
 
 - `05962cd5`:
-  - Revise (formal) [6210188732](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210188732)
-  - Revise (formal) [6210191930](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210191930)
+  - Author checkpoint [7456179936](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456179936)
+  - GitHub review `COMMENTED`; stated model REVISE [6210188732](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210188732)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210191930](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210191930)
 - `b5a5cfa7`:
-  - Revise (formal) [6210220362](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210220362)
-  - Revise (formal) [6210225717](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210225717)
+  - Author checkpoint [7456289848](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456289848)
+  - GitHub review `COMMENTED`; stated model REVISE [6210220362](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210220362)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210225717](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210225717)
 - `93497041`:
-  - Author [7456413970](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456413970)
-  - Revise (formal) [6210258389](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210258389)
-  - Revise (formal) [6210259643](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210259643)
+  - Author checkpoint [7456413970](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456413970)
+  - GitHub review `COMMENTED`; stated model REVISE [6210258389](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210258389)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210259643](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210259643)
 - `8bf84b13`:
-  - Author [7456573161](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456573161)
-  - Revise (formal) [6210337958](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210337958)
-  - Revise (formal) [6210371246](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210371246)
+  - Author checkpoint [7456573161](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456573161)
+  - GitHub review `COMMENTED`; stated model REVISE [6210337958](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210337958)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210371246](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210371246)
 - `3a1be5ca`:
-  - Author [7456710278](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456710278)
-  - Approve (formal) [6210422607](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210422607)
-  - Approve (formal) [6210450442](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210450442)
-- **Unbound** (missing exact public binding):
-  - Author [7456179936](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456179936)
-  - Author [7456289848](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456289848)
+  - Author checkpoint [7456710278](https://github.com/Bateriusz/nodewerk/pull/99#issuecomment-7456710278)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210422607](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210422607)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210450442](https://github.com/Bateriusz/nodewerk/pull/99#pullrequestreview-6210450442)
 
 ## PR 102
 
@@ -2956,43 +2938,43 @@ cd04e125  C47657037118
 </details>
 
 - `5dce424e`:
-  - Author [7456511403](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7456511403)
-  - Revise (formal) [6210303853](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210303853)
-  - Revise (formal) [6210315483](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210315483)
+  - Author checkpoint [7456511403](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7456511403)
+  - GitHub review `COMMENTED`; stated model REVISE [6210303853](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210303853)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210315483](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210315483)
 - `959b89cf`:
-  - Author [7456691045](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7456691045)
-  - Revise (formal) [6210439817](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210439817)
-  - Revise (formal) [6210519610](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210519610)
+  - Author checkpoint [7456691045](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7456691045)
+  - GitHub review `COMMENTED`; stated model REVISE [6210439817](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210439817)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210519610](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210519610)
 - `11bc7413`:
-  - Author [7457179598](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457179598)
-  - Approve (formal) [6210573204](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210573204)
-  - Revise (formal) [6210590437](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210590437)
+  - Author checkpoint [7457179598](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457179598)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210573204](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210573204)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210590437](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210590437)
 - `9eac17df`:
-  - Author [7457475486](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457475486)
-  - Revise (formal) [6210668614](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210668614)
-  - Revise (formal) [6210688691](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210688691)
+  - Author checkpoint [7457475486](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457475486)
+  - GitHub review `COMMENTED`; stated model REVISE [6210668614](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210668614)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210688691](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210688691)
 - `2e0693e8`:
-  - Author [7457737101](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457737101)
-  - Revise (formal) [6210741213](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210741213)
-  - Revise (formal) [6210741365](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210741365)
+  - Author checkpoint [7457737101](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457737101)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210741213](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210741213)
+  - GitHub review `COMMENTED`; stated model REVISE [6210741365](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210741365)
 - `8cc0add2`:
-  - Author [7457965800](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457965800)
-  - Approve (formal) [6210815850](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210815850)
-  - Revise (formal) [6210822064](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210822064)
+  - Author checkpoint [7457965800](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7457965800)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210815850](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210815850)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210822064](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210822064)
 - `5415649b`:
-  - Author [7458272871](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458272871)
-  - Revise (formal) [6210958383](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210958383)
+  - Author checkpoint [7458272871](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458272871)
+  - GitHub review `COMMENTED`; stated model REVISE [6210958383](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6210958383)
 - `cd04e125`:
-  - Author [7458457860](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458457860)
-  - Revise (formal) [6211044521](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211044521)
+  - Author checkpoint [7458457860](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458457860)
+  - GitHub review `COMMENTED`; stated model REVISE [6211044521](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211044521)
 - `8f172d76`:
-  - Author [7458726744](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458726744)
-  - Approve (formal) [6211118182](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211118182)
-  - Revise (formal) [6211127575](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211127575)
+  - Author checkpoint [7458726744](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458726744)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211118182](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211118182)
+  - GitHub review `COMMENTED`; stated model REVISE [6211127575](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211127575)
 - `6e8538d0`:
-  - Author [7458915290](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458915290)
-  - Approve (formal) [6211202962](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211202962)
-  - Approve (formal) [6211222390](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211222390)
+  - Author checkpoint [7458915290](https://github.com/Bateriusz/nodewerk/pull/102#issuecomment-7458915290)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211202962](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211202962)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211222390](https://github.com/Bateriusz/nodewerk/pull/102#pullrequestreview-6211222390)
 
 ## PR 103
 
@@ -3010,14 +2992,13 @@ a293803a  P47644188302
 </details>
 
 - `a293803a`:
-  - Author [7456657745](https://github.com/Bateriusz/nodewerk/pull/103#issuecomment-7456657745)
-  - Revise (formal) [6210409155](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210409155)
-  - Revise (formal) [6210426947](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210426947)
+  - Author checkpoint [7456657745](https://github.com/Bateriusz/nodewerk/pull/103#issuecomment-7456657745)
+  - GitHub review `COMMENTED`; stated model REVISE [6210409155](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210409155)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210426947](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210426947)
 - `4a2b30fa`:
-  - Approve (formal) [6210546814](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210546814)
-  - Approve (formal) [6210552609](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210552609)
-- **Unbound** (missing exact public binding):
-  - Author [7457102924](https://github.com/Bateriusz/nodewerk/pull/103#issuecomment-7457102924)
+  - Author checkpoint [7457102924](https://github.com/Bateriusz/nodewerk/pull/103#issuecomment-7457102924)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210546814](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210546814)
+  - GitHub review `COMMENTED`; stated model APPROVED [6210552609](https://github.com/Bateriusz/nodewerk/pull/103#pullrequestreview-6210552609)
 
 ## PR 105
 
@@ -3042,33 +3023,33 @@ fb74b4ad  C47668543204
 </details>
 
 - `ba59e093`:
-  - Author [7457434098](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7457434098)
-  - Revise (formal) [6210654001](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210654001)
-  - Revise (formal) [6210660424](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210660424)
+  - Author checkpoint [7457434098](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7457434098)
+  - GitHub review `COMMENTED`; stated model REVISE [6210654001](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210654001)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210660424](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210660424)
 - `0ceb54ae`:
-  - Author [7457823060](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7457823060)
-  - Revise (formal) [6210787823](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210787823)
-  - Revise (formal) [6210807428](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210807428)
+  - Conversation receipt [7457823060](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7457823060)
+  - GitHub review `COMMENTED`; stated model REVISE [6210787823](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210787823)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6210807428](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210807428)
 - `8b3a5df1`:
-  - Author [7458201500](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7458201500)
-  - Revise (formal) [6210919727](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210919727)
-  - Revise (formal) [6211094080](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211094080)
+  - Author checkpoint [7458201500](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7458201500)
+  - GitHub review `COMMENTED`; stated model REVISE [6210919727](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6210919727)
+  - GitHub review `COMMENTED`; stated model REVISE [6211094080](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211094080)
 - `be516c6f`:
-  - Author [7458739507](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7458739507)
-  - Approve (formal) [6211127593](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211127593)
-  - Revise (formal) [6211163230](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211163230)
+  - Author checkpoint [7458739507](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7458739507)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211127593](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211127593)
+  - GitHub review `COMMENTED`; stated model REVISE [6211163230](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211163230)
 - `aebbe260`:
-  - Author [7459134792](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7459134792)
-  - Approve (formal) [6211252070](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211252070)
-  - Revise (formal) [6211545956](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211545956)
+  - Author checkpoint [7459134792](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7459134792)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211252070](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211252070)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6211545956](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211545956)
 - `fb74b4ad`:
-  - Author [7460086948](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7460086948)
-  - Revise (formal) [6211618270](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211618270)
-  - Revise (formal) [6211630383](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211630383)
+  - Author checkpoint [7460086948](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7460086948)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6211618270](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211618270)
+  - GitHub review `COMMENTED`; stated model CHANGES REQUESTED [6211630383](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211630383)
 - `4e0a3f56`:
-  - Author [7460275660](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7460275660)
-  - Approve (formal) [6211673413](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211673413)
-  - Approve (formal) [6211680174](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211680174)
+  - Author checkpoint [7460275660](https://github.com/Bateriusz/nodewerk/pull/105#issuecomment-7460275660)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211673413](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211673413)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211680174](https://github.com/Bateriusz/nodewerk/pull/105#pullrequestreview-6211680174)
 
 ## PR 107
 
@@ -3085,6 +3066,6 @@ Recorded final head [`5525b7aa`](https://github.com/Bateriusz/nodewerk/pull/107/
 </details>
 
 - `5525b7aa`:
-  - Author [7459593250](https://github.com/Bateriusz/nodewerk/pull/107#issuecomment-7459593250)
-  - Approve (formal) [6211396515](https://github.com/Bateriusz/nodewerk/pull/107#pullrequestreview-6211396515)
-  - Approve (formal) [6211402507](https://github.com/Bateriusz/nodewerk/pull/107#pullrequestreview-6211402507)
+  - Author checkpoint [7459593250](https://github.com/Bateriusz/nodewerk/pull/107#issuecomment-7459593250)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211396515](https://github.com/Bateriusz/nodewerk/pull/107#pullrequestreview-6211396515)
+  - GitHub review `COMMENTED`; stated model APPROVED [6211402507](https://github.com/Bateriusz/nodewerk/pull/107#pullrequestreview-6211402507)
