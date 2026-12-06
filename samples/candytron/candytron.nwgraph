@@ -135,15 +135,22 @@ node clip_18 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   input previous clip_17.out
 
+node clip_19 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "19 blau_raum_fx8 - environment witness"
+  param production "blau_raum_fx8.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_18.out
+
 node title_start nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
   param source "neutral-clock.song.json"
-  param sha256 "9e7add568d2c170bb6d1649000afb8ca1ab654d5188c4f0510b99be7739b8cf1"
+  param sha256 "f57169b141e8df183fab9260e61435eb82ef448fc045809949b866211b155867"
 
 node compose nw.film.compose@1.0.0 frequency=initialization residency=logical
   input clock clock.out
-  input clips clip_18.out
+  input clips clip_19.out
   input titles title_start.out
   input score score.out
 
@@ -169,4 +176,5 @@ layout clip_15 3330 110
 layout clip_16 3552 110
 layout clip_17 3774 110
 layout clip_18 3996 110
-layout compose 4218 165
+layout clip_19 4218 110
+layout compose 4440 165

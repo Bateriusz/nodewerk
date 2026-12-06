@@ -4,9 +4,9 @@ NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
 [original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
 as the structural reference. The authored half-open beat intervals and packed
 render targets are documented in the [29-interval work map](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7465418543).
-This editable draft is one stock Common composition with 12 scene sources,
-18 of those intervals, and one independently generated marker score. It ends
-at beat 184, tick 4,014,455 at 48 kHz (83.634 seconds). The complete demo is
+This editable draft is one stock Common composition with 13 scene sources,
+19 of those intervals, and one independently generated marker score. It ends
+at beat 200, tick 4,363,538 at 48 kHz (90.907 seconds). The complete demo is
 not implemented. There is no final audiovisual acceptance claim.
 
 ## Open or compile
@@ -29,12 +29,15 @@ on Windows or a physical RTX card.
 ## Known gaps
 
 - Only bounded environment geometry, camera/light roles and timing are
-  authored. The earlier opening cages stay byte-identical to their
-  experimental proof. A bounded correction is pending: the underlying
-  [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329)
-  starts with centered unit extents; tessellation counts are not dimensions.
-  Correct the old cage center and half-extents without changing the score
-  or cut schedule. Subdivided surface topology remains a separate comparison.
+  authored. The six opening environment children now use the centered
+  unit-extents rule from
+  [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329):
+  tessellation counts are not dimensions. The cage correction changes no
+  scene transforms, tracks, lights, shots or material values. Subdivided
+  surface topology remains a separate comparison.
+- Beats 184–200 link the original route's moving enclosure and separate
+  foreground transform with independent stock panel geometry and three
+  light roles. Actor geometry, texture passes and post are not included.
 - Held-up-vector windows approximate continuous camera roll; marker
   geometry and finite point proxies are not the original geometry or
   directional lighting. Projected material sampling, actor and pose,

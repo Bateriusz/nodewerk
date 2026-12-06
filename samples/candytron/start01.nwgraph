@@ -12,15 +12,15 @@ node film nw.shader.film@1.0.0 frequency=frame residency=logical
   param scene "{\"bounds\":{\"maximum\":[128,128,128],\"minimum\":[-128,-128,-128]},\"cameras\":[{\"id\":\"camera\",\"shots\":[{\"end_tick\":349083,\"id\":\"start01\",\"position\":[-0.07024078369140625,0.150390625,0.10898437500000001],\"projection\":{\"aspect\":1.7777777777777777,\"far\":25.6,\"fov_degrees\":42.1000131305136,\"near\":0.0125},\"start_tick\":0,\"target\":[0.43967369686926155,0.05005012388059611,-0.7453686002682148],\"up\":[0.05142460644294632,0.9949531566034184,-0.08616104698227138]}]}],\"cuts\":[],\"duration_ticks\":349083,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.7529411764705882,0.35294117647058826,1.0],\"id\":\"light_0\",\"intensity\":2808.43505859375,\"position\":[-21.826279370544185,-9.326809316723608,-3.5530489454038134],\"range\":96,\"type\":\"point\"},{\"color\":[0.5294117647058824,0.38823529411764707,0.48627450980392156],\"id\":\"light_1\",\"intensity\":2052.850341796875,\"position\":[-3.5058495763847097,-4.416561607112233,23.328158999765613],\"range\":96,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.32,0.1,0.27,1],\"emission\":[0.06,0.025,0.08],\"id\":\"inner\",\"metallic\":0.16,\"roughness\":0.35,\"specular\":0.35},{\"base_color\":[0.18,0.27,0.39,1],\"emission\":[0.03,0.1,0.18],\"id\":\"outer\",\"metallic\":0.18,\"roughness\":0.38,\"specular\":0.4}],\"objects\":[{\"geometry\":\"room\",\"id\":\"moving_room\",\"material\":\"inner\",\"transform\":{\"position\":[-0.056488484144210815,0.0939483642578125,0.0],\"rotation\":[22.494506835937504,0.7141113281250051,114.61486816406251],\"scale\":[15.187957763671875,13.480041503906248,15.187957763671875]}}],\"tick_rate_hz\":48000,\"version\":1}"
   input geometry room.out
 node room nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset -0.32578125 -0.245041227341 -0.601059544086
+  param offset -0.32578125 0.00530958175659 0
   input child hollow.out
 node hollow nw.geom.subtract@1.0.0 frequency=initialization residency=logical
   input a outer_cage.out
   input b cavity.out
 node cavity nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 0.755642068386 0.500701618195 1.20211908817
+  param half_extents 0.755642068386 0.250350809097 0.601059544086
 node outer_cage nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 0.780642068386 0.525701618195 1.22711908817
+  param half_extents 0.780642068386 0.275350809097 0.626059544086
 node screen nw.render.present@1.0.0 frequency=frame residency=gpu
   input image corridor_render.image
 
