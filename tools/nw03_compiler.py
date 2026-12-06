@@ -2325,6 +2325,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
 
     for node_id in document.nodes:
         visit(node_id, [])
+    if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
+        import nw13_film
+        for n in document.nodes.values():
+            if n.operator_id=="nw.shader.film":
+                try:nw13_film.section_scene_inputs(document,n)
+                except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
+                    diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
+                                                   operator_id=n.operator_id,port_id="geometry"))
     return diagnostics
 
 

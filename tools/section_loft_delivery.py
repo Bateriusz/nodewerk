@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -122,7 +123,8 @@ def capture(directory,exe,reader):
     return proof
 
 
-EDGE_TICKS={'taper':(0,7200),'offset':(0,)}
+EDGE_TICKS={'taper':(0,7200),'offset':(0,),'thin-offset':(0,7200)}
+LONG_SLOPE='long-slope'
 EDGE_PIXELS=tuple((x,y) for y in (527,539,552) for x in (941,959,978))
 
 
@@ -133,10 +135,13 @@ def edge_source(child,case):
     if case=='taper':
         rows=[[-.82,0,0,.0004,.3],[-.3,0,0,.0004,.3],[.2,0,0,.7,.3],[.8,0,0,.7,.3]]
         views=(([2,-.5,0],[0,-.5,0]),([.3,-.5,2],[.3,-.5,0]))
-    elif case=='offset':
-        v=131072;rows=[[v,v,v,.375,.5],[v+1,v,v,.375,.5]]
+    elif case in ('offset','thin-offset'):
+        v=131072;rx=.01 if case=='thin-offset' else .375;rows=[[v,v,v,rx,.5],[v+1,v,v,rx,.5]]
         scene['objects'][0]['transform']={'position':[-v,-v,-v]}
         views=(([0,.5,2.4],[0,.5,0]),([2,.5,0],[0,.5,0]))
+    elif case==LONG_SLOPE:
+        rows=[[-65536,-65536,0,.015625,.015625],[65536,65536,0,.015625,.015625]]
+        views=(([2,0,0],[0,0,0]),([0,0,2],[0,0,0]))
     else:raise ValueError('unknown closed-section edge fixture')
     for shot,(position,target) in zip(cameras,views):
         shot.update(position=position,target=target)
@@ -157,11 +162,29 @@ def check_edge(pixels,ref,case,tick):
     require(len(pixels)==len(EDGE_PIXELS),'incomplete edge witnesses')
     for (x,y),actual in zip(EDGE_PIXELS,pixels):
         expected,depth,_=ref.sample(tick,(x,y,x+1,y+1))
-        require(math.isfinite(depth[0])==(case!='taper' or tick==0),'incorrect CPU edge reference membership')
+        wanted=not ((case=='taper' and tick==7200) or (case=='thin-offset' and tick==0 and x!=959))
+        require(math.isfinite(depth[0])==wanted,'incorrect CPU edge reference membership')
         require(isinstance(actual,(list,tuple)) and len(actual)==4 and actual[3]==1. and
                 all(type(v) in (float,int) and math.isfinite(v) for v in actual) and
                 max(abs(a-b) for a,b in zip(actual,expected))<=.015,
                 f'Common edge mismatch: {case}/{tick} at {x},{y}: returned {actual}, source {expected}')
+
+
+def rejected_source(tmp):
+    parent=stage(tmp/'long-slope-input');child=parent.parent/CONTROL.name;edge_source(child,LONG_SLOPE)
+    doc,errors=compiler.parse_graph_text(child.read_text(encoding='utf-8'),source_name=child.name)
+    codes=[e['code'] for e in errors if 'section precision exceeds' in e.get('message','')]
+    require(codes==['invalid_geometry_precision'],'unresolvable cross-section passed the authoring boundary')
+    return parent,{'source_sha256':SHA(child.read_bytes()),'diagnostic':codes[0]}
+
+
+def export_private(graph,target,scratch,dxc,cache,*,options=(),development=False):
+    """Compile where auxiliary .export/ files are harmless; copy only the product."""
+    if target.parent.resolve()==scratch.resolve() or target.exists():raise ValueError('unsafe proof staging destination')
+    product=scratch/target.name
+    subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(graph),str(product),'--dxc',dxc,
+                    '--cache-dir',str(cache),*options,*(['--allow-unpinned-dxc'] if development else [])],check=True)
+    shutil.copyfile(product,target)
 
 
 def edge_proof(directory,dxc,reader):
@@ -171,20 +194,26 @@ def edge_proof(directory,dxc,reader):
         for case,ticks in EDGE_TICKS.items():
             parent=stage(tmp/case);child=parent.parent/CONTROL.name;edge_source(child,case);ref=oracle(child)
             package=directory/f'edge-{case}.nwp'
-            subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(parent),str(package),
-                            '--dxc',dxc,'--cache-dir',str(tmp/'cache')],check=True)
+            export_private(parent,package,tmp,dxc,tmp/'cache')
             rows=[]
             for tick in ticks:
                 raw,_=native_frame(reader,package,tick,tmp/f'{case}-{tick}')
                 pixels=edge_pixels(raw);check_edge(pixels,ref,case,tick);rows.append({'tick':tick,'pixels':pixels})
             results[case]=rows
+        parent,rejected=rejected_source(tmp);denied=tmp/'inadmissible.nwp'
+        proc=subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(parent),str(denied),
+                             '--dxc',dxc,'--cache-dir',str(tmp/'cache')],capture_output=True,timeout=120)
+        require(proc.returncode!=0 and not denied.exists() and
+                b'section precision exceeds' in proc.stdout+proc.stderr,'unresolvable closed-section export did not fail cleanly')
+        results[LONG_SLOPE]=rejected
     return results
 
 
 def verify_edges(directory,results):
-    require(isinstance(results,dict) and set(results)==set(EDGE_TICKS),'missing edge case')
+    require(isinstance(results,dict) and set(results)==set(EDGE_TICKS)|{LONG_SLOPE},'missing edge case')
     with tempfile.TemporaryDirectory() as tmp:
         tmp=Path(tmp)
+        _,rejected=rejected_source(tmp);require(results[LONG_SLOPE]==rejected,'wrong rejected-source witness')
         for case,ticks in EDGE_TICKS.items():
             parent=stage(tmp/case);child=parent.parent/CONTROL.name;edge_source(child,case);ref=oracle(child)
             rebind(_load(directory/f'edge-{case}.nwp',16*1024**2),edge=case)
@@ -207,10 +236,15 @@ def rebind(raw,*,development=False,edge=None):
         return model.capability.compiler_fingerprint
 
 
-def verify(directory,plan):
-    source=inputs(plan);expected={'section-loft.exe','section-loft.nwp','receipt.json','ci-payload.json',
-                                 *(f'common-{t}.rgba32f.zlib' for t in TICKS),*(f'edge-{case}.nwp' for case in EDGE_TICKS)}
+def check_members(directory,*,sealed):
+    expected={'section-loft.exe','section-loft.nwp','receipt.json',*(f'common-{t}.rgba32f.zlib' for t in TICKS),
+              *(f'edge-{case}.nwp' for case in EDGE_TICKS)}
+    if sealed:expected.add('ci-payload.json')
     require({p.name for p in directory.iterdir()}==expected,'unexpected or missing closed-section artifact member')
+
+
+def verify(directory,plan):
+    source=inputs(plan);check_members(directory,sealed=True)
     exe=_load(directory/'section-loft.exe',64*1024**2);raw=_load(directory/'section-loft.nwp',16*1024**2)
     require(film_pe.embedded_package(exe)==raw,'PE differs from independent package')
     fp=rebind(raw)

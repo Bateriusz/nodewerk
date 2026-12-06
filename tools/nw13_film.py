@@ -195,10 +195,16 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+def section_scene_inputs(document,root):
+    tree,recipes=graph_geometry(document,root)
+    settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
+    if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
+        geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]))
+    return tree,recipes,settings,scene_doc
+
+
 def admit_film(document, root, *, portable_scene=False, **dispatch_options):
-    tree, recipes = graph_geometry(document, root)
-    settings = json.loads(root.params["production"][0])
-    scene_doc = json.loads(root.params["scene"][0])
+    tree,recipes,settings,scene_doc=section_scene_inputs(document,root)
     budget = settings.get("geometry_budget", {})
     expanded_nodes = 0
 

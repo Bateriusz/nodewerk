@@ -205,3 +205,119 @@ def parse(raw):
     if not math.isfinite(lip) or lip>1.e12:
         raise ValueError("loft slopes exceed the portable finite field bound")
     return Profile(ys,tuple(segments),lower,upper,min(lower[2:]),max(upper[2:]),lip)
+
+def storage_error(profile):
+    """Absolute coordinate round-off envelope (length units, not an arbitrary size/radius cap).
+
+    Binary32 input rounding, subtraction, the three relative Hermite terms and
+    their derivative-amplified Y input. This is a conservative frame-admission
+    envelope, not a generic promise about marching iterations or all geometry.
+    """
+    u=2.**-24
+    worst=0.
+    for i,(a,b,m0,m1) in enumerate(profile.segments):
+        y0,y1=profile.knots[i:i+2];dy=y1-y0
+        # The cubic derivative is a convex combination of these 3 vectors.
+        derivative=[m0,tuple(3*(e-s)/dy-l-r for s,e,l,r in zip(a,b,m0,m1)),m1]
+        rate=max(math.hypot(*v[:2])+max(abs(x) for x in v[2:]) for v in derivative)
+        # 2u covers the transform-local point and slab/p-coordinate input. For
+        # float Hermite expression (~12 dependent elementary operations), 16u
+        # covers a unit-scale term, including products and the final additions.
+        magnitude=max(abs(x) for x in (*a,*b))
+        change=max(abs(e-s)+dy*(abs(l)+abs(r)) for s,e,l,r in zip(a,b,m0,m1))
+        err=u*(4*max(magnitude,abs(y0),abs(y1))+16*change+rate*(4*max(abs(y0),abs(y1))+16*dy))
+        worst=max(worst,err)
+    return worst
+
+
+def prepare_scene(recipes,scene,epsilon):
+    """Numerical normalization of a direct standalone section solid; source nodes stay editable.
+
+    When an unsafe offset belongs only to directly rendered translation-only
+    leaves, move it out of the evaluated field into the existing object
+    transform in compiler precision, before any f32 scene buffers exist.
+    Ancestor transforms still apply unchanged. Never move a parent or a CSG/
+    deformation input behind the user's back. Refuse genuine residual loss.
+    """
+    if not any(r['operator']==OP for r in recipes.values()):return
+    if not math.isfinite(epsilon) or epsilon<=0:raise ValueError('invalid section hit tolerance')
+    if not isinstance(scene,dict) or not isinstance(scene.get('objects'),list) or not all(isinstance(o,dict) for o in scene['objects']):
+        raise ValueError('invalid section scene objects')
+    # Reserve 7/8 of the selected hit threshold for actual geometry distance;
+    # errors consuming multiple normal-stencil samples cannot be papered over.
+    allowance=epsilon/8
+    objects=scene['objects'];parents={o.get('parent') for o in objects}
+    raw={n:r for n,r in recipes.items() if r['operator']==OP}
+    users={k:[] for k in raw}
+    # One DAG pass: avoid expanding linked geometry repeatedly.
+    by_root={}
+    for o in objects:
+        g=o.get('geometry')
+        if g not in by_root:
+            seen=set();todo=[recipes[g]] if g in recipes else []
+            while todo:
+                r=todo.pop();key=r['id']
+                if key not in seen:
+                    seen.add(key);todo.extend(r['children'])
+            by_root[g]=seen.intersection(raw)
+        for n in by_root[g]:users[n].append(o)
+    for n,instances in users.items():
+        if not instances:continue
+        r=raw[n];p=profile(r['parameters'])
+        if storage_error(p)<=allowance:continue
+        why=f"{n}: section precision exceeds the selected hit epsilon; center the editable stations in object space or divide a long profile into shorter local pieces"
+        # Moving an attached parent would move its children; time-varying R/S
+        # would require a time-varying correction. These cases are not folded.
+        for o in instances:
+            tr=o.get('transform',{})
+            if (o['geometry']!=n or o['id'] in parents or any(tr.get('rotation',(0,0,0)))
+                    or tuple(tr.get('scale',(1,1,1)))!=(1,1,1)
+                    or any(t.get('channel') not in ('transform.position',) for t in o.get('tracks',[]))):
+                raise ValueError(why)
+        pivot=[f32((p.minimum[0]+p.maximum[0])/2),f32((p.knots[0]+p.knots[-1])/2),f32((p.minimum[1]+p.maximum[1])/2)]
+        rows=[[f32(y-pivot[1]),f32(cx-pivot[0]),f32(cz-pivot[2]),rx,rz]
+              for y,(cx,cz,rx,rz) in zip(p.knots,[v[0] for v in p.segments]+[p.segments[-1][1]])]
+        text=json.dumps(rows,separators=(',',':'))
+        localized=parse(text)
+        if storage_error(localized)>allowance:raise ValueError(why)
+        r['parameters']={'sections':text}
+        for o in instances:
+            tr=o.setdefault('transform',{})
+            def move(pos):
+                if not isinstance(pos,(list,tuple)) or len(pos)!=3 or any(type(v) not in (float,int) or not math.isfinite(v) for v in pos):
+                    raise ValueError('invalid section object translation')
+                result=[math.fsum((v,shift)) for v,shift in zip(pos,pivot)]
+                if 2*2.**-24*max(map(abs,result))>allowance:raise ValueError(why)
+                return result
+            tr['position']=move(tr.get('position',[0,0,0]))
+            for track in o.get('tracks',[]):
+                for key in track['keys']:key['value']=move(key['value'])
+    # A CSG transform around an otherwise small leaf can also force the marcher
+    # to form absolute, coarse p coordinates before field evaluation. Check all
+    # *actually used* roots/reachable operands, not an unused aggregate library.
+    from nw13_geometry import bounds_node
+    from geometry_dag import postorder
+    indexed={o.get('id'):o for o in objects}
+    checked_transforms=set()
+    # Traverse only ancestors that really contain the leaf. Unrelated stock
+    # geometry is not subject to this operator's precision contract.
+    box_cache={};contains={}
+    for o in objects:
+        g=o.get('geometry')
+        if not by_root.get(g):continue
+        parent=o
+        while parent is not None and parent.get('id') not in checked_transforms:
+            checked_transforms.add(parent.get('id'))
+            positions=[parent.get('transform',{}).get('position',(0,0,0))]
+            positions.extend(k['value'] for t in parent.get('tracks',[]) if t['channel']=='transform.position' for k in t['keys'])
+            if any(2*2.**-24*max(map(abs,v))>allowance for v in positions):
+                raise ValueError(f"{g}: section precision exceeds the selected hit epsilon in its transform hierarchy; center the editable object transforms")
+            parent=indexed.get(parent.get('parent')) if parent.get('parent') is not None else None
+        for r in postorder(recipes[g],lambda n:n['children'],lambda n:n['id']):
+            key=r['id']
+            if key not in contains:contains[key]=key in raw or any(contains[c['id']] for c in r['children'])
+            if not contains[key]:continue
+            if key not in box_cache:
+                b=bounds_node(r);box_cache[key]=2*2.**-24*max(map(abs,(*b.minimum,*b.maximum)))
+            if box_cache[key]>allowance:
+                raise ValueError(f"{g}: section precision exceeds the selected hit epsilon in evaluated geometry space; center its geometry transforms")

@@ -85,9 +85,8 @@ def proof(out,dxc,*,development=False,windows=False,build_dir=None,reader=None):
             if development or sys.platform!='win32':raise ValueError("native proof requires Windows and pinned DXC")
             exe=out/'section-loft.exe'
             args=['--film-build-dir',str(build_dir)] if build_dir else []
-            subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(graph),str(exe),
-                            '--dxc',dxc,'--cache-dir',str(work/'cache'),*args],check=True)
             import section_loft_delivery as delivery
+            delivery.export_private(graph,exe,work,dxc,work/'cache',options=args)
             if reader is None:raise ValueError("two native Common readbacks require the stock Studio preview host")
             plan=json.loads(os.environ['PLAN']);delivery.product_plan.check(plan)
             receipt.update(native=check_native(exe,restored),exe_sha256=sha(exe.read_bytes()),
@@ -95,6 +94,7 @@ def proof(out,dxc,*,development=False,windows=False,build_dir=None,reader=None):
                            common_views=delivery.capture(out,exe,reader),edge_cases=delivery.edge_proof(out,dxc,reader))
         (out/'section-loft.nwp').write_bytes(restored)
         (out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8',newline='\n')
+        if windows:delivery.check_members(out,sealed=False)
         return receipt
 
 

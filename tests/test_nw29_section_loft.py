@@ -177,7 +177,7 @@ def test_selected_delivery_and_missing_receipts_are_mandatory(monkeypatch,tmp_pa
     import payload
     from test_ci_product_plan import states
     pp=d.product_plan
-    for changes in (pp.WHOLE_FILM_GRAPH,'tools/nw03_compiler.py','src/graph/nw_graph.cpp','tools/nw08_editor.py',
+    for changes in (pp.WHOLE_FILM_GRAPH,'tools/nw03_compiler.py','tools/nw05_optimizer.py','src/graph/nw_graph.cpp','tools/nw08_editor.py',
                     'shaders/nw13/film.hlsl','tools/film_resources.py','tools/film_pe.py','fixtures/whole_film/sopho-b-control-00.json'):
         plan=pp.make('pull_request',[changes],'a'*40,'b'*40,'c'*40)
         assert plan['section_loft_proof'] and plan['jobs'][pp.WHOLE_FILM_JOB]
@@ -211,3 +211,82 @@ def test_returned_edge_pixels_bind_to_actual_cameras_and_do_not_accept_blank_wit
 def test_extreme_metric_derivative_rejects_cleanly_before_float32_conversion():
     with pytest.raises(ValueError,match='slopes exceed'):
         loft.parse(json.dumps([[0,0,0,1,1],[1e-37,1e5,0,1,1],[2e-37,2e5,0,1,1]]))
+
+def test_thin_large_origin_rebases_before_bounds_ray_and_cs_final_lowering(tmp_path):
+    import section_loft_delivery as d
+    parent=proof.stage(tmp_path/'control');child=parent.parent/proof.CONTROL.name
+    d.edge_source(child,'thin-offset');doc=compiler.load_graph(child);root,=compiler._reachable_shader_roots(doc)
+    raw=child.read_bytes();ref=film.FrameOracle(doc,root)
+    assert '131072' in raw.decode() and abs(ref.renderer.field_domains['vessel_sections'].maximum[0])<.014
+    a=ref.renderer.trace((2,.5,0),(-1,0,0));assert a and a.position[0]==pytest.approx(.01,abs=.0008)
+    assert a.normal==pytest.approx((1,0,0))
+    assert ref.renderer.trace((.03,.5,2),(0,0,-1)) is None
+    shaders,issues=compiler.lower_to_fused_hlsl(doc,portable_scene=True)
+    assert not issues and '131072.0' not in shaders[0].hlsl and child.read_bytes()==raw
+    # Both original direct cameras and the independently source-derived edge points are tested.
+    for tick in d.EDGE_TICKS['thin-offset']:
+        pixels=[ref.render_crop(tick,(x,y,x+1,y+1)) for x,y in d.EDGE_PIXELS]
+        d.check_edge(pixels,ref,'thin-offset',tick)
+
+
+def test_long_slope_fails_at_shared_studio_and_compiler_boundary(tmp_path):
+    import section_loft_delivery as d
+    parent,report=d.rejected_source(tmp_path);assert report['diagnostic']=='invalid_geometry_precision'
+    src=proof.stage(tmp_path/'editor').parent/proof.CONTROL.name
+    edit=nw08_editor.GraphEditorSession.open(src);old=src.read_bytes()
+    result=edit.set_parameter('vessel_sections','sections',['[[-65536,-65536,0,.015625,.015625],[65536,65536,0,.015625,.015625]]'.replace(',.',',0.')])
+    assert not result.valid and src.read_bytes()==old and any(e['code']=='invalid_geometry_precision' for e in result.diagnostics)
+    assert 'section precision exceeds' in str(result.diagnostics)
+    with pytest.raises(compiler.CompilerError) as err:
+        compiler.load_graph(parent.parent/proof.CONTROL.name)
+    assert any(e['code']=='invalid_geometry_precision' and 'section precision exceeds' in e['message']
+               for e in err.value.diagnostics)
+
+
+def test_staging_excludes_actual_compiler_auxiliary_trees(tmp_path):
+    import os,shutil
+    import section_loft_delivery as d
+    dxc=shutil.which('dxc') or os.environ.get('NW_DEV_DXC')
+    opts=[]
+    if not dxc:
+        # Exercise the actual CLI and its side files even on portable workers.
+        # Windows delivery separately requires the pinned compiler and D3D readback.
+        import nw08_test_toolchain
+        dxc=nw08_test_toolchain.create_toolchain(tmp_path/'toolchain')['dxc'];opts=['--allow-test-payloads']
+    src=proof.stage(tmp_path/'source')
+    if opts:src=src.parent/proof.CONTROL.name  # fixture-only compiler never masquerades as a release-film tool
+    out=tmp_path/'delivery';out.mkdir();scratch=tmp_path/'build';scratch.mkdir()
+    target=out/'edge-taper.nwp';d.export_private(src,target,scratch,dxc,scratch/'cache',options=opts,development=True)
+    assert {q.name for q in out.iterdir()}=={'edge-taper.nwp'}
+    assert (scratch/'edge-taper.export').is_dir() and list((scratch/'edge-taper.export').rglob('*'))
+    assert target.read_bytes()==(scratch/target.name).read_bytes()
+    with pytest.raises(ValueError,match='unsafe proof staging'):d.export_private(src,target,scratch,dxc,scratch/'cache')
+
+def test_recentered_track_is_identical_in_reference_and_preserves_editable_values():
+    import copy
+    v=131072;rows=[[v,v,v,.01,.5],[v+1,v,v,.01,.5]]
+    solid=recipe(rows); keys=[{'tick':0,'value':[-v]*3},{'tick':2400,'value':[-v+1,-v,-v]}]
+    original=copy.deepcopy(keys)
+    scene={'objects':[{'id':'body','geometry':'solid','transform':{'position':[-v]*3},
+                       'tracks':[{'channel':'transform.position','keys':copy.deepcopy(keys)}]}]}
+    loft.prepare_scene({'solid':solid},scene,.0008)
+    body=scene['objects'][0];p=loft.profile(solid['parameters'])
+    assert keys==original and body['transform']['position']==[0,.5,0]
+    assert [row['value'] for row in body['tracks'][0]['keys']]==[[0,.5,0],[1,.5,0]]
+    assert p.knots==(-.5,.5) and p.field((.01,0,0))==pytest.approx(0,abs=1e-8)
+
+
+def test_precision_loss_inside_composed_transform_is_not_silently_admitted():
+    solid=recipe([[0,0,0,.01,.5],[1,0,0,.01,.5]])
+    node={'id':'offset','operator':'nw.geom.translate','version':'1.0.0',
+          'children':[solid],'parameters':{'offset':[131072,0,0]}}
+    scene={'objects':[{'id':'body','geometry':'offset','transform':{'position':[-131072,0,0]}}]}
+    with pytest.raises(ValueError,match='section precision exceeds'):
+        loft.prepare_scene({'solid':solid,'offset':node},scene,.0008)
+    scene['objects'][0]['transform']['position']=[0,0,0]
+    with pytest.raises(ValueError,match='evaluated geometry space'):
+        loft.prepare_scene({'solid':solid,'offset':node},scene,.0008)
+    scene['objects'][0].update(geometry='solid',parent='fixture')
+    scene['objects'].append({'id':'fixture','transform':{'position':[131072,0,0]}})
+    with pytest.raises(ValueError,match='transform hierarchy'):
+        loft.prepare_scene({'solid':solid},scene,.0008)
