@@ -38,8 +38,11 @@ directory contains `film.nwp`, generated linkage inputs and `composition.json`
 with the package, score and EXE SHA-256. Ship **only the EXE**. Original
 reference audio, rendered media and private workstation paths are not
 runtime dependencies. `--film-build-dir <separate-directory>` reuses compiler
-objects across subsequent builds; use one writer per build directory. The
-root graph directory and generated output must be separate.
+objects across subsequent builds; use one writer per build directory and keep
+that directory separate from the graph and outputs. A bad `--report` path or
+failed replacement leaves the prior published files intact on a normal writable
+filesystem. Use `composition.json` in the companion directory or a separate
+path for the receipt.
 
 `--verify-assets` is a no-device check of the actual embedded release package,
 its authenticated digest, frame program, title atlas, score and endpoints.
@@ -54,7 +57,8 @@ the compiled profile and writes a lossless midpoint frame for each segment.
 On Linux, ordinary export to `.nwp` is supported with DXC and the native
 graph identity helper. Linking/executing a Windows EXE is not.
 
-The pre-existing [The Cube acceptance route](nw20/playback.md) retains its
+Standard `.exe` export always uses the stock neutral player, including after
+editing the reference graph. The pre-existing [The Cube acceptance route](nw20/playback.md) retains its
 historical resource names, exact qualified compiler profiles, dedicated
 caption/cut/assets tests and optional DXR experiments; those are not
 requirements for an independently authored film. The [CI

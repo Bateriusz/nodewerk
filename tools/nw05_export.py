@@ -3464,7 +3464,7 @@ def export_film_composition(
     output_directory: str | os.PathLike[str],
     *, settings: ExportSettings, report_path=None, dxc_executable=None, optimization="O2",
     cache_dir=None, allow_unpinned_dxc=False, allow_test_payloads=False, observe_source=None,
-    render_profile=None,
+    render_profile=None, generic_assets=False,
 ) -> ExportResult:
     """Export a complete editable film to its single native package."""
     from nw20_whole_film import export as export_whole_film
@@ -3477,7 +3477,8 @@ def export_film_composition(
         report = export_whole_film(document, output_directory, dxc=dxc_executable,
                      optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,
                      byte_ceiling=settings.byte_ceiling, observe_source=observe_source,
-                     render_profile="1080p" if render_profile is None else render_profile)
+                     render_profile="1080p" if render_profile is None else render_profile,
+                     generic_assets=generic_assets)
     except (KeyError, ValueError, TypeError, OSError, nw03.CompilerError) as exc:
         raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["composition"]) from exc
     if report_path is not None:
@@ -3505,6 +3506,7 @@ def export_graph(
     audio_song_payload: bytes | None = None,
     film_optional_provenance: Mapping[str, Any] | None = None,
     composition_render_profile: str | None = None,
+    composition_generic_assets: bool = False,
 ) -> ExportResult:
     """Export one artifact per capability profile with transactional publication."""
     settings = settings or ExportSettings()
@@ -3526,9 +3528,9 @@ def export_graph(
         return export_film_composition(document, output_directory, settings=settings, report_path=report_path,
                     dxc_executable=dxc_executable, optimization=optimization, cache_dir=cache_dir,
                     allow_unpinned_dxc=allow_unpinned_dxc, allow_test_payloads=allow_test_payloads,
-                    render_profile=composition_render_profile)
-    if composition_render_profile is not None:
-        raise ExportError("a render profile is supported only for a whole-film composition")
+                    render_profile=composition_render_profile, generic_assets=composition_generic_assets)
+    if composition_render_profile is not None or composition_generic_assets:
+        raise ExportError("film export settings are supported only for a whole-film composition")
     reconstruction = None
     if settings.reconstruction_mode != "native":
         import nw17_reconstruction

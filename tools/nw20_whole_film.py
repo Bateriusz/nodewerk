@@ -394,7 +394,8 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
 
 
 def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
-           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p"):
+           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
+           generic_assets=False):
     """Emit one native NWP and its resource build files through ordinary export."""
     started=time.perf_counter()
     require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
@@ -403,7 +404,7 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
     import nw20_composition as composition
     from nw05_export import _publish_directory
 
-    reference = reference_delivery(document)
+    reference = not generic_assets and reference_delivery(document)
     target = "nw20.the_cube" if reference else Path(document.source_name).stem
     basename = "the_cube" if reference else "film"
     asset_name = "cube_assets" if reference else "film_assets"

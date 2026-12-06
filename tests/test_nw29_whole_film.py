@@ -167,3 +167,139 @@ def test_invalid_score_hash_is_rejected(project, capsys, tmp_path):
     text = project.read_text(encoding="utf-8").replace(SCORE_SHA, "0" * 64)
     project.write_text(text, encoding="utf-8", newline="\n")
     _assert_source_rejected(project, capsys, tmp_path, "procedural score fails the authored content identity")
+
+
+@pytest.fixture
+def windows_link_seam(monkeypatch, portable_dxc, tmp_path):
+    """Run the actual public command and PE/package checks without simulating a GPU."""
+    import film_executable
+    from test_nw20_cube_delivery import pe
+
+    cache = {key: str(tmp_path / "removed-legacy-stage") for key in
+             ("NW_CUBE_ASSETS", "NW_CUBE_ASSETS_1440P", "NW_CUBE_ASSETS_2160P", "NW23_CUBE_DXR_ASSETS")}
+    calls = []
+
+    def external_command(args, *, cwd):
+        calls.append(args)
+        if args[:2] == ["cmake", "--preset"]:
+            for arg in args:
+                if arg.startswith("-D"):
+                    name, value = arg[2:].split("=", 1)
+                    cache[name.split(":")[0]] = value
+            assert not any(cache[key] for key in film_executable._LEGACY_SELECTORS)
+            return []
+        assets = Path(cache["NW_FILM_ASSETS"])
+        receipt = json.loads((assets / "composition.json").read_bytes())
+        assert receipt["package_file"] == "film.nwp"
+        assert not (assets / "cube_assets.h").exists()
+        if args[:2] == ["cmake", "--build"]:
+            assert args[3:5] == ["--target", "nw_film_player"]
+            build = Path(args[2])
+            build.mkdir(parents=True, exist_ok=True)
+            (build / "nw_film_player.exe").write_bytes(pe((assets / "film.nwp").read_bytes()))
+            return []
+        assert Path(args[0]).name == "nw_film_player.exe" and args[1:] == ["--verify-assets"]
+        return [
+            f"NW_FILM_ASSETS=verified cues:{receipt['clip_count']} titles:{receipt['title_count']} "
+            f"score_end:{receipt['score_end']} presentation_end:{receipt['presentation_end']}",
+            f"NW_FILM_PACKAGE_SHA256={receipt['package_sha256']} NW_FILM_SCORE_SHA256={receipt['score_sha256']}",
+        ]
+
+    monkeypatch.setattr(compiler, "query_dxc_version", lambda _: compiler.load_pinned_dxc_version(ROOT))
+    monkeypatch.setattr(film_executable, "_check_windows", lambda: None)
+    monkeypatch.setattr(film_executable, "_run", external_command)
+    return cache, calls
+
+
+def test_standard_exe_reuses_cache_and_accepts_an_edited_reference_graph(
+    project, windows_link_seam, tmp_path, monkeypatch, capsys,
+):
+    # This is the actual stock graph with its final mirrored title removed,
+    # not a new unrelated graph borrowing The Cube's filename.
+    from nw08_editor import emit_graph_text
+
+    doc = compiler.load_graph(ROOT / composition.GRAPH)
+    root = doc.nodes["compose"]
+    final_title = root.inputs["titles"][0]
+    root.inputs["titles"] = doc.nodes[final_title].inputs["previous"]
+    del doc.nodes[final_title]
+    doc.layout.pop(final_title, None)
+    edited = tmp_path / "edited-stock" / "the_cube.nwgraph"
+    edited.parent.mkdir()
+    edited.write_text(emit_graph_text(doc), encoding="utf-8", newline="\n")
+    # Emulate an in-tree saved edit and resolve the ordinary exact authored peers.
+    monkeypatch.setattr(whole, "reference_delivery", lambda d: Path(d.source_name) == edited)
+    monkeypatch.setattr(composition, "_source_folder",
+                        lambda d: project.parent if Path(d.source_name) == project
+                        else (ROOT / composition.GRAPH).parent)
+    cache, calls = windows_link_seam
+    build = tmp_path / "reusable-build"
+    output = tmp_path / "out" / "demo.exe"
+    reports = []
+    for path in (project, edited, project):
+        assert nodewerkc.main(["export", str(path), str(output), "--film-build-dir", str(build)]) == 0
+        report = json.loads(capsys.readouterr().out)["report"]
+        assert report["package_file"] == "film.nwp" and report["native_assets_verified"]
+        reports.append(report)
+        assert not Path(cache["NW_FILM_ASSETS"]).exists()  # next configure must replace it.
+    assert [(r["window_title"],r["clip_count"],r["title_count"]) for r in reports] == [
+        ("signal",2,0), ("the_cube",15,8), ("signal",2,0),
+    ]
+    assert reports[0]["package_sha256"] == reports[2]["package_sha256"]
+    assert sum(c[:2] == ["cmake", "--preset"] for c in calls) == 3
+
+
+def test_exe_bad_report_directory_keeps_previous_outputs(
+    project, windows_link_seam, tmp_path, capsys,
+):
+    output = tmp_path / "demo.exe"
+    output.write_bytes(b"previous EXE")
+    assets = output.with_suffix(".export")
+    assets.mkdir()
+    (assets / "previous").write_bytes(b"previous assets")
+    report = tmp_path / "existing-report-directory"
+    report.mkdir()
+    assert nodewerkc.main(["export", str(project), str(output), "--report", str(report)]) == 1
+    assert "invalid whole-film destination type" in capsys.readouterr().err
+    assert output.read_bytes() == b"previous EXE"
+    assert (assets / "previous").read_bytes() == b"previous assets"
+    for unsafe in (output / "nested.json", assets / "nested.json", output.parent):
+        assert nodewerkc.main(["export", str(project), str(output), "--report", str(unsafe)]) == 1
+        assert "report must be separate" in capsys.readouterr().err
+        assert output.read_bytes() == b"previous EXE"
+        assert (assets / "previous").read_bytes() == b"previous assets"
+    assert not windows_link_seam[1]
+
+
+@pytest.mark.parametrize("old_outputs", [False, True])
+def test_exe_report_replace_failure_rolls_back_complete_output(
+    project, windows_link_seam, tmp_path, capsys, monkeypatch, old_outputs,
+):
+    import film_executable
+
+    output = tmp_path / "product" / "demo.exe"
+    assets = output.with_suffix(".export")
+    report = tmp_path / "separate-report-directory" / "report.json"
+    if old_outputs:
+        assets.mkdir(parents=True)
+        (assets / "previous").write_bytes(b"previous assets")
+        output.write_bytes(b"previous EXE")
+        report.parent.mkdir()
+        report.write_bytes(b"previous report")
+    replace = film_executable.os.replace
+
+    def reject_report(source, destination):
+        if Path(destination) == report and Path(source).parent.name.startswith(".film-report-"):
+            raise PermissionError("test-only final report replacement refusal")
+        return replace(source,destination)
+
+    monkeypatch.setattr(film_executable.os, "replace", reject_report)
+    assert nodewerkc.main(["export", str(project), str(output), "--report", str(report)]) == 1
+    assert "final report replacement refusal" in capsys.readouterr().err
+    if old_outputs:
+        assert output.read_bytes() == b"previous EXE"
+        assert (assets / "previous").read_bytes() == b"previous assets"
+        assert report.read_bytes() == b"previous report"
+    else:
+        assert not output.exists() and not assets.exists() and not report.exists()
+    assert not list(tmp_path.rglob(".film-rollback-*"))
