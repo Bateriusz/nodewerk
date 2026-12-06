@@ -489,3 +489,88 @@ def test_unit_certificate_bounds_positive_raw_denominator_and_signed_ftz_neighbo
         _unit_error((_symmetric(tiny),)*3,Q(0))
     with pytest.raises(ValueError,match="squared length is not provably normal and positive"):
         _unit_error((_symmetric(tiny),)*3,tiny)
+
+
+def test_bump_precision_isolated_from_stock_geometric_grazing_gate(tmp_path):
+    from film_wire_numeric import fp32
+    eye=(64998.6640625,0.,48750.)
+    target=(998.6640625,0.,750.)
+    light=(-4.0252571,0.,-2.3668339)
+    _,r=_phase_clip(eye,target,100000.,[[.03125,0,0],[0,.03125,0]],kind="bump")
+    _bump_edit(r,height=1.,phase=[.25,.5])
+    scene=json.loads(r.params["scene"][0])
+    scene["lights"][0]["position"]=light
+    r.params["scene"]=[json.dumps(scene)]
+    d,r=_roundtrip_clip(tmp_path,r)
+    shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
+    assert len(shaders)==1 and not errors
+    _,_,work=film.admit_film(d,r,portable_scene=True)
+    assert work["solid_surface_shading_work"]==139
+    hlsl=shaders[0].hlsl
+    assert hlsl.count("[noinline] void solidBumpNormalOut(")==1
+    assert hlsl.count("solidBumpNormalOut(asuint(hit.normal.x),asuint(hit.normal.y),asuint(hit.normal.z),")==1
+    assert "out float nx,out float ny,out float nz" in hlsl
+    assert "float3 p=localOrigin+dir*t;" in hlsl
+    assert hlsl.index("float cosine=dot(hit.normal,toward);")<hlsl.index("cosine=dot(shadingNormal,toward);")
+    assert "precise float inverseLength=rsqrt(d);" in hlsl
+    assert "precise float3 raw=n-tangent;" in hlsl
+
+    # Operand replay of the actual accepted long box/grazing light. This
+    # tests the discriminator, not which arithmetic a GPU driver chooses.
+    t=81249.578125
+    ray=(fp32(-.8),0.,fp32(-.6))
+    contracted=tuple(fp32(o+a*t) for o,a in zip(eye,ray,strict=True))
+    split=tuple(fp32(o+fp32(a*t)) for o,a in zip(eye,ray,strict=True))
+    def sdf(at):
+        s=[abs(a)-b for a,b in zip(at,(1.,1.,.25),strict=True)]
+        return math.hypot(*[max(x,0.) for x in s])+min(max(s),0.)
+    def unit(v):
+        return tuple(x/math.hypot(*v) for x in v)
+    def normal(at):
+        dif=[]
+        for i in range(3):
+            plus,minus=list(at),list(at)
+            plus[i]=fp32(plus[i]+fp32(.012))
+            minus[i]=fp32(minus[i]-fp32(.012))
+            dif.append(sdf(plus)-sdf(minus))
+        return unit(dif)
+    toward=unit(tuple(a-b for a,b in zip(light,split,strict=True)))
+    assert rend._dot(normal(contracted),toward)==pytest.approx(-.07219714,abs=1e-6)
+    assert rend._dot(normal(split),toward)==pytest.approx(+.07219846,abs=1e-6)
+
+
+def test_reflected_signed_recipes_share_one_bump_helper_and_leave_occlusion_geometric(monkeypatch):
+    d,r=_phase_clip([.25,0,3],[.25,0,0],8.,[[1,0,0],[0,1,0]],kind="bump",
+                    reflector=.7)
+    settings=json.loads(r.params["production"][0])
+    settings["rendering"]["shadows"]=True
+    fields=settings[surface.KEY]["materials"]
+    fields["plaster"]["bump"].update(height=-.12,phase=[.25,.5])
+    fields["trim"]={"bump":{"axes":[[1,0,0],[0,1,0]],"height":.12,"phase":[.25,.5]}}
+    r.params["production"]=[json.dumps(settings)]
+    shaders,errors=compiler.lower_to_fused_hlsl(d,portable_scene=True)
+    assert len(shaders)==1 and not errors
+    hlsl=shaders[0].hlsl
+    assert hlsl.count("[noinline] void solidBumpNormalOut(")==1
+    assert hlsl.count("solidBumpNormalOut(asuint(hit.normal.x),asuint(hit.normal.y),asuint(hit.normal.z),")==2
+    assert "ray=reflect(ray,hit.normal);" in hlsl
+    assert "trace(FILM_OBJECT_ARG hit.position+toward*4*EPS" in hlsl
+    assert "float cosine=dot(hit.normal,toward);" in hlsl
+    assert "cosine=dot(shadingNormal,toward);" in hlsl
+    data,_,work=film.admit_film(d,r,portable_scene=True)
+    assert work["solid_surface_shading_work"]==280
+
+    renderer=film.FrameOracle(d,r).renderer
+    calls=[]
+    response=surface.response
+    def track(cfg,*rest):
+        calls.append(cfg.bump[1])
+        return response(cfg,*rest)
+    monkeypatch.setattr(surface,"response",track)
+    rgb,depth=renderer.render_region(0,(960,540,961,541))
+    assert all(map(math.isfinite,rgb)) and math.isfinite(depth[0])
+    assert len(calls)==2 and calls[0]>0>calls[1]
+    settings.pop(surface.KEY)
+    r.params["production"]=[json.dumps(settings)]
+    plain=film.FrameOracle(d,r).renderer.render_region(0,(960,540,961,541))
+    assert plain[1]==depth

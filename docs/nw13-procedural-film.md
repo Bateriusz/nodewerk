@@ -534,6 +534,13 @@ diffuse-cosine error; for a non-unit vector scale by its length and add
 dot rounding. It does not claim exact gate parity at grazing, or exact
 specular/final color.
 
+Native Common isolates the ordered bump-normal math in one internal scalar
+call per shaded bump hit. The input is a bitwise copy of the geometric
+normal; its original computation and geometric facing gate remain free to
+use the stock arithmetic. The returned normal is private to shading. The
+boundary adds no render resource or wire data and does not specify which
+permitted geometric contraction a particular driver uses.
+
 Supported for stateless ordinary linked-film Common solids. It is not
 a texture operator, a portable material graph interface, an animation
 of the transform, or a displacement. Unsupported profiles, tracked

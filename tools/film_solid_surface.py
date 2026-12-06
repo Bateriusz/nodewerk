@@ -222,16 +222,26 @@ float3 solidBumpUnit(float3 v){
     precise float inverseLength=rsqrt(d);
     precise float3 unit=v*inverseLength;return unit;
 }
-float3 solidBumpNormal(float3 geometric,float3 gradient){
+// Keep precise shading arithmetic inside the internal scalar DXIL call.
+// An inline bitcast round trip does not stop precise from reaching Ng's
+// local-hit reconstruction and finite-difference stencil.
+[noinline] void solidBumpNormalOut(
+    uint gx,uint gy,uint gz,float dx,float dy,float dz,
+    out float nx,out float ny,out float nz){
+    float3 geometric=asfloat(uint3(gx,gy,gz));
+    float3 gradient=float3(dx,dy,dz);
     float size=max(abs(geometric.x),max(abs(geometric.y),abs(geometric.z)));
-    if(!all(isfinite(geometric)) || size<.25 || size>1.25)return geometric;
+    if(!all(isfinite(geometric)) || size<.25 || size>1.25){
+        nx=geometric.x;ny=geometric.y;nz=geometric.z;return;
+    }
     precise float3 scaled=geometric/size;
     precise float3 n=solidBumpUnit(scaled);
     precise float d=solidBumpDot(n,gradient);
     precise float3 along=n*d;
     precise float3 tangent=gradient-along;
     precise float3 raw=n-tangent;
-    return solidBumpUnit(raw);
+    float3 shaded=solidBumpUnit(raw);
+    nx=shaded.x;ny=shaded.y;nz=shaded.z;
 }
 """
 
@@ -263,7 +273,8 @@ def _shader_source(scene):
                                    ",".join(f"inverse[{i}][{j}]" for i in range(3))+"))"
                                    for j in range(3))+");",
                           f"precise float3 gradient={_literal(height)}*worldGradient;",
-                          "shadingNormal=solidBumpNormal(hit.normal,gradient);"))
+                          "solidBumpNormalOut(asuint(hit.normal.x),asuint(hit.normal.y),asuint(hit.normal.z),"
+                          "gradient.x,gradient.y,gradient.z,shadingNormal.x,shadingNormal.y,shadingNormal.z);"))
         routines.append("\n".join((*lines,"}")))
 
     def branch(a,b):
@@ -312,7 +323,12 @@ def admit_work(scene, rendering, report, policy):
     # One bounded lookup and at most one pair of evaluations per shaded hit.
     # This charge is deliberately conservative; shader module size is also
     # subject to the existing blob limit, not a bespoke material-count cap.
-    cost=(len(scene.film_solid_surfaces).bit_length()+128)*rendering["samples"]*(1+rendering["reflection_bounces"])
+    # At most one chosen bump recipe calls the helper per shaded hit.
+    # Reserve one call, three input bit copies and three scalar output
+    # stores/loads, only for live bump. Static private slots are emitted
+    # per call site; they are not extra runtime calls or GPU resources.
+    boundary=10 if any(recipe.bump for recipe in scene.film_solid_surfaces.values()) else 0
+    cost=(len(scene.film_solid_surfaces).bit_length()+128+boundary)*rendering["samples"]*(1+rendering["reflection_bounces"])
     code_bytes=len(_shader_source(scene).encode("ascii"))
     from film_resources import require
     from nwp_package import MAX_BLOB_BYTES
