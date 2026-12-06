@@ -27,8 +27,19 @@ WHOLE_FILM_JOB = "windows-whole-film-proof"
 WHOLE_FILM_ROLE = "whole-film-signal.v1"
 FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
-WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
-WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
+SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
+SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
+                       WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
+                       "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
+                       "tools/geometry_dag.py","tools/film_*.py","tools/scene_table*.py","tools/nwp_package.py",
+                       "tools/nodewerkc.py","tools/nw20_whole_film.py","tools/nw20_composition.py","tools/nw23_dxr.py",
+                       "tools/audio_*.py","tools/nw02_*.py","tools/nw20_film_assembly.py","tools/ci/cube_delivery.py",
+                       "src/core/**","src/platform/**","shaders/display_fixture.hlsl","tools/ci/payload.py","tools/ci/product_plan.py","src/graph/**","src/studio/**",
+                       "src/player/**","src/package/**","src/cube/**","src/audio/**","shaders/nw13/**",
+                       "shaders/cube/**","shaders/nw20/**","CMakeLists.txt","CMakePresets.json","cmake/**",
+                       "benchmarks/toolchain-manifest.v1.json",".github/workflows/ci.yml",".github/actions/windows-build/**")
+WHOLE_FILM_ONLY = ("fixtures/whole_film/**","fixtures/section_loft/**","tools/section_loft*.py", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
+WHOLE_FILM_PLAYER_INPUTS = SECTION_LOFT_INPUTS + ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
                             "tools/film_executable.py", "tools/film_pe.py", "tools/nw23_*.py",
                             "tools/ci/film_dxr_proof.py",
                             "shaders/cube/**", "shaders/nw20/**",
@@ -209,6 +220,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
+              "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
@@ -342,6 +354,7 @@ def require_job(plan,needs,name):
         payloads.append(("comparison","comparison_id"))
     elif name==WHOLE_FILM_JOB:
         payloads.extend((("signal","signal_id"), ("rings","rings_id")))
+        if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
     elif name==release_samples.JOB:
         payloads.append(("samples","samples_id"))
     for binding,identifier in payloads:

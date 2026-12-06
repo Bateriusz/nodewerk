@@ -48,6 +48,7 @@
             "nw.geom.cylinder",
             "nw.geom.capsule",
             "nw.geom.torus",
+            "nw.geom.section_loft",
             "nw.geom.translate",
             "nw.geom.rotate",
             "nw.geom.scale",

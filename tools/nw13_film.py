@@ -97,6 +97,8 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     for key,recipe in recipes.items():
         factor=math.prod(recipe["parameters"]["counts"]) if recipe["operator"]=="nw.geom.repeat" else 1
         weight=32 if recipe["operator"]=="nw.geom.displace" else 1
+        if recipe["operator"]=="nw.geom.section_loft":
+            weight=geometry.loft_profile(recipe["parameters"]).work
         field_costs[key]=weight+factor*sum(field_costs[child["id"]] for child in recipe["children"])
 
     # HLSL shades a clipped tile including the bloom halo. Count every
@@ -171,7 +173,11 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
             raise ValueError(f"{identifier}: expected a film geometry operator")
         parameters = {}
         for name, tokens in node.params.items():
-            if name == "axis":
+            if name=="sections" and node.operator_id==geometry.section_loft.OP:
+                if len(tokens)!=1:raise ValueError(f"{identifier}: expected one section table")
+                geometry.loft_profile({"sections":tokens[0]})
+                parameters[name]=tokens[0]
+            elif name=="axis":
                 parameters[name] = tokens[0]
             elif name in {"offset", "scale", "spacing", "half_extents"}:
                 parameters[name] = [float(v) for v in tokens]
@@ -190,10 +196,18 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+def section_scene_inputs(document,root):
+    tree,recipes=graph_geometry(document,root)
+    settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
+    if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
+        geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
+                                            float(settings["rendering"]["max_distance"]),
+                                            packed_static=settings["rendering"].get("work_profile")=="production-v1")
+    return tree,recipes,settings,scene_doc
+
+
 def admit_film(document, root, *, portable_scene=False, **dispatch_options):
-    tree, recipes = graph_geometry(document, root)
-    settings = json.loads(root.params["production"][0])
-    scene_doc = json.loads(root.params["scene"][0])
+    tree,recipes,settings,scene_doc=section_scene_inputs(document,root)
     budget = settings.get("geometry_budget", {})
     expanded_nodes = 0
 
@@ -339,6 +353,8 @@ def _sdf(recipe, names, *, production=False):
     if op == "capsule":
         h = n(p["half_height"])
         return f"p.y-=clamp(p.y,-{h},{h});return length(p)-{n(p['radius'])};"
+    if op == "section_loft":
+        return geometry.loft_profile(p).hlsl(n)
     if op == "torus":
         return f"return length(float2(length(p.xz)-{n(p['major_radius'])},p.y))-{n(p['minor_radius'])};"
     if op == "translate":
@@ -727,6 +743,9 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
+    has_loft=any(recipes[key]["operator"]==geometry.section_loft.OP for key in solid_ids)
+    if has_loft:
+        solid_functions=geometry.section_loft.ELLIPSE_HLSL+"\n"+solid_functions
     timing, onsets = film_timing(scene, settings)
     def action_expression(span):
         offset = f"(t-{span.start}u)"
@@ -771,6 +790,33 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         if math.isfinite(envelope) and envelope<=1048576:
             refit_coord_limit=envelope
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
+    if has_loft and production:
+        # Keep legacy shader bytes fixed. A local finite-difference sample at a
+        # large representable coordinate may round right back to the center.
+        # Select adjacent representable points only when necessary and divide
+        # by the *actual* positive/negative stencil width on each axis.
+        old="""    [loop]
+    for (uint sampleIndex=0;sampleIndex<6;++sampleIndex) {
+        uint axis=sampleIndex/2;
+        float direction=sampleIndex%2==0?1:-1;
+        float3 q=p;
+        q[axis]+=direction*2*EPS;
+        normal[axis]+=direction*objectFieldScalar(pose.fieldId,q.x,q.y,q.z);
+    }"""
+        new="""    [loop]
+    for(uint axis=0;axis<3;++axis){
+        precise float3 hi=p,lo=p;
+        hi[axis]+=2*EPS;lo[axis]-=2*EPS;
+        if(hi[axis]==p[axis])hi[axis]=asfloat(asuint(p[axis])+(p[axis]>0?1u:0xffffffffu));
+        if(lo[axis]==p[axis])lo[axis]=asfloat(asuint(p[axis])+(p[axis]>0?0xffffffffu:1u));
+        // The ULP below a power of two is half the ULP above it. Use the
+        // larger side on both sides to avoid a spurious normal on symmetric shapes.
+        float h=max(hi[axis]-p[axis],p[axis]-lo[axis]);
+        hi[axis]=p[axis]+h;lo[axis]=p[axis]-h;
+        normal[axis]=(objectFieldScalar(pose.fieldId,hi.x,hi.y,hi.z)-
+                      objectFieldScalar(pose.fieldId,lo.x,lo.y,lo.z))/(hi[axis]-lo[axis]);
+    }"""
+        template=_specialize_once(template,old,new)
     source = template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
