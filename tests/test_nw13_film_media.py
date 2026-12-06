@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import struct
+import itertools
 import sys
 
 import pytest
@@ -419,11 +420,11 @@ def test_opted_in_bloom_postprocess_preserves_signed_raw_rgb_and_opaque_alpha():
     raw=[4.,0.,0.,1.,0.,0.,1.,1.]
     controls=media.OutputEffects(1,.2,.18,False,1.,2.2)
     positive=controls.apply_reference(raw,2,1)
-    assert positive==pytest.approx([4.234144,0.,0.,1.,.234144,0.,1.,1.],abs=1e-12)
+    assert positive==pytest.approx([4.234144,0.,0.,1.,.234144,0.,1.,1.],abs=3e-7)
     signed=replace(controls,bloom_gain=-4.)
-    assert signed.apply_reference(raw,2,1)==pytest.approx([-1.2032,0.,0.,1.,-5.2032,0.,1.,1.],abs=1e-12)
+    assert signed.apply_reference(raw,2,1)==pytest.approx([-1.2032,0.,0.,1.,-5.2032,0.,1.,1.],abs=8e-7)
     enabled=replace(signed,tone_enabled=True)
-    assert enabled.apply_reference(raw,2,1)==pytest.approx([0.,0.,0.,1.,0.,0.,.5**(1/2.2),1.],abs=1e-12)
+    assert enabled.apply_reference(raw,2,1)==pytest.approx([0.,0.,0.,1.,0.,0.,.5**(1/2.2),1.],abs=8e-8)
     assert raw==[4.,0.,0.,1.,0.,0.,1.,1.]
 
 
@@ -467,7 +468,7 @@ def test_opted_in_bloom_normalizes_before_very_small_normal_gain():
     assert optics.bloom_gain>=media.FLOAT32_NORMAL_MIN
     assert 0<media.fp32(optics.bloom_gain/25)<media.FLOAT32_NORMAL_MIN
     shader=film.emit(graph,root,entry_point="CSMain")
-    mean="precise float mean=sum/count;"
+    mean="precise float mean=mediaOpticalValue(sum/count);"
     signed="correction=mean*BLOOM_GAIN;"
     assert shader.count(mean)==shader.count(signed)==1
     assert shader.index(mean)<shader.index(signed)
@@ -550,9 +551,92 @@ def test_opted_in_bloom_preserves_tiny_mean_and_canonicalizes_unrepresentable_ta
     assert data["probes"]["subnormal-taps"]["media_rgba"]==[0.,0.,0.,1.]
     assert set(image[3::4])=={1.}
     shader=film.emit(active,root,entry_point="CSMain")
-    assert "clamp(sum,-cutoff,cutoff)*BLOOM_GAIN" in shader and "correction=multiplied/count;" in shader
-    assert "mediaNormalBloom3(value*weight)" in shader and "mediaNormalBloom3(sum+tap)" in shader
+    assert "clamp(sum,-cutoff,cutoff)*BLOOM_GAIN" in shader and "correction=product/count;" in shader
+    assert "mediaOpticalValue3(value*weight)" in shader and "mediaOpticalValue3(sum+tap)" in shader
     assert "mediaBloomCorrection" not in film.emit(raw_graph,raw_graph.nodes["film"],entry_point="CSMain")
+
+
+def test_optical_scalar_luma_and_tap_classification_repeat_across_float32_boundary():
+    import film_media_proof as proof
+
+    def float_at(bits):
+        return struct.unpack("<f",struct.pack("<I",bits))[0]
+    def bits(value):
+        return struct.unpack("<I",struct.pack("<f",value))[0]
+    red=float_at(0x22871fc0)
+    # Repeat around the exact published input, including changing the sign
+    # of the other products independently. Expected steps use individual
+    # IEEE binary32 casts and an integer exponent test, not the oracle.
+    def f32(value):
+        rounded=media.fp32(value)
+        return rounded if bits(rounded)&0x7f800000 else 0.
+    weights=tuple(float_at(b) for b in (0x3e59b3d0,0x3f371759,0x3d93dd98))
+    assert tuple(map(bits,media._LUMA32))==tuple(map(bits,weights))
+    for delta,g,b in itertools.product(range(-4,5),(0.,-float_at(0x01a00000),float_at(0x01a00000)),
+                                                   (0.,-float_at(0x02800000),float_at(0x02800000))):
+        threshold=float_at(0x2164df25+delta)
+        rgb=(red,g,b)
+        products=tuple(f32(c*w) for c,w in zip(rgb,weights,strict=True))
+        luma=f32(f32(products[0]+products[1])+products[2])
+        weight=max(0.,f32(luma-threshold))
+        assert media._bloom_tap(rgb,threshold)==tuple(f32(c*weight) for c in rgb)
+    assert media._bloom_tap((-1e37,0.,0.),media.FLOAT32_MAX)==(0.,0.,0.)
+    assert media._bloom_tap((red,0.,0.),float_at(0x2164df25))==(0.,0.,0.)
+    assert bits(media._bloom_tap((red,0.,0.),float_at(0x2164df24))[0])==0x0080001a
+    for normal in (False,True):
+        graph=proof.tap_boundary_source(immediately_normal=normal)
+        root=graph.nodes["film"]
+        oracle=film.FrameOracle(graph,root)
+        actual=oracle.sample(0,(10,45,11,46))[0]
+        if normal:
+            assert actual==pytest.approx([.1175498292,0.,0.,1.],abs=1e-8)
+        else:
+            assert actual==[red,0.,0.,1.]
+        shader=film.emit(graph,root,entry_point="CSMain")
+        assert "#define MEDIA_LUMA_R asfloat(0x3e59b3d0u)" in shader
+        assert "#define MISS_RADIANCE float3(asfloat(0x22871fc0u)," in shader
+        assert "precise float rg=mediaOpticalValue(r+g);" in shader and "dot(value,float3" not in shader
+
+
+def test_optical_bloom_combine_exposure_and_gamma_share_one_binary32_ftz_contract():
+    import film_media_proof as proof
+
+    graph=proof.signed_cancellation_source()
+    root=graph.nodes["film"]
+    oracle=film.FrameOracle(graph,root)
+    optics=oracle.scene.film_media.effects
+    assert optics.tone_enabled and optics.tone_exposure==media.fp32(5e37)
+    assert oracle.sample(0,(88,34,89,35))[0]==[0.,0.,0.,1.]
+    assert oracle.sample(0,(90,32,91,33))[0]==pytest.approx([.6638042927]*3+[1.],abs=1e-7)
+    exposure=optics.tone_exposure
+    inverse_gamma=media.fp32(1/optics.tone_gamma)
+    # Both terms are normal. A subnormal sum is not resurrected by enormous
+    # exposure; an adjacent normal sum remains luminous. With no bloom,
+    # exposure and gamma still apply the very same canonical boundaries.
+    base=media.fp32(2.6e-38)
+    correction=media.fp32(-1.9518794e-38)
+    assert abs(correction)>=media.FLOAT32_NORMAL_MIN and 0<base+correction<media.FLOAT32_NORMAL_MIN
+    assert media._bloom_combine(base,-correction,1,-1.)==0.
+    assert media._reference_tone(base+correction,exposure,inverse_gamma)==0.
+    assert media._reference_tone(media.FLOAT32_NORMAL_MIN,exposure,inverse_gamma)>.6
+    assert media._reference_tone(media.FLOAT32_NORMAL_MIN,.5,inverse_gamma)==0.
+    assert media._reference_tone(1.,0.,inverse_gamma)==0.
+    assert media._reference_tone(media.FLOAT32_NORMAL_MIN,1.,10.)==0.
+    assert media._reference_tone(1e36,1.,inverse_gamma)==1.
+    unsafe=proof.stress_source()
+    bad=unsafe.nodes["film"]
+    p=json.loads(bad.params["production"][0])
+    p["effects"]["bloom"]["intensity"]=0
+    p["effects"]["tonemap"]["exposure"]=5e37
+    bad.params["production"]=[json.dumps(p)]
+    with pytest.raises(ValueError,match="Reinhard input and denominator"):
+        film.admit_film(unsafe,bad)
+    shader=film.emit(graph,root,entry_point="CSMain")
+    assert "(asuint(value)&0x7f800000u)" in shader
+    assert "mediaOpticalValue(mediaOpticalValue(base)+correction)" in shader
+    for operation in ("positive*EXPOSURE","1.0+exposed","exposed/denominator",
+                      "log2(max(mapped","logarithm*inverseGamma","exp2(power)"):
+        assert operation in shader
 
 
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):

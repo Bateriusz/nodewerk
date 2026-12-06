@@ -36,57 +36,48 @@ class Volume:
                            *self.advection, self.seed)
 
 
-def _normal_bloom_value(value):
-    """Match the Common baseline's finite binary32 flush-to-zero boundary."""
-    if abs(value)<FLOAT32_NORMAL_MIN and abs(fp32(value))<FLOAT32_NORMAL_MIN:
-        return 0.
-    return value
+# Author the coefficients once; Common gets these exact binary32 bits.
+_LUMA32 = tuple(map(fp32,(.2126,.7152,.0722)))
+
+
+def _optical_f32(value):
+    """The opt-in postprocess operates on rounded normal binary32 or +0."""
+    value=fp32(value)
+    return value if abs(value)>=FLOAT32_NORMAL_MIN else 0.
+
+
+def _bloom_tap(rgb, threshold):
+    values=tuple(map(_optical_f32,rgb))
+    r,g,b=(_optical_f32(a*k) for a,k in zip(values,_LUMA32,strict=True))
+    luma=_optical_f32(_optical_f32(r+g)+b)
+    weight=_optical_f32(max(luma,threshold)-threshold)
+    return tuple(_optical_f32(value*weight) for value in values)
 
 
 def signed_bloom_correction(total, count, gain):
     """Choose the order whose first intermediate can stay in the normal range."""
-    cutoff = count*FLOAT32_NORMAL_MIN
+    total,gain=map(_optical_f32,(total,gain))
+    cutoff=count*FLOAT32_NORMAL_MIN
     if abs(gain)>1. and abs(total)<cutoff:
-        value = (total*gain)/count
+        value=_optical_f32(total*gain)/count
     else:
-        value = (total/count)*gain
-    # Common's baseline may flush subnormal *results*. Do not let the
-    # reference revive that below-range correction with later exposure.
-    return _normal_bloom_value(value)
+        value=_optical_f32(total/count)*gain
+    return _optical_f32(value)
 
 
-# Only active media bloom gets these precise operations. Ordinary, opt-out
-# and canonical-zero paths must retain their existing shader source.
-_BLOOM_CORRECTION_HLSL = """
-float mediaNormalBloom(float value) {
-    return abs(value)<asfloat(0x00800000u) ? 0.0 : value;
-}
-float3 mediaNormalBloom3(float3 v) {
-    return float3(mediaNormalBloom(v.r),mediaNormalBloom(v.g),mediaNormalBloom(v.b));
-}
-precise float3 mediaAddBloom(float3 sum,float3 value) {
-    value=mediaNormalBloom3(value);
-    precise float weight=mediaNormalBloom(max(dot(value,float3(0.2126,0.7152,0.0722))-BLOOM_THRESHOLD,0));
-    precise float3 tap=mediaNormalBloom3(value*weight);
-    return mediaNormalBloom3(sum+tap);
-}
+def _bloom_combine(base, total, count, gain):
+    return _optical_f32(_optical_f32(base)+signed_bloom_correction(total,count,gain))
 
-precise float mediaBloomCorrection(float sum,float count) {
-    const float minNormal=asfloat(0x00800000u);
-    const float cutoff=count*minNormal;
-    precise float correction;
-    if(abs(BLOOM_GAIN)>1.0 && abs(sum)<cutoff) {
-        // Clamp the speculative operand too: the product is never larger
-        // than roughly 4*count even for the largest finite binary32 gain.
-        precise float multiplied=clamp(sum,-cutoff,cutoff)*BLOOM_GAIN;
-        correction=multiplied/count;
-    } else {
-        precise float mean=sum/count;
-        correction=mean*BLOOM_GAIN;
-    }
-    return mediaNormalBloom(correction);
-}
-"""
+
+def _reference_tone(color, exposure, inverse_gamma):
+    exposed=_optical_f32(max(0.,_optical_f32(color))*exposure)
+    denominator=_optical_f32(1.+exposed)
+    mapped=_optical_f32(exposed/denominator)
+    if not mapped:
+        return 0.
+    log=_optical_f32(math.log2(mapped))
+    power=_optical_f32(log*inverse_gamma)
+    return _optical_f32(2.**power)
 
 
 @dataclass(frozen=True)
@@ -116,11 +107,7 @@ class OutputEffects:
             return image
         result = image.copy()
         if self.bloom_gain:
-            taps = []
-            for i in range(0, len(image), 4):
-                r, g, b = map(_normal_bloom_value,image[i:i+3])
-                excess = _normal_bloom_value(max(r*.2126 + g*.7152 + b*.0722 - self.bloom_threshold,0.))
-                taps.append(tuple(_normal_bloom_value(v*excess) for v in (r,g,b)))
+            taps = [_bloom_tap(image[i:i+3],self.bloom_threshold) for i in range(0,len(image),4)]
             radius = self.bloom_radius
             for y in range(height):
                 top, bottom = max(0, y-radius), min(height, y+radius+1)
@@ -130,17 +117,16 @@ class OutputEffects:
                     for row in range(top, bottom):
                         for col in range(left, right):
                             for c, v in enumerate(taps[row*width+col]):
-                                rgb[c] = _normal_bloom_value(rgb[c]+v)
+                                rgb[c] = _optical_f32(rgb[c]+v)
                     count = (bottom-top)*(right-left)
                     i = 4*(y*width+x)
                     for c, v in enumerate(rgb):
-                        result[i+c] += signed_bloom_correction(v,count,self.bloom_gain)
+                        result[i+c] = _bloom_combine(result[i+c],v,count,self.bloom_gain)
         if self.tone_enabled:
-            reciprocal = 1. / self.tone_gamma
+            reciprocal = _optical_f32(1. / self.tone_gamma)
             for i in range(0, len(result), 4):
                 for c in range(3):
-                    value = max(result[i+c], 0.) * self.tone_exposure
-                    result[i+c] = (value/(1.+value)) ** reciprocal
+                    result[i+c] = _reference_tone(result[i+c],self.tone_exposure,reciprocal)
         return result
 
 
@@ -176,6 +162,10 @@ def _number(value, name):
         raise ValueError(f"film media: {name} must be a finite binary32 number") from None
     _require(math.isfinite(x), f"{name} must be a finite binary32 number")
     return x if abs(x) >= FLOAT32_NORMAL_MIN else 0.
+
+
+def optical_miss(rgb):
+    return tuple(_number(value,"miss radiance") for value in rgb)
 
 
 def _vector(value, name):
@@ -325,7 +315,7 @@ def _validate_radiance(settings, scene, medium):
     controls = medium.effects
     gain, threshold = controls.bloom_gain,controls.bloom_threshold
     if gain:
-        luma = math.fsum(v*w for v,w in zip(rgb,(.2126,.7152,.0722),strict=True))
+        luma = math.fsum(v*w for v,w in zip(rgb,_LUMA32,strict=True))
         bright = luma+max(0.,-threshold)
         bound((luma,bright), "bloom luminance")
         taps = (2*controls.bloom_radius+1)**2
@@ -343,6 +333,9 @@ def _validate_radiance(settings, scene, medium):
         exposure = controls.tone_exposure
         _require(exposure >= 0., "tone exposure must be nonnegative for a finite Reinhard result")
         bound((x*exposure+1. for x in rgb), "Reinhard input and denominator")
+        # A nonzero quantized quotient is in [FLT_MIN,1]. Consequently
+        # log2's input is finite and positive, its exponent is in [-126,0],
+        # and admitted gamma bounds keep exp2's exponent finite and <=0.
 
 
 def _dot(a, b):
@@ -505,7 +498,13 @@ def specialize(source, media):
     entry = "float3 sceneSample(int2 pixel"
     module = Path(__file__).resolve().parents[1] / "shaders/nw13/film_media.hlsl"
     wire = f"#define MEDIA_COUNT {len(media.volumes)}u\n#define MEDIA_MAX_CELLS {media.max_cells}u\n"
-    optics = _BLOOM_CORRECTION_HLSL if media.effects.bloom_gain else ""
+    controls=media.effects
+    optics = ""
+    if controls.bloom_gain or controls.tone_enabled:
+        flags = f"#define MEDIA_OPTICAL_BLOOM {int(bool(controls.bloom_gain))}\n"
+        flags += "".join(f"#define MEDIA_LUMA_{channel} {shader_literal(value)}\n"
+                         for channel,value in zip("RGB",_LUMA32,strict=True))
+        optics = "\n"+flags+module.with_name("film_media_optics.hlsl").read_text(encoding="utf-8")
     once(entry, wire + module.read_text(encoding="utf-8") + optics + "\n" + entry)
     hit = "    float projection=dot(ray,forward);\n    Hit hit;"
     once(hit, hit.replace("    Hit hit;","    float3 mediaRay=ray;\n"
@@ -517,13 +516,16 @@ def specialize(source, media):
     # Do not evaluate zero-gain bloom. In particular 0*infinity cannot
     # arise from a finite but huge opted-in linear scene with bloom off.
     once("    float3 bloom=0;", "    if(BLOOM_GAIN!=0) {\n    float3 bloom=0;")
-    if media.effects.bloom_gain:
+    if controls.bloom_gain:
         once("            bloom+=value*max(dot(value,float3(0.2126,0.7152,0.0722))-BLOOM_THRESHOLD,0);",
              "            bloom=mediaAddBloom(bloom,value);")
         combine = ("    float count=float(max(neighbors,1u));\n"
-                   "    color+=float3(mediaBloomCorrection(bloom.r,count),"
-                       "mediaBloomCorrection(bloom.g,count),mediaBloomCorrection(bloom.b,count));")
+                   "    color=float3(mediaBloomCombine(color.r,bloom.r,count),"
+                       "mediaBloomCombine(color.g,bloom.g,count),mediaBloomCombine(color.b,bloom.b,count));")
     else:
         combine = "    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));"
     once("    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));",combine+"\n    }")
+    if controls.tone_enabled:
+        once("    color=max(color,0)*EXPOSURE;\n    color=pow(color/(1+color),1.0/GAMMA);",
+             "    color=float3(mediaOpticalTone(color.r),mediaOpticalTone(color.g),mediaOpticalTone(color.b));")
     return source

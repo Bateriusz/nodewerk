@@ -106,32 +106,45 @@ Turning off that bloom removes its bound; representable high-HDR inputs
 retain their artistic response. These checks and the no-op elimination
 are opt-in only: no legacy, no-media shader bytes change.
 
-Bloom gain/threshold and Reinhard exposure/gamma are canonical finite
-binary32 controls for opted-in media, shared by admission, CPU and Common.
-Authored zero or subnormal magnitude becomes positive zero, including
-negative subnormal exposure. When the effective gain is zero, the renderer
-omits the bloom arithmetic instead of computing a large unnormalized sum
-and multiplying it by zero. Bloom adds the mean of the valid in-raster
-RGB × excess luminance taps, multiplied by the signed gain. At opt-in
-bloom's taps only, input channels, excess luminance, tap products,
-accumulated sums and output corrections explicitly map below-normal
-binary32 magnitudes to zero on both CPU and Common. A GPU that preserves
-subnormals must not revive a below-range tap with an enormous gain.
-The shader and CPU use a protected order for each signed channel. They
-normally divide the finite sum by the count **before** applying the
-gain, so a tiny but normal gain never divides itself into a subnormal.
-When a large gain could rescue an otherwise subnormal mean, they
-multiply the small sum first. The absolute multiplier operand is
-bounded by `count × FLOAT32_MIN_NORMAL`, so even its product with the
-largest binary32 gain is at most about `4 × count`. That operand is
-clamped for speculative evaluation too. In either branch, if the final
-correction can be normal then the preceding intermediate can be normal.
-The raw RGB result remains signed if Reinhard is off; the optional Reinhard stage
-clamps to nonnegative before applying exposure. Bloom and tone alter
-only RGB: the output alpha of the opaque film is always 1. This is the
-Common shader's raw RGBA contract, not display clipping. Neither the
-legacy CPU postprocess nor no-media shader bytes change. The editable
-graph retains the original authoring values.
+### Postprocess arithmetic
+
+Active opt-in bloom and Reinhard share an explicit binary32 contract
+between the CPU oracle and the Common shader. Authored miss RGB, bloom
+gain/threshold, and Reinhard exposure/gamma use their exact binary32
+bits. Rounded subnormal values and either signed zero become positive
+zero. An effective zero gain skips bloom entirely; it cannot evaluate a
+large neighborhood and then multiply the result by zero.
+
+The reference rounds each scalar operation to binary32 before testing
+the exponent, just as Common does. Three separately rounded products
+use the exact bits of the luminance coefficients. The red and green
+products are added first, then blue. Common retains this scalar order
+without Dot3 contraction or multiply/add fusion. Classification is
+applied to linear RGB entering the optics, the luminance products and
+sum, excess, tap products, accumulated sums, normalization/gain and the
+signed addition back to linear RGB. A GPU preserving denormals cannot
+revive a below-range intermediate with an enormous gain or exposure.
+
+The valid-tap mean ordinarily precedes signed gain, so a tiny but normal
+gain is not divided into a subnormal first. If a normal gain greater
+than one in magnitude can rescue an otherwise subnormal mean, multiply
+the small sum first. Its clamped operand is bounded by
+`count × FLOAT32_MIN_NORMAL`, so even its product with the largest
+binary32 gain is at most about `4 × count`.
+
+Raw RGB remains signed when tone mapping is off. Reinhard starts from
+canonical linear RGB, clamps negative values and canonicalizes exposure
+multiplication, `1 + exposed`, division and the final gamma stages. Gamma
+uses log2, a rounded multiply by reciprocal gamma and exp2. A zero
+Reinhard input returns zero without an invalid logarithm. This
+deliberately discards a below-normal signed cancellation **before**
+exposure; a nearby representable residual remains visible. Optical
+operations agree for identical binary32 inputs. The geometry/lighting
+oracle is not bitwise GPU tracing, and log2/exp2 accuracy is still part
+of the native RGBA comparison tolerance. Alpha is opaque 1, and depth
+does not change. The editable graph retains the original authoring
+values. Inactive optics and all existing non-media shader paths remain
+unchanged.
 
 The opt-in scene table keeps the usual NFS1 header and indexed tables; v4
 ends with a checked finite NFM1 record table. Both package decoders
@@ -150,6 +163,8 @@ witness also requires a visible halo from a very small normal gain whose
 gain/tap-count quotient used to be subnormal. A separate raw readback
 with a large gain preserves a visible halo from a normal sum with a
 subnormal mean, but must not amplify a neighbor with only subnormal
-tap products. The frozen physical
+tap products. Additional readbacks compare both sides of an exact
+one-ULP luminance-threshold change and both an expired signed cancellation
+and a normal residual under high exposure. The frozen physical
 validation helper includes the small wire-only NFM1 reader, not authoring
 code or shaders. Neither test represents live RTX presentation or audio timing.

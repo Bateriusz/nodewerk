@@ -102,10 +102,36 @@ def minimum_normal_mean_source(*, gain=1e37):
     return graph
 
 
+def tap_boundary_source(*, immediately_normal=False):
+    """Admitted red sky with a tap on either side of the binary32 normal boundary."""
+    graph=minimum_normal_mean_source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    def bits(value):
+        return struct.unpack("<f",struct.pack("<I",value))[0]
+    p["rendering"]["miss_radiance"]=[bits(0x22871fc0),0,0]
+    p["effects"]["bloom"]["threshold"]=bits(0x2164df25-int(immediately_normal))
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+def signed_cancellation_source():
+    """Signed cancellation crosses the baseline normal boundary before exposure."""
+    graph=minimum_normal_mean_source(gain=-2.)
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["rendering"]["miss_radiance"]=[2.6e-38]*3
+    p["effects"]["tonemap"]=dict(operator="reinhard",exposure=5e37,gamma=2.2)
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
 STRESS_PROBES={"sky":(4,4),"finite-reinhard":(74,27),"resolved-thin":(15,27)}
 SIGNED_BLOOM_PROBES={"sky":(4,4),"signed-linear-bloom":(74,27)}
 SMALL_GAIN_PROBES={"sky":(4,4),"off-volume-halo":(88,34)}
 SMALL_MEAN_PROBES={"off-volume-halo":(88,34),"subnormal-taps":(92,30)}
+TAP_BOUNDARY_PROBES={"red-sky-boundary":(10,45)}
+CANCELLATION_PROBES={"cancelled-before-exposure":(88,34),"normal-residual":(90,32)}
 
 
 def _pixel(image,x,y):
@@ -133,7 +159,11 @@ def compare_cpu(graph,ticks=TICKS,points=None):
             va,vb=_pixel(a,x,y),_pixel(b,x,y)
             probes[name]={"xy":[x,y],"media_rgba":va,"plain_rgba":vb,
                           "opaque_first_depth":z[y*SIZE[0]+x] if math.isfinite(z[y*SIZE[0]+x]) else None}
-        if points is None and (probes["sky"]["media_rgba"][:3]!=probes["sky"]["plain_rgba"][:3] or
+        # Compare the dry legacy binary64 sky with the new optical binary32
+        # input/output. This tight analytical sanity bound only allows the
+        # authored miss/optical rounding, not a measurable glow contribution.
+        if points is None and (any(abs(m-d)>1e-8 for m,d in zip(probes["sky"]["media_rgba"][:3],
+                probes["sky"]["plain_rgba"][:3],strict=True)) or
                 max(abs(a-b) for a,b in zip(probes["foreground"]["media_rgba"][:3],
                     probes["foreground"]["plain_rgba"][:3],strict=True))<.25 or
                 probes["off-axis"]["opaque_first_depth"] is None):
@@ -212,6 +242,12 @@ def native(root,template,dxc):
                       build=shared,ticks=(0,),points=SMALL_GAIN_PROBES)
     tiny=_native_arm(root/"small-mean-large-normal-gain",template,dxc,minimum_normal_mean_source(),
                      build=shared,ticks=(0,),points=SMALL_MEAN_PROBES)
+    cutoff=_native_arm(root/"luma-tap-below",template,dxc,tap_boundary_source(),build=shared,ticks=(0,),
+                       points=TAP_BOUNDARY_PROBES)
+    normal_cutoff=_native_arm(root/"luma-tap-above",template,dxc,tap_boundary_source(immediately_normal=True),
+                              build=shared,ticks=(0,),points=TAP_BOUNDARY_PROBES)
+    cancel=_native_arm(root/"signed-cancellation",template,dxc,signed_cancellation_source(),build=shared,ticks=(0,),
+                       points=CANCELLATION_PROBES)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
             probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgba"][2]<.2 or
@@ -229,6 +265,15 @@ def native(root,template,dxc):
     if (min(probes["off-volume-halo"]["actual_rgba32f"][:3])<=.07
             or max(map(abs,probes["subnormal-taps"]["actual_rgba32f"][:3]))>1e-6):
         raise ValueError("the small-mean witness lost recoverable bloom or revived expired taps")
+    def read(witness,probe):
+        return witness["frames"][0]["probes"][probe]["actual_rgba32f"][:3]
+    if (max(map(abs,read(cutoff,"red-sky-boundary")))>1e-10
+            or read(normal_cutoff,"red-sky-boundary")[0]<.09
+            or read(cancel,"cancelled-before-exposure")!=(0.,0.,0.)
+            or min(read(cancel,"normal-residual"))<.55
+            or max(read(cancel,"normal-residual"))>=.75):
+        raise ValueError("the native optical contract did not preserve the binary32 boundary/control pairs")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
             **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed,
-            "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny}
+            "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny,
+            "luma_tap_below_normal":cutoff,"luma_tap_above_normal":normal_cutoff,"reinhard_signed_cancellation":cancel}
