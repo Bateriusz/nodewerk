@@ -22,7 +22,7 @@ import nwp_package
 from film_pe import embedded_package
 from cube_delivery import _render_facts
 from whole_film_proof import _build_facts, windows_imports
-from product_plan import check, facts
+from product_plan import check, facts, runner_event
 import release_samples as rs
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -46,9 +46,11 @@ def identity(plan,root):
     rev=plan["revision"]
     need(rev==expected,"release sample checkout is not the event source")
     if event=="pull_request":
-        parents=rs.git(root,"rev-list","--parents","-n","1",rev).decode().split()
-        need(head and base and parents==[rev,base,head],"release sample needs authenticated PR base and head")
+        effective_base=rs.authenticated_pr_base(root,rev,base,head,event=runner_event())
+        need(plan["base"]==effective_base,"planner and producer effective PR base differ")
         rev=head
+    else:
+        effective_base=None
     tree=rs.git(root,"rev-parse","--verify",rev+"^{tree}").decode().strip()
     run,attempt=(os.environ.get(k,"") for k in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"))
     need(all(re.fullmatch(r"[1-9][0-9]{0,19}",v) for v in (run,attempt)),"missing workflow run/attempt")
@@ -57,7 +59,7 @@ def identity(plan,root):
     for slug,target in plan["release_samples"].items():
         need(source.get(slug)==target,"PR head editable inputs differ from tested merge; update branch: "+slug)
     return dict(source=rev,source_tree=tree,qualified_merge=plan["revision"],qualified_tree=plan["tree"],
-                plan=plan["id"],run=run,attempt=attempt)
+                effective_base=effective_base, event_base=base, plan=plan["id"],run=run,attempt=attempt)
 def gitbytes(root,entry):
     data=rs.git(root,"cat-file","blob",entry["blob"])
     oid=hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
@@ -176,7 +178,10 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
          "exactly one matching embedded whole-film package required")
     report=(exported/"composition.json").read_bytes(); fields=describe(slug,target,film,image,rs.load(report))
     verify_native(player,fields)
-    evidence=receipt(slug,target,ident,fields,_build_facts(sdk,build),windows_imports(player))
+    native_facts=_build_facts(sdk,build)
+    cfg=toolchain(root,ident["source"])
+    need(all(cfg[key]==val for key,val in native_facts.items()),"native build cache/toolchain disagrees with source")
+    evidence=receipt(slug,target,ident,fields,cfg,windows_imports(player))
     with zipfile.ZipFile(dest/(slug+"-fhd.zip"),"x",compression=zipfile.ZIP_STORED) as z:
         z.writestr(slug+".exe",image); z.writestr("OPEN.md",GUIDE.format(slug).encode())
         z.writestr("composition.json",report); z.writestr("receipt.json",(json.dumps(evidence,sort_keys=True,indent=2)+"\n").encode())
@@ -201,8 +206,18 @@ def verify_one(root,slug,target,ident,archive,work,config):
              "release archive identity/embedded evidence mismatch")
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
+    # Setup ran on the qualified merge, export will run in the event head.
+    # Prove every consumed setup entry has the same exact Git bytes and mode.
+    rows=rs.git(root,"ls-tree","-rz",revision,"--",*rs.PINNED_SETUP_INPUTS).split(b"\0")
+    setup={}
+    for row in filter(None,rows):
+        meta,name=row.split(b"\t",1)
+        mode,kind,oid=meta.decode().split()
+        need(mode in ("100644","100755") and kind=="blob","non-file pinned setup input")
+        setup[name.decode()]=[mode,oid]
+    need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
-            "windows_powershell":"5.1"}
+            "setup_inputs":setup,"windows_powershell":"5.1"}
 def run(command,plan,root,output,dxc=None):
     need(not output.is_symlink(),"linked release output")
     ident=identity(plan,root); targets=plan["release_samples"]; rev=ident["source"]

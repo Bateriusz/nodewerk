@@ -52,11 +52,16 @@ or physical GPU probes to run by default.
 
 A PR plan qualifies the synthetic merge SHA/tree. The film is **compiled from
 the independently authenticated second parent** (the exact PR head/tree) in
-a separate clean checkout. Both identities, matching head/merge sample blob
-sets and toolchain manifest, run, attempt and plan ID are recorded. An actual
-source disagreement requires updating the branch, not labelling a merge-ref
-build as a PR-head build. For non-PR ordinary events the record names the
-tested source itself.
+a separate clean checkout. The actual first parent supplies the diff and
+source-ownership baseline. An older event base is accepted only for a
+same-repository PR and only when both bases occur in forward order on
+`origin/main`'s first-parent history. The exact ordered second parent still
+has to be the event head. Both bases and head/merge identities are recorded
+alongside the plan, run and attempt. The sample input blobs and complete
+default pinned Windows setup inputs must match between the tested merge and
+the shipping checkout. A disagreement requires updating the branch, not
+labelling a merge-ref build as a PR-head build. For non-PR ordinary events
+the record names the tested source itself.
 
 Extract the Actions artifact and the sample's named ZIP. The top-level EXE is
 the standalone Windows player. `editable/` contains the exact parent, linked

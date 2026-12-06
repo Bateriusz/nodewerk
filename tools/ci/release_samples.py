@@ -25,13 +25,28 @@ SCORES = {
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
           "tools": {".py", ".ps1"}, "evidence": {".json", ".md", ".png", ".mp4", ".gif", ".webp", ".txt"}}
 RUNTIME = {"graph","children","titles","score","control"}
+# Exact default Windows setup closure. It uses no hardware capture, trial
+# tooling or unrelated example scripts from tools/nw01.
+PINNED_SETUP_INPUTS = (
+    ".github/actions/windows-build/action.yml",
+    "benchmarks/toolchain-manifest.v1.json",
+    "tools/nw01/bootstrap-windows.ps1", "tools/nw01/enter-build-env.ps1",
+    "tools/nw01/doctor.ps1", "tools/nw01/Nw01.Windows.psm1",
+    "tools/nw01/toolchain-sources.json", "tools/nw01/tool-version-identities.json",
+    "tools/ci/portable_cache_key.py", "tools/ci/profile_command.py", "tools/ci/profiling.py",
+)
+SAMPLE_DELIVERY_INPUTS = (
+    "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
+    "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
+    "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
+)
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
           "tools/geometry_dag.py","tools/nwp_package.py","tools/schema_validator.py","schemas/nw13*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
           "src/studio/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
-          ".gitattributes","benchmarks/toolchain-manifest.v1.json")
+          ".gitattributes", *PINNED_SETUP_INPUTS, *SAMPLE_DELIVERY_INPUTS)
 def need(value,message):
     if not value:
         raise ValueError(message)
@@ -39,6 +54,37 @@ def git(root,*args):
     return subprocess.check_output(["git","-C",str(root),*args])
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+def authenticated_pr_base(root, merge, advertised_base, head, *, event=None):
+    """Authenticate the real first parent, not the possibly stale PR payload.
+
+    Only forward movement on the target branch's first-parent history is
+    admissible. A side-branch ancestor, one-parent merge, wrong head, foreign
+    change of target, ahead payload or stale fork never qualifies.
+    """
+    need(all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{40}",x)
+             for x in (merge,advertised_base,head)), "invalid authenticated PR source")
+    parents=git(root,"rev-list","--parents","-n","1",merge).decode().split()
+    need(len(parents)==3 and parents[0]==merge and parents[2]==head,
+         "authenticated PR merge must have exactly two parents and the exact head second")
+    actual_base=parents[1]
+    if event is not None:
+        pr=event.get("pull_request") or {}
+        target=pr.get("base") or {}
+        source=pr.get("head") or {}
+        target_repo=(event.get("repository") or {}).get("full_name")
+        need(target_repo and target.get("ref")=="main"
+             and (target.get("repo") or {}).get("full_name")==target_repo
+             and target.get("sha")==advertised_base and source.get("sha")==head,
+             "authenticated PR target must match the runner event")
+        if advertised_base!=actual_base:
+            need((source.get("repo") or {}).get("full_name")==target_repo,
+                 "stale authenticated PR event base is permitted only for same-repository PRs")
+    history=git(root,"rev-list","--first-parent","refs/remotes/origin/main").decode().splitlines()
+    need(actual_base in history and advertised_base in history
+         and history.index(actual_base)<=history.index(advertised_base),
+         "authenticated PR bases must be on ordered origin/main first-parent history")
+    return actual_base
 def pairs(values):
     result={}
     for key,value in values:

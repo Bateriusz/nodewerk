@@ -234,11 +234,16 @@ def validate_dispatch_budgets(inputs):
             raise ValueError(f"{workers_key} / {jobs_key}: {error}") from None
 
 
+def runner_event():
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    return None
+
 def facts():
     """Trusted runner trigger, not a caller-provided plan or a job output."""
     if os.environ.get("GITHUB_ACTIONS")=="true":
         event=os.environ["GITHUB_EVENT_NAME"];expected=os.environ["GITHUB_SHA"]
-        raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        raw=runner_event()
         base=head=None;profile="none"
         if event=="pull_request":
             pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
@@ -267,8 +272,8 @@ def observed(context, *, conservative=False):
     if rev!=expected:raise ValueError("checkout does not match the independently requested source")
     paths=[];err=None;observed_nw23=None
     if event=="pull_request":
-        if os.environ.get("GITHUB_ACTIONS")=="true":
-            raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        raw=runner_event()
+        if raw is not None:
             if nw23_policy(event,raw):
                 # The mandatory comparison may not disappear when we cannot
                 # authenticate the merge (including in a shallow checkout).
@@ -283,10 +288,13 @@ def observed(context, *, conservative=False):
                     raise ValueError("NW-23 comparison requires an authenticated exact two-parent PR merge")
                 observed_nw23=head
         try:
-            if conservative or (observed_nw23 is None and (
-                    not base or not SHA.fullmatch(base) or base!=git("rev-parse","HEAD^1")
-                    or (head and head!=git("rev-parse","HEAD^2")))):
-                raise ValueError("merge parent mismatch or conservative diff")
+            if observed_nw23 is None:
+                if not base or not SHA.fullmatch(base) or (head and head!=git("rev-parse","HEAD^2")):
+                    raise ValueError("merge parent mismatch")
+                if base!=git("rev-parse","HEAD^1"):
+                    base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
+            if conservative:
+                raise ValueError("conservative diff")
             paths=impact.git_changed_paths(base,rev)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
             # A diff failure after authentication keeps the required proof.

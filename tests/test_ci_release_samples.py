@@ -4,6 +4,7 @@ Native linking and native PowerShell processes are separately owned by Windows.
 """
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,6 +81,30 @@ def test_independent_lanes_and_mixed_union(monkeypatch):
     assert all(v==mixed["jobs"][k] for k,v in old["jobs"].items() if k!=rs.JOB)
     assert mixed["release_samples"]=={left:c[left]}
     with pytest.raises(ValueError):plan(["samples/unowned/extra.nwgraph"])
+def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeypatch):
+    first=rs.catalog(ROOT)[FIX]
+    # The catalog has no enrollments for missing sample folders; this fake
+    # extra real registration tests a shared input cannot select just one.
+    pair={FIX:first,"galloping-horse":first}
+    monkeypatch.setattr(rs,"catalog",lambda *a,**kw:pair)
+    paths=(
+        ".github/actions/windows-build/action.yml", "benchmarks/toolchain-manifest.v1.json",
+        "tools/nw01/bootstrap-windows.ps1", "tools/nw01/enter-build-env.ps1",
+        "tools/nw01/doctor.ps1", "tools/nw01/Nw01.Windows.psm1",
+        "tools/nw01/toolchain-sources.json", "tools/nw01/tool-version-identities.json",
+        "tools/ci/portable_cache_key.py", "tools/ci/profile_command.py", "tools/ci/profiling.py",
+        "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
+    )
+    for path in paths:
+        assert (ROOT/path).is_file()
+        current=plan([path]); assert current["jobs"][rs.JOB],path
+        assert set(current["release_samples"])==set(pair),path
+        historical=plan([path],event="workflow_dispatch",profile="examples")
+        assert not historical["jobs"][rs.JOB] and not historical["release_samples"],path
+    for path in ("tools/nw01/capture-hardware.ps1","tools/nw01/evidence-summary.ps1",
+                 "src/nw11/capability_probe.cpp","tools/ci/sample_audio_audition.py"):
+        assert not rs.select(pair,[path]),path
+
 def test_only_prior_owned_removed_peers_route_to_surviving_film(tmp_path):
     root=repo(tmp_path);src=root/FOLDER;mf=src/"delivery.json"
     (src/"old.md").write_text("superseded proof note")
@@ -110,7 +135,9 @@ def test_bound_authentic_pr_head(tmp_path,monkeypatch):
     (root/"change").write_text("head");head=commit(root)
     tree=rs.git(root,"rev-parse","HEAD^{tree}").decode().strip()
     merge=subprocess.check_output(["git","-C",str(root),"-c","user.name=Test","-c","user.email=test@invalid","commit-tree",tree,"-p",base,"-p",head,"-m","integration"]).decode().strip()
-    c=rs.catalog(root);p={"revision":merge,"tree":tree,"id":"e"*64,"jobs":{rs.JOB:True},"release_samples":c}
+    rs.git(root,"update-ref","refs/remotes/origin/main",base)
+    c=rs.catalog(root);p={"revision":merge,"tree":tree,"base":base,"id":"e"*64,"jobs":{rs.JOB:True},"release_samples":c}
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
     monkeypatch.setenv("GITHUB_RUN_ID","42");monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
     monkeypatch.setattr(delivery,"facts",lambda:("pull_request",merge,base,head,"none"))
     ident=delivery.identity(p,root);assert (ident["source"],ident["source_tree"],ident["qualified_merge"])==(head,tree,merge)
@@ -118,6 +145,106 @@ def test_bound_authentic_pr_head(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="editable inputs"):delivery.identity(bad,root)
     monkeypatch.setattr(delivery,"facts",lambda:("pull_request",merge,head,base,"none"))
     with pytest.raises(ValueError,match="authenticated PR"):delivery.identity(p,root)
+def test_authentic_stale_base_runner_and_outcomes(tmp_path):
+    """Run the real planner and producer/verdict entry points on Git objects."""
+    root=tmp_path/"clone"
+    env={**os.environ,"GIT_AUTHOR_NAME":"CI fixture","GIT_AUTHOR_EMAIL":"ci@example.invalid",
+         "GIT_COMMITTER_NAME":"CI fixture","GIT_COMMITTER_EMAIL":"ci@example.invalid"}
+    subprocess.run(["git","clone","-q","--no-local","--depth=1",str(ROOT),str(root)],
+                   check=True,env=env)
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=root,env=env,text=True).strip()
+    def commit(*parents,message,tree=None):
+        opts=[option for parent in parents for option in ("-p",parent)]
+        return git("commit-tree",tree or git("write-tree"),*opts,"-m",message)
+    def checkout(rev):
+        git("-c","core.autocrlf=false","checkout","-q","--detach",rev)
+    initial=git("rev-parse","HEAD")
+    (root/"README.md").write_bytes((root/"README.md").read_bytes()+b"\n")
+    git("add","README.md");actual=commit(initial,message="main advanced after PR creation")
+    side=commit(initial,message="off-main PR branch")
+    checkout(actual)
+    checkout(initial)
+    sample=FOLDER+"README.md"
+    (root/sample).write_bytes((root/sample).read_bytes()+b"\n")
+    git("add",sample);head=commit(initial,message="change one exact sample")
+    checkout(head)
+    (root/"README.md").write_bytes((root/"README.md").read_bytes()+b"\n")
+    git("add","README.md")
+    merge=commit(actual,head,message="Actions synthetic merge")
+    octopus=commit(actual,head,side,message="not a two-parent Actions merge")
+    wrong=commit(actual,side,message="unexpected second parent")
+    off_main=commit(side,head,message="first parent is not on main")
+    checkout(merge);tree=git("rev-parse","HEAD^{tree}")
+    later=commit(actual,side,message="main advanced again and merged a side PR",tree=git("rev-parse",actual+"^{tree}"))
+    git("update-ref","refs/remotes/origin/main",later)
+    event_path=tmp_path/"event.json";out=tmp_path/"action-output.txt";summary=tmp_path/"summary.md"
+    name="Bateriusz/nodewerk"
+    raw={"action":"synchronize","number":92,"repository":{"full_name":name},
+         "pull_request":{"number":92,"base":{"sha":initial,"ref":"main","repo":{"full_name":name}},
+                     "head":{"sha":head,"ref":"sample-proof","repo":{"full_name":name}}}}
+    def set_event(event):
+        event_path.write_text(json.dumps(event),encoding="utf-8")
+    set_event(raw)
+    env.update(GITHUB_ACTIONS="true",GITHUB_REPOSITORY=name,GITHUB_EVENT_NAME="pull_request",
+               GITHUB_SHA=merge,GITHUB_EVENT_PATH=str(event_path),GITHUB_OUTPUT=str(out),
+               GITHUB_STEP_SUMMARY=str(summary),GITHUB_RUN_ID="777",GITHUB_RUN_ATTEMPT="2")
+    planner=[sys.executable,"tools/ci/product_plan.py"]
+    producer=[sys.executable,"tools/ci/release_sample_delivery.py"]
+    def run(cmd, extra=None, fail=None):
+        proc=subprocess.run(cmd,cwd=root,env={**env,**(extra or {})},text=True,capture_output=True)
+        if fail is None:assert proc.returncode==0,proc.stdout+proc.stderr
+        else:assert proc.returncode and fail in proc.stderr,proc.stdout+proc.stderr
+        return proc
+    run([*planner,"plan"])
+    record=json.loads(out.read_text().split("=",1)[1])
+    assert (record["revision"],record["tree"],record["base"],record["paths"])==(merge,tree,actual,[sample])
+    assert set(record["release_samples"])=={FIX} and record["routing_error"] is None
+    ctx={"PLAN":json.dumps(record)}
+    run([*planner,"check"],ctx)
+    run([*producer,"preflight","--out",str(tmp_path/"unused")],ctx)
+    # Downstream authenticates the same effective base and must not accept a
+    # successful producer with no uploaded or wrong output, even on a rerun.
+    need=states(record)
+    run([*planner,"verdict"],{**ctx,"NEEDS":json.dumps(need)})
+    del need[rs.JOB]["outputs"]["samples_id"]
+    run([*planner,"verdict"],{**ctx,"NEEDS":json.dumps(need)},"missing or malformed samples payload receipt")
+    run([*producer,"verify","--out",str(tmp_path/"absent")],ctx,"wrong selected sample artifact inventory")
+    for mode in ("ahead","side-advertised","fork","foreign-target","off-main","octopus","wrong-head"):
+        evt=deepcopy(raw);pr=evt["pull_request"]
+        rev={"off-main":off_main,"octopus":octopus,"wrong-head":wrong}.get(mode,merge)
+        if mode=="ahead":pr["base"]["sha"]=later
+        elif mode=="side-advertised":pr["base"]["sha"]=side
+        elif mode=="fork":pr["head"]["repo"]["full_name"]="contributor/fork"
+        elif mode=="foreign-target":pr["base"]["repo"]["full_name"]="contributor/fork"
+        checkout(rev);set_event(evt)
+        # One independent source check, without job outputs influencing Git.
+        invoke=[sys.executable,"-c",
+            "from pathlib import Path; import sys; sys.path[:0]=['tools/ci','tools'];"
+            "from product_plan import facts,runner_event; from release_samples import authenticated_pr_base;"
+            "_,merge,base,head,_=facts(); authenticated_pr_base(Path.cwd(),merge,base,head,event=runner_event())"]
+        run(invoke,{"GITHUB_SHA":rev},"authenticated PR")
+        if mode in ("fork","wrong-head"):
+            out.unlink()
+            run([*planner,"plan"],{"GITHUB_SHA":rev})
+            fallback=json.loads(out.read_text().split("=",1)[1])
+            assert fallback["routing_error"]==pp.DIFF_FALLBACK and fallback["jobs"][rs.JOB]
+            run([*producer,"preflight","--out",str(tmp_path/"unused")],
+                {"GITHUB_SHA":rev,"PLAN":json.dumps(fallback)},"authenticated PR")
+    checkout(merge);set_event(raw)
+    # Provisioning a different toolchain setup than the tested source is also
+    # forbidden even when it would leave the approved soundtrack unchanged.
+    path="tools/nw01/bootstrap-windows.ps1"
+    (root/path).write_bytes((root/path).read_bytes()+b"\n");git("add",path)
+    advanced=commit(actual,message="shared bootstrap changed on main")
+    merge_setup=commit(advanced,head,message="merge would use a newer bootstrap")
+    checkout(merge_setup);git("update-ref","refs/remotes/origin/main",advanced)
+    env["GITHUB_SHA"]=merge_setup;out.unlink()
+    run([*planner,"plan"])
+    updated=json.loads(out.read_text().split("=",1)[1])
+    run([*producer,"preflight","--out",str(tmp_path/"unused")],
+        {"PLAN":json.dumps(updated)},"PR head toolchain differs")
+
 def test_archive_reopened_and_decoded_outside_producer(tmp_path,portable_dxc,monkeypatch):
     # The minimal PE envelope is a portable fixture with no actual linker
     # imports. Windows owns a real import directory/inbox closure.
@@ -127,7 +254,8 @@ def test_archive_reopened_and_decoded_outside_producer(tmp_path,portable_dxc,mon
     assert nodewerkc.main(["export",str(source/(FIX+".nwgraph")),str(assets),"--allow-unpinned-dxc"])==0
     image=pe((assets/"film.nwp").read_bytes());report=json.loads((assets/"composition.json").read_bytes())
     report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),delivery_state="whole-film-executable",native_assets_verified=True)
-    fields=delivery.describe(FIX,t,film,image,report);ident={"source":"1"*40,"source_tree":"2"*40,"plan":"3"*64,"run":"75","attempt":"1"}
+    fields=delivery.describe(FIX,t,film,image,report);ident={"source":"1"*40,"source_tree":"2"*40,"plan":"3"*64,
+        "run":"75","attempt":"1","effective_base":"4"*40,"event_base":"5"*40}
     cfg=delivery.toolchain(ROOT,"HEAD");e=delivery.receipt(FIX,t,ident,fields,cfg,["KERNEL32.dll"])
     # Replace the actual visual parameter buffer, preserving a valid
     # container and approval-worthy sound/timeline. A forged hash report must
@@ -149,12 +277,13 @@ def test_archive_reopened_and_decoded_outside_producer(tmp_path,portable_dxc,mon
         delivery.describe(FIX,t,film,pe(other),raw_report)
     members={"receipt.json":json.dumps(e).encode(),"composition.json":json.dumps(report).encode(),FIX+".exe":image,
         "OPEN.md":delivery.GUIDE.format(FIX).encode(),**{"editable/"+i["name"]:rs.git(ROOT,"cat-file","blob",i["blob"]) for i in t["inputs"].values()}}
-    for i,kind in enumerate(("good","wrong-score","wrong-head","wrong-controls","absent","foreign","linked","duplicate","extra")):
+    for i,kind in enumerate(("good","wrong-score","wrong-head","wrong-base","wrong-controls","absent","foreign","linked","duplicate","extra")):
         archive=tmp_path/(kind+".zip");work=tmp_path/("check"+str(i));work.mkdir();current=dict(members)
         if kind=="wrong-score":
             altered=deepcopy(report);altered["score_sha256"]="0"*64;current["composition.json"]=json.dumps(altered)
-        elif kind=="wrong-head":
-            altered=deepcopy(e);altered["source"]="f"*40;current["receipt.json"]=json.dumps(altered)
+        elif kind in ("wrong-head","wrong-base"):
+            altered=deepcopy(e);altered["source" if kind=="wrong-head" else "effective_base"]="f"*40
+            current["receipt.json"]=json.dumps(altered)
         elif kind=="wrong-controls":current["editable/step.song.json"]=b"{}"
         elif kind=="absent":del current[FIX+".exe"]
         elif kind=="foreign":current[FIX+".exe"]=pe(b"not the package")
