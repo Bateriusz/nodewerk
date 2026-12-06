@@ -149,7 +149,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     for key,r in recipes.items():
         factor=math.prod(r["parameters"]["counts"]) if r["operator"]=="nw.geom.repeat" else 1
         if r["operator"]=="nw.geom.repeat" and r["children"][0]["operator"] in {"nw.geom.box","nw.geom.sphere"}:factor=1
-        fields[key]=(32 if r["operator"]=="nw.geom.displace" else 1)+factor*sum(fields[c["id"]] for c in r["children"])
+        weight=32 if r["operator"]=="nw.geom.displace" else 1
+        if r["operator"]=="nw.geom.section_loft":
+            import section_loft
+            weight=section_loft.profile(r["parameters"]).work
+        fields[key]=weight+factor*sum(fields[c["id"]] for c in r["children"])
     objects=list(scene.objects.values())
     boxes=list(box_generator(scene,bounds,rendering["epsilon"]))
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.

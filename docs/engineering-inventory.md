@@ -93,15 +93,17 @@ same head. `pass` is GitHub's workflow conclusion, not a claim that every
 possible job was applicable; `skip`, `fail`, and `pending` are distinct.
 For current product CI the authenticated tested merge and compiled source
 are separately recorded by the exact plan/receipt; the run ID alone is not
-a package identity. Superseded failed revisions are sampled below, not
-promoted to final-head evidence.
+a package identity. The separate [historical PR ledger](engineering-history.md)
+joins older exact heads, formal and Conversation dispositions, and hosted
+attempts (including rejected, canceled and retried work). It includes source
+queries and explicit gaps, not just the successful final run.
 
 `Latest linked verdicts` is a selected public record, not a total count of
 all reviewers, or a fresh judgment. Rounds may be in Conversation rather
 than GitHub Reviews; submitted model review comments don't imply a separate
 GitHub account approval. Public formal reviews were listed for every PR and
-available older Conversation receipts were sampled. Where not recovered,
-“not located” is not a finding of absent review. Selected receipts that
+older Conversation receipts are separately indexed where identifiable. Where
+not recovered, “not located” is not a finding of absent review. Selected receipts that
 identify a different revision or no exact SHA are explicitly historical.
 Raw operator capture and CI logs were not replayed for every milestone.
 

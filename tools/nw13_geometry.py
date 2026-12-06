@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import section_loft
 import json
 import math
 from dataclasses import dataclass, field
@@ -276,6 +277,11 @@ OPERATOR_CONTRACTS: dict[str, dict[str, Any]] = {
         },
         "reference_points": [[[0.0, 0.0, 0.0], -1.0], [[1.0, 0.0, 0.0], 0.0]],
     },
+    "nw.geom.section_loft": {
+        "kind": "primitive",
+        "parameters": {"sections": {"type": "string", "encoding": "json-y-cx-cz-rx-rz"}},
+        "reference_points": [[[0.0,0.0,0.0],-1.0], [[1.0,0.0,0.0],0.0]],
+    },
     "nw.geom.torus": {
         "kind": "primitive",
         "parameters": {
@@ -420,6 +426,13 @@ def _rotate_point(point: Vec3, axis: str, degrees: float) -> Vec3:
     return (c * x - s * y, s * x + c * y, z)
 
 
+def loft_profile(params):
+    try:
+        return section_loft.profile(params)
+    except ValueError as exc:
+        raise GeometryError(str(exc), [_diagnostic("geometry_invalid_parameter", str(exc), parameter="sections")]) from exc
+
+
 def _field_one(node: Mapping[str, Any], point: Sequence[float], recurse=None) -> float:
     """Evaluate one bounded signed-distance node at a point."""
     if len(point) != 3 or not all(math.isfinite(float(c)) for c in point):
@@ -431,6 +444,8 @@ def _field_one(node: Mapping[str, Any], point: Sequence[float], recurse=None) ->
     p: Vec3 = (float(point[0]), float(point[1]), float(point[2]))
     op = _operation(node)
     params = _params(node)
+    if op == section_loft.OP:
+        return loft_profile(params).field(p)
     if op == "nw.geom.sphere":
         radius = _number(params, "radius", minimum=1.0e-6, maximum=1.0e6)
         return _length(p) - radius
@@ -612,6 +627,8 @@ def bounds_node(node: Mapping[str, Any], level: float = 0.0) -> AABB:
     """Enclose the field's sublevel set, including positive displacement margins."""
     op = _operation(node)
     params = _params(node)
+    if op == section_loft.OP:
+        return AABB(*loft_profile(params).bounds(level))
     if op == "nw.geom.sphere":
         radius = _number(params, "radius", minimum=1.0e-6, maximum=1.0e6) + level
         return AABB((-radius, -radius, -radius), (radius, radius, radius))
@@ -746,6 +763,8 @@ def field_lipschitz(node: Mapping[str, Any], domain: AABB) -> float:
     op = _operation(node)
     params = _params(node)
     children = _require_children(node)
+    if op == section_loft.OP:
+        return loft_profile(params).lip
     if not children:
         return 1.0
     if op == "nw.geom.scale":
@@ -829,7 +848,11 @@ def _prepare_node(
         )
     op = _operation(node)
     params = _params(node)
-    if op == "nw.geom.sphere":
+    if op == section_loft.OP:
+        loft=loft_profile(params)
+        stats["section_work"]=stats.get("section_work",0)+multiplicity*loft.work
+        stats["section_bytes"]=stats.get("section_bytes",0)+loft.memory+len(params["sections"])
+    elif op == "nw.geom.sphere":
         _number(params, "radius", minimum=1.0e-6, maximum=1.0e6)
     elif op == "nw.geom.box":
         half = _vec(params.get("half_extents"), 3, "half_extents")
@@ -949,8 +972,8 @@ def prepare(document: Mapping[str, Any], budget: Budget | None = None, *, histor
         active_budget = Budget(**limits)
     stats = {"nodes": 0, "repetition_instances": 0, "generated_primitives": 0}
     _prepare_node(root, active_budget, 0, stats)
-    estimated_steps = stats["nodes"] * 64 + stats["generated_primitives"] * 8
-    estimated_memory = stats["nodes"] * 512 + stats["generated_primitives"] * 64
+    estimated_steps = stats["nodes"] * 64 + stats["generated_primitives"] * 8 + stats.get("section_work",0)
+    estimated_memory = stats["nodes"] * 512 + stats["generated_primitives"] * 64 + stats.get("section_bytes",0)
     if estimated_steps > active_budget.max_evaluation_steps:
         raise GeometryError(
             "geometry evaluation-step bound exceeded",
@@ -1025,6 +1048,7 @@ def contract_document() -> dict[str, Any]:
                     "cylinder": "bounded Y-axis cylinder",
                     "capsule": "bounded Y-axis capsule",
                     "torus": "XZ ring with Y tube",
+                    "section_loft": "Capped monotone C1 closed elliptical sections on local Y",
                     "translate": "p-offset",
                     "rotate": "inverse Euler-axis rotation",
                     "scale": "p/scale with Lipschitz correction",

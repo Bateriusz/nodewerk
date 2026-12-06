@@ -62,6 +62,9 @@ Approved exact head / CI-tested merge and tree / required jobs and status:
 Artifact actual byte/source/toolchain identities; run+attempt and verifier:
 Local/reference / hosted / real hardware / owner acceptance (separate):
 Compatibility or pending evidence; exact authorization and requested end state:
+If owner waived/deferred a task condition: decision link, exact task/head/artifact,
+condition and reason, retained observations, residual/forbidden claims, unaffected
+gates, and one-disposition scope or deferred owner/deadline/reopening trigger.
 Before integration: current base/head and required exact evidence.
 After integration: resulting main and issue state, linked proof and residual work.
 ```
@@ -182,10 +185,12 @@ equivalence.
 
 **History:** NW-27’s original working playback and the later cinematic goal
 are different acceptances, as are both procedural sound synthesis and the
-owner's preferred mix. **Intervention:** if the revised artistic target is a real risk, inspect
-one cheap representative motion strip or procedural shot at the intended
+owner's preferred mix. **Intervention:** if the revised artistic target is a
+real risk, inspect one cheap representative motion strip or procedural shot at the intended
 lens, movement and lighting before authoring the full film. It is not a
-mandatory art pipeline. Horse R5’s sampled speed and planted-contact
+mandatory art pipeline or owner veto at each iteration; use an owner decision
+only for materially changed scope or acceptance already reserved in the task.
+Horse R5’s sampled speed and planted-contact
 figures answer mechanical questions; a technically approved stride can
 still look wrong in the forelegs. The reported technical results do not
 settle the appearance judgment or constitute release acceptance. Log
@@ -193,3 +198,25 @@ exact source, playback, artifact qualification and that judgment separately. If 
 stock solution cannot meet the revised brief, show that evidence and the cost
 of a reusable feature; avoid turning discretionary realism into a release
 engine blocker without an explicit decision.
+
+### G — A missing hardware report may be an unverified residual, not a pass
+
+[NW-11 #12](https://github.com/Bateriusz/nodewerk/issues/12) used an
+[explicit owner decision](https://github.com/Bateriusz/nodewerk/pull/44#issuecomment-7199368588)
+to close the milestone without final offline cross-device evidence
+aggregation. Functional native execution had been reported on the original
+[`f86ef05` bundles](https://github.com/Bateriusz/nodewerk/blob/8ef1ebeb4faba81442c84dc4659a8bed958ee2c4/benchmarks/nw11/history/physical-f86ef05.md).
+The [integrated PR](https://github.com/Bateriusz/nodewerk/pull/44) on final
+source `8ef1ebeb` is a different identity. The remaining Blackwell ETW and
+formal cross-device evidence did not become verified, wider performance or
+default-adoption claims were not made, and NW-12 retained its own physical
+A/V condition. The historical decision did not specify a calendar expiry;
+its scope was that milestone's closure.
+
+**Under this proposal:** attach the owner decision and those identities
+to the existing closure receipt, record the missing evidence and scope
+above, and require a new explicit decision for a later candidate. Reopen
+the question only if a later decision needs the aggregate claim or new
+evidence changes risk. Required CI, independent exact reviews and identity
+are unaffected. This is a worked historical example, not authorization
+for any current exception.

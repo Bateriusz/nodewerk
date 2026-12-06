@@ -221,6 +221,7 @@ KNOWN_OPERATORS = {
     "nw.geom.box",
     "nw.geom.cylinder",
     "nw.geom.capsule",
+    "nw.geom.section_loft",
     "nw.geom.torus",
     "nw.geom.translate",
     "nw.geom.rotate",
@@ -366,6 +367,7 @@ OUTPUT_PORTS = {
     "nw.geom.box": {"out"},
     "nw.geom.cylinder": {"out"},
     "nw.geom.capsule": {"out"},
+    "nw.geom.section_loft": {"out"},
     "nw.geom.torus": {"out"},
     "nw.geom.translate": {"out"},
     "nw.geom.rotate": {"out"},
@@ -641,6 +643,7 @@ PORT_SPECS: dict[str, dict[str, dict[str, tuple[str, int, str]]]] = {
     "nw.geom.box": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.cylinder": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.capsule": {"outputs": {"out": ("geometry", 1, "logical")}},
+    "nw.geom.section_loft": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.torus": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.translate": {
         "inputs": {"child": ("geometry", 1, "logical")},
@@ -851,6 +854,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
         "half_height": {"kind": "float", "min": 0.0, "max": 1000000.0},
     },
+    "nw.geom.section_loft": {"sections": {"kind": "string"}},
     "nw.geom.torus": {
         "major_radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
         "minor_radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
@@ -1700,6 +1704,15 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
                 )
             continue
         if kind == "string":
+            if node.operator_id=="nw.geom.section_loft" and name=="sections":
+                import section_loft
+                try:
+                    raw=node.params.get(name,[])
+                    if len(raw)!=1:raise ValueError("sections requires one quoted JSON table")
+                    section_loft.parse(raw[0])
+                except ValueError as exc:
+                    diagnostics.append(_diagnostic("invalid_parameter_value",str(exc),
+                        node_id=node.node_id,operator_id=node.operator_id,port_id=name))
             continue
         numeric_values: list[float] = []
         for token in tokens:
@@ -2312,6 +2325,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
 
     for node_id in document.nodes:
         visit(node_id, [])
+    if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
+        import nw13_film
+        for n in document.nodes.values():
+            if n.operator_id=="nw.shader.film":
+                try:nw13_film.section_scene_inputs(document,n)
+                except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
+                    diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
+                                                   operator_id=n.operator_id,port_id="geometry"))
     return diagnostics
 
 

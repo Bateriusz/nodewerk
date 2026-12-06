@@ -8,7 +8,8 @@ graph semantics and `.nwgraph` schema.
 ## Engineering process proposal
 
 [NW-40 process draft](engineering-process.md) · [audit](engineering-audit.md) ·
-[task inventory](engineering-inventory.md) · [working templates and exercises](engineering-playbook.md).
+[task inventory](engineering-inventory.md) · [historical PR ledger](engineering-history.md) ·
+[working templates and exercises](engineering-playbook.md).
 These are under review and do not replace the existing contracts.
 
 ## Index

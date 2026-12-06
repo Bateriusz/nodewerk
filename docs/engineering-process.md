@@ -71,7 +71,7 @@ not merely because a change is high-risk.
 | **4. Implement** | Author | Use the standard editable source/compile path; preserve other route behavior and already approved content. Verify working/index bytes and scope, and publish the commit and English checkpoint in the PR before review. No review of unpublished local changes counts. |
 | **5. Review and repair** | Two independent reviewers; author owns repairs | Each reviewer records exact head/scope, elapsed work, evidence, P1/P2 or approval, and untested claims. Review system interfaces, affected neighboring paths, negative coverage and artifact meaning, not only edited lines. Publish repairs first; any new head resets approvals for merge. |
 | **6. Validate** | Author and coordinator; owner/physical operator as needed | Observe actual applicable successful jobs; bind the correct head and tested merge/tree, toolchain, inputs, run+attempt and artifact/receipt. Separate functional, parity, performance and artistic evidence. Obtain exact physical or owner acceptance only where needed. |
-| **7. Integrate and close** | Coordinator; owner holds authority | Verify current base/head, effective authorizations, required exact evidence and requested state immediately before action. Use normal integration, verify main and issue state afterwards, and record residual risks and pending acceptance. “Leave open” is not merge permission. |
+| **7. Integrate and close** | Coordinator; owner holds authority | Verify current base/head, effective authorizations, required exact evidence and requested state immediately before action. Use normal integration, verify main and issue state afterwards, and record residual risks and pending acceptance. “Leave open” is not merge permission. Record any authorized [task-specific deferral](#task-specific-acceptance-exceptions). |
 
 Roles may be assigned to people or designated models. A coordinator cannot
 count the author's own review as one of the two independent verdicts. If a
@@ -82,6 +82,28 @@ or merge a qualified support dependency need not be re-confirmed at every
 small fix. It does not cover material product expansion, unresolved rights,
 or a principal PR when the owner reserved acceptance. Log discretionary
 choices as such. Only the owner can adopt this process.
+
+## Task-specific acceptance exceptions
+
+Only the project owner may explicitly waive or defer a **task-specific**
+acceptance condition for a named decision, not a protected gate. No separate
+signature is needed when all applicable acceptance conditions were met.
+A failed or missing condition still blocks the decision unless the owner
+has explicitly changed that condition. A valid exception records, in the
+issue or PR, the deciding authority and link, the exact task and candidate
+head (and artifact/receipt if relevant), the condition and reason, what was
+actually observed, what remains unverified or must not be claimed, and what
+must still pass. Say whether the condition is waived for that disposition
+only, or deferred with a responsible role, deadline or reopening trigger.
+If it stays a release gate, say which release decision is still blocked.
+
+Such a decision cannot waive applicable required CI, two independent
+approvals on the actual final published head, independent source/artifact
+identity checks, repository invariants, or permission/security controls.
+It cannot turn unrun validation into a pass. It does not carry to a later
+head, artifact, task or release absent a new explicit decision and identity
+check. The coordinator links the decision and checks its scope immediately
+before merge or closure; a reviewer cannot supply owner authority.
 
 ## Evidence means what it says
 
