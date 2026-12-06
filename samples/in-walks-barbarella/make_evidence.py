@@ -75,6 +75,24 @@ def comparison(old, new, out):
         draw.text((6,y+size[1]+5),f'{name} | {t/RATE:.2f} s | sample {t}',fill=ink)
     panel.save(out,optimize=True)
 
+
+AFTERMATH = (("R7: before cut", 8447999), ("R7: after cut", 8448000),
+             ("R6: wide aftermath", 9264000), ("R7: wide aftermath", 9264000))
+
+
+def aftermath_comparison(old,new,out):
+    """Use matched wide cameras and the real two sides of the action cut."""
+    size = 240,135
+    panel = Image.new("RGB",(2*size[0],2*(size[1]+24)),"#141b20")
+    draw=ImageDraw.Draw(panel)
+    for i,((caption,tick),source) in enumerate(zip(AFTERMATH,(new,new,old,new),strict=True)):
+        x=(i%2)*size[0];y=(i//2)*(size[1]+24)
+        with Image.open(target(source,240,tick)) as im:
+            if im.size!=size:raise ValueError("aftermath witness needs unscaled frames")
+            panel.paste(im,(x,y))
+        draw.text((x+5,y+size[1]+4),f"{caption} | sample {tick}",fill="#ecdec6")
+    panel.save(out,optimize=True)
+
 def encode_clips(graph, output, cache):
     import subprocess
     for stem, begin, count in project.REFERENCE_CLIPS:
@@ -92,6 +110,7 @@ def encode_clips(graph, output, cache):
 if __name__=='__main__':
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('graph',type=Path);a.add_argument('output',type=Path)
     a.add_argument('--compare-r4', type=Path, help='optional owner-played R4 prepared parent for same-score-time comparison')
+    a.add_argument('--compare-r6', type=Path, help='optional exact R6 prepared parent for the aftermath witness')
     a.add_argument('--clips',action='store_true',help='also render and encode five MP4 extracts (requires ffmpeg)');a.add_argument('--frames',type=Path);args=a.parse_args()
     with tempfile.TemporaryDirectory() as work:
         cache=args.frames or Path(work);cache.mkdir(parents=True,exist_ok=True)
@@ -104,3 +123,12 @@ if __name__=='__main__':
             old = Path(work)/'original'; new=Path(work)/'candidate'; ticks=[t for t,_ in PAIR_SHOTS]
             project.capture(original,old,240,ticks);project.capture(args.graph,new,240,ticks)
             comparison(old,new,args.output/'before-after.png')
+
+        if args.compare_r6:
+            original = args.compare_r6.resolve()
+            if project.SHA(original.read_bytes()) != 'a1066d2dcfc1c726de01b8d0b09d9339d5b02d1b5adda5fdb81e421edeb51c38' or project.SHA((original.parent/'last_guest.nwgraph').read_bytes()) != '51516f05d7ace0068829ec73ceedb5ca0d7bf1c2181d175b25d1f71f3af49d11':
+                raise ValueError('expected the exact R6 editable aftermath baseline')
+            old=Path(work)/'aftermath-original'; new=Path(work)/'aftermath-candidate'
+            project.capture(original,old,240,[9264000])
+            project.capture(args.graph,new,240,[8447999,8448000,9264000])
+            aftermath_comparison(old,new,args.output/'aftermath-continuity.png')

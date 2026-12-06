@@ -299,7 +299,7 @@
     "hz": 8,
     "render_width": 320,
     "sha256": "fef99b05bef69a507e8122b5d22a127fb434822088725ee63528844ca6277be3",
-    "source": "7b4e4acc830270389790b002c1aa5e2cd6d9522a429f98ee7bda81b7963c91dc",
+    "source": "49ea2d75bebe9fc13d1387196bf62340d6fc29e2f2193c8c77991b32c98bdf97",
     "portable_oracle_checks": 1764,
     "rgb24_sequence_sha256": "429294390532c56c2fd6ae9877505241fccc1871913a909cf8d8f81298e8238e",
     "frame_ticks": {
@@ -322,7 +322,8 @@
         "presentation_tick": 6888000,
         "rgb24_sha256": "7d299e3ff21d6c857fd6170d4d30e6fa6a55366a6499162ca4d3cc5645aa86ec"
       }
-    ]
+    ],
+    "same_visible_samples_as_r6": 63
   },
   {
     "chapter": "after_the_threshold",
