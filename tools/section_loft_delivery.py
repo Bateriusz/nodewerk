@@ -123,7 +123,7 @@ def capture(directory,exe,reader):
     return proof
 
 
-EDGE_TICKS={'taper':(0,7200),'offset':(0,),'thin-offset':(0,7200)}
+EDGE_TICKS={'taper':(0,7200),'offset':(0,),'thin-offset':(0,7200),'live-phase':(0,)}
 LONG_SLOPE='long-slope'
 TRANSFORM_SCALE='transformed-scale'
 COMPOSED_CHAIN='composed-chain'
@@ -142,6 +142,18 @@ def edge_source(child,case):
         v=131072;rx=.01 if case=='thin-offset' else .375;rows=[[v,v,v,rx,.5],[v+1,v,v,rx,.5]]
         scene['objects'][0]['transform']={'position':[-v,-v,-v]}
         views=(([0,.5,2.4],[0,.5,0]),([2,.5,0],[0,.5,0]))
+    elif case=='live-phase':
+        rows=[[0,0,0,1.3e-6,.002],[1.6,0,0,1.3e-6,.002]]
+        scene['bounds']={'minimum':[-6]*3,'maximum':[6]*3}
+        vessel=scene['objects'][0];vessel['transform']={'rotation':[0,0,17881]}
+        vessel['tracks']=[{'channel':'transform.position','value_type':'vec3','keys':[
+            {'tick':0,'value':[0,0,0],'interpolation':'step'},
+            {'tick':9599,'value':[0,.001,0],'interpolation':'linear'}]}]
+        # Authored location of the narrow solid at local Y=1.3; pixel 959/539
+        # is deliberately centered on it. Old Common missed this foreground.
+        views=[([1.137005619281228,-.6302525063202141,.15],
+                [1.13704544502925,-.6302923320682362,0])]*2
+        for shot in cameras:shot['projection']['far']=.2
     elif case==TRANSFORM_SCALE:
         rows=[[0,0,0,.01,.5],[1,0,0,.01,.5]]
         scene['objects'][0]['transform']={'scale':[2**-16,1,1]}
@@ -169,9 +181,10 @@ def edge_source(child,case):
     def replace(name,value):
         i,=[i for i,line in enumerate(lines) if line.startswith('  param '+name+' ')]
         lines[i]='  param '+name+' '+value
-    if case==COMPOSED_CHAIN:
+    if case in (COMPOSED_CHAIN,'live-phase'):
         production=json.loads(node.params['production'][0]);production['rendering'].update(epsilon=1e-5,max_distance=.22,max_steps=32)
         replace('production',json.dumps(json.dumps(production,separators=(',',':'),sort_keys=True)))
+    if case==COMPOSED_CHAIN:
         idx=lines.index('  input geometry vessel_sections.out');lines[idx]='  input geometry library.out'
         lines.extend(('node marker_base nw.geom.sphere@1.0.0 frequency=initialization','  param radius 0.0002',
                       'node marker nw.geom.translate@1.0.0 frequency=initialization','  input child marker_base.out',
@@ -191,6 +204,7 @@ def check_edge(pixels,ref,case,tick):
     for (x,y),actual in zip(EDGE_PIXELS,pixels):
         expected,depth,_=ref.sample(tick,(x,y,x+1,y+1))
         wanted=not ((case=='taper' and tick==7200) or (case=='thin-offset' and tick==0 and x!=959))
+        if case=='live-phase':wanted=(x,y)==(959,539)
         require(math.isfinite(depth[0])==wanted,'incorrect CPU edge reference membership')
         require(isinstance(actual,(list,tuple)) and len(actual)==4 and actual[3]==1. and
                 all(type(v) in (float,int) and math.isfinite(v) for v in actual) and

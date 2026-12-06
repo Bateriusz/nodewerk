@@ -246,6 +246,26 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
+    media=scene.film_media
+    media_work={}
+    if media is not None:
+        count=len(media.volumes)
+        segments=4*count+1
+        interval_tests=count
+        density_tests=media.max_cells*count
+        boundary_tests=segments*count
+        # The dispatch counters include actual halo shading samples, every
+        # jittered primary ray and each authored volume probe, not just output pixels.
+        media_rays=report["scene_samples_per_pass"]*report["max_scene_passes"]*rendering["samples"]
+        steps+=rendering["samples"]*(interval_tests+boundary_tests+density_tests)
+        media_work={
+            "media_rays":media_rays,
+            "media_interval_tests":media_rays*interval_tests,
+            "media_boundary_tests":media_rays*boundary_tests,
+            "media_density_tests":media_rays*density_tests,
+            "media_cell_steps":media_rays*media.max_cells,
+            "media_scene_bytes":media.size,
+        }
     steps=max(steps,history_work)
     require("worst pixel traversal iterations",steps,policy_["max_pixel_iterations"],
             "partition distant geometry, reduce active ray work, or select a measured max_pixel_iterations")
@@ -263,6 +283,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     partition=surfaces.get("partition") if surfaces else None
     size+=scalar_map_tail_size(surfaces,directory=partition is not None)
     if partition: size+=partition.table_bytes
+    if media is not None: size+=media.size
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices
@@ -299,4 +320,4 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
-                dispatch_shading_samples=samples,**cache)
+                dispatch_shading_samples=samples,**cache,**media_work)

@@ -266,6 +266,80 @@ def _varies_from(obj, name, identity):
     return any(tuple(v)!=identity for v in values)
 
 
+def _center_rotation_lane(values):
+    """One *exact common* whole-turn lift for a base or a complete Euler lane.
+
+    Never wrap individual keys: [350, 710] still advances +360°, and a
+    smoothstep/linear/step key keeps its exact original interpolation. No
+    subtracting two enormous binary64 angles to derive a small phase.
+    """
+    from fractions import Fraction
+    exact=[Fraction.from_float(float(v)) for v in values]
+    if max(map(abs,exact))<=360:return list(values)
+    shift=360*int((min(exact)+max(exact))/720)
+    if not shift:return list(values)
+    result=[float(v-shift) for v in exact]
+    # Winding deltas must survive the *authoring* representation as well.
+    # Reject an unsafe lift, never silently change its interpolation.
+    if any(Fraction.from_float(f)+shift!=v for v,f in zip(exact,result)):
+        raise ValueError('section precision exceeds the selected hit epsilon while centering rotation; author a local rotation phase')
+    return result
+
+
+def _center_rotations(o):
+    tr=o.get('transform',{})
+    def valid(row):return isinstance(row,(list,tuple)) and len(row)==3 and all(type(v) in (float,int) and math.isfinite(float(v)) for v in row)
+    if 'rotation' in tr and valid(tr['rotation']):tr['rotation']=[_center_rotation_lane([v])[0] for v in tr['rotation']]
+    for t in o.get('tracks',[]):
+        if t.get('channel')!='transform.rotation':continue
+        keys=t['keys'];rows=[k['value'] for k in keys]
+        if rows and all(valid(row) for row in rows):
+            # Preserve the existing generic scene-domain validation before
+            # lowering; this is not permission to accept invalid source keys.
+            if any(abs(v)>3600 for row in rows for v in row):continue
+            for key,vals in zip(keys,zip(*(_center_rotation_lane(axis) for axis in zip(*rows)))):key['value']=list(vals)
+
+
+def _rotation_error(o):
+    """Radians of orientation-input error for a live local Common inverse.
+
+    For a constant lane model the actual f32(degrees * f32(pi/180)). For a
+    moving axis bound key storage, eased binary32 alpha, delta, multiply/add,
+    and degree conversion over each *actual* adjacent pair. A pure step has
+    no interior lerp. One radian bounds one unit of Euclidean chord error;
+    errors of the three compound Euler factors add by orthogonality.
+    """
+    u=2.**-24;factor=math.pi/180;wfactor=f32(factor)
+    tracks=[t for t in o.get('tracks',[]) if t['channel']=='transform.rotation']
+    keys=tracks[0]['keys'] if tracks else [];rows=[k['value'] for k in keys] if keys else [o.get('transform',{}).get('rotation',(0,0,0))]
+    err=0.
+    for axis in range(3):
+        values=[float(row[axis]) for row in rows];hi=max(abs(v) for v in values)
+        if not hi:continue
+        worst=max(abs(f32(f32(v)*wfactor)-v*factor) for v in values)
+        for k,a,b in zip(keys[1:],values,values[1:]):
+            if a==b or k.get('interpolation','linear')=='step':continue
+            delta=abs(b-a);mag=max(abs(a),abs(b));stored=max(abs(f32(a)-a),abs(f32(b)-b))
+            # The film wire bound reserves 16u for alpha incl. smoothstep;
+            # delta and the fused/nonfused final lerp need their own allowance.
+            deg=stored+u*(20*delta+3*mag)
+            worst=max(worst,deg*factor+(mag+deg)*(abs(wfactor-factor)+2*u*factor))
+        err+=worst # source-to-wire phase only; no assumed vendor sincos accuracy
+    return err
+
+
+def _angular_displacement(o,indexed,radius,cache):
+    """Transport angle error with the material point's pivot arm, not a global degrees cap."""
+    arm=radius;child_inv=1.;out=0.
+    while o is not None:
+        ident=o['id']
+        if ident not in cache:
+            lo,hi=_axis_scale_range(o);pr=_axis_ranges(o,'position',(0,0,0));pos=math.hypot(*(max(abs(a),abs(b)) for a,b in pr));cache[ident]=lo,hi,pos,_rotation_error(o)
+        lo,hi,pos,angle=cache[ident];arm*=hi;child_inv/=lo
+        out+=child_inv*arm*angle;arm+=pos;o=indexed.get(o.get('parent'))
+    return out
+
+
 def _composition_error(linears,translations,inv,bias,near_world):
     """Extra absolute position error of Common's child-to-root matrix multiplies.
 
@@ -482,6 +556,13 @@ def prepare_scene(recipes,scene,epsilon,max_distance=None,*,packed_static=False)
     from geometry_dag import postorder
     indexed={o.get('id'):o for o in objects}
     checked_transforms=set()
+    # Only a realized section instance and its transform ancestors enroll.
+    for o in objects:
+        if not by_root.get(o.get('geometry')):continue
+        cur=o
+        while cur is not None and cur.get('id') not in checked_transforms:
+            checked_transforms.add(cur.get('id'));_center_rotations(cur);cur=indexed.get(cur.get('parent'))
+    checked_transforms.clear();angle_cache={}
     # Traverse only ancestors that really contain the leaf. Unrelated stock
     # geometry is not subject to this operator's precision contract.
     box_cache={};contains={};frames={};root_shape={};factor_cache={}
@@ -532,7 +613,10 @@ def prepare_scene(recipes,scene,epsilon,max_distance=None,*,packed_static=False)
             # not introduce a multiply in this instance's own static path.
             if packed_static and not live:continue
             chain=_composition_error(linears,translations,inv,bias,at+scale*radius)*lip
-            budget=epsilon-allowance-envelope
+            angular=_angular_displacement(o,indexed,radius,angle_cache)*lip
+            budget=epsilon-allowance-envelope-angular
+            if not math.isfinite(budget) or budget<=0:
+                raise ValueError(f"{g}: section precision exceeds the selected hit epsilon for live angular phase; center the editable frame, shorten a spin or resize the pivot arm")
             if chain>budget:
                 chain=min(chain,_component_error(o,indexed,factor_cache,radius,lip,recipes[g]['operator']==OP))
             if (not math.isfinite(chain) or chain>budget) and not _temporal_certificate(o,indexed,factor_cache,radius,lip,recipes[g]['operator']==OP,budget):

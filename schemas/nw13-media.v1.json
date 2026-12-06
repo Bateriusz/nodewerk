@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nodewerk ordinary film bounded media, version 1",
+  "description": "Optional production.media property on an editable nw.shader.film node. Runtime admission additionally checks finite binary32 arithmetic, ordered radii, independent IDs and production work budgets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["step_m", "volumes"],
+  "properties": {
+    "step_m": {"type": "number", "exclusiveMinimum": 0},
+    "volumes": {"type": "array", "items": {"$ref": "#/$defs/volume"}}
+  },
+  "$defs": {
+    "vector": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+    "volume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "center", "axis", "inner_radius", "outer_radius", "half_height", "density", "absorption", "emission"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"const": "tapered_annulus"},
+        "center": {"$ref": "#/$defs/vector"},
+        "axis": {"$ref": "#/$defs/vector"},
+        "inner_radius": {"type": "number", "minimum": 0},
+        "outer_radius": {"type": "number", "exclusiveMinimum": 0},
+        "half_height": {"type": "number", "exclusiveMinimum": 0},
+        "density": {"type": "number", "minimum": 0},
+        "absorption": {"type": "number", "minimum": 0},
+        "emission": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number", "minimum": 0}},
+        "noise": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["frequency", "strength", "advection"],
+          "properties": {
+            "frequency": {"type": "number", "exclusiveMinimum": 0},
+            "strength": {"type": "number", "minimum": 0, "maximum": 1},
+            "advection": {"$ref": "#/$defs/vector"}
+          }
+        }
+      }
+    }
+  }
+}

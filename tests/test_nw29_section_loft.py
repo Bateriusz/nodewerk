@@ -395,3 +395,50 @@ def test_mixed_affine_error_bound_includes_nonfused_binary32_dots():
         world=sc.transform_point(invert_matrix(a),(.3,-.4,.15))
         diff=math.dist(sc.transform_point(a,world),sc.transform_point(b,world))
         assert diff<=loft._component_error(src['4'],src,{},1.,1.,False)
+
+
+def test_live_constant_phase_matches_equivalent_foreground_and_native_scene_inputs(tmp_path):
+    import film_scene_table as table
+    import section_loft_delivery as d
+    parent=proof.stage(tmp_path/'live');child=parent.parent/proof.CONTROL.name
+    d.edge_source(child,'live-phase');old=child.read_bytes()
+    result=[]
+    for number in (17881,241):
+        doc=compiler.load_graph(child);node,=compiler._reachable_shader_roots(doc)
+        authored=json.loads(node.params['scene'][0]);authored['objects'][0]['transform']['rotation'][2]=number
+        node.params['scene']=[json.dumps(authored,separators=(',',':'),sort_keys=True)]
+        data,_,_=film.admit_film(doc,node,portable_scene=True);_,_,_,scene,_,_=data
+        obj=scene.objects['vessel'];assert obj.rotation[2]==241 and 'transform.position' in obj.tracks
+        rows,keys,_=table._object_records([obj],{'vessel':0},{obj.material:0},{obj.geometry:0},scene,portable=True)
+        ref=film.FrameOracle(doc,node);_,depth,_=ref.sample(0,(959,539,960,540))
+        assert .145<depth[0]<.15 and child.read_bytes()==old
+        result.append((bytes(rows),bytes(keys)))
+    assert result[0]==result[1]
+
+
+def test_common_whole_turn_lift_keeps_unwrapped_signed_motion_and_rejects_unresolvable_spin(tmp_path):
+    import section_loft_delivery as d
+    parent=proof.stage(tmp_path/'moving');child=parent.parent/proof.CONTROL.name;d.edge_source(child,'live-phase')
+    doc=compiler.load_graph(child);node,=compiler._reachable_shader_roots(doc);original=json.loads(node.params['scene'][0])
+    # Signed winding must be preserved through zero, seams, reverse, easing and holds.
+    for source in ((-900,-181,181,900), (1100,740,380,20),(-20,-380,-740,-1100)):
+        obj={'transform':{'rotation':[0,0,9]},'tracks':[{'channel':'transform.rotation','keys':[
+            {'tick':t,'value':[0,0,v],'interpolation':mode} for t,v,mode in zip([0,31,72,97],source,['linear','linear','smoothstep','step'])]}]}
+        loft._center_rotations(obj);result=[k['value'][2] for k in obj['tracks'][0]['keys']]
+        shift=source[0]-result[0];assert shift%360==0 and all(q-v==shift for q,v in zip(source,result))
+        for a,b,x,y in zip(source,source[1:],result,result[1:]):
+            for k in range(13):
+                t=k/12
+                for weight in (0.,t,t*t*(3-2*t)):
+                    assert (a+(b-a)*weight)-(x+(y-x)*weight)==pytest.approx(shift,abs=1e-12)
+    q=original['objects'][0];q['transform']={'rotation':[0,0,0]};q['tracks']=[{'channel':'transform.rotation','value_type':'vec3','keys':[
+        {'tick':0,'value':[0,0,-1800],'interpolation':'linear'},
+        {'tick':9599,'value':[0,0,1800],'interpolation':'smoothstep'}]}]
+    node.params['scene']=[json.dumps(original,separators=(',',':'),sort_keys=True)]
+    with pytest.raises(ValueError,match='live angular phase'):film.section_scene_inputs(doc,node)
+    # Identical ten complete turns, identical easing, but enough object-space
+    # precision: support shall depend on geometry/tolerance, not spin count.
+    rendering=json.loads(node.params['production'][0]);rendering['rendering']['epsilon']=.0008
+    node.params['production']=[json.dumps(rendering,separators=(',',':'),sort_keys=True)]
+    _,_,_,admitted=film.section_scene_inputs(doc,node);z=[k['value'][2] for k in admitted['objects'][0]['tracks'][0]['keys']]
+    assert z[1]-z[0]==3600
