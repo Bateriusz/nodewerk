@@ -273,6 +273,7 @@ class Scene:
     film_tree: tuple | None = None
     film_light_tree: tuple | None = None
     film_surfaces: dict | None = None
+    film_portable_transforms: dict | None = None
 
     @cached_property
     def contiguous_shots(self):
@@ -329,6 +330,7 @@ def compile_scene(
     document: Mapping[str, Any],
     *,
     geometry_bounds: Mapping[str, tuple[Vec3, Vec3]] | None = None,
+    object_bounds=None,
 ) -> Scene:
     if not isinstance(document, Mapping):
         raise SceneError("scene document must be an object")
@@ -588,7 +590,7 @@ def compile_scene(
         bounds_max=bounds_max,
         source=dict(document),
     )
-    _check_scene_bounds(scene, geometry_bounds)
+    _check_scene_bounds(scene, geometry_bounds, object_bounds=object_bounds)
     return scene
 
 
@@ -660,7 +662,7 @@ def swept_object_bounds(
 
 
 def _check_scene_bounds(
-    scene: Scene, geometry_bounds: Mapping[str, tuple[Vec3, Vec3]] | None,
+    scene: Scene, geometry_bounds: Mapping[str, tuple[Vec3, Vec3]] | None, *, object_bounds=None,
 ) -> None:
     for obj in scene.objects.values():
         for track in obj.tracks.values():
@@ -683,7 +685,7 @@ def _check_scene_bounds(
                 [_diagnostic("scene_unknown_geometry", "unknown object geometry", object_id=obj.id, geometry=obj.geometry)],
             )
         bounds = geometry_bounds[obj.geometry] if geometry_bounds is not None else ((0.0,) * 3,) * 2
-        bounds = swept_object_bounds(scene, obj, bounds)
+        bounds = (object_bounds or swept_object_bounds)(scene, obj, bounds)
         if any(not scene.contains_point(point) for point in bounds):
             raise SceneError(
                 f"object {obj.id} world-space extents exceed scene bounds",

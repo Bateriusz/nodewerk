@@ -69,13 +69,16 @@ graph identity helper. Linking/executing a Windows EXE is not.
 
 For ordinary whole-film exports, scene packing uses a portable offline
 numeric policy for BVH partitions and cached local TRS inverses. The inverse
-is derived from the admitted binary32 position, Euler angles and scale, with
-fixed degree range reduction and arithmetic rather than host trigonometry
-and matrix elimination. The inverse is transposed rotation divided by scale,
-with its translated origin recomputed; contracted static ancestors use a
-fixed product order. Exact zero-roll coefficients stay zero without erasing
-real small rotations. The Windows producer and independent Linux verifier
-still compare every scene-table byte. Existing qualified archives remain
+is derived using the admitted authored position, Euler angles and scale,
+with exact degree range reduction and fixed arithmetic rather than host
+trigonometry and matrix elimination. The engine preserves author precision
+through static ancestor contraction and converts only the final cached
+matrix to binary32. Exact zero-roll coefficients stay zero without erasing
+real small rotations or large nested offsets that cancel in the final world
+pose. The swept BVH encloses the same delivered affine block and uses the
+same parent jump as the player. Dynamic-track evaluation keeps its existing
+policy. The Windows producer and independent Linux verifier still compare
+every scene-table byte. Existing qualified archives remain
 bound to their original source; legacy direct or reference exports keep their
 historical numeric policy.
 

@@ -2,6 +2,7 @@
 from dataclasses import replace
 from decimal import localcontext
 import json
+from fractions import Fraction
 from pathlib import Path
 import struct
 import sys
@@ -15,6 +16,7 @@ import film_scene_table as table
 import film_wire_transform as wire
 import nodewerkc
 import nw13_render
+import nw08_editor
 import nw13_scene as scene
 import nw20_composition
 import nw20_whole_film as whole
@@ -35,7 +37,7 @@ WITNESSES = (
 
 
 def encoded(matrix):
-    return struct.pack("<16f", *wire.wire_values(matrix))
+    return struct.pack("<16f", *(v for row in wire._pack_matrix(matrix) for v in row))
 
 
 def decoded_affine(values):
@@ -60,15 +62,14 @@ def test_archived_zero_roll_is_structural(position, rotation, scale, legacy):
     inverse = wire.inverse_local(position, rotation, scale)
     assert inverse[1][2] == 0
     assert encoded(inverse)[24:28] == bytes(4)
-    authored = tuple(tuple(wire.fp32(x) for x in v) for v in (position, rotation, scale))
-    assert_inverse(scene.transform_matrix(*authored), decoded_affine(struct.unpack("<16f", encoded(inverse))))
+    assert_inverse(scene.transform_matrix(position, rotation, scale),
+                   decoded_affine(struct.unpack("<16f", encoded(inverse))))
 
 
 def test_portable_affine_reflection_phase_and_not_snapped():
     p, r, s = ((-.42, 4.23, .79), (-63.7, 404.3, 92.4), (-1.2, 1.7, .33))
-    authored = tuple(tuple(wire.fp32(x) for x in v) for v in (p, r, s))
     packed = encoded(wire.inverse_local(p,r,s))
-    assert_inverse(scene.transform_matrix(*authored),decoded_affine(struct.unpack("<16f", packed)))
+    assert_inverse(scene.transform_matrix(p,r,s),decoded_affine(struct.unpack("<16f", packed)))
     with localcontext() as ctx:
         ctx.prec = 12  # Caller precision cannot change a package.
         assert encoded(wire.inverse_local(p,r,s)) == packed
@@ -145,6 +146,71 @@ def test_native_fixture_verifier_rejects_archive_static_residue(tmp_path,portabl
                   executable_bytes=len(forged),executable_sha256=rs.sha(forged))
     with pytest.raises(ValueError,match="embedded scene differs"):
         delivery.describe(rs.FIXTURE,target,author,forged,report)
+
+
+@pytest.mark.parametrize("turn,phase", ((2147483712,192),(360*2**25+90,90)), ids=("sol", "astra"))
+def test_admitted_large_turn_and_parent_cancellation_match_swept_leaves(
+        tmp_path, portable_dxc, turn, phase):
+    source=tmp_path/"source"
+    target=rs.catalog(ROOT)[rs.FIXTURE]
+    delivery.stage_sources(ROOT,target,source)
+    child=source/"orb.nwgraph"
+    edit=nw08_editor.GraphEditorSession.open(child)
+    doc=json.loads(edit.node("film").params["scene"][0])
+    doc["bounds"]["minimum"]=[-40000000,-6,-6]
+    doc["bounds"]["maximum"]=[40000000,6,6]
+    material=doc["objects"][0]["material"]
+    def object_record(name, **kwargs):
+        return dict(id=name,geometry="sphere",material=material,**kwargs)
+    doc["objects"]=[
+        object_record("long",transform=dict(rotation=[0,0,turn],scale=[20,.2,.2])),
+        object_record("far_parent",transform=dict(position=[33554432,0,0])),
+        object_record("near_child",parent="far_parent",transform=dict(position=[-33554431,0,0])),
+    ]
+    assert edit.set_parameter("film","scene",[json.dumps(doc)]).valid
+    edit.save(child)
+    author=delivery.composition(source,rs.FIXTURE,target)
+    out=tmp_path/"stock-export"
+    assert nodewerkc.main(["export",str(source/(rs.FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
+    data=(out/"film.nwp").read_bytes()
+    model=nwp_package.decode_package(data)
+    scene_data,=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    h=table.HEADER.unpack_from(scene_data)
+    objects=[table.OBJECT.unpack_from(scene_data,h[7]+i*table.OBJECT.size) for i in range(3)]
+    branches=list(table.BRANCH.iter_unpack(scene_data[h[10]:h[11]]))
+    assert h[2]==3 and len(branches)==5
+    leaves={row[-1]:row for row in branches if row[-1]!=table.NONE}
+    assert objects[2][0]==1 and objects[2][18]==table.NONE
+    assert objects[2][22]==-1.0  # Packed local inverse applies x-1, not x.
+    assert struct.pack("<16f",*objects[0][19:])==encoded(
+        wire.inverse_local((0,0,0),(0,0,phase),(20,.2,.2)))
+    assert turn%360==phase and wire.fp32(turn)%360!=phase
+    for i in (0,1,2):
+        matrix=decoded_affine(objects[i][19:])
+        forward=nw13_render_inverse(matrix)
+        branch=leaves[i]
+        # Check all associated field corners, not a single midpoint. Field
+        # records are the actual expanded SRV support clipped by the shader.
+        field=table.FIELD.unpack_from(scene_data,h[8]+objects[i][1]*table.FIELD.size)
+        import itertools
+        for corner in itertools.product(*zip(field[:3],field[3:6])):
+            point=scene.transform_point(forward,corner)
+            assert all(branch[j]<=v<=branch[j+4] for j,v in enumerate(point))
+    assert leaves[2][0] > .8 and leaves[2][4] < 1.2
+    # The independent consumer sees the very same strict bytes.
+    report=json.loads((out/"composition.json").read_bytes())
+    image=pe(data)
+    report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),
+                  delivery_state="whole-film-executable",native_assets_verified=True)
+    assert delivery.describe(rs.FIXTURE,target,author,image,report)["package_sha256"]==rs.sha(data)
+
+
+def test_packed_affine_envelope_rounds_outward():
+    matrix=((3.0,.5,0.0,1.0),(0.0,2.0,0.0,-.5),
+            (0.0,0.0,3.0,0.0),(0.0,0.0,0.0,1.0))
+    low,high=wire._static_bounds(((-1.,-1.,-1.),(1.,1.,1.)),matrix)
+    assert Fraction(low[0]) <= Fraction(-19,24) and Fraction(high[0]) >= Fraction(1,24)
+    assert Fraction(low[2]) <= Fraction(-1,3) and Fraction(high[2]) >= Fraction(1,3)
 
 
 def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):

@@ -212,9 +212,13 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
               geometry.prepare({"schema_version": 1, "root": counted_tree(tree), "budget": budget},historical=True))
     needed={obj.get("geometry") for obj in scene_doc.get("objects",()) if isinstance(obj,dict)}
     bounds={key:geometry.bounds_node(value) for key,value in recipes.items() if key in needed and value["operator"]!=LIBRARY}
+    object_bounds = None
+    if portable_scene and production:
+        import film_wire_transform
+        object_bounds = film_wire_transform.swept_bounds
     scene = scenes.compile_scene(scene_doc, geometry_bounds={
         key: (value.minimum, value.maximum) for key, value in bounds.items()
-    })
+    }, object_bounds=object_bounds)
     if (scene.shots[0].start_tick != 0 or scene.shots[-1].end_tick != scene.duration_ticks or any(
             a.end_tick != b.start_tick for a, b in zip(scene.shots, scene.shots[1:]))):
         raise ValueError("film shots must be a contiguous, non-overlapping presentation sequence")
@@ -560,7 +564,11 @@ def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
     for obj in scene.objects.values():
         local = bounds[obj.geometry].expanded(8 * epsilon)
-        low, high = scenes.swept_object_bounds(scene, obj, (local.minimum, local.maximum))
+        sweep = scenes.swept_object_bounds
+        if scene.film_portable_transforms is not None:
+            import film_wire_transform
+            sweep = film_wire_transform.swept_bounds
+        low, high = sweep(scene, obj, (local.minimum, local.maximum))
         # Conservative slack also after decimal literal -> DXIL float rounding.
         slack = max(epsilon, 2e-6 * max(1, *map(abs, low), *map(abs, high)))
         yield tuple(v - slack for v in low), tuple(v + slack for v in high)

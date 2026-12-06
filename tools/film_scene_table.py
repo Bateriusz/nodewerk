@@ -170,25 +170,26 @@ def ordered_tree(boxes):
 def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
-    import film_wire_transform
-    # Contract runs of non-animated ancestors into one inverse. Thousands of
-    # static instances never rebuild sin/cos or walk their entire hierarchy
-    # in the pixel path. Logical parent IDs are retained independently.
-    cached={}
-    for obj in objects:
-        stack=[]
-        cur=obj
-        while cur is not None and cur.id not in cached:
-            stack.append(cur); cur=scene.objects.get(cur.parent)
-        for cur in reversed(stack):
-            jump=object_ids.get(cur.parent,NONE)
-            local=(film_wire_transform.inverse_local(*cur.local_components(0)) if portable
-                   else invert_matrix(cur.local_matrix(0)))
-            if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
-                jump,prior=cached[cur.parent]
-                local=(film_wire_transform.compose(local,prior) if portable
-                       else nw13_scene.multiply_matrix(local,prior))
-            cached[cur.id]=jump,local
+    # Contract static ancestors with the same jump convention as the shader.
+    # The portable branch shares an exact binary32 cache with its swept bounds.
+    if portable:
+        import film_wire_transform
+        cached={name:(object_ids.get(parent,NONE), matrix)
+                for name,(parent,matrix) in film_wire_transform.cached(scene).items()}
+    else:
+        cached={}
+        for obj in objects:
+            stack=[]
+            cur=obj
+            while cur is not None and cur.id not in cached:
+                stack.append(cur); cur=scene.objects.get(cur.parent)
+            for cur in reversed(stack):
+                jump=object_ids.get(cur.parent,NONE)
+                local=invert_matrix(cur.local_matrix(0))
+                if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
+                    jump,prior=cached[cur.parent]
+                    local=nw13_scene.multiply_matrix(local,prior)
+                cached[cur.id]=jump,local
     curves = bytearray()
     indexed = {}
     def curve(track):
@@ -201,11 +202,9 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
     rows=bytearray()
     for obj in objects:
         spans=[v for channel in ("position","rotation","scale") for v in curve(obj.tracks.get("transform."+channel))]
-        values=(film_wire_transform.wire_values(cached[obj.id][1]) if portable
-                else (v for row in cached[obj.id][1] for v in row))
         rows.extend(OBJECT.pack(object_ids.get(obj.parent,NONE),geometry_ids[obj.geometry],material_ids[obj.material],
                                 *obj.position,*obj.rotation,*obj.scale,*spans,cached[obj.id][0],
-                                *values))
+                                *(v for row in cached[obj.id][1] for v in row)))
     return rows,curves,curve
 
 
