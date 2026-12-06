@@ -211,3 +211,7 @@ src/cube/nw23_* text eol=lf
 docs/nw20/nw23-dxr-comparison.md text eol=lf
 tests/nw23_* text eol=lf
 tests/test_nw23_*.py text eol=lf
+
+# NW-24 verifies the stock fitter/compiler source identities on every platform.
+tools/audio_trajectory.py text eol=lf
+tools/nw20/sopho_trajectory.py text eol=lf
