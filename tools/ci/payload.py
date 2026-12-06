@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
-from product_plan import check, digest
+from product_plan import WHOLE_FILM_ROLE, check, digest
 FILE = "ci-payload.json"
 NW23_ATTEMPT_ROLES={"nw23-dxr-windows-input.v1","nw23-dxr-verified-comparison.v1"}
 def inventory(root):
@@ -21,10 +21,10 @@ def inventory(root):
 def bind(root,plan,role):
     record={"version":1,"source":plan["revision"],"tree":plan["tree"],"plan":plan["id"],"configuration":role,
             "files":inventory(root)}
-    if role in NW23_ATTEMPT_ROLES:
+    if role in NW23_ATTEMPT_ROLES | {WHOLE_FILM_ROLE}:
         run,attempt=(os.environ.get(name,"") for name in ("GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT"))
         if any(not re.fullmatch(r"[1-9][0-9]{0,19}",value) for value in (run,attempt)):
-            raise ValueError("NW-23 immutable payload requires an exact run and attempt")
+            raise ValueError("immutable payload requires an exact run and attempt")
         record.update(run=run,attempt=attempt)
     return record
 def main():

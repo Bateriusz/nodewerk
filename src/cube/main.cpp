@@ -3,7 +3,11 @@
 #include "player/package_loader.h"
 #include "player/package_player.h"
 
+#ifdef NW_GENERIC_FILM
+#include "film_assets.h"
+#else
 #include "cube_assets.h"
+#endif
 #include "whole_playback.h"
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
 #include "nw23_dxr_assets.h"
@@ -51,8 +55,7 @@ constexpr std::uint32_t kWidth = 1920, kHeight = 1080; // original Full HD expor
 #endif
 constexpr cube::Extent kProfile{kWidth,kHeight};
 static_assert(cube::SupportedNativeProfile(kProfile));
-constexpr std::size_t kPrimaryCues = 15;
-constexpr std::size_t kOriginalTitleOverlays = 8;
+
 constexpr std::size_t kSceneCount = std::size(cues);
 constexpr bool kHasCoda = presentationEnd > scoreEnd;
 constexpr std::size_t kSegmentCount = kSceneCount + (kHasCoda ? 1u : 0u);
@@ -64,7 +67,13 @@ constexpr std::size_t kEndCaptionRow = 0; // No linked closing overlay in this g
 #endif
 constexpr auto kSchedule = std::span<const Cue>(cues);
 constexpr const char* kCodaName = "coda";
+#ifdef NW_GENERIC_FILM
+constexpr auto& kWindowTitle = filmWindowTitle;
+constexpr bool kGraphCoda = true;
+#else
 constexpr wchar_t kWindowTitle[] = L"fr-062: the cube - Nodewerk";
+constexpr bool kGraphCoda = false;
+#endif
 
 struct EmbeddedResourceInventory {
     unsigned count = 0;
@@ -97,7 +106,7 @@ std::span<const std::uint8_t> embeddedFilm() {
 bool verifyFrameProgram(const nw::package::Package& package) {
     // The full decoder checks instruction syntax and resource/shader references.
     // Bind its actual marker clocks and atlas use to this executable's metadata.
-    if (!cube::ValidTimeline(kSchedule, scoreEnd, presentationEnd)) return false;
+    if (!cube::ValidTimeline(kSchedule, scoreEnd, presentationEnd, kGraphCoda)) return false;
     std::size_t count = 0;
     bool global = false, bound = false, presented = false;
     std::uint32_t sharedOverlay = 0, overlay = 0;
@@ -254,6 +263,12 @@ bool loadMedia(Media& media, bool retainGlyphs = false) {
     }
     const auto& package = media.loaded.package;
     const auto& score = package.audio_song;
+#ifdef NW_GENERIC_FILM
+    if (media.loaded.package_sha256 != filmPackageSha256) {
+        std::fputs("NW_FILM_ASSET_FAILURE=package_identity\n",stderr);
+        return false;
+    }
+#endif
     if (!verifyRenderProfile(package) || !verifyFrameProgram(package) || !verifyAtlasHeader(package, &media.closingCaption,
                            retainGlyphs ? &media.outroGlyphs : nullptr) ||
         !score || nw::package::Sha256Hex(*score) != scoreSha256 ||
@@ -265,6 +280,7 @@ bool loadMedia(Media& media, bool retainGlyphs = false) {
     return true;
 }
 
+#ifndef NW_GENERIC_FILM
 bool verifyAudioAtCut(const nw::audio::Song& song, std::uint32_t tick) {
     constexpr std::size_t kSide = 1024;
     auto format = nw::audio::SongPcmFormat(song);
@@ -285,6 +301,8 @@ bool verifyAudioAtCut(const nw::audio::Song& song, std::uint32_t tick) {
            b.Render(split.data() + kSide * format.channels, kSide) && whole == split &&
            std::any_of(whole.begin(),whole.end(),[](auto n){return n!=0;});
 }
+
+#endif
 
 bool verifyAudioEnd(const nw::audio::Song& song) {
     if (song.duration_ticks != scoreEnd) return false;
@@ -307,6 +325,14 @@ bool verifyAudioEnd(const nw::audio::Song& song) {
 }
 
 int verifyAssets(const Media& media) {
+#ifdef NW_GENERIC_FILM
+    if (!verifyAudioEnd(media.song)) return static_cast<int>(Status::PackageValidationFailed);
+    std::printf("NW_FILM_ASSETS=verified cues:%zu titles:%u score_end:%u presentation_end:%u\n",
+                kSceneCount,titleCount,scoreEnd,presentationEnd);
+    std::printf("NW_FILM_PACKAGE_SHA256=%s NW_FILM_SCORE_SHA256=%s\n",
+                media.loaded.package_sha256.c_str(),scoreSha256);
+#else
+    constexpr std::size_t kPrimaryCues = 15, kOriginalTitleOverlays = 8;
     const bool titlesMatch = kHasCoda ? titleCount == kOriginalTitleOverlays :
         titleCount == kOriginalTitleOverlays + 1u && kEndCaptionRow == kOriginalTitleOverlays;
     if (kSceneCount != kPrimaryCues || !titlesMatch ||
@@ -321,8 +347,42 @@ int verifyAssets(const Media& media) {
     std::printf("NW20_AUDIO_FORMAT=NWAS%u NW20_SCORE_SHA256=%s\n",media.song.version,scoreSha256);
     std::printf("NW20_VERIFIED_PACKAGES=1 NW20_OFFLINE_AUDIO_CUTS=4,5 NW20_PACKAGE_SHA256=%s\n",
                 media.loaded.package_sha256.c_str());
+#endif
     return 0;
 }
+
+#ifdef NW_GENERIC_FILM
+// Device-independent boundary exercise. Does not claim Present, WARP, or WASAPI.
+int verifyTransport(const Media& media) {
+    if (verifyAssets(media) != 0) return static_cast<int>(Status::PackageValidationFailed);
+    cube::PlaybackCursor<Cue> cursor(kSchedule,scoreEnd,presentationEnd,{},kGraphCoda);
+    const auto format = nw::audio::SongPcmFormat(media.song);
+    if (format.sample_rate != 48000 || format.channels != 2u)
+        return static_cast<int>(Status::PackageValidationFailed);
+    nw::audio::PcmStream stream;
+    if (!stream.Start(media.song,format,0u)) return static_cast<int>(Status::PackageValidationFailed);
+    for (std::size_t i = 0; i < kSegmentCount; ++i) {
+        const auto begin = i < kSceneCount ? cues[i].begin : scoreEnd;
+        const auto end = i < kSceneCount ? cues[i].end : presentationEnd;
+        const auto local = i < kSceneCount ? cues[i].local_begin : 0u;
+        for (const auto tick : {begin, end-1u}) {
+            const auto planned = cursor.plan(tick);
+            if (planned.step != cube::Step::Frame || planned.segment != i ||
+                planned.localTick != local + (tick - begin) || !cursor.accept(tick,i))
+                return static_cast<int>(Status::PackageValidationFailed);
+        }
+        std::array<std::int16_t,2> pair{};
+        if (!stream.Seek(end-1u) || !stream.Render(pair.data(),1u) ||
+            (i == kSceneCount && (pair[0] != 0 || pair[1] != 0)))
+            return static_cast<int>(Status::PackageValidationFailed);
+    }
+    if (cursor.plan(presentationEnd).step != cube::Step::Natural)
+        return static_cast<int>(Status::PackageValidationFailed);
+    std::printf("NW_FILM_TRANSPORT=natural segments:%zu score_end:%u presentation_end:%u\n",
+                cursor.presented_segments(),scoreEnd,presentationEnd);
+    return 0;
+}
+#endif
 
 const char* segmentName(std::size_t segment) {
     return segment < kSceneCount ? cues[segment].name : kCodaName;
@@ -520,7 +580,11 @@ bool captureNative(Player& player, const char* directory, std::uint32_t sample,
             pixels[3*n+k] = v;
         }
     }
-    if (!different) return false; // Neither authored witness is a uniform image.
+#ifdef NW_GENERIC_FILM
+    (void)different; // A uniform frame can be an intentional part of an authored film.
+#else
+    if (!different) return false; // Neither historical witness is a uniform image.
+#endif
     const std::string path = std::string(directory) + "/" + std::to_string(sample) + ".ppm";
     const auto file = CreateFileA(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,
                                   FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -547,6 +611,21 @@ bool captureNative(Player& player, const char* directory, std::uint32_t sample,
 int verifyNative(Player& player, nw::platform::Win32Window& window,
                  const Media& media, const char* directory) {
     const auto hwnd = static_cast<HWND>(window.NativeHandle());
+#ifdef NW_GENERIC_FILM
+    // Capture one authored midpoint per segment, not a reference demo's fixed ticks.
+    for (std::size_t segment=0; segment<kSegmentCount; ++segment) {
+        const auto start=segmentBegin(segment);
+        const auto sample=start+(segmentEnd(segment)-start)/2u;
+        if (!window.PumpMessages() || escape(hwnd)) return static_cast<int>(Status::PresentationFailed);
+        const auto code=present(player,hwnd,sample);
+        if (code!=Status::Success) return graphicsFailure(player,"native_frame",code,sample,segment);
+        if (!reportNative(player,hwnd,sample,media.loaded.package_sha256) ||
+            !captureNative(player,directory,sample,nullptr)) return static_cast<int>(Status::ComputeVerificationFailed);
+    }
+    const auto retired=player.shutdown();
+    if (retired != Status::Success) return static_cast<int>(retired);
+    std::printf("NW_FILM_VERIFY_NATIVE=success frames:%zu audio_endpoint:not_opened\n",kSegmentCount);
+#else
     constexpr std::array<std::uint32_t,2> samples{2'962'292u,10'121'165u};
     constexpr std::array<std::size_t,2> segments{5u,14u};
     for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -567,6 +646,7 @@ int verifyNative(Player& player, nw::platform::Win32Window& window,
     if (retired != Status::Success)
         return graphicsFailure(player,"native_shutdown",retired,samples.back(),segments.back());
     std::puts("NW21_VERIFY_NATIVE=success frames:2 audio_endpoint:not_opened");
+#endif
     return 0;
 }
 
@@ -1538,7 +1618,7 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media, 
         if (!QueryPerformanceFrequency(&qpcFrequency) || qpcFrequency.QuadPart<=0) return static_cast<int>(Status::ComputeVerificationFailed);
         history.reserve(262144u);
     }
-    cube::PlaybackCursor<Cue> cursor(kSchedule, scoreEnd, presentationEnd, media.closingCaption);
+    cube::PlaybackCursor<Cue> cursor(kSchedule, scoreEnd, presentationEnd, media.closingCaption, kGraphCoda);
     const auto first = cursor.plan(0);
     if (first.step != cube::Step::Frame)
         return static_cast<int>(Status::PackageValidationFailed);
@@ -1669,6 +1749,12 @@ int play(Player& player, nw::platform::Win32Window& window, const Media& media, 
 
 int main(int argc, char** argv) {
     const bool shippingCadence=kHeight==2160u && argc==2 && std::strcmp(argv[1],"--playback-cadence")==0;
+#ifdef NW_GENERIC_FILM
+    if (argc == 2 && std::strcmp(argv[1],"--verify-transport") == 0) {
+        Media media;
+        return loadMedia(media) ? verifyTransport(media) : static_cast<int>(Status::PackageValidationFailed);
+    }
+#endif
     const bool assetsOnly = argc == 2 && std::strcmp(argv[1], "--verify-assets") == 0;
     const bool graphics = (argc == 2 || argc == 3) && std::strcmp(argv[1], "--verify-graphics") == 0;
     const bool software = argc == 4 && std::strcmp(argv[3],"--allow-software-adapter") == 0;

@@ -1,0 +1,44 @@
+# Signal Lanterns: two source windows on one original procedural score.
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+  param rate 48000
+  param width 1920
+  param height 1080
+
+node clip_start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+
+node clip_amber nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "Amber pulse"
+  param production "lantern.production.json"
+  param duration 4800
+  param local_start 0
+  input previous clip_start.out
+
+node clip_cyan nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "Cyan echo"
+  param production "lantern.production.json"
+  param duration 4800
+  param local_start 4800
+  input previous clip_amber.out
+
+node title_start nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source "signal.song.json"
+  param sha256 "d9ad0c033a09fb8bf5facd05f63f448eda0aea7928c2ebfeef42f5f172a2376b"
+
+node compose nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clock clock.out
+  input clips clip_cyan.out
+  input titles title_start.out
+  input score score.out
+
+layout clock 0 0
+layout clip_start 0 110
+layout clip_amber 220 110
+layout clip_cyan 440 110
+layout title_start 0 220
+layout score 0 330
+layout compose 660 165

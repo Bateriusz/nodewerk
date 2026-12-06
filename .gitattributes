@@ -215,3 +215,6 @@ tests/test_nw23_*.py text eol=lf
 # NW-24 verifies the stock fitter/compiler source identities on every platform.
 tools/audio_trajectory.py text eol=lf
 tools/nw20/sopho_trajectory.py text eol=lf
+
+# Neutral whole-film CI verifies exact tracked project and score inputs.
+fixtures/whole_film/*.json text eol=lf

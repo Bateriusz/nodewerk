@@ -3472,7 +3472,7 @@ def export_film_composition(
                         requirements_digest=settings.requirements_digest)
     if (settings != supported or settings.requirements_digest not in ("", nwp.COMMON_REQUIREMENTS_DIGEST)
             or allow_test_payloads):
-        raise ExportError("whole-film export supports native Common settings and an optional byte ceiling; use the whole-film build target for the player")
+        raise ExportError("whole-film export supports native Common settings and an optional byte ceiling; export to a .exe on Windows for a standalone player")
     try:
         report = export_whole_film(document, output_directory, dxc=dxc_executable,
                      optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,

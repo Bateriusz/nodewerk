@@ -2103,10 +2103,11 @@ std::optional<FilmClock> FilmOverlayClock(const std::vector<std::uint8_t>& blob)
     const auto count = u(4), score = u(8), end = u(12), width = u(20), height = u(24);
     const bool known_extent = (width == 1920u && height == 1080u) ||
         (width == 2560u && height == 1440u) || (width == 3840u && height == 2160u);
-    if (u(0) != 0x31414643u || count > 100u || u(16) != count ||
+    if (u(0) != 0x31414643u || u(16) != count ||
         !score || score > end || end > 0xfffffffeu || !known_extent) return {};
     const FilmClock clock{score, end, width, height};
-    const std::size_t rows = count + (clock.HasCoda() ? 1u : 0u);
+    const std::size_t rows = static_cast<std::size_t>(count) + (clock.HasCoda() ? 1u : 0u);
+    if (rows > (blob.size() - header) / stride) return {};
     std::size_t cursor = header + rows * stride;
     if (cursor > blob.size()) return {};
     for (std::size_t i = 0; i < rows; ++i) {
@@ -3301,7 +3302,7 @@ bool ValidateCueFilm(const Package& package, bool& extended) {
     std::vector<std::size_t> starts;
     for (std::size_t i = 0; i < frame.size(); ++i)
         if (frame[i].opcode == "frame.select_cue") starts.push_back(i);
-    if (starts.empty() || starts.size() > 100 || starts.front() != 0 ||
+    if (starts.empty() || starts.front() != 0 ||
         package.capability.profile_id != kCommonProfileId || !package.history.empty() ||
         !package.release_checkpoints.empty() || package.root_signatures.size() != 1 ||
         package.root_signatures.front().root_signature_id != 1u) return false;

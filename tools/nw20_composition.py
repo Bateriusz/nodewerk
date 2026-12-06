@@ -51,7 +51,9 @@ def authored_duration(document):
         node = document.nodes[root.inputs["clips"][0]]
         coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
         end = int(_param(coda, "duration", 2*RATE)) if coda else 0
-        for _ in range(101):
+        seen = set()
+        while node.node_id not in seen:
+            seen.add(node.node_id)
             if node.operator_id == PREFIX+"clip_begin":
                 return end if end <= END_MAX else None
             if node.operator_id != PREFIX+"clip":
@@ -224,7 +226,6 @@ def read(document, *, observe_source=None):
         current = input_of(root, port)
         nodes = []
         while current.operator_id != PREFIX+kind+"_begin":
-            require(len(nodes)<100, f"too many {kind} nodes")
             allowed = ("title", "title_mirror") if kind == "title" else kind
             nodes.append(take(current, allowed))
             current = input_of(current, "previous")
@@ -253,7 +254,7 @@ def read(document, *, observe_source=None):
         end = cursor + length
         clips.append(Clip(node.node_id,label,target,cursor,end,offset,text,hashes))
         cursor = end
-    require(1 <= len(clips) <= 100, "composition needs 1 to 100 primary clips")
+    require(bool(clips), "composition needs at least one primary clip")
     titles, entries = [], {}
     for node in lane(root, "titles", "title"):
         if node.operator_id == PREFIX + "title_mirror":

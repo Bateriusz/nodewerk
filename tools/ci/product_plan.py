@@ -22,6 +22,14 @@ JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
         "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
 DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 NW23_PLAN_ROLE = "nw23.native-comparison.v1"
+WHOLE_FILM_JOB = "windows-whole-film-proof"
+WHOLE_FILM_ROLE = "whole-film-signal.v1"
+WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
+WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
+WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
+                            "tools/film_executable.py", "tools/film_pe.py",
+                            "shaders/cube/**", "shaders/nw20/**",
+                            "src/package/**", "src/player/**", "src/audio/**")
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
 RECONSTRUCTION_INPUTS = (
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "shaders/nw13/**", "shaders/nw17/**",
@@ -86,13 +94,18 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
         raise ValueError("invalid checkout identity or profile")
-    targets,native_inputs,cube=production_targets.resolve(paths)
+    # Neutral authored content does not broaden or replace historical products.
+    # Shared/runtime edits keep the old matrix and independently add the proof.
+    neutral_paths={p for p in paths if p!=production_targets.WHOLE_FILM_FIXTURE_DOC
+                   and _matches(p,WHOLE_FILM_ONLY)}
+    historical_paths=[p for p in paths if p not in neutral_paths]
+    targets,native_inputs,cube=production_targets.resolve(historical_paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
     cube_inputs=set(cube["inputs"]) if cube else set()
-    cube_only_paths={p for p in paths if cube and (p in cube_inputs or _matches(p,NW20_CUBE_ONLY))}
+    cube_only_paths={p for p in historical_paths if cube and (p in cube_inputs or _matches(p,NW20_CUBE_ONLY))}
     owned=target_inputs|cube_inputs|cube_only_paths
-    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=owned)
-    outside=[p for p in paths if p not in owned]
+    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=owned,neutral_paths=neutral_paths)
+    outside=[p for p in historical_paths if p not in owned]
     only_authored_or_docs=not outside or impact.classify(event,outside,impact.DEFAULT_MAP).docs_only
     fallback=bool(bad_diff or result.full_regression or result.fail_safe)
     ordinary_hits=set(paths)&target_inputs
@@ -112,7 +125,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
     )
     docs = result.docs_only and not bad_diff and not nw20_reference
-    if bad_diff or not docs and not scopes: scopes = set(impact.SCOPES)
+    if bad_diff or not docs and not scopes and not neutral_paths: scopes = set(impact.SCOPES)
     groups = {"portable": not docs, "cpu": "nw13" in scopes,
               "canonical": bool(scopes & {"nw07","nw08a","nw10","nw11"}),
               "studio": "nw08" in scopes, "geometry": "nw08a" in scopes,
@@ -146,6 +159,14 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
                 "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
                 "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
             groups[k] = True
+    whole_film = (event!="workflow_dispatch" or profile=="none") and (
+        bool(neutral_paths) or fallback or any(
+            _matches(p,NW20_CUBE_SHARED + WHOLE_FILM_PLAYER_INPUTS) for p in historical_paths
+        )
+    )
+    if whole_film:
+        groups["portable"] = True
+        docs = False
     # The whole-film CLI/native linker does not need the NW-07 executable
     # template. If the ordinary release producers are also selected, they
     # still prepare that template exactly once in this same Windows job.
@@ -158,7 +179,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         nw23_head and cube_player and cube.get("profiles")==list(production_targets.CUBE_EXTENTS)
     ) else None
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu",
-                 "windows-nw23-proof":comparison is not None})
+                 "windows-nw23-proof":comparison is not None, WHOLE_FILM_JOB:whole_film})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
@@ -286,6 +307,8 @@ def require_job(plan,needs,name):
             payloads.append(("nw23_input","nw23_input_id"))
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
+    elif name==WHOLE_FILM_JOB:
+        payloads.append(("signal","signal_id"))
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None
@@ -366,6 +389,8 @@ def main():
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
             print(f"Tested `{rev}` / tree `{tree}`; delivery `{plan['delivery']}`",file=f)
             for name,value in plan["groups"].items(): print(f"- {name}: {value}",file=f)
+            if plan["jobs"][WHOLE_FILM_JOB]:
+                print(f'- Whole-film proof: one native export of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}); hosted software only',file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
                 if 'profiles' in plan['cube_target']:
