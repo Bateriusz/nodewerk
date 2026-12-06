@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "manifest": "gargantua.song.json",
+  "frames": 21702113,
+  "nwas_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
+  "pcm_sha256": "d6cb06478efef3a46322b88c0bcf60c1011bbe71f0b897b4e022e23dacfe8e58"
+}

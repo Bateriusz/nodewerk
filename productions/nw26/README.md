@@ -54,3 +54,53 @@ These are editorial anchors on the existing music clock, not new events or sound
 | 10,362,720 | 215.890 | Closing phrase |
 | 10,770,720 | 224.390 | Last group and ringing decay |
 | 10,939,392 | 227.904 | End (exclusive) |
+
+
+## Listen, compare, and bind to the later sample
+
+Download the artifact named for the current PR head and attempt in the
+**Sample audio audition** check. The `nw26/` directory contains the complete
+lossless `candidate.wav`, these instructions and `receipt.json`. To locally
+compare against the separately held reference, use the [sample-accurate
+A/B procedure](../../docs/procedural-audio-cube-b.md#4-compare-at-the-same-loudness),
+with the same 48 kHz, half-open sample intervals on each arm:
+
+| Passage | Seconds | Start tick | Exclusive end tick |
+|---|---:|---:|---:|
+| Opening riff | 8–18 | 384,000 | 864,000 |
+| Fuller phrase | 54–64 | 2,592,000 | 3,072,000 |
+| High-energy return | 97–107 | 4,656,000 | 5,136,000 |
+| Lower-register groove | 140–150 | 6,720,000 | 7,200,000 |
+| Closing phrase | 216–226 | 10,368,000 | 10,848,000 |
+
+Use measured integrated LUFS to choose one constant gain per excerpt; retain
+at least 3 dB true-peak headroom on both arms and remeasure. Do not compare
+an independently peak-normalized reference against the unchanged quieter
+synthesis, and never put reference clips in Git or CI.
+
+Before matching, the 54–64 s excerpt measures −10.31 dBFS stereo RMS
+(reference) versus −19.34 (candidate). Its left/right Pearson correlation
+is 0.757 versus 0.783. At 216–226 s the figures are −10.96/−20.01 dBFS
+and 0.710/0.738. The fit keeps the clock and broad dynamics, but is somewhat
+quieter and more correlated in these passages. No source phase or discrete
+vocal/stem recording survives; formants, words, texture and transient decay
+must be judged by listening rather than inferred from the hashes. Two
+native offline renders on one Linux host took 3.82/3.72 seconds for the
+3,839,628-byte score (render process wall time, excluding compile, zero
+clips). Hosted receipt reports the actual runner timings; real-time
+Windows device/callback behavior is not established by this measurement.
+
+**Proposed picture mapping, not authored actions.** On the forward music
+clock, use the full riff at 399,360 for the teleport, the phrase at
+1,046,400 for the hotel entrance, and the contrast at 2,598,720 for the
+confrontation. The high-energy return at 4,667,520 could carry the slow,
+freeze and brief reverse of picture only. Let the independent escape land
+near 6,739,680 and the following reversal near 7,776,000. The phrase at
+10,362,720 can introduce the closing title, clear at 10,939,392. These
+are editorial proposals; they neither alter the score nor add sound effects.
+
+Keep `nw26.song.json` and its ten peer files side by side as composition assets
+near the future Studio `.nwgraph`. Set `nw.film.score@1.0.0`'s manifest asset
+and compiled NWAS4 digest (above), and wire its score output to the composition
+score input. Keep the final visual cut at the exclusive score endpoint. Do
+not use the legacy standalone song picker or bind to the raw NWAB bank digest.
