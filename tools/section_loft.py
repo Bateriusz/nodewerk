@@ -230,7 +230,55 @@ def storage_error(profile):
     return worst
 
 
-def prepare_scene(recipes,scene,epsilon):
+def _axis_scale_range(obj):
+    """Bound the *real shader lerp*, not just its authoring keys.
+
+    Orthogonal rotations have spectral norm one; for a TRS chain its maximum
+    inverse magnification is bounded by the product of reciprocal minimum
+    scale magnitudes. Crossing zero anywhere cannot satisfy this contract.
+    """
+    from film_wire_numeric import scale_segment_bounds
+    tr=obj.get('transform',{})
+    tracks=[t for t in obj.get('tracks',[]) if t.get('channel')=='transform.scale']
+    if not tracks:
+        vals=[abs(f32(float(v))) for v in tr.get('scale',(1,1,1))]
+        return min(vals),max(vals)
+    keys=tracks[0]['keys']
+    values=[tuple(f32(float(x)) for x in k['value']) for k in keys]
+    lo=min(abs(v) for row in values for v in row);hi=max(abs(v) for row in values for v in row)
+    for i,(k,nxt,a,b) in enumerate(zip(keys,keys[1:],values,values[1:]),start=1):
+        duration=nxt['tick']-k['tick']
+        mode=nxt.get('interpolation','linear')
+        if duration<=0 or mode=='step':continue
+        # The right-hand key selects the interpolation; only the terminal
+        # control is fetched directly instead of evaluating the preceding lerp.
+        last=duration-int(i==len(keys)-1)
+        for left,right in zip(a,b):
+            l,r=scale_segment_bounds(left,right,duration,last,mode=='smoothstep')
+            lo=min(lo,0 if l<=0<=r else min(abs(l),abs(r)));hi=max(hi,abs(l),abs(r))
+    return lo,hi
+
+
+def _ray_frame(obj,indexed,memo):
+    """World magnification, frame origin and inverse displacement/norm envelopes."""
+    parents=[];visited=set();p=obj
+    while p is not None and p['id'] not in memo:
+        if p['id'] in visited:raise ValueError('cyclic section object hierarchy')
+        visited.add(p['id']);parents.append(p)
+        p=indexed.get(p.get('parent')) if p.get('parent') is not None else None
+    scale,at,inv,bias=memo[p['id']] if p is not None else (1.,0.,1.,0.)
+    for parent in reversed(parents):
+        lo,hi=_axis_scale_range(parent)
+        motion=[parent.get('transform',{}).get('position',(0.,0.,0.))]
+        motion.extend(k['value'] for t in parent.get('tracks',[]) if t.get('channel')=='transform.position' for k in t['keys'])
+        pos=max(math.hypot(*v) for v in motion)
+        if not (math.isfinite(hi) and 0<lo<=hi):raise ValueError('section precision exceeds the selected hit epsilon under a singular scale interval')
+        at+=scale*pos;scale*=hi;inv/=lo;bias=(bias+pos)/lo
+        memo[parent['id']]=scale,at,inv,bias
+    return scale,at,inv,bias
+
+
+def prepare_scene(recipes,scene,epsilon,max_distance=None):
     """Numerical normalization of a direct standalone section solid; source nodes stay editable.
 
     When an unsafe offset belongs only to directly rendered translation-only
@@ -295,13 +343,13 @@ def prepare_scene(recipes,scene,epsilon):
     # A CSG transform around an otherwise small leaf can also force the marcher
     # to form absolute, coarse p coordinates before field evaluation. Check all
     # *actually used* roots/reachable operands, not an unused aggregate library.
-    from nw13_geometry import bounds_node
+    from nw13_geometry import bounds_node, field_lipschitz
     from geometry_dag import postorder
     indexed={o.get('id'):o for o in objects}
     checked_transforms=set()
     # Traverse only ancestors that really contain the leaf. Unrelated stock
     # geometry is not subject to this operator's precision contract.
-    box_cache={};contains={}
+    box_cache={};contains={};frames={};root_shape={}
     for o in objects:
         g=o.get('geometry')
         if not by_root.get(g):continue
@@ -321,3 +369,24 @@ def prepare_scene(recipes,scene,epsilon):
                 b=bounds_node(r);box_cache[key]=2*2.**-24*max(map(abs,(*b.minimum,*b.maximum)))
             if box_cache[key]>allowance:
                 raise ValueError(f"{g}: section precision exceeds the selected hit epsilon in evaluated geometry space; center its geometry transforms")
+        if max_distance is not None:
+            # The Common tracer advances absolute t from the transformed ray
+            # origin, even after its slab intersection. Bound the binary32
+            # distance scale, affine origin and p=origin+direction*t for
+            # any ray reaching this instance (primary, shadow or reflection).
+            scale,at,inv,bias=_ray_frame(o,indexed,frames)
+            if g not in root_shape:
+                box=bounds_node(recipes[g]).expanded(4*epsilon)
+                radius=math.hypot(*(max(abs(a),abs(b)) for a,b in zip(box.minimum,box.maximum)))
+                root_shape[g]=radius,field_lipschitz(recipes[g],box)
+            radius,lip=root_shape[g]
+            travel=inv*max_distance
+            world=at+scale*radius+max_distance
+            envelope=2.**-24*(8*travel+4*(inv*world+bias)+2*radius)
+            # A steep but representable contour can require tiny local steps.
+            # Around any valid pre-contact d>EPS, even the smallest allowed
+            # 0.95*d/L step must advance the binary32 absolute t.
+            spacing=2.**-23*travel
+            if (not math.isfinite(envelope) or envelope>epsilon/2 or
+                    spacing*lip>=.95*epsilon):
+                raise ValueError(f"{g}: section precision exceeds the selected hit epsilon for the transformed ray interval; reduce ray distance, center the frame, or bake object scale into local geometry")

@@ -290,3 +290,47 @@ def test_precision_loss_inside_composed_transform_is_not_silently_admitted():
     scene['objects'].append({'id':'fixture','transform':{'position':[131072,0,0]}})
     with pytest.raises(ValueError,match='transform hierarchy'):
         loft.prepare_scene({'solid':solid},scene,.0008)
+
+
+def test_transformed_ray_precision_includes_actual_scale_and_parent_track(tmp_path):
+    import copy
+    import section_loft_delivery as d
+    parent,report=d.rejected_source(tmp_path,d.TRANSFORM_SCALE)
+    assert report['diagnostic']=='invalid_geometry_precision'
+    child=parent.parent/proof.CONTROL.name
+    with pytest.raises(compiler.CompilerError) as err: compiler.load_graph(child)
+    assert 'transformed ray interval' in str(err.value.diagnostics)
+    src=proof.stage(tmp_path/'positive').parent/proof.CONTROL.name
+    edit=nw08_editor.GraphEditorSession.open(src);old=src.read_bytes()
+    node,=compiler._reachable_shader_roots(compiler.load_graph(src))
+    draw=json.loads(node.params['scene'][0]);head=draw['objects'][0]
+    # The same contour, under a representable minification, remains editable
+    # and goes through the real production admission / ray.
+    assert edit.set_parameter('vessel_sections','sections',['[[0,0,0,0.01,0.5],[1,0,0,0.01,0.5]]']).valid
+    head.setdefault('transform',{})['scale']=[.5,1,1]
+    assert edit.set_parameter(node.node_id,'scene',[json.dumps(draw)]).valid
+    edit.save(src);saved=src.read_bytes();assert saved!=old
+    doc=compiler.load_graph(src);n,=compiler._reachable_shader_roots(doc)
+    hit=film.FrameOracle(doc,n).renderer.trace((2,.5,0),(-1,0,0))
+    assert hit and abs(hit.position[0]-.005)<=.0008 and hit.normal==pytest.approx((1,0,0))
+    dcopy=copy.deepcopy(draw);o=dcopy['objects'][0]
+    par=copy.deepcopy(o);par['id']='parent_frame';par['transform']={'scale':[1,1,1]};o['parent']='parent_frame'
+    q=2**-16;par['tracks']=[dict(channel='transform.scale', value_type='vec3', keys=[
+        dict(tick=0,value=[1,1,1],interpolation='step'),dict(tick=2400,value=[q,1,1],interpolation='linear'),
+        dict(tick=4800,value=[1,1,1],interpolation='smoothstep')])]
+    dcopy['objects'].append(par)
+    r=edit.set_parameter(node.node_id,'scene',[json.dumps(dcopy)])
+    assert not r.valid and any(e['code']=='invalid_geometry_precision' for e in r.diagnostics)
+    edit.save(src)  # invalid atomic parameter edit was not installed
+    assert src.read_bytes()==saved
+
+
+def test_metric_step_resolves_near_contact_at_the_selected_ray_range():
+    import copy
+    # The same steep local lean, epsilon, coordinates and station precision;
+    # only reachable absolute ray-t changes. eps/L must advance in binary32.
+    r=recipe([[0,0,0,.1,.1],[.002,.08,0,.1,.1]])
+    sc={'objects':[{'id':'body','geometry':'solid'}]}
+    loft.prepare_scene({'solid':copy.deepcopy(r)},copy.deepcopy(sc),.0008,15)
+    with pytest.raises(ValueError,match='transformed ray interval'):
+        loft.prepare_scene({'solid':copy.deepcopy(r)},copy.deepcopy(sc),.0008,150)

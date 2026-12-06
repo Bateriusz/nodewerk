@@ -199,7 +199,8 @@ def section_scene_inputs(document,root):
     tree,recipes=graph_geometry(document,root)
     settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
     if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
-        geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]))
+        geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
+                                            float(settings["rendering"]["max_distance"]))
     return tree,recipes,settings,scene_doc
 
 

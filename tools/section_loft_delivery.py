@@ -125,6 +125,8 @@ def capture(directory,exe,reader):
 
 EDGE_TICKS={'taper':(0,7200),'offset':(0,),'thin-offset':(0,7200)}
 LONG_SLOPE='long-slope'
+TRANSFORM_SCALE='transformed-scale'
+REJECTED=(LONG_SLOPE,TRANSFORM_SCALE)
 EDGE_PIXELS=tuple((x,y) for y in (527,539,552) for x in (941,959,978))
 
 
@@ -139,6 +141,10 @@ def edge_source(child,case):
         v=131072;rx=.01 if case=='thin-offset' else .375;rows=[[v,v,v,rx,.5],[v+1,v,v,rx,.5]]
         scene['objects'][0]['transform']={'position':[-v,-v,-v]}
         views=(([0,.5,2.4],[0,.5,0]),([2,.5,0],[0,.5,0]))
+    elif case==TRANSFORM_SCALE:
+        rows=[[0,0,0,.01,.5],[1,0,0,.01,.5]]
+        scene['objects'][0]['transform']={'scale':[2**-16,1,1]}
+        views=(([2,.5,0],[0,.5,0]),([0,.5,2],[0,.5,0]))
     elif case==LONG_SLOPE:
         rows=[[-65536,-65536,0,.015625,.015625],[65536,65536,0,.015625,.015625]]
         views=(([2,0,0],[0,0,0]),([0,0,2],[0,0,0]))
@@ -170,8 +176,9 @@ def check_edge(pixels,ref,case,tick):
                 f'Common edge mismatch: {case}/{tick} at {x},{y}: returned {actual}, source {expected}')
 
 
-def rejected_source(tmp):
-    parent=stage(tmp/'long-slope-input');child=parent.parent/CONTROL.name;edge_source(child,LONG_SLOPE)
+def rejected_source(tmp,case=LONG_SLOPE):
+    require(case in REJECTED,'unknown rejection control')
+    parent=stage(tmp/(case+'-input'));child=parent.parent/CONTROL.name;edge_source(child,case)
     doc,errors=compiler.parse_graph_text(child.read_text(encoding='utf-8'),source_name=child.name)
     codes=[e['code'] for e in errors if 'section precision exceeds' in e.get('message','')]
     require(codes==['invalid_geometry_precision'],'unresolvable cross-section passed the authoring boundary')
@@ -200,20 +207,22 @@ def edge_proof(directory,dxc,reader):
                 raw,_=native_frame(reader,package,tick,tmp/f'{case}-{tick}')
                 pixels=edge_pixels(raw);check_edge(pixels,ref,case,tick);rows.append({'tick':tick,'pixels':pixels})
             results[case]=rows
-        parent,rejected=rejected_source(tmp);denied=tmp/'inadmissible.nwp'
-        proc=subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(parent),str(denied),
-                             '--dxc',dxc,'--cache-dir',str(tmp/'cache')],capture_output=True,timeout=120)
-        require(proc.returncode!=0 and not denied.exists() and
-                b'section precision exceeds' in proc.stdout+proc.stderr,'unresolvable closed-section export did not fail cleanly')
-        results[LONG_SLOPE]=rejected
+        for case in REJECTED:
+            parent,rejected=rejected_source(tmp,case);denied=tmp/(case+'.nwp')
+            proc=subprocess.run([sys.executable,str(ROOT/'tools/nodewerkc.py'),'export',str(parent),str(denied),
+                                 '--dxc',dxc,'--cache-dir',str(tmp/'cache')],capture_output=True,timeout=120)
+            require(proc.returncode!=0 and not denied.exists() and
+                    b'section precision exceeds' in proc.stdout+proc.stderr,'unresolvable closed-section export did not fail cleanly')
+            results[case]=rejected
     return results
 
 
 def verify_edges(directory,results):
-    require(isinstance(results,dict) and set(results)==set(EDGE_TICKS)|{LONG_SLOPE},'missing edge case')
+    require(isinstance(results,dict) and set(results)==set(EDGE_TICKS)|set(REJECTED),'missing edge case')
     with tempfile.TemporaryDirectory() as tmp:
         tmp=Path(tmp)
-        _,rejected=rejected_source(tmp);require(results[LONG_SLOPE]==rejected,'wrong rejected-source witness')
+        for case in REJECTED:
+            _,rejected=rejected_source(tmp,case);require(results[case]==rejected,'wrong rejected-source witness')
         for case,ticks in EDGE_TICKS.items():
             parent=stage(tmp/case);child=parent.parent/CONTROL.name;edge_source(child,case);ref=oracle(child)
             rebind(_load(directory/f'edge-{case}.nwp',16*1024**2),edge=case)
