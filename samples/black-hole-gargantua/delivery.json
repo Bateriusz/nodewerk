@@ -11,7 +11,7 @@
   "tools": [
     "build.ps1",
     "project.py",
-    "test_project.py"
+    "test_gargantua_project.py"
   ],
   "evidence": [
     "evidence/README.md",

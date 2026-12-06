@@ -39,6 +39,30 @@ graph. An unused/fabricated dependency as well as a missing peer fails the
 standard composer read-set comparison. The shipping job **never calls sample
 Python/PowerShell helpers**; they are editable documentation/source only.
 
+### Sample-owned portable tests
+
+Keep the sample's actual portable source tests beside its graph and list the
+test module in `delivery.json` under `tools`. Register the **exact** module
+path in the `release-samples` family of `ci/test-ownership.v1.json`. The current
+modules are Galloping Horse's `proofs_test.py`,
+Gargantua's `test_gargantua_project.py`, and Barbarella's
+`test_barbarella_project.py`. Give each suite a distinct module basename
+even when the directories differ: under ordinary pytest collection,
+two unrelated `test_project.py` files can conflict before any test runs.
+When testing a generic sibling such as `project.py`, load that exact file
+with an explicit sample-specific module name (for example via
+`importlib.util.spec_from_file_location`); do not rely on an unrelated
+suite's cached import.
+
+Run `python tools/ci/portable_tests.py` from the repository root with the
+portable job's native prerequisites. This collects and runs the tests with
+the rest of the portable suite and audits every node's unique owner and
+execution, not just selected test files. The permanent ownership regression
+still runs on main with no enrolled film samples. An unknown suite is an
+error, not a reason to ignore its directory. The Windows builder/verifier
+does not run sample test or helper sources, and its artifact gates are
+unchanged.
+
 Isolated sample or approved score edits select the corresponding enrolled
 film. Mixed changes take the union with independent ordinary products and
 audio auditions. Shared engine/toolchain/build changes, an unknown diff or

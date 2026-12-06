@@ -87,6 +87,114 @@ def read_film(path):
     return composition.read(doc)
 
 
+def dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+def delta(a, b):
+    return tuple(x-y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
+
+
+def unit(vector):
+    length = math.hypot(*vector)
+    need(length > 0 and math.isfinite(length), "degenerate canonical geometry or camera basis")
+    return tuple(v/length for v in vector)
+
+
+def canonical_camera(scene, extent):
+    """Check the complete picture, including motion between comparison frames."""
+    import nw13_scene as scene_api
+    start, end = BENCH, BENCH+5*RATE
+    shots = [s for s in scene.shots if s.start_tick <= start and s.end_tick > end]
+    need(len(shots) == 1, "canonical camera needs one unbroken shot")
+    shot, = shots
+    need(shot.transition == "cut" or shot.start_tick+shot.transition_ticks <= start,
+         "canonical camera must not be in a blended transition")
+    breaks = sorted({start, end} | {k.tick for track in (shot.position_track, shot.target_track)
+                                    if track is not None for k in track.keys if start < k.tick < end})
+    # Admitted tracks are monotone per component on every linear/smoothstep
+    # segment, or use one fixed value until a step. Interior probes also
+    # observe either side of any step or duplicate-tick boundary.
+    probes = {a+(b-a)*t for a, b in zip(breaks,breaks[1:]) for t in (1/3,2/3)}
+    camera = scene_api.camera_state(scene,start)
+    ticks = probes | set(breaks) | set(range(start,end+1,2000))
+    need(all(scene_api.camera_state(scene,t) == camera for t in ticks),
+         "canonical camera pose or optics changed")
+    need(math.isclose(camera.aspect,extent[0]/extent[1],rel_tol=0,abs_tol=1e-8),
+         "canonical camera aspect does not match the active picture")
+    return camera
+
+
+def static_geometry(scene, recipes, name, operator):
+    """Return a real primitive and its supported static world transform.
+
+    The canonical analytic fit does not estimate an animated or constructive
+    silhouette from a bounding box. Fail closed if its supported input shape
+    and transform stack no longer describe the picture being checked.
+    """
+    import nw13_scene as scene_api
+    obj = scene.objects.get(name)
+    need(obj is not None, f"missing canonical object {name}")
+    recipe = recipes[obj.geometry]
+    need(recipe["operator"] == operator and not recipe["children"],
+         f"unsupported canonical primitive for {name}: {recipe['operator']}")
+    owner = obj
+    while owner is not None:
+        need(not owner.tracks, f"unsupported animated canonical transform for {name}")
+        owner = scene.objects[owner.parent] if owner.parent is not None else None
+    matrix = scene_api.world_matrix(scene,name,BENCH)
+    origin = scene_api.transform_point(matrix,(0,0,0))
+    axes = tuple(tuple(matrix[row][col] for row in range(3)) for col in range(3))
+    return recipe["parameters"], origin, axes
+
+
+def canonical_optics(scene, recipes, camera):
+    parameters, center, axes = static_geometry(scene,recipes,"shadow","nw.geom.sphere")
+    spans = [math.hypot(*axis) for axis in axes]
+    basis = [unit(axis) for axis in axes]
+    need(all(math.isclose(r,spans[0],rel_tol=1e-8) for r in spans[1:]) and
+         all(abs(dot(basis[i],basis[j])) < 1e-8 for i,j in ((0,1),(0,2),(1,2))),
+         "canonical shadow needs uniform scale and no shear")
+    radius = parameters["radius"]*spans[0]
+
+    # The authored foreground disk comprises ordinary toruses whose local
+    # plane is XZ. Cross transformed Z and X tangents to obtain its oriented
+    # normal even under the nonuniform thickness scale. Derive and verify
+    # their common plane instead of assuming world Y or using the lensed arcs.
+    rings = sorted(name for name in scene.objects if name.startswith("disk-bed-"))
+    need(len(rings) >= 2, "missing canonical foreground disk rings")
+    normals, first_x = [], None
+    for name in rings:
+        _, disk_center, (x, _, z) = static_geometry(scene,recipes,name,"nw.geom.torus")
+        need(math.dist(center,disk_center) <= 1e-8,
+             "canonical disk is not centered on the measured shadow")
+        normals.append(unit(cross(z,x)))
+        if first_x is None:first_x = unit(x)
+    normal = normals[0]
+    need(all(math.dist(n,normal) <= 1e-8 for n in normals),
+         "canonical foreground disk rings are not coplanar")
+    right = unit(cross(camera.forward,camera.up))
+    need(abs(dot(right,normal)) <= 1e-8 and dot(camera.up,normal) > 0,
+         "canonical camera roll makes the foreground disk non-horizontal")
+
+    eye = delta(camera.position,center)
+    distance = math.hypot(*eye)
+    need(radius > 0 and camera.near < distance-radius and distance+radius < camera.far,
+         "canonical shadow is clipped or the eye is inside it")
+    direction = unit(eye)
+    need(math.dist(camera.forward,tuple(-v for v in direction)) <= 1e-8,
+         "canonical camera must center the measured shadow")
+    diameter = math.tan(math.asin(radius/distance))/math.tan(math.radians(camera.fov_degrees/2))
+    inc = math.degrees(math.asin(max(-1,min(1,dot(direction,normal)))))
+    need(.275 < diameter < .285, "wrong canonical shadow scale")
+    need(5 <= inc <= 8, "wrong canonical disk inclination")
+    return diameter, inc, radius, center, normal, first_x
+
+
 def inspect(path):
     import nw03_compiler as compiler
     import nw13_film
@@ -103,22 +211,17 @@ def inspect(path):
     (_, recipes, _, scene, settings, emitter), dispatch, _ = nw13_film.admit_film(child, root)
     need(emitter is None and dispatch.extent == (1920,1080), "wrong raster or stateful child")
     need(sorted(c["tick"] for c in scene.cues) == LANDMARKS, "visual accents do not match NW-25")
-    keys = [scene_api.camera_state(scene,BENCH+i*2000) for i in range(121)]
-    need(all(k.position == keys[0].position and k.target == keys[0].target for k in keys),
-         "canonical camera moved")
-    camera = keys[0]
-    distance = math.dist(camera.position, (0,0,0))
-    diameter = math.tan(math.asin(1/distance))/math.tan(math.radians(camera.fov_degrees/2))
-    inc = math.degrees(math.asin(camera.position[1]/distance))
-    need(.275 < diameter < .285 and 5 <= inc <= 8, "wrong shadow scale/inclination")
+    camera = canonical_camera(scene,dispatch.extent)
+    diameter, inc, radius, center, normal, disk_x = canonical_optics(scene,recipes,camera)
+    disk_z = cross(disk_x,normal)
     # Use a recognisable tip of a real, nonuniform emissive arc, after all
     # authored parent and local transforms. Sum signed adjacent angular changes
     # so branch cuts cannot masquerade as a slow motion / whole-turn result.
     angles = []
     for i in range(121):
         m = scene_api.world_matrix(scene,"plasma-00",BENCH+i*2000)
-        x, _, z = scene_api.transform_point(m,(1.20,0.,0.))
-        angles.append(math.degrees(math.atan2(-z,x)))
+        point = delta(scene_api.transform_point(m,(1.20,0.,0.)),center)
+        angles.append(math.degrees(math.atan2(-dot(disk_z,point),dot(disk_x,point))))
     sweep = sum((b-a+180)%360-180 for a,b in zip(angles,angles[1:]))
     need(abs(sweep-160.) < .01, "measured world-space marker speed differs from 32 deg/s")
     need(scene_api.camera_state(scene,LANDMARKS[3]).position != camera.position,
@@ -128,7 +231,8 @@ def inspect(path):
                 final_exclusive_tick=film.end, silent_tail_frames=film.end-film.score_end,
                 score_sha256=sha(film.score), cue_ticks=LANDMARKS, canonical_start=BENCH,
                 canonical_end_exclusive=BENCH+5*RATE, silhouette_fraction=diameter,
-                inclination_degrees=inc, tracked_feature="plasma-00", angular_travel_degrees=sweep,
+                inclination_degrees=inc, shadow_radius=radius, shadow_center=center, disk_normal=normal,
+                camera_fov_degrees=camera.fov_degrees, tracked_feature="plasma-00", angular_travel_degrees=sweep,
                 angular_speed_degrees_per_second=sweep/5)
 
 

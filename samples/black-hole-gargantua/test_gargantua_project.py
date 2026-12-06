@@ -31,6 +31,10 @@ class Gargantua(unittest.TestCase):
         report=project.inspect(self.graph)
         self.assertAlmostEqual(report["angular_travel_degrees"],160)
         self.assertAlmostEqual(report["silhouette_fraction"],.28,5)
+        self.assertAlmostEqual(report["inclination_degrees"],6.5,5)
+        self.assertEqual(report["shadow_radius"],1.)
+        self.assertEqual(report["shadow_center"],(0.,0.,0.))
+        self.assertEqual(report["disk_normal"],(0.,1.,0.))
         self.assertEqual(self.film.score[:4],b"NWAS")
         self.assertEqual((self.film.score_end,self.film.end),(21702113,21702113))
 
@@ -100,6 +104,75 @@ class Gargantua(unittest.TestCase):
             with patch.object(project,"REPO",root/"other-sdk"), patch.object(project,"HERE",self.folder):
                 graph=project.prepare(root/"restaged")
             self.assertEqual(project.read_film(graph).score,self.film.score)
+
+    def check_saved_optical_edit(self, *, radius=None, edit=None, rejection=None):
+        path=self.folder/"horizon.nwgraph"
+        original=path.read_bytes()
+        try:
+            session=editor.GraphEditorSession.open(path)
+            if radius is not None:
+                self.assertTrue(session.set_parameter("shadow-sphere","radius",str(radius)).valid)
+            if edit is not None:
+                raw=json.loads(session.document.nodes["film"].params["scene"][0])
+                edit(raw)
+                self.assertTrue(session.set_parameter("film","scene",[json.dumps(raw)]).valid)
+            session.save(path)
+            self.assertNotEqual(path.read_bytes(),original)
+            reopened=editor.GraphEditorSession.open(self.graph)
+            self.assertEqual(composition.read(reopened.document).score,self.film.score)
+            if rejection is not None:
+                with self.assertRaisesRegex(ValueError,rejection):project.inspect(self.graph)
+            else:
+                return project.inspect(self.graph)
+        finally:path.write_bytes(original)
+
+    def test_canonical_optics_measure_admitted_shadow_radius_and_world_transform(self):
+        def shadow(scene):
+            return next(o for o in scene["objects"] if o["id"]=="shadow")
+        cases = (
+            ({"radius":.65},"wrong canonical shadow scale"),
+            ({"edit":lambda s:shadow(s)["transform"].update(scale=[.65]*3)},"wrong canonical shadow scale"),
+            ({"edit":lambda s:shadow(s)["transform"].update(scale=[1.,.65,1.])},"uniform scale"),
+            ({"edit":lambda s:shadow(s)["transform"].update(position=[.2,0.,0.])},"not centered"),
+            ({"edit":lambda s:shadow(s).update(geometry="rim")},"unsupported canonical primitive"),
+        )
+        for params, rejection in cases:
+            with self.subTest(rejection=rejection):
+                self.check_saved_optical_edit(**params,rejection=rejection)
+        # Reparameterizing the same supported sphere preserves the true
+        # world radius. A validator pinned to the original knobs cannot pass.
+        report=self.check_saved_optical_edit(radius=.5,
+                    edit=lambda s:shadow(s)["transform"].update(scale=[2.]*3))
+        self.assertAlmostEqual(report["silhouette_fraction"],.28,5)
+        self.assertEqual(report["shadow_radius"],1.)
+
+    def test_canonical_optics_follow_actual_disk_plane_not_world_up(self):
+        def tilt(scene, degrees, only_first=False):
+            for o in scene["objects"]:
+                if o["id"].startswith("disk-bed-"):
+                    o["transform"]["rotation"][0]+=degrees
+                    if only_first:break
+        self.check_saved_optical_edit(edit=lambda s:tilt(s,3.),rejection="wrong canonical disk inclination")
+        self.check_saved_optical_edit(edit=lambda s:tilt(s,1.,True),rejection="not coplanar")
+
+    def test_canonical_camera_detects_subframe_motion_and_changed_optics(self):
+        def shot(scene):
+            return scene["cameras"][0]["shots"][0]
+        def subframe(scene):
+            # Neither changed key lands on a 24-fps comparison boundary.
+            position=shot(scene)["position_track"]["keys"]
+            bump=dict(position[2],tick=project.BENCH+200,value=[.15,1.2494377,10.9661737])
+            restore=dict(position[2],tick=project.BENCH+400)
+            position[3:3]=[bump,restore]
+        for edit, rejection in (
+            (subframe,"canonical camera pose or optics changed"),
+            (lambda s:shot(s).update(up=[.16,1.,0.]),"camera roll"),
+            (lambda s:shot(s)["projection"].update(aspect=1.6),"camera aspect"),
+            (lambda s:shot(s)["projection"].update(fov_degrees=28.),"wrong canonical shadow scale"),
+            (lambda s:shot(s)["projection"].update(near=10.2),"shadow is clipped"),
+        ):
+            with self.subTest(rejection=rejection):
+                self.check_saved_optical_edit(edit=edit,rejection=rejection)
 
     def test_prepare_does_not_replace_an_edit(self):
         target=self.folder/"horizon.nwgraph"
