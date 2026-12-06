@@ -1,0 +1,45 @@
+{
+  "format": "nw30.authoring-verification.v1",
+  "scope": "Real Linux DXIL/NWP, Studio editor model, CPU reference images, and native audio; not Windows EXE, real-time capture, or hardware timing.",
+  "sample_base": "9d7edfca466e71876625b5d4147e2e75a5b57c4b",
+  "linked_graph_integration": "22ed58046da8259a837c55e0a8b727d2f387f603",
+  "dxc": "Microsoft Linux v1.8.2407 (version banner libdxcompiler.so:1.8(dev;4662-416fab6b); allow-unpinned-dxc on Linux only)",
+  "dxc_archive_sha256": "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562733112a499ea1195c",
+  "roundtrip": "Change a character costume transform, bronze roughness, head key, independent-exit cue +800 samples, and first shot FOV 49 to 41 through GraphEditorSession; save/reopen, export intact parent with CLI and Studio; restore source then repeat.",
+  "output": {
+    "intact": {
+      "nwp": "dabffc90a0bb32107952ff805d5255a6838747560ce1ed726e0d2f01e931209f",
+      "bytes": 4203528,
+      "scene": "8597a625342535862d2a197dca9451e504bb52ebbec29401a2d155cd438de72f",
+      "fov": 49.0,
+      "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
+    },
+    "edited": {
+      "nwp": "10c668f464a30b6d467a5d7a67a90a85fc3488b57c6f977db29d024b6d37b76f",
+      "bytes": 4203528,
+      "scene": "0e819246ff0a27fbbedf38cca3fef8add41bc5944122d43e9ee2f87fa2b95ad8",
+      "fov": 41.0,
+      "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
+    },
+    "restored": {
+      "nwp": "dabffc90a0bb32107952ff805d5255a6838747560ce1ed726e0d2f01e931209f",
+      "bytes": 4203528,
+      "scene": "8597a625342535862d2a197dca9451e504bb52ebbec29401a2d155cd438de72f",
+      "fov": 49.0,
+      "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
+    }
+  },
+  "audio_native": {
+    "format": "stereo PCM16LE",
+    "sample_rate": 48000,
+    "sample_frames": 10939392,
+    "clipped_samples": 0,
+    "pcm_sha256": "34ef0d0120b7d4a61a60868195bcbc96646298fba19a9c5acd6320c6e0807f02"
+  },
+  "visual_evidence": {
+    "storyboard.png": "97cb83d6e13997aa949626c560cfdfda9fa80c5d7238bc66720ac51a38649f06",
+    "motion.gif": "317e25364feb93911925907cd9312d799389a9229c339a5e8f1b57f77f372da5"
+  },
+  "generic_export_integration": "442574196060c71c92bacfad44b78ebbe16fd821",
+  "comparisons": "For intact, edited, and restored samples Studio and CLI each produced byte-identical NWP. No historical film player or shader branch used in the combined portable export."
+}
