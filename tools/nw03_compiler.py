@@ -3664,7 +3664,7 @@ def compile_package(
                 report = export_whole_film(document, directory, dxc=dxc_executable,
                          cache_dir=cache_dir, optimization=optimization,
                          allow_unpinned_dxc=allow_unpinned_dxc)
-                _atomic_write(output_path, (directory / "the_cube.nwp").read_bytes())
+                _atomic_write(output_path, (directory / report["package_file"]).read_bytes())
             if report_path is not None:
                 _atomic_write(Path(report_path), (json.dumps(report, indent=2, sort_keys=True) + "\n").encode())
             return report

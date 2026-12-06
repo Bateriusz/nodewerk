@@ -368,11 +368,27 @@ def command_export(args: argparse.Namespace) -> int:
                 requested_output.stem + ".export"
             )
             requested_file = requested_output
-        if (requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest:
+        film_exe = False
+        if (requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest or args.film_build_dir:
             import nw20_composition
-            if nw20_composition.is_composition(nw03_compiler.load_graph(args.graph)):
-                raise nw05_export.ExportError(
-                    "whole-film export produces one native .nwp; build the whole-film player target for the Windows executable, not a generic template or link manifest")
+            is_film = nw20_composition.is_composition(nw03_compiler.load_graph(args.graph))
+            if is_film and args.link_manifest:
+                raise nw05_export.ExportError("whole films carry composition.json; single-scene link manifests are not applicable")
+            film_exe = bool(is_film and requested_file and requested_file.suffix.lower() == ".exe")
+            if args.film_build_dir and not film_exe:
+                raise nw05_export.ExportError("--film-build-dir requires a whole-film .exe output")
+        options = dict(settings=settings, dxc_executable=args.dxc, optimization=args.optimization,
+                       cache_dir=args.cache_dir, allow_unpinned_dxc=args.allow_unpinned_dxc,
+                       allow_test_payloads=args.allow_test_payloads, allocation_query=allocation_query,
+                       adapter_identity=args.adapter_identity, composition_render_profile=args.render_profile)
+        if film_exe:
+            import film_executable
+            report = film_executable.link(args.graph, requested_file, artifact_directory,
+                        build_directory=args.film_build_dir, export_options=options, report_path=args.report)
+            _emit({"ok": True,"valid": True,"output_directory": str(artifact_directory),
+                   "artifact": str(requested_file),"common_artifact_key": report["package_sha256"],
+                   "artifacts": [nwp_package.COMMON_PROFILE_ID],"report": report})
+            return 0
         if (
             requested_file is not None
             and requested_file.suffix.lower() == ".exe"
@@ -386,20 +402,7 @@ def command_export(args: argparse.Namespace) -> int:
                 stream=sys.stderr,
             )
             return 1
-        result = nw05_export.export_graph(
-            args.graph,
-            artifact_directory,
-            settings=settings,
-            report_path=args.report,
-            dxc_executable=args.dxc,
-            optimization=args.optimization,
-            cache_dir=args.cache_dir,
-            allow_unpinned_dxc=args.allow_unpinned_dxc,
-            allow_test_payloads=args.allow_test_payloads,
-            allocation_query=allocation_query,
-            adapter_identity=args.adapter_identity,
-            composition_render_profile=args.render_profile,
-        )
+        result = nw05_export.export_graph(args.graph,artifact_directory,report_path=args.report,**options)
     except (nw05_export.ExportError, nw03_compiler.CompilerError) as exc:
         payload = _error_payload(str(exc), getattr(exc, "diagnostics", []))
         payload["dependency_path"] = getattr(exc, "dependency_path", [])
@@ -409,7 +412,7 @@ def command_export(args: argparse.Namespace) -> int:
         _emit(_error_payload(f"export failed: {exc}"), stream=sys.stderr)
         return 1
     if result.report.get("delivery_state") == "whole-film-package":
-        package = Path(result.output_directory) / "the_cube.nwp"
+        package = Path(result.output_directory) / result.report["package_file"]
         if requested_file is not None:
             # Just like normal explicit-file exports, leave the build inputs in
             # their export directory and write the requested distributable.
@@ -612,6 +615,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--optimization", default="O2", choices=["O0", "O1", "O2", "O3"]
     )
     export.add_argument("--cache-dir", help="content-addressed shader cache")
+    export.add_argument("--film-build-dir", help="optional reusable Windows CMake build directory for a whole-film EXE")
     export.add_argument("--render-profile", choices=("1080p", "1440p", "2160p"),
                         help="native whole-film output raster (default: 1080p)")
     export.add_argument("--allow-unpinned-dxc", action="store_true")

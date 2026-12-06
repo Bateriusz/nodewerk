@@ -114,6 +114,14 @@
       "additional_inputs": []
     }
   },
+  "whole_film_fixture_inputs": [
+    "fixtures/whole_film/lantern.geometry.json",
+    "fixtures/whole_film/lantern.production.json",
+    "fixtures/whole_film/lantern.scene.json",
+    "fixtures/whole_film/signal.nwgraph",
+    "fixtures/whole_film/signal.song.json",
+    "fixtures/whole_film/sopho-b-control-00.json"
+  ],
   "reference_sources": [
     "productions/nw24/README.md",
     "productions/nw24/audition.v1.json",

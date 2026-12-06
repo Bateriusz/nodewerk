@@ -1,0 +1,17 @@
+{
+  "format": "nw20.procedural-trajectory-score",
+  "version": 1,
+  "duration_ticks": 9600,
+  "tick_rate_hz": 48000,
+  "bank_sha256": "ec7c41a8eae98ad0bbe026e6586936bf9eda77619b4a1d235d9ec5e38959998b",
+  "bands": [
+    [
+      200,
+      400
+    ]
+  ],
+  "blocks": [
+    "sopho-b-control-00.json"
+  ],
+  "attribution": "Original synthesized tones for the Signal Lanterns regression fixture."
+}

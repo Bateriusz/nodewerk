@@ -1901,6 +1901,62 @@ jobs:
     permissions:
       contents: read
       actions: read
+  windows-whole-film-proof:
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      signal: ${{ steps.signal.outputs.digest }}
+      signal_id: ${{ steps.uploaded_signal.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify exact planned source and authored inputs before setup
+      run: python tools/ci/whole_film_proof.py preflight
+    - uses: ./.github/actions/windows-build
+    - name: Export one authored Signal player with pinned DXC and Release Ninja
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph build/signal-export/signal.exe --dxc $dxc --film-build-dir build/signal-ninja
+        exit $LASTEXITCODE
+    - name: Verify PE resource and run bounded positive and negative native checks
+      shell: powershell
+      run: |
+        if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+          throw "Expected Windows PowerShell 5.1 for Signal delivery"
+        }
+        python tools/ci/whole_film_proof.py stage --player build/signal-export/signal.exe --directory build/signal-proof --build-tree build/signal-ninja
+        exit $LASTEXITCODE
+    - name: Bind verified Signal evidence to this plan and attempt
+      id: signal
+      run: python tools/ci/payload.py seal whole-film-signal.v1 build/signal-proof
+    - name: Recheck the staged artifact's inventory and evidence before upload
+      run: python tools/ci/whole_film_proof.py verify --directory build/signal-proof
+    - uses: actions/upload-artifact@v4
+      id: uploaded_signal
+      with:
+        name: ${{ format('signal-whole-film-{0}-{1}', fromJSON(needs.plan.outputs.plan).revision, github.run_attempt) }}
+        path: build/signal-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Acknowledge exact successful Signal proof
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof
   windows-film:
     needs:
     - plan
@@ -3047,6 +3103,7 @@ jobs:
     - cpu-reference
     - windows-production
     - windows-nw23-proof
+    - windows-whole-film-proof
     - windows-authoring
     - windows-film
     - windows-native-proofs
@@ -3092,11 +3149,15 @@ jobs:
         if [[ "$HISTORICAL_NW23_SKIP" == 'true' ]]; then
           export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-nw23-proof")["result"]=="skipped"; print(json.dumps(value))')"
         fi
+        if [[ "$HISTORICAL_WHOLE_FILM_SKIP" == 'true' ]]; then
+          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-whole-film-proof")["result"]=="skipped"; print(json.dumps(value))')"
+        fi
         python tools/ci/product_plan.py verdict
       env:
         NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
+        HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
     - uses: actions/download-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -3178,5 +3239,19 @@ jobs:
       env:
         EXPECTED: ${{ needs.windows-nw23-proof.outputs.comparison }}
       run: python tools/nw23_dxr.py bundle-receipt --bundle build/delivered-nw23-comparison --expected "$EXPECTED" --ordinary build/delivered-profiles
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.signal_id }}
+        path: build/delivered-signal
+        merge-multiple: true
+    - name: Independently decode and authenticate the exact Signal proof
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.signal }}
+      run: |
+        python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
+        python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check

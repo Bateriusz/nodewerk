@@ -3,6 +3,7 @@
   "description": "Repository-owned dependency-aware CI routing map. Unknown paths fail safe to all scopes.",
   "docs_patterns": [
     "README.md",
+    "fixtures/whole_film/README.md",
     "AGENTS.md",
     "docs/**/*.md",
     "docs/*.md",

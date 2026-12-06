@@ -136,6 +136,7 @@ int run() {
     static_assert(cube::ValidTimeline(view, 40, 40));
     static_assert(!cube::ValidTimeline(view, 40, 39));
     static_assert(!cube::ValidTimeline(view, 40, 41));
+    static_assert(cube::ValidTimeline(view, 40, 41, true));
     static_assert(paired.valid(40) && !paired.valid(38));
     static_assert(!paired.clearly_visible(31) && paired.clearly_visible(33) &&
                   paired.clearly_visible(38) && !paired.clearly_visible(39));

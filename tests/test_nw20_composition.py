@@ -155,9 +155,9 @@ def test_studio_and_cli_export_receive_the_same_edited_whole_graph(tmp_path, mon
         directory=Path(output_directory)
         directory.mkdir(parents=True,exist_ok=True)
         payload=("front-end-seam-only:"+film.digest).encode()
-        (directory/"the_cube.nwp").write_bytes(payload)
+        (directory/"film.nwp").write_bytes(payload)
         return {"ok":True,"format":"nwgraph.film-composition-export",
-                "delivery_state":"whole-film-package","package_bytes":len(payload),
+                "delivery_state":"whole-film-package","package_file":"film.nwp","package_bytes":len(payload),
                 "package_sha256":sha256(payload).hexdigest(),"executable_bytes":0,
                 "clip_count":len(film.clips),"title_count":len(film.titles)}
     monkeypatch.setattr(nw20_whole_film,"export",record_export)
@@ -193,14 +193,15 @@ def test_studio_and_cli_export_receive_the_same_edited_whole_graph(tmp_path, mon
     with redirect_stdout(output):
         assert nodewerkc.main(["export",str(saved),str(requested)])==0
     assert json.loads(output.getvalue())["report"]["delivery_state"]=="whole-film-package"
-    assert requested.read_bytes()==(tmp_path/"gui/the_cube.nwp").read_bytes()
+    assert requested.read_bytes()==(tmp_path/"gui/film.nwp").read_bytes()
     assert len(calls)==2 and calls[0][0]==calls[1][0]
     film=calls[0][0]
     assert [(clip.start,clip.end,clip.local_start) for clip in film.clips]==[
         (0,5700,0),(5700,12000,475)]
     assert film.end==92500 and film.credit=="Scratch edit"
     assert len(film.titles)==1 and film.titles[0].start==350
-    assert nodewerkc.main(["export",str(saved),str(tmp_path/"invalid.exe")])==1
+    assert nodewerkc.main(["export",str(saved),str(tmp_path/"invalid.exe"),
+                            "--link-manifest",str(tmp_path/"wrong-single-scene.json")])==1
     assert len(calls)==2
     # Lower-level .nwp compilation shares the same whole-program seam too;
     # neither calls an individual scene target. Its real DXC/decoder proof is

@@ -61,9 +61,9 @@ constexpr bool PreferMonitor(MonitorViewport a, MonitorViewport b) noexcept {
 
 template<class Cue>
 constexpr bool ValidTimeline(std::span<const Cue> cueSchedule, std::uint32_t audioEndTick,
-                             std::uint32_t filmEndTick) noexcept {
+                             std::uint32_t filmEndTick, bool authoredCoda = false) noexcept {
     if (cueSchedule.empty() || audioEndTick == 0 || filmEndTick < audioEndTick ||
-        (filmEndTick != audioEndTick && filmEndTick - audioEndTick != kSilentCodaTicks)) return false;
+        (!authoredCoda && filmEndTick != audioEndTick && filmEndTick-audioEndTick != kSilentCodaTicks)) return false;
     std::uint32_t expected = 0;
     for (const auto& cue : cueSchedule) {
         if (cue.resource != kWholeFilmResource || !cue.name || !*cue.name ||
@@ -152,9 +152,9 @@ class PlaybackCursor {
 public:
     constexpr PlaybackCursor(std::span<const Cue> cueSchedule, std::uint32_t audioEndTick,
                              std::uint32_t filmEndTick,
-                             std::optional<CaptionExposure> closing = {}) noexcept
+                             std::optional<CaptionExposure> closing = {}, bool authoredCoda = false) noexcept
         : cues_(cueSchedule), scoreEnd_(audioEndTick), presentationEnd_(filmEndTick),
-          exposure_(closing), valid_(ValidTimeline(cueSchedule, audioEndTick, filmEndTick) &&
+          exposure_(closing), valid_(ValidTimeline(cueSchedule, audioEndTick, filmEndTick, authoredCoda) &&
                                      (!closing || closing->valid(audioEndTick))) {}
 
     // Select using the real global audio sample. Never issue an old sample to
@@ -179,7 +179,7 @@ public:
         if (sample >= scoreEnd_) {
             local = static_cast<std::uint32_t>(sample - scoreEnd_);
         } else {
-            // Fixed production bound (15 clips); binary search preserves the
+            // Binary search over the authored schedule preserves the
             // same half-open interval rule for edited cue boundaries.
             std::size_t lo = 0, hi = count;
             while (lo < hi) {

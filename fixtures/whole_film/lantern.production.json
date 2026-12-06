@@ -1,0 +1,22 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "whole_film.lantern",
+  "title": "Signal Lanterns",
+  "graph": "fixtures/whole_film/lantern.nwgraph",
+  "geometry": "fixtures/whole_film/lantern.geometry.json",
+  "scene": "fixtures/whole_film/lantern.scene.json",
+  "song": "fixtures/whole_film/lantern.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 12,
+    "max_distance": 10,
+    "epsilon": 0.002,
+    "shadows": false,
+    "reflection_bounces": 0,
+    "miss_radiance": [0.008, 0.011, 0.017]
+  }
+}

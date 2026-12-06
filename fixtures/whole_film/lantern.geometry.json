@@ -1,0 +1,10 @@
+{
+  "format": "nw13.geometry",
+  "schema_version": 1,
+  "root": {
+    "id": "orb",
+    "operator": "nw.geom.sphere",
+    "version": "1.0.0",
+    "parameters": {"radius": 0.6}
+  }
+}

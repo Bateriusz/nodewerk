@@ -1314,7 +1314,7 @@ def test_whole_film_preview_rejects_unbound_artifact_and_other_mode(tmp_path, mo
         (directory / "the_cube.nwp").write_bytes(data)
         return nw05_export.ExportResult(str(directory), settings, {}, {
             "format": "nwgraph.film-composition-export", "native_packages": 1,
-            "standalone_cue_builds": 0, "package_bytes": len(data), "package_sha256": "0"*64,
+            "standalone_cue_builds": 0, "package_file": "the_cube.nwp", "package_bytes": len(data), "package_sha256": "0"*64,
         }, "0"*64)
 
     monkeypatch.setattr(nw05_export, "export_film_composition", wrong_digest)
@@ -1415,7 +1415,7 @@ def test_whole_film_preview_revalidates_exact_peer_bytes(tmp_path, monkeypatch):
         changed_key, changed, _ = backend._ensure_bundle(app.session.document, width=1920, height=1080)
         assert changed_key != verification_key and changed.sources_match(app.session.document)
         actions.export_to(tmp_path / "ordinary")
-        assert draws[2][0].read_bytes() == (tmp_path / "ordinary/the_cube.nwp").read_bytes()
+        assert draws[2][0].read_bytes() == (tmp_path / "ordinary/film.nwp").read_bytes()
         assert app.session.semantic_digest == graph_key and graph.read_bytes() == start
 
         # A missing consumed peer cannot use the old valid binary.
