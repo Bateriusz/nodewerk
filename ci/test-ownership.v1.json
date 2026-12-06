@@ -158,6 +158,17 @@
       "platform_gate": "ci.yml:ci-verdict"
     },
     {
+      "name": "release-samples",
+      "patterns": [
+        "tests/test_release_sample_test_ownership.py",
+        "samples/galloping-horse/proofs_test.py",
+        "samples/black-hole-gargantua/test_gargantua_project.py",
+        "samples/in-walks-barbarella/test_barbarella_project.py"
+      ],
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-release-samples"
+    },
+    {
       "name": "whole-film",
       "patterns": [
         "tests/test_nw29_*.py"
