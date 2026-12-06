@@ -11,6 +11,8 @@ import re
 import subprocess
 
 FIXTURE = "chromatic-transit"
+MEDIA_FIXTURE = "chromatic-media"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -20,8 +22,9 @@ SCORES = {
         "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",21702113),
     "in-walks-barbarella": ("productions/nw26/nw26.song.json",
         "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",10939392),
-    FIXTURE: ("fixtures/release-samples/chromatic-transit/step.song.json",
-        "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)}
+    **{slug: (f"fixtures/release-samples/{slug}/step.song.json",
+               "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)
+       for slug in sorted(FIXTURES)}}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
           "tools": {".py", ".ps1"}, "evidence": {".json", ".md", ".png", ".mp4", ".gif", ".webp", ".txt"}}
 RUNTIME = {"graph","children","titles","score","control"}
@@ -94,7 +97,7 @@ def pairs(values):
 def load(raw):
     return json.loads(raw,object_pairs_hook=pairs)
 def folder(slug):
-    return ("fixtures/release-samples/" if slug==FIXTURE else "samples/")+slug+"/"
+    return ("fixtures/release-samples/" if slug in FIXTURES else "samples/")+slug+"/"
 def name_ok(name):
     if name in (".gitattributes",".gitignore"):return True
     if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*",name):
@@ -154,12 +157,12 @@ def _catalog(root,tree):
                     "invalid file for "+role+": "+name)
                 add(prefix+name,role,name)
         need(doc["children"] and "README.md" in doc["docs"] and
-             (slug==FIXTURE or "build.ps1" in doc["tools"]),
+             (slug in FIXTURES or "build.ps1" in doc["tools"]),
              "sample needs editable child, README and documented build route")
         add(score,"score",PurePosixPath(score).name)
         song=load(git(root,"cat-file","blob",blob(score)))
         need(song.get("duration_ticks")==end and song.get("tick_rate_hz")==48000,"approved score clock changed")
-        if slug!=FIXTURE:
+        if slug not in FIXTURES:
             blocks=song.get("blocks")
             need(song.get("format")=="nw20.procedural-trajectory-score" and isinstance(blocks,list) and blocks
                  and blocks==[f"sopho-b-control-{i:02d}.json" for i in range(len(blocks))],
