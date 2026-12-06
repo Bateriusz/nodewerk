@@ -66,14 +66,16 @@ def test_annular_intervals_skip_hole_outside_and_opaque_then_integrate_exact_sla
     assert media.intervals(v,(3.,0.,-6.),ray,0,16)==()  # outer tangent has no length
     assert media.intervals(v,(0.,-4.,0.),(0.,1.,0.),0,16)==()  # through the empty hole
     assert media.intervals(v,(2.,-4.,0.),(0.,1.,0.),1,9)==((3.,5.),)
-    monkeypatch.setattr(media,"density_at",lambda v,p,t:1.)
+    monkeypatch.setattr(media,"density_shape_at",lambda v,p,t:1.)
     kwargs=(stack(v),origin,ray,0)
     background=(.2,.4,.7)
+    # The independent exact homogeneous solution is now compared with
+    # the intentionally rounded binary32 transport, within a few ULP.
     for end,length in [(2.999,0),(4.,1),(6.5,2),(16.,4)]:
         work=media.Work()
         a=media.composite(*kwargs,end,0,background,work)
         t=math.exp(-v.absorption*length)
-        assert a==pytest.approx(tuple(v.emission[i]/v.absorption*(1-t)+t*background[i] for i in range(3)),abs=1e-13)
+        assert a==pytest.approx(tuple(v.emission[i]/v.absorption*(1-t)+t*background[i] for i in range(3)),rel=5e-7,abs=1e-8)
         assert work.interval_tests==1
         assert work.steps==work.density_samples
         assert work.intersecting_rays==(length>0)
@@ -87,15 +89,15 @@ def test_annular_intervals_skip_hole_outside_and_opaque_then_integrate_exact_sla
 def test_overlapping_emission_and_absorption_are_summed_front_to_back(monkeypatch):
     origin,ray=(0.,0.,-6.),(0.,0.,1.)
     a,b=volume(),volume(absorption=.63,emission=(0.,.3,.5))
-    monkeypatch.setattr(media,"density_at",lambda v,p,t:1.)
+    monkeypatch.setattr(media,"density_shape_at",lambda v,p,t:1.)
     result=media.composite(stack(a,b),origin,ray,0,8,0,(.1,.2,.3))
     sigma=a.absorption+b.absorption
     # Finite occluder at z=+2: 2m front, 2m hole, 1m back.
     t=math.exp(-3*sigma)
     expected=tuple((a.emission[i]+b.emission[i])/sigma*(1-t)+t*x for i,x in enumerate((.1,.2,.3)))
-    assert result==pytest.approx(expected,abs=1e-12)
+    assert result==pytest.approx(expected,rel=5e-7,abs=1e-8)
     weak=stack(volume(absorption=0.))
-    assert media.composite(weak,origin,ray,0,8,0,(0.,0.,0.))==pytest.approx((1.5,.3,0.),abs=1e-13)
+    assert media.composite(weak,origin,ray,0,8,0,(0.,0.,0.))==pytest.approx((1.5,.3,0.),rel=5e-7,abs=1e-8)
 
 
 def test_taper_noise_and_action_time_are_deterministic_and_spatial():
@@ -637,6 +639,64 @@ def test_optical_bloom_combine_exposure_and_gamma_share_one_binary32_ftz_contrac
     for operation in ("positive*EXPOSURE","1.0+exposed","exposed/denominator",
                       "log2(max(mapped","logarithm*inverseGamma","exp2(power)"):
         assert operation in shader
+
+
+def test_volume_transport_retains_small_cell_integrals_and_hdr_transmission(monkeypatch):
+    minimum=media.FLOAT32_NORMAL_MIN
+    # Ties to even at the binary32 normal boundary must not be discarded
+    # merely because their normalized exponent is one below the minimum.
+    for sign in (-1,1):
+        assert media._wide_narrow((sign*(2-2**-23),-127))==sign*minimum
+        assert media._wide_narrow((sign*(2-2**-22),-127))==0.
+    # An opposite sign aligned at -25 can still cross a power-of-two ULP.
+    assert media._wide_narrow(media._wide_add((1.,0),(-1.5,-25)))==1-2**-24
+    monkeypatch.setattr(media,"density_shape_at",lambda v,p,t:1.)
+    origin,ray=(0.,0.,-6.),(0.,0.,1.)
+    dim=volume(density=.77,absorption=0.,emission=(1e-37,1e20,0.))
+    assert dim.density*dim.emission[0]*.02<minimum
+    radiance=media.composite(stack(dim,step=.02),origin,ray,0,16,0,(0,0,0))
+    assert radiance==pytest.approx((4*dim.density*dim.emission[0],4*dim.density*dim.emission[1],0.),rel=7e-6,abs=0.)
+    assert radiance[0]>=minimum
+
+    opaque=volume(absorption=22.,emission=(0.,0.,0.))
+    huge=(1e37,-1e37,5e36)
+    assert 0<math.exp(-88)<minimum
+    assert media.composite(stack(opaque,step=.2),origin,ray,0,16,0,huge)==pytest.approx(
+        tuple(math.exp(-88)*v for v in huge),rel=4e-5,abs=0.)
+    past_numeric_tail=replace(opaque,absorption=300.)
+    assert media.composite(stack(past_numeric_tail,step=.2),origin,ray,0,16,0,huge)==(0.,0.,0.)
+
+    # The local density itself is below normal, yet large absorption must
+    # still attenuate the background. Wide individual rates retain both.
+    monkeypatch.setattr(media,"density_shape_at",lambda v,p,t:.25)
+    faint=volume(density=minimum,absorption=9e37,emission=(0.,0.,0.))
+    assert faint.density*.25<minimum
+    expected=math.exp(-4*faint.density*.25*faint.absorption)
+    assert media.composite(stack(faint,step=.2),origin,ray,0,16,0,(1,1,1))==pytest.approx(
+        (expected,)*3,rel=4e-6,abs=0.)
+
+
+def test_native_transport_witnesses_keep_reported_dim_energy_normal_neighbor_and_attenuated_hdr():
+    import film_media_proof as proof
+
+    for source, expected in ((proof.small_cell_transport_source(),.7825076),
+                              (proof.small_cell_transport_source(emission=1e-35),.9968)):
+        oracle=film.FrameOracle(source,source.nodes["film"])
+        rgba=oracle.sample(0,(81,29,82,30))[0]
+        assert rgba==pytest.approx((expected,expected,expected,1.),abs=.002)
+    empty=proof.small_cell_transport_source(emission=0.)
+    assert film.FrameOracle(empty,empty.nodes["film"]).sample(0,(81,29,82,30))[0]==[0.,0.,0.,1.]
+    out=proof.high_background_transport_source()
+    root=out.nodes["film"]
+    actual=film.FrameOracle(out,root).sample(0,(81,29,82,30))[0]
+    assert actual==pytest.approx([.090117,0.,0.,1.],abs=.0002)
+    assert 0<actual[0]/1e37<media.FLOAT32_NORMAL_MIN
+    shader=film.emit(out,root,entry_point="CSMain")
+    assert "MediaWide cellDepth=mediaWideProduct(extinction,length);" in shader
+    assert "mediaWideProduct(mediaWideFromFloat(background[channel]),transmission)" in shader
+    assert "MediaWide transport=mediaWideProduct(path,mediaTransmission(tau));" in shader
+    assert "uint(clamp(w.e+127,1,254))<<23" in shader
+    assert "return mediaTransportRGB(averaged);" in shader
 
 
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):

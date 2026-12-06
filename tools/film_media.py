@@ -403,21 +403,82 @@ def _noise(p, seed):
     return mix(mix(row(0,0),row(1,0),f[1]),mix(row(0,1),row(1,1),f[1]),f[2])
 
 
-def density_at(v, p, seconds):
+def transport_value(value):
+    """Normal-or-zero binary32 at the shared transport/sample boundary."""
+    return _optical_f32(value)
+
+
+_WIDE_ZERO = (0.,0)
+_LOG2E = fp32(math.log2(math.e))
+_TAU_TAIL = 256.
+
+
+def _wide_float(value):
+    """Binary32 significand plus separate exponent; no subnormal input state."""
+    value=_optical_f32(value)
+    if value==0.:
+        return _WIDE_ZERO
+    m,e=math.frexp(value)
+    return 2.*m,e-1
+
+
+def _wide_product(a,b):
+    if not a[0] or not b[0]:
+        return _WIDE_ZERO
+    m,e=math.frexp(fp32(a[0]*b[0]))
+    return 2.*m,e-1+a[1]+b[1]
+
+
+def _wide_add(a,b):
+    if not a[0] or not b[0]:
+        return a if a[0] else b
+    if a[1]<b[1]:
+        a,b=b,a
+    delta=b[1]-a[1]
+    if delta < -25:
+        return a
+    v=fp32(a[0]+math.ldexp(b[0],delta))
+    if not v:
+        return _WIDE_ZERO
+    m,e=math.frexp(v)
+    return 2.*m,e-1+a[1]
+
+
+def _wide_narrow(value):
+    return _optical_f32(math.ldexp(*value))
+
+
+def _wide_transmission(tau):
+    if tau==0.:
+        return (1.,0)
+    if tau>=_TAU_TAIL:
+        return _WIDE_ZERO
+    scaled=fp32(-tau*_LOG2E)
+    integer=math.floor(scaled)
+    fraction=fp32(scaled-integer)
+    m,e=_wide_float(2.**fraction)
+    return m,e+integer
+
+
+def density_shape_at(v, p, seconds):
     p = tuple(x-y for x, y in zip(p, v.center, strict=True))
     h = _dot(p,v.axis)
     r = math.hypot(*_cross(p,v.axis))
     u = min(1., max(0., (r-v.inner)/(v.outer-v.inner)))
     edge = 4.*u*(1.-u) if v.inner else 1.-u*u
     slab = h / v.height
-    density = v.density * max(0., edge - slab*slab)
+    density = max(0., edge - slab*slab)
     if v.inner and r < v.inner:
         return 0.
     if density and v.strength:
         q = tuple(v.frequency*(x-seconds*y) for x,y in zip(p,v.advection,strict=True))
         n = .73*_noise(q,v.seed)+.27*_noise(tuple(2.*x for x in q),v.seed^0x7f4a7c15)
         density *= 1.-v.strength*(1.-n)
-    return density
+    return min(density,1.)
+
+
+def density_at(v,p,seconds):
+    return v.density*density_shape_at(v,p,seconds)
 
 
 @dataclass
@@ -448,7 +509,9 @@ def composite(media, origin, ray, lo, hi, seconds, background, work=None):
     events.sort()
     active = set()
     prev = events[0][0]
-    out, transmit = [0.,0.,0.], 1.
+    out, depth = [_WIDE_ZERO]*3, _WIDE_ZERO
+    coefficients=[(_wide_float(v.density),_wide_float(v.absorption),tuple(map(_wide_float,v.emission)))
+                  for v in media.volumes]
     cells = 0
     for bound,i,entries in events:
         if prev < bound and active:
@@ -459,32 +522,38 @@ def composite(media, origin, ray, lo, hi, seconds, background, work=None):
             cells += count
             _require(cells <= media.max_cells, "ray exceeded the admitted step proof")
             # Sum overlapping media in authored order, not layer sorting.
-            volumes = [media.volumes[k] for k in sorted(active)]
+            volumes = [(media.volumes[k],coefficients[k]) for k in sorted(active)]
+            length=_wide_float(dt)
             for j in range(count):
                 if work is not None:
                     work.steps += 1
                     work.density_samples += len(volumes)
                 t = prev+(j+.5)*dt
                 p = tuple(a+t*d for a,d in zip(origin,ray,strict=True))
-                sigma, emit = 0., [0.,0.,0.]
-                for v in volumes:
-                    den = density_at(v,p,seconds)
-                    sigma += den*v.absorption
-                    for k, e in enumerate(v.emission):
-                        emit[k] += den*e
-                optical = sigma*dt
-                weight = -math.expm1(-optical)/optical if optical else 1.
-                for k, e in enumerate(emit):
-                    out[k] += transmit*(dt*weight)*e
-                transmit *= math.exp(-optical)
-                if transmit == 0:
-                    return tuple(out)
+                sigma, emit = _WIDE_ZERO, [_WIDE_ZERO]*3
+                for v,(peak,absorption,emission) in volumes:
+                    den=_wide_product(peak,_wide_float(density_shape_at(v,p,seconds)))
+                    sigma=_wide_add(sigma,_wide_product(den,absorption))
+                    for k,e in enumerate(emission):
+                        emit[k]=_wide_add(emit[k],_wide_product(den,e))
+                cell_depth=_wide_product(sigma,length)
+                optical,tau=_wide_narrow(cell_depth),_wide_narrow(depth)
+                weight=1-optical*(.5-optical/6) if optical<.01 else -math.expm1(-optical)/optical
+                path=_wide_product(length,_wide_float(weight))
+                transport=_wide_product(path,_wide_transmission(tau))
+                for k,e in enumerate(emit):
+                    out[k]=_wide_add(out[k],_wide_product(transport,e))
+                depth=_wide_add(depth,cell_depth)
+                if _wide_narrow(depth)>=_TAU_TAIL:
+                    return tuple(map(_wide_narrow,out))
         if entries:
             active.add(i)
         else:
             active.discard(i)
         prev = bound
-    return tuple(a+transmit*b for a,b in zip(out,background,strict=True))
+    transmission=_wide_transmission(_wide_narrow(depth))
+    return tuple(_wide_narrow(_wide_add(a,_wide_product(_wide_float(b),transmission)))
+                 for a,b in zip(out,background,strict=True))
 
 
 def specialize(source, media):
@@ -513,6 +582,13 @@ def specialize(source, media):
     once(stop, stop+"\n        mediaEnd=min(mediaEnd,hit.distance);")
     end = "    return color;\n}\nfloat3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase"
     once(end, end.replace("    return color;", "    return mediaComposite(cam.eye,mediaRay,mediaBegin,mediaEnd,actionAt(t),color);"))
+    sample="        float d;color+=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);depth=min(depth,d);"
+    once(sample, "        float d;\n"
+                 "        float3 value=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);\n"
+                 "        precise float3 next=mediaTransportRGB(color)+mediaTransportRGB(value);\n"
+                 "        color=mediaTransportRGB(next);depth=min(depth,d);")
+    once("    return color/RAY_SAMPLES;", "    precise float3 averaged=color/RAY_SAMPLES;\n"
+                                         "    return mediaTransportRGB(averaged);")
     # Do not evaluate zero-gain bloom. In particular 0*infinity cannot
     # arise from a finite but huge opted-in linear scene with bloom off.
     once("    float3 bloom=0;", "    if(BLOOM_GAIN!=0) {\n    float3 bloom=0;")

@@ -126,12 +126,38 @@ def signed_cancellation_source():
     return graph
 
 
+def small_cell_transport_source(*, emission=1e-37):
+    """The reported dark-view medium whose individual cells are below normal."""
+    graph=minimum_normal_mean_source(gain=0.)
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"][0].update(center=[-1.6,-.12,-1],emission=[emission]*3)
+    p["media"]["step_m"]=.02
+    p["effects"]["tonemap"]=dict(operator="reinhard",exposure=5e37,gamma=2.2)
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+def high_background_transport_source():
+    """The transmitted fraction is subnormal, but its HDR product is not."""
+    graph=minimum_normal_mean_source(gain=0.)
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"][0].update(absorption=342.,emission=[0,0,0])
+    p["media"]["step_m"]=.02
+    p["rendering"]["miss_radiance"]=[1e37,0,0]
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
 STRESS_PROBES={"sky":(4,4),"finite-reinhard":(74,27),"resolved-thin":(15,27)}
 SIGNED_BLOOM_PROBES={"sky":(4,4),"signed-linear-bloom":(74,27)}
 SMALL_GAIN_PROBES={"sky":(4,4),"off-volume-halo":(88,34)}
 SMALL_MEAN_PROBES={"off-volume-halo":(88,34),"subnormal-taps":(92,30)}
 TAP_BOUNDARY_PROBES={"red-sky-boundary":(10,45)}
 CANCELLATION_PROBES={"cancelled-before-exposure":(88,34),"normal-residual":(90,32)}
+TRANSPORT_PROBES={"integrated-cell-energy":(81,29)}
+TRANSMISSION_PROBES={"recoverable-transmitted-background":(81,29)}
 
 
 def _pixel(image,x,y):
@@ -180,7 +206,7 @@ def _compare_rgba(expected, observed, label):
     return delta
 
 
-def _native_arm(root,template,dxc,graph,*,build,ticks,points=None):
+def _native_arm(root,template,dxc,graph,*,build,ticks,points=None,soak=0):
     """Use the existing pinned Common executable, D3D12 software allowed."""
     import nw13_artifact_measure as measure
     from nw13_evidence import smoke_observation
@@ -224,9 +250,26 @@ def _native_arm(root,template,dxc,graph,*,build,ticks,points=None):
         report.append(expected)
     if len({r["capture_sha256"] for r in report})!=len(ticks):
         raise ValueError("the native render did not change across camera/advection ticks")
-    return {"raster":SIZE,"export_wall_s":export_time,"input_sha256":sha256(path.read_bytes()).hexdigest(),
+    result={"raster":SIZE,"export_wall_s":export_time,"input_sha256":sha256(path.read_bytes()).hexdigest(),
             "standalone_sha256":sha256(exe.read_bytes()).hexdigest(),"package_sha256":sha256(a.package_bytes).hexdigest(),
             "frames":report}
+    if soak:
+        target=root/"steady-soak.rgba32f"
+        args=["--headless","--allow-software-adapter","--gpu-stage-profile","--film-capture",str(target.resolve())]
+        args+=["--gpu-stage-tick",str(ticks[0])]*soak
+        observation=smoke_observation(str(exe),args,timeout=120,failure_trace=True)
+        profiles=observation.get("gpu_stage_profile",[])
+        if (observation["status"]!="pass" or len(profiles)!=soak
+                or any([(s["instruction"],s["shader"]) for s in row["stages"] if s["kind"]=="dispatch"]!=pipeline
+                       for row in profiles)):
+            raise ValueError(f"native media soak did not retire the complete expected dispatch inventory: {observation}")
+        raw,_=measure._read_capture(target,SIZE)
+        digest=sha256(raw).hexdigest()
+        if digest!=report[0]["capture_sha256"]:
+            raise ValueError("the last steady media frame differs from the cold reference")
+        result["steady_soak"]=dict(tick=ticks[0],frames=soak,capture_sha256=digest,
+                                   per_frame_gpu_ms=[g["total"]["ms"] for g in profiles])
+    return result
 
 
 def native(root,template,dxc):
@@ -248,6 +291,12 @@ def native(root,template,dxc):
                               build=shared,ticks=(0,),points=TAP_BOUNDARY_PROBES)
     cancel=_native_arm(root/"signed-cancellation",template,dxc,signed_cancellation_source(),build=shared,ticks=(0,),
                        points=CANCELLATION_PROBES)
+    weak_cells=_native_arm(root/"subnormal-cell-energy",template,dxc,small_cell_transport_source(),
+                           build=shared,ticks=(0,),points=TRANSPORT_PROBES,soak=16)
+    normal_cells=_native_arm(root/"normal-cell-energy",template,dxc,small_cell_transport_source(emission=1e-35),
+                             build=shared,ticks=(0,),points=TRANSPORT_PROBES)
+    transmitted=_native_arm(root/"low-transmittance-hdr",template,dxc,high_background_transport_source(),
+                             build=shared,ticks=(0,),points=TRANSMISSION_PROBES)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
             probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgba"][2]<.2 or
@@ -273,7 +322,12 @@ def native(root,template,dxc):
             or min(read(cancel,"normal-residual"))<.55
             or max(read(cancel,"normal-residual"))>=.75):
         raise ValueError("the native optical contract did not preserve the binary32 boundary/control pairs")
+    if (min(read(weak_cells,"integrated-cell-energy"))<.7
+            or min(read(normal_cells,"integrated-cell-energy"))<.95
+            or not .055<read(transmitted,"recoverable-transmitted-background")[0]<.16):
+        raise ValueError("the native transport lost a recoverable cell integral or HDR transmission")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
             **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed,
             "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny,
-            "luma_tap_below_normal":cutoff,"luma_tap_above_normal":normal_cutoff,"reinhard_signed_cancellation":cancel}
+            "luma_tap_below_normal":cutoff,"luma_tap_above_normal":normal_cutoff,"reinhard_signed_cancellation":cancel,
+            "subnormal_cell_energy":weak_cells,"normal_cell_energy":normal_cells,"low_transmittance_hdr":transmitted}

@@ -458,7 +458,15 @@ class Renderer:
                         end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)
                         color = film_media.composite(medium, camera.position, direction, near_distance, end,
                                                      self.action_tick / film_media.TICK_RATE, color, work=media_work)
-                    for c in range(3): image[pixel+c]+=color[c]/self.samples
+                    if medium:
+                        for c in range(3):
+                            image[pixel+c]=film_media.transport_value(
+                                image[pixel+c]+film_media.transport_value(color[c]))
+                    else:
+                        for c in range(3): image[pixel+c]+=color[c]/self.samples
+                if medium:
+                    for c in range(3):
+                        image[pixel+c]=film_media.transport_value(image[pixel+c]/self.samples)
                 image[pixel + 3] = 1.0
         return image, depth
 

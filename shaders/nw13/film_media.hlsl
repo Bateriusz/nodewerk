@@ -64,20 +64,82 @@ float mediaBoundary(float4 span,float cursor,float end) {
     return end;
 }
 
-float mediaDensity(MediaVolume v,float3 position,float seconds) {
+// A rounded binary32 significand with an independent binary exponent. All
+// floating multiplies below have normal-size operands; the middle of the
+// transport never has to store a subnormal source or transmittance.
+struct MediaWide { float m; int e; };
+MediaWide mediaWideZero() { MediaWide z={0,0}; return z; }
+MediaWide mediaWideFromFloat(float x) {
+    uint bits=asuint(x), exponent=(bits>>23)&255u;
+    if(exponent==0u) return mediaWideZero();
+    MediaWide result={asfloat((bits&0x807fffffu)|0x3f800000u),int(exponent)-127};
+    return result;
+}
+MediaWide mediaWideProduct(MediaWide a,MediaWide b) {
+    precise float product=a.m*b.m;
+    MediaWide w=mediaWideFromFloat(product);
+    w.e+=a.e+b.e;
+    return w;
+}
+MediaWide mediaWideAdd(MediaWide a,MediaWide b) {
+    if(a.m==0) return b;
+    if(b.m==0) return a;
+    if(a.e<b.e) { MediaWide tmp=a; a=b; b=tmp; }
+    int delta=b.e-a.e;
+    // The below-side spacing at an exact power of two is half the normal
+    // above-side ULP. Include the -25 alignment case for signed cancellation.
+    if(delta < -25) return a;
+    precise float aligned=b.m*asfloat(uint(max(-25,delta)+127)<<23);
+    precise float sum=a.m+aligned;
+    MediaWide w=mediaWideFromFloat(sum);
+    w.e+=a.e;
+    return w;
+}
+float mediaWideNarrow(MediaWide w) {
+    uint bits=asuint(w.m);
+    // At the exact halfway value the even rounded result is FLT_MIN.
+    if(w.e==-127 && (bits&0x7fffffffu)==0x3fffffffu)
+        return asfloat((bits&0x80000000u)|0x00800000u);
+    if(w.m==0 || w.e < -126) return 0;
+    // An exponent above 127 is unreachable under admitted source bounds.
+    if(w.e>127) return asfloat((bits&0x80000000u)|0x7f7fffffu);
+    return asfloat((bits&0x807fffffu)|(uint(clamp(w.e+127,1,254))<<23));
+}
+MediaWide mediaTransmission(float tau) {
+    if(tau==0) { MediaWide one={1,0}; return one; }
+    if(tau>=256) return mediaWideZero();
+    // Speculative execution is also safe: the integer exponent is bounded.
+    precise float log2Transmit=-min(tau,256)*asfloat(0x3fb8aa3bu);
+    float integer=floor(log2Transmit);
+    precise float fraction=log2Transmit-integer;
+    MediaWide w=mediaWideFromFloat(exp2(fraction));
+    w.e+=int(integer);
+    return w;
+}
+
+float3 mediaNarrowRGB(MediaWide v[3]) {
+    return float3(mediaWideNarrow(v[0]),mediaWideNarrow(v[1]),mediaWideNarrow(v[2]));
+}
+
+float mediaTransportValue(float x) { return (asuint(x)&0x7f800000u) ? x : 0.0; }
+float3 mediaTransportRGB(float3 v) {
+    return float3(mediaTransportValue(v.r),mediaTransportValue(v.g),mediaTransportValue(v.b));
+}
+
+float mediaDensityShape(MediaVolume v,float3 position,float seconds) {
     float3 p=position-v.center;
     float h=dot(p,v.axis),r=length(cross(p,v.axis));
     if(r<v.inner || r>=v.outer || abs(h)>=v.height) return 0;
     float u=saturate((r-v.inner)/(v.outer-v.inner));
     float edge=v.inner>0 ? 4*u*(1-u) : 1-u*u;
     float z=h/v.height;
-    float density=v.density*max(0,edge-z*z);
+    float density=max(0,edge-z*z);
     if(density>0 && v.strength>0) {
         float3 q=v.frequency*(p-seconds*v.advection);
         float n=.73*noise3(q,v.seed)+.27*noise3(2*q,v.seed^0x7f4a7c15u);
         density*=1-v.strength*(1-n);
     }
-    return density;
+    return saturate(density);
 }
 
 float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action,float3 background) {
@@ -97,8 +159,10 @@ float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action
         occupied=occupied || span.x<span.y || span.z<span.w;
     }
     if(!occupied) return background;
-    float cursor=begin,transmit=1;
-    float3 radiance=0;
+    float cursor=begin;
+    MediaWide depth=mediaWideZero();
+    MediaWide radiance[3];
+    [unroll] for(uint channel=0;channel<3u;++channel) radiance[channel]=mediaWideZero();
     uint remaining=MEDIA_MAX_CELLS;
     // At most four endpoints per finite annulus, plus the ray end. Empty
     // spans are skipped directly, including the annular hole: no density work.
@@ -120,25 +184,39 @@ float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action
         [loop] for(uint j=0;j<cells;++j) {
             float t=cursor+(float(j)+.5)*dt;
             float3 p=origin+t*ray;
-            float extinction=0;
-            float3 emission=0;
+            MediaWide extinction=mediaWideZero();
+            MediaWide emission[3];
+            [unroll] for(uint channel=0;channel<3u;++channel) emission[channel]=mediaWideZero();
             [loop] for(uint i=0;i<MEDIA_COUNT;++i) {
                 if(!mediaActiveAt(spans[i],cursor)) continue;
                 MediaVolume v=mediaAt(base+80u*i);
-                float d=mediaDensity(v,p,seconds);
-                extinction+=d*v.absorption;
-                emission+=d*v.emission;
+                MediaWide d=mediaWideProduct(mediaWideFromFloat(v.density),
+                                             mediaWideFromFloat(mediaDensityShape(v,p,seconds)));
+                extinction=mediaWideAdd(extinction,mediaWideProduct(d,mediaWideFromFloat(v.absorption)));
+                [unroll] for(uint channel=0;channel<3u;++channel)
+                    emission[channel]=mediaWideAdd(emission[channel],mediaWideProduct(d,mediaWideFromFloat(v.emission[channel])));
             }
-            float optical=extinction*dt;
-            float next=exp(-optical);
-            // Analytic integration through this constant-coefficient cell.
-            // Avoid subtractive cancellation at small depth, including zero.
-            float weight=optical<.01 ? 1-optical*(.5-optical/6) : (1-next)/optical;
-            radiance+=(transmit*(dt*weight))*emission;
-            transmit*=next;
-            if(transmit==0) return radiance;
+            MediaWide length=mediaWideFromFloat(dt);
+            MediaWide cellDepth=mediaWideProduct(extinction,length);
+            float optical=mediaWideNarrow(cellDepth),tau=mediaWideNarrow(depth);
+            // Constant coefficients integrated analytically within the cell.
+            // At small depth use the stable series; otherwise its positive
+            // reciprocal is still normal under the admitted optical bound.
+            precise float weight=optical<.01 ? 1-optical*(.5-optical/6) : (1-exp(-optical))/max(optical,.01);
+            MediaWide path=mediaWideProduct(length,mediaWideFromFloat(weight));
+            // One attenuation evaluation per cell, not one per channel.
+            MediaWide transport=mediaWideProduct(path,mediaTransmission(tau));
+            [unroll] for(uint channel=0;channel<3u;++channel)
+                radiance[channel]=mediaWideAdd(radiance[channel],mediaWideProduct(transport,emission[channel]));
+            depth=mediaWideAdd(depth,cellDepth);
+            // The unattenuated whole-ray source/background upper bound and
+            // exp(-256) put the entire tail below 2^-244 linear RGB.
+            if(mediaWideNarrow(depth)>=256) return mediaNarrowRGB(radiance);
         }
         cursor=edge;
     }
-    return radiance+transmit*background;
+    MediaWide transmission=mediaTransmission(mediaWideNarrow(depth));
+    [unroll] for(uint channel=0;channel<3u;++channel)
+        radiance[channel]=mediaWideAdd(radiance[channel],mediaWideProduct(mediaWideFromFloat(background[channel]),transmission));
+    return mediaNarrowRGB(radiance);
 }

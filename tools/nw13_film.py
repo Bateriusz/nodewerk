@@ -741,17 +741,16 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     tone = effects.get("tonemap", {})
     bloom = effects.get("bloom", {})
     medium = scene.film_media
-    miss_radiance = _literal(rendering["miss_radiance"])
     if medium is not None:
         optics = medium.effects
-        if optics.bloom_gain or optics.tone_enabled:
-            miss_radiance = "float3("+",".join(map(film_media.shader_literal,
-                              film_media.optical_miss(rendering["miss_radiance"])))+")"
+        miss_radiance = "float3("+",".join(map(film_media.shader_literal,
+                          film_media.optical_miss(rendering["miss_radiance"])))+")"
         bloom_radius = optics.bloom_radius
         tone_enabled = optics.tone_enabled
         exposure, gamma = map(film_media.shader_literal,(optics.tone_exposure,optics.tone_gamma))
         bloom_gain, bloom_threshold = map(film_media.shader_literal,(optics.bloom_gain,optics.bloom_threshold))
     else:
+        miss_radiance = _literal(rendering["miss_radiance"])
         if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
             raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
         bloom_radius = int(bloom.get("radius", 0))
@@ -885,9 +884,8 @@ class FrameOracle:
         rendering = self.settings["rendering"]
         if self.scene.film_media is not None:
             medium=self.scene.film_media
-            rendering = dict(rendering, max_distance=medium.distance)
-            if medium.effects.bloom_gain or medium.effects.tone_enabled:
-                rendering["miss_radiance"] = film_media.optical_miss(rendering["miss_radiance"])
+            rendering = dict(rendering, max_distance=medium.distance,
+                             miss_radiance=film_media.optical_miss(rendering["miss_radiance"]))
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
                                              production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",

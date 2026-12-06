@@ -54,8 +54,8 @@ the hole. No density is evaluated outside occupied interval segments.
 Boundaries split even overlapping media. Within a segment the integrator
 uses evenly spaced midpoint cells no longer than `step_m`. Each cell uses
 Beer–Lambert transmittance and emission integrated through its own optical
-depth; no arbitrary transparency early-out is used. Work ends at the
-first **opaque hit distance along that same jittered ray**, or the clipped
+depth. Work ends at the first **opaque hit distance along that same
+jittered ray**, or the clipped
 camera far plane on a miss. Ordinary opaque lighting (including reflection
 of opaque geometry) is shaded first, then attenuated by the primary
 medium. Bloom follows the combined radiance. Opaque depth remains
@@ -105,6 +105,32 @@ Such settings fail with the responsible stage instead of rendering NaN.
 Turning off that bloom removes its bound; representable high-HDR inputs
 retain their artistic response. These checks and the no-op elimination
 are opt-in only: no legacy, no-media shader bytes change.
+
+### Scaled transport arithmetic
+
+Inside the primary medium, signed radiance uses a binary32 significand
+with a separate base-2 exponent. Density shape is independent of authored
+peak density; their product, emission and extinction gain the same
+representation before weighting by cell length and transmittance. This
+retains a normal accumulated contribution even if individual cells
+would be below normal, without choosing one scene-scale that could erase
+dim colors or a disjoint faint volume. Positive optical depth accumulates
+before computing transmittance from its fractional and integral binary
+exponents. Therefore subnormal transmittance multiplied by an HDR
+background can remain normal. Each cell computes transmittance once for
+all three channels.
+
+Only after combining emitted light and signed attenuated scene radiance
+does the renderer narrow to normal-or-zero binary32, with ties correctly
+rounded at the normal boundary. Primary samples are combined in authored
+order and averaged before the opt-in optics. Geometry, density shape and
+exp2 remain numerical reference comparisons rather than bitwise tracing
+guarantees. Entire rays are not rejected for using small-but-normal
+emission. At optical depth 256 the admitted unattenuated whole-ray source
+plus opaque background is below `2^125`, while transmittance is less
+than `2^-369`; even their entire remaining product is below `2^-244`.
+This proven tail permits an early exit, not an artistic opacity cutoff.
+The existing NFS1/NFM1 bytes and count/step admissions are unchanged.
 
 ### Postprocess arithmetic
 
@@ -165,6 +191,10 @@ with a large gain preserves a visible halo from a normal sum with a
 subnormal mean, but must not amplify a neighbor with only subnormal
 tap products. Additional readbacks compare both sides of an exact
 one-ULP luminance-threshold change and both an expired signed cancellation
-and a normal residual under high exposure. The frozen physical
-validation helper includes the small wire-only NFM1 reader, not authoring
+and a normal residual under high exposure. The media transport witnesses
+compare the reported dim cell integral, a normal-emission neighbor and
+recoverable HDR transmission with the CPU reference. A same-tick
+16-frame native soak records each retired dispatch and requires the
+last complete raw frame to match the first cold capture. The frozen
+physical validation helper includes the small wire-only NFM1 reader, not authoring
 code or shaders. Neither test represents live RTX presentation or audio timing.
