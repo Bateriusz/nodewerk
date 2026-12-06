@@ -227,6 +227,7 @@
   ],
   "duration_ticks": 6010435,
   "reference": "b9b6450921937993ee33c138ebab43a6faea788a",
+  "reference_end_beat": 592,
   "rights_focus": {
     "caveat": "gen9rt structurally reachable through generation8 Select input 923, but its event remains inactive until b288; not a new [224,288) live-target dependency",
     "chain": [
@@ -254,6 +255,7 @@
     "source_eye_git_blob": "167b54938a0ee48cf45665b5df4dc8035306d293"
   },
   "score_sha256": "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620",
+  "score_source": "theta_marker_clock.song.json",
   "source_gate_phases": [
     [
       0.0,

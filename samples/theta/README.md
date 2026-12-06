@@ -28,6 +28,37 @@ qualifying an artifact. This draft intentionally does not alter CI, shared
 catalogs or the repository's merge gates. Local compilation is not native
 Windows/RTX, fidelity, performance or packaging qualification.
 
+## Repeatable source-clock checks
+
+Run the sample-owned manual witness from the repository root:
+
+```sh
+python -B samples/theta/verify_source.py --negative-controls
+```
+
+It uses the ordinary Nodewerk parser/composer, including actual procedural
+score compilation, and compares its admitted clip order, exact half-open beat
+windows, title order and placement intervals, score hash and observed source
+peers against the independent authoring ledger. The report separates the
+authored prefix from the full reference timeline. Negative controls mutate
+in-memory admitted records (one-tick clip/title drift, stale score identity,
+missing peer and reordered clips); they check the witness, not the compiler.
+They do not change the saved graphs or authoring ledger.
+
+On Windows the optional sample helper runs the same check, then invokes the
+ordinary standalone export. Use an output path outside the source project:
+
+```powershell
+powershell -NoProfile -File samples/theta/build.ps1 -Output C:\Temp\theta-study.exe
+```
+
+For relocated editable sources, pass `--nodewerk-root` to the Python witness
+or `-NodewerkRoot` to the PowerShell helper, pointing at a compatible checkout.
+Use the normal pinned toolchain; the helper does not install or substitute
+tools. These are sample-owned manual authoring helpers, not CI entry points
+or new required checks. They do not enroll this sample or qualify a ZIP,
+native playback, hardware performance, or original reference fidelity.
+
 ## Source and coverage
 
 [Issue #112](https://github.com/Bateriusz/nodewerk/issues/112) and
