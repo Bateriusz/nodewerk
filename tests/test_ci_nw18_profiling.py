@@ -231,10 +231,10 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(ROOT / path, target)
-    # This profile fixture models an admitted source that predates the
-    # whole-film producer and carries only the native inputs copied above.
-    registry.pop("whole_film", None)
-    (repo / registry_path).write_text(json.dumps(registry) + "\n", encoding="utf-8")
+    # These admitted revisions predate both film roles. Do not copy new
+    # declarations for files the historical source tree never contained.
+    historical_registry = {key: registry[key] for key in ("version", "current", "native", "reference_sources")}
+    (repo / registry_path).write_text(json.dumps(historical_registry) + "\n", encoding="utf-8")
     (repo / ".github/actions/windows-build/action.yml").write_text(
         "name: Historical pinned Windows build\n"
         "runs:\n  using: composite\n  steps:\n"
@@ -281,6 +281,7 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
     planning = json.loads(env["PLAN"])
     assert planning["delivery"] == profile
     assert not planning["cube_player"] and planning["cube_target"] is None
+    assert planning["jobs"]["windows-whole-film-proof"] is False
     assert planning["revision"] == revision and planning["tree"] == git("rev-parse", "HEAD^{tree}")
     assert all(planning["jobs"][j] for j in ("windows-native-proofs", "generated-ready", "generated-runtime"))
     subprocess.run([*command, "check"], cwd=repo, env=env, check=True)
@@ -293,6 +294,18 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
         assert result.stdout.splitlines() == ["one path with spaces", revision]
     assert not (runner_temp / "ci-profile").exists()
     assert git("status", "--short") == ""
+
+    # An incomplete modern checkout is not an older schema. A modern
+    # declaration without its tracked files must still fail closed.
+    from ci.production_targets import resolve
+    incomplete = {**historical_registry,
+                  "whole_film_fixture_inputs": registry["whole_film_fixture_inputs"]}
+    (repo / registry_path).write_text(json.dumps(incomplete) + "\n", encoding="utf-8")
+    git("add", registry_path)
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-qm", "Modern registry missing its tracked fixture data")
+    with pytest.raises(ValueError, match="whole-film fixture inputs must be explicitly registered tracked data"):
+        resolve([], root=repo)
 
 
 def test_new_source_workflow_bridge_does_not_repeat_a_failed_profiled_command(tmp_path, monkeypatch):
