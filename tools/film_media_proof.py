@@ -77,8 +77,35 @@ def signed_bloom_source():
     return graph
 
 
+def minimum_normal_gain_source(*, gain=2.8e-37):
+    """Normal gain whose old gain/count intermediate flushes on baseline Common."""
+    graph=stress_source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"]=p["media"]["volumes"][:1]
+    p["media"]["volumes"][0]["emission"]=[1e18]*3
+    p["rendering"].update(miss_radiance=[0,0,0],reflection_bounces=0)
+    p["effects"]["bloom"].update(radius=2,threshold=0,intensity=gain)
+    p["effects"]["tonemap"].update(gamma=5)
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+def minimum_normal_mean_source(*, gain=1e37):
+    """One dark halo needs multiply-first; another has only unrepresentable taps."""
+    graph=minimum_normal_gain_source(gain=gain)
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"][0]["emission"]=[3.8e-18]*3
+    del p["effects"]["tonemap"]
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
 STRESS_PROBES={"sky":(4,4),"finite-reinhard":(74,27),"resolved-thin":(15,27)}
 SIGNED_BLOOM_PROBES={"sky":(4,4),"signed-linear-bloom":(74,27)}
+SMALL_GAIN_PROBES={"sky":(4,4),"off-volume-halo":(88,34)}
+SMALL_MEAN_PROBES={"off-volume-halo":(88,34),"subnormal-taps":(92,30)}
 
 
 def _pixel(image,x,y):
@@ -181,6 +208,10 @@ def native(root,template,dxc):
                           ticks=(0,),points=STRESS_PROBES)
     signed=_native_arm(root/"signed-bloom-no-tone",template,dxc,signed_bloom_source(),build=shared,
                        ticks=(0,),points=SIGNED_BLOOM_PROBES)
+    small=_native_arm(root/"small-normal-bloom-gain",template,dxc,minimum_normal_gain_source(),
+                      build=shared,ticks=(0,),points=SMALL_GAIN_PROBES)
+    tiny=_native_arm(root/"small-mean-large-normal-gain",template,dxc,minimum_normal_mean_source(),
+                     build=shared,ticks=(0,),points=SMALL_MEAN_PROBES)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
             probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgba"][2]<.2 or
@@ -191,5 +222,13 @@ def native(root,template,dxc):
     signed_red=signed["frames"][0]["probes"]["signed-linear-bloom"]["actual_rgba32f"][0]
     if signed_red>=-.5:
         raise ValueError("the signed bloom witness did not preserve negative raw radiance")
+    halo=small["frames"][0]["probes"]["off-volume-halo"]
+    if min(halo["actual_rgba32f"][:3])<=.1 or max(map(abs,halo["plain_rgba"][:3]))>=.01:
+        raise ValueError("the normal-gain witness lost its visible halo on an otherwise dark pixel")
+    probes=tiny["frames"][0]["probes"]
+    if (min(probes["off-volume-halo"]["actual_rgba32f"][:3])<=.07
+            or max(map(abs,probes["subnormal-taps"]["actual_rgba32f"][:3]))>1e-6):
+        raise ValueError("the small-mean witness lost recoverable bloom or revived expired taps")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
-            **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed}
+            **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed,
+            "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny}

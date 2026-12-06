@@ -25,10 +25,12 @@ DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 NW23_PLAN_ROLE = "nw23.native-comparison.v1"
 WHOLE_FILM_JOB = "windows-whole-film-proof"
 WHOLE_FILM_ROLE = "whole-film-signal.v1"
+FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
 WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
 WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
-                            "tools/film_executable.py", "tools/film_pe.py",
+                            "tools/film_executable.py", "tools/film_pe.py", "tools/nw23_*.py",
+                            "tools/ci/film_dxr_proof.py",
                             "shaders/cube/**", "shaders/nw20/**",
                             "src/package/**", "src/player/**", "src/audio/**")
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
@@ -339,7 +341,7 @@ def require_job(plan,needs,name):
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
     elif name==WHOLE_FILM_JOB:
-        payloads.append(("signal","signal_id"))
+        payloads.extend((("signal","signal_id"), ("rings","rings_id")))
     elif name==release_samples.JOB:
         payloads.append(("samples","samples_id"))
     for binding,identifier in payloads:
@@ -426,7 +428,7 @@ def main():
                 print(f'- Editable FHD film: `{slug}`; {len(target["inputs"])} exact inputs; '
                       f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
             if plan["jobs"][WHOLE_FILM_JOB]:
-                print(f'- Whole-film proof: one native export of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}); hosted software only',file=f)
+                print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
                 if 'profiles' in plan['cube_target']:

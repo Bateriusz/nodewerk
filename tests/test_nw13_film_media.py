@@ -455,6 +455,106 @@ def test_media_proof_uses_real_cpu_rgba_for_both_bloom_signs_and_rejects_mismatc
         proof._compare_rgba(rgba,(0.,*rgba[1:]),"unclamped")
 
 
+def test_opted_in_bloom_normalizes_before_very_small_normal_gain():
+    import film_media_proof as proof
+
+    graph=proof.minimum_normal_gain_source()
+    root=graph.nodes["film"]
+    optics=film.FrameOracle(graph,root).scene.film_media.effects
+    # Pixel (88,34) is interior: its full 5×5 neighborhood made the old
+    # normal-gain/count intermediate subnormal before the large RGB sum.
+    assert optics.bloom_radius==2
+    assert optics.bloom_gain>=media.FLOAT32_NORMAL_MIN
+    assert 0<media.fp32(optics.bloom_gain/25)<media.FLOAT32_NORMAL_MIN
+    shader=film.emit(graph,root,entry_point="CSMain")
+    mean="precise float mean=sum/count;"
+    signed="correction=mean*BLOOM_GAIN;"
+    assert shader.count(mean)==shader.count(signed)==1
+    assert shader.index(mean)<shader.index(signed)
+    assert "bloom=mediaAddBloom(bloom,value);" in shader
+    assert "BLOOM_GAIN/max(neighbors,1u)" not in shader
+
+    probe=(88,34,89,35)
+    halo=film.FrameOracle(graph,root).sample(0,probe)[0]
+    assert halo==pytest.approx([.18226764,.18226764,.18226764,1.],abs=1e-7)
+    zero=proof.minimum_normal_gain_source(gain=0.)
+    assert film.FrameOracle(zero,zero.nodes["film"]).sample(0,probe)[0]==[0.,0.,0.,1.]
+
+
+def test_opted_in_bloom_keeps_both_signed_controls_at_tgsm_limit_and_clipped_corner():
+    from film_media_proof import minimum_normal_gain_source
+    from film_resources import TGSM
+
+    # Derive the largest regular 8×8/16-byte production tile, not a new
+    # authoring limit. In the actual graph only radius+1 exceeds TGSM.
+    radius=(math.isqrt(TGSM//16)-8)//2
+    w=2*radius+1
+    graph=minimum_normal_gain_source()
+    root=graph.nodes["film"]
+    p=json.loads(root.params["production"][0])
+    p["media"]["volumes"][0]["emission"]=[1e17]*3
+    del p["effects"]["tonemap"]
+    p["effects"]["bloom"]["radius"]=radius
+    root.params["production"]=[json.dumps(p)]
+    _common,_dispatch,work=film.admit_film(graph,root)
+    assert work["group_shared_bytes"]<=TGSM
+    optics=film.FrameOracle(graph,root).scene.film_media.effects
+    # A single bright optical tap belongs to both an interior full extent
+    # and the clipped corner, where the mean must use only valid pixels.
+    raw=[0.,0.,0.,1.]*(w*w)
+    tap=4*((radius-1)*w+(radius-1))
+    peak=1e17
+    raw[tap:tap+3]=[peak]*3
+    full=(radius*w+radius)*4
+    for sign in (-1,1):
+        controls=replace(optics,bloom_gain=sign*optics.bloom_gain)
+        assert abs(controls.bloom_gain)>=media.FLOAT32_NORMAL_MIN
+        assert abs(media.fp32(controls.bloom_gain/w**2))<media.FLOAT32_NORMAL_MIN
+        result=controls.apply_reference(raw,w,w)
+        assert result[full:full+4]==pytest.approx([peak**2/w**2*controls.bloom_gain]*3+[1.],abs=1e-12)
+        assert result[:4]==pytest.approx([peak**2/(radius+1)**2*controls.bloom_gain]*3+[1.],abs=1e-12)
+    p["effects"]["bloom"]["radius"]=radius+1
+    root.params["production"]=[json.dumps(p)]
+    with pytest.raises(ValueError,match="group shared bytes"):
+        film.admit_film(graph,root)
+
+
+def test_opted_in_bloom_preserves_tiny_mean_and_canonicalizes_unrepresentable_taps():
+    import film_media_proof as proof
+
+    raw_graph=proof.minimum_normal_mean_source(gain=0.)
+    raw=film.FrameOracle(raw_graph,raw_graph.nodes["film"])
+    active=proof.minimum_normal_mean_source()
+    root=active.nodes["film"]
+    optics=film.FrameOracle(active,root).scene.film_media.effects
+    minimum=media.FLOAT32_NORMAL_MIN
+    x,y=proof.SMALL_MEAN_PROBES["off-volume-halo"]
+    width=2*optics.bloom_radius+1
+    count=width*width
+    taps=[media.fp32(r*r) for r in raw.sample(0,(x-2,y-2,x+3,y+3))[0][::4]]
+    total=math.fsum(t for t in taps if t>=minimum)
+    assert total>=minimum and 0<media.fp32(total/count)<minimum
+    assert minimum<=media.fp32(total*optics.bloom_gain)<media.FLOAT32_MAX
+    fixed=media.signed_bloom_correction(total,count,optics.bloom_gain)
+    assert fixed==pytest.approx(.09759397,abs=1e-7)
+    assert media.signed_bloom_correction(total,count,-optics.bloom_gain)==-fixed
+
+    # Active, finite tap products that are themselves subnormal are
+    # consistently zero on native FTZ and preserve devices, and in CPU.
+    x,y=proof.SMALL_MEAN_PROBES["subnormal-taps"]
+    all_tiny=[media.fp32(r*r) for r in raw.sample(0,(x-2,y-2,x+3,y+3))[0][::4]]
+    assert 0<max(all_tiny)<minimum
+    assert math.fsum(all_tiny)*optics.bloom_gain/count > .006
+    image,_,data=proof.compare_cpu(active,ticks=(0,),points=proof.SMALL_MEAN_PROBES)[0]
+    assert data["probes"]["off-volume-halo"]["media_rgba"]==pytest.approx([fixed]*3+[1.],abs=1e-7)
+    assert data["probes"]["subnormal-taps"]["media_rgba"]==[0.,0.,0.,1.]
+    assert set(image[3::4])=={1.}
+    shader=film.emit(active,root,entry_point="CSMain")
+    assert "clamp(sum,-cutoff,cutoff)*BLOOM_GAIN" in shader and "correction=multiplied/count;" in shader
+    assert "mediaNormalBloom3(value*weight)" in shader and "mediaNormalBloom3(sum+tap)" in shader
+    assert "mediaBloomCorrection" not in film.emit(raw_graph,raw_graph.nodes["film"],entry_point="CSMain")
+
+
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):
     """Two distinct complete ZIPs are sealed and consumed as one immutable artifact."""
     import shutil

@@ -36,6 +36,59 @@ class Volume:
                            *self.advection, self.seed)
 
 
+def _normal_bloom_value(value):
+    """Match the Common baseline's finite binary32 flush-to-zero boundary."""
+    if abs(value)<FLOAT32_NORMAL_MIN and abs(fp32(value))<FLOAT32_NORMAL_MIN:
+        return 0.
+    return value
+
+
+def signed_bloom_correction(total, count, gain):
+    """Choose the order whose first intermediate can stay in the normal range."""
+    cutoff = count*FLOAT32_NORMAL_MIN
+    if abs(gain)>1. and abs(total)<cutoff:
+        value = (total*gain)/count
+    else:
+        value = (total/count)*gain
+    # Common's baseline may flush subnormal *results*. Do not let the
+    # reference revive that below-range correction with later exposure.
+    return _normal_bloom_value(value)
+
+
+# Only active media bloom gets these precise operations. Ordinary, opt-out
+# and canonical-zero paths must retain their existing shader source.
+_BLOOM_CORRECTION_HLSL = """
+float mediaNormalBloom(float value) {
+    return abs(value)<asfloat(0x00800000u) ? 0.0 : value;
+}
+float3 mediaNormalBloom3(float3 v) {
+    return float3(mediaNormalBloom(v.r),mediaNormalBloom(v.g),mediaNormalBloom(v.b));
+}
+precise float3 mediaAddBloom(float3 sum,float3 value) {
+    value=mediaNormalBloom3(value);
+    precise float weight=mediaNormalBloom(max(dot(value,float3(0.2126,0.7152,0.0722))-BLOOM_THRESHOLD,0));
+    precise float3 tap=mediaNormalBloom3(value*weight);
+    return mediaNormalBloom3(sum+tap);
+}
+
+precise float mediaBloomCorrection(float sum,float count) {
+    const float minNormal=asfloat(0x00800000u);
+    const float cutoff=count*minNormal;
+    precise float correction;
+    if(abs(BLOOM_GAIN)>1.0 && abs(sum)<cutoff) {
+        // Clamp the speculative operand too: the product is never larger
+        // than roughly 4*count even for the largest finite binary32 gain.
+        precise float multiplied=clamp(sum,-cutoff,cutoff)*BLOOM_GAIN;
+        correction=multiplied/count;
+    } else {
+        precise float mean=sum/count;
+        correction=mean*BLOOM_GAIN;
+    }
+    return mediaNormalBloom(correction);
+}
+"""
+
+
 @dataclass(frozen=True)
 class OutputEffects:
     bloom_radius: int
@@ -65,9 +118,9 @@ class OutputEffects:
         if self.bloom_gain:
             taps = []
             for i in range(0, len(image), 4):
-                r, g, b = image[i:i+3]
-                excess = max(r*.2126 + g*.7152 + b*.0722 - self.bloom_threshold, 0.)
-                taps.append((r*excess, g*excess, b*excess))
+                r, g, b = map(_normal_bloom_value,image[i:i+3])
+                excess = _normal_bloom_value(max(r*.2126 + g*.7152 + b*.0722 - self.bloom_threshold,0.))
+                taps.append(tuple(_normal_bloom_value(v*excess) for v in (r,g,b)))
             radius = self.bloom_radius
             for y in range(height):
                 top, bottom = max(0, y-radius), min(height, y+radius+1)
@@ -77,11 +130,11 @@ class OutputEffects:
                     for row in range(top, bottom):
                         for col in range(left, right):
                             for c, v in enumerate(taps[row*width+col]):
-                                rgb[c] += v
-                    gain = self.bloom_gain / ((bottom-top)*(right-left))
+                                rgb[c] = _normal_bloom_value(rgb[c]+v)
+                    count = (bottom-top)*(right-left)
                     i = 4*(y*width+x)
                     for c, v in enumerate(rgb):
-                        result[i+c] += v*gain
+                        result[i+c] += signed_bloom_correction(v,count,self.bloom_gain)
         if self.tone_enabled:
             reciprocal = 1. / self.tone_gamma
             for i in range(0, len(result), 4):
@@ -276,11 +329,16 @@ def _validate_radiance(settings, scene, medium):
         bright = luma+max(0.,-threshold)
         bound((luma,bright), "bloom luminance")
         taps = (2*controls.bloom_radius+1)**2
-        # Common stores the unnormalised RGB*luma neighborhood in binary32
-        # before applying the signed gain divided by the valid tap count.
-        # The CPU uses the same order, but binary64 cannot validate this limit.
-        bound((x*bright*taps for x in rgb), "unnormalised bloom neighborhood")
-        rgb = bound((x+x*bright*abs(gain) for x in rgb), "bloom combination")
+        # When averaging first, the absolute mean cannot exceed a single
+        # tap's bound even at a clipped neighborhood. The small-sum branch
+        # can multiply first: |s|<=count*FLT_MIN and |gain|<=FLT_MAX, so
+        # this product is <=~4*count, independently of the scene HDR.
+        average = tuple(x*bright for x in rgb)
+        bound((x*taps for x in average), "unnormalised bloom neighborhood")
+        if abs(gain)>1.:
+            bound((taps*FLOAT32_NORMAL_MIN*abs(gain),), "small-sum bloom intermediate")
+        correction = bound((x*abs(gain) for x in average), "signed bloom correction")
+        rgb = bound((x+y for x,y in zip(rgb,correction,strict=True)), "bloom combination")
     if controls.tone_enabled:
         exposure = controls.tone_exposure
         _require(exposure >= 0., "tone exposure must be nonnegative for a finite Reinhard result")
@@ -447,7 +505,8 @@ def specialize(source, media):
     entry = "float3 sceneSample(int2 pixel"
     module = Path(__file__).resolve().parents[1] / "shaders/nw13/film_media.hlsl"
     wire = f"#define MEDIA_COUNT {len(media.volumes)}u\n#define MEDIA_MAX_CELLS {media.max_cells}u\n"
-    once(entry, wire + module.read_text(encoding="utf-8") + "\n" + entry)
+    optics = _BLOOM_CORRECTION_HLSL if media.effects.bloom_gain else ""
+    once(entry, wire + module.read_text(encoding="utf-8") + optics + "\n" + entry)
     hit = "    float projection=dot(ray,forward);\n    Hit hit;"
     once(hit, hit.replace("    Hit hit;","    float3 mediaRay=ray;\n"
         "    float mediaBegin=cam.lens.z/projection,mediaEnd=min(cam.lens.w/projection,TRACE_LIMIT);\n    Hit hit;"))
@@ -458,6 +517,13 @@ def specialize(source, media):
     # Do not evaluate zero-gain bloom. In particular 0*infinity cannot
     # arise from a finite but huge opted-in linear scene with bloom off.
     once("    float3 bloom=0;", "    if(BLOOM_GAIN!=0) {\n    float3 bloom=0;")
-    once("    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));",
-         "    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));\n    }")
+    if media.effects.bloom_gain:
+        once("            bloom+=value*max(dot(value,float3(0.2126,0.7152,0.0722))-BLOOM_THRESHOLD,0);",
+             "            bloom=mediaAddBloom(bloom,value);")
+        combine = ("    float count=float(max(neighbors,1u));\n"
+                   "    color+=float3(mediaBloomCorrection(bloom.r,count),"
+                       "mediaBloomCorrection(bloom.g,count),mediaBloomCorrection(bloom.b,count));")
+    else:
+        combine = "    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));"
+    once("    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));",combine+"\n    }")
     return source

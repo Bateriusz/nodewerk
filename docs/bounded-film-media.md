@@ -112,8 +112,21 @@ Authored zero or subnormal magnitude becomes positive zero, including
 negative subnormal exposure. When the effective gain is zero, the renderer
 omits the bloom arithmetic instead of computing a large unnormalized sum
 and multiplying it by zero. Bloom adds the mean of the valid in-raster
-RGB × excess luminance taps, multiplied by the signed gain. The raw RGB
-result remains signed if Reinhard is off; the optional Reinhard stage
+RGB × excess luminance taps, multiplied by the signed gain. At opt-in
+bloom's taps only, input channels, excess luminance, tap products,
+accumulated sums and output corrections explicitly map below-normal
+binary32 magnitudes to zero on both CPU and Common. A GPU that preserves
+subnormals must not revive a below-range tap with an enormous gain.
+The shader and CPU use a protected order for each signed channel. They
+normally divide the finite sum by the count **before** applying the
+gain, so a tiny but normal gain never divides itself into a subnormal.
+When a large gain could rescue an otherwise subnormal mean, they
+multiply the small sum first. The absolute multiplier operand is
+bounded by `count × FLOAT32_MIN_NORMAL`, so even its product with the
+largest binary32 gain is at most about `4 × count`. That operand is
+clamped for speculative evaluation too. In either branch, if the final
+correction can be normal then the preceding intermediate can be normal.
+The raw RGB result remains signed if Reinhard is off; the optional Reinhard stage
 clamps to nonnegative before applying exposure. Bloom and tone alter
 only RGB: the output alpha of the opaque film is always 1. This is the
 Common shader's raw RGBA contract, not display clipping. Neither the
@@ -132,6 +145,11 @@ against actual CPU RGBA at three ticks with bloom enabled and tone off.
 A separate tone-disabled readback must retain negative radiance when
 a finite negative bloom gain lowers it below zero. The other headless
 frames include high but finite HDR through Reinhard and a thin resolved
-slab, with both enabled and canonically disabled bloom. The frozen physical
+slab, with both enabled and canonically disabled bloom. A dark-neighbor
+witness also requires a visible halo from a very small normal gain whose
+gain/tap-count quotient used to be subnormal. A separate raw readback
+with a large gain preserves a visible halo from a normal sum with a
+subnormal mean, but must not amplify a neighbor with only subnormal
+tap products. The frozen physical
 validation helper includes the small wire-only NFM1 reader, not authoring
 code or shaders. Neither test represents live RTX presentation or audio timing.
