@@ -44,6 +44,16 @@ failed replacement leaves the prior published files intact on a normal writable
 filesystem. Use `composition.json` in the companion directory or a separate
 path for the receipt.
 
+The ordinary whole-film path chooses each geometry BVH split axis and median
+from the same binary32 swept bounds it writes into the native scene table.
+Equal axis spreads keep X/Y/Z order; equal sort keys keep authored object ID.
+Zero is normalized before comparisons, and existing outward padding and
+median balance are retained. The Linux delivery verifier independently
+re-lowers the exact editable scene and still compares every emitted byte.
+A wrong geometry, bounds value, or noncanonical tree does not qualify.
+The historically qualified reference and direct single-scene compilation
+keep their existing topology and package identities.
+
 `--verify-assets` is a no-device check of the actual embedded release package,
 its authenticated digest, frame program, title atlas, score and endpoints.
 `--verify-transport` additionally exercises the real cursor across both ends
