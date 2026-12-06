@@ -1,0 +1,29 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "nw28.horizon",
+  "title": "Black Hole Gargantua",
+  "implementation_base": "9d7edfca466e71876625b5d4147e2e75a5b57c4b",
+  "graph": "horizon.nwgraph",
+  "geometry": "horizon.geometry.json",
+  "scene": "horizon.scene.json",
+  "song": "horizon.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 85,
+    "max_distance": 64,
+    "epsilon": 0.0015,
+    "shadows": false,
+    "reflection_bounces": 0,
+    "miss_radiance": [0.002, 0.003, 0.006],
+    "tolerances": {"max_abs_channel_error": 0.02, "rmse": 0.01},
+    "regions": [{"name": "inner-flow", "rect": [0.25, 0.25, 0.75, 0.75], "minimum_luma": 0, "maximum_luma": 1}]
+  },
+  "effects": {
+    "bloom": {"threshold": 1.15, "intensity": 0.055, "radius": 1},
+    "tonemap": {"exposure": 1, "gamma": 1, "operator": "reinhard"}
+  }
+}

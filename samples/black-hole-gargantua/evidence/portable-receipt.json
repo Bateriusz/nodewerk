@@ -1,0 +1,13 @@
+{
+  "studio_package": "f722119551e3f093b66c86de49e43b2e731b9c7717d27ee2380e983722e2fc19",
+  "cli_package": "f722119551e3f093b66c86de49e43b2e731b9c7717d27ee2380e983722e2fc19",
+  "package_bytes": 6016902,
+  "change_label_visible_in_exported_schedule": true,
+  "pcm_sha256": "d6cb06478efef3a46322b88c0bcf60c1011bbe71f0b897b4e022e23dacfe8e58",
+  "score_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
+  "frames": 21702113,
+  "scene_bytes": 178407,
+  "base": "9d7edfca466e71876625b5d4147e2e75a5b57c4b",
+  "linux_dxc_package_sha256": "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562733112a499ea1195c",
+  "linux_dxc_reported": "1.8(dev;4662-416fab6b)"
+}

@@ -1,0 +1,41 @@
+[
+  {
+    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
+    "dimensions": [
+      384,
+      216
+    ],
+    "frames": 120,
+    "fps": 24,
+    "first_tick": 3537600,
+    "last_tick": 3775600,
+    "end_exclusive": 3777600,
+    "picture_stream_sha256": "c6ad6b86b49c2d628e8b747fcca15fbd713414dfdb9b238ee599bdf7b7a47f09",
+    "unique_frame_hashes": 120,
+    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.010762281378600823,
+    "file": "canonical-motion.mp4",
+    "encoded_sha256": "a663a316ccda3a4e487fa6abab9e4e673f5d9e3a3a46a245c07723b3e0e60b84",
+    "independently_rerendered_identical_ppm": {
+      "frame-03537600.ppm": "54d8b2393826ebeb7bfe7351ff729dc0285717b177b30d3b467abc38054c1d52",
+      "frame-03657600.ppm": "30b9d0a02341c95762fc974139430260f7f47b0adb19711cddb14226a9f3c7c0",
+      "frame-03775600.ppm": "606e625058e03cff1312822163df25a95b7d370bbb7ef0e34198bd5342d735f2"
+    }
+  },
+  {
+    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
+    "dimensions": [
+      256,
+      144
+    ],
+    "frames": 24,
+    "fps": 12,
+    "first_tick": 11236800,
+    "last_tick": 11328800,
+    "end_exclusive": 11332800,
+    "picture_stream_sha256": "e0962ff463eac52b8eca76be9c182a145725fe964bacf38db2c81cfa00737f2b",
+    "unique_frame_hashes": 24,
+    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.0744900173611111,
+    "file": "crossing-motion.mp4",
+    "encoded_sha256": "dd3ee71dffc6fe11bc65447abdb97e2f87fa60e8b51c5aa3f1207557ac790a38"
+  }
+]
