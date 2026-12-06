@@ -65,6 +65,40 @@ def authored_duration(document):
     return None
 
 
+def release_sample_end(document):
+    """Strict connected clip extent for SDK-free release preflight."""
+    roots=[n for n in document.nodes.values() if n.operator_id==PREFIX+"compose"]
+    require(len(roots)==1,"release sample requires one composition")
+    root=roots[0]
+    require("coda" not in root.inputs,"release sample cannot have a silent coda")
+    require(document.profile_id==nwp.COMMON_PROFILE_ID
+            and document.requirements_digest==nwp.COMMON_REQUIREMENTS_DIGEST,
+            "release sample requires Common")
+    def source(node, port, kind=None):
+        name,output=node.inputs[port]
+        result=document.nodes[name]
+        require(output=="out" and (kind is None or result.operator_id==PREFIX+kind),
+                "invalid connected release sample input")
+        return result
+    clock=source(root,"clock","clock")
+    require(tuple(int(_param(clock,k,d)) for k,d in
+                  zip(("rate","width","height"),(RATE,*CANVAS),strict=True))==(RATE,*CANVAS),
+            "release sample requires 48 kHz and Full HD")
+    source(root,"score","score")
+    node=source(root,"clips");seen=set();end=0
+    while node.operator_id==PREFIX+"clip":
+        require(node.node_id not in seen,"cyclic release sample clip lane")
+        seen.add(node.node_id)
+        length=int(_param(node,"duration"))
+        require(length>0 and end+length<=END_MAX,"invalid release sample clip duration")
+        end+=length
+        node=source(node,"previous")
+    require(node.operator_id==PREFIX+"clip_begin" and end>0
+            and seen=={n.node_id for n in document.nodes.values() if n.operator_id==PREFIX+"clip"},
+            "invalid or disconnected release sample clip lane")
+    return end
+
+
 def _param(node, name, default=None):
     values = node.params.get(name, ())
     if not values and default is not None:

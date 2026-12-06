@@ -224,13 +224,9 @@ def test_authentic_stale_base_runner_and_outcomes(tmp_path):
             "from product_plan import facts,runner_event; from release_samples import authenticated_pr_base;"
             "_,merge,base,head,_=facts(); authenticated_pr_base(Path.cwd(),merge,base,head,event=runner_event())"]
         run(invoke,{"GITHUB_SHA":rev},"authenticated PR")
-        if mode in ("fork","wrong-head"):
-            out.unlink()
-            run([*planner,"plan"],{"GITHUB_SHA":rev})
-            fallback=json.loads(out.read_text().split("=",1)[1])
-            assert fallback["routing_error"]==pp.DIFF_FALLBACK and fallback["jobs"][rs.JOB]
-            run([*producer,"preflight","--out",str(tmp_path/"unused")],
-                {"GITHUB_SHA":rev,"PLAN":json.dumps(fallback)},"authenticated PR")
+        out.unlink(missing_ok=True)
+        run([*planner,"plan"],{"GITHUB_SHA":rev},"authenticated PR")
+        assert not out.exists()
     checkout(merge);set_event(raw)
     # Provisioning a different toolchain setup than the tested source is also
     # forbidden even when it would leave the approved soundtrack unchanged.

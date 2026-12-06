@@ -91,6 +91,10 @@ def preflight_sources(folder,slug,target):
          "declared roles differ from the actual parent graph")
     manifest=rs.load((folder/name).read_bytes())
     controls=expected("control")
+    if slug in rs.LOCAL_SCORES:
+        need(not controls and rs.local_score_end(manifest)==target["end"]
+             and nw20_composition.release_sample_end(graph)==target["end"],
+             "sample-local score and connected visual endpoint differ")
     if manifest.get("format")==audio_trajectory.MANIFEST:
         def block(peer,limit):
             need(peer in controls and (folder/peer).stat().st_size<=limit,"undeclared/invalid score control")
@@ -100,6 +104,9 @@ def preflight_sources(folder,slug,target):
         need(not controls,"unexpected controls on plain score")
         score=nw13_audio.compile_to_nwas(manifest, max_encoded_bytes=nwp_package.MAX_SECTION_BYTES)
     need(rs.sha(score)==target["score_sha256"],"unexpected source score identity before native build")
+    if slug in rs.LOCAL_SCORES:
+        need(nw13_audio.decode_nwas(score)["duration_ticks"]==target["end"],
+             "decoded score endpoint differs before native build")
 def composition(folder,slug,target):
     seen={}
     def observe(dep):
