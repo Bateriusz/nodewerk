@@ -109,20 +109,29 @@ def canonical_camera(scene, extent):
     """Check the complete picture, including motion between comparison frames."""
     import nw13_scene as scene_api
     start, end = BENCH, BENCH+5*RATE
-    shots = [s for s in scene.shots if s.start_tick <= start and s.end_tick > end]
+    last = end-1
+    shots = [s for s in scene.shots if s.start_tick <= start and s.end_tick >= end]
     need(len(shots) == 1, "canonical camera needs one unbroken shot")
     shot, = shots
     need(shot.transition == "cut" or shot.start_tick+shot.transition_ticks <= start,
          "canonical camera must not be in a blended transition")
-    breaks = sorted({start, end} | {k.tick for track in (shot.position_track, shot.target_track)
-                                    if track is not None for k in track.keys if start < k.tick < end})
+    # Both the comparison and shots are half-open in integer music ticks.
+    # Prove the approach to the boundary, but never sample the next shot.
+    breaks = sorted({start, last} | {k.tick for track in (shot.position_track, shot.target_track)
+                                     if track is not None for k in track.keys if start < k.tick < last})
     # Admitted tracks are monotone per component on every linear/smoothstep
     # segment, or use one fixed value until a step. Interior probes also
     # observe either side of any step or duplicate-tick boundary.
     probes = {a+(b-a)*t for a, b in zip(breaks,breaks[1:]) for t in (1/3,2/3)}
+    def pose(camera):
+        # A cut onto the canonical shot at its first tick can reset temporal
+        # history, but that cut flag does not change the pose or projection.
+        return (camera.position,camera.target,camera.up,camera.forward,camera.fov_degrees,
+                camera.near,camera.far,camera.aspect)
     camera = scene_api.camera_state(scene,start)
-    ticks = probes | set(breaks) | set(range(start,end+1,2000))
-    need(all(scene_api.camera_state(scene,t) == camera for t in ticks),
+    reference = pose(camera)
+    ticks = probes | set(breaks) | set(range(start,end,2000))
+    need(all(pose(scene_api.camera_state(scene,t)) == reference for t in ticks),
          "canonical camera pose or optics changed")
     need(math.isclose(camera.aspect,extent[0]/extent[1],rel_tol=0,abs_tol=1e-8),
          "canonical camera aspect does not match the active picture")
