@@ -77,9 +77,12 @@ matrix to binary32. Exact zero-roll coefficients stay zero without erasing
 real small rotations or large nested offsets that cancel in the final world
 pose. The swept BVH encloses the same delivered affine block and uses the
 same parent jump as the player. Mixed hierarchies sweep the actual packed
-animated controls and their shader interpolation, carry composition
-roundoff through the inverse chain, and keep exact post-cancellation
-bounds for signed unit-scale translation chains. The shader's dynamic-track
+animated controls and their shader interpolation. For animated steps the
+componentwise bound separates rotation uncertainty from scale and charges
+offset rounding at the same origin as the shader. Composition roundoff
+propagates through the axes that actually interact. Anisotropy alone does
+not inflate an unrelated axis or increase the authored work allowance.
+Signed unit-scale translation chains keep exact post-cancellation bounds. The shader's dynamic-track
 evaluation itself is unchanged. Closed authored-scene declarations remain
 validated in the source domain; a slightly different decoded extent is
 included by the runtime BVH without allowing an invalid authored bound.

@@ -115,14 +115,19 @@ def _exact_forward(inverse):
     # Invert the *stored* block, rather than approximating the corners of
     # each source transform or silently assuming its rounded R is orthogonal.
     (a,b,c,x), (d,e,f,y), (g,h,i,z) = tuple(tuple(map(Fraction,row)) for row in inverse[:3])
+    linear = _inverse3(((a,b,c),(d,e,f),(g,h,i)))
+    if linear is None:
+        raise ValueError("portable cached affine block is singular on the binary32 wire")
+    return tuple((*row, -sum(a*b for a,b in zip(row,(x,y,z)))) for row in linear)
+
+
+def _inverse3(matrix):
+    (a,b,c), (d,e,f), (g,h,i) = matrix
     adj = ((e*i-f*h, c*h-b*i, b*f-c*e),
            (f*g-d*i, a*i-c*g, c*d-a*f),
            (d*h-e*g, b*g-a*h, a*e-b*d))
     det = a*adj[0][0] + b*adj[1][0] + c*adj[2][0]
-    if det == 0:
-        raise ValueError("portable cached affine block is singular on the binary32 wire")
-    linear = tuple(tuple(v/det for v in r) for r in adj)
-    return tuple((*row, -sum(a*b for a,b in zip(row,(x,y,z)))) for row in linear)
+    return tuple(tuple(v/det for v in row) for row in adj) if det else None
 
 
 def _outward_float(value, *, upper):
@@ -180,100 +185,236 @@ def _track(obj, channel):
     return _track_range(getattr(obj,channel),keys.keys if keys else ())
 
 
-def _extent(bounds):
-    return math.hypot(*(max(abs(a),abs(b)) for a,b in bounds))
+def _upper(value):
+    return math.nextafter(value,math.inf) if value else 0.
 
 
-def _norm(rows):
-    # sqrt(||A||_1 ||A||_infinity) is submultiplicative and bounds the
-    # spectral norm, including the entrywise-absolute matrix in dot errors.
-    return math.sqrt(max(sum(map(abs,r)) for r in rows)*max(sum(map(abs,c)) for c in zip(*rows)))
+def _sum(terms):
+    # All callers combine nonnegative bounds. Round each operation up without
+    # poisoning structural zero cells or depending on host libm reductions.
+    total=0.
+    for term in terms:
+        if term:
+            total=_upper(total+term)
+    return total
+
+
+def _product(a,b):
+    return math.nextafter(a*b,math.inf) if a and b else 0.
+
+
+def _abs_matrix(m):
+    return tuple(tuple(math.nextafter(float(abs(v)),math.inf) if v else 0. for v in r[:3]) for r in m[:3])
+
+
+def _maximum(intervals):
+    return tuple(max(abs(a),abs(b)) for a,b in intervals)
+
+
+def _matrix_product(a,b):
+    return tuple(tuple(_sum(_product(x,y) for x,y in zip(r,c)) for c in zip(*b)) for r in a)
+
+
+def _matrix_sum(a,b):
+    return tuple(tuple(_sum((x,y)) for x,y in zip(r,q)) for r,q in zip(a,b))
+
+
+def _matvec(a,b):
+    return tuple(_sum(_product(x,y) for x,y in zip(r,b)) for r in a)
+
+
+def _roundoff(magnitude):
+    # At most four terms with fused or separate multiply/add, including
+    # intermediate result FTZ. A structural zero remains an exact zero.
+    return _sum((_product(_GAMMA,magnitude),16*min(magnitude,_FTZ)))
+
+
+def _flushed(row):
+    return tuple(min(_FTZ,v) for v in row)
+
+
+def _dot_errors(a,b,wide):
+    under_a=tuple(_flushed(r) for r in a)
+    under_b=tuple(_flushed(r) for r in b)
+    dot=tuple(tuple(_roundoff(v) for v in r) for r in wide)
+    return _matrix_sum(dot,_matrix_sum(_matrix_product(under_a,b),_matrix_product(a,under_b)))
+
+
+def _positive_resolvent(h):
+    # A nonnegative inverse of I-H certifies a positive, finite bound for
+    # d <= H d + rhs. Use exact arithmetic on the outward binary64 endpoints.
+    if any(not math.isfinite(v) for r in h for v in r):
+        return None
+    matrix=tuple(tuple(Fraction(i==j)-Fraction(v) for j,v in enumerate(r)) for i,r in enumerate(h))
+    result=_inverse3(matrix)
+    if result is not None and all(v>=0 for r in result for v in r):
+        return _abs_matrix(result)
+    return None
+
+
+def _widen(bounds,margin):
+    return (tuple(math.nextafter(v-d,-math.inf) if d else v for v,d in zip(bounds[0],margin)),
+            tuple(math.nextafter(v+d,math.inf) if d else v for v,d in zip(bounds[1],margin)))
+
+
+@lru_cache(maxsize=4096)
+def _rotation_model(rotation):
+    # Inverse shader uses -Z, -Y, -X in that order. Propagate structural
+    # support per row: rotating in the XY plane cannot contaminate the Z row.
+    # An orthogonal transform's coefficients have abs <= 1 over any interval.
+    # DXIL sincos permits 0.0008 absolute error in [-100*pi,+100*pi]; binary32
+    # radians and subsequent GPU matrix arithmetic add the allowances below.
+    support=[[i==j for j in range(3)] for i in range(3)]
+    affected=[[False]*3 for _ in range(3)]
+    error=0.
+    angles=_maximum(rotation)
+    for axis in (2,1,0):
+        if not angles[axis]:
+            continue
+        phase=abs(fp32(angles[axis]*fp32(math.pi/180)))
+        if phase>100*math.pi:
+            raise ValueError("portable animated rotation outside guaranteed DXIL sincos domain")
+        delta=_sum((.0008,_product(4*_U,phase)))
+        step=_sum((_product(1.4142135623730952,delta),16*_U))
+        error=_sum((error,step,_product(error,step),16*_FTZ))
+        i,j=(axis+1)%3,(axis+2)%3
+        both=[a or b for a,b in zip(support[i],support[j])]
+        support[i]=support[j]=both
+        affected[i]=affected[j]=both
+    fixed=all(a==b for a,b in rotation)
+    with localcontext(_CONTEXT):
+        forward=_rotation(a for a,_ in rotation) if fixed else None
+    rotation_abs=tuple(zip(*_abs_matrix(forward))) if fixed else tuple(tuple(map(float,r)) for r in support)
+    phase_error=tuple(tuple(error if used else 0. for used in r) for r in affected)
+    return forward,rotation_abs,phase_error
+
+
+def _radius(values):
+    with localcontext(_CONTEXT):
+        x=sum(Decimal.from_float(v)**2 for v in values).sqrt()
+        return _upper(float(x))
+
+
+def _nominal_rotation(scaled,forward,rotation_abs):
+    if forward is not None:
+        with localcontext(_CONTEXT):
+            return tuple(tuple(_outward_float(Fraction(sum(
+                (max if upper else min)(r[j]*Decimal.from_float(scaled[j][0]),
+                                       r[j]*Decimal.from_float(scaled[j][1])) for j in range(3))),
+                upper=upper) for r in forward) for upper in (False,True))
+    # A varying rotation can redistribute norm only among its reachable
+    # axes. A structurally untouched axis retains its signed interval.
+    magnitudes=_maximum(scaled)
+    result=[]
+    for i,r in enumerate(zip(*rotation_abs)):
+        cols=[j for j,v in enumerate(r) if v]
+        if cols==[i]:
+            result.append(scaled[i])
+        else:
+            radius=_radius(magnitudes[j] for j in cols)
+            result.append((-radius,radius))
+    return tuple(zip(*result))
+
+
+def _dynamic_envelope(bounds,pos,rotation,scale):
+    if any(a<=0<=b for a,b in scale):
+        raise ValueError("portable animated scale cannot guarantee an invertible wire interval")
+    scales=_maximum(scale)
+    small=tuple(min(abs(a),abs(b)) for a,b in scale)
+    # Q = diag(scale) * A, with A the shader inverse's actual linear part.
+    # Comparing Q to R^T before undoing row scale avoids mistaking ordinary
+    # anisotropy for an unstable rotation.
+    forward,nominal,spin=_rotation_model(rotation)
+    error=tuple(tuple(_sum((e,_product(4*_U,_sum((v,e))),
+                            _product(sc,min(_FTZ,_upper(_sum((v,e))/mn)))))
+                      for v,e in zip(r,q)) for r,q,sc,mn in zip(nominal,spin,scales,small))
+    local_abs=tuple(tuple(_upper(_sum((v,e))/mn) for v,e in zip(r,q))
+                    for r,q,mn in zip(nominal,error,small))
+    r_abs=tuple(zip(*nominal))
+    concern=_matrix_product(r_abs,error)
+    stabilizer=_positive_resolvent(concern)
+    if stabilizer is None:  # Existing shader rotation error is bounded well below one.
+        raise ValueError("portable local shader rotation enclosure is not invertible")
+    inverse_rotation=_matrix_product(stabilizer,r_abs)
+    inverse_abs=tuple(tuple(_product(v,s) for v,s in zip(r,scales)) for r in inverse_rotation)
+    # Offset = -A*p + delta. Use the same A, even with arbitrary permitted
+    # sincos error, on both sides: p is not shifted by uncertainty in rotation.
+    position=_maximum(pos)
+    offset=_matvec(local_abs,position)
+    offset_round=tuple(_sum((_roundoff(v),a,b)) for v,a,b in
+                       zip(offset,_matvec(tuple(_flushed(r) for r in local_abs),position),
+                           _matvec(local_abs,_flushed(position))))
+    offset_upper=tuple(_sum((x,d)) for x,d in zip(offset,offset_round))
+    scaled=[]
+    for j in range(3):
+        products=[Fraction(v)*Fraction(s) for v in (bounds[0][j],bounds[1][j]) for s in scale[j]]
+        scaled.append((_outward_float(min(products),upper=False),_outward_float(max(products),upper=True)))
+    rotated=_nominal_rotation(scaled,forward,nominal)
+    rotation_margin=_matvec(stabilizer,_matvec(concern,_maximum(zip(*rotated))))
+    local_margin=tuple(_sum((x,d)) for x,d in zip(rotation_margin,_matvec(inverse_abs,offset_round)))
+    translated=tuple(tuple(_outward_float(Fraction(v)+Fraction(pos[i][int(high)]),upper=high)
+                           for i,v in enumerate(row)) for high,row in zip((False,True),rotated))
+    return _widen(translated,local_margin),(local_abs,offset_upper,inverse_abs)
 
 
 def _static_model(inverse):
-    upper=_norm(tuple(r[:3] for r in inverse[:3]))
-    lower=_norm(tuple(r[:3] for r in _exact_forward(inverse)))
-    offset=math.hypot(*(r[3] for r in inverse[:3]))
-    # Loaded bit patterns are exact; a device can flush subnormal operands
-    # when forming the product or evaluating the ray.
-    ftz=_norm(tuple(tuple(abs(v) if abs(v)<_FTZ else 0. for v in r[:3]) for r in inverse[:3]))
-    shift=math.hypot(*(abs(r[3]) if abs(r[3])<_FTZ else 0. for r in inverse[:3]))
-    return upper,offset,ftz,shift,lower
+    return _abs_matrix(inverse), _maximum(tuple((r[3],r[3]) for r in inverse[:3])), _abs_matrix(_exact_forward(inverse))
 
 
-def _dynamic_model(pos, rotation, scale):
-    magnitudes=[(min(abs(a),abs(b)),max(abs(a),abs(b))) for a,b in scale]
-    if any(a<=0<=b for a,b in scale):
-        raise ValueError("portable animated scale cannot guarantee an invertible wire interval")
-    min_scale=min(a for a,_ in magnitudes)
-    max_scale=max(b for _,b in magnitudes)
-    aligned=all(a==b==0. for a,b in rotation)
-    unit=all(a==b and abs(a)==1. for a,b in scale)
-    if aligned and unit:
-        return 1.,_extent(pos),0.,0.,1.
-    # Same scope of the DXIL sincos guarantee as the NFS1 affine validator:
-    # three Z/Y/X rotations, 0.0008 absolute intrinsic error within ±100*pi,
-    # then rounded reciprocals and divisions. Unit normals have ||R||_2=1.
-    turn=1.
-    for a,b in rotation:
-        angle=max(abs(a),abs(b))
-        if angle:
-            phase=abs(fp32(angle*fp32(math.pi/180)))
-            if phase>100*math.pi:
-                raise ValueError("portable animated rotation outside guaranteed DXIL sincos domain")
-            turn*=1.+math.sqrt(2.)*(.0008+4*_U*phase)+16*_U
-    # Convert spectral bounds to the mixed 1/infinity norm bound used for
-    # absolute products. Axis-aligned exact zeros need no sqrt(3) factor.
-    factor=1. if aligned else math.sqrt(3.)
-    upper=factor/min_scale
-    error=upper*(turn-1.+4*_U*turn)+8*_FTZ
-    position=_extent(pos)
-    offset=upper*position
-    shift=error*position+_GAMMA*(upper+error)*position+16*_FTZ
-    return upper,offset,error,shift,factor*max_scale
-
-
-def _nominal_dynamic_bounds(bounds, pos, rotation, scale):
-    lo,hi=bounds
-    scaled=[[v*s for v in (lo[j],hi[j]) for s in scale[j]] for j in range(3)]
-    scaled_lo=tuple(map(min,scaled));scaled_hi=tuple(map(max,scaled))
-    if all(a==b for a,b in rotation):
-        with localcontext(_CONTEXT):
-            matrix=_rotation(a for a,_ in rotation)
-            projected=tuple(tuple(
-                _outward_float(Fraction(sum(min(r[j]*Decimal.from_float(scaled_lo[j]),
-                                                  r[j]*Decimal.from_float(scaled_hi[j]))
-                                            if not upper else
-                                            max(r[j]*Decimal.from_float(scaled_lo[j]),
-                                                r[j]*Decimal.from_float(scaled_hi[j]))
-                                            for j in range(3)))+Fraction(pos[i][int(upper)]),
-                               upper=upper)
-                for i,r in enumerate(matrix)) for upper in (False,True))
-        return projected
-    radius=math.nextafter(_extent(zip(scaled_lo,scaled_hi)),math.inf)
-    return (tuple(math.nextafter(a-radius,-math.inf) for a,_ in pos),
-            tuple(math.nextafter(b+radius,math.inf) for _,b in pos))
-
-
-def _compose_error(models, bounds):
-    a,b,da,db,forward = models[0]
-    for na,nb,ea,eb,nf in models[1:]:
-        wide=(a+da)*(na+ea)
-        shifted=(a+da)*(nb+eb)+b+db
-        da_new=da*(na+ea)+a*ea+_GAMMA*wide+16*_FTZ
-        db_new=db+da*(nb+eb)+a*eb+_GAMMA*shifted+16*_FTZ
-        a,b,da,db,forward=a*na,a*nb+b,da_new,db_new,forward*nf
-    # For well-conditioned products use a perturbation bound around the
-    # nominal inverse. The existing NFS1 affine admission guarantees the
-    # fallback cap for valid shader inverses, including exceptional tracks
-    # which the cheaper independent-times envelope cannot prove tightly.
-    perturbation=forward*da
-    inverse_high=(forward/(1-perturbation) if perturbation<.5 else MAX_LINEAR_NORM)
-    margin=math.nextafter(inverse_high*(da*_extent(zip(*bounds))+db)*(1+_GAMMA),math.inf)
-    if not math.isfinite(margin):
-        raise ValueError("portable mixed affine bounds exceed finite shader range")
-    return (tuple(math.nextafter(a-margin,-math.inf) for a in bounds[0]),
-            tuple(math.nextafter(b+margin,math.inf) for b in bounds[1]))
+def _compose_error(models,bounds):
+    if len(models)==1:
+        return bounds
+    linear,shift,backward=models[0]
+    error=((0.,)*3,)*3
+    shift_error=(0.,)*3
+    for local,offset,undo in models[1:]:
+        previous=_matrix_sum(linear,error)
+        wide=_matrix_product(previous,local)
+        offset_dot=_matvec(previous,offset)
+        rounded_off=_matvec(tuple(_flushed(r) for r in previous),offset)
+        rounded_in=_matvec(previous,_flushed(offset))
+        shift_error=tuple(_sum((delta,a,_roundoff(_sum((old,delta,value))),
+                                b,c,min(_FTZ,_sum((old,delta)))))
+                          for old,delta,value,a,b,c in zip(shift,shift_error,offset_dot,
+                          _matvec(error,offset),rounded_off,rounded_in))
+        shift=tuple(_sum((prior,value)) for prior,value in zip(shift,_matvec(linear,offset)))
+        error=_matrix_sum(_matrix_product(error,local),_dot_errors(previous,local,wide))
+        linear=_matrix_product(linear,local)
+        backward=_matrix_product(undo,backward)
+    # x = x_nominal - A_nominal^-1 * (dA*x + db). Bound the residual
+    # componentwise; a false assumption of uniform conditioning here can make
+    # every anisotropic field overlap all other fields in the BVH.
+    magnitude=_maximum(zip(*bounds))
+    residual=tuple(_sum((a,b)) for a,b in zip(_matvec(error,magnitude),shift_error))
+    coupling=_matrix_product(backward,error)
+    stable=_positive_resolvent(coupling)
+    if stable is not None:
+        return _widen(bounds,_matvec(stable,_matvec(backward,residual)))
+    # If independent time intervals lose too much correlation, the existing
+    # affine safety gate bounds the inverse of the actual rounded product.
+    # Its disconnected structural blocks remain disconnected in the shader.
+    groups=[{i} for i in range(3)]
+    for i,r in enumerate(coupling):
+        for j,v in enumerate(r):
+            if v:
+                merged=groups[i]|groups[j]
+                for k in merged:
+                    groups[k]=merged
+    rhs=_matvec(backward,residual)
+    margin=[0.]*3
+    for group in {tuple(sorted(g)) for g in groups}:
+        restricted=tuple(tuple(v if i in group and j in group else 0. for j,v in enumerate(r))
+                         for i,r in enumerate(coupling))
+        stable=_positive_resolvent(restricted)
+        if stable is not None:
+            for i in group:
+                margin[i]=_sum(_product(stable[i][k],rhs[k]) for k in group)
+        else:
+            local_cols=(j for j in range(3) if any(backward[i][j] for i in group))
+            safe=_product(MAX_LINEAR_NORM,_sum(residual[j] for j in local_cols))
+            for i in group:
+                margin[i]=safe
+    return _widen(bounds,margin)
 
 
 def _unit_transform(inverse):
@@ -317,14 +458,14 @@ def swept_bounds(scene, obj, bounds):
         if current.tracks:
             animated=True
             pos,rotation,scale=(_track(current,c) for c in ("position","rotation","scale"))
-            models.append(_dynamic_model(pos,rotation,scale))
             unit_ok=all(a==b==0. for a,b in rotation) and all(a==b and abs(a)==1. for a,b in scale)
             if unit_ok:
                 sign=tuple(a for a,_ in scale)
                 units.append((sign,tuple((a,b) if s<0 else (-b,-a) for s,(a,b) in zip(sign,pos))))
             else:
                 units.append(None)
-            bounds=_nominal_dynamic_bounds(bounds,pos,rotation,scale)
+            bounds,model=_dynamic_envelope(bounds,pos,rotation,scale)
+            models.append(model)
             current=scene.objects.get(current.parent)
         else:
             jump,inverse=records[current.id]

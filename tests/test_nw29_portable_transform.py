@@ -2,6 +2,8 @@
 from dataclasses import replace
 from decimal import localcontext
 import json
+from itertools import product
+import math
 from fractions import Fraction
 from pathlib import Path
 import struct
@@ -307,6 +309,66 @@ def test_author_scene_declaration_is_not_wire_bvh_admission(tmp_path, portable_d
     assert abs(.125/objects[0][19]) > edge
     assert leaves[0][4] >= fields[0][3]/objects[0][19]
     assert leaves[0][0] <= fields[0][0]/objects[0][19]
+
+
+@pytest.mark.parametrize("scale,roll,count,gap,base,budget,shadows,max_units", (
+    ((1e4,1,1),0,2,(0,20,0),(0,0,0),40,False,40),
+    ((1e8,1,1),0,5,(0,100,0),(0,0,0),None,False,100),
+    ((2,.02,1),45,3,(100,0,0),(-100,0,0),60,True,60),
+    ((1e7,1,1),0,1,(0,0,0),(1e28,0,0),None,False,40),
+),ids=("disjoint-diagonal","extreme-diagonal","disjoint-rotated","finite-distant"))
+def test_animated_wire_envelope_preserves_spatial_admission(
+        tmp_path,portable_dxc,scale,roll,count,gap,base,budget,shadows,max_units):
+    def edit(doc,session):
+        x=max(400,abs(base[0])*2,scale[0])
+        y=max(6,count*gap[1]+2)
+        doc["bounds"].update(minimum=[-x,-y,-6],maximum=[x,y,6])
+        m=doc["objects"][0]["material"]
+        def obj(i):
+            p=[a+i*b for a,b in zip(base,gap)]
+            return dict(id=f"moving_{i}",geometry="sphere",material=m,
+                        transform=dict(scale=scale,rotation=[0,0,roll]),tracks=[
+                            dict(channel="transform.position",keys=[dict(tick=0,value=p),
+                            dict(tick=12000,value=[p[0],p[1]+1,p[2]])])])
+        doc["objects"]=[obj(i) for i in range(count)]
+        settings=json.loads(session.node("film").params["production"][0])
+        settings["rendering"]["shadows"]=shadows
+        if budget is not None:
+            settings["rendering"]["resource_budget"]={"max_pixel_iterations":budget}
+        assert session.set_parameter("film","production",[json.dumps(settings)]).valid
+    source,target=_edited_scene(tmp_path,edit)
+    objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
+    document=whole.compiler.load_graph(source/"orb.nwgraph")
+    film_root=whole.compiler._reachable_shader_roots(document)[0]
+    _,_,work=whole.nw13_film.admit_film(document,film_root,portable_scene=True)
+    assert work["work_units"]<=max_units
+    if budget is not None:
+        assert work["work_limit"]==budget
+    assert len(leaves)==count and all(math.isfinite(v) for row in leaves.values() for v in row)
+    field=fields[objects[0][1]]
+    # Decode packed positions, rotations and scales and check the inverse
+    # law on the actual field corners, including perturbed sincos outputs
+    # permitted by the shader contract (an arithmetic test, not GPU pixels).
+    for i,rec in enumerate(objects):
+        position=keys[rec[12]][1:4]
+        leaf=leaves[i]
+        for ds,dc in (product((-.0008,.0008),repeat=2) if roll else [(0.,0.)]):
+            theta=wire.fp32(-wire.fp32(math.radians(1.0))*rec[8])
+            sn=wire.fp32(math.sin(theta)+ds)
+            cs=wire.fp32(math.cos(theta)+dc)
+            rows=tuple(tuple(wire.fp32(v/rec[9+j]) for v in r)
+                       for j,r in enumerate(((cs,-sn,0),(sn,cs,0),(0,0,1))))
+            for t in (0.,.5,1.):
+                p=(position[0],position[1]+t,position[2])
+                matrix=tuple((*r,-wire.fp32(sum(wire.fp32(v*b) for v,b in zip(r,p)))) for r in rows)
+                inverse=nw13_render_inverse((*matrix,(0.,0.,0.,1.)))
+                for corner in product(*zip(field[:3],field[3:6])):
+                    world=scene.transform_point(inverse,corner)
+                    assert all(leaf[j]<=v<=leaf[j+4] for j,v in enumerate(world))
+    if count>1:
+        axis=0 if roll else 1
+        assert all(leaves[i][axis+4]+16 < leaves[i+1][axis] for i in range(count-1))
+        assert all(abs(leaf[2])<20 and abs(leaf[6])<20 for leaf in leaves.values())
 
 
 def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
