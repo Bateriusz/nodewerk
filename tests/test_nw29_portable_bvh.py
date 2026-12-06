@@ -99,10 +99,11 @@ def test_exact_producer_and_reader_use_same_topology_without_relaxing_bytes(
     child = source / "orb.nwgraph"
     session = nw08_editor.GraphEditorSession.open(child)
     scene = json.loads(session.node("film").params["scene"][0])
-    original, = scene["objects"]
+    original = next(o for o in scene["objects"] if o["id"] == "globe")
+    original.pop("parent", None)  # This reduced tie fixture drops the motion anchor.
     peer = deepcopy(original)
     peer["id"] = "another_orb"
-    scene["objects"].append(peer)
+    scene["objects"] = [original, peer]
     assert session.set_parameter("film","scene",[json.dumps(scene)]).valid
     session.save(child)
     owner = source / (rs.FIXTURE + ".nwgraph")
