@@ -1901,6 +1901,53 @@ jobs:
     permissions:
       contents: read
       actions: read
+  windows-release-samples:
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      samples: ${{ steps.sealed.outputs.digest }}
+      samples_id: ${{ steps.uploaded.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Validate selected source closures before toolchain setup
+      run: python tools/ci/release_sample_delivery.py preflight --out build/release-samples
+    - uses: ./.github/actions/windows-build
+    - name: Build each exact-head FHD player once and inspect its offline archive
+      shell: powershell
+      run: |
+        if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+          throw "Expected Windows PowerShell 5.1 for release sample delivery"
+        }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/release_sample_delivery.py build --out build/release-samples --dxc $dxc
+        exit $LASTEXITCODE
+    - id: sealed
+      run: python tools/ci/payload.py seal editable-release-samples.v1 build/release-samples
+    - uses: actions/upload-artifact@v4
+      id: uploaded
+      with:
+        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/release-samples/
+        if-no-files-found: error
+        retention-days: 7
+    - id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-release-samples
   windows-whole-film-proof:
     needs: plan
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
@@ -3104,6 +3151,7 @@ jobs:
     - windows-production
     - windows-nw23-proof
     - windows-whole-film-proof
+    - windows-release-samples
     - windows-authoring
     - windows-film
     - windows-native-proofs
@@ -3152,11 +3200,15 @@ jobs:
         if [[ "$HISTORICAL_WHOLE_FILM_SKIP" == 'true' ]]; then
           export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-whole-film-proof")["result"]=="skipped"; print(json.dumps(value))')"
         fi
+        if [[ "$HISTORICAL_RELEASE_SAMPLES_SKIP" == 'true' ]]; then
+          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-release-samples")["result"]=="skipped"; print(json.dumps(value))')"
+        fi
         python tools/ci/product_plan.py verdict
       env:
         NEEDS: ${{ toJSON(needs) }}
         GH_TOKEN: ${{ github.token }}
         HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
+        HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
         HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
     - uses: actions/download-artifact@v4
       with:
@@ -3253,5 +3305,19 @@ jobs:
       run: |
         python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
         python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      with:
+        artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
+        path: build/delivered-release-samples
+        merge-multiple: true
+    - name: Independently verify all selected editable sample ZIPs and native resource identities
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-release-samples.outputs.samples }}
+      run: |
+        python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
+        python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check

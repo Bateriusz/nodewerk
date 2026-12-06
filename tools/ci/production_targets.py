@@ -87,8 +87,12 @@ def resolve(paths, root=ROOT, rev="HEAD"):
     for path in index.keys()-all_inputs-cube_inputs-fixture_inputs:
         if path.endswith(".production.json") and (path not in refs or read(path).get("rendering",{}).get("work_profile")=="production-v1"):
             raise ValueError(f"register new production before publishing a runnable: {path}")
+    sample_inputs=set()
+    if any(p.startswith(("samples/","fixtures/release-samples/")) for p in paths):
+        import release_samples
+        sample_inputs=release_samples.owned(release_samples.catalog(root,rev))
     for path in paths:
-        if path not in all_inputs|cube_inputs|refs|fixture_inputs and (path.startswith("productions/") or path.endswith((".nwgraph",".song.json",".production.json"))):
+        if path not in all_inputs|cube_inputs|refs|fixture_inputs|sample_inputs and (path.startswith("productions/") or path.endswith((".nwgraph",".song.json",".production.json"))):
             raise ValueError(f"unregistered authored input (add target or explicitly classify reference): {path}")
     hit=[k for k,v in native.items() if set(paths)&set(v["inputs"])]
     # Include each overlapping native consumer, including changes to inputs shared by
