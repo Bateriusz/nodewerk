@@ -232,7 +232,20 @@
     "productions/nw25/sopho-b-control-15.json",
     "productions/nw25/sopho-b-control-16.json",
     "productions/nw25/sopho-b-control-17.json",
-    "productions/nw25/sopho-b-control-18.json"
+    "productions/nw25/sopho-b-control-18.json",
+    "productions/nw26/README.md",
+    "productions/nw26/audition.v1.json",
+    "productions/nw26/nw26.song.json",
+    "productions/nw26/sopho-b-control-00.json",
+    "productions/nw26/sopho-b-control-01.json",
+    "productions/nw26/sopho-b-control-02.json",
+    "productions/nw26/sopho-b-control-03.json",
+    "productions/nw26/sopho-b-control-04.json",
+    "productions/nw26/sopho-b-control-05.json",
+    "productions/nw26/sopho-b-control-06.json",
+    "productions/nw26/sopho-b-control-07.json",
+    "productions/nw26/sopho-b-control-08.json",
+    "productions/nw26/sopho-b-control-09.json"
   ],
   "whole_film": {
     "id": "nw20.the_cube",
