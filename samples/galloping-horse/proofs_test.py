@@ -1,11 +1,24 @@
 """Small, platform-independent checks on the sample handoff; no GPU claims."""
+import importlib.util
 import json
+import sys
+import types
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-import sample
+def _horse_peer(name):
+    # The full product suite already imports the NW-15 evidence.py by its
+    # basename. Do not consume or replace that module via sys.modules.
+    path = Path(__file__).with_name(name + ".py")
+    spec = importlib.util.spec_from_file_location("nw27_sample_" + name, path)
+    peer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(peer)
+    return peer
+
+
+sample = _horse_peer("sample")
 
 
 class HorseSourceTests(unittest.TestCase):
@@ -60,18 +73,57 @@ class HorseSourceTests(unittest.TestCase):
             if "cloudburst" in name:
                 self.assertEqual(render["reflection_bounces"], 1)
                 self.assertTrue(any("standing_water" in o for o in objects))
-                self.assertTrue(any("rain_cell" in o and objects[o]["tracks"] for o in objects))
+                self.assertTrue(any("rain_band" in o and objects[o]["tracks"] for o in objects))
             if "moon-run" in name:
                 self.assertIn("moon_disk", objects)
             if "grass-sea" in name:
                 self.assertIn("turkey_vulture_0", objects)
                 self.assertIn("prairie_fritillary", objects)
 
+    def test_actual_dawn_sole_support_and_long_stride_on_the_score_clock(self):
+        import math
+        import nw03_compiler as compiler
+        import nw13_film
+        import nw13_scene
+        checks = _horse_peer("horse_motion")
+        doc = compiler.load_graph(sample.HERE / sample.CLIP)
+        admitted, _, _ = nw13_film.admit_film(doc, compiler._reachable_shader_roots(doc)[0])
+        prepared, _, _, scene, _, _ = admitted
+        source = nw13_film.geometry_dag.postorder(prepared.root, lambda n: n.get("children", ()), id)
+        fields = {n["id"]: n for n in source}
+        terrain = checks.Terrain(scene, fields)
+        contacts = json.loads((sample.HERE / "contacts.json").read_text())["contacts"]
+        tick = 1071422
+        expected = {leg for leg, e in contacts.items() if any(q["touch"] <= tick <= q["release"] for q in e)}
+        actual = {leg: checks.sole_gap(scene, fields, terrain, leg, tick) for leg in checks.LEGS}
+        self.assertEqual(expected, {"LH", "RH", "LF"})
+        self.assertTrue(all(abs(actual[leg]) <= .003 for leg in expected))
+        self.assertGreater(actual["RF"], .04)
+        self.assertTrue(all(math.isfinite(gap) for gap in actual.values()))
+        def stride(gait, seconds):
+            a, b = [v["touch"] for v in contacts["LH"] if v["gait"] == gait and
+                    v["touch"] >= seconds * checks.R][:2]
+            root = lambda t: nw13_scene.object_world_position(scene, "ribcage", t)[0]
+            travel = root(b) - root(a)
+            return travel, travel*checks.R/(b-a)
+        canter, csp = stride("canter", 41)
+        extended, gsp = stride("gallop", 48)
+        self.assertGreater(extended, 1.4*canter)
+        self.assertGreater(gsp, 1.55*csp)
+
+    def test_evidence_loader_ignores_already_loaded_product_module(self):
+        earlier = types.ModuleType("evidence")
+        with patch.dict(sys.modules, {"evidence": earlier}):
+            ours = _horse_peer("evidence")
+            self.assertEqual(Path(ours.__file__).resolve(), sample.HERE / "evidence.py")
+            self.assertEqual(len(ours.MOTION), 5)
+            self.assertIs(sys.modules["evidence"], earlier)
+
     def test_photographic_evidence_belongs_to_the_editable_graphs(self):
         # Without the closure hashes an old attractive still can be accidentally
         # shipped alongside a new film. Decode the sheet, not just its JSON.
         from hashlib import sha256
-        import evidence
+        evidence = _horse_peer("evidence")
         home = sample.HERE
         board = json.loads((home / "storyboard.json").read_bytes())["chapters"]
         sources = {c["clip"]: sha256((home / c["clip"]).read_bytes()).hexdigest() for c in board}
@@ -82,10 +134,10 @@ class HorseSourceTests(unittest.TestCase):
             receipt = json.loads((home / "evidence" / filename).read_bytes())
             self.assertEqual(receipt["master"], root)
             self.assertEqual(receipt["children_sha256"], sources)
-            wanted = {name: (round(t*evidence.RATE), [256, 144]) for name, t in stills}
+            wanted = {name: (round(t*evidence.RATE), list(evidence.STILL_EXTENT)) for name, t in stills}
             for label, t, count in arcs:
                 for i in range(count):
-                    wanted[f"{label}-{i:03d}"] = (round(t*evidence.RATE) + i*4000, [128, 72])
+                    wanted[f"{label}-{i:03d}"] = (round(t*evidence.RATE) + i*4000, list(evidence.MOTION_EXTENT))
             records = {r["name"]: r for r in receipt["frames"]}
             self.assertEqual(len(records), len(receipt["frames"]))
             self.assertEqual(set(records), set(wanted))

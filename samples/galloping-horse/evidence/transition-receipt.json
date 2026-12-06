@@ -3,10 +3,10 @@
   "frame_timing": "48 kHz score; consecutive moving poses 4,000 ticks apart (12 fps)",
   "master": "ac321cfc421ae85ecc6c175d838b893df31d20f911176040ae99b5709fe827c4",
   "children_sha256": {
-    "prairie.nwgraph": "caa80438ea86fa4f1c70e35e7f8529e38d98543c814cf07d4a56266c3bae5d85",
-    "prairie-grass-sea.nwgraph": "4546b817605b70da1cee4b32d51ee78c0c801758b98364ebe5814b1453bb91fc",
-    "prairie-cloudburst.nwgraph": "ec91a433699b19f4993863319930292614fe4e249829720c462fe518a447f2aa",
-    "prairie-moon-run.nwgraph": "dd5d0cb88ac13ae979f7351aed2b2df591fd9785b32816f7e3e3c24c93a90f13"
+    "prairie.nwgraph": "3d1f470fe1a597eef61f394e60cd8fea570786fa8fde77730b8b95fe22463be4",
+    "prairie-grass-sea.nwgraph": "6ae606975e28a8745d212a72657f84f0a62ccfcde7032edf39312423216a1a52",
+    "prairie-cloudburst.nwgraph": "56381be924df8c89cb98e3a05de525872616108d0ffaf225e88ee93a136cfdbc",
+    "prairie-moon-run.nwgraph": "e06ea9fcb046073526fac9f05f980f6b6b4cf77b35f60e7843fd145c3c4688e3"
   },
   "film_identity": "sha256:v1:e15e095028560e404fd07bee282bb4d80b0a22267af4eaa975deffb65b14400b",
   "frames": [
@@ -14,10 +14,10 @@
       "name": "canter-gallop-000",
       "clip_tick": 2068800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "fe7efdc2f4838ab60a87dc38be71625c1cc7ca0d91ba5e03d072553552d445da",
+      "rgb8_sha256": "8ea77c8320e7eb9640e1778f87cea4200ce7f0246c736f72103b4ce7fe84964b",
       "clip": "prairie.nwgraph",
       "global_tick": 2068800
     },
@@ -25,10 +25,10 @@
       "name": "canter-gallop-001",
       "clip_tick": 2072800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "4c4307b6cd8eb704059ada5db3d8d2fc726968afe3bdcb9e584502c8c09ab133",
+      "rgb8_sha256": "8667d42dcec65e6e31546fffa544cbc98c7e9ada2ffe36c7489d7410ce9574e0",
       "clip": "prairie.nwgraph",
       "global_tick": 2072800
     },
@@ -36,10 +36,10 @@
       "name": "canter-gallop-002",
       "clip_tick": 2076800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "0537a28ff4966a8763647c262ca908d17262f02110129bf16367d83b091594a2",
+      "rgb8_sha256": "943810924823de81ad372ff6efdfc7a5bca424d7117de147b5861c0020c8a901",
       "clip": "prairie.nwgraph",
       "global_tick": 2076800
     },
@@ -47,10 +47,10 @@
       "name": "canter-gallop-003",
       "clip_tick": 2080800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "2a11ff9d268e1e8dec769ff4f25ddadfe7ffc2260f4ba55b563d039bbe5cd914",
+      "rgb8_sha256": "5ce63d16e280d48fe7fc3919162cf9b6f69f29f231aeb181dc5680b989f64f5a",
       "clip": "prairie.nwgraph",
       "global_tick": 2080800
     },
@@ -58,10 +58,10 @@
       "name": "canter-gallop-004",
       "clip_tick": 2084800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "fa5d5ecdb9c4b28d7b153627740b23c62a5a3b78543d01c83987cc4a3d4de805",
+      "rgb8_sha256": "31527b6df7994e9648177c4c5db0ad1803a36a952c3dec7fc9e0810be11a75e6",
       "clip": "prairie.nwgraph",
       "global_tick": 2084800
     },
@@ -69,10 +69,10 @@
       "name": "canter-gallop-005",
       "clip_tick": 2088800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "d7ebdf96e5c697285103258a5b9801896f8b6c014505620458f09d6c55e2ab0e",
+      "rgb8_sha256": "0079939a14c778d3b66b94a263be5323ffde195666bb4f66b31a4291ca1c76eb",
       "clip": "prairie.nwgraph",
       "global_tick": 2088800
     },
@@ -80,10 +80,10 @@
       "name": "canter-gallop-006",
       "clip_tick": 2092800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "b2b649926c97309014fa95fce9e64ea8a63195345e9ae6aeaf752fa72f2b492a",
+      "rgb8_sha256": "a73d10e2c366a3cf7354dcbe149012b1cf08031811afc5cc08e4bc6c8376c2ad",
       "clip": "prairie.nwgraph",
       "global_tick": 2092800
     },
@@ -91,10 +91,10 @@
       "name": "canter-gallop-007",
       "clip_tick": 2096800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "fca2c2ffa3f5863dd0ac0b72fc4b088bc393607cfd107ef7bda39373dab78f70",
+      "rgb8_sha256": "5ab839c06a9e13f4902289590f5fe442ad9ed4774738cdac0acb5800a96e327f",
       "clip": "prairie.nwgraph",
       "global_tick": 2096800
     },
@@ -102,10 +102,10 @@
       "name": "canter-gallop-008",
       "clip_tick": 2100800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "a01798a8946e6413f7364e8c6ecf5e17e26571aaa848e60ba7400005a23a47e4",
+      "rgb8_sha256": "a37c55223007d21324c859b1a4d21b78b9dc4bb367f738bb995b4eac5b43c987",
       "clip": "prairie.nwgraph",
       "global_tick": 2100800
     },
@@ -113,10 +113,10 @@
       "name": "canter-gallop-009",
       "clip_tick": 2104800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "dd08a215b19b68d519c67a5e15f3e4d763c4b95388a9ef1f76650e33e7eb7915",
+      "rgb8_sha256": "5045d915951a49f6396b9d26d6a7b23e14f45288369077dbb807197597564fc3",
       "clip": "prairie.nwgraph",
       "global_tick": 2104800
     },
@@ -124,10 +124,10 @@
       "name": "canter-gallop-010",
       "clip_tick": 2108800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "dd8dbf1e3927c65e8c569835c3c2eb4e86db5efa92c89eccb8fc1c56667b3d27",
+      "rgb8_sha256": "88c56d48a42249ccb359fea72ec89ce101c9abca6572dc72f8d6e9d026aec035",
       "clip": "prairie.nwgraph",
       "global_tick": 2108800
     },
@@ -135,10 +135,10 @@
       "name": "canter-gallop-011",
       "clip_tick": 2112800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "8a79bba33522e62ca325fb1918d47ea90122d4345e9829b5b3156e8c606c9262",
+      "rgb8_sha256": "d26c446b9123c0b8051d536554b8a3418f61a6087c782611071ae3ad41a6b5b0",
       "clip": "prairie.nwgraph",
       "global_tick": 2112800
     },
@@ -146,10 +146,10 @@
       "name": "canter-gallop-012",
       "clip_tick": 2116800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "b07409b1adc0fa5609785039eaba084cc8f9286c19ba99f0bbf6c684a566f9f1",
+      "rgb8_sha256": "d4ba925716232bd951d29ba782eff52352ea227e44fbc54a77d4ccf57e7e566c",
       "clip": "prairie.nwgraph",
       "global_tick": 2116800
     },
@@ -157,10 +157,10 @@
       "name": "canter-gallop-013",
       "clip_tick": 2120800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "a1c4c5b09fe0380d7a9ebc7b4ee37cdac4f9f3f2523cb465b5495d8e5de98eee",
+      "rgb8_sha256": "0157483756bb18d8f6f48cc72dddec9bf48be58617f2e6d554070d6a4eb9100b",
       "clip": "prairie.nwgraph",
       "global_tick": 2120800
     },
@@ -168,10 +168,10 @@
       "name": "canter-gallop-014",
       "clip_tick": 2124800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "29e387562c9bc761138855e9f5b2076d152aa07662869c620c9500878655d3cd",
+      "rgb8_sha256": "bcb54e9f2496d8a553cfd81b8884bbae94ae9e85263e0f112a09b14c900ae353",
       "clip": "prairie.nwgraph",
       "global_tick": 2124800
     },
@@ -179,10 +179,10 @@
       "name": "canter-gallop-015",
       "clip_tick": 2128800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "b8ac6b825e030e2b48c55633c2252ce337f6986fa343e93c76cb10e08c916b26",
+      "rgb8_sha256": "d40058089c2d4529dde7c8bebadd0db3611b371058a6076d2751b09c2b982c07",
       "clip": "prairie.nwgraph",
       "global_tick": 2128800
     },
@@ -190,10 +190,10 @@
       "name": "canter-gallop-016",
       "clip_tick": 2132800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "c5a5be7f33b7fade616ba2d5460587119a9f7e1d5dd908f55740f8380e097808",
+      "rgb8_sha256": "d67e944f7b98924e5390197ee16ef658eacc378f5c64eec786c6c23044647615",
       "clip": "prairie.nwgraph",
       "global_tick": 2132800
     },
@@ -201,10 +201,10 @@
       "name": "canter-gallop-017",
       "clip_tick": 2136800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "2c65b61764856141ba5434db46c54c68fc1d80663320fa7ab93d22f0fcce103b",
+      "rgb8_sha256": "26e98ff28efa579ea510c925e99f545c468e762bb50eb196c17900b48007d92a",
       "clip": "prairie.nwgraph",
       "global_tick": 2136800
     },
@@ -212,10 +212,10 @@
       "name": "canter-gallop-018",
       "clip_tick": 2140800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "4a182dc3e7145d90f1cb6e612b35d386435f29cd64f72c45b32d769979e4c932",
+      "rgb8_sha256": "6903a0f43b2282e521e91d22573554c5044e94d08846f53aabf780ee26e611cf",
       "clip": "prairie.nwgraph",
       "global_tick": 2140800
     },
@@ -223,10 +223,10 @@
       "name": "canter-gallop-019",
       "clip_tick": 2144800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "3884d64e60dbb46fc53a040cb7e6c42dcf70c5080cdf48933b6a0016bf5f733d",
+      "rgb8_sha256": "a7a461f787c4e69ecc377564270dd375e17801cd3c2b7dae2830b577ec19dd97",
       "clip": "prairie.nwgraph",
       "global_tick": 2144800
     },
@@ -234,10 +234,10 @@
       "name": "canter-gallop-020",
       "clip_tick": 2148800,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "5a42dce7dd010026717aeaf7ff13ad2b4ad1a1151467be22a58e721400676ee3",
+      "rgb8_sha256": "9d7efb7dbf9f618ed896eddbaf6d41c7c660f6ed659778c9d6fd1ad708f23b7d",
       "clip": "prairie.nwgraph",
       "global_tick": 2148800
     },
@@ -245,10 +245,10 @@
       "name": "walk-trot-000",
       "clip_tick": 1022400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "71eec19aace7f9e41863667a2b54b45e30d63c915560fcc01f74dbb20534138d",
+      "rgb8_sha256": "aac0cb4b36328b401f6c9703c56dc455cc57228b1d1f9d488ab505b120a9f99a",
       "clip": "prairie.nwgraph",
       "global_tick": 1022400
     },
@@ -256,10 +256,10 @@
       "name": "walk-trot-001",
       "clip_tick": 1026400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "a10661deb21102b072765396e832a3e460709e87458afe336539e730323e00cd",
+      "rgb8_sha256": "bc90a4852c739008cc4ba0370beb20b283288c9835ed0a0b989c6230f6afe084",
       "clip": "prairie.nwgraph",
       "global_tick": 1026400
     },
@@ -267,10 +267,10 @@
       "name": "walk-trot-002",
       "clip_tick": 1030400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "ee44ba5caa4588cdfce99daaee667451506325b53aa20cf83ff3fd1d2dd72969",
+      "rgb8_sha256": "032c1da7c3d2d50e47ffa97eeb455c5be75b85c7ec80911dd09db76914e00ca2",
       "clip": "prairie.nwgraph",
       "global_tick": 1030400
     },
@@ -278,10 +278,10 @@
       "name": "walk-trot-003",
       "clip_tick": 1034400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "8e03977cdbdaa5ff8067a4342a2bc0f5a53ebc49f84257467c13fa94b36e919e",
+      "rgb8_sha256": "ecb1eb45e717767fd1c8d2250a5ceefc90ae61021dbbef1990cd398ccfbbe9ca",
       "clip": "prairie.nwgraph",
       "global_tick": 1034400
     },
@@ -289,10 +289,10 @@
       "name": "walk-trot-004",
       "clip_tick": 1038400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "913280a8cb545f3fa806a16e074ee3f7be58dcee239af082c909ed0a6416ead7",
+      "rgb8_sha256": "32c326093f400b861b290237106c8a188024d6fc83e43dcf46b45caee86d872e",
       "clip": "prairie.nwgraph",
       "global_tick": 1038400
     },
@@ -300,10 +300,10 @@
       "name": "walk-trot-005",
       "clip_tick": 1042400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "6dff4e6820029a1ad2fa95aafe428e0015f5e4d9a22657bf37ae9c5f6ce40982",
+      "rgb8_sha256": "76c27989f3b69f8870eae963d45d29d6d4bb7cff21695b88cb8aecec491761ae",
       "clip": "prairie.nwgraph",
       "global_tick": 1042400
     },
@@ -311,10 +311,10 @@
       "name": "walk-trot-006",
       "clip_tick": 1046400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "aa60f0667ee2fee00c3281fa33662840d726a5cee36eaeab73106a65d3114911",
+      "rgb8_sha256": "bcdc35028934e4958501f1d2661d8f45fa96b8009c46493373b36a6c2af15208",
       "clip": "prairie.nwgraph",
       "global_tick": 1046400
     },
@@ -322,10 +322,10 @@
       "name": "walk-trot-007",
       "clip_tick": 1050400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "228a7f134cbcf596c368ef28c189b638f5caac4c6f89716243daa5b63811ae35",
+      "rgb8_sha256": "a1bdb83e5e4e38cc5ca742f6410215bdab2be68e84b25ea18e6ce18cc1462e80",
       "clip": "prairie.nwgraph",
       "global_tick": 1050400
     },
@@ -333,10 +333,10 @@
       "name": "walk-trot-008",
       "clip_tick": 1054400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "9ed63299e9c5f9f8da504bc87a62e5cbb1a11439a35ee523bef1d8dcafca49a0",
+      "rgb8_sha256": "677c85bf2f13784938cbc576c0ba8eeba475d7b3aeb21a250109419ad74ce074",
       "clip": "prairie.nwgraph",
       "global_tick": 1054400
     },
@@ -344,10 +344,10 @@
       "name": "walk-trot-009",
       "clip_tick": 1058400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "f0adcb8e8f3b415f592cff0034d0f49b544e29321b1df19cab8b79e16a0cf30a",
+      "rgb8_sha256": "4b02255140a25a0b33ceee5d98e5a60574b9d62ece071500068e7d932e89d6e5",
       "clip": "prairie.nwgraph",
       "global_tick": 1058400
     },
@@ -355,10 +355,10 @@
       "name": "walk-trot-010",
       "clip_tick": 1062400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "2b76dbb41e349657a44b3b32e3e5b674e957d92999ddc16070cdf271085fa2fb",
+      "rgb8_sha256": "1b46e1cb4853b2aabbc212d98cfbec53e2bbbda1630ed2438c3ef49fa90f2503",
       "clip": "prairie.nwgraph",
       "global_tick": 1062400
     },
@@ -366,10 +366,10 @@
       "name": "walk-trot-011",
       "clip_tick": 1066400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "00eb5ef9c832224e75cc9a5416714c0244d9425d59c79a16aca55468b28452fb",
+      "rgb8_sha256": "9e810e6dc2e3992e2c694b697d29b2de9cf14c413a21698716cbcf3a54f3d9ed",
       "clip": "prairie.nwgraph",
       "global_tick": 1066400
     },
@@ -377,10 +377,10 @@
       "name": "walk-trot-012",
       "clip_tick": 1070400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "ccdf6bc4961ea40e34fdddb955bc3c673e6d7dc9c06c38defbcfc716d7a09994",
+      "rgb8_sha256": "897ef6895ce02a7ad88b41534af420d98f17e640897fc0f9fa8a51d98bc15841",
       "clip": "prairie.nwgraph",
       "global_tick": 1070400
     },
@@ -388,10 +388,10 @@
       "name": "walk-trot-013",
       "clip_tick": 1074400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "78644230a3ed483d670a679d962ec227312b42abd6391c678eecc87df5276a3b",
+      "rgb8_sha256": "dfe40d6ec61031993e36033c6d491ef786d7d02bbb7fb3a6d0792d583851e809",
       "clip": "prairie.nwgraph",
       "global_tick": 1074400
     },
@@ -399,10 +399,10 @@
       "name": "walk-trot-014",
       "clip_tick": 1078400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "6993c16e078e3786f98f9a7837e27979d698b662a15dc2d1b560b93b7a7b6a23",
+      "rgb8_sha256": "656dc2ee01337133847df1bc25797d8554ff24ba8dd7c380144b9800fdeb2220",
       "clip": "prairie.nwgraph",
       "global_tick": 1078400
     },
@@ -410,10 +410,10 @@
       "name": "walk-trot-015",
       "clip_tick": 1082400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "c414d105553343dec968f9de45749c7cbc912f825c7ceceb1f42963f38c9c0b5",
+      "rgb8_sha256": "02f2367e213984a76a6dfc16d378fecf91185d9d2cfea75bac332b66ef004456",
       "clip": "prairie.nwgraph",
       "global_tick": 1082400
     },
@@ -421,15 +421,84 @@
       "name": "walk-trot-016",
       "clip_tick": 1086400,
       "raster": [
-        128,
-        72
+        112,
+        63
       ],
-      "rgb8_sha256": "ca8f157dd9558753b4d28c5faf9d9780ba7ff0c2d1da9ea8c2fa96415a854dab",
+      "rgb8_sha256": "bcb4267447f91efcf3c4ffa750ca78163a39c5c688b10b376999a88796515e24",
       "clip": "prairie.nwgraph",
       "global_tick": 1086400
     }
   ],
   "artifacts_sha256": {
-    "transitions.gif": "7ad38f4cd701824e8d2d10505e5fb852ffcc4cf42634e3712c17b66f03bd718a"
+    "transitions.gif": "4228476f97bc837453e55d1d6a2a74d60b2526bd65b247ee0b34636d34ddfd97"
+  },
+  "representation_equivalence": {
+    "method": "Explicit linear key defaults and equivalent integral JSON numbers were compacted. The entire native package matches after normalizing only its exact-source provenance fingerprint; five independent stock RGB8 witnesses across all four acts were re-rendered with identical hashes.",
+    "before_children_sha256": {
+      "prairie.nwgraph": "b2700e15184eb4954ec1e34601241dc25b2dd1add3b55cf0f27eac1104917871",
+      "prairie-grass-sea.nwgraph": "f50236abb39945806de81142113f1cd5c5a9e18b47215714213dfe1a89dadfde",
+      "prairie-cloudburst.nwgraph": "fdc491e4041f780a629933b4b67d99d8d4f8e86ec40826a6be671c989444ce82",
+      "prairie-moon-run.nwgraph": "48c816819ab3a09bb7a08c7c230ab50e900c1544ff2b94276c198702b21fbc32"
+    },
+    "original_common_sha256": "77cb95c10871e95e73a7d41eb24a37e74aaf88cb23ae0e6e0b820384fd70e014",
+    "compacted_common_sha256": "c8141441deb5e884167363367b66cfa5e2784384cb24792560417eef1c0ab08a",
+    "normalized_common_sha256": "77cb95c10871e95e73a7d41eb24a37e74aaf88cb23ae0e6e0b820384fd70e014",
+    "independent_compact_frames": [
+      {
+        "name": "crossing",
+        "clip_tick": 681600,
+        "raster": [
+          192,
+          108
+        ],
+        "rgb8_sha256": "024562e013ce2012c451fb2bfe8d4357b1a6168473ed89ada41a77be1e5961df",
+        "clip": "prairie-moon-run.nwgraph",
+        "global_tick": 11145600
+      },
+      {
+        "name": "gallop-005",
+        "clip_tick": 2324000,
+        "raster": [
+          112,
+          63
+        ],
+        "rgb8_sha256": "c6d6d0fd295bc4f24a6fb0d50b9d5a6da81bd7812a5b06373243aec82f0451ad",
+        "clip": "prairie.nwgraph",
+        "global_tick": 2324000
+      },
+      {
+        "name": "high-kettle",
+        "clip_tick": 2592000,
+        "raster": [
+          192,
+          108
+        ],
+        "rgb8_sha256": "16df11371b1c90d87545f5d943dd07d228ebf8879607179d275d46e48a8a4ace",
+        "clip": "prairie-grass-sea.nwgraph",
+        "global_tick": 6096000
+      },
+      {
+        "name": "r5-weather-gust-front",
+        "clip": "prairie-cloudburst.nwgraph",
+        "clip_tick": 349440,
+        "global_tick": 6672000,
+        "raster": [
+          144,
+          81
+        ],
+        "rgb8_sha256": "c43a534eee61682b10fa044b378f261a1513ecc13734fba41f612a8a3b1871c2"
+      },
+      {
+        "name": "walk-trot-012",
+        "clip_tick": 1070400,
+        "raster": [
+          112,
+          63
+        ],
+        "rgb8_sha256": "897ef6895ce02a7ad88b41534af420d98f17e640897fc0f9fa8a51d98bc15841",
+        "clip": "prairie.nwgraph",
+        "global_tick": 1070400
+      }
+    ]
   }
 }

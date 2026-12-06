@@ -16,6 +16,9 @@ import nw13_production
 import nw13_render
 
 RATE = 48000
+STILL_EXTENT = (192, 108)
+MOTION_EXTENT = (112, 63)
+SHEET_LABEL = 20
 # A full moving cycle for each gait plus two editorial/gait transitions.
 MOTION = (("stand", 2.3, 10), ("walk", 11.0, 15), ("trot", 29.0, 13),
           ("canter", 41.0, 13), ("gallop", 48.0, 14))
@@ -66,11 +69,12 @@ def verified_artifact_hashes(out, records, stills, motion, transitions):
     files = []
     if stills:
         with Image.open(out / "views.png") as sheet:
-            if sheet.size != (1024, 656):
+            w, h = STILL_EXTENT
+            if sheet.size != (4*w, 4*(h+SHEET_LABEL)):
                 raise ValueError("unexpected proof sheet raster")
             for i, (name, _) in enumerate(stills):
-                x, y = (i%4)*256, (i//4)*164
-                rgba = sheet.crop((x,y,x+256,y+144)).convert("RGB").tobytes()
+                x, y = (i%4)*w, (i//4)*(h+SHEET_LABEL)
+                rgba = sheet.crop((x,y,x+w,y+h)).convert("RGB").tobytes()
                 if hashlib.sha256(rgba).hexdigest() != by_name[name]["rgb8_sha256"]:
                     raise ValueError(f"{name}: stored sheet disagrees with renderer")
         files.append("views.png")
@@ -94,13 +98,13 @@ def generate(args):
     out.mkdir(parents=True, exist_ok=True)
     stills = STILLS if not args.transitions else ()
     arcs = () if args.stills_only else TRANSITIONS if args.transitions else MOTION
-    jobs = [(name, round(t * RATE), (256, 144)) for name, t in stills]
+    jobs = [(name, round(t * RATE), STILL_EXTENT) for name, t in stills]
     motion = []
     for name, t, frames in arcs:
         for i in range(frames):
             key = f"{name}-{i:03d}"
             motion.append((name, key))
-            jobs.append((key, round(t * RATE) + i * 4000, (128, 72)))
+            jobs.append((key, round(t * RATE) + i * 4000, MOTION_EXTENT))
     receipts = []
     hashes = {}
     for child, clip in zip(children, composition.clips, strict=True):
@@ -119,7 +123,8 @@ def generate(args):
     if len(receipts) != len(jobs):
         raise ValueError("a requested frame fell outside the real film")
     if stills:
-        w, h, bar = 256, 144, 20
+        w, h = STILL_EXTENT
+        bar = SHEET_LABEL
         sheet = Image.new("RGB", (w*4, (h+bar)*4), (23, 24, 23))
         pen = ImageDraw.Draw(sheet)
         for i, (name, t) in enumerate(stills):
@@ -131,10 +136,11 @@ def generate(args):
     if motion:
         sequence = []
         for gait, name in motion:
-            frame = Image.new("RGB", (256, 166), (23, 24, 23))
+            w,h = (2 * d for d in MOTION_EXTENT)
+            frame = Image.new("RGB", (w, h+22), (23, 24, 23))
             with Image.open(out / (name+".png")) as img:
-                frame.paste(img.resize((256, 144), Image.Resampling.NEAREST), (0, 0))
-            ImageDraw.Draw(frame).text((4, 148), gait.upper()+" | actual poses, 12 fps", fill="white")
+                frame.paste(img.resize((w, h), Image.Resampling.NEAREST), (0, 0))
+            ImageDraw.Draw(frame).text((4, h+4), gait.upper()+" | actual poses, 12 fps", fill="white")
             sequence.append(frame)
         sequence[0].save(out / ("transitions.gif" if args.transitions else "five-gaits.gif"),
                          save_all=True, append_images=sequence[1:], duration=[80 if i%3 else 90 for i in range(len(sequence))],

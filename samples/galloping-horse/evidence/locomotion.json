@@ -3,6 +3,163 @@
   "score_sha256": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
   "rate": 48000,
   "end": 11717632,
+  "ground_and_speed": {
+    "sampled_switch_ticks": 150,
+    "maximum_planted_sole_gap_abs_metres": 0.0009739616945975959,
+    "deepest_sampled_sole_intersection_metres": 0.0009739616945975959,
+    "minimum_unlisted_clearance_away_from_lift_and_landing_metres": 0.02902599901379204,
+    "disputed_tick": {
+      "global_tick": 1071422,
+      "soles": {
+        "LH": {
+          "signed_metres": 0.00024435360172270833,
+          "declared_support": true
+        },
+        "RH": {
+          "signed_metres": 0.0003208139325110827,
+          "declared_support": true
+        },
+        "LF": {
+          "signed_metres": 5.821228054408218e-05,
+          "declared_support": true
+        },
+        "RF": {
+          "signed_metres": 0.07502626808278676,
+          "declared_support": false
+        }
+      }
+    },
+    "per_shot": [
+      {
+        "shot": "Before the hoof",
+        "gait": "stand",
+        "metres_per_second": 0.0,
+        "left_hind_stride_metres": null,
+        "fore_hind_extension_p95_metres": 1.0701456270592142,
+        "fixed_ground_pixels_per_second_1080": 281.30523291641543
+      },
+      {
+        "shot": "Blue grama",
+        "gait": "walk",
+        "metres_per_second": 1.4499999999999957,
+        "left_hind_stride_metres": 1.3551458333333333,
+        "fore_hind_extension_p95_metres": 1.8135823101862083,
+        "fixed_ground_pixels_per_second_1080": 495.37426842731924
+      },
+      {
+        "shot": "The first fence",
+        "gait": "trot",
+        "metres_per_second": 3.400000000000034,
+        "left_hind_stride_metres": 2.0858999999999988,
+        "fore_hind_extension_p95_metres": 1.89222175118798,
+        "fixed_ground_pixels_per_second_1080": 1203.2970504340335
+      },
+      {
+        "shot": "A change of lead",
+        "gait": "canter",
+        "metres_per_second": 5.000000000000071,
+        "left_hind_stride_metres": 2.7787879407407416,
+        "fore_hind_extension_p95_metres": 2.061278804077959,
+        "fixed_ground_pixels_per_second_1080": 2240.3119315915305
+      },
+      {
+        "shot": "Match the stride",
+        "gait": "gallop",
+        "metres_per_second": 9.150000000000205,
+        "left_hind_stride_metres": 4.644578491172126,
+        "fore_hind_extension_p95_metres": 2.4815701347463817,
+        "fixed_ground_pixels_per_second_1080": 3734.296888537181
+      },
+      {
+        "shot": "Over the draw",
+        "gait": "canter",
+        "metres_per_second": 5.0,
+        "left_hind_stride_metres": 2.777812499999996,
+        "fore_hind_extension_p95_metres": 2.0630418585058465,
+        "fixed_ground_pixels_per_second_1080": 1328.7676327952
+      },
+      {
+        "shot": "The fritillary",
+        "gait": "walk",
+        "metres_per_second": 1.4499999999999602,
+        "left_hind_stride_metres": 1.3551458333333386,
+        "fore_hind_extension_p95_metres": 1.8192676024084449,
+        "fixed_ground_pixels_per_second_1080": 210.3320681505282
+      },
+      {
+        "shot": "Cottonwood shadow",
+        "gait": "trot",
+        "metres_per_second": 3.400000000000034,
+        "left_hind_stride_metres": 2.085899999999988,
+        "fore_hind_extension_p95_metres": 1.8892781953200952,
+        "fixed_ground_pixels_per_second_1080": 1301.7999354645672
+      },
+      {
+        "shot": "High kettle",
+        "gait": "canter",
+        "metres_per_second": 5.0,
+        "left_hind_stride_metres": 2.7778121128450692,
+        "fore_hind_extension_p95_metres": 2.073101697800527,
+        "fixed_ground_pixels_per_second_1080": 1258.6551605202103
+      },
+      {
+        "shot": "The gust front",
+        "gait": "gallop",
+        "metres_per_second": 8.789999999999907,
+        "left_hind_stride_metres": 4.461840625000008,
+        "fore_hind_extension_p95_metres": 2.4200701162555163,
+        "fixed_ground_pixels_per_second_1080": 2727.7128197858788
+      },
+      {
+        "shot": "Water on the roan",
+        "gait": "canter",
+        "metres_per_second": 5.0,
+        "left_hind_stride_metres": 2.7778120352035103,
+        "fore_hind_extension_p95_metres": 2.0630615784036195,
+        "fixed_ground_pixels_per_second_1080": 2185.504275798928
+      },
+      {
+        "shot": "Through the cloudburst",
+        "gait": "gallop",
+        "metres_per_second": 9.4500000000005,
+        "left_hind_stride_metres": 4.796859375000054,
+        "fore_hind_extension_p95_metres": 2.532146580860524,
+        "fixed_ground_pixels_per_second_1080": 3182.635092716639
+      },
+      {
+        "shot": "Under a rising moon",
+        "gait": "canter",
+        "metres_per_second": 5.0,
+        "left_hind_stride_metres": 2.7778123499394596,
+        "fore_hind_extension_p95_metres": 2.074270833841095,
+        "fixed_ground_pixels_per_second_1080": 1861.806443673941
+      },
+      {
+        "shot": "The last crossing",
+        "gait": "trot",
+        "metres_per_second": 3.400000000000034,
+        "left_hind_stride_metres": 2.085899999999995,
+        "fore_hind_extension_p95_metres": 1.8918399038167508,
+        "fixed_ground_pixels_per_second_1080": 1013.6675064986696
+      },
+      {
+        "shot": "Night grass",
+        "gait": "walk",
+        "metres_per_second": 1.4498999999999285,
+        "left_hind_stride_metres": 1.1341600458333403,
+        "fore_hind_extension_p95_metres": 1.801424123655515,
+        "fixed_ground_pixels_per_second_1080": 501.8541796904923
+      },
+      {
+        "shot": "The breathing dark",
+        "gait": "stand",
+        "metres_per_second": 1.2203058474824502e-06,
+        "left_hind_stride_metres": null,
+        "fore_hind_extension_p95_metres": 1.0700000082498327,
+        "fixed_ground_pixels_per_second_1080": 157.9798622559364
+      }
+    ]
+  },
   "camera_shots": 16,
   "children": [
     "prairie.nwgraph",
@@ -11,22 +168,22 @@
     "prairie-moon-run.nwgraph"
   ],
   "scene_objects": [
-    771,
-    648,
-    1226,
-    453
+    1391,
+    855,
+    2562,
+    561
   ],
-  "stances": 1297,
-  "stance_samples": 11673,
-  "worst_horizontal_metres": 0.033670000023483096,
-  "p95_horizontal_metres": 0.027724302624926173,
+  "stances": 1614,
+  "stance_samples": 14526,
+  "worst_horizontal_metres": 0.00215020058864146,
+  "p95_horizontal_metres": 0.0013820333313105948,
   "stance_centre_height_range": [
-    0.04659008092168914,
-    0.09057349361912288
+    0.05003585297766604,
+    0.05195588054839053
   ],
   "trot_shoulder_travel_metres": {
-    "LF": 0.03716091673697042,
-    "RF": 0.03237031442235555
+    "LF": 0.06948277777777778,
+    "RF": 0.06948277777777784
   },
   "trot_ticks": [
     1200000,
@@ -34,50 +191,50 @@
   ],
   "gallop": [
     {
-      "begin": 2212074,
-      "end": 2246072,
+      "begin": 2209549,
+      "end": 2233914,
       "footfalls": [
         [
-          2212074,
+          2209549,
           "LH"
         ],
         [
-          2216494,
+          2212350,
           "RH"
         ],
         [
-          2225673,
+          2218807,
           "LF"
         ],
         [
-          2230433,
+          2222706,
           "RF"
         ]
       ],
-      "suspension_observed_at": 2242247
+      "suspension_observed_at": 2231172
     },
     {
-      "begin": 2246072,
-      "end": 2280070,
+      "begin": 2233914,
+      "end": 2258279,
       "footfalls": [
         [
-          2246072,
+          2233914,
           "LH"
         ],
         [
-          2250492,
+          2236716,
           "RH"
         ],
         [
-          2259671,
+          2243173,
           "LF"
         ],
         [
-          2264431,
+          2247071,
           "RF"
         ]
       ],
-      "suspension_observed_at": 2276245
+      "suspension_observed_at": 2255537
     }
   ]
 }

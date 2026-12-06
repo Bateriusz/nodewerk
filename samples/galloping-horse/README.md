@@ -25,7 +25,7 @@ python tools/nodewerk_studio.py gui --graph build/horse-edit/galloping-horse.nwg
 python samples/galloping-horse/sample.py inspect build/horse-edit
 ```
 
-Open the matching child graph to change a shot: e.g. move the shoulder relief inside `ribcage_solid`, rotate the `head_poll` using its animation track, change the tail motion or move the camera. The `film` node owns the scene and settings; the connected field operators are geometric data. Save the child in place, reopen the parent and re-export it. The storyboard and contact ledger do not drive playback.
+Open the matching child graph to change a shot: e.g. move the shoulder relief inside `ribcage_solid`, rotate the `head_poll` using its animation track, change the tail motion or move the camera. The `film` node owns the scene and settings; the connected field operators are geometric data. Save the child in place, reopen the parent and re-export it. The storyboard and contact ledger do not drive playback. Changing the motion or terrain calls for a refreshed contact check. The inspector compares the stock implicit hoof sole with the authored terrain and measures travel per stride on the 48 kHz score clock; it does not infer a gait from camera speed.
 
 ## Compile or play
 
