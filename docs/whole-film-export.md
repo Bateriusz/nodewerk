@@ -67,28 +67,22 @@ the compiled profile and writes a lossless midpoint frame for each segment.
 On Linux, ordinary export to `.nwp` is supported with DXC and the native
 graph identity helper. Linking/executing a Windows EXE is not.
 
-For ordinary whole-film exports, scene packing uses a portable offline
-numeric policy for BVH partitions and cached local TRS inverses. The inverse
-is derived using the admitted authored position, Euler angles and scale,
-with exact degree range reduction and fixed arithmetic rather than host
-trigonometry and matrix elimination. The engine preserves author precision
-through static ancestor contraction and converts only the final cached
-matrix to binary32. Exact zero-roll coefficients stay zero without erasing
-real small rotations or large nested offsets that cancel in the final world
-pose. The swept BVH encloses the same delivered affine block and uses the
-same parent jump as the player. Mixed hierarchies sweep the actual packed
-animated controls and their shader interpolation. For animated steps the
-componentwise bound separates rotation uncertainty from scale and charges
-offset rounding at the same origin as the shader. Composition roundoff
-propagates through the axes that actually interact. Anisotropy alone does
-not inflate an unrelated axis or increase the authored work allowance.
-Signed unit-scale translation chains keep exact post-cancellation bounds. The shader's dynamic-track
-evaluation itself is unchanged. Closed authored-scene declarations remain
-validated in the source domain; a slightly different decoded extent is
-included by the runtime BVH without allowing an invalid authored bound.
-The Windows producer and independent Linux verifier still compare every
-scene-table byte. Existing qualified archives remain
-bound to their original source; legacy direct or reference exports keep their
+Ordinary whole-film exports use a portable offline policy for BVH partitions
+and cached inverses of isolated world-static frames. The inverse is derived
+from the authored position, Euler angles and scale, with exact degree
+reduction and fixed arithmetic instead of host trigonometry and matrix
+elimination. Static ancestry contracts before the final binary32 conversion,
+so structural zero-roll coefficients stay zero without erasing real small
+angles or nested translations that cancel. The immutable swept leaf encloses
+the delivered cached block.
+
+An object with any animated ancestor, or any static parent shared with an
+animated chain, retains the pre-existing source-swept leaf and cached
+transform policy. The player, animated interpolation and authored scene
+and resource admission limits are unchanged. The Windows producer and
+independent Linux verifier still compare every scene-table byte; there is no
+fallback that accepts a mismatch. Existing qualified archives remain bound
+to their original source, and legacy direct/reference outputs retain their
 historical numeric policy.
 
 Standard `.exe` export always uses the stock neutral player, including after

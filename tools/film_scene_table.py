@@ -170,26 +170,29 @@ def ordered_tree(boxes):
 def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
-    # Contract static ancestors with the same jump convention as the shader.
-    # The portable branch shares an exact binary32 cache with its swept bounds.
+    # Keep the existing source/packed kernel for all animated frames and
+    # every ancestor they can consume. Only the isolated world-static rows
+    # get the same exact binary32 matrix used by their new swept leaf.
+    world={}
     if portable:
         import film_wire_transform
-        cached={name:(object_ids.get(parent,NONE), matrix)
-                for name,(parent,matrix) in film_wire_transform.cached(scene).items()}
-    else:
-        cached={}
-        for obj in objects:
-            stack=[]
-            cur=obj
-            while cur is not None and cur.id not in cached:
-                stack.append(cur); cur=scene.objects.get(cur.parent)
-            for cur in reversed(stack):
-                jump=object_ids.get(cur.parent,NONE)
-                local=invert_matrix(cur.local_matrix(0))
-                if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
-                    jump,prior=cached[cur.parent]
-                    local=nw13_scene.multiply_matrix(local,prior)
-                cached[cur.id]=jump,local
+        world=film_wire_transform.cached(scene)
+    cached={}
+    for obj in objects:
+        stack=[]
+        cur=obj
+        while cur is not None and cur.id not in cached:
+            stack.append(cur); cur=scene.objects.get(cur.parent)
+        for cur in reversed(stack):
+            if cur.id in world:
+                cached[cur.id]=NONE,world[cur.id]
+                continue
+            jump=object_ids.get(cur.parent,NONE)
+            local=invert_matrix(cur.local_matrix(0))
+            if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
+                jump,prior=cached[cur.parent]
+                local=nw13_scene.multiply_matrix(local,prior)
+            cached[cur.id]=jump,local
     curves = bytearray()
     indexed = {}
     def curve(track):

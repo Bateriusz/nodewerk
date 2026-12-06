@@ -565,11 +565,13 @@ def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
     for obj in scene.objects.values():
         local = bounds[obj.geometry].expanded(8 * epsilon)
-        sweep = scenes.swept_object_bounds
-        if scene.film_portable_transforms is not None:
+        box=(local.minimum,local.maximum)
+        matrix=(scene.film_portable_transforms or {}).get(obj.id)
+        if matrix is None:
+            low,high=scenes.swept_object_bounds(scene,obj,box)
+        else:
             import film_wire_transform
-            sweep = film_wire_transform.swept_bounds
-        low, high = sweep(scene, obj, (local.minimum, local.maximum))
+            low,high=film_wire_transform.static_bounds(box,matrix)
         # Conservative slack also after decimal literal -> DXIL float rounding.
         slack = max(epsilon, 2e-6 * max(1, *map(abs, low), *map(abs, high)))
         yield tuple(v - slack for v in low), tuple(v + slack for v in high)
