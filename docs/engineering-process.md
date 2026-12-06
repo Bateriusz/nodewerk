@@ -1,30 +1,26 @@
-# Nodewerk engineering process — proposed
+# Nodewerk engineering process
 
-> **NW-40 design draft for independent review. Not in force.** Until this
-> process is accepted explicitly by the project owner and merged, follow
-> [the existing repository instructions](../AGENTS.md). Do not use this draft
-> to stop already authorized work, add gates, or change merge authority.
-
-Start with [the practical playbook](engineering-playbook.md). The [audit](engineering-audit.md)
-explains *why* these controls are proposed; the [inventory](engineering-inventory.md)
-records their historical evidence, not new requirements.
+This document sets the engineering requirements for the roles in
+[AGENTS.md](../AGENTS.md). It governs engineering work, not creative production
+or art direction. The [playbook](engineering-playbook.md) illustrates how to
+apply it. The [historical audit](engineering-audit.md) and
+[inventory](engineering-inventory.md) explain the evidence behind the process;
+they do not set requirements.
 
 ## Adoption and applicability
 
-This draft defines engineering work, not creative production or art direction.
-The **final adoption candidate** must replace the draft-only repository note
-with a mandatory entry point in [AGENTS.md](../AGENTS.md): coordinators,
-authors and reviewers follow the applicable requirements for their roles
-and risk route. Align this page, the playbook and the documentation index so
-they do not call the accepted process optional. Once the project owner has
-explicitly accepted that final revision and it is merged, the process is in
-force with no second activation decision. Before both conditions are met,
-this draft cannot gate or suspend existing work.
+All Nodewerk coordinators, authors and reviewers must follow the applicable
+requirements for their roles and risk route. The process takes effect when
+the project owner explicitly accepts the final adoption revision and it is
+merged to `main`. No further activation is required. Before both conditions
+are met, the existing repository instructions govern and this process does
+not gate or suspend authorized work.
 
-Final exact-head reviewers verify the role wording, applicable requirements,
-and this activation rule. Final adoption does not replace authority for future
-task scope or merge decisions, command or repository permissions, independent
-review, or the existing technical and validation contracts.
+Adoption does not replace authority for later task scope or merge decisions,
+command or repository permissions, independent review, or the existing
+technical and validation contracts. When changing this process, final
+exact-head reviewers check that role obligations, precedence and activation
+remain consistent across the entry points.
 
 ## Precedence and boundaries
 
@@ -205,4 +201,4 @@ Process maintenance belongs in the same evidence discipline: note where a
 control detected a real defect, cost needless work, or failed to resolve
 ownership, and propose the smallest update. Changing normative governance
 requires explicit owner adoption; neither a retrospective finding nor this
-draft authorizes a follow-up issue or implementation.
+process authorizes a follow-up issue or implementation on its own.

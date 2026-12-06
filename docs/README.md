@@ -5,15 +5,19 @@ inventory, build profile contracts, exit-code recovery semantics, and experiment
 preservation logs established in **NW-01**, plus the **NW-02** typed operator
 graph semantics and `.nwgraph` schema.
 
-## Engineering process proposal
+## Engineering process
 
-[NW-40 process draft](engineering-process.md) · [audit](engineering-audit.md) ·
-[task inventory](engineering-inventory.md) · [historical PR ledger](engineering-history.md) ·
-[working templates and exercises](engineering-playbook.md).
-These are under review and are not active requirements. The final accepted and
-merged engineering process will be the applicable entry point for coordinators,
-authors and reviewers; see [adoption and precedence](engineering-process.md#adoption-and-applicability).
-Existing technical contracts, permissions and merge rules still govern.
+[AGENTS.md](../AGENTS.md) directs all coordinators, authors and reviewers to the
+applicable [engineering process](engineering-process.md) requirements and
+authoritative technical contracts. The
+[engineering playbook](engineering-playbook.md) contains templates and worked
+examples, not separate gates. The process takes effect upon explicit owner
+acceptance of the final adoption revision and merge to `main`; no further
+activation is required. Existing permissions and merge rules still govern.
+
+The [historical audit](engineering-audit.md), [task inventory](engineering-inventory.md)
+and [PR evidence ledger](engineering-history.md) explain the origins of the
+process. They are historical records, not policy.
 
 ## Index
 

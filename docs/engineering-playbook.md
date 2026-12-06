@@ -1,11 +1,11 @@
-# Applying the proposed engineering process
+# Nodewerk engineering playbook
 
-> **NW-40 review draft.** These templates exercise the
-> [proposed process](engineering-process.md); they are not in force. Upon
-> explicit owner acceptance and merge, follow the applicable engineering
-> requirements via [AGENTS.md](../AGENTS.md); these examples illustrate the
-> [process and authoritative contracts](engineering-process.md#precedence-and-boundaries),
-> not an independent set of gates.
+[AGENTS.md](../AGENTS.md) points coordinators, authors and reviewers to the
+applicable [engineering requirements](engineering-process.md) and
+[authoritative technical contracts](engineering-process.md#precedence-and-boundaries).
+The process takes effect upon explicit owner acceptance of the final adoption
+revision and merge to `main`, without a separate activation. These templates
+and examples help apply the process; they do not add gates.
 
 Use the issue and the existing PR conversation. Don't duplicate the same
 receipt in several documents. A light change can fit its intake and proof in
@@ -87,8 +87,8 @@ is not a new sign-off for ordinary engineering tasks.
 
 ## Worked dry runs
 
-These retrace decisions against pinned historical proof, not a claim that the
-proposed process actually ran or certainly would have prevented the failure.
+These retrace decisions against pinned historical proof. They do not claim
+that this process was in place or certainly would have prevented a failure.
 The [audit finding matrix](engineering-audit.md#findings-and-controls)
 provides the associated risks and evidence.
 
@@ -240,7 +240,7 @@ default-adoption claims were not made, and NW-12 retained its own physical
 A/V condition. The historical decision did not specify a calendar expiry;
 its scope was that milestone's closure.
 
-**Under this proposal:** attach the owner decision and those identities
+**Under the engineering process:** attach the owner decision and those identities
 to the existing closure receipt, record the missing evidence and scope
 above, and require a new explicit decision for a later candidate. Reopen
 the question only if a later decision needs the aggregate claim or new

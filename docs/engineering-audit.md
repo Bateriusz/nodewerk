@@ -1,7 +1,8 @@
-# NW-40 historical and architectural audit — review draft
+# NW-40 historical and architectural audit
 
-> **Provisional findings and proposed controls, not project policy.**
-> Independent design reviews and explicit owner acceptance are still open.
+> **Historical findings, not project policy.** Normative requirements are in
+> the [engineering process](engineering-process.md), accessible from
+> [AGENTS.md](../AGENTS.md). The evidence below retains the original cutoff.
 
 ## Audit boundary
 
@@ -23,7 +24,7 @@ every run or a line-by-line re-review of every historical change. Public
 claims from an operator or reviewer remain attributed. Closing an issue or
 finding a green exact-head run does not authenticate a private capture.
 
-Selected archive checks performed for this draft: verified the four outer
+Selected archive checks performed for this audit: verified the four outer
 ZIP digests, checked the sealed inner receipts against Git blobs and actual
 PE/NWP/score identities for Barbarella R4 (28 inputs), the rejected Horse R5
 producer (38), and the NW-39 Transit/Media fixture pair (6 and 7). The R5
@@ -92,9 +93,9 @@ likelihood is a qualitative assessment of observed recurrence, not a
 statistical estimate. **Now** means relevant to current delivery/claim, not an
 instruction to open new work. **Next** means adopt in the next matching task.
 **Monitor** means record, not mandate engineering effort. Each control maps to
-an accountable step in the [proposed process](engineering-process.md#lifecycle-and-exit-evidence).
+an accountable step in the [engineering process](engineering-process.md#lifecycle-and-exit-evidence).
 
-| ID | Type; severity / likelihood / reach / urgency | Observed mechanism and gap | Proposed control and check |
+| ID | Type; severity / likelihood / reach / urgency | Observed mechanism and gap | Related engineering control and check |
 | --- | --- | --- | --- |
 | F01 | Systemic; High / repeated / platform and release / Next | An exact hardware SKU was used as compatibility criterion, blocking an otherwise relevant Ada board. [NW-01A](https://github.com/Bateriusz/nodewerk/issues/15) realigned capability policy; [NW-01B](https://github.com/Bateriusz/nodewerk/issues/16) separated and automated deployment evidence. Historical compact/feature tests still legitimately pin named measurements. The original decomposition didn't separate eligibility from a comparison reference. | **Intake/design:** state a capability profile and independently label board/toolchain/quality bindings only for the measured claim. Reviewer checks the two implications, not a brand string; preserve exact-artifact historical conditions. |
 | F02 | Systemic; High / repeated / compiler/Studio/delivery / Now | [NW-29](https://github.com/Bateriusz/nodewerk/issues/84) exposed Cube-specialized linking despite editable film source. [NW-31](https://github.com/Bateriusz/nodewerk/issues/86) showed a normal saved child wasn't authoritative on the legacy route. Individual known-productions could pass without one untouched external non-Cube source doing *edit → reopen → compile → run*. | **Investigate/design:** run one representative trace before several films are authored. Name the source owner and every peer/consumer, verify saved edit changes native visual bytes without changing score, verify a neutral EXE/no template and a missing/wrong child negative. |
@@ -159,11 +160,11 @@ build a general arithmetic layer or promise exact equivalence for geometry.
    retyping it may be worthwhile when shown to reduce errors. Use the
    existing planner and verification tools; don't add any job or open work
    automatically. These are candidate decisions for the owner.
-4. **What to test in the proposed process:** the
+4. **How the process was exercised:** the
    [retrospective exercises](engineering-playbook.md#worked-dry-runs) cover
    the neutral film trace, routing, cross-platform determinism, optional
    capabilities, engineering versus perceptual evidence, bounded owner
    deferral and a light doc correction.
-   During design review, challenge whether any control would have changed
-   an actual decision, whether its trigger is too broad, and whether the
-   proof could be produced without a redundant build or an owner interruption.
+   These exercises test whether a control would have changed a decision,
+   whether its trigger is proportionate, and whether the proof can be
+   produced without a redundant build or an owner interruption.

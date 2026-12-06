@@ -1,6 +1,6 @@
 # NW-40 historical PR review and CI ledger
 
-> **Provisional evidence appendix.** Same pinned main and cutoff as the
+> **Historical evidence appendix.** Same pinned main and cutoff as the
 > [task inventory](engineering-inventory.md); this is not current approval or
 > a new CI requirement. Start with the inventory for task, artifact and
 > physical/owner disposition; use this appendix for older public PR heads.

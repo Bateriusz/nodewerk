@@ -1,6 +1,6 @@
 # NW-40 evidence inventory — pinned audit snapshot
 
-> **Provisional historical evidence, not release authorization.**
+> **Historical evidence, not project policy or release authorization.**
 
 Pinned main [`cbc971aa7363426fb5ddfc589a51e4d1601b10f3`](https://github.com/Bateriusz/nodewerk/commit/cbc971aa7363426fb5ddfc589a51e4d1601b10f3),
 tree `699dcaffc263db7b27795da471a78dc658a4afcd`.

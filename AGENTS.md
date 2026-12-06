@@ -10,13 +10,14 @@ failure. Do not merge a PR without the owner's explicit authorization.
 See [product CI routing](docs/ci-routing.md) for executable ownership and the
 [product CI ADR](docs/architecture/0011-product-ci.md) for existing job context.
 
+## Engineering process
 
-The [NW-40 engineering process](docs/engineering-process.md) is a design draft,
-not an active instruction. Keep applying the instructions above.
+All Nodewerk coordinators, authors and reviewers must follow the applicable
+requirements of the [engineering process](docs/engineering-process.md) and
+its authoritative technical contracts. Use the
+[engineering playbook](docs/engineering-playbook.md) for templates and examples.
 
-**Proposed final entry point, for review only:** “All Nodewerk coordinators,
-authors and reviewers must follow the applicable requirements of the
-[engineering process](docs/engineering-process.md) and its authoritative
-technical contracts. This instruction takes effect when the project owner
-explicitly accepts the final revision and it is merged; no further activation
-is required.” See [adoption and precedence](docs/engineering-process.md#adoption-and-applicability).
+These requirements take effect when the project owner explicitly accepts the
+final adoption revision and it is merged to `main`. No further activation is
+required; until both conditions are met, the existing instructions apply.
+See [adoption and applicability](docs/engineering-process.md#adoption-and-applicability).
