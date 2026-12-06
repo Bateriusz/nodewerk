@@ -327,7 +327,7 @@ def read(document, *, observe_source=None):
         score = audio_trajectory.compile_authored(
             song, lambda name, limit: _json(read_peer(name, ".json", max_bytes=limit)))
     else:
-        score = nw13_audio.compile_to_nwas(song)
+        score = nw13_audio.compile_to_nwas(song, max_encoded_bytes=nwp.MAX_SECTION_BYTES)
     require(sha256(score).hexdigest() == _param(audio, "sha256")
             and audio_song.decode_song(score)["duration_ticks"] == cursor,
             "procedural score fails the authored content identity")

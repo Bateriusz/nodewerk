@@ -534,3 +534,42 @@ def test_nw20_opt_in_trajectory_synthesis(tmp_path):
             audio_song.decode_song(damaged)
         bank.write_bytes(damaged)
         assert subprocess.run([exe,bank,wav,plan]).returncode==70
+
+
+def test_package_bound_rejects_repeated_score_before_materialization(monkeypatch):
+    from nwp_package import MAX_SECTION_BYTES
+    document = _sequence([_instrument("lead", "sine")], [], duration=1_000_000)
+    document["patterns"] = [{"id": "p", "length_ticks": 1,
+                             "notes": [_note("n", "lead", duration=1)]}]
+    document["tracks"][0]["clips"] = [{"pattern": "p", "start_tick": 0, "repeat": 1_000_000}]
+    document["budget"] = {"max_memory_bytes": 256 * 1024 * 1024}
+    def forbidden(*args, **kwargs):
+        pytest.fail("unrepresentable repeated notes were materialized")
+    monkeypatch.setattr(audio, "_materialize_tracks", forbidden)
+    with pytest.raises(audio.AudioError, match="audio package section overflow"):
+        audio.compile_to_nwas(document, max_encoded_bytes=MAX_SECTION_BYTES)
+
+
+@pytest.mark.parametrize("scalable", ["notes", "bus", "automation", "duration", "instruments", "legacy"])
+def test_package_bound_exact_layout_and_standalone_bytes(scalable):
+    from nwp_package import MAX_SECTION_BYTES
+    count = 65 if scalable == "notes" else 1
+    duration = audio_song.MAX_SONG_TICKS + 1 if scalable == "duration" else 1000
+    document = _sequence([_instrument("lead", "sine")],
+                         [_note(str(i), "lead", tick=i, duration=1) for i in range(count)],
+                         duration=duration)
+    if scalable == "bus":
+        document["tracks"][0]["bus"] = "additional"
+    if scalable == "automation":
+        document["automation"] = [{"bus": "music", "keys": [
+            {"tick": i, "value": 0.5} for i in range(65)]}]
+    if scalable == "instruments":
+        document["instruments"].extend(_instrument(f"i{i}", "sine") for i in range(64))
+    original = audio.compile_to_nwas(document)
+    assert audio.decode_nwas(original)["duration_ticks"] == duration
+    assert int.from_bytes(original[4:8], "little") == (2 if scalable == "legacy" else 3)
+    assert audio.compile_to_nwas(document, max_encoded_bytes=MAX_SECTION_BYTES) == original
+    assert audio.compile_to_nwas(document, max_encoded_bytes=len(original)) == original
+    for value in (document, audio.compile_sequence(document)):
+        with pytest.raises(audio.AudioError, match="audio package section overflow"):
+            audio.compile_to_nwas(value, max_encoded_bytes=len(original)-1)

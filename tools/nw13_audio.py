@@ -195,7 +195,17 @@ def _compile_instrument(document: Mapping[str, Any]) -> Instrument:
     )
 
 
-def expanded_tracks(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _require_encoded_size(size: int, maximum: int | None) -> None:
+    if maximum is not None:
+        if type(maximum) is not int or maximum <= 0:
+            raise AudioError("max_encoded_bytes must be a positive integer")
+        if size > maximum:
+            raise AudioError("audio package section overflow", [_diagnostic(
+                "audio_package_section_overflow", "NWAS cannot fit the package audio section",
+                bytes=size, available=maximum)])
+
+
+def expanded_tracks(document: Mapping[str, Any], *, max_encoded_bytes: int | None = None) -> list[dict[str, Any]]:
     """Resolve finite, non-recursive authored clips into canonical note rows once.
 
     Validate every repeat's time extent and the aggregate resource requirement
@@ -249,11 +259,24 @@ def expanded_tracks(document: Mapping[str, Any]) -> list[dict[str, Any]]:
             total += repeat * len(rows)
             clips.append((start, repeat, length, rows))
         plans.append((track, clips))
+    # A finite validated repeat plan gives the count without allocating notes.
+    # Above the legacy count limit the scalable wire layout is mandatory;
+    # otherwise the legacy row size is a conservative lower bound.
+    if max_encoded_bytes is not None:
+        if total > 0xffffffff:
+            raise AudioError("score count cannot be represented by NWAS uint32")
+        note_layout = audio_song.NWAS_V3_NOTE if total > MAX_NWAS_EVENTS else NWAS_V2_NOTE
+        _require_encoded_size(NWAS_V2_HEADER.size + total * note_layout.size,
+                              max_encoded_bytes)
     required = total * 128 + 4096
     if required > memory:
         raise AudioError("audio memory overflow", [_diagnostic("audio_memory_overflow",
             "expanded notes exceed the working-set budget; reduce repetitions or increase max_memory_bytes",
             bytes=required, available=memory)])
+    return _materialize_tracks(plans)
+
+
+def _materialize_tracks(plans) -> list[dict[str, Any]]:
     result = []
     for track, clips in plans:
         rows = list(track.get("notes", []))
@@ -266,7 +289,7 @@ def expanded_tracks(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
-def compile_sequence(document: Mapping[str, Any]) -> Sequence:
+def compile_sequence(document: Mapping[str, Any], *, max_encoded_bytes: int | None = None) -> Sequence:
     if not isinstance(document, Mapping):
         raise AudioError("sequence must be an object")
     if document.get("format") != FORMAT or document.get("version") != VERSION:
@@ -289,7 +312,7 @@ def compile_sequence(document: Mapping[str, Any]) -> Sequence:
             raise AudioError(f"duplicate instrument id '{instrument.id}'")
         instruments[instrument.id] = instrument
     notes: list[Note] = []
-    tracks_doc = expanded_tracks(document)
+    tracks_doc = expanded_tracks(document, max_encoded_bytes=max_encoded_bytes)
     if not isinstance(tracks_doc, list):
         raise AudioError("tracks must be an array")
     for track in tracks_doc:
@@ -383,13 +406,8 @@ def _milli(value: float) -> int:
     return int(round(value * 1000.0))
 
 
-def _encode_v2(sequence: Sequence) -> bytes:
-    """Encode the rich sequence into the shared NWAS v2 container.
-
-    NWAS v1 remains a supported decode-only transport for older payloads.  The
-    v2 container carries every field the shared player needs: selectable
-    waveform, seed, envelope, one-pole filter, pan, bus and automation.
-    """
+def _encoding_layout(sequence: Sequence):
+    """Select the actual wire layout and compute its exact size without encoding."""
     if not sequence.notes:
         raise AudioError(
             "audio event underflow",
@@ -406,6 +424,22 @@ def _encode_v2(sequence: Sequence) -> bytes:
             max(i.envelope.attack_ticks,i.envelope.decay_ticks,i.envelope.release_ticks) > audio_song.MAX_SONG_TICKS for i in instrument_list))
     if max(len(sequence.notes),len(instrument_list),len(codes), *(len(k) for k in sequence.automation.values())) > 0xffffffff:
         raise AudioError("score count cannot be represented by NWAS uint32")
+    if len(sequence.automation) > 0xffffffff:
+        raise AudioError("score count cannot be represented by NWAS uint32")
+    header = audio_song.NWAS_V3_HEADER if scalable else NWAS_V2_HEADER
+    note = audio_song.NWAS_V3_NOTE if scalable else NWAS_V2_NOTE
+    curve = audio_song.NWAS_V3_CURVE if scalable else NWAS_V2_AUTOMATION_HEADER
+    key = audio_song.NWAS_V3_KEY if scalable else NWAS_V2_AUTOMATION_KEY
+    size = (header.size + len(instrument_list) * NWAS_V2_INSTRUMENT.size
+            + len(sequence.notes) * note.size
+            + sum(curve.size + len(keys) * key.size for keys in sequence.automation.values()))
+    return instrument_list, instrument_index, codes, scalable, size
+
+
+def _encode_v2(sequence: Sequence, *, max_encoded_bytes: int | None = None) -> bytes:
+    """Encode NWAS v2 or v3, optionally enforcing the enclosing section size."""
+    instrument_list, instrument_index, codes, scalable, size = _encoding_layout(sequence)
+    _require_encoded_size(size, max_encoded_bytes)
     instruments = b"".join(
         NWAS_V2_INSTRUMENT.pack(
             WAVEFORM_CODES[instrument.waveform],
@@ -444,7 +478,7 @@ def _encode_v2(sequence: Sequence) -> bytes:
         else:
             automation_parts.append(NWAS_V2_AUTOMATION_HEADER.pack(codes[bus],0,0,len(keys)))
             automation_parts.extend(NWAS_V2_AUTOMATION_KEY.pack(key.tick,_milli(key.value),0) for key in keys)
-    return b"".join(
+    encoded = b"".join(
         [
             (audio_song.NWAS_V3_HEADER if scalable else NWAS_V2_HEADER).pack(b"NWAS", 3 if scalable else 2,
                 sequence.duration_ticks, len(sequence.notes),len(instrument_list),len(sequence.automation),
@@ -454,13 +488,17 @@ def _encode_v2(sequence: Sequence) -> bytes:
             *automation_parts,
         ]
     )
+    if len(encoded) != size:
+        raise AudioError("NWAS encoding size disagrees with selected layout")
+    _require_encoded_size(len(encoded), max_encoded_bytes)
+    return encoded
 
 
-def compile_to_nwas(sequence: Sequence | Mapping[str, Any]) -> bytes:
-    """Compile the versioned sequence into the shared procedural-audio payload."""
+def compile_to_nwas(sequence: Sequence | Mapping[str, Any], *, max_encoded_bytes: int | None = None) -> bytes:
+    """Compile procedural audio; package callers pass the existing section bound."""
     if not isinstance(sequence, Sequence):
-        sequence = compile_sequence(sequence)
-    return _encode_v2(sequence)
+        sequence = compile_sequence(sequence, max_encoded_bytes=max_encoded_bytes)
+    return _encode_v2(sequence, max_encoded_bytes=max_encoded_bytes)
 
 
 def decode_nwas(payload: bytes) -> dict[str, Any]:

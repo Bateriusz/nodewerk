@@ -98,7 +98,7 @@ def preflight_sources(folder,slug,target):
         score=audio_trajectory.compile_authored(manifest,block)
     else:
         need(not controls,"unexpected controls on plain score")
-        score=nw13_audio.compile_to_nwas(manifest)
+        score=nw13_audio.compile_to_nwas(manifest, max_encoded_bytes=nwp_package.MAX_SECTION_BYTES)
     need(rs.sha(score)==target["score_sha256"],"unexpected source score identity before native build")
 def composition(folder,slug,target):
     seen={}
