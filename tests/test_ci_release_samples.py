@@ -301,3 +301,215 @@ def test_workflow_round_trip_and_one_export_per_film():
     verdict=flow.split("\n  ci-verdict:\n")[1]
     assert verdict.index("product_plan.py verdict")<verdict.index("needs.windows-release-samples.outputs.samples_id")<verdict.index("release_sample_delivery.py verify")
     assert 'value.pop("windows-release-samples")["result"]=="skipped"' in verdict
+
+LOCAL="nw45-stairwell"
+LOCAL_FOLDER="samples/"+LOCAL+"/"
+
+
+def local_project(root):
+    """A small synthetic project, not the actual NW-45 film or a native receipt."""
+    import nw13_audio
+    folder=root/LOCAL_FOLDER
+    folder.mkdir(parents=True)
+    source=ROOT/FOLDER
+    shutil.copyfile(source/"orb.nwgraph",folder/"orb.nwgraph")
+    shutil.copyfile(source/"README.md",folder/"README.md")
+    (folder/"build.ps1").write_text("# Test fixture: normal CLI export\n",encoding="utf-8")
+    song=json.loads((source/"step.song.json").read_bytes())
+    # A different ordinary editable score from the v1 fixture.
+    song["tracks"][0]["notes"][0]["frequency_millihz"]=330000
+    digest=rs.sha(nw13_audio.compile_to_nwas(song))
+    (folder/"local.song.json").write_text(json.dumps(song),encoding="utf-8")
+    graph=(source/(FIX+".nwgraph")).read_text().replace("step.song.json","local.song.json")
+    graph=graph.replace(rs.SCORES[FIX][1],digest)
+    (folder/(LOCAL+".nwgraph")).write_text(graph,encoding="utf-8")
+    manifest=json.loads((source/"delivery.json").read_bytes())
+    manifest.update(version=2,tools=["build.ps1"],score={"source":"local.song.json","sha256":digest})
+    (folder/"delivery.json").write_text(json.dumps(manifest),encoding="utf-8")
+    return folder
+
+
+def test_local_score_catalog_preflight_and_selection(tmp_path):
+    root=repo(tmp_path);legacy=rs.catalog(root)[FIX]
+    folder=local_project(root);base=commit(root)
+    current=rs.catalog(root);target=current[LOCAL]
+    assert set(current)=={FIX,LOCAL} and current[FIX]==legacy
+    assert target["score"]==LOCAL_FOLDER+"local.song.json" and target["end"]==12000
+    assert target["inputs"][target["score"]]["role"]=="score"
+    assert target["score_sha256"]!=legacy["score_sha256"]
+    assert rs.select(current,[target["score"]])=={LOCAL:target}
+    assert rs.select(current,["tools/nw13_audio.py"])==current
+    stage=tmp_path/"stage";delivery.stage_sources(root,target,stage)
+    delivery.preflight_sources(stage,LOCAL,target)
+    assert delivery.composition(stage,LOCAL,target).score_end==12000
+    # A score-only source edit can retain the same compiled hash but is still
+    # a new exact Git input and must select this production.
+    score=folder/"local.song.json";score.write_bytes(score.read_bytes()+b"\n")
+    head=commit(root);updated=rs.catalog(root)[LOCAL]
+    assert updated["score_sha256"]==target["score_sha256"] and updated["inputs"]!=target["inputs"]
+    rs.require_local_continuity(root,base,head)
+    assert rs.select(rs.catalog(root),[target["score"]])=={LOCAL:updated}
+
+
+@pytest.mark.parametrize("kind",["version","legacy-version","partial","bad-name","wrong-hash-type",
+                                 "wrong-hash-case","rate-type","rate-missing","score-version-type",
+                                 "duration-type","external-control","trajectory","duplicate-key",
+                                 "undeclared-peer","role-collision","symlink","prefix-collision"])
+def test_local_score_enrollment_fails_closed(tmp_path,kind):
+    root=repo(tmp_path);folder=local_project(root)
+    mf=folder/"delivery.json";song=folder/"local.song.json"
+    if kind=="version":modify(mf,lambda d:d.update(version=1))
+    elif kind=="legacy-version":modify(root/FOLDER/"delivery.json",lambda d:d.update(version=2))
+    elif kind=="partial":mf.unlink()
+    elif kind=="bad-name":modify(mf,lambda d:d["score"].update(source="../local.song.json"))
+    elif kind=="wrong-hash-type":modify(mf,lambda d:d["score"].update(sha256=3))
+    elif kind=="wrong-hash-case":modify(mf,lambda d:d["score"].update(sha256="A"*64))
+    elif kind=="rate-type":modify(song,lambda d:d.update(tick_rate_hz=48000.0))
+    elif kind=="rate-missing":modify(song,lambda d:d.pop("tick_rate_hz"))
+    elif kind=="score-version-type":modify(song,lambda d:d.update(version=2.0))
+    elif kind=="duration-type":modify(song,lambda d:d.update(duration_ticks=True))
+    elif kind=="external-control":modify(song,lambda d:d.update(blocks=["outside.json"]))
+    elif kind=="trajectory":modify(song,lambda d:d.update(format="nw20.procedural-trajectory-score"))
+    elif kind=="duplicate-key":song.write_text(song.read_text().replace('"version": 2','"version": 1, "version": 2'))
+    elif kind=="undeclared-peer":(folder/"extra.json").write_text("{}")
+    elif kind=="role-collision":modify(mf,lambda d:d["titles"].append("local.song.json"))
+    elif kind=="symlink":
+        song.unlink()
+        song.symlink_to(root/FOLDER/"step.song.json")
+    elif kind=="prefix-collision":
+        # These destinations differ by case on Linux but cannot be staged
+        # on Windows. The source is not executed.
+        evidence=folder/"evidence";evidence.mkdir()
+        (evidence/"A.json").write_text("{}")
+        (evidence/"a.json").mkdir();(evidence/"a.json"/"child.json").write_text("{}")
+        modify(mf,lambda d:d["evidence"].extend(["evidence/A.json","evidence/a.json/child.json"]))
+    commit(root)
+    with pytest.raises(ValueError):rs.catalog(root)
+
+
+def test_local_score_preflight_rejects_mismatched_hash_and_connected_end(tmp_path):
+    import nw13_audio
+    root=repo(tmp_path);folder=local_project(root);commit(root)
+    target=rs.catalog(root)[LOCAL];stage=tmp_path/"stage"
+    delivery.stage_sources(root,target,stage)
+    score=stage/"local.song.json"
+    modify(score,lambda d:d["tracks"][0]["notes"][0].update(velocity=0.1))
+    with pytest.raises(ValueError,match="score identity"):
+        delivery.preflight_sources(stage,LOCAL,target)
+    modify(score,lambda d:d.update(duration_ticks=12001))
+    digest=rs.sha(nw13_audio.compile_to_nwas(json.loads(score.read_bytes())))
+    graph=stage/(LOCAL+".nwgraph")
+    graph.write_text(graph.read_text().replace(target["score_sha256"],digest))
+    changed={**target,"score_sha256":digest,"end":12001}
+    with pytest.raises(ValueError,match="connected visual endpoint"):
+        delivery.preflight_sources(stage,LOCAL,changed)
+    with pytest.raises(ValueError,match="duration"):
+        delivery.composition(stage,LOCAL,changed)
+
+
+def test_local_score_actual_merge_continuity_and_conservative_check(tmp_path,monkeypatch):
+    # Reuse the actual tracked production registry and portable fixtures in a
+    # separate Git checkout, then use real merge parents and immutable trees.
+    root=tmp_path/"clone"
+    subprocess.run(["git","clone","-q","--no-local","--depth=1",str(ROOT),str(root)],check=True)
+    initial=rs.git(root,"rev-parse","HEAD").decode().strip()
+    folder=local_project(root);base=commit(root)
+    rs.git(root,"update-ref","refs/remotes/origin/main",base)
+    resolve=pp.production_targets.resolve
+    monkeypatch.setattr(pp.production_targets,"ROOT",root)
+    monkeypatch.setattr(pp.production_targets,"resolve",lambda paths:resolve(paths,root=root))
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("GITHUB_RUN_ID","42");monkeypatch.setenv("GITHUB_RUN_ATTEMPT","1")
+    repo_name="Bateriusz/nodewerk"
+    def merge(head,advertised,actual):
+        tree=rs.git(root,"rev-parse",head+"^{tree}").decode().strip()
+        rev=rs.git(root,"-c","user.name=Test","-c","user.email=test@invalid",
+                   "commit-tree",tree,"-p",actual,"-p",head,"-m","integration").decode().strip()
+        rs.git(root,"-c","core.autocrlf=false","checkout","-q","--detach",rev)
+        raw={"repository":{"full_name":repo_name},"pull_request":{
+             "base":{"ref":"main","sha":advertised,"repo":{"full_name":repo_name}},
+             "head":{"sha":head,"ref":"local-proof","repo":{"full_name":repo_name}}}}
+        context=("pull_request",rev,advertised,head,"none")
+        monkeypatch.setattr(pp,"runner_event",lambda:raw)
+        monkeypatch.setattr(pp,"facts",lambda:context)
+        monkeypatch.setattr(delivery,"facts",lambda:context)
+        monkeypatch.setattr(delivery,"runner_event",lambda:raw)
+        return context
+    # Legitimate addition from an absent root.
+    rs.git(root,"update-ref","refs/remotes/origin/main",initial)
+    ctx=merge(base,initial,initial)
+    record=pp.observed(ctx);assert set(record["release_samples"])=={LOCAL}
+    pp.check(record)
+    assert delivery.identity(record,root)["source"]==base
+    rs.git(root,"update-ref","refs/remotes/origin/main",base)
+    # A surviving enrollment with a peer addition/removal and a score edit.
+    rs.git(root,"checkout","-q","--detach",base)
+    (folder/"old.md").write_text("old")
+    modify(folder/"delivery.json",lambda d:d["docs"].append("old.md"))
+    prior=commit(root);rs.git(root,"update-ref","refs/remotes/origin/main",prior)
+    (folder/"old.md").unlink()
+    modify(folder/"delivery.json",lambda d:d["docs"].remove("old.md"))
+    song=folder/"local.song.json";song.write_bytes(song.read_bytes()+b"\n")
+    surviving=commit(root);ctx=merge(surviving,base,prior)
+    record=pp.observed(ctx);assert record["base"]==prior and set(record["release_samples"])=={LOCAL}
+    assert record["paths"] and LOCAL_FOLDER+"old.md" in record["paths"]
+    pp.check(record);assert delivery.identity(record,root)["source"]==surviving
+    fallback=pp.observed(ctx,conservative=True);pp.check(fallback)
+    assert fallback["routing_error"]==pp.DIFF_FALLBACK and LOCAL in fallback["release_samples"]
+    # Delete the last v2 root; the advertised base predates enrollment.
+    rs.git(root,"checkout","-q","--detach",prior)
+    shutil.rmtree(folder);removed=commit(root)
+    ctx=merge(removed,initial,prior)
+    for conservative in (False,True):
+        with pytest.raises(ValueError,match="removed sample-local enrollment"):
+            pp.observed(ctx,conservative=conservative)
+    with pytest.raises(ValueError,match="removed sample-local enrollment"):
+        pp.check(fallback)
+
+
+def test_local_score_archive_independent_source_and_embedded_audio(tmp_path,portable_dxc,monkeypatch):
+    import nw13_audio
+    import nwp_package
+    monkeypatch.setattr(delivery,"windows_imports",lambda path:["KERNEL32.dll"])
+    root=repo(tmp_path);local_project(root);revision=commit(root)
+    target=rs.catalog(root)[LOCAL];source=tmp_path/"stage"
+    delivery.stage_sources(root,target,source);delivery.preflight_sources(source,LOCAL,target)
+    film=delivery.composition(source,LOCAL,target);assets=tmp_path/"export"
+    assert nodewerkc.main(["export",str(source/(LOCAL+".nwgraph")),str(assets),"--allow-unpinned-dxc"])==0
+    raw=(assets/"film.nwp").read_bytes();image=pe(raw)
+    report=json.loads((assets/"composition.json").read_bytes())
+    report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),
+                  delivery_state="whole-film-executable",native_assets_verified=True)
+    fields=delivery.describe(LOCAL,target,film,image,report)
+    ident={"source":revision,"source_tree":rs.git(root,"rev-parse",revision+"^{tree}").decode().strip(),
+           "plan":"3"*64,"run":"75","attempt":"1","effective_base":"4"*40,"event_base":"5"*40}
+    cfg=delivery.toolchain(ROOT,"HEAD")
+    receipt=delivery.receipt(LOCAL,target,ident,fields,cfg,["KERNEL32.dll"])
+    members={"receipt.json":json.dumps(receipt).encode(),"composition.json":json.dumps(report).encode(),
+        LOCAL+".exe":image,"OPEN.md":delivery.GUIDE.format(LOCAL).encode(),
+        **{"editable/"+i["name"]:rs.git(root,"cat-file","blob",i["blob"]) for i in target["inputs"].values()}}
+    for kind in ("good","wrong-score-source","wrong-embedded-score"):
+        current=dict(members)
+        if kind=="wrong-score-source":current["editable/local.song.json"]+=b"\n"
+        if kind=="wrong-embedded-score":
+            model=nwp_package.decode_package(raw)
+            other=json.loads((source/"local.song.json").read_bytes())
+            other["tracks"][0]["notes"][0]["frequency_millihz"]=440000
+            model.audio_song=nw13_audio.compile_to_nwas(other)
+            changed=nwp_package.encode_package(model);forged_image=pe(changed)
+            current[LOCAL+".exe"]=forged_image
+            forged={**report,"package_sha256":rs.sha(changed),"package_bytes":len(changed),
+                    "executable_sha256":rs.sha(forged_image),"executable_bytes":len(forged_image),
+                    "score_sha256":rs.sha(model.audio_song)}
+            current["composition.json"]=json.dumps(forged).encode()
+            forged_fields={**fields,**{k:forged[k] for k in ("package_sha256","package_bytes",
+                           "executable_sha256","executable_bytes","score_sha256")}}
+            current["receipt.json"]=json.dumps(delivery.receipt(LOCAL,target,ident,forged_fields,cfg,
+                                                                 ["KERNEL32.dll"])).encode()
+        archive=tmp_path/(kind+".zip");work=tmp_path/("check-"+kind);work.mkdir()
+        with zipfile.ZipFile(archive,"w") as z:
+            for name,data in current.items():z.writestr(name,data)
+        if kind=="good":delivery.verify_one(root,LOCAL,target,ident,archive,work,cfg)
+        else:
+            with pytest.raises(ValueError,match="archive source mismatch|embedded native score disagrees"):
+                delivery.verify_one(root,LOCAL,target,ident,archive,work,cfg)
