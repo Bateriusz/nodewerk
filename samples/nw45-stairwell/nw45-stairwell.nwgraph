@@ -63,12 +63,30 @@ node cue10 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 416000
   param duration 208000
   input previous cue9.out
+node cue11 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "wood-side.nwgraph"
+  param label "Side threshold / 14790"
+  param local_start 0
+  param duration 228000
+  input previous cue10.out
+node cue12 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "wood-side.nwgraph"
+  param label "The separately placed upper frame / sc.en03i"
+  param local_start 228000
+  param duration 224000
+  input previous cue11.out
+node cue13 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "wood-side.nwgraph"
+  param label "Endlight basin / sc.en03"
+  param local_start 452000
+  param duration 268000
+  input previous cue12.out
 node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
   param source "passage.song.json"
-  param sha256 "eaedbde0ef6eb473c455ee7ecdb3e3cdf9cf8d47c8e645e4844fe5c1178899c2"
+  param sha256 "eb53c5e16a64b9bf08d12f48e4be3738401befe8360ffdf6ea4b961ad8f693cf"
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips cue10.out
+  input clips cue13.out
   input titles titles.out
   input clock clock.out
   input score score.out
@@ -86,4 +104,7 @@ layout cue7 1505 125
 layout cue8 1720 125
 layout cue9 1935 125
 layout cue10 2150 125
-layout sequence 2365 185
+layout cue11 2365 125
+layout cue12 2580 125
+layout cue13 2795 125
+layout sequence 3010 185

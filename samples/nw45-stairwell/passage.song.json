@@ -1,5 +1,5 @@
 {
-  "duration_ticks": 2256000,
+  "duration_ticks": 2976000,
   "format": "nw13.instrument-sequence",
   "instruments": [
     {
@@ -108,6 +108,14 @@
           "instrument": "sub",
           "tick": 1632000,
           "velocity": 0.26
+        },
+        {
+          "duration": 690000,
+          "frequency_millihz": 55100,
+          "id": "sub.5",
+          "instrument": "sub",
+          "tick": 2256000,
+          "velocity": 0.26
         }
       ]
     },
@@ -178,6 +186,22 @@
           "instrument": "air_right",
           "tick": 1632000,
           "velocity": 0.25
+        },
+        {
+          "duration": 684000,
+          "frequency_millihz": 17300,
+          "id": "air_left.5",
+          "instrument": "air_left",
+          "tick": 2256000,
+          "velocity": 0.23
+        },
+        {
+          "duration": 684000,
+          "frequency_millihz": 19100,
+          "id": "air_right.5",
+          "instrument": "air_right",
+          "tick": 2256000,
+          "velocity": 0.23
         }
       ]
     },
@@ -295,6 +319,46 @@
           "id": "pipe.14",
           "instrument": "pipe",
           "tick": 2200000,
+          "velocity": 0.2
+        },
+        {
+          "duration": 45500,
+          "frequency_millihz": 146800,
+          "id": "pipe.15",
+          "instrument": "pipe",
+          "tick": 2307000,
+          "velocity": 0.24
+        },
+        {
+          "duration": 45500,
+          "frequency_millihz": 110200,
+          "id": "pipe.16",
+          "instrument": "pipe",
+          "tick": 2477000,
+          "velocity": 0.2
+        },
+        {
+          "duration": 45500,
+          "frequency_millihz": 196000,
+          "id": "pipe.17",
+          "instrument": "pipe",
+          "tick": 2648000,
+          "velocity": 0.24
+        },
+        {
+          "duration": 45500,
+          "frequency_millihz": 98700,
+          "id": "pipe.18",
+          "instrument": "pipe",
+          "tick": 2804000,
+          "velocity": 0.22
+        },
+        {
+          "duration": 45500,
+          "frequency_millihz": 73400,
+          "id": "pipe.19",
+          "instrument": "pipe",
+          "tick": 2925000,
           "velocity": 0.2
         }
       ]

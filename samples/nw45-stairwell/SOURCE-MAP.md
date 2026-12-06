@@ -28,7 +28,58 @@ claim about final placement in every higher-level reference instance.
 | 17138 `sc.es05` ↔ `sc.es06`; center X −79 | Visibility X[−79.5,−78.5], Y[21,38], Z[−8,8]. `17131→17122→17112→17106→17102→17096` places 17080 at (−80,25,0) before its eased bend. Live 17113 point is (−82,32,0), range 20. Unconnected lookalike 17100 is not used. | Local `(x+80,y−25,z)`; center ray clears and side ray hits source-aligned opening. Stock curved vault, independent timber treads, reveal perspective, and source-placed point with independent brightness/fill. |
 | 17133 `sc.es06` ↔ `sc.es07`; center X −95.5 | `17170→17168→17167→17165→17162→17158→17147→17139→17133` is a real input chain. Transform 17139 contributes (−95.5,30,0) to local portal X[−.5,.5], Y[−2,15], Z[−8,8]. Portal forwards its **input** 17127, not its linked es06 sector: the source [scene implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L1370-L1455) registers the incoming transform and keeps linked sectors as visibility references. | Store-frame bounds X[−96,−95], Y[28,45], Z[−8,8], not a second transform for es06. The independently modeled solid threshold is at local X −15.5. |
 | Terminal chamber, `sc.es07` / 17127 | `17127→17123→17114→17107→17103` unites 17097, 17098 and 17099. For 17097, 17087→17089 constructs one slab, 17090 shifts Z+8, 17093 makes its half-turn pair, 17097 shifts X−7.5. For 17098, the `o.r1.end.leddar00` branch shifts X−.5 and uses its half-turn repeat with translation −15. For 17099, the reused `o.r1.wood.roof00` / 17057 shifts X−7.5. The scene and 17115 light inherit 17139. 17115's local (−12,7,1), range 16, becomes (−107.5,37,1) in the store, or (−27.5,12,1) in the authored child. | Center and jamb openings, two separated brick sides, paired stepped fixtures and a roof arch are independently drawable, ray-traced solids. Material, slab height/thickness, opening sizes and bright end wall are authored. The visible closure is a staging choice, not source topology evidence that other routes are closed. |
-| `wood.01` side branch, 14790 | Separate visible relationship between `sc.en03`, `sc.es07` and `sc.en03i`; 14790 carries other local extents and its own higher-level placement obligations. | Inventory only. No validated transform chain connecting this separate context into the chosen authored master; no visible branch substitute. The rest of the map, secondary rooms, original engine visibility/game logic and interactive actions are explicitly omitted. |
+| `wood.01` side branch, 14790 | The authored carrier connects `sc.en03`, `sc.es07`, and `sc.en03i` through three physically separate input placements under assembly 14827. See the exact transform below. | Three extra views of the transformed side threshold, independently placed fixed door frame, and selected Endlight basin/raised platform motif. Other areas, any branch-select behavior, and original engine/game logic remain outside scope. |
+
+## Side coda source trace and relative placement
+
+The selected [authored carrier](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/kkrieger3383.k)
+root `14869 / 101` contains `14868→14860→14853→14837→14827`. Common
+ancestor 14853 supplies translation (−292,27.375,220), removed here
+because all three inputs below share it:
+
+- **Outer side** `14827→14810→14805→14796→14790→14784`. 14810's
+  translation is (0,22.375,164). Portal 14790 has local bounds X[−4,4],
+  Y[9,22], Z[−50,−39], giving assembly bounds X[−4,4], Y[31.375,44.375],
+  Z[114,125]. The source portal's actual input is sc.en03/14784;
+  sc.es07/17127 and sc.en03i/14801 are links, not geometry child inputs.
+  Read [the portal handler](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L1370-L1455)
+  and the source transform stack separately. Delay/activation and visibility
+  logic are not reimplemented.
+- **Stair branch** `14827→14811→14800→17170`. 14811 uses a quarter turn
+  around Y and translation (0,.25,17). The source [Euler transform
+  convention](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L2692-L2737)
+  maps stair-store (x,y,z) to assembly (z,y+.25,17−x). Inverse mapping
+  of 14790 thus lands at stair-store X[−108,−97], Y[31.125,44.125],
+  Z[−4,4]. The new child's published asset space is side-local
+  `(x,y−7.5,z+44.5)`. The previous last camera becomes (1.65,.415,.77),
+  with its correctly turned forward vector. That point is 1.085 units
+  below the original portal AABB; the camera gains height in the next
+  authored motion. The camera path and new solid opening do not imply
+  original continuous overlap visibility or historical collision.
+- **Interior** `14827→14814→14801→14795`. 14814 places sc.en03i at
+  (0,32,132.625), independent of 14810. The extra 14785 branch offset
+  (0,1.125,3.5) gives side-local (0,10.75,−27.875), or
+  (0,3.25,16.625) in the authored child before modern frame sizing.
+  Sibling 14788 links the multi-piece door assembly 14865; the authored
+  coda includes a fixed stock frame and leads into the room, not that
+  asset's modeled moving door or interaction.
+- **Endlight room:** `14784→14775→14767→4436→4435` groups the visible
+  selected primitives, three lights, elevation structure and
+  `4431 / o.r1.end.brunnen`. Geometry under 4431 has the 4424, 4408,
+  and 4409 placements; its other sibling 4434 reaches the 4422 placement
+  and geometry via `4412→17825 / o.r1.end.elev01`. The new chamber
+  makes an original hollow cylinder-based basin and a separate static
+  grated platform. Three live light positions after child rebase:
+  4428 (−8.75,4.5,46), 4429 (8,10.5,23.5), 4430 (−9,6.5,52.5)
+  with source ranges 28, 20 and 18; brightness and additional fills are
+  authored. No representation of trigger/elevator movement or other
+  non-geometric behavior. Shaft texture, grated material, well
+  proportions, historic post effect and exact canopy are not reproduced.
+
+The new scene deliberately turns the stock brick recipe's first color
+and bump axes into local Z for its X-facing walls; ceiling/timber field
+uses X/Z. This uses the existing general-purpose signed independent
+fields, not a bespoke drawing path or original bitmap compositor.
 
 ## Material, light and composition residuals
 
@@ -36,6 +87,9 @@ Source class 0xd0 is the legacy one-material multipass implementation
 ([material code](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmaterial.cpp#L158-L367)),
 not the different NW-42 Material 2.0 stack. The live graph downstream of the
 selected `sc.es06` and `sc.es07` parents resolves these six exact stores.
+The later Endlight room has additional metal and furnishing source
+materials; its generated plank/metal trim and light appearance are
+scoped stock substitutes, not a claim of re-created material graphs.
 Numbered positions below are legacy graph bitmap slots, not Nodewerk inputs.
 
 | Source material | Live source inputs | Stock representation in this candidate / residual |
@@ -58,7 +112,7 @@ record a concrete requirement and a reduced control before enlarging the
 operator contract.
 
 Further evidence to converge on production: capture aligned entrance,
-high/low stair, transition and terminal stills + one moving traverse with
+high/low stair, transition, terminal roof, fixed frame and basin stills + one moving traverse with
 legal reference handling; check proportional discrepancies, brace/roof
 shapes, tile scale/dirt, introduced closure tone, contrast and camera
 readability rather than treating graph reachability as fidelity. Qualify one

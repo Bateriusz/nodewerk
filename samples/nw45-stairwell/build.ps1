@@ -38,11 +38,11 @@ foreach ($option in @('--verify-assets', '--verify-transport')) {
     $observed = @(& $exe $option)
     if ($LASTEXITCODE -ne 0) { throw "$option failed (exit $LASTEXITCODE)." }
     $observed
-    if ($observed -notcontains 'NW_FILM_ASSETS=verified cues:10 titles:0 score_end:2256000 presentation_end:2256000') {
+    if ($observed -notcontains 'NW_FILM_ASSETS=verified cues:13 titles:0 score_end:2976000 presentation_end:2976000') {
         throw "$option did not prove the expected asset identity and endpoint."
     }
     if ($option -eq '--verify-transport' -and
-        $observed -notcontains 'NW_FILM_TRANSPORT=natural segments:10 score_end:2256000 presentation_end:2256000') {
+        $observed -notcontains 'NW_FILM_TRANSPORT=natural segments:13 score_end:2976000 presentation_end:2976000') {
         throw "$option did not reach natural completion on the controlled sample clock."
     }
 }

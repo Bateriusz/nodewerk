@@ -1,11 +1,12 @@
-# NW-45 · The stairwell and terminal gallery
+# NW-45 · The stairwell and Endlight chamber
 
-A 47-second, ten-window production candidate, following the selected
-`s.end.stairs01` architectural route from the `sc.en01` threshold through
-`sc.es07`. It is not a level or a recreation of the interactive game.
+A 62-second, thirteen-window production candidate. It follows selected
+`s.end.stairs01` architecture from the `sc.en01` threshold through
+`sc.es07`, then looks into the connected `wood.01` environment and
+Endlight chamber. It is not a level or a recreation of the interactive game.
 Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the qualified
 solid-surface baseline `c496d506a5c781a56355662e2b206c731ba213c0` or compatible
-later. Keep its four linked editable scenes and `passage.song.json` beside it.
+later. Keep its five linked editable scenes and `passage.song.json` beside it.
 There are no imported visual or audio assets.
 
 | Presentation ticks (48 kHz) | Authored camera window | Child |
@@ -20,6 +21,9 @@ There are no imported visual or audio assets.
 | 1632000–1840000 | Turn back and cross 17138 from sc.es05 into sc.es06 | end-gallery.nwgraph |
 | 1840000–2048000 | The last bowed stair flight in sc.es06 | end-gallery.nwgraph |
 | 2048000–2256000 | Cross translated 17133 and reveal the wider sc.es07 roof | end-gallery.nwgraph |
+| 2256000–2484000 | Orient toward source side threshold 14790, lift and enter | wood-side.nwgraph |
+| 2484000–2708000 | Pass the fixed frame of the separate sc.en03i placement | wood-side.nwgraph |
+| 2708000–2976000 | Circle the Endlight chamber's basin and stationary grate | wood-side.nwgraph |
 
 The first seven windows and all three previous child graphs are unchanged
 from the [34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
@@ -28,7 +32,16 @@ The fourth child starts at the same camera point and direction after rebase
 cut timing and the final look up are the new cinematic choreography, not
 source motion reproduction. This is a match of written poses across the
 cut, not proof of equal adjacent render frames. New original score events
-start no earlier than tick 1632000 and end on the 2256000-tick master.
+for the R4 child start at 1632000. Those and all earlier events are
+unchanged; the final coda score starts at 2256000 and ends at 2976000.
+The last three windows preserve the previous 47-second four-child edit
+unchanged and begin by transforming its last camera point and forward
+vector into the original assembled sibling frame. The first point sits
+below the actual 14790 visibility bounds; the camera rises before the
+new stock opening. This is authored editorial continuity at a cut, not
+proof of uninterrupted physical movement through the original level or
+of the source portal's inherited visibility and other behavior.
+
 The score is compiled from editable procedural note/instrument controls,
 not a reconstruction of the original music or use of source recordings.
 
@@ -43,8 +56,8 @@ Set both path values:
 .\build.ps1 -SdkRoot C:\src\nodewerk -OutputDirectory C:\out\nw45-test
 ```
 The wrapper validates the editable master, exports one FHD Common EXE,
-checks its asset and controlled sample-clock transport markers for ten cues
-and both endpoints at 2256000, then reports its SHA-256. These commands
+checks its asset and controlled sample-clock transport markers for thirteen cues
+and both endpoints at 2976000, then reports its SHA-256. These commands
 prepare native evidence, not proof of visual quality, audible sync or
 authoritative playback timing on RTX. The wrapper was not run on Windows
 for this checkpoint. The ordinary shipping planner does not yet admit this
