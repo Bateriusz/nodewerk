@@ -106,11 +106,19 @@ Turning off that bloom removes its bound; representable high-HDR inputs
 retain their artistic response. These checks and the no-op elimination
 are opt-in only: no legacy, no-media shader bytes change.
 
+Bloom gain/threshold and Reinhard exposure/gamma are canonical finite
+binary32 controls for opted-in media, shared by admission, CPU and Common.
+Authored zero or subnormal magnitude becomes positive zero, including
+negative subnormal exposure. When the effective gain is zero, the renderer
+omits the bloom arithmetic instead of computing a large unnormalized sum
+and multiplying it by zero. The editable graph retains the original
+authoring values.
+
 The opt-in scene table keeps the usual NFS1 header and indexed tables; v4
 ends with a checked finite NFM1 record table. Both package decoders
 validate its layout and arithmetic inputs. The release-sample verifier
 independently re-lowers and compares the *entire* scene table, including
-the media bytes. The neutral [Chromatic Transit fixture](../fixtures/release-samples/chromatic-transit/README.md)
+the media bytes. The neutral [Chromatic Media fixture](../fixtures/release-samples/chromatic-media/README.md)
 uses this exact ordinary FHD export lane, with real Windows packaging and
 independent Linux verification; the Windows native headless ray-control
 job separately verifies actual Common radiance at three ticks against the

@@ -190,7 +190,7 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
-def admit_film(document, root, *, portable_bvh=False, **dispatch_options):
+def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     tree, recipes = graph_geometry(document, root)
     settings = json.loads(root.params["production"][0])
     scene_doc = json.loads(root.params["scene"][0])
@@ -216,6 +216,11 @@ def admit_film(document, root, *, portable_bvh=False, **dispatch_options):
     scene = scenes.compile_scene(scene_doc, geometry_bounds={
         key: (value.minimum, value.maximum) for key, value in bounds.items()
     })
+    if portable_scene and production:
+        # Keep the authored declaration check intact. Runtime swept volumes
+        # are a distinct proof of the actual encoded transforms.
+        import film_wire_transform
+        film_wire_transform.cached(scene)
     if (scene.shots[0].start_tick != 0 or scene.shots[-1].end_tick != scene.duration_ticks or any(
             a.end_tick != b.start_tick for a, b in zip(scene.shots, scene.shots[1:]))):
         raise ValueError("film shots must be a contiguous, non-overlapping presentation sequence")
@@ -277,7 +282,7 @@ def admit_film(document, root, *, portable_bvh=False, **dispatch_options):
         scene.film_surfaces["screen"]["reference_scale"] = dispatch.height / 1080
     workload = _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback)
     if production:
-        scene.film_tree=_bounds_tree(scene,bounds,epsilon,portable=portable_bvh)
+        scene.film_tree=_bounds_tree(scene,bounds,epsilon,portable=portable_scene)
         scene.film_light_tree=scene_table.ordered_tree(list(scene_table.influence_boxes(scene)))
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
         workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy,
@@ -287,7 +292,7 @@ def admit_film(document, root, *, portable_bvh=False, **dispatch_options):
         # proof's record-sized work units; not a limit on authored shot count.
         visits=min(film_resources.policy(rendering)["max_scene_bytes"], nwp.MAX_BLOB_BYTES)//scene_table.KEY.size
         cpu_check=film_numeric.validate_scene(scene,camera_visit_budget=max(1,visits))
-        scene_table.validate_authored_transforms(scene,cpu_check)
+        scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene)
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
@@ -517,8 +522,8 @@ def _objects(scene, bounds, recipes, names, epsilon, *, shared=False):
 def _field_ids(scene):
     return {name:i for i,name in enumerate(sorted({obj.geometry for obj in scene.objects.values()}))}
 
-def packed_scene(scene, recipes, bounds, epsilon):
-    return scene_table.pack(scene,recipes,bounds,_field_ids(scene),scene.film_tree,epsilon)
+def packed_scene(scene, recipes, bounds, epsilon, *, portable_scene=False):
+    return scene_table.pack(scene,recipes,bounds,_field_ids(scene),scene.film_tree,epsilon,portable=portable_scene)
 
 def _packed_functions(scene,names):
     fields=_field_ids(scene)
@@ -562,7 +567,13 @@ def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
     for obj in scene.objects.values():
         local = bounds[obj.geometry].expanded(8 * epsilon)
-        low, high = scenes.swept_object_bounds(scene, obj, (local.minimum, local.maximum))
+        box=(local.minimum,local.maximum)
+        matrix=(scene.film_portable_transforms or {}).get(obj.id)
+        if matrix is None:
+            low,high=scenes.swept_object_bounds(scene,obj,box)
+        else:
+            import film_wire_transform
+            low,high=film_wire_transform.static_bounds(box,matrix)
         # Conservative slack also after decimal literal -> DXIL float rounding.
         slack = max(epsilon, 2e-6 * max(1, *map(abs, low), *map(abs, high)))
         yield tuple(v - slack for v in low), tuple(v + slack for v in high)
@@ -695,10 +706,10 @@ def _film_profile_source(template, *, production):
 
 
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None,
-         composition_extent=None, portable_bvh=False):
+         composition_extent=None, portable_scene=False):
     (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
-        composition_extent=composition_extent, portable_bvh=portable_bvh,
+        composition_extent=composition_extent, portable_scene=portable_scene,
     )
     feedback = history.read_feedback(document)
     shared = dispatch.profile != "verification-v1"
@@ -729,8 +740,20 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     effects = settings.get("effects", {})
     tone = effects.get("tonemap", {})
     bloom = effects.get("bloom", {})
-    if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
-        raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
+    medium = scene.film_media
+    if medium is not None:
+        optics = medium.effects
+        bloom_radius = optics.bloom_radius
+        tone_enabled = optics.tone_enabled
+        exposure, gamma = map(film_media.shader_literal,(optics.tone_exposure,optics.tone_gamma))
+        bloom_gain, bloom_threshold = map(film_media.shader_literal,(optics.bloom_gain,optics.bloom_threshold))
+    else:
+        if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
+            raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
+        bloom_radius = int(bloom.get("radius", 0))
+        tone_enabled = "tonemap" in effects
+        exposure, gamma = _literal(tone.get("exposure", 1)), _literal(tone.get("gamma", 2.2))
+        bloom_gain, bloom_threshold = _literal(bloom.get("intensity", 0)), _literal(bloom.get("threshold", 1))
     # Bound world ray origins/points from the actual swept tree, authored
     # camera eyes (including transitions) and all finite reflection travel.
     # Large numerical ranges retain the old swept broad phase, not a limit.
@@ -752,8 +775,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "FILM_CAPTURE_DEPTH": int(feedback is not None),
             "FILM_SHARED_OBJECTS": int(shared),
             "GROUP_X": dispatch.thread_group[0], "GROUP_Y": dispatch.thread_group[1],
-            "BLOOM_RADIUS": int(bloom.get("radius", 0)),
-            "TRACE_LIMIT": (film_media.trace_literal(scene.film_media) if scene.film_media is not None
+            "BLOOM_RADIUS": bloom_radius,
+            "TRACE_LIMIT": (film_media.shader_literal(medium.distance) if medium is not None
                             else _literal(rendering["max_distance"])), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
                 "FILM_STEP_TICKS":history.STEP_TICKS,
@@ -765,10 +788,10 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
                 "FILM_CACHE_LIGHTS":int(usage["cache_lights"]),
                 "FILM_PARTICLE_CHUNK":usage["particle_chunk"]} if production else {}),
             "SHADOWS": int(rendering["shadows"]), "REFLECTIONS": rendering["reflection_bounces"],
-            "MISS_RADIANCE": _literal(rendering["miss_radiance"]), "EXPOSURE": _literal(tone.get("exposure", 1)),
-            "GAMMA": _literal(tone.get("gamma", 2.2)), "TONEMAP_ENABLED": int("tonemap" in effects),
-            "BLOOM_GAIN": _literal(bloom.get("intensity", 0)),
-            "BLOOM_THRESHOLD": _literal(bloom.get("threshold", 1)),
+            "MISS_RADIANCE": _literal(rendering["miss_radiance"]), "EXPOSURE": exposure,
+            "GAMMA": gamma, "TONEMAP_ENABLED": int(tone_enabled),
+            "BLOOM_GAIN": bloom_gain,
+            "BLOOM_THRESHOLD": bloom_threshold,
         }.items()
     )).replace("/* FILM_DATA */", "\n".join((
         solid_functions, timeline, "" if production else _camera(scene),
@@ -859,7 +882,7 @@ class FrameOracle:
         self.output_settings = self.settings
         if self.scene.film_media is not None:
             rendering = dict(rendering, max_distance=self.scene.film_media.distance)
-            self.output_settings = film_media.reference_settings(self.settings)
+            self.output_settings = self.scene.film_media.effects.reference_settings(self.settings)
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
                                              production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",

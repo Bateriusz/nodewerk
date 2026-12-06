@@ -128,7 +128,7 @@ def describe(slug,target,film,image,report):
     for i,clip in enumerate(film.clips):
         index=16+i
         data,_,shaders,_=nw20_whole_film.scene_program(clip,i,index,next_shader,EXTENT,
-             partition_stack=False,near_first=False,height_cache=False,pre_height_cache=False,portable_bvh=True)
+             partition_stack=False,near_first=False,height_cache=False,pre_height_cache=False,portable_scene=True)
         next_shader+=len(shaders)
         actual=[p.value for p in package.parameters if p.name==f"nw.buffer.init.{index}" and p.type=="film_scene_v1"]
         need(actual==[data],"embedded scene differs from the editable visual graph: "+clip.label)

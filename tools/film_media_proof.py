@@ -13,7 +13,7 @@ import nw03_compiler as compiler
 import nw13_film as film
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "fixtures/release-samples/chromatic-transit/orb.nwgraph"
+FIXTURE = ROOT / "fixtures/release-samples/chromatic-media/orb.nwgraph"
 SIZE = (96,54)
 TICKS = (0,6000,11999)
 # Deliberately include close-up reflection, annuli and negative space.
@@ -52,6 +52,16 @@ def stress_source():
     shot["position"]=[0,0,-4]
     node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
     node.params["scene"]=[json.dumps(d,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+def zero_gain_source():
+    graph=stress_source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"][0]["emission"]=[1e21,0,0]
+    p["effects"]["bloom"]["intensity"]=1e-40
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
     return graph
 
 
@@ -148,10 +158,14 @@ def native(root,template,dxc):
     shared=root/"build"
     normal=_native_arm(root/"motion",template,dxc,source(),build=shared,ticks=TICKS)
     stress=_native_arm(root/"precision",template,dxc,stress_source(),build=shared,ticks=(0,),points=STRESS_PROBES)
+    canonical=_native_arm(root/"canonical-zero-gain",template,dxc,zero_gain_source(),build=shared,
+                          ticks=(0,),points=STRESS_PROBES)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
             probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgb"][2]<.2 or
             abs(probes["sky"]["actual_rgba32f"][0]-probes["sky"]["plain_rgb"][0])>1e-5):
         raise ValueError("native precision fixture lost the high-HDR, thin or dry witness")
+    if canonical["frames"][0]["probes"]["finite-reinhard"]["actual_rgba32f"][0]<.999:
+        raise ValueError("canonical disabled bloom did not preserve the unclipped HDR witness before tone mapping")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
-            **normal,"precision_and_hdr":stress}
+            **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical}

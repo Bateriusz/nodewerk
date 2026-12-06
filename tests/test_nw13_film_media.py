@@ -27,7 +27,7 @@ from test_nw13_film_numeric import native_reader
 from test_nw20_cube_delivery import pe
 from test_nw29_whole_film import portable_dxc
 
-FIXTURE=ROOT/"fixtures/release-samples/chromatic-transit"
+FIXTURE=ROOT/"fixtures/release-samples/chromatic-media"
 
 
 def read_source(*, width=None, height=None):
@@ -42,9 +42,9 @@ def read_source(*, width=None, height=None):
 
 
 def compiled(g,f):
-    data,_,report=film.admit_film(g,f,portable_bvh=True)
+    data,_,report=film.admit_film(g,f,portable_scene=True)
     _, recipes,bounds,scene,settings,_=data
-    image=film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
+    image=film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"],portable_scene=True)
     return scene.film_media,image,report
 
 
@@ -194,14 +194,14 @@ def test_media_work_and_native_independent_wire_admission(tmp_path,native_reader
 
 
 def test_studio_media_edit_and_independent_delivery_rejects_another_valid_volume(tmp_path,portable_dxc):
-    t=samples.catalog(ROOT)[samples.FIXTURE]
+    t=samples.catalog(ROOT)[samples.MEDIA_FIXTURE]
     src=tmp_path/"source"
     delivery.stage_sources(ROOT,t,src)
     path=src/"orb.nwgraph"
     original=nw08_editor.GraphEditorSession.open(path)
     provision,json_scene=(json.loads(original.node("film").params[name][0]) for name in ("production","scene"))
-    old=delivery.composition(src,samples.FIXTURE,t)
-    initial,_,_,_=nw20_whole_film.scene_program(old.clips[0],0,16,1,portable_bvh=True)
+    old=delivery.composition(src,samples.MEDIA_FIXTURE,t)
+    initial,_,_,_=nw20_whole_film.scene_program(old.clips[0],0,16,1,portable_scene=True)
     assert table.validate(initial)
     provision["media"]["volumes"][0]["density"]*=.25
     edited=original.set_parameter("film","production",[json.dumps(provision)])
@@ -209,9 +209,9 @@ def test_studio_media_edit_and_independent_delivery_rejects_another_valid_volume
     original.save(path)
     assert nw08_editor.GraphEditorSession.open(path).semantic_digest==edited.semantic_digest
     assert json.loads(nw08_editor.GraphEditorSession.open(path).node("film").params["scene"][0])==json_scene
-    new=delivery.composition(src,samples.FIXTURE,t)
+    new=delivery.composition(src,samples.MEDIA_FIXTURE,t)
     out=tmp_path/"film.nwp"
-    assert nodewerkc.main(["export",str(src/(samples.FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
+    assert nodewerkc.main(["export",str(src/(samples.MEDIA_FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
     package=nwp_package.decode_package(out.read_bytes())
     changed,=[x.value for x in package.parameters if x.type=="film_scene_v1"]
     assert table.validate(changed) and changed!=initial
@@ -221,9 +221,9 @@ def test_studio_media_edit_and_independent_delivery_rejects_another_valid_volume
     report=json.loads((out.with_suffix(".export")/"composition.json").read_bytes())
     report.update(executable_sha256=sha256(image).hexdigest(),executable_bytes=len(image),
                   delivery_state="whole-film-executable",native_assets_verified=True)
-    assert delivery.describe(samples.FIXTURE,t,new,image,report)["score_end"]==12000
+    assert delivery.describe(samples.MEDIA_FIXTURE,t,new,image,report)["score_end"]==12000
     with pytest.raises(ValueError,match="embedded scene differs from the editable visual graph"):
-        delivery.describe(samples.FIXTURE,t,old,image,report)
+        delivery.describe(samples.MEDIA_FIXTURE,t,old,image,report)
 
 
 def test_authoring_schema_and_unsupported_combinations_fail_closed():
@@ -342,7 +342,7 @@ def test_unpack_nw36_package_with_only_frozen_shipping_helpers(tmp_path,portable
     import zipfile
     import nw13_physical_film as handoff
     src=tmp_path/"frozen.zip"
-    graph=FIXTURE/"chromatic-transit.nwgraph"
+    graph=FIXTURE/"chromatic-media.nwgraph"
     out=tmp_path/"qualified.nwp"
     assert nodewerkc.main(["export",str(graph),str(out),"--allow-unpinned-dxc"])==0
     with zipfile.ZipFile(src,"w",compression=zipfile.ZIP_STORED) as archive:
@@ -365,3 +365,131 @@ h=HEADER.unpack_from(scene)
 assert h[1]==4 and valid_tail(scene,h[28]+4*h[29])
 """],cwd=extracted,capture_output=True,text=True)
     assert completed.returncode==0,completed.stderr
+
+
+def test_opted_in_effect_controls_have_one_binary32_shader_cpu_and_proof_identity():
+    import film_media_proof as proof
+
+    graph = proof.zero_gain_source()
+    root = graph.nodes["film"]
+    authored = json.loads(root.params["production"][0])
+    assert authored["effects"]["bloom"]["intensity"] == 1e-40
+    assert authored["media"]["volumes"][0]["emission"] == [1e21,0,0]
+    canonical,raw,_ = compiled(graph,root)
+    shader = film.emit(graph,root,entry_point="CSMain")
+    cpu = film.FrameOracle(graph,root)
+    pixel = cpu.sample(0,(74,27,75,28))[0]
+    assert canonical.effects.bloom_gain == cpu.scene.film_media.effects.bloom_gain == 0.
+    assert "bloom" not in cpu.output_settings["effects"]
+    assert "#define BLOOM_GAIN asfloat(0x00000000u)\n" in shader
+    assert "#define GAMMA asfloat(0x400ccccdu)\n" in shader
+    assert pixel[0] == pytest.approx(1) and all(map(math.isfinite,pixel))
+
+    def set_controls(*,gain,threshold=.7,exposure=1,emission=1e21):
+        p=json.loads(json.dumps(authored))
+        p["effects"]["bloom"].update(intensity=gain,threshold=threshold)
+        p["effects"]["tonemap"]["exposure"]=exposure
+        p["media"]["volumes"][0]["emission"]=[emission,0,0]
+        root.params["production"]=[json.dumps(p)]
+        return film.FrameOracle(graph,root),film.emit(graph,root,entry_point="CSMain")
+
+    z,z_shader=set_controls(gain=0.)
+    assert (z.sample(0,(74,27,75,28))[0],z_shader)==(pixel,shader)
+    assert compiled(graph,root)[1]==raw
+    low,low_source=set_controls(gain=0.,threshold=-1e-40,exposure=-1e-40)
+    zero,zero_source=set_controls(gain=0.,threshold=0.,exposure=0.)
+    assert low_source==zero_source
+    assert low.scene.film_media.effects==zero.scene.film_media.effects
+    assert low.sample(0,(74,27,75,28))[0]==zero.sample(0,(74,27,75,28))[0]==[0,0,0,1]
+    assert "#define EXPOSURE asfloat(0x00000000u)\n" in low_source
+    assert "#define BLOOM_THRESHOLD asfloat(0x00000000u)\n" in low_source
+    with pytest.raises(ValueError,match="unnormalised bloom neighborhood"):
+        set_controls(gain=.18)
+    with pytest.raises(ValueError,match="nonnegative"):
+        set_controls(gain=0.,exposure=-1e-20)
+
+    normal,n_source=set_controls(gain=.18,emission=3e17)
+    assert normal.scene.film_media.effects.bloom_gain==media.fp32(.18)
+    assert "#define BLOOM_GAIN asfloat(0x3e3851ecu)\n" in n_source
+    assert normal.sample(0,(74,27,75,28))[0][0]>.999
+
+
+def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):
+    """Two distinct complete ZIPs are sealed and consumed as one immutable artifact."""
+    import shutil
+    import zipfile
+    import payload
+    from product_plan import digest
+
+    root=tmp_path/"exact"
+    root.mkdir()
+    for slug in samples.FIXTURE,samples.MEDIA_FIXTURE:
+        prefix=samples.folder(slug)
+        shutil.copytree(ROOT/prefix,root/prefix)
+    for pin in samples.PINNED_SETUP_INPUTS:
+        target=root/pin
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(ROOT/pin,target)
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(["git","-C",str(root),*args],text=True).strip()
+    git("init","-q");git("add",".")
+    git("-c","user.name=Test","-c","user.email=test@invalid","commit","-qm","exact fixtures")
+    source,tree=git("rev-parse","HEAD"),git("rev-parse","HEAD^{tree}")
+    catalog=samples.catalog(root)
+    assert set(catalog)=={samples.FIXTURE,samples.MEDIA_FIXTURE}
+    selected=samples.select(catalog,["tools/film_media.py"])
+    assert selected==catalog
+    assert set(samples.select(catalog,[samples.folder(samples.MEDIA_FIXTURE)+"orb.nwgraph"]))=={samples.MEDIA_FIXTURE}
+    monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
+    for k,v in dict(EVENT="push",EXPECTED_SHA=source,BASE_SHA="",PR_HEAD_SHA="",PROFILE="none",
+                    GITHUB_RUN_ID="710",GITHUB_RUN_ATTEMPT="2").items():
+        monkeypatch.setenv(k,v)
+    plan=dict(revision=source,tree=tree,id="1"*64,jobs={samples.JOB:True},release_samples=selected)
+    ident=delivery.identity(plan,root)
+    cfg=delivery.toolchain(root,source)
+    monkeypatch.setattr(delivery,"windows_imports",lambda path:["KERNEL32.dll"])
+    output=tmp_path/"combined";output.mkdir()
+    packages={}
+    for slug,target in sorted(selected.items()):
+        staged=tmp_path/(slug+"-source")
+        delivery.stage_sources(root,target,staged)
+        delivery.preflight_sources(staged,slug,target)
+        film_model=delivery.composition(staged,slug,target)
+        built=tmp_path/(slug+"-export")
+        assert nodewerkc.main(["export",str(staged/(slug+".nwgraph")),str(built),"--allow-unpinned-dxc"])==0
+        data=(built/"film.nwp").read_bytes()
+        package=nwp_package.decode_package(data)
+        scene,=[row.value for row in package.parameters if row.type=="film_scene_v1"]
+        assert table.HEADER.unpack_from(scene)[1]==(4 if slug==samples.MEDIA_FIXTURE else 1)
+        image=pe(data)
+        rep=json.loads((built/"composition.json").read_bytes())
+        rep.update(executable_sha256=samples.sha(image),executable_bytes=len(image),
+                   delivery_state="whole-film-executable",native_assets_verified=True)
+        facts=delivery.describe(slug,target,film_model,image,rep)
+        packages[slug]=facts["package_sha256"]
+        evidence=delivery.receipt(slug,target,ident,facts,cfg,["KERNEL32.dll"])
+        with zipfile.ZipFile(output/(slug+"-fhd.zip"),"w",compression=zipfile.ZIP_STORED) as z:
+            z.writestr(slug+".exe",image)
+            z.writestr("OPEN.md",delivery.GUIDE.format(slug))
+            z.writestr("composition.json",json.dumps(rep))
+            z.writestr("receipt.json",json.dumps(evidence))
+            for file in target["inputs"].values():
+                z.writestr("editable/"+file["name"],delivery.gitbytes(root,file))
+    sealed=payload.bind(output,plan,samples.ROLE)
+    assert len(set(packages.values()))==2 and len(set(sealed["files"].values()))==2
+    assert set(sealed["files"])=={slug+"-fhd.zip" for slug in selected}
+    (output/payload.FILE).write_text(json.dumps(sealed))
+    delivery.run("verify",plan,root,output)
+    # A data producer cannot claim the same artifact if one program is
+    # swapped or omitted. Even a re-sealed object cannot pass independently
+    # using the other element under the media identity.
+    orig=output/(samples.FIXTURE+"-fhd.zip")
+    wrong=output/(samples.MEDIA_FIXTURE+"-fhd.zip")
+    wrong.write_bytes(orig.read_bytes())
+    assert digest(payload.bind(output,plan,samples.ROLE))!=digest(sealed)
+    with pytest.raises(ValueError,match="archive member"):
+        delivery.run("verify",plan,root,output)
+    wrong.unlink()
+    with pytest.raises(ValueError,match="wrong selected sample artifact inventory"):
+        delivery.run("verify",plan,root,output)

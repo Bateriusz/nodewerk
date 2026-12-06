@@ -170,7 +170,7 @@ def param(id_,name,type_,data,phase="initialization"):
 
 
 def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
-                  near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_bvh=False):
+                  near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_scene=False):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -181,17 +181,17 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
             f"composition requires an ordinary stateless film input: {clip.label}")
     film_root=shader_roots[0]
     profile_extent=None if render_extent==(WIDTH,HEIGHT) else render_extent
-    film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_bvh=portable_bvh)
+    film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_scene=portable_scene)
     _,recipes,bounds,scene,settings,particles=film
     require(extent.extent==render_extent and extent.profile=="production-v1",
             f"composition clip has unsupported output: {clip.label}")
     require(particles is None,f"composition does not admit particle-history clips: {clip.label}")
-    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,portable_bvh=portable_bvh)
+    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,portable_scene=portable_scene)
     if len(generated)!=1 or issues:
         raise compiler.CompilerError(f"whole-film clip {clip.label} requires one stateless native raster",issues)
     main=generated[0]
     names=["CSMain","FilmPrepare","FilmRefit"]
-    data=nw13_film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"])
+    data=nw13_film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"],portable_scene=portable_scene)
     scratch,groups=film_scene_table.prepared_layout_from_blob(data,False)
     surface=scene.film_surfaces
     if surface and surface["screen"]:
@@ -296,11 +296,11 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         resource=16+i
         # Only the ordinary whole-film exporter enables the shipping
         # promotion; fixed-baseline diagnostic replays keep the old source.
-        # Ordinary films choose one wire-precision topology across build hosts;
+        # Ordinary films choose one portable scene encoding across build hosts;
         # preserve the already qualified reference's native scene bytes.
         data,scratch,shaders,frame=scene_program(
             clip,i,resource,len(generated)+1,render_extent,partition_stack=reference,
-            near_first=reference,height_cache=reference,pre_height_cache=reference,portable_bvh=not reference)
+            near_first=reference,height_cache=reference,pre_height_cache=reference,portable_scene=not reference)
         resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
         parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
         maximum=max(maximum,scratch)

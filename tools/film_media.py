@@ -37,12 +37,46 @@ class Volume:
 
 
 @dataclass(frozen=True)
+class OutputEffects:
+    bloom_radius: int
+    bloom_threshold: float
+    bloom_gain: float
+    tone_enabled: bool
+    tone_exposure: float
+    tone_gamma: float
+
+    @classmethod
+    def from_settings(cls, settings):
+        effects = settings.get("effects", {})
+        bloom = effects.get("bloom", {})
+        tone = effects.get("tonemap", {})
+        gamma = _number(tone.get("gamma", 2.2), "tone gamma")
+        _require(tone.get("operator", "reinhard") == "reinhard" and .1 <= gamma <= 5,
+                 "Common tone mapping requires Reinhard and gamma in [0.1,5]")
+        return cls(bloom.get("radius", 0), _number(bloom.get("threshold", 1), "bloom threshold"),
+                   _number(bloom.get("intensity", 0), "bloom gain"), "tonemap" in effects,
+                   _number(tone.get("exposure", 1), "tone exposure"), gamma)
+
+    def reference_settings(self, settings):
+        # Gain zero omits bloom just as constant-folded Common does. Keep
+        # the authored halo radius for both CPU and dispatch work accounting.
+        effects = {}
+        if self.bloom_gain:
+            effects["bloom"] = dict(radius=self.bloom_radius, threshold=self.bloom_threshold,
+                                    intensity=self.bloom_gain)
+        if self.tone_enabled:
+            effects["tonemap"] = dict(operator="reinhard", gamma=self.tone_gamma, exposure=self.tone_exposure)
+        return dict(settings, effects=effects)
+
+
+@dataclass(frozen=True)
 class Media:
     step: float
     volumes: tuple[Volume, ...]
     max_cells: int
     distance: float
     duration: int
+    effects: OutputEffects | None = None
 
     @property
     def size(self):
@@ -158,33 +192,15 @@ def compile_media(settings, scene, dispatch, emitter, feedback):
     # Charge all finite depth, not a numerically delicate tangent estimate.
     max_cells = math.ceil(distance / step * (1. + 2.0**-20)) + 4 * len(volumes)
     _require(max_cells <= 0xfffffffe, "step proof cannot be represented by the native loop")
-    need = Media(step, tuple(volumes), max_cells, distance, scene.duration_ticks)
+    need = Media(step, tuple(volumes), max_cells, distance, scene.duration_ticks, OutputEffects.from_settings(settings))
     _validate_radiance(settings, scene, need)
     return need
 
 
-def trace_literal(medium):
-    """Emit the exact binary32 bits also written to NFM1 and used by the CPU."""
-    bits, = struct.unpack("<I", struct.pack("<f", medium.distance))
+def shader_literal(value):
+    """Emit the exact bits of an admitted binary32 control, without decimal round-trip."""
+    bits, = struct.unpack("<I", struct.pack("<f", value))
     return f"asfloat(0x{bits:08x}u)"
-
-
-def reference_settings(settings):
-    """Normalize opt-in effect defaults and representable controls like Common."""
-    if "effects" not in settings:
-        return settings
-    effects = dict(settings["effects"])
-    if "bloom" in effects:
-        value = effects["bloom"]
-        effects["bloom"] = dict(radius=value.get("radius", 0),
-                                threshold=_number(value.get("threshold", 1), "bloom threshold"),
-                                intensity=_number(value.get("intensity", 0), "bloom gain"))
-    if "tonemap" in effects:
-        value = effects["tonemap"]
-        effects["tonemap"] = dict(operator=value.get("operator", "reinhard"),
-                                  gamma=_number(value.get("gamma", 2.2), "tone gamma"),
-                                  exposure=_number(value.get("exposure", 1), "tone exposure"))
-    return dict(settings, effects=effects)
 
 
 def _validate_radiance(settings, scene, medium):
@@ -231,22 +247,23 @@ def _validate_radiance(settings, scene, medium):
     rgb = bound(((1+bounces)*base + math.fsum(v.density*v.emission[c]*d
                 for v,d in zip(medium.volumes,medium_chord,strict=True)) for c,base in enumerate(upper)), "primary radiance")
     bound((x*rendering["samples"] for x in rgb), "subpixel radiance sum")
-    effects = reference_settings(settings).get("effects", {})
-    bloom = effects.get("bloom", {})
-    gain, threshold = bloom.get("intensity", 0.),bloom.get("threshold", 1.)
+    controls = medium.effects
+    gain, threshold = controls.bloom_gain,controls.bloom_threshold
     if gain:
         luma = math.fsum(v*w for v,w in zip(rgb,(.2126,.7152,.0722),strict=True))
         bright = luma+max(0.,-threshold)
-        taps = (2*bloom["radius"]+1)**2
-        # The stock shader stores the unnormalised RGB*luma neighborhood
-        # sum in binary32 before dividing by valid taps. The CPU applies
-        # gain before its sum (binary64), but that cannot rescue Common.
+        bound((luma,bright), "bloom luminance")
+        taps = (2*controls.bloom_radius+1)**2
+        # Common stores the unnormalised RGB*luma neighborhood in binary32
+        # before dividing by valid taps. The CPU applies gain before its
+        # sum (binary64), but that cannot rescue Common.
         bound((x*bright*taps for x in rgb), "unnormalised bloom neighborhood")
         rgb = bound((x+x*bright*abs(gain) for x in rgb), "bloom combination")
-    if "tonemap" in effects:
-        exposure = effects["tonemap"]["exposure"]
+    if controls.tone_enabled:
+        exposure = controls.tone_exposure
         _require(exposure >= 0., "tone exposure must be nonnegative for a finite Reinhard result")
         bound((x*exposure+1. for x in rgb), "Reinhard input and denominator")
+
 
 def _dot(a, b):
     return sum(x*y for x, y in zip(a, b, strict=True))
