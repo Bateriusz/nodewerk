@@ -1,0 +1,21 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting deterministic true
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+node render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.002,\"height\":1080,\"max_distance\":16,\"max_steps\":16,\"miss_radiance\":[0,0,0],\"reflection_bounces\":0,\"samples\":1,\"shadows\":false,\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[6,6,6],\"minimum\":[-6,-6,-6]},\"cameras\":[{\"id\":\"eye\",\"shots\":[{\"end_tick\":12000,\"id\":\"fixed\",\"position\":[0,0,-4],\"projection\":{\"aspect\":1.7777777777777777,\"far\":16,\"fov_degrees\":47,\"near\":0.1},\"start_tick\":0,\"target\":[0,0,0],\"up\":[0,1,0]}]}],\"duration_ticks\":12000,\"format\":\"nw13.scene\",\"materials\":[{\"base_color\":[0.7,0.2,0.12,1],\"id\":\"wax\"}],\"objects\":[{\"geometry\":\"sphere\",\"id\":\"globe\",\"material\":\"wax\"}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry sphere.out
+node screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image
+node sphere nw.geom.sphere@1.0.0 frequency=initialization residency=logical
+  param radius 1
+layout render 1440 300
+layout film 1220 300
+layout screen 1660 300
+layout sphere 1000 0
