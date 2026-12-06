@@ -124,6 +124,37 @@ RGB at tick 822614 with identical depth; it changes only the breakout
 primary shader in compiled controls. Source geometry/coverage, all original
 post effects, full-film audio and timing to a capture are unqualified.
 
+### Intact ASD wordmark continuity (draft source increment)
+
+The pinned base author document `debris_9241.k` (blob
+`c325456c7fd64acc471aae210107ad9aaa168f01`) has the direct fourth-cut route
+9415 → 9405 → 9388 → 9359 → 9323 → 9289 → raw store 9489. The fifth
+cut's branch reaches the same store through 9368, 9295, 9529, 9525,
+9521, 9509, 9503 and 9495. The two outer scene transforms (9323 and 9368)
+match: unit scale, half-turn Y, translation (110,32,108). The fifth route
+also has two Perlin Displace producers before Explode; the stock glyph
+recipe is not a reconstruction of those legacy displacements or font.
+Both stock child cameras use the same local origin and uniform 0.35
+scale, with reflected X. Therefore the fourth child reuses the already
+authored starting positions, rotations, solid dimensions and material
+choices of all 123 fifth-cut strokes, without their position or rotation
+tracks. The 10 additional geometry definitions are ordinary box nodes
+connected through the stock geometry library. No camera, score, cut,
+existing geometry, material, light, engine or CI contract changed.
+
+A static center-ray check against the 196 earlier oriented boxes at
+five sampled fourth-cut camera rows (local ticks 0, 58017, 116817,
+175617, 234417) found 123 stroke centers in the frustum, with 45 not
+blocked by the earlier geometry (12 glyph groups). The remaining 78
+are blocked by the independently drawn assembly 0. This is a geometric
+witness of contribution and a residual framing/occlusion limitation,
+not a native render, complete readable wordmark, or matched original
+pixel comparison. Preserve the existing architecture until a matched
+source/capture warrants its revision. The earlier compiled/readback
+receipts in these notes apply to prior exact heads, not this new child.
+The ordinary Studio, compiler, Windows/RTX and final source checks on
+the updated child remain pending.
+
 ## Breakout release and the independent post event
 
 The fifth cut [848,880) is not a repeat of the fourth. In the two authored
@@ -148,9 +179,10 @@ the dynamic Explode 14163 with one mesh input and no bitmap delay input.
 The source input is not an anonymous wall: raw store 9489 reaches Font3D
 9462 via Transform 9472 and Center 9478. The legacy name of the typeface
 there identifies the reference, not a required platform font for this
-study. The same raw store is also reachable in the fourth cut's **source**
-closure; its retained stock child does not yet include that unbroken
-wordmark. Do not treat either child as exact legacy geometry.
+study. The same raw store is directly reached in the fourth cut. The stock child
+now includes its unbroken wordmark using the original-to-this-study solid
+strokes from the fifth cut's initial state. Do not treat either child as
+exact legacy geometry.
 
 The new child builds the wordmark from ordinary solids, divided into
 independent rigid strokes. Each uses an editable position and rotation
@@ -253,8 +285,10 @@ evidence establishes enough material impact for a shared design.
 There is no new runtime, shader path, cloth solver or alpha contract
 in these graphs.
 
-The FHD Linux development export, independent rebuild and Studio
-roundtrip match exactly (see issue receipt). Low-resolution CPU controls
+The earlier FHD Linux development export, independent rebuild and Studio
+roundtrip match exactly on the previous published head
+`69cf6c5452a4edc80cc724dcf71699de6b40d36b` (see issue receipt), not the
+intact-wordmark increment above. Low-resolution CPU controls
 isolate visible contribution from lines, optical zoom/shake, rigid
 glyph motion and individual stock bloom arms. Physical playback,
 performance, capture timing and fidelity remain untested.
