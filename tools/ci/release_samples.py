@@ -195,8 +195,31 @@ def removed_inputs(catalog_now,paths,root,base):
     need(set(removed)==old_paths,"unregistered or removed release sample input")
     return removed
 
-def select(catalog,paths,*,comprehensive=False,explicit=False):
+# Only graph-declared uses consume these optional operator implementations. The
+# generic compiler/runtime and CI producer remain in the broad SHARED closure.
+OPERATOR_SOURCES = {"tools/section_loft.py": "nw.geom.section_loft"}
+
+@lru_cache(maxsize=256)
+def _declared_operators(root, oid):
+    import sys
+    compiler_dir = str(Path(__file__).resolve().parents[1])
+    if compiler_dir not in sys.path:
+        sys.path.insert(0, compiler_dir)
+    import nw03_compiler
+    # Parse the authenticated Git blob. A comment, label or parameter merely
+    # naming the operator is not a dependency, and the worktree is not input.
+    raw = git(root, "cat-file", "blob", oid).decode("utf-8-sig")
+    graph, diagnostics = nw03_compiler.parse_graph_text(raw)
+    need(graph is not None and not diagnostics, "invalid editable graph in operator dependency scan: " + oid)
+    return frozenset(node.operator_id for node in graph.nodes.values())
+
+def select(catalog,paths,*,comprehensive=False,explicit=False,root=None):
     from fnmatch import fnmatchcase
     if explicit:return {}
     shared=comprehensive or any(any(fnmatchcase(p,pat) for pat in SHARED) for p in paths)
-    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"])}
+    deps={OPERATOR_SOURCES[p] for p in paths if p in OPERATOR_SOURCES}
+    repo=Path(root or Path(__file__).resolve().parents[2]).resolve()
+    def uses_operator(target):
+        return bool(deps) and any(deps.intersection(_declared_operators(repo,item["blob"]))
+            for item in target["inputs"].values() if item["role"] in ("graph", "children"))
+    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"]) or uses_operator(t)}

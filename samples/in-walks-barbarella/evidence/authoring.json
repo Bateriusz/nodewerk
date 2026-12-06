@@ -1,0 +1,479 @@
+{
+  "format": "nw30.authoring-verification.v2",
+  "scope": "Original ten-chapter cinematic candidate, Linux development DXIL, stock editable Studio/CLI and source-derived reference renders. No Windows native frame pacing, DXR hardware parity or physical visual acceptance is claimed here.",
+  "comparison": {
+    "original_commit": "7c21e1e39ef7931a162b7e3c388352b333ea7750",
+    "original_windows_artifact": 15983530609,
+    "unchanged": "Embedded NWAS4, score endpoint, key narrative cues and three original titles.",
+    "stock_reference_frames": {
+      "width": 240,
+      "height": 135,
+      "checks": "All six complete frame byte arrays independently rerendered from the prepared source graphs with the stock scalar FrameOracle, without resampling.",
+      "frames": [
+        {
+          "score_sample": 252000,
+          "original_rgb24_sha256": "73124e44163a1ae0213ced715ab1a99b10118045f0976b0eaf81f3961a4fcd47",
+          "new_rgb24_sha256": "d2bb1bd451a3333485005d7f964deb962a2329c5604494fe19f92f4c6bcdc605"
+        },
+        {
+          "score_sample": 1944000,
+          "original_rgb24_sha256": "bcc73f53536a3e20064f700c047439289fcc64425c4f2e802e013f80258565f8",
+          "new_rgb24_sha256": "ec4da244ba1a8c4c542bc6d40caf1ac4c167581fded9f7e64dcc7e4c4c5e2390"
+        },
+        {
+          "score_sample": 6739680,
+          "original_rgb24_sha256": "6fd96dcc17d6e650f74c1e04cced860e82524e9fd9083d17df5a300b4eeef115",
+          "new_rgb24_sha256": "e9f723ee0180eaa68d73ecd16f339e82b83debbe3013feb7a823042583150122"
+        }
+      ]
+    }
+  },
+  "compiler": "Linux DXC v1.8.2407, development-version switch. This receipt does not authenticate a Windows release; the published commit needs its own independent Windows CI verdict.",
+  "picture": {
+    "graph": "in-walks-barbarella.nwgraph",
+    "extent": [
+      1920,
+      1080
+    ],
+    "clock": 48000,
+    "score_end": 10939392,
+    "picture_end": 10939392,
+    "cues": {
+      "first_signal": 7248,
+      "transit": 399360,
+      "impact": 1046400,
+      "first_contact": 2598720,
+      "signal_reply": 3504480,
+      "held_pulse": 4667520,
+      "recovery": 5705280,
+      "independent_exit": 6739680,
+      "counterlight": 7776000,
+      "quiet_room": 8811840,
+      "credits": 10362720,
+      "last_echo": 10770720
+    },
+    "exit_crossing_tick": 6739680,
+    "exit_arch_x": 4.1,
+    "exit_cue_error_samples": 0,
+    "chapters": [
+      {
+        "source": "astrolabe.nwgraph",
+        "label": "The astrolabe",
+        "start": 0,
+        "end": 399360,
+        "objects": 216,
+        "shots": 2
+      },
+      {
+        "source": "immersion.nwgraph",
+        "label": "Immersion",
+        "start": 399360,
+        "end": 768000,
+        "objects": 239,
+        "shots": 2
+      },
+      {
+        "source": "the_gilt_leaf.nwgraph",
+        "label": "The gilt leaf",
+        "start": 768000,
+        "end": 1248000,
+        "objects": 261,
+        "shots": 2
+      },
+      {
+        "source": "orchid_lounge.nwgraph",
+        "label": "Orchid lounge",
+        "start": 1248000,
+        "end": 2598720,
+        "objects": 585,
+        "shots": 2
+      },
+      {
+        "source": "mercury_exchange.nwgraph",
+        "label": "Mercury exchange",
+        "start": 2598720,
+        "end": 4667520,
+        "objects": 595,
+        "shots": 2
+      },
+      {
+        "source": "still_life.nwgraph",
+        "label": "Still life with light",
+        "start": 4667520,
+        "end": 6000000,
+        "objects": 562,
+        "shots": 2
+      },
+      {
+        "source": "the_violet_arcade.nwgraph",
+        "label": "The violet arcade",
+        "start": 6000000,
+        "end": 7344000,
+        "objects": 388,
+        "shots": 2
+      },
+      {
+        "source": "after_the_threshold.nwgraph",
+        "label": "After the threshold",
+        "start": 7344000,
+        "end": 8448000,
+        "objects": 358,
+        "shots": 2
+      },
+      {
+        "source": "last_guest.nwgraph",
+        "label": "Last guest",
+        "start": 8448000,
+        "end": 9984000,
+        "objects": 332,
+        "shots": 2
+      },
+      {
+        "source": "the_register.nwgraph",
+        "label": "The night register",
+        "start": 9984000,
+        "end": 10939392,
+        "objects": 275,
+        "shots": 2
+      }
+    ],
+    "shots": 20,
+    "score_sha256": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",
+    "pulse_speeds_m_per_second": [
+      0.64,
+      0.4,
+      0.27,
+      0.0395
+    ],
+    "freeze_ticks": [
+      4848000,
+      4992000
+    ],
+    "reverse_ticks": [
+      4992000,
+      5184000
+    ],
+    "original_titles": 3
+  },
+  "source_sha256": {
+    "in-walks-barbarella.nwgraph": "a1066d2dcfc1c726de01b8d0b09d9339d5b02d1b5adda5fdb81e421edeb51c38",
+    "astrolabe.nwgraph": "0c98e54bb53322702569e31c8d9b65c6ab20b0f86013c07f65b96b13db149a87",
+    "immersion.nwgraph": "219ab7570a1aceaadc4e0ab9db3821cead940f2399edb872010398d085349828",
+    "the_gilt_leaf.nwgraph": "52f77e37262cb5c7fe392796f6c6e66b3c0911d681afbc4f6f235c0094006874",
+    "orchid_lounge.nwgraph": "8082fb1e1377d89dfb4cf33f1441cd264d9078c95c0efc166e581e3f08183248",
+    "mercury_exchange.nwgraph": "555cc5bb5a675f9212a4767adc40c962e86a06387c8e0829969074f6b5b4f655",
+    "still_life.nwgraph": "b7daf057212b5d4a0831fcf769b155a5d798bc3c81cda37421d20c53eb74501d",
+    "the_violet_arcade.nwgraph": "49ea2d75bebe9fc13d1387196bf62340d6fc29e2f2193c8c77991b32c98bdf97",
+    "after_the_threshold.nwgraph": "e43d0e1448b55cec8de2d297b6b59c1f646b3487774cea80fe3bfc96cb726d10",
+    "last_guest.nwgraph": "101285ce7e5d4ce9c58ca4e1ac8d2db2e92a5586ac386548b2b3c657558eb4b1",
+    "the_register.nwgraph": "b68b2bd73a3f86a629827117d6962cfc5ed6c5b2f59f10f7ca6d99de6f9e91d0",
+    "letterpress.json": "25f0f7be62d4fc0140147c5fe24d39f3df0a6e457c0896013dde4e4d48dd1004"
+  },
+  "roundtrip": {
+    "edits": "Studio save/reopen of costume and head, material, cue and FOV in child 7; changed scene table 6 only. Separate station edit on bridge hair; original whole-film package recovered.",
+    "studio_and_cli": {
+      "intact": {
+        "nwp": "b06c928cb3a97cc88d194ebbcf8a47d4a956e455e1dc351847b0f48511bd7b9a",
+        "bytes": 7058207,
+        "scenes": [
+          "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
+          "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
+          "f5f9f135a5949183c2db6b3556aa10afd6749820654538cdd80c61c112512da2",
+          "7a5773c0f3accf16bc81bd0da1acc65938044ff2d18fbad1404aae552f160e86",
+          "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
+          "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
+          "a57dc98a0800290cfe874a7dfa34bd7b95636037e65c76bfe0cdf5a951769165",
+          "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
+          "2a13332ad71adcb0a2b0d2d8c6ab94ba3754f8d10ac9813c29d1bb9202e3a032",
+          "01f457696a9b4b9bab99bc00b4a18c191f84840dece9d64b765326f9d5bb9954"
+        ],
+        "fov": [
+          53.0,
+          48.0,
+          44.0,
+          48.0,
+          45.0,
+          49.0,
+          34.0,
+          38.0,
+          42.0,
+          41.0
+        ],
+        "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
+      },
+      "edited": {
+        "nwp": "90fdf0e2be292e344d99b8f5787e26708474c0f2348aa3eae51548495354fd3e",
+        "bytes": 7058207,
+        "scenes": [
+          "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
+          "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
+          "f5f9f135a5949183c2db6b3556aa10afd6749820654538cdd80c61c112512da2",
+          "7a5773c0f3accf16bc81bd0da1acc65938044ff2d18fbad1404aae552f160e86",
+          "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
+          "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
+          "edd99f312c054a3db21163148353c7f1c7bbfa12614fe5f4ca5035aa4f0f87a4",
+          "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
+          "2a13332ad71adcb0a2b0d2d8c6ab94ba3754f8d10ac9813c29d1bb9202e3a032",
+          "01f457696a9b4b9bab99bc00b4a18c191f84840dece9d64b765326f9d5bb9954"
+        ],
+        "fov": [
+          53.0,
+          48.0,
+          44.0,
+          48.0,
+          45.0,
+          49.0,
+          41.0,
+          38.0,
+          42.0,
+          41.0
+        ],
+        "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
+      },
+      "restored": {
+        "nwp": "b06c928cb3a97cc88d194ebbcf8a47d4a956e455e1dc351847b0f48511bd7b9a",
+        "bytes": 7058207,
+        "scenes": [
+          "72d77c828a178d26b3592a031a08c17c336ced67d54ae25af04f07296696c3a8",
+          "e962d06561ee3c2fe184f845af0913b15be3d878e4718357405361731d78c509",
+          "f5f9f135a5949183c2db6b3556aa10afd6749820654538cdd80c61c112512da2",
+          "7a5773c0f3accf16bc81bd0da1acc65938044ff2d18fbad1404aae552f160e86",
+          "1d69302bbeb1f1b0f687f63d4a9e42ead1616b47351f3d1fe3ff3cc77beba578",
+          "974e843d7dc7bea5d3ee5d77b0d13097c06730ad055fc1339f8d2b051269d7dc",
+          "a57dc98a0800290cfe874a7dfa34bd7b95636037e65c76bfe0cdf5a951769165",
+          "b63e2759437f6ee9f6ec6f780496056d988e878130d8603df52869afd2815d5f",
+          "2a13332ad71adcb0a2b0d2d8c6ab94ba3754f8d10ac9813c29d1bb9202e3a032",
+          "01f457696a9b4b9bab99bc00b4a18c191f84840dece9d64b765326f9d5bb9954"
+        ],
+        "fov": [
+          53.0,
+          48.0,
+          44.0,
+          48.0,
+          45.0,
+          49.0,
+          34.0,
+          38.0,
+          42.0,
+          41.0
+        ],
+        "score": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a"
+      }
+    },
+    "bridge_station_edited_nwp_sha256": "8626fc51246d61e5d234ea5487ea8a87fa14b0108272bd90250037234cc5bbb1"
+  },
+  "audio_native": {
+    "format": "PCM16LE 48 kHz stereo",
+    "frames": 10939392,
+    "clipped_samples": 0,
+    "sha256": "34ef0d0120b7d4a61a60868195bcbc96646298fba19a9c5acd6320c6e0807f02"
+  },
+  "optional_inline_dxr": {
+    "default_backend": "common",
+    "hardware": "not_run",
+    "common_sha256": "b06c928cb3a97cc88d194ebbcf8a47d4a956e455e1dc351847b0f48511bd7b9a",
+    "sidecar_sha256": "99c6de889373f905362a49077dce6fa2de6a87c2b207289e4efa06f28455de25",
+    "comparison_tick": 7788000,
+    "comparison_cue": {
+      "index": 7,
+      "begin": 7344000,
+      "end": 8448000,
+      "route": "world",
+      "slots": [
+        22
+      ]
+    },
+    "eligible_world_cues": 10,
+    "sidecar_bytes": 1683304
+  },
+  "reference_images": {
+    "before-after": "7a28cc585bd91428a750ab3d9072c6db465a38379a4f53cd3f5b04d4ce9846c7",
+    "storyboard": "1fe6a1923deb4a768ae7adf4246c45eefacf0a6738f57d644d20fa279180acfa",
+    "motion": "b67173973797ef747c12938fde7079972f00bc7e51016fd6b98b5e811afc1ff0",
+    "portrait": "921aadc565ae75f8b029e265894e66ce2d0c8b17671222e2ca61782c1973c53a",
+    "exit-cue": "1369274f44038b7ba4b5f15399b19bf1f99c94ac3b36214399b4a827fdb2f405",
+    "aftermath-continuity": "3f3d7367b0561575b54df7e140d74aa337e78752b4950f54b2600f6d83dbd6d0"
+  },
+  "motion": "Five source-bound silent 8 fps excerpts. Continuous witnesses span the Still Life hold/rewind/resume, the independent escape crossing and aftermath, and the mirror-corridor posture reversal. See motion.json for exact presentation samples and RGB frame checks; these references are never runtime inputs.",
+  "tested_engine_source": {
+    "pr": "https://github.com/Bateriusz/nodewerk/pull/105",
+    "revision": "4e0a3f56a75ec8950313df780ecac9de5dd3fecb",
+    "tree": "f839cde6d7652a92c3b2ea4d8bc45bdbd6e1e333",
+    "note": "Inputs include the canonical unused tracked inverse from NW-39. Windows qualification for this film is always on the exact sample PR head."
+  },
+  "corridor_grounding": {
+    "geometry": "Original static woven runner and its raised weft; only editable actor pose curves changed.",
+    "runner_top": 0.035,
+    "minimum_signed_vertical_clearance_against_runner": {
+      "comet": 0.008622279455523213,
+      "b": 0.0077284816020488645
+    },
+    "min_clearance_including_conservative_raised_weft_bounds_192_hz": {
+      "comet": 0.0022,
+      "b": 0.001006962
+    },
+    "baseline_upper_bounds_at_161_875": {
+      "l": 0.02195362547891315,
+      "r": 0.021474128931733425
+    },
+    "corrected_contact_at_161_875": [
+      [
+        0.014660333606591714,
+        0.014660333606591712,
+        0.05727970451651071
+      ],
+      [
+        0.008622349785213316,
+        0.008622349785213312,
+        0.056800207969330996
+      ]
+    ],
+    "corrected_contact_at_166": [
+      [
+        0.00960002812222018,
+        0.009600028122220175,
+        0.2132663276722607
+      ],
+      [
+        0.04648811206051248,
+        0.04648811206051247,
+        0.24710154845688811
+      ]
+    ],
+    "columns": "SIGNED_DISTANCE_TO_RUNNER, LOWEST_VERTEX_MINUS_RUNNER_TOP, HIGHEST_VERTEX_MINUS_RUNNER_TOP",
+    "clip": "evidence/after_the_threshold.mp4"
+  },
+  "continuity": {
+    "scope": "Standard: authored corridor continuity only. R5 isolated support penetration and R6 stale carry are distinct authoring mechanisms on one film, not a shared engine or CI contract.",
+    "actual_main": "4550d065589c9aa1220d1185dcea3bd97651db46",
+    "previous_review": "https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6212020930",
+    "prior_local_contact_review": "https://github.com/Bateriusz/nodewerk/pull/91#pullrequestreview-6211910267",
+    "joins": [
+      {
+        "from_child": "astrolabe.nwgraph",
+        "to_child": "immersion.nwgraph",
+        "presentation_tick": 399360,
+        "shared_action_tick": 399360,
+        "shared_transforms": 88,
+        "max_position_delta": 0.0024879686429092303,
+        "max_linear_delta": 0.017108551360779878
+      },
+      {
+        "from_child": "immersion.nwgraph",
+        "to_child": "the_gilt_leaf.nwgraph",
+        "presentation_tick": 768000,
+        "shared_action_tick": 768000,
+        "shared_transforms": 88,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "the_gilt_leaf.nwgraph",
+        "to_child": "orchid_lounge.nwgraph",
+        "presentation_tick": 1248000,
+        "shared_action_tick": 1248000,
+        "shared_transforms": 88,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "orchid_lounge.nwgraph",
+        "to_child": "mercury_exchange.nwgraph",
+        "presentation_tick": 2598720,
+        "shared_action_tick": 2598720,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "mercury_exchange.nwgraph",
+        "to_child": "still_life.nwgraph",
+        "presentation_tick": 4667520,
+        "shared_action_tick": 4667520,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "still_life.nwgraph",
+        "to_child": "the_violet_arcade.nwgraph",
+        "presentation_tick": 6000000,
+        "shared_action_tick": 5472000,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "the_violet_arcade.nwgraph",
+        "to_child": "after_the_threshold.nwgraph",
+        "presentation_tick": 7344000,
+        "shared_action_tick": 6816000,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "after_the_threshold.nwgraph",
+        "to_child": "last_guest.nwgraph",
+        "presentation_tick": 8448000,
+        "shared_action_tick": 7920000,
+        "shared_transforms": 158,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      },
+      {
+        "from_child": "last_guest.nwgraph",
+        "to_child": "the_register.nwgraph",
+        "presentation_tick": 9984000,
+        "shared_action_tick": 9456000,
+        "shared_transforms": 70,
+        "max_position_delta": 0.0,
+        "max_linear_delta": 0.0
+      }
+    ],
+    "supported_windows": "final outgoing Violet Arcade reference samples; all Counterlight, Last Guest and Register samples at 8 Hz and both neighboring frame/tick endpoints",
+    "same_solid_runner_height": 0.035,
+    "minimum_signed_vertical_clearance": {
+      "the_violet_arcade": {
+        "comet": 0.006504148319077488,
+        "b": 0.00862228016175521
+      },
+      "after_the_threshold": {
+        "comet": 0.008622279455523213,
+        "b": 0.0077284816020488645
+      },
+      "last_guest": {
+        "comet": 0.008622279448228666,
+        "b": 0.009600028122220175
+      },
+      "the_register": {
+        "comet": 0.008622279447759576
+      }
+    },
+    "wide_left_outsole_signed_clearance": 0.00960002812222018,
+    "matched_unscaled_240x135_stock_cpu_frames": [
+      {
+        "revision": "R7",
+        "presentation_tick": 8447999,
+        "rgb24_sha256": "3bbf2ab1231ea09dfe0029919f3ad1fda5644dbeced4106697d45424b81d565e"
+      },
+      {
+        "revision": "R7",
+        "presentation_tick": 8448000,
+        "rgb24_sha256": "482e946e5a2aed11ed03e0e44d2a23b3bb462e063b3d7a0924ad85d5d688ecc0"
+      },
+      {
+        "revision": "R6",
+        "presentation_tick": 9264000,
+        "rgb24_sha256": "564e2688bf94fb28f83f55bbb8dd8a1d7e9624ec24ca686f8d9c7d2c1323ef4a"
+      },
+      {
+        "revision": "R7",
+        "presentation_tick": 9264000,
+        "rgb24_sha256": "2767c58c03ae2825e6b98326a59a482c3ee96f54d90bb4d3f4cca0f34df3d33c"
+      }
+    ],
+    "negative": "Restoring the observed R6 left-thigh pose must fail both the 176 s carry check and the original solid-runner clearance check.",
+    "unchanged": "Picture cue clock, layout, framing, solver/runtime, ordinary Common build route and exact already-approved score."
+  }
+}
