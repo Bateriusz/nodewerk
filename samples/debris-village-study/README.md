@@ -1,0 +1,307 @@
+# NW-42 village to parking: stock nine-shot study
+
+**Prototype, not the fr-041 remake or a release candidate.** Open
+`village-study.nwgraph` in Nodewerk Studio. The linked scene documents
+`facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
+`release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
+`greet-03.nwgraph` and `parking-01.nwgraph` are ordinary saved Common
+film graphs: editable solid/placement controls, materials, lights, sampled
+cameras and viewport. Keep the eleven data files together. There are no external asset
+dependencies, runtime forks, optional vendor feature, or media files.
+
+## Source and rights
+
+This study analyzes *fr-041: debris* by farbrausch (Breakpoint 2007). The
+original [credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/release/readme.txt)
+credit visuals/direction to theunitedstatesofamerica (fiver2), code to chaos
+and ryg, soundtrack to ronny, synthesizer to kb, sound effects to wayfinder,
+additional graphics to giZMo, and additional code to tron. The unchanged
+source pages [project license](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/LICENSE)
+release the project and music under
+[Creative Commons Attribution 3.0 Unported](https://creativecommons.org/licenses/by/3.0/).
+
+The adapted material is the selected optics, nine camera paths, shot timing,
+and selected scene/key-light placements. Authored paths 5132/5136/5131/9384/9354
+(scene event roots 5143/5144/5145/9415/9419) agree across the [base document](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k)
+and [compatibility document](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241_c.k);
+see [reference qualification](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7462248263).
+The third cut is `cam.village.04` [816,832) routed through viewport 5138
+to a distinct four-key pose blob 5131; the recovered compact graph routes
+event 32 through 13814→13813→13812. The matched blob identity is
+`57345746a3a55a8db9bdcf85fe36f1aaaec6d9c7ea84b79003ce0ac081a7b0e3`.
+Its bound scene branch reaches full house store 18912, not reduced house 18141.
+Breakout [832,848) independently matches camera blob 9384,
+SHA-256 `436c589239e78ebb158c12367003849ba56d34667398f3c6b46314b15f8cda62`,
+and compact event 47 14189→14188→14187→14186. The accompanying
+image event is authored 10501 and compact event 77. The breakout geometry
+uses an independently authored assembly placed from source anchor roles
+9323/9306 and a key near 9309; these are not reconstructed legacy vertices.
+Its local origin and uniform scale 0.35 keep the stage bounded while preserving
+the camera framing of those anchors. The adapted camera values and placements
+are distinguished from the newly authored geometry. The fifth cut retains a
+new in-scene source role: an independently drawn solid-stroke interpretation
+of the source's Andromeda Software Development group-name wordmark. No
+typeface or outline, image, live producer mesh or isolated font asset is
+bundled. Its style, placement adjustment and supporting architecture are
+newly drawn.
+Changes: rebase to 48 kHz at beat 784; reflect X for the stock camera basis,
+translate vertical origin −34; sample the time-aware Euler/zoom spline into
+ordinary position/target tracks and fixed-FOV rows; adapt principal canvas
+to the center crop. The camera-derived data retain CC BY 3.0 attribution.
+Road, buildings, treads and material parameters are independently drawn
+with stock operators. Lighting strengths and fill are author choices. The score is a zero-gain synthetic clock witness,
+not the original track, a new soundtrack candidate or a copy of the synth
+patch. No original meshes, textures, samples, fonts, code, images, captures,
+tracks or program binaries are included. No third-party port assets are
+inputs to the graphs. No endorsement is claimed.
+
+## Timing, inspection and boundaries
+
+| Named hypothesis | Consecutive half-open cut boundaries and endpoint @ 48 kHz |
+| --- | --- |
+| **Buzz-aligned study** | 0, 235033, 470065, 705098, 940130, 1410195, 1645227, 1880260, 2115292, 2350324 |
+| Direct `_c` clock, not used here | 0, 235103, 470205, 705307, 940409, 1410613, 1645715, 1880817, 2115919, 2351021 |
+
+This baseline is source-aligned, not capture-exact. The comparison area is
+1920×960 centered in the ordinary FHD raster (crop 60 pixels top and bottom,
+no restretch); the study player itself is FHD, not a forced display mode or
+a letterbox renderer. Source near/far are 0.125/4096, scaled with the local camera units in
+the breakout and greeting/parking scenes. Each local ray budget remains bounded
+by its authored geometry set. Breakout witnesses include the two shots' boundary
+and interior ticks: 705098, 763856, 822614, 881372, 940129, 940130,
+1057646, 1175162, 1292678 and 1410194.
+The numerical witness compares the analytic pinned optics to projected
+near/far **prototype** landmarks, not to legacy raster positions. The
+fixed-pose controls measure geometry, material and light contributions
+separately. Do not infer native D3D12/RTX, legacy parity, audible sync or a
+complete-film production from these results. Sampling fixed FOV into small
+rows is a bounded stock approximation, not a new scalar track for artists
+or a global content limit.
+
+## Scope of stock material equivalence
+
+The source stair branch wraps Cube 31084 in Transform 31090 and MatLink 31096,
+then applies TransEx and joins other geometry. It is not proof that the
+legacy final stair consists only of the initial cube or that the prototype's
+12 visible treads use the original dimensions/count. Material 31100 binds
+`t.stairs.01` (31082) as Main and Alpha, and `b.stairs.01` (31014) separately
+for bump lighting. Its source color producer joins generated rectangle and
+other bitmap fields. The stock `solid_surface` option from
+[#118](https://github.com/Bateriusz/nodewerk/pull/118) replaces the color
+and bump **roles** on selected world-static walls and treads, not the
+original UV patterns. At stair global tick 352549, the color-only and
+bump-only controls each change RGB without changing depth. Studio material
+edits change only the stair primary shader, not scene-table bytes, cuts,
+or the score, across the local exact package comparisons.
+
+The original Merge 31075 selects `BI_ALPHA`; the real Z-fill path samples
+slot 3 and enables alpha >128. No actual texel-to-visible-silhouette
+threshold crossing has been measured. The study deliberately remains
+opaque. Do not equate this stock material with visibility or legacy
+raster parity; do not infer a new operator from the connection alone.
+The prior source script event and full-film screen-visibility closure remain
+outside the study. See the [actual alpha witness](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7465147618).
+
+## Breakout motion and parallel image effect
+
+The original camera has a fixed position, a timed three-key base rotation,
+and a Shaker with no displacement: mode `0x23`, seeded Perlin, open local
+interval, pitch/yaw amplitude about 0.012 rad per component. The ordinary
+camera target tracks and subdivided up vectors sample a private analytical
+reference from the pinned numeric inputs and seed. This adaptation is not
+a copy of original implementation or proof of the legacy runtime's x87
+rounding or pixel output. The matched no-Shaker control leaves the base
+camera, cuts and score in place.
+
+Original image pass 30 performs Color Correction. For these source constants
+its RGB multiplier before output clipping is 384/255, applied **before**
+pass 31's original warm, two-scale Glare. A stock after-bloom tone map would
+not preserve that order. The build therefore uses only the overlapping
+stock behavior: thresholded additive bloom on the breakout clip. It does
+not reproduce the exact pre-glare correction, color combination, taps or
+saturation of the legacy pass. Disabling stock bloom changes the reference
+RGB at tick 822614 with identical depth; it changes only the breakout
+primary shader in compiled controls. Source geometry/coverage, all original
+post effects, full-film audio and timing to a capture are unqualified.
+
+## Breakout release and the independent post event
+
+The fifth cut [848,880) is not a repeat of the fourth. In the two authored
+documents camera event 9419 selects viewport 9409 and v3 spline 9354 with
+ten knots; the pin of its exact blob is
+`3da3e9b1d90e31135384348dce8218161ceeda61704e63cdc2600cabfe3034d4`.
+The separately recovered compact graph reaches the same blob at
+14175→14174→14173 (event 3). The authored camera local interval is
+[0,0.60000002384]; the compact event quantizes its end to 0.599609375.
+Use the authored curve and interval here, not a rescaled [0,1] sweep or
+a second Shaker. The world position is fixed; orientation and zoom change
+with time-aware Hermite tangents. The FHD child uses continuous target
+tracks and stock file-based projection rows; these rows are not cuts in
+the parent. The small fixed-FOV approximation is bounded by the focal
+gain derivative and checked separately against the source-shaped analytic
+pose. The parent presentation and silent score clock do not follow the
+camera's local time warp.
+
+The geometry root 9395 routes via transformed scene 9368 to
+`s.asd.01`, MatInput 9521, then Explode 9509. The compact path preserves
+the dynamic Explode 14163 with one mesh input and no bitmap delay input.
+The source input is not an anonymous wall: raw store 9489 reaches Font3D
+9462 via Transform 9472 and Center 9478. The legacy name of the typeface
+there identifies the reference, not a required platform font for this
+study. The same raw store is also reachable in the fourth cut's **source**
+closure; its retained stock child does not yet include that unbroken
+wordmark. Do not treat either child as exact legacy geometry.
+
+The new child builds the wordmark from ordinary solids, divided into
+independent rigid strokes. Each uses an editable position and rotation
+track. Their staggered starts and falling/tumbling motion use the source
+roles and time law (distance-based onset, velocity, local squared-time
+gravity); stroke shape, piece assignment, orientation, velocity draws,
+support architecture and materials are independently authored. This
+replaces neither the exact legacy Font3D mesh, per-face triangulation,
+seeded runtime sequence nor D3D9 material. A freeze-motion control
+keeps the same starting geometry, optics and image effect; it is an
+independent saved-child/package control, not a silent fallback.
+
+Image event 10502 is independent, on [848,880) with local [0,1].
+Its viewport and group run 10490 Color Correction pass 30 before 10489
+Glare pass 31 (compact event 78, operators 16420/16421). Compared with the
+fourth cut, the dark and light RGB coefficients are now different
+(160/255 versus 128/255): before clipping, the brightness multiplication
+is `2 * ((160/255)*y + (128/255)*(1-y))`, where `y` is the input
+gray average clamped to [0,1]. It is not the previous cut's constant
+gain. Only the overlapping stock threshold-bloom role is present. The
+legacy nonlinear pre-glare stage and tinted dual-scale blend are not
+recreated by an after-bloom exposure adjustment. Glare-off changes
+the fifth shot's RGB but not depth; independent lens-off and frozen
+stroke controls change real depth with all earlier children and master
+cut/score extents preserved. Verified 128×72 reference controls at tick 1057646 change
+1025 RGB pixels / 0 depth samples for bloom and 7826 / 4069 for the
+fixed lens; at tick 1292678, freezing the strokes changes 1125 / 243.
+The active and frozen stroke frames at tick 940130 match exactly.
+These are local renderer witnesses, not a visual comparison with an
+original raster, display capture, installed font, or physical GPU.
+
+## Greetings and first parking cut [880,944)
+
+| Authored cut | Exact camera / local interval | Stock authored study |
+| --- | --- | --- |
+| [880,896) | 9422 → 9412 → 9401 → 9358, [0.125,0.875] | Fixed-eye Shaker, static marker-to-marker lines and an Explode-driven independently drawn wordmark. |
+| [896,912) | 9417 → 9407 → 9391 → 9383, [0,0.5] | Fixed-eye tight lens, industrial-side Rorschach placement and two separately staged dynamic group labels. |
+| [912,928) | 9420 → 9410 → 9397 → 9382, [0,0.5] | Corridor-side Rorschach placement, lens change and two title groups with opposite signed gravity and y-turn. |
+| [928,944) | 1820 → 1818 → 1817 → 1813 → 1796, [0,1] | The adjacent parking-hall cut with independent architecture, zoom and two disintegrating labels. |
+
+Both authored documents agree on these selected branches. Compact events
+13/45/46/0 preserve the four exact v3 blobs at 14303/14216/14246/13304
+respectively and the camera-local ranges. The shared first-three image
+producer 10481 is scheduled separately on **each** of the first three
+half-open intervals with local [0,1]; compact events 83/84/82 point to
+16442. The parking image event 10514 is different (compact 85/16437).
+Do not normalize every camera to [0,1] or drive the master/silent sound
+clock by the title dynamics.
+
+The clothes-line branch 15867→15852→15851 reaches separate source markers
+15780/15773 and ChainLine group 16568. All 26 ChainLine inputs bind marker
+0 and 1 and use flags 0x9; bit 8 disables simulation in the
+[pinned source implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/geneffectdebris.cpp#L194-L231).
+Treating this cut as wind-driven cloth physics would add a feature
+not exercised by the source. 336 stock capsules approximate the routed
+static centerlines. Measured from the admitted object transforms, the
+largest endpoint error was below 5e-9 local metres and the largest
+mid-segment offset below 0.4 capsule radii. These are geometric, not
+pixel or native timing results. The source path draws camera-facing
+material ribbons; round stock silhouettes, their depth and their
+lighting are not a replacement for that raster material behavior.
+The structural Fairlight-named sibling has not been independently
+resolved to authoritative visible glyph outlines in this window; its
+graphics and installed fonts are not added as stand-ins.
+
+The wordmarks above are new solid-stroke shapes, not font outlines,
+legacy artwork or original triangulations. Actual source event
+subtrees multiply title time (2 in the first two cuts and 0.7 in the
+parking cut); the third multiplies its subscene by 1.25, then its
+title branches by 2, and drives the opposite y-turn rates separately.
+The original [event-animation generator](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L4904-L4998)
+provides the auto-multiply ordering. The stock position/rotation
+tracks express these time roles using independently authored glyph
+pieces and seeded velocity choices; in the third cut their mean
+tail displacement is −2.758/+4.154 local metres. The two Rorschach
+cuts share a stock solids recipe at their traced placements, not a
+fixed identical camera or literal recreation of their nested 3D assets.
+The first two greeting stills are currently sparse, mostly sky with
+glyphs and selected scene fragments; the source screen coverage and
+camera-facing shading still need matched reference evidence.
+
+The greeting source's 10472 pre-glare grade uses distinct dark
+`(184,184,184)` and light `(120,128,120)` byte coefficients with gain 2;
+10471 then performs its warm legacy Glare. Parking 10504/10503 instead
+uses different coefficients and higher glare threshold. This is a
+**confirmed ordering limitation** of the ordinary stock film interface,
+not corrected by adjusting final exposure. The
+[Common shader](https://github.com/Bateriusz/nodewerk/blob/c496d506a5c781a56355662e2b206c731ba213c0/shaders/nw13/film.hlsl#L498-L514)
+forms bloom from ungraded lit color and tone-maps only afterward;
+the [CPU reference](https://github.com/Bateriusz/nodewerk/blob/c496d506a5c781a56355662e2b206c731ba213c0/tools/nw13_production.py#L182-L202)
+has the same order. A two-pixel CPU control with a black center and
+neutral 0.40 neighbor leaves center RGB zero with stock bloom/tone
+but yields red 0.00116269 when the observed source grade first raises
+the neighbor above the same 0.45 bloom threshold. This is a matched
+stock-bloom order witness, not a reproduction of Glare. Qualifying
+the effect exactly requires a supported input-stage color control
+before the spatial tap, plus the separately verified multi-scale
+glare semantics; use the existing approximation unless reference
+evidence establishes enough material impact for a shared design.
+There is no new runtime, shader path, cloth solver or alpha contract
+in these graphs.
+
+The FHD Linux development export, independent rebuild and Studio
+roundtrip match exactly (see issue receipt). Low-resolution CPU controls
+isolate visible contribution from lines, optical zoom/shake, rigid
+glyph motion and individual stock bloom arms. Physical playback,
+performance, capture timing and fidelity remain untested.
+
+## Remaining source groups and a production route
+
+This milestone covers 160 beats of an authored 1425-beat timeline. Treat the
+remaining cameras and independently scheduled effect/runtime roots as
+source-driven groups, not a cut-only sequence or an implied missing shot:
+
+| Remaining source span | Observed families to inventory and author |
+| --- | --- |
+| [0,160) | Intro/credits and additional clothes/Rorschach camera layers. |
+| [160,272) | Cube, bridge/crossing and train. |
+| [272,464) | Park, wool and pipe passages. |
+| [464,640) | Tower/bridge, noise and wool sequences. |
+| [640,784) | Mover, towers and LA particles with independent script/IPP. |
+| [944,968) | Camera event 9416, industrial greeting, with separately scheduled post 10514. |
+| [968,1020) | Lines camera 9423 and glare-only event 10480 to beat 1008; fade 663 [1000,1020) overlaps them, then continues by itself. |
+| [1020,1248) | Hund/breakout, render-to-target roses, bridge and tumble. |
+| [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
+
+Next, trace the remaining adjacent greeting/lines windows, including
+the live fade which is not an implicit black gap. Introduce only
+the stock geometry, motion, post and compositing that serve the actual
+source need; log and isolate only demonstrated missing contracts.
+Then continue the remaining groups at real event boundaries. Keep a single authoritative editable parent and identify a
+procedural score with rights cleared separately from source/capture material.
+Before a production PR, record a reviewed, ordinary delivery enrollment
+for the exact source and score, reusing the existing Windows producer and
+independent artifact verifier. The current unregistered-study path rejects
+publication; no hidden path, new lane or required-check waiver is proposed.
+Only claim native/RTX playback or fidelity after the corresponding evidence.
+
+From an appropriately provisioned Windows release developer shell at the
+repository root, the **normal** manual build is:
+
+```powershell
+$graph = 'samples/debris-village-study/village-study.nwgraph'
+python tools/nodewerkc.py validate $graph
+python tools/nodewerkc.py export $graph out/debris-village-study.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+& .\out\debris-village-study.exe --verify-assets
+& .\out\debris-village-study.exe --verify-transport
+```
+
+Check each exit status before the next step. For Linux verification export
+to `.nwp` with the appropriate Linux DXC instead. The observed proof was
+the latter on a Linux development toolchain, not native playback or a
+Windows shipping archive. This is not enrolled in the three-sample
+delivery lane. No publication or merges are implied.
