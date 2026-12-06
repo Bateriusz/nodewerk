@@ -63,6 +63,14 @@
       "event_index": 9,
       "event_op": 858,
       "label": "Long Runway"
+    },
+    {
+      "beat_end": 288,
+      "beat_start": 224,
+      "child": "highway_lattice",
+      "event_index": 10,
+      "event_op": 926,
+      "label": "Highway lattice"
     }
   ],
   "clock": "tick = ceil(beat*480000/23)",
@@ -128,10 +136,51 @@
       "status": "authored Gen7 continuous forward field, two 8-element banks, paired shadowed side conduits, procedural core proxy; terminal authored white card is a spatial wipe, not source saturated color effect."
     },
     {
+      "authored_graph": "highway_lattice.nwgraph",
       "end": 288,
       "scene": "generation8",
+      "source_roles": {
+        "camera_splines": [
+          "campos8b",
+          "camrot8b"
+        ],
+        "crossbar_exit": [
+          913,
+          903,
+          3
+        ],
+        "light_slot": [
+          918,
+          910
+        ],
+        "raised_link": [
+          920,
+          907,
+          18
+        ],
+        "traffic_streams": [
+          914,
+          904,
+          915,
+          905
+        ],
+        "trunk": [
+          917,
+          34
+        ],
+        "upper_crossing": [
+          912,
+          902,
+          10
+        ],
+        "viaduct": [
+          919,
+          6
+        ]
+      },
       "start": 224,
-      "status": "inventory only; eye.jpg through material 356 on a thin separate plane in active viewport 924. Other source roads/lamps/traffic are independently authorable; neutral motif option requires separate explicit art/acceptance disposition. No replacement selected."
+      "status": "authored independent highway, elevated crossing, neutral reflected lighting, two stateless traffic streams, and entry/mid/exit camera on Gen8 cue; source photographic plane remains intentionally empty, and source flash-out/flash-in and original particle state are not implemented",
+      "viewport_source": 924
     },
     {
       "end": 320,
@@ -176,7 +225,7 @@
       "status": "unbuilt; independently authored/cleared credit glyphs and scroll/early ending transition"
     }
   ],
-  "duration_ticks": 4674783,
+  "duration_ticks": 6010435,
   "reference": "b9b6450921937993ee33c138ebab43a6faea788a",
   "rights_focus": {
     "caveat": "gen9rt structurally reachable through generation8 Select input 923, but its event remains inactive until b288; not a new [224,288) live-target dependency",
@@ -197,13 +246,14 @@
       288
     ],
     "license_boundary": "archive lists project files/music under CC BY-SA 3.0; eye.jpg is present, but no asset-specific creator/chain or separate reproduction authorization observed; no copy or derivative distributed",
-    "parallel_stock_scope": "roads and repeated corridors (917/919/912/913/920), moving GenScene traffic (904/905), animated camera and controlled lights can be authored with an explicit unfilled landmark slot; never silently place a chosen substitute.",
+    "parallel_stock_scope": "Roads and repeated corridors (917/919/912/913/920), moving GenScene traffic (904/905), animated camera and controlled lights implemented as editable, independently authored stock approximations in highway_lattice.nwgraph.",
     "pixel_role": "distinct wide/thin planar photographic layer (22.65\u00d722.65\u00d70.01 at z111.125) in color-add material, not needed by road and particle siblings. Adjacent camera z knots at source beats about 228.268 and 258.540 bracket plane depth; this does not prove pixel visibility",
     "possible_original_route": "separately approved original geometric aperture/iris or opaque architectural landmark at same depth and cue, with authored procedural lines and no imported image/trace; label material departure and do not call it reference fidelity",
     "possible_precise_route": "confirm asset-specific authority and owner scope, then compare this independent flat material role at asynchronous source clock points, retaining no original pixels in product",
+    "presentation": "Unfilled. No eye plane, mask, traced replacement, original pixels, or chosen alternate is rendered. The stock road, lights, traffic and camera are independently present; missing landmark and original source color flashes are not covered by this draft.",
     "source_eye_git_blob": "167b54938a0ee48cf45665b5df4dc8035306d293"
   },
-  "score_sha256": "2cbd56665f1379c670d30872c316a4b2fd539e745c649b0b830078e79eeaff96",
+  "score_sha256": "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620",
   "source_gate_phases": [
     [
       0.0,

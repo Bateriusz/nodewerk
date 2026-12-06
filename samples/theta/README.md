@@ -1,7 +1,7 @@
 # NW-43: Theta editable source study
 
-This draft authors the first 224 source beats (97.391 s) on a single 48 kHz
-clock. Open `theta.nwgraph` in Nodewerk Studio, with the eight editable
+This draft authors the first 288 source beats (125.217 s) on a single 48 kHz
+clock. Open `theta.nwgraph` in Nodewerk Studio, with the nine editable
 Common scene graphs and JSON peers beside it. The soundtrack is an original
 procedural timing-marker sequence, not a reconstruction of the music.
 
@@ -36,6 +36,9 @@ authored, approximated and still absent. The camera, presentation and audio
 share the source beat mapping; ordinary authored substitutes do not claim
 reference pixel, engine-semantic or soundtrack fidelity. Neither source music
 nor the photograph, original fonts, meshes, code, captures, compiled NWP or
-executables are included. A wider rights/visual decision, the signed title
-path, the distinct scene-material targets and later retained surface, and
+executables are included. The generation8 roads, two independent moving streams, and camera are an
+authored stock scene. Its separate photographic landmark is intentionally
+unfilled. No alternate landmark, faithful source particles, or original
+Gen8 entry/exit color effects are part of this stop. A wider rights/visual
+decision, the signed title path, the distinct scene-material targets and later retained surface, and
 remaining beats all stay open.

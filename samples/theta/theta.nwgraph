@@ -95,6 +95,12 @@ node grid_cascade nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production grid_cascade.nwgraph
   input previous counterorbit.out
+node highway_lattice nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 1335652
+  param label "Highway lattice"
+  param local_start 0
+  param production highway_lattice.nwgraph
+  input previous long_runway.out
 node interlock nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 333913
   param label Interlock
@@ -120,11 +126,11 @@ node red_wells nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production red_wells.nwgraph
   input previous grid_cascade.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 2cbd56665f1379c670d30872c316a4b2fd539e745c649b0b830078e79eeaff96
+  param sha256 dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620
   param source theta_marker_clock.song.json
 node start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 node theta nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips long_runway.out
+  input clips highway_lattice.out
   input clock clock.out
   input score score.out
   input titles white_transit_to_runway.out
@@ -143,3 +149,4 @@ node white_transit_to_runway nw.film.title@1.0.0 frequency=initialization reside
   param layer uniform_screen_white
   param source white_flash.json
   input previous flash_cross_cut.out
+layout highway_lattice 1810 430

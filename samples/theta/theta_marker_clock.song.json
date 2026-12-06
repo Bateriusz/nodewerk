@@ -1,5 +1,5 @@
 {
-  "duration_ticks": 4674783,
+  "duration_ticks": 6010435,
   "format": "nw13.instrument-sequence",
   "instruments": [
     {
@@ -370,6 +370,76 @@
           "frequency_millihz": 456000,
           "instrument": "tone_middle",
           "tick": 4653914,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 312000,
+          "instrument": "tone_middle",
+          "tick": 4674783,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 381000,
+          "instrument": "tone_middle",
+          "tick": 4758261,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 298000,
+          "instrument": "tone_middle",
+          "tick": 4841740,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 309000,
+          "instrument": "tone_middle",
+          "tick": 5008696,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 342000,
+          "instrument": "tone_middle",
+          "tick": 5175653,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 346000,
+          "instrument": "tone_middle",
+          "tick": 5342609,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 319000,
+          "instrument": "tone_middle",
+          "tick": 5509566,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 407000,
+          "instrument": "tone_middle",
+          "tick": 5676522,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 372000,
+          "instrument": "tone_middle",
+          "tick": 5843479,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 453000,
+          "instrument": "tone_middle",
+          "tick": 5968696,
           "velocity": 0.3
         }
       ]
