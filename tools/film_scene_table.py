@@ -167,9 +167,10 @@ def ordered_tree(boxes):
     return visit(0,len(boxes)) if boxes else None
 
 
-def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
+def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
+    import film_wire_transform
     # Contract runs of non-animated ancestors into one inverse. Thousands of
     # static instances never rebuild sin/cos or walk their entire hierarchy
     # in the pixel path. Logical parent IDs are retained independently.
@@ -181,10 +182,12 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
             stack.append(cur); cur=scene.objects.get(cur.parent)
         for cur in reversed(stack):
             jump=object_ids.get(cur.parent,NONE)
-            local=invert_matrix(cur.local_matrix(0))
+            local=(film_wire_transform.inverse_local(*cur.local_components(0)) if portable
+                   else invert_matrix(cur.local_matrix(0)))
             if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
                 jump,prior=cached[cur.parent]
-                local=nw13_scene.multiply_matrix(local,prior)
+                local=(film_wire_transform.compose(local,prior) if portable
+                       else nw13_scene.multiply_matrix(local,prior))
             cached[cur.id]=jump,local
     curves = bytearray()
     indexed = {}
@@ -198,20 +201,22 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
     rows=bytearray()
     for obj in objects:
         spans=[v for channel in ("position","rotation","scale") for v in curve(obj.tracks.get("transform."+channel))]
+        values=(film_wire_transform.wire_values(cached[obj.id][1]) if portable
+                else (v for row in cached[obj.id][1] for v in row))
         rows.extend(OBJECT.pack(object_ids.get(obj.parent,NONE),geometry_ids[obj.geometry],material_ids[obj.material],
                                 *obj.position,*obj.rotation,*obj.scale,*spans,cached[obj.id][0],
-                                *(v for row in cached[obj.id][1] for v in row)))
+                                *values))
     return rows,curves,curve
 
 
-def validate_authored_transforms(scene,cpu_check):
+def validate_authored_transforms(scene,cpu_check, *, portable=False):
     """Check the very same binary32 table the production shader will traverse."""
     from film_affine_wire import transform_failure
     objects=list(scene.objects.values())
     ids={o.id:i for i,o in enumerate(objects)}
     # Transform records are independent of material/field table contents.
     fields={o.geometry:0 for o in objects};materials={o.material:0 for o in objects}
-    rows,keys,_=_object_records(objects,ids,materials,fields,scene)
+    rows,keys,_=_object_records(objects,ids,materials,fields,scene,portable=portable)
     failure=transform_failure(len(objects),len(keys)//KEY.size,
         lambda i:OBJECT.unpack_from(rows,i*OBJECT.size),lambda i:KEY.unpack_from(keys,i*KEY.size),
         scene.duration_ticks,{ids[o] for o in cpu_check})
@@ -220,12 +225,12 @@ def validate_authored_transforms(scene,cpu_check):
         raise ValueError(f"film object {objects[index].id} at tick {tick}: {reason} not safe for binary32 ray or offset; normalize scene units or separate the controls")
 
 
-def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
+def pack(scene, recipes, bounds, geometry_ids, tree, epsilon, *, portable=False):
     import nw13_geometry as geometry
     objects = list(scene.objects.values())
     object_ids = {obj.id: i for i, obj in enumerate(objects)}
     material_ids = {name: i for i, name in enumerate(scene.materials)}
-    rows, curves, curve = _object_records(objects, object_ids, material_ids, geometry_ids, scene)
+    rows, curves, curve = _object_records(objects, object_ids, material_ids, geometry_ids, scene, portable=portable)
     fields = bytearray()
     for name in geometry_ids:
         bound = bounds[name].expanded(4*epsilon)

@@ -68,6 +68,10 @@ film. Mixed changes take the union with independent ordinary products and
 audio auditions. Shared engine/toolchain/build changes, an unknown diff or
 a full ordinary regression conservatively select the enrolled films and the
 small original `chromatic-transit` fixture under `fixtures/release-samples/`.
+Its valid static zero-roll ellipsoids and animated parent/child exercise the
+portable cached TRS transforms through both Windows build and independent
+Linux scene re-lowering. There is no tolerance for a different encoded
+coefficient.
 Explicit historical delivery profiles do not start film delivery; their
 original required gates remain intact. No sample causes CPU frame-generation
 or physical GPU probes to run by default.

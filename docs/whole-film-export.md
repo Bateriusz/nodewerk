@@ -67,6 +67,18 @@ the compiled profile and writes a lossless midpoint frame for each segment.
 On Linux, ordinary export to `.nwp` is supported with DXC and the native
 graph identity helper. Linking/executing a Windows EXE is not.
 
+For ordinary whole-film exports, scene packing uses a portable offline
+numeric policy for BVH partitions and cached local TRS inverses. The inverse
+is derived from the admitted binary32 position, Euler angles and scale, with
+fixed degree range reduction and arithmetic rather than host trigonometry
+and matrix elimination. The inverse is transposed rotation divided by scale,
+with its translated origin recomputed; contracted static ancestors use a
+fixed product order. Exact zero-roll coefficients stay zero without erasing
+real small rotations. The Windows producer and independent Linux verifier
+still compare every scene-table byte. Existing qualified archives remain
+bound to their original source; legacy direct or reference exports keep their
+historical numeric policy.
+
 Standard `.exe` export always uses the stock neutral player, including after
 editing the reference graph. The pre-existing [The Cube acceptance route](nw20/playback.md) retains its
 historical resource names, exact qualified compiler profiles, dedicated
