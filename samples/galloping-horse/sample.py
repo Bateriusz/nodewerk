@@ -1,0 +1,135 @@
+"""Stage the closed editable project; optionally inspect its actual graph and contacts.
+
+The graph, linked editable scene, choreography and geometry are source files, not generated
+by the build. Stock NW-24 score blocks are copied verbatim from the repository.
+"""
+import argparse
+import hashlib
+import itertools
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import statistics
+import sys
+
+HERE = Path(__file__).resolve().parent
+REPO = Path(os.environ.get("NODEWERK_ROOT", HERE.parents[1])).resolve()
+sys.path.insert(0, str(REPO / "tools"))
+GRAPH = "galloping-horse.nwgraph"
+CLIP = "prairie.nwgraph"
+MANIFEST = "galloping_horse.song.json"
+SCORE_DIR = REPO / "productions" / "nw24" / "score"
+SCORE = "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99"
+FRAMES = 11717632
+
+
+def source_files(folder):
+    manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+    # Never use an arbitrary filename from a source manifest as a copy target.
+    blocks = manifest["blocks"]
+    if blocks != [f"sopho-b-control-{i:02d}.json" for i in range(11)]:
+        raise ValueError("the NW-24 release block closure does not match the reviewed manifest")
+    return [MANIFEST, *blocks]
+
+
+def stage(folder):
+    # Accept only new directories: do not overwrite a working artist's source
+    # or delete stale files by guessing which copy they meant to preserve.
+    folder.mkdir(parents=True, exist_ok=False)
+    score_folder = HERE if (HERE / MANIFEST).is_file() else SCORE_DIR
+    for name in (GRAPH, CLIP, "delivery.json", "storyboard.json", "contacts.json", "PROMPT.md", "README.md", "VERIFICATION.md",
+                 "sample.py", "build.ps1", "evidence.py", "verify_edit.py", "proofs_test.py"):
+        shutil.copyfile(HERE / name, folder / name)
+    evidence = ("views.png", "five-gaits.gif", "transitions.gif", "transition-receipt.json",
+                "capture-receipt.json", "locomotion.json", "studio-edit.json")
+    (folder / "evidence").mkdir()
+    for name in evidence:
+        shutil.copyfile(HERE / "evidence" / name, folder / "evidence" / name)
+    for name in source_files(score_folder):
+        shutil.copyfile(score_folder / name, folder / name)
+    print(folder / GRAPH)
+
+
+def inspect_project(folder):
+    import nw03_compiler as compiler
+    import nw13_scene
+    import nw13_film
+    import nw20_composition
+
+    film = nw20_composition.read(compiler.load_graph(folder/GRAPH))
+    score = hashlib.sha256(film.score).hexdigest()
+    if score != SCORE or (film.rate, film.score_end, film.end) != (48000, FRAMES, FRAMES):
+        raise ValueError("unexpected NW-24 score, sample clock or end")
+    if len(film.clips) != 1 or film.clips[0].start != 0 or film.clips[0].end != FRAMES:
+        raise ValueError("expected one complete visual clip")
+    child = compiler.load_graph(folder/CLIP)
+    linked_child = compiler.parse_graph_text(film.clips[0].graph, source_name=str(folder / CLIP))[0]
+    if linked_child.semantic_digest() != child.semantic_digest():
+        raise ValueError("the editable horse clip is not what the composed film uses")
+    roots = compiler._reachable_shader_roots(child)
+    if len(roots) != 1:
+        raise ValueError("the editable horse clip must have one render root")
+    scene = nw13_film.admit_film(child, roots[0])[0][3]
+    board = json.loads((folder / "storyboard.json").read_text(encoding="utf-8"))["chapters"]
+    if [(c["start_tick"], c["end_tick"]) for c in board] != [(s.start_tick, s.end_tick) for s in scene.shots]:
+        raise ValueError("storyboard and exported camera track disagree")
+    if {c["gait"] for c in board} != {"stand", "walk", "trot", "canter", "gallop"}:
+        raise ValueError("the film must show all five gaits")
+    contacts = json.loads((folder / "contacts.json").read_text(encoding="utf-8"))["contacts"]
+    if set(contacts) != {"LH", "RH", "LF", "RF"}:
+        raise ValueError("missing limb")
+    records, heights = [], []
+    for leg, intervals in contacts.items():
+        prev = -1
+        for event in intervals:
+            a, b = event["touch"], event["release"]
+            if not prev <= a < b <= FRAMES:
+                raise ValueError(f"{leg} contact intervals overlap or are out of range")
+            prev = b
+            points = [nw13_scene.object_world_position(scene, leg + "_hoof", a + (b-a)*i//8) for i in range(9)]
+            # Origins lie at the centre of each hoof, not the sole. Measure
+            # horizontal travel in the ground plane without body-relative drift.
+            drift = max(math.hypot(u[0]-v[0], u[2]-v[2]) for u, v in itertools.combinations(points, 2))
+            records.append(drift)
+            heights.extend(p[1] for p in points)
+    if max(records) >= .05:
+        raise ValueError(f"a physical stance slides by {max(records):.5f} world metres")
+    # Verify an ordinary run of two complete gallop strides after the entry.
+    # Require both four distinct touchdowns and a measurable interval with all
+    # four soles above ground based on actual authoring-world transforms.
+    lefts = [x["touch"] for x in contacts["LH"] if x["gait"] == "gallop" and x["touch"] > 46*48000]
+    if len(lefts) < 3:
+        raise ValueError("two complete gallop strides must be present in the contact record")
+    flights = []
+    for start, end in zip(lefts[:2], lefts[1:3]):
+        falls = sorted((e["touch"], leg) for leg, ev in contacts.items() for e in ev if start <= e["touch"] < end)
+        if [leg for _, leg in falls] != ["LH", "RH", "LF", "RF"] or len(set(t for t, _ in falls)) != 4:
+            raise ValueError("gallop lacks four separated contacts")
+        clear = [start+(end-start)*i//80 for i in range(80) if all(
+            nw13_scene.object_world_position(scene, leg+"_hoof", start+(end-start)*i//80)[1] > .085 for leg in contacts)]
+        if not clear:
+            raise ValueError("no gathered suspension in the actual gallop rig")
+        flights.append({"begin": start,"end": end,"footfalls": falls,"suspension_observed_at": clear[len(clear)//2]})
+    return {"graph_digest": film.digest, "score_sha256": score, "rate": film.rate, "end": film.end,
+            "camera_shots": len(scene.shots), "scene_objects": len(scene.objects), "stances": len(records),
+            "stance_samples": 9*len(records), "worst_horizontal_metres": max(records),
+            "p95_horizontal_metres": statistics.quantiles(records, n=20)[18],
+            "stance_centre_height_range": [min(heights), max(heights)], "gallop": flights}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ("stage", "inspect"):
+        sub.add_parser(action).add_argument("folder", type=Path)
+    args = parser.parse_args()
+    if args.action == "stage":
+        stage(args.folder)
+    else:
+        print(json.dumps(inspect_project(args.folder), indent=2))
+
+
+if __name__ == "__main__":
+    main()

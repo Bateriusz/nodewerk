@@ -1,0 +1,844 @@
+{
+  "source": "nw13_render.Renderer + nw13_production._tone_image",
+  "frame_timing": "12 actual poses/second within each labelled gait; cuts between gaits",
+  "graph_sha256": "0f9166ee927d40db024c1d91528d50a534500e3926b12847f8f00d4d28158af3",
+  "frames": [
+    {
+      "name": "canter-000",
+      "tick": 1968000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "3fc13a2b43fdda05211d425ae64fe0821dad9748f0565b8ea135b4f8f7193e28"
+    },
+    {
+      "name": "canter-001",
+      "tick": 1972000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "8d825f84a345fa8510e1fb81ea06340a54ed6afc77f459f0cde1612a3c675491"
+    },
+    {
+      "name": "canter-002",
+      "tick": 1976000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "3c3e7bff13c31d0b662be342a8ea47fb002b7ccfe1fbe33199fce95560b6eb18"
+    },
+    {
+      "name": "canter-003",
+      "tick": 1980000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "75cc4ed1f973706f49b0ce48f3e78c1af4dcafd8ba3dade811f93027676e326a"
+    },
+    {
+      "name": "canter-004",
+      "tick": 1984000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "dbc7d0f7ebd6d10393cd942e8feb9feb76e9aa35ab9038859c79b38f175a2a0a"
+    },
+    {
+      "name": "canter-005",
+      "tick": 1988000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "81611867424200b7c3e3aadf9510add6000aee963d774905df4ec26f72843b1d"
+    },
+    {
+      "name": "canter-006",
+      "tick": 1992000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "9de0fefc6dfed7f2a078993998e4e369e0727bea25bfa3a1d587dc8d205ef9e1"
+    },
+    {
+      "name": "canter-007",
+      "tick": 1996000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "149e4db1164e255ebaddbcdd1deb7d97047127bde923e2dc9d0a66125335ad69"
+    },
+    {
+      "name": "canter-008",
+      "tick": 2000000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "0240352af7d4a19b7f14527c44aac8bab599001b6afbc03b478033eb36b20acf"
+    },
+    {
+      "name": "canter-009",
+      "tick": 2004000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "4821820fe3d9f35734bf41e256a16c982fb9656e8b726942b4342c87034769f0"
+    },
+    {
+      "name": "canter-010",
+      "tick": 2008000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "6062b2994ed4b0c005e19dbfe787ce024e989770b34b4123ca6d4ad543a5c4bb"
+    },
+    {
+      "name": "canter-011",
+      "tick": 2012000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "01c4a30972b02406961590c9f66e75d3a9ebe739c2ccda6f1903cb33a2701b04"
+    },
+    {
+      "name": "canter-012",
+      "tick": 2016000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "9d589af2e4bd1b9e309d2e1757517155c4dff139635d8e6063368943c8100a5b"
+    },
+    {
+      "name": "canter-013",
+      "tick": 2020000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "8ccd6322a8283ca46a76cd9e9971f12233e6604ebb92bdfd3b1e99e2dd5d9dbe"
+    },
+    {
+      "name": "canter-014",
+      "tick": 2024000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "b3a96e5a054b7451c7cc1e613a5fd1cf95115932d0c2b3a7b9505661e623a38b"
+    },
+    {
+      "name": "canter-015",
+      "tick": 2028000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "738b52a045091bb92985935ebcade9f1430f970d15a3e7aa5c9b72ca4cce7133"
+    },
+    {
+      "name": "canter-016",
+      "tick": 2032000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "e817f56ee19914089ca2027e77777a85f2a1bc3b3502017e805431773bd6e3d5"
+    },
+    {
+      "name": "canter-017",
+      "tick": 2036000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "d8c48ba229a3fff9f2ee76e9117a0159e177fe48564d29c0f88814901ccaedeb"
+    },
+    {
+      "name": "front",
+      "tick": 4512000,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "f7ee531b6467fbef0c34c43e68bdad62c80bf355331007d15043100631c63d13"
+    },
+    {
+      "name": "gallop-000",
+      "tick": 2304000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "e57429caaaf4761758a77062a5f7338709d0f0c6fd54a51e7e6f6939eeddd385"
+    },
+    {
+      "name": "gallop-001",
+      "tick": 2308000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "3e51c05d011e712356079d90f5cc38076904a56d9e0c84a5cfa08c015eee7b08"
+    },
+    {
+      "name": "gallop-002",
+      "tick": 2312000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "e14945d635b48ce9469955b023d94accffe9d32be6b317b7356bef05538e4267"
+    },
+    {
+      "name": "gallop-003",
+      "tick": 2316000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "a89b06954c446ef0fefe0e847b5dbd85539b7c52038267ede27c68e4e3a13467"
+    },
+    {
+      "name": "gallop-004",
+      "tick": 2320000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "99d5eef884d5e8904a3e1b96847f5382c8b3aa11878750ad145edf107c0de1b2"
+    },
+    {
+      "name": "gallop-005",
+      "tick": 2324000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "07a9016e22eab3936dd3604ffd0899dfbe1abf7ed283d37e9895f707e6ac2fc4"
+    },
+    {
+      "name": "gallop-006",
+      "tick": 2328000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "3a24fcb81c611f93b22a73e514d9a11fa9a71c28832510540e720383b323c941"
+    },
+    {
+      "name": "gallop-007",
+      "tick": 2332000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "759b8c62483807ae40e76635fa3c377b19952aad1430b7986b718899cc016084"
+    },
+    {
+      "name": "gallop-008",
+      "tick": 2336000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "fa221bf92e10e931721bacaa1d2ceeb87d7dd0640db5fad769999debdfb7d26a"
+    },
+    {
+      "name": "gallop-009",
+      "tick": 2340000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "7db5ff31c21cb5ca22023bf7a0dab6c33b60c15fd45a09d87642fdb92ffb468a"
+    },
+    {
+      "name": "gallop-010",
+      "tick": 2344000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "22719649169d839aff1d46283bde7135768f6ce5bf035587894165d5400103c4"
+    },
+    {
+      "name": "gallop-011",
+      "tick": 2348000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "d133275644bb6acccce98c94eccbfae6684e3c585409c4c04f308e7c079d4e54"
+    },
+    {
+      "name": "gallop-012",
+      "tick": 2352000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "b7a2155d0b76fc1006755dd2a9b868aad7a535944ea5c4844706e4e5a63b70c8"
+    },
+    {
+      "name": "gallop-013",
+      "tick": 2356000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "b9b3329941931e5c0bdcbf4a21859c8987496fb4758a2f2664b230e6c2032124"
+    },
+    {
+      "name": "gallop-014",
+      "tick": 2360000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "18c5f28027646202b7d8de50957fe0e28b1a67558698bcc7d5fd547bd2e9f48b"
+    },
+    {
+      "name": "gallop-015",
+      "tick": 2364000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "58c7fbd25c2616002c0efd0874b12594f70201a02b1c70062c4b97de34f3939c"
+    },
+    {
+      "name": "gallop-016",
+      "tick": 2368000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "a8b331568eab8d1aea3af54430ae5802efc12a1a306d59cc1e84a6a6fd338917"
+    },
+    {
+      "name": "gallop-017",
+      "tick": 2372000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "0a193eeea5926fa02eba2965ec1c50051201de609a3f32053e8a09d6b14534a3"
+    },
+    {
+      "name": "gallop-extend",
+      "tick": 2317440,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "df73c9753a3422ab4ff2f0cb52990579118ed3204777e6f6ba18705e1d43dd5f"
+    },
+    {
+      "name": "gallop-gather",
+      "tick": 2304000,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "9f5e6fa191dd5796471bf63d496e49dc542ca609f2e0d4b7808948f75dfaa393"
+    },
+    {
+      "name": "last-light",
+      "tick": 11616000,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "c618ec07629351493ff6d02715143185b02bcf68478045a720ae12bb4bd3ae50"
+    },
+    {
+      "name": "neutral",
+      "tick": 115200,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "882fb96e95ef991d1a5a1a9377ef08619ec7a65802fc61e6c25616a6236d7dc8"
+    },
+    {
+      "name": "rear",
+      "tick": 5568000,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "75551e905dde001b0af972168184ec866c47a4f01c1ec91c48cf84b7339725ff"
+    },
+    {
+      "name": "stand-000",
+      "tick": 110400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "e0281a80e2ea1ec972f1a09fed769ca69a814bc090e36d093f7db8c4d94610ba"
+    },
+    {
+      "name": "stand-001",
+      "tick": 114400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "d616b744afbfee97e743b027681beeeb16cf29c2d26e8b53f898a84ea68fb5fe"
+    },
+    {
+      "name": "stand-002",
+      "tick": 118400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "87986a49c68d31275ec40a17eec7ccf31d33d49ace3f1f937de1ba904e5b8ef6"
+    },
+    {
+      "name": "stand-003",
+      "tick": 122400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "e87e1b76930bfad2ec8c105cca48729bd025aa6ac13aaac4d574d2c1eb37326b"
+    },
+    {
+      "name": "stand-004",
+      "tick": 126400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "9a07521d9633735da1bf230f89bcb78fe259ce97276b121cd36718a453c564be"
+    },
+    {
+      "name": "stand-005",
+      "tick": 130400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "770e50d60e10f1781fdf52ccb493831fd58152e543a7fe4245198294e4bd6285"
+    },
+    {
+      "name": "stand-006",
+      "tick": 134400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "73b4f15355f16e9f63601f9e9dfda8ffd52afb2f2b730179900967fc79af49b0"
+    },
+    {
+      "name": "stand-007",
+      "tick": 138400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "ee50e143f5142f91ac6e073aa1fcf4729ab6aae2b26c6c28ac57f08d141227ab"
+    },
+    {
+      "name": "stand-008",
+      "tick": 142400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "6bfd05d60aca0ea43255b727b2a412224c0f0b9c094508d8a37a39af3aadc24f"
+    },
+    {
+      "name": "stand-009",
+      "tick": 146400,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "088467fe02517431f23c6db6efd6eaaad1abb4a159c67b5793569ac39440021d"
+    },
+    {
+      "name": "trot-000",
+      "tick": 1392000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "3d4cd881b5d5e270adcbeaf7bee54fb09c7285c79a33c419922d45d18524337e"
+    },
+    {
+      "name": "trot-001",
+      "tick": 1396000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "5e18fa6e38cfe6d77d959b284e54892e95cb026630c4748be478cbbfc2c57874"
+    },
+    {
+      "name": "trot-002",
+      "tick": 1400000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "9c9d76f212705d066e32061f81a186c3971534dfcbef3db40e71bfb6cecfcdfd"
+    },
+    {
+      "name": "trot-003",
+      "tick": 1404000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "e9c36a24928198b6928c0b4a3e9597464e48f6818c09ac6d8361ddede021ce1a"
+    },
+    {
+      "name": "trot-004",
+      "tick": 1408000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "f22a5cb2acf551b70d0ffe6a75e2f75d21b5a1d9b31b7718360aad2e7334ed97"
+    },
+    {
+      "name": "trot-005",
+      "tick": 1412000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "64d3dc88dbbcecadb3c9393e91ea61187fd39c3e14510b837d083e7d53c69e98"
+    },
+    {
+      "name": "trot-006",
+      "tick": 1416000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "b004a886efcf92eab4c5574bce3bddbce621fa21eb1425f129e874d9413b7454"
+    },
+    {
+      "name": "trot-007",
+      "tick": 1420000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "9d32deb7b4ee44eca991e061c83b3ab4983b874926e2d596e21c9143800d6b8f"
+    },
+    {
+      "name": "trot-008",
+      "tick": 1424000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "ec10c8f9082eb8ec40ed3a53d001cde71ff8653f89e8ab9cbb02b3e04b7967d5"
+    },
+    {
+      "name": "trot-009",
+      "tick": 1428000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "df9fea5141828f4dd8c53d1eefca5826f3720ca479d90b061e8d7a468612f80a"
+    },
+    {
+      "name": "trot-010",
+      "tick": 1432000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "92a9f87a2540141cbb052b51666a50ca7d98418ed2daab7b0f08ebb8002e0be2"
+    },
+    {
+      "name": "trot-011",
+      "tick": 1436000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "04b16ca31cb9b6f0c1dcbe072ee0b943f115ad2d4796c77fc36fc741139a0085"
+    },
+    {
+      "name": "trot-012",
+      "tick": 1440000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "324db776de16830afc2b5a461c0863f0c73a664ca4a3e15463d6d67bfc4f63d2"
+    },
+    {
+      "name": "trot-013",
+      "tick": 1444000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "2a4079993563ae3b888b5d1dd65945d1669ce6ff6efce2973ba3faf73569218c"
+    },
+    {
+      "name": "trot-014",
+      "tick": 1448000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "a04d12eb68455670094a0e0a3a82eedda3dfc9b89d30b2495ab66c5bd0c459aa"
+    },
+    {
+      "name": "trot-015",
+      "tick": 1452000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "c59db046f186278caf8a6c24600199062db81cf7af743b89ba055d5dc1b6bd63"
+    },
+    {
+      "name": "trot-016",
+      "tick": 1456000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "536dca849126aa4601e389dd0c1e4fe0d7b423498190d3acd894bd6c3cf77d7f"
+    },
+    {
+      "name": "trot-017",
+      "tick": 1460000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "2f6fbbd2ceeb2e28d7bd68244ef16a8a909f99e75dae31af724ea23de7579eac"
+    },
+    {
+      "name": "walk-000",
+      "tick": 528000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "8afef0357d4f674fca12a1805978dc0255c9e2e884242400168b31a5874688a0"
+    },
+    {
+      "name": "walk-001",
+      "tick": 532000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "02db5b40bd62b791bd94d7b74583855f1a89a364f486b948c3586ecc0fe8ea67"
+    },
+    {
+      "name": "walk-002",
+      "tick": 536000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "2a52100860adbd1b43b686cd4d88036d613eef9a2005e68fbeb31d9c69fe9ada"
+    },
+    {
+      "name": "walk-003",
+      "tick": 540000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "0079a367d3d70e2db1730fac6409e48adc35a8f5eb0aca96b70dafb27ff462f8"
+    },
+    {
+      "name": "walk-004",
+      "tick": 544000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "36d36fa900bf2b382a0d6ec5d07a6c7a4a2a32aeb5ea29d288e63d7a77696430"
+    },
+    {
+      "name": "walk-005",
+      "tick": 548000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "f546af5704f8c5ac6464fd5d67fbd59e2b9789d1f2631c5bd599f009c3968654"
+    },
+    {
+      "name": "walk-006",
+      "tick": 552000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "0bf4928cd3695eb412cb95f1cae6f1a4eaa8715f6e507b82f6e2b512fa3a80bf"
+    },
+    {
+      "name": "walk-007",
+      "tick": 556000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "eafb7c3647280aa6c2f4e7972c820960b72c8e21b08036ec05bbcb3707856ae8"
+    },
+    {
+      "name": "walk-008",
+      "tick": 560000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "64de8f5544054bf45ef75f36860f19a90e0723d2fd6bac93f76ece57fb3285d9"
+    },
+    {
+      "name": "walk-009",
+      "tick": 564000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "31b29a240cd951d5def4fb37f3a30bc2aba56ef90e58c3ee757b403b95a3ed35"
+    },
+    {
+      "name": "walk-010",
+      "tick": 568000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "b98d036e95bf8085e4e2447211bc9acc8cd686734f79be89f459b665bf24d869"
+    },
+    {
+      "name": "walk-011",
+      "tick": 572000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "88e8385341541c1f20185bf377da555924ed2d8a0b1fe9d28adfce1421581666"
+    },
+    {
+      "name": "walk-012",
+      "tick": 576000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "a9865ed370aeeb3608e7b3713dfe7b8b02ff3afb97c8757dc11531d7bcaff7c7"
+    },
+    {
+      "name": "walk-013",
+      "tick": 580000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "d64b89408b8f61bf96cf87f691acd33cb18c1699f0f2b808b0438ce97e6901fa"
+    },
+    {
+      "name": "walk-014",
+      "tick": 584000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "84dc3f5a106c5b273d8cc768ab12cc1e83c4a86bda0d0cdb9170d3549ebfbc14"
+    },
+    {
+      "name": "walk-015",
+      "tick": 588000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "9b7c6c2113476e28a385e8bb19a23a5fc7d96e551a4c5467de90612196a3dd8d"
+    },
+    {
+      "name": "walk-016",
+      "tick": 592000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "bbde6601f3ca68bbf67fbcae794b9dc4371df27886ecac63c0cc63a14f07ef34"
+    },
+    {
+      "name": "walk-017",
+      "tick": 596000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "0ba898d462ee2d90f8faeef6a21639a668caaa813efb848b0db8471cbb07ccef"
+    },
+    {
+      "name": "walk-018",
+      "tick": 600000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "195f8cf37b0d2f1ade8d4704e21d7ff865a504bd6b734eb8fa7e42333be7c3c3"
+    },
+    {
+      "name": "walk-019",
+      "tick": 604000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "33ba1490eb34164929bcc1d8a18d60ed765f7a0689cdd031f13ed82e205847fd"
+    },
+    {
+      "name": "walk-020",
+      "tick": 608000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "efb2e73ea62c61c64dfb281168b3db47ee5c1f8e6507f60766ec7a99f5b51db6"
+    },
+    {
+      "name": "walk-021",
+      "tick": 612000,
+      "raster": [
+        128,
+        72
+      ],
+      "rgb8_sha256": "b9f798aa5df58b652c7d1f2eb67e68619ae5633cbbf652c0237e74b952c9deb3"
+    },
+    {
+      "name": "walk-three-quarter",
+      "tick": 1200000,
+      "raster": [
+        320,
+        180
+      ],
+      "rgb8_sha256": "11ec7fef09168832d628473441213952880275d41448b22d631ae675ff4c9d73"
+    }
+  ]
+}
