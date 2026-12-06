@@ -26,8 +26,10 @@ NW23_PLAN_ROLE = "nw23.native-comparison.v1"
 WHOLE_FILM_JOB = "windows-whole-film-proof"
 WHOLE_FILM_ROLE = "whole-film-signal.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
-WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
-WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
+WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "fixtures/section_loft/**", "tools/section_loft_proof.py", "tools/section_loft_witness.py", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
+SECTION_LOFT_INPUTS = ("fixtures/section_loft/**", "tools/section_loft*.py", "tests/test_nw29_section_loft.py",
+                       "tools/nw13_geometry.py", "tools/nw13_film.py", "tools/geometry_dag.py")
+WHOLE_FILM_PLAYER_INPUTS = SECTION_LOFT_INPUTS + ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
                             "tools/film_executable.py", "tools/film_pe.py",
                             "shaders/cube/**", "shaders/nw20/**",
                             "src/package/**", "src/player/**", "src/audio/**")
@@ -208,6 +210,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
               "nw23_comparison":comparison,"release_samples":film_samples,
+              "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS) for p in paths)),
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record

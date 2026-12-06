@@ -221,6 +221,7 @@ KNOWN_OPERATORS = {
     "nw.geom.box",
     "nw.geom.cylinder",
     "nw.geom.capsule",
+    "nw.geom.section_loft",
     "nw.geom.torus",
     "nw.geom.translate",
     "nw.geom.rotate",
@@ -366,6 +367,7 @@ OUTPUT_PORTS = {
     "nw.geom.box": {"out"},
     "nw.geom.cylinder": {"out"},
     "nw.geom.capsule": {"out"},
+    "nw.geom.section_loft": {"out"},
     "nw.geom.torus": {"out"},
     "nw.geom.translate": {"out"},
     "nw.geom.rotate": {"out"},
@@ -641,6 +643,7 @@ PORT_SPECS: dict[str, dict[str, dict[str, tuple[str, int, str]]]] = {
     "nw.geom.box": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.cylinder": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.capsule": {"outputs": {"out": ("geometry", 1, "logical")}},
+    "nw.geom.section_loft": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.torus": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.translate": {
         "inputs": {"child": ("geometry", 1, "logical")},
@@ -851,6 +854,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
         "half_height": {"kind": "float", "min": 0.0, "max": 1000000.0},
     },
+    "nw.geom.section_loft": {"sections": {"kind": "string"}},
     "nw.geom.torus": {
         "major_radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
         "minor_radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},

@@ -190,6 +190,7 @@
         "tests/test_nw15_*.py",
         "tools/film_*.py",
         "tools/geometry_dag.py",
+        "tools/section_loft.py",
         "tests/test_film_scene_scalability.py",
         "tests/test_geometry_dag_scale.py",
         "fixtures/film-scale/**",

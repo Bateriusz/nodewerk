@@ -258,6 +258,41 @@
       "semantics": "p/scale with Lipschitz correction"
     },
     {
+      "operator_id": "nw.geom.section_loft",
+      "operator_version": "1.0.0",
+      "kind": "primitive",
+      "parameters": {
+        "sections": {
+          "type": "string",
+          "encoding": "json-y-cx-cz-rx-rz"
+        }
+      },
+      "children": [
+        0,
+        0
+      ],
+      "reference_points": [
+        [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          -1.0
+        ],
+        [
+          [
+            1.0,
+            0.0,
+            0.0
+          ],
+          0.0
+        ]
+      ],
+      "contract_digest": "sha256:v1:19e72a820bd19d32487b7c49f81877af5926cb0c3491d6be8751b12fde9b41ee",
+      "semantics": "Capped monotone C1 closed elliptical sections on local Y"
+    },
+    {
       "operator_id": "nw.geom.smooth_union",
       "operator_version": "1.0.0",
       "kind": "csg",

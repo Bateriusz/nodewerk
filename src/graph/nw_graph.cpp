@@ -1736,6 +1736,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             {FloatParam("radius", 1.0, true, 0.000001, 1000000.0),
              FloatParam("half_height", 1.0, true, 0.0, 1000000.0)});
         geometry_leaf(
+            "nw.geom.section_loft", "Capped smooth closed elliptical section solid",
+            {StringParam("sections", "[[-1,0,0,1,1],[1,0,0,1,1]]")});
+        geometry_leaf(
             "nw.geom.torus", "Bounded torus signed-distance primitive",
             {FloatParam("major_radius", 1.0, true, 0.000001, 1000000.0),
              FloatParam("minor_radius", 0.25, true, 0.000001, 1000000.0)});

@@ -2001,6 +2001,21 @@ jobs:
         path: build/signal-proof/
         if-no-files-found: error
         retention-days: 7
+    - name: Verify the closed-section control on the ordinary Windows player
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja
+        exit $LASTEXITCODE
+    - name: Publish the verified closed-section EXE, independent NWP and receipt
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      uses: actions/upload-artifact@v4
+      with:
+        name: section-loft-control-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/section-loft-proof/
+        if-no-files-found: error
+        retention-days: 7
     - name: Acknowledge exact successful Signal proof
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof

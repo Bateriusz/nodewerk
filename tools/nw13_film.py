@@ -96,6 +96,8 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     for key,recipe in recipes.items():
         factor=math.prod(recipe["parameters"]["counts"]) if recipe["operator"]=="nw.geom.repeat" else 1
         weight=32 if recipe["operator"]=="nw.geom.displace" else 1
+        if recipe["operator"]=="nw.geom.section_loft":
+            weight=geometry.loft_profile(recipe["parameters"]).work
         field_costs[key]=weight+factor*sum(field_costs[child["id"]] for child in recipe["children"])
 
     # HLSL shades a clipped tile including the bloom halo. Count every
@@ -170,7 +172,7 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
             raise ValueError(f"{identifier}: expected a film geometry operator")
         parameters = {}
         for name, tokens in node.params.items():
-            if name == "axis":
+            if name in {"axis", "sections"}:
                 parameters[name] = tokens[0]
             elif name in {"offset", "scale", "spacing", "half_extents"}:
                 parameters[name] = [float(v) for v in tokens]
@@ -337,6 +339,8 @@ def _sdf(recipe, names, *, production=False):
     if op == "capsule":
         h = n(p["half_height"])
         return f"p.y-=clamp(p.y,-{h},{h});return length(p)-{n(p['radius'])};"
+    if op == "section_loft":
+        return geometry.loft_profile(p).hlsl(n)
     if op == "torus":
         return f"return length(float2(length(p.xz)-{n(p['major_radius'])},p.y))-{n(p['minor_radius'])};"
     if op == "translate":
