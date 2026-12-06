@@ -4,9 +4,9 @@ NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
 [original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
 as the structural reference. The authored half-open beat intervals and packed
 render targets are documented in the [29-interval work map](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7465418543).
-This editable draft is one stock Common composition with 13 scene sources,
-19 of those intervals, and one independently generated marker score. It ends
-at beat 200, tick 4,363,538 at 48 kHz (90.907 seconds). The complete demo is
+This editable draft is one stock Common composition with 14 scene sources,
+20 of those intervals, and one independently generated marker score. It ends
+at beat 216, tick 4,712,621 at 48 kHz (98.180 seconds). The complete demo is
 not implemented. There is no final audiovisual acceptance claim.
 
 ## Open or compile
@@ -22,9 +22,10 @@ python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytr
 
 The Windows command is the ordinary [whole-film build path](../../docs/whole-film-export.md).
 Linux can export to NWP, not link or play the Windows executable. The
-checkpoint was exported to NWP with Studio and the ordinary CLI, and
-verified with a reversible child edit. It has not been built or played
-on Windows or a physical RTX card.
+previous 19-cue checkpoint was exported to NWP with Studio and the ordinary
+CLI, and verified with a reversible child edit. The 20-cue increment has only
+source/structure and timing checks; compiler, Studio round-trip, CPU/native
+render and physical RTX validation have not been performed for it.
 
 ## Known gaps
 
@@ -38,6 +39,13 @@ on Windows or a physical RTX card.
 - Beats 184–200 link the original route's moving enclosure and separate
   foreground transform with independent stock panel geometry and three
   light roles. Actor geometry, texture passes and post are not included.
+- Beats 200–216 use the same source `fx8_scene` environment with an independent
+  fixed viewport and independent enclosure/foreground tracks from
+  [Splines 67–69](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3826-L3838)
+  and the [second render chain](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2204-L2234).
+  The existing neutral geometry and lights are reused; the tracks use linear
+  interpolation between source knots (not a qualified legacy spline evaluator).
+  The two Layer2D passes, Crashzoom, textures and character remain absent.
 - Held-up-vector windows approximate continuous camera roll; marker
   geometry and finite point proxies are not the original geometry or
   directional lighting. Projected material sampling, actor and pose,
