@@ -1,0 +1,591 @@
+{
+  "base": "c496d506a5c781a56355662e2b206c731ba213c0",
+  "cap": "three full-frame atlas masks plus existing small sigils fit 8 MiB; fourth full-frame mask would exceed it. Terminal bright panel is authored scene geometry, not a bypass, equivalence or generalized proposal.",
+  "clips": [
+    {
+      "beat_end": 48,
+      "beat_start": 0,
+      "child": "generation11",
+      "label": "Generation 11"
+    },
+    {
+      "beat_end": 64,
+      "beat_start": 48,
+      "child": "counterorbit",
+      "event_index": 1,
+      "event_op": 591,
+      "label": "Counter-orbit"
+    },
+    {
+      "beat_end": 80,
+      "beat_start": 64,
+      "child": "grid_cascade",
+      "event_index": 53,
+      "event_op": 1530,
+      "label": "Grid cascade"
+    },
+    {
+      "beat_end": 112,
+      "beat_start": 80,
+      "child": "red_wells",
+      "event_index": 4,
+      "event_op": 698,
+      "label": "Red wells"
+    },
+    {
+      "beat_end": 128,
+      "beat_start": 112,
+      "child": "interlock",
+      "event_index": 54,
+      "event_op": 1623,
+      "label": "Interlock"
+    },
+    {
+      "beat_end": 160,
+      "beat_start": 128,
+      "child": "tripod_array",
+      "event_index": 73,
+      "event_op": 1729,
+      "label": "Tripod array"
+    },
+    {
+      "beat_end": 208,
+      "beat_start": 160,
+      "child": "orbital_transit",
+      "event_index": 3,
+      "event_op": 828,
+      "label": "Orbital Transit"
+    },
+    {
+      "beat_end": 224,
+      "beat_start": 208,
+      "child": "long_runway",
+      "event_index": 9,
+      "event_op": 858,
+      "label": "Long Runway"
+    }
+  ],
+  "clock": "tick = ceil(beat*480000/23)",
+  "coverage": [
+    {
+      "end": 16,
+      "scene": "generation11 opening/life",
+      "start": 0,
+      "status": "authored continuous generation11 clip: editable pyramid/ribs, inertial camera hold, independent stateless flecks; original multiply fade and exact particle solver not reproduced"
+    },
+    {
+      "end": 40,
+      "scene": "wormhole/title overlap",
+      "start": 16,
+      "status": "existing ring/tangent and six independent title phase rows preserved on absolute source clock; original signed titles and exact Bend2 unresolved"
+    },
+    {
+      "end": 48,
+      "scene": "generation11/wormhole lead-out",
+      "start": 40,
+      "status": "authored without a camera cut: scale overshoot and collapse, emitter stops 44, ring retires 46, white ramp/hold/cross-cut release; source mesh/curve, black-multiply, and fade slope are not fidelity claims"
+    },
+    {
+      "end": 64,
+      "scene": "generation2",
+      "start": 48,
+      "status": "included unmodified middle .nwgraph; reference camera (camrot/campos), poundecho motion, material/flash/fade still outstanding"
+    },
+    {
+      "end": 80,
+      "scene": "cp1, roataiont1",
+      "start": 64,
+      "status": "included unmodified middle .nwgraph; original UV grids, rot1/camera trajectories and overlays outstanding"
+    },
+    {
+      "end": 112,
+      "scene": "generation4",
+      "start": 80,
+      "status": "included unmodified middle .nwgraph; source geometry/material/particle programs, camera and fade pending"
+    },
+    {
+      "end": 128,
+      "scene": "cp2a + alternating cp2b/c",
+      "start": 112,
+      "status": "included unmodified middle .nwgraph; CP2 camera and rotation splines, UV/material/particle branches and fades pending"
+    },
+    {
+      "end": 160,
+      "scene": "cp3a",
+      "start": 128,
+      "status": "included unmodified middle .nwgraph; full tetra mesh/camera splines, timed offset, surface content and fades pending"
+    },
+    {
+      "end": 208,
+      "scene": "generation6",
+      "start": 160,
+      "status": "authored Gen6 inward orbital racks, three editable traffic-lane proxies and source-bounded camera with next-cut white transition; exact geometry, particles, black fade and legacy flash color remain absent"
+    },
+    {
+      "end": 224,
+      "scene": "generation7",
+      "start": 208,
+      "status": "authored Gen7 continuous forward field, two 8-element banks, paired shadowed side conduits, procedural core proxy; terminal authored white card is a spatial wipe, not source saturated color effect."
+    },
+    {
+      "end": 288,
+      "scene": "generation8",
+      "start": 224,
+      "status": "inventory only; eye.jpg through material 356 on a thin separate plane in active viewport 924. Other source roads/lamps/traffic are independently authorable; neutral motif option requires separate explicit art/acceptance disposition. No replacement selected."
+    },
+    {
+      "end": 320,
+      "scene": "generation5 + generation9rt",
+      "start": 288,
+      "status": "unbuilt; producer 987\u2192983 with 128/256 squared targets before viewport 723 via Select725; materials 731/732 consume; real texel/copy semantics remain separate; 3 extra flashes"
+    },
+    {
+      "end": 352,
+      "scene": "generation9",
+      "start": 320,
+      "status": "unbuilt; viewports/camera/material evolution preceding wipe"
+    },
+    {
+      "end": 416,
+      "scene": "generation10 + tetras from 381",
+      "start": 352,
+      "status": "unbuilt; writer 1158 and material consumer, distinct from later switched 1209"
+    },
+    {
+      "end": 448,
+      "scene": "generation10b + tetras",
+      "start": 416,
+      "status": "unbuilt; switched writer 1209, texture self-alias branch conditional"
+    },
+    {
+      "end": 449,
+      "scene": "generation12, g10rttfinale, floortorus, cp4, life",
+      "start": 448,
+      "status": "late frozen-texture stock study only through 452; actual 512->1024 active pair, binding/retention separate"
+    },
+    {
+      "end": 512,
+      "scene": "generation12, floortorus/life, cp4 to 464, warning after 480",
+      "start": 449,
+      "status": "only frozen patch probe up to 452; remaining receiver animation, floor/CP4/lights, asset ownership; gated writers absent"
+    },
+    {
+      "end": 592,
+      "scene": "generation12 closing + endscroller",
+      "start": 512,
+      "status": "unbuilt; independently authored/cleared credit glyphs and scroll/early ending transition"
+    }
+  ],
+  "duration_ticks": 4674783,
+  "reference": "b9b6450921937993ee33c138ebab43a6faea788a",
+  "rights_focus": {
+    "caveat": "gen9rt structurally reachable through generation8 Select input 923, but its event remains inactive until b288; not a new [224,288) live-target dependency",
+    "chain": [
+      926,
+      925,
+      924,
+      922,
+      916,
+      908,
+      356,
+      335,
+      331
+    ],
+    "directory_license_git_blob": "41c9cd476525002a429d8676f91efc75624d19f9",
+    "interval": [
+      224,
+      288
+    ],
+    "license_boundary": "archive lists project files/music under CC BY-SA 3.0; eye.jpg is present, but no asset-specific creator/chain or separate reproduction authorization observed; no copy or derivative distributed",
+    "parallel_stock_scope": "roads and repeated corridors (917/919/912/913/920), moving GenScene traffic (904/905), animated camera and controlled lights can be authored with an explicit unfilled landmark slot; never silently place a chosen substitute.",
+    "pixel_role": "distinct wide/thin planar photographic layer (22.65\u00d722.65\u00d70.01 at z111.125) in color-add material, not needed by road and particle siblings. Adjacent camera z knots at source beats about 228.268 and 258.540 bracket plane depth; this does not prove pixel visibility",
+    "possible_original_route": "separately approved original geometric aperture/iris or opaque architectural landmark at same depth and cue, with authored procedural lines and no imported image/trace; label material departure and do not call it reference fidelity",
+    "possible_precise_route": "confirm asset-specific authority and owner scope, then compare this independent flat material role at asynchronous source clock points, retaining no original pixels in product",
+    "source_eye_git_blob": "167b54938a0ee48cf45665b5df4dc8035306d293"
+  },
+  "score_sha256": "2cbd56665f1379c670d30872c316a4b2fd539e745c649b0b830078e79eeaff96",
+  "source_gate_phases": [
+    [
+      0.0,
+      4.0,
+      [
+        530,
+        1465,
+        1466,
+        1468,
+        1471
+      ]
+    ],
+    [
+      4.0,
+      8.0,
+      [
+        530,
+        1465,
+        1466,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      8.0,
+      16.0,
+      [
+        1465,
+        1466,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      16.0,
+      19.0,
+      [
+        525,
+        540,
+        1465,
+        1466,
+        1467,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      19.0,
+      20.0,
+      [
+        525,
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      20.0,
+      22.0,
+      [
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      22.0,
+      23.0,
+      [
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      23.0,
+      28.0,
+      [
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1469,
+        1471
+      ]
+    ],
+    [
+      28.0,
+      34.0,
+      [
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1471
+      ]
+    ],
+    [
+      34.0,
+      36.0,
+      [
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1471
+      ]
+    ],
+    [
+      36.0,
+      38.0,
+      [
+        540,
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1471
+      ]
+    ],
+    [
+      38.0,
+      40.0,
+      [
+        541,
+        1465,
+        1466,
+        1467,
+        1468,
+        1471
+      ]
+    ],
+    [
+      40.0,
+      42.0,
+      [
+        1465,
+        1466,
+        1467,
+        1468,
+        1471
+      ]
+    ],
+    [
+      42.0,
+      44.0,
+      [
+        526,
+        1465,
+        1466,
+        1467,
+        1468,
+        1471
+      ]
+    ],
+    [
+      44.0,
+      46.0,
+      [
+        526,
+        1465,
+        1467,
+        1471
+      ]
+    ],
+    [
+      46.0,
+      48.0,
+      [
+        526,
+        1465,
+        1471
+      ]
+    ],
+    [
+      48.0,
+      52.0,
+      [
+        525,
+        591
+      ]
+    ],
+    [
+      160.0,
+      162.0,
+      [
+        524,
+        790,
+        791,
+        792,
+        827
+      ]
+    ],
+    [
+      162.0,
+      200.0,
+      [
+        790,
+        791,
+        792,
+        827
+      ]
+    ],
+    [
+      200.0,
+      208.0,
+      [
+        526,
+        790,
+        791,
+        792,
+        827
+      ]
+    ],
+    [
+      208.0,
+      210.0,
+      [
+        525,
+        853,
+        857
+      ]
+    ],
+    [
+      210.0,
+      221.0,
+      [
+        853,
+        857
+      ]
+    ],
+    [
+      221.0,
+      223.0,
+      [
+        526,
+        853,
+        857
+      ]
+    ],
+    [
+      223.0,
+      224.0,
+      [
+        526,
+        853,
+        857
+      ]
+    ],
+    [
+      224.0,
+      228.0,
+      [
+        331,
+        525,
+        924
+      ]
+    ],
+    [
+      228.0,
+      286.0,
+      [
+        331,
+        924
+      ]
+    ],
+    [
+      286.0,
+      288.0,
+      [
+        331,
+        526,
+        924
+      ]
+    ]
+  ],
+  "titles": [
+    {
+      "asset": "author_marks.json",
+      "end": 459131,
+      "fi": 1.0,
+      "fo": 1.0,
+      "layer": "bright_trace",
+      "name": "bright_trace_rise",
+      "start": 396522
+    },
+    {
+      "asset": "author_marks.json",
+      "end": 751305,
+      "fi": 0.0,
+      "fo": 1.0,
+      "layer": "bright_trace",
+      "name": "bright_trace_hold",
+      "start": 459131
+    },
+    {
+      "asset": "author_marks.json",
+      "end": 834783,
+      "fi": 0.0,
+      "fo": 0.0,
+      "layer": "bright_trace",
+      "name": "bright_trace_return",
+      "start": 751305
+    },
+    {
+      "asset": "author_marks.json",
+      "end": 417392,
+      "fi": 1.0,
+      "fo": 1.0,
+      "layer": "dark_trace_proxy",
+      "name": "dark_trace_proxy_rise",
+      "start": 333914
+    },
+    {
+      "asset": "author_marks.json",
+      "end": 709566,
+      "fi": 0.0,
+      "fo": 1.0,
+      "layer": "dark_trace_proxy",
+      "name": "dark_trace_proxy_hold",
+      "start": 417392
+    },
+    {
+      "asset": "author_marks.json",
+      "end": 793044,
+      "fi": 0.0,
+      "fo": 0.0,
+      "layer": "dark_trace_proxy",
+      "name": "dark_trace_proxy_return",
+      "start": 709566
+    },
+    {
+      "asset": "white_flash.json",
+      "end": 417392,
+      "fi": 0,
+      "fo": 0,
+      "layer": "uniform_screen_white",
+      "name": "flash_opening_release",
+      "start": 333914
+    },
+    {
+      "asset": "white_flash.json",
+      "end": 1085218,
+      "fi": 0.39999808333652775,
+      "fo": 0.6000019166634722,
+      "layer": "uniform_screen_white",
+      "name": "flash_cross_cut",
+      "start": 876522
+    },
+    {
+      "asset": "white_flash.json",
+      "end": 4382609,
+      "fi": 0.8,
+      "fo": 0.8,
+      "layer": "uniform_screen_white",
+      "name": "white_transit_to_runway",
+      "start": 4173914
+    }
+  ]
+}
