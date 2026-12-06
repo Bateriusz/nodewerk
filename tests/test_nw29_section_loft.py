@@ -334,3 +334,64 @@ def test_metric_step_resolves_near_contact_at_the_selected_ray_range():
     loft.prepare_scene({'solid':copy.deepcopy(r)},copy.deepcopy(sc),.0008,15)
     with pytest.raises(ValueError,match='transformed ray interval'):
         loft.prepare_scene({'solid':copy.deepcopy(r)},copy.deepcopy(sc),.0008,150)
+
+
+def test_live_composition_roundoff_is_bounded_by_geometry_not_parent_count(tmp_path):
+    import section_loft_delivery as d
+    parent,report=d.rejected_source(tmp_path,d.COMPOSED_CHAIN)
+    child=parent.parent/'vessel.nwgraph'
+    _,old_errors=compiler.parse_graph_text(child.read_text())
+    assert report['diagnostic']=='invalid_geometry_precision' and any('composed inverse' in e['message'] for e in old_errors)
+    # Reproduce the evaluator's authored translation and the wrong rounded
+    # GPU chain at tick 0. A nominally tiny per-term error can move the ray
+    # outside the exact ellipse (> the original epsilon) after cancellation.
+    acc=4.
+    for _ in range(256):acc=loft.f32(acc+loft.f32(1e-7))
+    assert loft.f32(acc-4)==0 and 256e-7-1.3e-5>1e-5
+    # Same 258 objects, same live curves and same world trajectory. Move the
+    # equal and opposite root/leaf shifts to zero to eliminate cancellation.
+    doc,_=compiler.parse_graph_text(child.read_text());n=doc.nodes['film']
+    scene=json.loads(n.params['scene'][0]);scene['objects'][0]['transform']['position']=[0,0,0]
+    scene['objects'][1]['transform']['position']=[0,0,0]
+    n.params['scene']=[json.dumps(scene,separators=(',',':'),sort_keys=True)]
+    obj=child.read_text().splitlines();i=next(i for i,v in enumerate(obj) if v.startswith('  param scene '))
+    obj[i]='  param scene '+json.dumps(n.params['scene'][0]);child.write_text('\n'.join(obj)+'\n')
+    c=compiler.load_graph(child);node,=compiler._reachable_shader_roots(c)
+    oracle=film.FrameOracle(c,node);rgba,depth,_=oracle.sample(0,(959,539,960,540))
+    assert .145<depth[0]<.15 and rgba[1]>.09
+    import nw20_composition
+    assert len(nw20_composition.read(compiler.load_graph(parent)).clips)==2
+    # The original remote +/-4 endpoints are also safe when *truly* static:
+    # stock production contract folds the affine chain in compiler precision.
+    scene['objects'][0]['transform']['position']=[-4,0,0]
+    scene['objects'][1]['transform']['position']=[4,0,0]
+    for carrier in scene['objects'][2:]:
+        carrier['transform']={'position':carrier.pop('tracks')[0]['keys'][0]['value']}
+    obj[i]='  param scene '+json.dumps(json.dumps(scene,separators=(',',':'),sort_keys=True));child.write_text('\n'.join(obj)+'\n')
+    c=compiler.load_graph(child);node,=compiler._reachable_shader_roots(c)
+    rgba,depth,_=film.FrameOracle(c,node).sample(0,(959,539,960,540))
+    assert .145<depth[0]<.15 and rgba[1]>.09
+
+
+def test_mixed_affine_error_bound_includes_nonfused_binary32_dots():
+    import nw13_scene as sc
+    from nw13_render import invert_matrix
+    rng=random.Random(38403)
+    def mul32(a,b):
+        def dot(row,col):
+            value=0.
+            for x,y in zip(row,col):value=loft.f32(value+loft.f32(x*y))
+            return value
+        return [[dot(row,col) for col in zip(*b)] for row in a]
+    for _ in range(32):
+        factors=[];src={}
+        for i in range(5):
+            pos=tuple(rng.uniform(-2,2) for _ in range(3));rot=tuple(rng.choice((0.,rng.uniform(-65,75))) for _ in range(3))
+            scale=tuple(rng.choice((1.,rng.uniform(.55,1.8))) for _ in range(3));key=str(i)
+            src[key]={'id':key,'parent':str(i-1) if i else None,'transform':{'position':pos,'rotation':rot,'scale':scale}}
+            m=invert_matrix(sc.transform_matrix(pos,rot,scale));factors.append([[loft.f32(x) for x in row] for row in m])
+        a=b=factors[-1]
+        for x in reversed(factors[:-1]):a=loft._mat(a,x);b=mul32(b,x)
+        world=sc.transform_point(invert_matrix(a),(.3,-.4,.15))
+        diff=math.dist(sc.transform_point(a,world),sc.transform_point(b,world))
+        assert diff<=loft._component_error(src['4'],src,{},1.,1.,False)

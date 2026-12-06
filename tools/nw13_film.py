@@ -200,7 +200,8 @@ def section_scene_inputs(document,root):
     settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
     if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
         geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
-                                            float(settings["rendering"]["max_distance"]))
+                                            float(settings["rendering"]["max_distance"]),
+                                            packed_static=settings["rendering"].get("work_profile")=="production-v1")
     return tree,recipes,settings,scene_doc
 
 

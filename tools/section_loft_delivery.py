@@ -126,7 +126,8 @@ def capture(directory,exe,reader):
 EDGE_TICKS={'taper':(0,7200),'offset':(0,),'thin-offset':(0,7200)}
 LONG_SLOPE='long-slope'
 TRANSFORM_SCALE='transformed-scale'
-REJECTED=(LONG_SLOPE,TRANSFORM_SCALE)
+COMPOSED_CHAIN='composed-chain'
+REJECTED=(LONG_SLOPE,TRANSFORM_SCALE,COMPOSED_CHAIN)
 EDGE_PIXELS=tuple((x,y) for y in (527,539,552) for x in (941,959,978))
 
 
@@ -145,6 +146,19 @@ def edge_source(child,case):
         rows=[[0,0,0,.01,.5],[1,0,0,.01,.5]]
         scene['objects'][0]['transform']={'scale':[2**-16,1,1]}
         views=(([2,.5,0],[0,.5,0]),([0,.5,2],[0,.5,0]))
+    elif case==COMPOSED_CHAIN:
+        rows=[[0,0,0,1.3e-5,.002],[.02,0,0,1.3e-5,.002]]
+        scene['bounds']={'minimum':[-6]*3,'maximum':[6]*3}
+        vessel=scene['objects'][0];vessel.update(parent='joint_256',transform={'position':[-4,0,0]})
+        scene['objects'].append(dict(id='fixed_root',geometry='marker',material='celadon',transform={'position':[4.,0,0]}))
+        parent='fixed_root'
+        for i in range(1,257):
+            name=f'joint_{i:03d}';track={'channel':'transform.position','value_type':'vec3','keys':[
+                {'tick':0,'value':[-1e-7,0,0],'interpolation':'linear'},
+                {'tick':9599,'value':[-1.2e-7,0,0],'interpolation':'linear'}]}
+            scene['objects'].append(dict(id=name,geometry='marker',material='celadon',parent=parent,tracks=[track]));parent=name
+        views=[([-2.56e-5,.01,.15],[1.4225748022054386e-5,.009960174251977946,0])]*2
+        for shot in cameras:shot['projection']['far']=.2
     elif case==LONG_SLOPE:
         rows=[[-65536,-65536,0,.015625,.015625],[65536,65536,0,.015625,.015625]]
         views=(([2,0,0],[0,0,0]),([0,0,2],[0,0,0]))
@@ -155,6 +169,14 @@ def edge_source(child,case):
     def replace(name,value):
         i,=[i for i,line in enumerate(lines) if line.startswith('  param '+name+' ')]
         lines[i]='  param '+name+' '+value
+    if case==COMPOSED_CHAIN:
+        production=json.loads(node.params['production'][0]);production['rendering'].update(epsilon=1e-5,max_distance=.22,max_steps=32)
+        replace('production',json.dumps(json.dumps(production,separators=(',',':'),sort_keys=True)))
+        idx=lines.index('  input geometry vessel_sections.out');lines[idx]='  input geometry library.out'
+        lines.extend(('node marker_base nw.geom.sphere@1.0.0 frequency=initialization','  param radius 0.0002',
+                      'node marker nw.geom.translate@1.0.0 frequency=initialization','  input child marker_base.out',
+                      '  param offset 0 0 -3','node library nw.geom.union@1.0.0 frequency=initialization',
+                      '  input a vessel_sections.out','  input b marker.out'))
     replace('sections',json.dumps(rows,separators=(',',':')))
     replace('scene',json.dumps(json.dumps(scene,separators=(',',':'),sort_keys=True)))
     child.write_text('\n'.join(lines)+'\n',encoding='utf-8',newline='\n')

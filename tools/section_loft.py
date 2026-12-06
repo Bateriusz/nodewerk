@@ -259,6 +259,138 @@ def _axis_scale_range(obj):
     return lo,hi
 
 
+def _varies_from(obj, name, identity):
+    tracks=(t for t in obj.get('tracks',[]) if t['channel']=='transform.'+name)
+    values=[obj.get('transform',{}).get(name,identity)]
+    values.extend(k['value'] for t in tracks for k in t['keys'])
+    return any(tuple(v)!=identity for v in values)
+
+
+def _composition_error(linears,translations,inv,bias,near_world):
+    """Extra absolute position error of Common's child-to-root matrix multiplies.
+
+    Compare identical binary32 local factors composed exactly vs on the GPU.
+    ||fl(AB)-AB||₂ <= 3 γ₃ ||A||₂ ||B||₂ since each 3-term dot has γ₃
+    componentwise error and ||abs A||₂ <= sqrt(3)||A||₂. The analogous
+    3-term matrix-vector plus existing offset is bounded by sqrt(3) γ₄.
+    Products with an identity linear part and additions of zero are exact.
+    Nonnegative magnitude majorants avoid assuming cancellation at any depth.
+    Fully static chunks can fold more operations than we charge; this upper
+    bound also covers the unfolded generic single-scene path.
+    """
+    u=2.**-24
+    g3=3*u/(1-3*u);g4=4*u/(1-4*u)
+    # Multiplicative relative error with cancellation-safe expm1 near zero.
+    a=max(0,linears-1)*math.log1p(3*g3)
+    # One rotated displacement may use a dot even if it is the only one.
+    b=a+(translations*math.log1p(math.sqrt(3)*g4) if linears else
+         max(0,translations-1)*math.log1p(u))
+    if max(a,b)>700:return math.inf
+    return math.expm1(a)*inv*near_world+math.expm1(b)*bias
+
+
+def _mat(A,B):
+    return [[sum(a*b for a,b in zip(row,col)) for col in zip(*B)] for row in A]
+
+
+def _axis_ranges(obj,prop,default,interval=None):
+    tr=obj.get('transform',{})
+    track=next((t for t in obj.get('tracks',[]) if t['channel']=='transform.'+prop),None)
+    if interval is not None and track:
+        from film_scene_table import _track_segment,_blend_segment_ranges
+        packed=[(k['tick'],*map(f32,k['value']),('linear','step','smoothstep').index(k.get('interpolation','linear'))) for k in track['keys']]
+        a,b=interval;seg,end=_track_segment(default,0,len(packed),a,packed.__getitem__)
+        if b>end:raise ValueError('invalid section precision time partition')
+        return _blend_segment_ranges(seg,a,b)
+    rows=[tuple(f32(v) for v in k['value']) for k in track['keys']] if track else [tuple(tr.get(prop,default))]
+    return list(zip(map(min,zip(*rows)),map(max,zip(*rows))))
+
+
+def _local_factors(obj,interval=None):
+    ar=_axis_ranges(obj,'rotation',(0,0,0),interval);pr=_axis_ranges(obj,'position',(0,0,0),interval);sc=_axis_ranges(obj,'scale',(1,1,1),interval)
+    eye=[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]
+    # Absolute rotation matrix and structural 'this term is exactly +/-1'
+    # flags. A rotation about one axis leaves that same basis axis unchanged.
+    R=eye; exact=[[v==1 for v in row] for row in eye];u=2.**-24
+    for axis,(l,h) in enumerate(ar):
+        if l==h==0:continue
+        # sin/cos interval upper bounds. The padding covers angle conversion,
+        # interpolator overshoot, and the DXIL sincos local-unit allowance.
+        pad=64*u*(1+max(abs(l),abs(h)))
+        def top(a,b,phase):
+            a,b=math.radians(a-pad),math.radians(b+pad)
+            if math.ceil((a-phase)/math.pi)<=math.floor((b-phase)/math.pi):return 1+16*u
+            return min(1.,max(abs(math.cos(a-phase)),abs(math.cos(b-phase))))+16*u
+        co=top(l,h,0.);si=top(l,h,math.pi/2)
+        X=[r[:] for r in eye];j,k=[i for i in range(3) if i!=axis];X[j][j]=X[k][k]=co;X[j][k]=X[k][j]=si
+        Y=_mat(X,R);e=[[not any(X[i][k] and R[k][j] for k in range(3) if k!=axis) and i==axis and exact[axis][j] for j in range(3)] for i in range(3)]
+        R=[[min(q,1+48*u) for q in row] for row in Y];exact=e
+    if obj.get('tracks'):
+        scale_min=[abs(lo) if lo==hi else None for lo,hi in sc]
+        # Use the same binary32 interpolation/terminal bounds as the fast test.
+        minimum,maximum=_axis_scale_range(obj)
+    else:
+        scale_min=[abs(f32(a)) for a,_ in sc];minimum=min(scale_min);maximum=max(scale_min)
+    inv=[];unit=[];fwd=[]
+    for i in range(3):
+        lo=scale_min[i] or minimum; inv.append([R[j][i]/lo for j in range(3)])
+        unit.append([e and sc[i][0]==sc[i][1] and abs(sc[i][0])==1 for e in [exact[j][i] for j in range(3)]])
+        fwd.append([R[i][j]*(abs(sc[j][0]) if sc[j][0]==sc[j][1] else maximum) for j in range(3)])
+    P=[max(abs(a),abs(b))*(1+32*u) if a!=b else abs(a) for a,b in pr]
+    for i in range(3):
+        inv[i]=[x if u1 else x*(1+4*u) for x,u1 in zip(inv[i],unit[i])]
+        inv[i].append(sum(inv[i][j]*P[j] for j in range(3))*(1+8*u));unit[i].append(False)
+    return inv+[[0,0,0,1]],unit+[[False,False,False,True]],fwd,P
+
+
+def _component_error(obj,indexed,cache,radius,lip,direct,interval=None):
+    """Tighter fallback for real sparse chains; compute in the runtime's leaf-first order.
+
+    Track structural zeros/units (never infer exactness from an interval that
+    happens to contain 1). A k-term dot has γ_k componentwise backward error;
+    if every multiplication is exact its k-1 additions alone may round.
+    """
+    u=2.**-24;aff=[];current=obj;W=[radius]*3
+    while current is not None:
+        i=(current['id'],interval)
+        if i not in cache:cache[i]=_local_factors(current,interval)
+        M,U,F,P=cache[i];aff.append((M,U));W=[P[i]+sum(F[i][j]*W[j] for j in range(3)) for i in range(3)]
+        current=indexed.get(current.get('parent'))
+    M,U=aff[0];E=[[0.]*4 for _ in range(4)]
+    for N,V in aff[1:]:
+        R=_mat(M,N);T=[[False]*4 for _ in range(4)];Z=_mat(E,N)
+        for i in range(3):
+            for j in range(4):
+                terms=[k for k in range(4) if M[i][k] and N[k][j]]
+                if not terms:continue
+                exactmul=all(U[i][k] or V[k][j] for k in terms)
+                n=len(terms)-int(exactmul);gamma=n*u/(1-n*u)
+                Z[i][j]+=gamma*(R[i][j]+Z[i][j])
+                T[i][j]=len(terms)==1 and all(U[i][k] and V[k][j] for k in terms)
+        T[3][3]=True;M,U,E=R,T,Z
+    upper=[sum(row[i]*W[i] for i in range(3))+row[3] for row in E[:3]]
+    if direct:
+        # Ellipse signed distance is 1-Lipschitz horizontally. Y moves each
+        # center/radius at most sqrt(L²-1), or a unit cap plane. Keep direction
+        # instead of charging the worst axial derivative to lateral error.
+        axial=math.sqrt(max(0.,lip*lip-1.))
+        return max(upper[1],math.hypot(upper[0],upper[2])+axial*upper[1])
+    return math.hypot(*upper)*lip
+
+
+def _temporal_certificate(obj,indexed,cache,radius,lip,direct,budget):
+    # The same action tick is used by every parent. Don't combine the largest
+    # translation at one edit key with an unrelated rotation from another.
+    starts={0};p=obj
+    while p is not None:
+        for track in p.get('tracks',[]):
+            for k in track['keys']:starts.update((k['tick'],min(0xffffffff,k['tick']+1)))
+        p=indexed.get(p.get('parent'))
+    pivots=sorted(starts)
+    intervals=[(a,b-1) for a,b in zip(pivots,pivots[1:])]+[(pivots[-1],pivots[-1])]
+    return all(_component_error(obj,indexed,cache,radius,lip,direct,pair)<=budget for pair in intervals)
+
+
 def _ray_frame(obj,indexed,memo):
     """World magnification, frame origin and inverse displacement/norm envelopes."""
     parents=[];visited=set();p=obj
@@ -266,7 +398,7 @@ def _ray_frame(obj,indexed,memo):
         if p['id'] in visited:raise ValueError('cyclic section object hierarchy')
         visited.add(p['id']);parents.append(p)
         p=indexed.get(p.get('parent')) if p.get('parent') is not None else None
-    scale,at,inv,bias=memo[p['id']] if p is not None else (1.,0.,1.,0.)
+    scale,at,inv,bias,linears,translations,live=memo[p['id']] if p is not None else (1.,0.,1.,0.,0,0,False)
     for parent in reversed(parents):
         lo,hi=_axis_scale_range(parent)
         motion=[parent.get('transform',{}).get('position',(0.,0.,0.))]
@@ -274,11 +406,14 @@ def _ray_frame(obj,indexed,memo):
         pos=max(math.hypot(*v) for v in motion)
         if not (math.isfinite(hi) and 0<lo<=hi):raise ValueError('section precision exceeds the selected hit epsilon under a singular scale interval')
         at+=scale*pos;scale*=hi;inv/=lo;bias=(bias+pos)/lo
-        memo[parent['id']]=scale,at,inv,bias
-    return scale,at,inv,bias
+        linears+=(_varies_from(parent,'rotation',(0.,0.,0.)) or _varies_from(parent,'scale',(1.,1.,1.)))
+        translations+=pos>0
+        live=live or bool(parent.get('tracks'))
+        memo[parent['id']]=scale,at,inv,bias,linears,translations,live
+    return scale,at,inv,bias,linears,translations,live
 
 
-def prepare_scene(recipes,scene,epsilon,max_distance=None):
+def prepare_scene(recipes,scene,epsilon,max_distance=None,*,packed_static=False):
     """Numerical normalization of a direct standalone section solid; source nodes stay editable.
 
     When an unsafe offset belongs only to directly rendered translation-only
@@ -349,7 +484,7 @@ def prepare_scene(recipes,scene,epsilon,max_distance=None):
     checked_transforms=set()
     # Traverse only ancestors that really contain the leaf. Unrelated stock
     # geometry is not subject to this operator's precision contract.
-    box_cache={};contains={};frames={};root_shape={}
+    box_cache={};contains={};frames={};root_shape={};factor_cache={}
     for o in objects:
         g=o.get('geometry')
         if not by_root.get(g):continue
@@ -374,7 +509,7 @@ def prepare_scene(recipes,scene,epsilon,max_distance=None):
             # origin, even after its slab intersection. Bound the binary32
             # distance scale, affine origin and p=origin+direction*t for
             # any ray reaching this instance (primary, shadow or reflection).
-            scale,at,inv,bias=_ray_frame(o,indexed,frames)
+            scale,at,inv,bias,linears,translations,live=_ray_frame(o,indexed,frames)
             if g not in root_shape:
                 box=bounds_node(recipes[g]).expanded(4*epsilon)
                 radius=math.hypot(*(max(abs(a),abs(b)) for a,b in zip(box.minimum,box.maximum)))
@@ -390,3 +525,15 @@ def prepare_scene(recipes,scene,epsilon,max_distance=None):
             if (not math.isfinite(envelope) or envelope>epsilon/2 or
                     spacing*lip>=.95*epsilon):
                 raise ValueError(f"{g}: section precision exceeds the selected hit epsilon for the transformed ray interval; reduce ray distance, center the frame, or bake object scale into local geometry")
+            # Production frameAt reads a single precontracted binary32 affine
+            # when the entire path is static. Its narrowing and final matvec
+            # are already in the origin envelope above; it performs no chain
+            # multiplies in the shader. An unrelated animated descendant does
+            # not introduce a multiply in this instance's own static path.
+            if packed_static and not live:continue
+            chain=_composition_error(linears,translations,inv,bias,at+scale*radius)*lip
+            budget=epsilon-allowance-envelope
+            if chain>budget:
+                chain=min(chain,_component_error(o,indexed,factor_cache,radius,lip,recipes[g]['operator']==OP))
+            if (not math.isfinite(chain) or chain>budget) and not _temporal_certificate(o,indexed,factor_cache,radius,lip,recipes[g]['operator']==OP,budget):
+                raise ValueError(f"{g}: section precision exceeds the selected hit epsilon in composed inverse transform; center the editable frame or regroup its live transforms")
