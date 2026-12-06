@@ -39,7 +39,10 @@ inline bool ValidMediaTail(std::span<const std::uint8_t> tail, bool content) noe
         const double coefficient=(std::max)({sigma,v[11],v[12],v[13]});
         const double velocity=(std::max)({std::abs(v[16]),std::abs(v[17]),std::abs(v[18])});
         const double drift=double(duration)/48000.*velocity;
-        if((std::max)({std::abs(v[0]),std::abs(v[1]),std::abs(v[2]),outer,h})>limit ||
+        const double world=(std::max)({std::abs(v[0]),std::abs(v[1]),std::abs(v[2])});
+        const double resolution=(world+(outer+h)+distance)*0x1p-19;
+        if((std::max)({world,outer,h})>limit ||
+           (std::min)(outer-inner,h)<resolution || (inner!=0. && inner<resolution) ||
            std::abs(axis-1.)>0x1p-20 || inner<0. || inner>=outer || outer-inner<outer*0x1p-21 ||
            (std::min)(outer,h)<0x1p-60 || v[9]<=0. || sigma<0. || v[11]<0. || v[12]<0. || v[13]<0. ||
            freq<0. || strength<0. || strength>1. || coefficient==0. || (freq==0. && (strength!=0. || velocity!=0.)) ||

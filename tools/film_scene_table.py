@@ -435,7 +435,7 @@ def validate(data):
     if ver==1:
         if at!=len(data): return False
     elif ver==4:
-        from film_media import valid_tail
+        from film_media_wire import valid_tail
         if not valid_tail(data,at): return False
     else:
         from film_heightfield import scalar_map_end

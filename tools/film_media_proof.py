@@ -32,12 +32,38 @@ def source():
     return scene
 
 
+def stress_source():
+    """Disjoint high-HDR and thin-but-resolved media in one stock readback."""
+    graph=source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"]=[
+        dict(id="bright",kind="tapered_annulus",center=[-1.6,0,-1],axis=[0,0,1],
+             inner_radius=0,outer_radius=.48,half_height=.25,
+             density=.77,absorption=0,emission=[3e17,0,0]),
+        dict(id="resolved-thin",kind="tapered_annulus",center=[.85,0,-2],axis=[0,0,1],
+             inner_radius=0,outer_radius=.4,half_height=.0002,
+             density=1,absorption=0,emission=[0,0,5000]),
+    ]
+    p["effects"]["tonemap"]=dict(operator="reinhard",exposure=1,gamma=2.2)
+    d=json.loads(node.params["scene"][0])
+    shot=d["cameras"][0]["shots"][0]
+    del shot["position_track"]
+    shot["position"]=[0,0,-4]
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    node.params["scene"]=[json.dumps(d,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+STRESS_PROBES={"sky":(4,4),"finite-reinhard":(74,27),"resolved-thin":(15,27)}
+
+
 def _pixel(image,x,y):
     i=4*(y*SIZE[0]+x)
     return image[i:i+4]
 
 
-def compare_cpu(graph):
+def compare_cpu(graph,ticks=TICKS,points=None):
     wet=film.FrameOracle(graph,graph.nodes["film"])
     dry_doc=deepcopy(graph)
     root=dry_doc.nodes["film"]
@@ -46,18 +72,18 @@ def compare_cpu(graph):
     root.params["production"]=[json.dumps(p)]
     dry=film.FrameOracle(dry_doc,root)
     result=[]
-    for tick in TICKS:
+    for tick in ticks:
         work=film_media.Work()
         a,z,_=wet.sample(tick,media_work=work)
         b,z_base,_=dry.sample(tick)
         if z!=z_base or not 0<work.intersecting_rays<work.rays or work.steps<=work.occupied_segments:
             raise ValueError("the reference did not preserve opaque depth or exercise skip and sampling")
         probes={}
-        for name,(x,y) in PROBES.items():
+        for name,(x,y) in (PROBES if points is None else points).items():
             va,vb=_pixel(a,x,y),_pixel(b,x,y)
             probes[name]={"xy":[x,y],"media_rgb":va[:3],"plain_rgb":vb[:3],
                           "opaque_first_depth":z[y*SIZE[0]+x] if math.isfinite(z[y*SIZE[0]+x]) else None}
-        if (probes["sky"]["media_rgb"]!=probes["sky"]["plain_rgb"] or
+        if points is None and (probes["sky"]["media_rgb"]!=probes["sky"]["plain_rgb"] or
                 max(abs(a-b) for a,b in zip(probes["foreground"]["media_rgb"],
                     probes["foreground"]["plain_rgb"],strict=True))<.25 or
                 probes["off-axis"]["opaque_first_depth"] is None):
@@ -66,7 +92,7 @@ def compare_cpu(graph):
     return result
 
 
-def native(root,template,dxc):
+def _native_arm(root,template,dxc,graph,*,build,ticks,points=None):
     """Use the existing pinned Common executable, D3D12 software allowed."""
     import nw13_artifact_measure as measure
     from nw13_evidence import smoke_observation
@@ -74,26 +100,27 @@ def native(root,template,dxc):
     import nw08_editor
 
     root.mkdir()
-    graph=source()
     path=root/"bounded-media.nwgraph"
     path.write_text(nw08_editor.emit_graph_text(graph),encoding="utf-8",newline="\n")
     # Read saved source again: native export and independent CPU reference
     # consume the same ordinary bytes, not a harness-specific shader.
     graph=compiler.load_graph(path)
-    c=compare_cpu(graph)
+    c=compare_cpu(graph,ticks=ticks,points=points)
     setup=time.perf_counter()
-    exported=measure._export(path,root/"export",root/"build",template,dxc)
+    exported=measure._export(path,root/"export",build,template,dxc)
     export_time=time.perf_counter()-setup
     a=exported.artifacts[nwp_package.COMMON_PROFILE_ID]
     exe=(root/"export"/a.executable_name).resolve()
     pipeline=[(i,op.operands[3].value) for i,op in enumerate(a.package.frame) if op.opcode=="frame.dispatch"]
     report=[]
-    for (_,_,expected),tick in zip(c,TICKS,strict=True):
+    for (_,_,expected),tick in zip(c,ticks,strict=True):
         target=root/f"tick-{tick:06d}.rgba32f"
         obs=smoke_observation(str(exe),["--tick",str(tick),"--headless","--allow-software-adapter",
              "--gpu-stage-profile","--film-capture",str(target.resolve())],timeout=90,failure_trace=True)
         if obs["status"]!="pass":
             raise ValueError(f"native media readback failed at tick {tick}: {obs}")
+        # _read_capture validates finiteness of every RGBA word, not only
+        # of the highlighted HDR and thin-volume witness pixels below.
         raw,_=measure._read_capture(target,SIZE)
         profiles=obs["gpu_stage_profile"]
         if len(profiles)!=1 or profiles[0]["render_tick"]!=tick or [
@@ -109,9 +136,22 @@ def native(root,template,dxc):
         expected.update(capture_sha256=sha256(raw).hexdigest(),
                         gpu_frame_ms=profiles[0]["total"]["ms"])
         report.append(expected)
-    if len({r["capture_sha256"] for r in report})!=len(TICKS):
+    if len({r["capture_sha256"] for r in report})!=len(ticks):
         raise ValueError("the native render did not change across camera/advection ticks")
-    return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
-            "raster":SIZE,"export_wall_s":export_time,"input_sha256":sha256(path.read_bytes()).hexdigest(),
+    return {"raster":SIZE,"export_wall_s":export_time,"input_sha256":sha256(path.read_bytes()).hexdigest(),
             "standalone_sha256":sha256(exe.read_bytes()).hexdigest(),"package_sha256":sha256(a.package_bytes).hexdigest(),
             "frames":report}
+
+
+def native(root,template,dxc):
+    root.mkdir()
+    shared=root/"build"
+    normal=_native_arm(root/"motion",template,dxc,source(),build=shared,ticks=TICKS)
+    stress=_native_arm(root/"precision",template,dxc,stress_source(),build=shared,ticks=(0,),points=STRESS_PROBES)
+    probes=stress["frames"][0]["probes"]
+    if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
+            probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgb"][2]<.2 or
+            abs(probes["sky"]["actual_rgba32f"][0]-probes["sky"]["plain_rgb"][0])>1e-5):
+        raise ValueError("native precision fixture lost the high-HDR, thin or dry witness")
+    return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
+            **normal,"precision_and_hdr":stress}

@@ -7,14 +7,9 @@ import struct
 
 from film_wire_numeric import FLOAT32_MAX, FLOAT32_NORMAL_MIN, fp32
 
-MAGIC = 0x314d464e  # NFM1
-HEADER = struct.Struct("<IIffII")
-RECORD = struct.Struct("<19fI")
-TICK_RATE = 48000
-# Normalized ray arithmetic below squares at most two differences of world
-# positions. Reserve exponent room for keeping those products finite.
-COORD_LIMIT = 2.0**56
-NOISE_COORD_LIMIT = 2.0**23 - 2
+from film_media_wire import (COORD_LIMIT, HEADER, MAGIC, NOISE_COORD_LIMIT, RECORD,
+                             TICK_RATE, shape_resolution, valid_tail)
+
 _VOLUME_KEYS = {"id", "kind", "center", "axis", "inner_radius", "outer_radius",
                 "half_height", "density", "absorption", "emission"}
 
@@ -146,6 +141,10 @@ def compile_media(settings, scene, dispatch, emitter, feedback):
                      <= NOISE_COORD_LIMIT, "noise lattice exceeds binary32 integer-cell resolution; rescale frequency or drift")
             _require(durations * max(map(abs, advection)) <= COORD_LIMIT, "advection overflows safe coordinates")
         if density and (absorption or any(emission)):
+            resolution = shape_resolution(center, outer, height, distance)
+            _require(min(outer-inner, height) >= resolution and (inner == 0. or inner >= resolution),
+                     "annular width, hole or half-height is below binary32 ray interval resolution; "
+                     "normalize scene units/coordinates or enlarge the actual volume")
             seed = int.from_bytes(sha256(ident.encode("utf-8")).digest()[:4], "little")
             volumes.append(Volume(center, axis, inner, outer, height, density, absorption,
                                   emission, freq, strength, advection, seed))
@@ -159,39 +158,95 @@ def compile_media(settings, scene, dispatch, emitter, feedback):
     # Charge all finite depth, not a numerically delicate tangent estimate.
     max_cells = math.ceil(distance / step * (1. + 2.0**-20)) + 4 * len(volumes)
     _require(max_cells <= 0xfffffffe, "step proof cannot be represented by the native loop")
-    return Media(step, tuple(volumes), max_cells, distance, scene.duration_ticks)
+    need = Media(step, tuple(volumes), max_cells, distance, scene.duration_ticks)
+    _validate_radiance(settings, scene, need)
+    return need
 
 
-def valid_tail(data, start):
-    """Independent content validation for the exact typed media resource."""
-    if start < 120 or start % 4 or start + HEADER.size > len(data):
-        return False
-    magic, count, step, distance, duration, max_cells = HEADER.unpack_from(data, start)
-    if magic != MAGIC or not count or start + HEADER.size + count * RECORD.size != len(data):
-        return False
-    if (not FLOAT32_NORMAL_MIN <= step <= FLOAT32_MAX or not FLOAT32_NORMAL_MIN <= distance <= COORD_LIMIT
-            or not duration or step < distance * 2.0**-21 or max_cells > 0xfffffffe
-            or max_cells != math.ceil(distance / step * (1. + 2.0**-20)) + 4 * count):
-        return False
-    total_coefficient = 0.
-    cursor = start + HEADER.size
-    for row in RECORD.iter_unpack(memoryview(data)[cursor:]):
-        if not all(math.isfinite(x) and (not x or abs(x) >= FLOAT32_NORMAL_MIN) for x in row[:-1]):
-            return False
-        c, axis = row[:3], row[3:6]
-        inner, outer, h, den, sigma = row[6:11]
-        emission, freq, strength, advection = row[11:14], row[14], row[15], row[16:19]
-        if (max(*map(abs, c), outer, h) > COORD_LIMIT or abs(math.hypot(*axis) - 1.) > 2.0**-20
-                or not 0 <= inner < outer or outer - inner < outer * 2.0**-21 or min(outer, h) < 2.0**-60
-                or den <= 0 or min(sigma, *emission, freq, strength) < 0 or strength > 1
-                or not (sigma or any(emission)) or (freq == 0. and (strength or any(advection)))):
-            return False
-        drift = duration / TICK_RATE * max(map(abs, advection))
-        if drift > COORD_LIMIT or 3 * freq * (math.hypot(outer, h) + drift) > NOISE_COORD_LIMIT:
-            return False
-        total_coefficient += den * max(sigma, *emission)
-    return max(1., distance) * total_coefficient <= FLOAT32_MAX / 8
+def trace_literal(medium):
+    """Emit the exact binary32 bits also written to NFM1 and used by the CPU."""
+    bits, = struct.unpack("<I", struct.pack("<f", medium.distance))
+    return f"asfloat(0x{bits:08x}u)"
 
+
+def reference_settings(settings):
+    """Normalize opt-in effect defaults and representable controls like Common."""
+    if "effects" not in settings:
+        return settings
+    effects = dict(settings["effects"])
+    if "bloom" in effects:
+        value = effects["bloom"]
+        effects["bloom"] = dict(radius=value.get("radius", 0),
+                                threshold=_number(value.get("threshold", 1), "bloom threshold"),
+                                intensity=_number(value.get("intensity", 0), "bloom gain"))
+    if "tonemap" in effects:
+        value = effects["tonemap"]
+        effects["tonemap"] = dict(operator=value.get("operator", "reinhard"),
+                                  gamma=_number(value.get("gamma", 2.2), "tone gamma"),
+                                  exposure=_number(value.get("exposure", 1), "tone exposure"))
+    return dict(settings, effects=effects)
+
+
+def _validate_radiance(settings, scene, medium):
+    """Admit only representable stock Common shader intermediates for new media."""
+    limit = FLOAT32_MAX / 16
+    def bound(values, stage):
+        values = tuple(values)
+        _require(all(math.isfinite(x) and x <= limit for x in values),
+                 f"{stage} exceeds the finite binary32 radiance envelope; "
+                 "reduce emission, active lighting, bloom support/gain or exposure")
+        return values
+
+    def magnitude(x, name):
+        return max(abs(float(x)), abs(_number(x, name)))
+
+    rendering = settings["rendering"]
+    miss = [magnitude(x, "miss radiance")+.22 for x in rendering["miss_radiance"]]
+    colors = [tuple(magnitude(x, "light color") for x in l.color) for l in scene.lights.values()]
+    intensity = [magnitude(l.intensity, "light intensity") for l in scene.lights.values()]
+    upper = list(miss)
+    used = {o.material for o in scene.objects.values()}
+    for material_id in used:
+        m = scene.materials[material_id]
+        base = tuple(magnitude(x, "opaque base color") for x in m.base_color[:3])
+        emission = tuple(magnitude(x, "opaque emission") for x in m.emission)
+        specular = magnitude(m.specular, "opaque specular")*(.25+magnitude(m.metallic, "opaque metallic"))
+        direct = [.025 + .04*b + e for b,e in zip(base,emission,strict=True)]
+        for rgb,gain in zip(colors,intensity,strict=True):
+            if gain == 0.:
+                continue
+            # This shader multiplies by color before attenuation. It must
+            # remain finite even when attenuation is small or zero at runtime.
+            product = bound(((b+specular)*k for b,k in zip(base,rgb,strict=True)), "opaque light product")
+            for c,x in enumerate(product):
+                direct[c] += x*gain
+        upper = [max(a,b) for a,b in zip(upper,direct,strict=True)]
+
+    # Each reflection level can add at most one absolute bounded term. The
+    # final primary medium is nonnegative, with emission no larger than its
+    # finite geometric chord times source density and RGB. A 16-fold reserve
+    # covers binary32 arithmetic (including coefficient and row sums).
+    bounces = rendering["reflection_bounces"]
+    medium_chord = [min(medium.distance,2*math.hypot(v.outer,v.height)) for v in medium.volumes]
+    rgb = bound(((1+bounces)*base + math.fsum(v.density*v.emission[c]*d
+                for v,d in zip(medium.volumes,medium_chord,strict=True)) for c,base in enumerate(upper)), "primary radiance")
+    bound((x*rendering["samples"] for x in rgb), "subpixel radiance sum")
+    effects = reference_settings(settings).get("effects", {})
+    bloom = effects.get("bloom", {})
+    gain, threshold = bloom.get("intensity", 0.),bloom.get("threshold", 1.)
+    if gain:
+        luma = math.fsum(v*w for v,w in zip(rgb,(.2126,.7152,.0722),strict=True))
+        bright = luma+max(0.,-threshold)
+        taps = (2*bloom["radius"]+1)**2
+        # The stock shader stores the unnormalised RGB*luma neighborhood
+        # sum in binary32 before dividing by valid taps. The CPU applies
+        # gain before its sum (binary64), but that cannot rescue Common.
+        bound((x*bright*taps for x in rgb), "unnormalised bloom neighborhood")
+        rgb = bound((x+x*bright*abs(gain) for x in rgb), "bloom combination")
+    if "tonemap" in effects:
+        exposure = effects["tonemap"]["exposure"]
+        _require(exposure >= 0., "tone exposure must be nonnegative for a finite Reinhard result")
+        bound((x*exposure+1. for x in rgb), "Reinhard input and denominator")
 
 def _dot(a, b):
     return sum(x*y for x, y in zip(a, b, strict=True))
@@ -361,4 +416,9 @@ def specialize(source, media):
     once(stop, stop+"\n        mediaEnd=min(mediaEnd,hit.distance);")
     end = "    return color;\n}\nfloat3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase"
     once(end, end.replace("    return color;", "    return mediaComposite(cam.eye,mediaRay,mediaBegin,mediaEnd,actionAt(t),color);"))
+    # Do not evaluate zero-gain bloom. In particular 0*infinity cannot
+    # arise from a finite but huge opted-in linear scene with bloom off.
+    once("    float3 bloom=0;", "    if(BLOOM_GAIN!=0) {\n    float3 bloom=0;")
+    once("    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));",
+         "    color+=bloom*(BLOOM_GAIN/max(neighbors,1u));\n    }")
     return source

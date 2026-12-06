@@ -15,7 +15,10 @@ resolution. The Windows delivery job compiles an actual FHD EXE with
 both authored volumes and checks embedded assets/transport. A separate
 Windows headless proof uses the real Common shader on the smaller raster,
 with a software adapter allowed, and compares actual sampled radiance to
-the CPU reference. The Linux delivery job independently compares the
+the CPU reference. A second headless witness measures a resolved thin
+slab and high finite HDR through bloom and Reinhard. The FHD child uses
+a real decimal rounding-boundary for its maximum ray distance. The Linux
+delivery job independently compares the
 complete embedded typed scene, including the media payload, with the
 editable source. No physical RTX, Present cadence or live audio
 measurement is inferred from these checks.

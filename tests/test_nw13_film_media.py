@@ -256,3 +256,112 @@ def test_visual_fixture_motion_occlusion_and_actual_interval_skip():
     # Both geometry and changing footage are measured, not just timestamps.
     assert len({tuple(r["probes"]["center"]["media_rgb"]) for _,_,r in rows})==3
     assert len({round(r["probes"]["off-axis"]["opaque_first_depth"],2) for _,_,r in rows})==3
+
+
+def test_exact_binary32_trace_limit_reaches_package_shader_and_cpu():
+    g,f,p=read_source(width=96,height=54)
+    assert p["rendering"]["max_distance"]==16.00000286
+    a,table_bytes,_=compiled(g,f)
+    hdr=table.HEADER.unpack_from(table_bytes)
+    tail=hdr[28]+4*hdr[29]
+    # The former 9-digit formatter rounded this in the opposite direction
+    # (0x41800002). The canonical shader uses binary32 0x41800001 now.
+    assert struct.unpack_from("<I",table_bytes,tail+12)==(0x41800001,)
+    assert "#define TRACE_LIMIT asfloat(0x41800001u)\n" in film.emit(g,f,entry_point="CSMain")
+    cpu=film.FrameOracle(g,f)
+    assert cpu.renderer.max_distance==a.distance!=p["rendering"]["max_distance"]
+    rgb=cpu.sample(0,(34,33,35,34))[0]
+    assert rgb[0]>.7  # much brighter than the .035 no-media sky red
+
+
+def test_bloom_rejects_nonrepresentable_stock_intermediate_and_preserves_high_finite_range():
+    g,f,p=read_source(width=96,height=54)
+    p["media"]["volumes"][0]["emission"]=[1e21,0,0]
+    p["effects"]["tonemap"]=dict(operator="reinhard",exposure=1,gamma=2.2)
+    f.params["production"]=[json.dumps(p)]
+    with pytest.raises(ValueError,match="unnormalised bloom neighborhood"):
+        compiled(g,f)
+    # The exact same high setting is a valid optical signal if the offending
+    # effect is disabled. This is not a fixed arbitrary input emission cap.
+    p["effects"]["bloom"]["intensity"]=0
+    f.params["production"]=[json.dumps(p)]
+    assert compiled(g,f)[0]
+    rgb=film.FrameOracle(g,f).sample(0,(34,33,35,34))[0]
+    assert rgb[0]>.999 and all(map(math.isfinite,rgb))
+
+    import film_media_proof as proof
+    s=proof.stress_source()
+    image,_,probe=proof.compare_cpu(s,ticks=(0,),points=proof.STRESS_PROBES)[0]
+    assert all(map(math.isfinite,image))
+    assert probe["probes"]["finite-reinhard"]["media_rgb"][0]>.999
+    thin=probe["probes"]["resolved-thin"]
+    assert thin["media_rgb"][2]-thin["plain_rgb"][2]>.2
+    assert abs(probe["probes"]["sky"]["media_rgb"][0]-probe["probes"]["sky"]["plain_rgb"][0])<1e-6
+
+
+def test_unresolved_thin_binary32_support_rejected_in_both_wire_readers(tmp_path,native_reader):
+    g,f,p=read_source(width=96,height=54)
+    d=json.loads(f.params["scene"][0])
+    shot=d["cameras"][0]["shots"][0]
+    shot["position"]=[0,0,-4]
+    del shot["position_track"]
+    f.params["scene"]=[json.dumps(d)]
+    x=dict(id="precise",kind="tapered_annulus",center=[0,0,-2],axis=[0,0,1],
+           inner_radius=0,outer_radius=1.5,half_height=1e-8,density=1,
+           absorption=0,emission=[1e8,1e8,1e8])
+    p["media"]["volumes"]=[x]
+    f.params["production"]=[json.dumps(p)]
+    with pytest.raises(ValueError,match="binary32 ray interval resolution"):
+        compiled(g,f)
+    # The old shader collapsed an optically significant 2e-8m-wide interval
+    # to one float value. The next valid fixture is small in actual scene
+    # units, and preserves a broad, luminous slab away from tangency.
+    x.update(half_height=.0002,emission=[5000]*3)
+    f.params["production"]=[json.dumps(p)]
+    m,raw,_=compiled(g,f)
+    v=m.volumes[0]
+    assert table.validate(raw)
+    native_reader(tmp_path/"table.nfs1",raw,True)
+    h=table.HEADER.unpack_from(raw)
+    bad=bytearray(raw)
+    struct.pack_into("<f",bad,h[28]+4*h[29]+media.HEADER.size+32,1e-8)
+    assert not table.validate(bad)
+    native_reader(tmp_path/"table.nfs1",bad,False)
+    origin=(0,0,-4)
+    for direction in ((0,0,1),(.4,0,math.sqrt(.84))):
+        ((a,b),)=media.intervals(v,origin,direction,0,16)
+        af,bf=map(media.fp32,(a,b))
+        assert bf>af and (bf-af)==pytest.approx(b-a,rel=.002)
+    # A glancing ray which starts inside the thin slab still intersects
+    # a finite bounded cylindrical segment rather than dividing by zero.
+    assert media.intervals(v,(-2,0,-2),(1,0,0),0,16)==((.5,3.5),)
+
+
+def test_unpack_nw36_package_with_only_frozen_shipping_helpers(tmp_path,portable_dxc):
+    import subprocess
+    import zipfile
+    import nw13_physical_film as handoff
+    src=tmp_path/"frozen.zip"
+    graph=FIXTURE/"chromatic-transit.nwgraph"
+    out=tmp_path/"qualified.nwp"
+    assert nodewerkc.main(["export",str(graph),str(out),"--allow-unpinned-dxc"])==0
+    with zipfile.ZipFile(src,"w",compression=zipfile.ZIP_STORED) as archive:
+        for name in handoff.HELPERS:
+            archive.write(ROOT/"tools"/name,"tools/"+name)
+        archive.write(out,"qualified.nwp")
+    extracted=tmp_path/"extracted"
+    with zipfile.ZipFile(src) as archive:
+        archive.extractall(extracted)
+    completed=subprocess.run([sys.executable,"-I","-B","-S","-c","""import importlib.util
+import pathlib, struct, sys
+sys.path.insert(0,str(pathlib.Path.cwd()/'tools'))
+assert importlib.util.find_spec('film_media') is None
+import nwp_package
+from film_scene_table import HEADER
+from film_media_wire import valid_tail
+package=nwp_package.decode_package(pathlib.Path('qualified.nwp').read_bytes(),allow_dev=True)
+scene,=[p.value for p in package.parameters if p.type=='film_scene_v1']
+h=HEADER.unpack_from(scene)
+assert h[1]==4 and valid_tail(scene,h[28]+4*h[29])
+"""],cwd=extracted,capture_output=True,text=True)
+    assert completed.returncode==0,completed.stderr

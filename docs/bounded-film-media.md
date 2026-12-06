@@ -78,6 +78,34 @@ overlapping, high-frequency, long-path or high-raster layers can still be
 expensive. Increase the step, reduce redundant overlap, or profile the
 actual work before picking a quality/performance trade-off.
 
+### Numerical limits of a binary32 renderer
+
+The typed scene, CPU intersection and shader use the same binary32
+`max_distance`, even when the authored JSON number falls next to a rounding
+boundary. For an active volume, the smallest radial width, nonzero hole
+radius, and axial half-height must exceed the ray arithmetic's resolution
+envelope: `32 × 2⁻²⁴ × (max(abs(center)) + outer_radius + half_height + max_distance)`.
+The cylinder extent plus clip distance bounds the origin of any ray that
+can actually reach the volume; the extra ulps reserve room for world
+subtracts, projections and interval endpoints. This is a conservative
+relative condition, not a fixed minimum in metres. For example, a 1e-8 m
+half-height centered 2 m down a ray does not yield two distinct binary32
+endpoints, irrespective of how much emission compensates for its thickness.
+Normalize coordinates, enlarge visible support, or rescale the film
+and its clip distance instead of relying on an unresolved slab. This does
+not promise bitwise CPU/GPU equivalence at grazing silhouettes.
+
+Admitted radiance must also fit all stock Common intermediates, not
+just the final tone-mapped range. Admission charges conservative opaque
+lighting/material values, reflection terms, occupied chord emission,
+jittered sample sums, the *unnormalized* bloom neighborhood and the
+Reinhard exposure/denominator. For example, finite 1e21 radiance can
+still overflow an enabled binary32 RGB × luma bloom tap or its sum.
+Such settings fail with the responsible stage instead of rendering NaN.
+Turning off that bloom removes its bound; representable high-HDR inputs
+retain their artistic response. These checks and the no-op elimination
+are opt-in only: no legacy, no-media shader bytes change.
+
 The opt-in scene table keeps the usual NFS1 header and indexed tables; v4
 ends with a checked finite NFM1 record table. Both package decoders
 validate its layout and arithmetic inputs. The release-sample verifier
@@ -86,5 +114,7 @@ the media bytes. The neutral [Chromatic Transit fixture](../fixtures/release-sam
 uses this exact ordinary FHD export lane, with real Windows packaging and
 independent Linux verification; the Windows native headless ray-control
 job separately verifies actual Common radiance at three ticks against the
-CPU renderer. Neither test represents live RTX presentation or audio
-timing.
+CPU renderer. A separate submitted headless frame includes a high but
+finite Reinhard/bloom control and a thin resolved slab. The frozen physical
+validation helper includes the small wire-only NFM1 reader, not authoring
+code or shaders. Neither test represents live RTX presentation or audio timing.

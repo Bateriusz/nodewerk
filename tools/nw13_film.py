@@ -753,7 +753,8 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "FILM_SHARED_OBJECTS": int(shared),
             "GROUP_X": dispatch.thread_group[0], "GROUP_Y": dispatch.thread_group[1],
             "BLOOM_RADIUS": int(bloom.get("radius", 0)),
-            "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
+            "TRACE_LIMIT": (film_media.trace_literal(scene.film_media) if scene.film_media is not None
+                            else _literal(rendering["max_distance"])), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
                 "FILM_STEP_TICKS":history.STEP_TICKS,
                 "REFIT_COORD_LIMIT":_literal(refit_coord_limit),
@@ -855,6 +856,10 @@ class FrameOracle:
         self.feedback = history.read_feedback(document)
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
+        self.output_settings = self.settings
+        if self.scene.film_media is not None:
+            rendering = dict(rendering, max_distance=self.scene.film_media.distance)
+            self.output_settings = film_media.reference_settings(self.settings)
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
                                              production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
@@ -893,7 +898,7 @@ class FrameOracle:
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
-        image = nw13_production._tone_image(self.settings, image, w, h)
+        image = nw13_production._tone_image(self.output_settings, image, w, h)
         if expanded != (x0,y0,x1,y1):
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
