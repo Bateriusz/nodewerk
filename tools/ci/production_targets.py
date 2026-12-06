@@ -9,6 +9,7 @@ REGISTRY="ci/production-targets.v1.json"
 # Ordered delivery roles of a SINGLE editable graph, never standalone targets.
 CUBE_EXTENTS={"1080p":(1920,1080),"1440p":(2560,1440),"2160p":(3840,2160)}
 CUBE_PROFILE_GUIDE="docs/nw20/native-resolution-profiles.md"
+WHOLE_FILM_FIXTURE_DOC="fixtures/whole_film/README.md"
 
 def safe(p):
     if not isinstance(p,str) or not p or any(x in p for x in ("\\",":","\0")) or p!=PurePosixPath(p).as_posix() or p.startswith("/") or ".." in PurePosixPath(p).parts:
@@ -29,6 +30,25 @@ def resolve(paths, root=ROOT, rev="HEAD"):
     registry=read(REGISTRY)
     if registry["version"]!=1:raise ValueError("unknown production registry version")
     native={};refs=set(registry["reference_sources"])
+    film_fixture = registry.get("whole_film_fixture_inputs", [])
+    fixture_prefix = "fixtures/whole_film/"
+    if (not isinstance(film_fixture,list) or not all(isinstance(p,str) and safe(p).startswith(fixture_prefix)
+                                                    and p in index for p in film_fixture)
+            or len(film_fixture)!=len(set(film_fixture))
+            or set(film_fixture)!={p for p in index if p.startswith(fixture_prefix) and p!=WHOLE_FILM_FIXTURE_DOC}):
+        raise ValueError("whole-film fixture inputs must be explicitly registered tracked data")
+    fixture_inputs = set(film_fixture)
+    # An embedded cue recipe is only a graph dependency, not an independent
+    # runnable and not exempt as reference data. Preserve the orphan check.
+    for path in fixture_inputs:
+        if path.endswith(".production.json"):
+            cue = read(path)
+            if (cue.get("format") != "nw13.production" or cue.get("rendering",{}).get("work_profile") != "production-v1"
+                    or any(cue.get(k) not in fixture_inputs for k in ("geometry", "scene"))
+                    or any(not isinstance(cue.get(k),str) or not safe(cue[k]).startswith(fixture_prefix)
+                           or cue[k] in index for k in ("graph","song"))):
+                raise ValueError("invalid embedded-only whole-film fixture recipe")
+
     film=registry.get("whole_film")
     if film is not None and any(i.startswith("nw20.") for i in registry["native"]):
         raise ValueError("whole-film inventory must not register standalone Cube roles")
@@ -64,11 +84,15 @@ def resolve(paths, root=ROOT, rev="HEAD"):
     if default not in native:raise ValueError("current native target is not registered")
     all_inputs={p for item in native.values() for p in item["inputs"]}
     cube_inputs=set(cube["inputs"]) if cube else set()
-    for path in index.keys()-all_inputs-cube_inputs:
+    for path in index.keys()-all_inputs-cube_inputs-fixture_inputs:
         if path.endswith(".production.json") and (path not in refs or read(path).get("rendering",{}).get("work_profile")=="production-v1"):
             raise ValueError(f"register new production before publishing a runnable: {path}")
+    sample_inputs=set()
+    if any(p.startswith(("samples/","fixtures/release-samples/")) for p in paths):
+        import release_samples
+        sample_inputs=release_samples.owned(release_samples.catalog(root,rev))
     for path in paths:
-        if path not in all_inputs|cube_inputs|refs and (path.startswith("productions/") or path.endswith((".nwgraph",".song.json",".production.json"))):
+        if path not in all_inputs|cube_inputs|refs|fixture_inputs|sample_inputs and (path.startswith("productions/") or path.endswith((".nwgraph",".song.json",".production.json"))):
             raise ValueError(f"unregistered authored input (add target or explicitly classify reference): {path}")
     hit=[k for k,v in native.items() if set(paths)&set(v["inputs"])]
     # Include each overlapping native consumer, including changes to inputs shared by

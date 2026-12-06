@@ -289,3 +289,42 @@ package-host real-preview evidence.
 Outstanding NW-07 hardware captures remain `pending_unverified`. They are not
 an implementation prerequisite for the editor and are never relabeled as
 verified by NW-08 contract tests.
+
+### Editing the source of a whole-film clip
+
+The version 1 `nw.film.clip@1.0.0` operator selects **one** visual source
+through its existing `production` parameter:
+
+| Sibling filename | Source of truth |
+| --- | --- |
+| `lens.nwgraph` | The saved UTF-8 Studio graph itself; its geometry operators and film node's scene/render settings are lowered directly. |
+| `lens.production.json` | The historical import: read the production, geometry and scene JSONs. An adjacent `lens.nwgraph`, if present, is not an input. |
+
+There is no discovery, fallback, or change of meaning based on which files
+happen to exist. For a graph-authored film, set the parent's clip parameter to
+the child filename once, then use **File → Open…** on that child to edit it.
+Use **File → Save As…** to save back to the **same filename**. Reopen, preview
+or export the parent. A second Studio session can keep the parent open; its
+next preview checks the bytes of its dependencies before reusing a package.
+An **unsaved** edit in the child session is not an export input. Saving under
+another name creates a separate graph; explicitly relink the parent to use it.
+
+The child must be a regular, non-symlink sibling with a portable filename
+(no paths). Its supported closure is one Common, stateless production film:
+geometry feeds one `nw.shader.film`, one `nw.render.film`, then one Present;
+all nodes must belong to that path. Its authored canvas must match the
+composition clock. Nested compositions, history/particles, extra render
+paths, and unresolved sources are rejected rather than silently flattened.
+The parent's ordered cuts, score (including score controller blocks, if used),
+titles, and output-profile selection remain authoritative. No child audio
+or private/captured media is imported. A direct clip's receipt entry is
+`source_sha256.graph`, the SHA-256 of the exact selected graph bytes. The parent
+semantic digest identifies the top-level graph; the package fingerprint also
+includes the consumed child identities. Legacy clip receipt keys are unchanged.
+
+Try the [minimal editable sequence](../fixtures/nw08/linked-film/sequence.nwgraph).
+Open its sibling `lens.nwgraph`, change the film scene's camera vertical FOV
+from 47 to 39, and save it under the same name. Export the unchanged
+`sequence.nwgraph` using ordinary `nodewerkc export sequence.nwgraph lens.nwp`.
+The camera value in the native scene table changes, while the sole 0–12,000
+sample cue and the procedural tone remain unchanged.

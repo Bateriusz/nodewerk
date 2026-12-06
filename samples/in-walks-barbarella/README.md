@@ -27,6 +27,22 @@ The standalone EXE is the runtime delivery; no images, scores, Python or externa
 
 Open **in-walks-barbarella.nwgraph** in Studio. Its single clip links **noctilux.nwgraph** by filename. Open that picture graph to edit the geometry library; on the film node, its `scene` field holds named materials, parented bodies, joint keys, cuts, camera tracks, point lights and cue declarations. For example, rotate `comet_comet_crest`, change the roughness of `bronze`, or inspect the `b_head` track. The `production` field holds the transport and picture settings. Save the child graph before previewing or re-exporting the parent. There is no second recipe or generator that overwrites edits. Title placement/timing is editable on the parent. Its three original lines use Nodewerk's built-in letterforms. The film node's direct geometry inputs are ordinary typed geometry nodes, not a prerendered atlas or imported mesh.
 
+## Get the Windows build from CI
+
+Open the successful *Editable release samples* job on the production PR commit
+and download its Actions artifact. Extract `in-walks-barbarella-fhd.zip`.
+The top-level EXE is independent; `editable/` is the complete offline project.
+`receipt.json` binds the score endpoint, exact published source tree, executable
+SHA-256 and hosted native validation. The separate Linux CI verdict verifies the
+actual ZIP. `delivery.json` declares every project file used by that lane; the
+lane does not run the sample's helper scripts to produce the EXE.
+
+Hosted evidence is deliberately distinct from live playback. On the RTX system,
+run the top-level `in-walks-barbarella.exe` without arguments and check the whole
+film, including the final credit and audio tail. `--verify-assets` and
+`--verify-transport` check embedded assets/offline transport without requiring
+a monitor or audio device; those checks are not FPS or WASAPI measurements.
+
 ## Cut and clock map
 
 | Score seconds | Picture |

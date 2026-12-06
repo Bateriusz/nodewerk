@@ -158,6 +158,14 @@
       "platform_gate": "ci.yml:ci-verdict"
     },
     {
+      "name": "whole-film",
+      "patterns": [
+        "tests/test_nw29_*.py"
+      ],
+      "broad_gate": "ci.yml:portable-contracts",
+      "platform_gate": "windows-whole-film-proof"
+    },
+    {
       "name": "nw20",
       "patterns": [
         "tests/test_nw20_*.py",

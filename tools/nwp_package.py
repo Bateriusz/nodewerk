@@ -3762,7 +3762,6 @@ SAMPLED_SCENE_HISTORY_TYPE = "nw.feedback.scene_image.v1"
 # Whole-film composition remains an ordinary NWP with one set of resources and
 # PSOs. One prepared UAV serves mutually exclusive, stateless blocks.
 # As with NFS, this validates data and commands; DXIL itself is not a sandbox.
-_MAX_FILM_CUES = 100
 _MAX_FILM_TICK = 0xFFFFFFFE
 _FILM_CUE = "frame.select_cue"
 _FILM_GLOBAL_CLOCK = "frame.global_clock"
@@ -3774,7 +3773,7 @@ def _film_overlay_clock(blob):
     if not _FILM_ATLAS_HEADER.size <= len(blob) <= MAX_BLOB_BYTES or len(blob) % 4:
         return None
     magic, count, score_end, end, coda, width, height = _FILM_ATLAS_HEADER.unpack_from(blob)
-    if (magic != 0x31414643 or count > 100 or coda != count
+    if (magic != 0x31414643 or coda != count
             or not 0 < score_end <= end <= _MAX_FILM_TICK or (width, height) not in _CUE_EXTENTS):
         return None
     # The legacy coda row exists only when presentation outlasts the score.
@@ -3847,7 +3846,7 @@ def _validate_cue_film(package, scene_tables, diagnostics):
         fail(); return
     width, height = clock[2:]
     extended = width > 1920
-    if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or not 1 + (clock[1] > clock[0]) <= len(starts) <= _MAX_FILM_CUES
+    if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or len(starts) < 1 + (clock[1] > clock[0])
             or starts[0] != 0 or not scene_tables or package.history or package.release_checkpoints
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(package.root_signatures) != 1 or package.root_signatures[0].root_signature_id != 1
