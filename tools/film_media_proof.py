@@ -161,6 +161,126 @@ def signed_jitter_transport_source():
     return graph
 
 
+def three_jitter_boundary_source(*, separated=False):
+    """The reported three-ray double round, or wider native geometry controls."""
+    graph=two_jitter_transport_source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    emission,=struct.unpack("<f",struct.pack("<I",0x0308fe07))
+    p["rendering"]["samples"]=3
+    values=[emission*.80,emission*1.35,0.] if separated else [emission]*3
+    p["media"]["volumes"][0].update(outer_radius=.039,emission=values)
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+# Exact accumulated significand bits (without sign), exponent, integer count.
+# Exercise both unsigned word carries and the exact binary32 tie under live
+# Common arithmetic. These seed sums are independent of ray hit geometry.
+MEAN_BOUNDARY_CASES=(
+    ("sol-exact-below",0xbfffff,-125,3),
+    ("sol-normal-neighbor",0xc00000,-125,3),
+    ("sol-normal-above",0xc00001,-125,3),
+    ("even-tie",0xffffff,-126,2),
+    ("even-tie-predecessor",0xfffffe,-126,2),
+    ("wide-count-below",0xfffffd,-95,0xfffffffe),
+    ("wide-count-normal",0x800000,-94,0xfffffffe),
+    ("wide-count-borrow-tie",0xffffff,-96,0x80000000),
+    ("wide-count-borrow-predecessor",0xfffffe,-96,0x80000000),
+    ("normal-below-shift-window",0xffffff,-128,3),
+    ("normal-above-shift-window",0x92345c,-90,0xfffffffe),
+    ("zero-with-positive-exponent",0,-90,7),
+)
+
+
+def exact_mean(m,e,count):
+    from fractions import Fraction
+    return Fraction(m,count)*Fraction(2)**(e-23)
+
+
+def exact_mean_band(value):
+    """Independent rational oracle, using distances to binary32 neighbors."""
+    from fractions import Fraction
+    minimum=Fraction(2)**-126
+    half=Fraction(2)**-150
+    if value+half<minimum:
+        return 0
+    return 1 if abs(value-minimum)<=half else 2
+
+
+def mean_boundary_source(source):
+    """Instrument the stock final pass only, to inject fixed nonconstant sums."""
+    marker="    int2 corner=int2(group.xy)*int2(GROUP_X,GROUP_Y)-BLOOM_RADIUS;"
+    if (source.count(marker)!=1 or source.count("float3 mediaMeanRGB(")!=1
+            or "#define FILM_CAPTURE_DEPTH 0" not in source):
+        raise ValueError("mean-boundary proof expected the ordinary opted-in Common shader")
+    values=",".join(f"uint3(0x{(0x3f800000|(m&0x7fffff)) if m else 0:08x}u,{(e+127)&0xffffffff}u,{n}u)"
+                    for _,m,e,n in MEAN_BOUNDARY_CASES)
+    return source[:source.index(marker)]+f"""
+    if(pixel.x>=FRAME_WIDTH || pixel.y>=FRAME_HEIGHT) return;
+    const uint3 cases[{len(MEAN_BOUNDARY_CASES)}]={{{values}}};
+    float3 rgb=0;
+    if(pixel.y==0u && pixel.x<{len(MEAN_BOUNDARY_CASES)}u) {{
+        uint3 seed=cases[pixel.x];
+        float m=asfloat(seed.x);
+        MediaWideRGB total=mediaWideRGB(0);
+        total.channel[0].m=m;total.channel[0].e=int(seed.y)-127;
+        total.channel[1].m=-m;total.channel[1].e=int(seed.y)-127;
+        rgb=mediaMeanRGB(total,seed.z);
+    }}
+    outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(rgb,1)));
+}}
+"""
+
+
+def native_mean_boundary(root,template,dxc,*,build):
+    """Exercise the emitted helper with exact signed sums in native D3D12."""
+    import nw13_artifact_measure as measure
+    from nwp_package import COMMON_PROFILE_ID
+    import nw08_editor
+    from unittest.mock import patch
+
+    root.mkdir()
+    path=root/"mean-boundary.nwgraph"
+    path.write_text(nw08_editor.emit_graph_text(signed_jitter_transport_source()),encoding="utf-8",newline="\n")
+    emit=film.emit
+    generated=set()
+    def proof_emit(*args,**kwargs):
+        shader=mean_boundary_source(emit(*args,**kwargs))
+        generated.add(sha256(shader.encode("utf-8")).hexdigest())
+        return shader
+    with patch.object(film,"emit",proof_emit):
+        export=measure._export(path,root/"export",build,template,dxc)
+    a=export.artifacts[COMMON_PROFILE_ID]
+    exe=root/"export"/a.executable_name
+    capture=measure._capture(exe,root,SIZE,tick=0)
+    if not generated or capture["status"]!="pass":
+        raise ValueError("native mean-boundary proof failed to emit or execute")
+    raw,_=measure._read_capture(root/capture["capture"],SIZE)
+    observed={}
+    for x,(name,m,e,n) in enumerate(MEAN_BOUNDARY_CASES):
+        exact=exact_mean(m,e,n)
+        band=exact_mean_band(exact)
+        rgba=struct.unpack_from("<4I",raw,x*16)
+        # Ordinary-normal division can approximate and convert a very
+        # large uint count to binary32. Allow four ULPs for that case only;
+        # zero, exact FLT_MIN, sign and opacity are unconditional bit checks.
+        nearest,=struct.unpack("<I",struct.pack("<f",float(exact)))
+        r,g=rgba[:2]
+        same_sign_pair=(g==(r|0x80000000))
+        if ((band==0 and (r,g)!=(0,0)) or
+                (band==1 and (r,g)!=(0x00800000,0x80800000)) or
+                (band==2 and (r<0x00800000 or abs(r-nearest)>4 or not same_sign_pair)) or
+                rgba[2:]!=(0,0x3f800000)):
+            raise ValueError(f"{name}: incorrect native mean for exact {exact}: {rgba}")
+        observed[name]=dict(significand=m,exponent=e,count=n,normal_band=band,rgba_bits=rgba)
+    return {"scope":"Instrumented stock Common mean helper on real headless D3D12; not physical RTX.",
+            "executable_sha256":sha256(exe.read_bytes()).hexdigest(),
+            "package_sha256":sha256(a.package_bytes).hexdigest(),
+            "instrumented_source_sha256":sorted(generated),
+            "capture_sha256":capture["capture_sha256"],"cases":observed}
+
+
 def high_background_transport_source():
     """The transmitted fraction is subnormal, but its HDR product is not."""
     graph=minimum_normal_mean_source(gain=0.)
@@ -326,6 +446,9 @@ def native(root,template,dxc):
                            build=shared,ticks=(0,),points=TRANSPORT_PROBES)
     signed_rays=_native_arm(root/"signed-seven-rays",template,dxc,signed_jitter_transport_source(),
                            build=shared,ticks=(0,),points=TRANSPORT_PROBES)
+    threshold_rays=_native_arm(root/"three-jitter-mean-controls",template,dxc,three_jitter_boundary_source(separated=True),
+                               build=shared,ticks=(0,),points=TRANSPORT_PROBES)
+    mean_exact=native_mean_boundary(root/"exact-mean-boundary",template,dxc,build=shared)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
             probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgba"][2]<.2 or
@@ -360,9 +483,13 @@ def native(root,template,dxc):
             or read(below_rays,"integrated-cell-energy")!=(0.,0.,0.)
             or not (signed_mean[0]>.005 and signed_mean[1]<-.01 and signed_mean[2]>.33)):
         raise ValueError("the native sample reducer lost the mixed, below-normal or signed mean control")
+    r,g,b=read(threshold_rays,"integrated-cell-energy")
+    if (r,b)!=(0.,0.) or g<.60:
+        raise ValueError("the ordinary authored three-ray boundary controls diverged")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
             **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed,
             "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny,
             "luma_tap_below_normal":cutoff,"luma_tap_above_normal":normal_cutoff,"reinhard_signed_cancellation":cancel,
             "subnormal_cell_energy":weak_cells,"normal_cell_energy":normal_cells,"low_transmittance_hdr":transmitted,
-            "mixed_subnormal_rays":mixed_rays,"subnormal_pixel_mean":below_rays,"signed_seven_rays":signed_rays}
+            "mixed_subnormal_rays":mixed_rays,"subnormal_pixel_mean":below_rays,"signed_seven_rays":signed_rays,
+            "three_jitter_controls":threshold_rays,"exact_mean_boundary":mean_exact}

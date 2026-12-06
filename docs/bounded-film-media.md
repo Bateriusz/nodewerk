@@ -127,7 +127,15 @@ divide the wide sum by the sample count before narrowing **once**, at the
 pixel entering the bloom tile. Only this linear pixel mean is classified
 as normal-or-zero binary32, with ties rounded to even at the boundary.
 The normalized significand divided by any admitted sample count remains
-normal before restoring its exponent. A subnormal ray can therefore still
+normal before restoring its exponent. The normal boundary is decided
+before that division: compare the integer significand and exponent to
+the lower and upper half-ULP midpoints around minimum normal using the
+exact integer sample count. Both midpoint ties round to that same
+minimum normal value. Values below the lower midpoint always become
+positive zero; those in the minimum-normal band preserve the sign. No
+approximate quotient can flip that decision. The Common comparison
+uses two 32-bit words, not an optional 64-bit shader capability.
+A subnormal ray can therefore still
 contribute to a normal pixel; a subnormal pixel is not left for later
 exposure to amplify. Summation rounds each significand to binary32 in the
 same order; it is not an exact real-valued sum. Geometry, density shape
@@ -206,7 +214,11 @@ compare the reported dim cell integral, a normal-emission neighbor and
 recoverable HDR transmission with the CPU reference. Two additional
 jittered renders use identical geometry: two individual rays contribute
 to a normal pixel mean under high exposure, while the paired lower-energy
-mean becomes exact zero. A seven-sample raw case tests mixed-sign color,
+mean becomes exact zero. A separate three-ray case exercises the lower
+and normal sides through the ordinary render path; a native diagnostic
+feeds exact signed accumulated inputs to the stock reducer to distinguish
+a subnormal predecessor from a tie and a normal neighbor independently
+of camera and volume geometry. A seven-sample raw case tests mixed-sign color,
 including unwetted rays. A same-tick 16-frame native soak on the
 two-ray case records all retired dispatches and requires the last
 complete raw frame to match the first cold capture. The frozen

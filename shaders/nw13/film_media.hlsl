@@ -128,20 +128,44 @@ MediaWideRGB mediaWideSumRGB(MediaWideRGB a,MediaWideRGB b) {
     [unroll] for(uint c=0;c<3u;++c) total.channel[c]=mediaWideAdd(a.channel[c],b.channel[c]);
     return total;
 }
-float3 mediaMeanRGB(MediaWideRGB total,float count) {
+// Two 32-bit words, low first. This comparison does not request optional
+// GPU Int64ShaderOps. Product N*(2^24+/-1) is an exact shift +/- N.
+bool mediaWordsLess(uint2 a,uint2 b) {
+    return a.y<b.y || (a.y==b.y && a.x<b.x);
+}
+uint mediaMeanClass(MediaWide w,uint count) {
+    uint bits=asuint(w.m);
+    if((bits&0x7fffffffu)==0u || w.e < -127) return 0u;
+    int shift=w.e+127;
+    if(shift>=34) return 2u;  // scaled >= 2^57, above both midpoints.
+    uint m=(bits&0x007fffffu)|0x00800000u;
+    // Mask shift operands even on an inactive path: never emit shift by 32.
+    uint2 scaled=shift>=32 ? uint2(0,m<<(shift&31)) :
+                 uint2(m<<(shift&31),shift ? m>>((32-shift)&31) : 0u);
+    uint midLo=count<<24,midHi=count>>8;
+    uint2 lower=uint2(midLo-count,midHi-uint(midLo<count));
+    uint upperLo=midLo+count;
+    uint2 upper=uint2(upperLo,midHi+uint(upperLo<midLo));
+    if(mediaWordsLess(scaled,lower)) return 0u;
+    return mediaWordsLess(upper,scaled) ? 2u : 1u;
+}
+float3 mediaMeanRGB(MediaWideRGB total,uint count) {
     float3 rgb;
     [unroll] for(uint c=0;c<3u;++c) {
         MediaWide w=total.channel[c];
-        if(count!=1.0) {
-            // Even the largest uint sample count leaves this normalized
-            // significand quotient in the normal range: at least 2^-32.
-            precise float quotient=w.m/count;
+        uint band=count==1u ? 2u : mediaMeanClass(w,count);
+        float minimum=asfloat((asuint(w.m)&0x80000000u)|0x00800000u);
+        if(count==1u) rgb[c]=mediaWideNarrow(w);
+        else if(band<2u) rgb[c]=band==1u ? minimum : 0.0;
+        else {
+            // Precise arithmetic on a normal significand. The exact integer
+            // band decides normal/zero independently of division accuracy.
+            precise float quotient=w.m/float(count);
             MediaWide normalized=mediaWideFromFloat(quotient);
             normalized.e+=w.e;
-            w=normalized;
+            float rounded=mediaWideNarrow(normalized);
+            rgb[c]=rounded==0.0 ? minimum : rounded;
         }
-        // Exactly one classification before the pixel enters the bloom tile.
-        rgb[c]=mediaWideNarrow(w);
     }
     return rgb;
 }

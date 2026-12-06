@@ -700,7 +700,7 @@ def test_native_transport_witnesses_keep_reported_dim_energy_normal_neighbor_and
     assert "mediaWideProduct(mediaWideFromFloat(background[channel]),transmission)" in shader
     assert "MediaWide transport=mediaWideProduct(path,mediaTransmission(tau));" in shader
     assert "uint(clamp(w.e+127,1,254))<<23" in shader
-    assert "return mediaMeanRGB(color,float(RAY_SAMPLES));" in shader
+    assert "return mediaMeanRGB(color,uint(RAY_SAMPLES));" in shader
 
 
 def test_admitted_jitter_retains_normal_combination_of_normal_and_subnormal_rays(monkeypatch):
@@ -735,8 +735,8 @@ def test_admitted_jitter_retains_normal_combination_of_normal_and_subnormal_rays
         source=film.emit(graph,root,entry_point="CSMain")
         assert "MediaWideRGB sceneSample(" in source
         assert "color=mediaWideSumRGB(color,value);" in source
-        assert "precise float quotient=w.m/count;" in source
-        assert "return mediaMeanRGB(color,float(RAY_SAMPLES));" in source
+        assert "precise float quotient=w.m/float(count);" in source
+        assert "return mediaMeanRGB(color,uint(RAY_SAMPLES));" in source
         assert "return radiance;" in source and "return mediaWideRGB(background);" in source
         assert "mediaTransportRGB" not in source
 
@@ -775,6 +775,86 @@ def test_seven_jitter_rays_keep_signed_hdr_chroma_and_unchanged_common_only_admi
     root.params["production"]=[json.dumps(p)]
     assert "nw17Jitter(t)" in film.emit_reconstruction(graph,root,entry_point="CSMain")
     assert "void FilmGuides(" in film.emit_guides(graph,root)
+
+
+def test_admitted_three_jitter_mean_does_not_double_round_below_minimum(monkeypatch):
+    from functools import reduce
+    import film_media_proof as proof
+
+    original=media.composite
+    rays=[]
+    def record(*args,**kwargs):
+        value=original(*args,**kwargs)
+        rays.append(value)
+        return value
+    monkeypatch.setattr(media,"composite",record)
+    region=(81,29,82,30)
+    graph=proof.three_jitter_boundary_source()
+    root=graph.nodes["film"]
+    oracle=film.FrameOracle(graph,root)
+    rgba,_=oracle.renderer.render_region(0,region)
+    assert len(rays)==3
+    total=reduce(media.add_radiance,rays)
+    assert total==((1.4999998807907104,-125),)*3
+    assert proof.exact_mean_band(proof.exact_mean(0xbfffff,-125,3))==0
+    # Show the specific double rounding of the old normal quotient, not
+    # the easier all-subnormal case that an earlier regression already uses.
+    q,e=media._wide_float(total[0][0]/3)
+    assert media._wide_narrow((q,e-125))==media.FLOAT32_NORMAL_MIN
+    assert rgba==oracle.sample(0,region)[0]==[0.,0.,0.,1.]
+    control=proof.three_jitter_boundary_source(separated=True)
+    pixels=film.FrameOracle(control,control.nodes["film"]).sample(0,region)[0]
+    assert pixels[0]==pixels[2]==0. and .65<pixels[1]<.75 and pixels[3]==1.
+
+
+def test_mean_cutoff_matches_rational_midpoints_for_signed_and_large_counts(monkeypatch):
+    import film_media_proof as proof
+
+    minimum=media.FLOAT32_NORMAL_MIN
+    cases={(m,e,n) for _,m,e,n in proof.MEAN_BOUNDARY_CASES}
+    # Sweep around both rational midpoints, including shifts where the
+    # native two-word representation carries, borrows or changes word.
+    for n in (1,2,3,7,256,2**16-7,2**24-1,2**24+1,2**31,2**32-2):
+        for shift in range(34):
+            center=n*2**24//(2**shift)
+            cases.update((m,shift-127,n) for m in range(center-4,center+5)
+                         if 0x800000<=m<=0xffffff)
+    assert len(cases)>70
+    for m,e,n in cases:
+        exact=proof.exact_mean(m,e,n)
+        band=proof.exact_mean_band(exact)
+        significand=math.ldexp(m,-23)
+        rgb=((significand,e),(-significand,e),(0.,e))
+        assert media._mean_class(significand,e,n)==band
+        positive,negative,blue=media.mean_radiance(rgb,n)
+        if band<2:
+            assert positive==band*minimum and negative==-band*minimum
+        else:
+            assert positive>=minimum and negative==-positive
+        assert struct.pack("<f",blue)==bytes(4)
+    # Force opposite quotient perturbations on valid seeds near the cutoff.
+    # This emulates approximation, not an observed driver behavior.
+    def forbidden(*args):
+        raise AssertionError("an exact boundary decision must not run the quotient")
+    with monkeypatch.context() as m:
+        m.setattr(media,"_wide_float",forbidden)
+        assert media.mean_radiance(((1.4999998807907104,-125),)*3,3)==(0.,)*3
+        assert media.mean_radiance(((2-2**-23,-126),)*3,2)==(minimum,)*3
+    # Above the upper exact band, even an approximation just below the
+    # normal boundary cannot change the normal branch into zero.
+    w=(1.5000001192092896,-125)
+    assert media._mean_class(*w,3)==2
+    monkeypatch.setattr(media,"_wide_float",lambda q:(math.copysign(2-2**-22,q),-2))
+    assert media.mean_radiance((w,(-w[0],w[1]),w),3)==(minimum,-minimum,minimum)
+    g=proof.signed_jitter_transport_source()
+    hlsl=film.emit(g,g.nodes["film"],entry_point="CSMain")
+    inst=proof.mean_boundary_source(hlsl)
+    assert "uint midLo=count<<24,midHi=count>>8;" in inst
+    assert "mediaWordsLess(scaled,lower)" in inst
+    assert "rgb=mediaMeanRGB(total,seed.z);" in inst
+    assert "void CSMain(" in inst
+    for expression in ("count<<24", "count>>8", "midLo-count", "midLo+count"):
+        assert expression in inst
 
 
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):

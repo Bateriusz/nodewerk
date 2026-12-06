@@ -454,6 +454,21 @@ def add_radiance(a,b):
     return tuple(_wide_add(x,y) for x,y in zip(a,b,strict=True))
 
 
+def _mean_class(m,e,count):
+    """0: below-normal after rounding; 1: exactly minimum; 2: normal fast path."""
+    if not m or e < -127:
+        return 0
+    shift=e+127
+    if shift>=34:
+        return 2
+    # Compare M * 2^(E+127) with N * (2^24 +/- 1). Those two
+    # half-ULP midpoints both round to the even minimum normal.
+    significand,=struct.unpack("<I",struct.pack("<f",m))
+    scaled=((significand&0x7fffff)|0x800000)<<shift
+    middle=count<<24
+    return 0 if scaled<middle-count else (1 if scaled<=middle+count else 2)
+
+
 def mean_radiance(total,count):
     # The significand is in [1,2), so for a uint sample count its quotient
     # stays normal even if the represented average is below binary32.
@@ -462,8 +477,15 @@ def mean_radiance(total,count):
     divisor=fp32(count)
     out=[]
     for m,e in total:
+        band=_mean_class(m,e,count)
+        if band<2:
+            out.append(math.copysign(FLOAT32_NORMAL_MIN,m) if band else 0.)
+            continue
         q,shift=_wide_float(m/divisor)
-        out.append(_wide_narrow((q,e+shift)))
+        # Permitted hardware division approximation cannot flip the exact
+        # normal decision when the rounded quotient is very near the cutoff.
+        rounded=_wide_narrow((q,e+shift))
+        out.append(math.copysign(max(abs(rounded),FLOAT32_NORMAL_MIN),m))
     return tuple(out)
 
 
@@ -608,7 +630,7 @@ def specialize(source, media):
     once(sample, "        float d;\n"
                  "        MediaWideRGB value=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);\n"
                  "        color=mediaWideSumRGB(color,value);depth=min(depth,d);")
-    once("    return color/RAY_SAMPLES;", "    return mediaMeanRGB(color,float(RAY_SAMPLES));")
+    once("    return color/RAY_SAMPLES;", "    return mediaMeanRGB(color,uint(RAY_SAMPLES));")
     # Do not evaluate zero-gain bloom. In particular 0*infinity cannot
     # arise from a finite but huge opted-in linear scene with bloom off.
     once("    float3 bloom=0;", "    if(BLOOM_GAIN!=0) {\n    float3 bloom=0;")
