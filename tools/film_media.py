@@ -55,14 +55,18 @@ def _bloom_tap(rgb, threshold):
 
 
 def signed_bloom_correction(total, count, gain):
-    """Choose the order whose first intermediate can stay in the normal range."""
+    """Use one rounded normal-or-zero intermediate, then the safe final order."""
     total,gain=map(_optical_f32,(total,gain))
     cutoff=count*FLOAT32_NORMAL_MIN
-    if abs(gain)>1. and abs(total)<cutoff:
-        value=_optical_f32(total*gain)/count
-    else:
-        value=_optical_f32(total/count)*gain
-    return _optical_f32(value)
+    if abs(gain)<=1. or abs(total)<cutoff:
+        # A small gain may put even a normal mean near the final boundary.
+        # Apply it before the exact divide. A large gain can recover a tiny
+        # mean; the admitted small-sum first product is bounded.
+        product=_optical_f32(total*gain)
+        return _wide_mean(_wide_float(product),count)
+    # A large gain cannot subsequently make this normal mean subnormal.
+    mean=_wide_mean(_wide_float(total),count)
+    return _optical_f32(mean*gain)
 
 
 def _bloom_combine(base, total, count, gain):
@@ -319,10 +323,10 @@ def _validate_radiance(settings, scene, medium):
         bright = luma+max(0.,-threshold)
         bound((luma,bright), "bloom luminance")
         taps = (2*controls.bloom_radius+1)**2
-        # When averaging first, the absolute mean cannot exceed a single
-        # tap's bound even at a clipped neighborhood. The small-sum branch
-        # can multiply first: |s|<=count*FLT_MIN and |gain|<=FLT_MAX, so
-        # this product is <=~4*count, independently of the scene HDR.
+        # A mean cannot exceed a single tap's bound, even with clipping.
+        # Gain-first for |gain|<=1 cannot exceed the admitted tap sum.
+        # Gain-first with a large gain only takes |s|<count*FLT_MIN, so this
+        # product is <=~4*count, independently of the original scene HDR.
         average = tuple(x*bright for x in rgb)
         bound((x*taps for x in average), "unnormalised bloom neighborhood")
         if abs(gain)>1.:
@@ -469,24 +473,22 @@ def _mean_class(m,e,count):
     return 0 if scaled<middle-count else (1 if scaled<=middle+count else 2)
 
 
+def _wide_mean(total,count):
+    if count==1:
+        return _wide_narrow(total)
+    m,e=total
+    band=_mean_class(m,e,count)
+    if band<2:
+        return math.copysign(FLOAT32_NORMAL_MIN,m) if band else 0.
+    # A uint divisor leaves a normalized significand normal; hardware
+    # division approximation cannot flip the exact terminal decision.
+    q,shift=_wide_float(m/fp32(count))
+    rounded=_wide_narrow((q,e+shift))
+    return math.copysign(max(abs(rounded),FLOAT32_NORMAL_MIN),m)
+
+
 def mean_radiance(total,count):
-    # The significand is in [1,2), so for a uint sample count its quotient
-    # stays normal even if the represented average is below binary32.
-    if count == 1:
-        return tuple(map(_wide_narrow,total))
-    divisor=fp32(count)
-    out=[]
-    for m,e in total:
-        band=_mean_class(m,e,count)
-        if band<2:
-            out.append(math.copysign(FLOAT32_NORMAL_MIN,m) if band else 0.)
-            continue
-        q,shift=_wide_float(m/divisor)
-        # Permitted hardware division approximation cannot flip the exact
-        # normal decision when the rounded quotient is very near the cutoff.
-        rounded=_wide_narrow((q,e+shift))
-        out.append(math.copysign(max(abs(rounded),FLOAT32_NORMAL_MIN),m))
-    return tuple(out)
+    return tuple(_wide_mean(channel,count) for channel in total)
 
 
 def _wide_transmission(tau):
@@ -637,7 +639,7 @@ def specialize(source, media):
     if controls.bloom_gain:
         once("            bloom+=value*max(dot(value,float3(0.2126,0.7152,0.0722))-BLOOM_THRESHOLD,0);",
              "            bloom=mediaAddBloom(bloom,value);")
-        combine = ("    float count=float(max(neighbors,1u));\n"
+        combine = ("    uint count=max(neighbors,1u);\n"
                    "    color=float3(mediaBloomCombine(color.r,bloom.r,count),"
                        "mediaBloomCombine(color.g,bloom.g,count),mediaBloomCombine(color.b,bloom.b,count));")
     else:

@@ -21,22 +21,20 @@ precise float3 mediaAddBloom(float3 sum,float3 value) {
     precise float3 tap=mediaOpticalValue3(value*weight);
     return mediaOpticalValue3(sum+tap);
 }
-precise float mediaBloomCorrection(float sum,float count) {
-    const float minNormal=asfloat(0x00800000u);
-    const float cutoff=count*minNormal;
-    precise float correction;
-    if(abs(BLOOM_GAIN)>1.0 && abs(sum)<cutoff) {
-        // The clamped product stays below ~4*count even if evaluated speculatively.
-        precise float product=mediaOpticalValue(clamp(sum,-cutoff,cutoff)*BLOOM_GAIN);
-        correction=product/count;
-    } else {
-        precise float mean=mediaOpticalValue(sum/count);
-        correction=mean*BLOOM_GAIN;
+precise float mediaBloomCorrection(float sum,uint count,float gain) {
+    const float cutoff=float(count)*asfloat(0x00800000u);
+    if(abs(gain)<=1.0 || abs(sum)<cutoff) {
+        // For a large gain this clamp keeps the product below ~4*count,
+        // even speculatively. For a small gain the original sum is safe.
+        precise float input=abs(gain)<=1.0 ? sum : clamp(sum,-cutoff,cutoff);
+        precise float product=mediaOpticalValue(input*gain);
+        return mediaWideMean(mediaWideFromFloat(product),count);
     }
-    return mediaOpticalValue(correction);
+    precise float mean=mediaWideMean(mediaWideFromFloat(sum),count);
+    return mediaOpticalValue(mean*gain);
 }
-precise float mediaBloomCombine(float base,float sum,float count) {
-    precise float correction=mediaBloomCorrection(sum,count);
+precise float mediaBloomCombine(float base,float sum,uint count) {
+    precise float correction=mediaBloomCorrection(sum,count,BLOOM_GAIN);
     return mediaOpticalValue(mediaOpticalValue(base)+correction);
 }
 #endif

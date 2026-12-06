@@ -169,12 +169,18 @@ sum, excess, tap products, accumulated sums, normalization/gain and the
 signed addition back to linear RGB. A GPU preserving denormals cannot
 revive a below-range intermediate with an enormous gain or exposure.
 
-The valid-tap mean ordinarily precedes signed gain, so a tiny but normal
-gain is not divided into a subnormal first. If a normal gain greater
-than one in magnitude can rescue an otherwise subnormal mean, multiply
-the small sum first. Its clamped operand is bounded by
-`count × FLOAT32_MIN_NORMAL`, so even its product with the largest
-binary32 gain is at most about `4 × count`.
+Bloom uses the same exact pre-division normal band with the integer
+count of in-raster taps. The sum is multiplied by signed gain first
+when the gain magnitude is at most one, so an approximate mean cannot
+cross the final normal boundary after reduction. This product cannot
+overflow the admitted tap sum. Also multiply first when a larger gain
+can rescue a small sum that would divide below normal; the clamped
+operand is bounded by `count × FLOAT32_MIN_NORMAL`, so even its product
+with the largest binary32 gain is at most about `4 × count`.
+Otherwise normalize first to avoid overflow; a gain greater than one
+cannot reduce that normal mean below normal. Both orders round their
+first scalar intermediate to binary32 before the next operation.
+Neither order divides the gain itself.
 
 Raw RGB remains signed when tone mapping is off. Reinhard starts from
 canonical linear RGB, clamps negative values and canonicalizes exposure
@@ -207,7 +213,11 @@ witness also requires a visible halo from a very small normal gain whose
 gain/tap-count quotient used to be subnormal. A separate raw readback
 with a large gain preserves a visible halo from a normal sum with a
 subnormal mean, but must not amplify a neighbor with only subnormal
-tap products. Additional readbacks compare both sides of an exact
+tap products. A 49-tap case distinguishes an exact below-normal bloom
+mean from a visible adjacent normal result. The ordinary source and
+the diagnostic of the stock reducer are separate: that diagnostic
+checks the precise signed sum, both normalization orders and midpoint
+controls without depending on geometric rounding. Other readbacks compare both sides of an exact
 one-ULP luminance-threshold change and both an expired signed cancellation
 and a normal residual under high exposure. The media transport witnesses
 compare the reported dim cell integral, a normal-emission neighbor and

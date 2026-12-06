@@ -462,7 +462,7 @@ def test_media_proof_uses_real_cpu_rgba_for_both_bloom_signs_and_rejects_mismatc
         proof._compare_rgba(rgba,(0.,*rgba[1:]),"unclamped")
 
 
-def test_opted_in_bloom_normalizes_before_very_small_normal_gain():
+def test_opted_in_bloom_preserves_very_small_normal_gain():
     import film_media_proof as proof
 
     graph=proof.minimum_normal_gain_source()
@@ -474,10 +474,9 @@ def test_opted_in_bloom_normalizes_before_very_small_normal_gain():
     assert optics.bloom_gain>=media.FLOAT32_NORMAL_MIN
     assert 0<media.fp32(optics.bloom_gain/25)<media.FLOAT32_NORMAL_MIN
     shader=film.emit(graph,root,entry_point="CSMain")
-    mean="precise float mean=mediaOpticalValue(sum/count);"
-    signed="correction=mean*BLOOM_GAIN;"
-    assert shader.count(mean)==shader.count(signed)==1
-    assert shader.index(mean)<shader.index(signed)
+    assert "precise float product=mediaOpticalValue(input*gain);" in shader
+    assert "return mediaWideMean(mediaWideFromFloat(product),count);" in shader
+    assert "uint count=max(neighbors,1u);" in shader
     assert "bloom=mediaAddBloom(bloom,value);" in shader
     assert "BLOOM_GAIN/max(neighbors,1u)" not in shader
 
@@ -557,7 +556,8 @@ def test_opted_in_bloom_preserves_tiny_mean_and_canonicalizes_unrepresentable_ta
     assert data["probes"]["subnormal-taps"]["media_rgba"]==[0.,0.,0.,1.]
     assert set(image[3::4])=={1.}
     shader=film.emit(active,root,entry_point="CSMain")
-    assert "clamp(sum,-cutoff,cutoff)*BLOOM_GAIN" in shader and "correction=product/count;" in shader
+    assert "clamp(sum,-cutoff,cutoff)" in shader
+    assert "return mediaWideMean(mediaWideFromFloat(product),count);" in shader
     assert "mediaOpticalValue3(value*weight)" in shader and "mediaOpticalValue3(sum+tap)" in shader
     assert "mediaBloomCorrection" not in film.emit(raw_graph,raw_graph.nodes["film"],entry_point="CSMain")
 
@@ -846,7 +846,7 @@ def test_mean_cutoff_matches_rational_midpoints_for_signed_and_large_counts(monk
     assert media._mean_class(*w,3)==2
     monkeypatch.setattr(media,"_wide_float",lambda q:(math.copysign(2-2**-22,q),-2))
     assert media.mean_radiance((w,(-w[0],w[1]),w),3)==(minimum,-minimum,minimum)
-    g=proof.signed_jitter_transport_source()
+    g=proof.bloom_mean_boundary_source()
     hlsl=film.emit(g,g.nodes["film"],entry_point="CSMain")
     inst=proof.mean_boundary_source(hlsl)
     assert "uint midLo=count<<24,midHi=count>>8;" in inst
@@ -855,6 +855,76 @@ def test_mean_cutoff_matches_rational_midpoints_for_signed_and_large_counts(monk
     assert "void CSMain(" in inst
     for expression in ("count<<24", "count>>8", "midLo-count", "midLo+count"):
         assert expression in inst
+
+
+def test_admitted_49_tap_bloom_mean_cannot_resurrect_subnormal_halo():
+    import film_media_proof as proof
+
+    def bits(x):
+        return struct.unpack("<I",struct.pack("<f",x))[0]
+    def fp(x):
+        return struct.unpack("<f",struct.pack("<I",x))[0]
+
+    x,y=proof.BLOOM_MEAN_PROBES["dark-halo-mean"]
+    for above,expected_sum,expected in ((False,0x0343ffff,0.),(True,0x03440002,.595602810382843)):
+        g=proof.bloom_mean_boundary_source(immediately_normal=above)
+        oracle=film.FrameOracle(g,g.nodes["film"])
+        raw,_=oracle.renderer.render_region(0,(x-3,y-3,x+4,y+4))
+        assert raw[4*24:4*25]==[0.,0.,0.,1.] and len(raw)==49*4
+        totals=[0.]*3
+        for offset in range(0,len(raw),4):
+            tap=media._bloom_tap(raw[offset:offset+3],0.)
+            totals=[media._optical_f32(a+b) for a,b in zip(totals,tap,strict=True)]
+        assert list(map(bits,totals))==[expected_sum]*3
+        # The old quotient could enter the live range with a permitted
+        # reciprocal approximation. The new class never runs that quotient.
+        if not above:
+            assert media.fp32(totals[0]/49)<media.FLOAT32_NORMAL_MIN
+            assert bits(media.fp32(totals[0]*fp(0x3ca72f06)))==0x00800000
+        assert oracle.sample(0,(x,y,x+1,y+1))[0]==pytest.approx([expected]*3+[1.],abs=1e-8)
+    g=proof.bloom_mean_boundary_source(separated=True)
+    actual=film.FrameOracle(g,g.nodes["film"]).sample(0,(x,y,x+1,y+1))[0]
+    assert actual==pytest.approx([0.,.6805511713027954,0.,1.],abs=1e-8)
+
+
+def test_bloom_shared_exact_integer_cutoff_preserves_both_gain_orders_and_signs():
+    import film_media_proof as proof
+    from fractions import Fraction
+
+    def fp(x): return struct.unpack("<f",struct.pack("<I",x))[0]
+    def bits(x): return struct.unpack("<I",struct.pack("<f",x))[0]
+    minimum=media.FLOAT32_NORMAL_MIN
+    for name,value,n,gain,want in proof.BLOOM_BOUNDARY_CASES:
+        for value_sign,gain_sign in itertools.product((-1,1),repeat=2):
+            expected=want|0x80000000 if want and value_sign!=gain_sign else want
+            actual=media.signed_bloom_correction(value_sign*fp(value),n,gain_sign*fp(gain))
+            assert bits(actual)==expected,name
+
+    # Sweep real clipped/full neighborhood divisors rather than relying
+    # only on 49. Independently round the declared first product, then
+    # compare the exact rational correction with binary32 midpoints.
+    for n,gain in itertools.product((1,4,9,16,25,36,49,64,289,1369),(.5,1.,2.)):
+        center=bits(media.fp32(n*minimum/gain))
+        for delta in range(-4,5):
+            if center+delta<=0:
+                continue
+            value=fp(center+delta)
+            if value<minimum or (gain>1. and value>=n*minimum):
+                continue
+            product=media.fp32(value*gain)
+            expected=proof.exact_mean_band(Fraction(product if product>=minimum else 0.)/n)
+            correction=media.signed_bloom_correction(value,n,gain)
+            if expected<2:
+                assert correction==expected*minimum
+            else:
+                assert correction>=minimum
+    g=proof.bloom_mean_boundary_source()
+    source=film.emit(g,g.nodes["film"],entry_point="CSMain")
+    assert "uint count=max(neighbors,1u);" in source
+    assert "return mediaWideMean(mediaWideFromFloat(product),count);" in source
+    assert "precise float mean=mediaWideMean(mediaWideFromFloat(sum),count);" in source
+    assert "mediaOpticalValue(sum/count)" not in source
+    assert "mediaBloomCorrection(sum,seed.y,-gain)" in proof.mean_boundary_source(source)
 
 
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):

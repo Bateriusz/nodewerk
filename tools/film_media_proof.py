@@ -174,6 +174,20 @@ def three_jitter_boundary_source(*, separated=False):
     return graph
 
 
+def bloom_mean_boundary_source(*, immediately_normal=False, separated=False):
+    """The reported 49-tap halo, or one stable signed-channel geometry control."""
+    graph=minimum_normal_mean_source(gain=1.)
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    emission,=struct.unpack("<f",struct.pack("<I",0x228a8cc9+int(immediately_normal)))
+    values=[emission*.85,emission*1.35,0.] if separated else [emission]*3
+    p["media"]["volumes"][0]["emission"]=values
+    p["effects"]["bloom"].update(radius=3,threshold=0)
+    p["effects"]["tonemap"]=dict(operator="reinhard",exposure=4e37,gamma=2.2)
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
 # Exact accumulated significand bits (without sign), exponent, integer count.
 # Exercise both unsigned word carries and the exact binary32 tie under live
 # Common arithmetic. These seed sums are independent of ray hit geometry.
@@ -190,6 +204,21 @@ MEAN_BOUNDARY_CASES=(
     ("normal-below-shift-window",0xffffff,-128,3),
     ("normal-above-shift-window",0x92345c,-90,0xfffffffe),
     ("zero-with-positive-exponent",0,-90,7),
+)
+
+
+# Canonical signed tap sums, count, gain, expected magnitude bits. Native
+# checks both the sign of the sum and the sign of the gain independently.
+BLOOM_BOUNDARY_CASES=(
+    ("49-predecessor",0x0343ffff,49,0x3f800000,0),
+    ("49-normal",0x03440000,49,0x3f800000,0x00800000),
+    ("49-small-gain-predecessor",0x03c3ffff,49,0x3f000000,0),
+    ("49-small-gain-normal",0x03c40000,49,0x3f000000,0x00800000),
+    ("49-large-gain-predecessor",0x02c3ffff,49,0x40000000,0),
+    ("49-large-gain-normal",0x02c40000,49,0x40000000,0x00800000),
+    ("49-mean-first-large-gain",0x03440000,49,0x40000000,0x01000000),
+    ("16-gain-first-tie",0x01ffffff,16,0x40000000,0x00800000),
+    ("count-one",0x00800000,1,0x3f800000,0x00800000),
 )
 
 
@@ -212,10 +241,12 @@ def mean_boundary_source(source):
     """Instrument the stock final pass only, to inject fixed nonconstant sums."""
     marker="    int2 corner=int2(group.xy)*int2(GROUP_X,GROUP_Y)-BLOOM_RADIUS;"
     if (source.count(marker)!=1 or source.count("float3 mediaMeanRGB(")!=1
-            or "#define FILM_CAPTURE_DEPTH 0" not in source):
+            or source.count("precise float mediaBloomCorrection(")!=1
+            or "#define MEDIA_OPTICAL_BLOOM 1" not in source or "#define FILM_CAPTURE_DEPTH 0" not in source):
         raise ValueError("mean-boundary proof expected the ordinary opted-in Common shader")
     values=",".join(f"uint3(0x{(0x3f800000|(m&0x7fffff)) if m else 0:08x}u,{(e+127)&0xffffffff}u,{n}u)"
                     for _,m,e,n in MEAN_BOUNDARY_CASES)
+    bloom=",".join(f"uint3(0x{value:08x}u,{n}u,0x{gain:08x}u)" for _,value,n,gain,_ in BLOOM_BOUNDARY_CASES)
     return source[:source.index(marker)]+f"""
     if(pixel.x>=FRAME_WIDTH || pixel.y>=FRAME_HEIGHT) return;
     const uint3 cases[{len(MEAN_BOUNDARY_CASES)}]={{{values}}};
@@ -227,6 +258,14 @@ def mean_boundary_source(source):
         total.channel[0].m=m;total.channel[0].e=int(seed.y)-127;
         total.channel[1].m=-m;total.channel[1].e=int(seed.y)-127;
         rgb=mediaMeanRGB(total,seed.z);
+    }}
+    if(pixel.y==1u && pixel.x<{len(BLOOM_BOUNDARY_CASES)}u) {{
+        const uint3 bloomCases[{len(BLOOM_BOUNDARY_CASES)}]={{{bloom}}};
+        uint3 seed=bloomCases[pixel.x];
+        float sum=asfloat(seed.x),gain=asfloat(seed.z);
+        rgb=float3(mediaBloomCorrection(sum,seed.y,gain),
+                   mediaBloomCorrection(-sum,seed.y,gain),
+                   mediaBloomCorrection(sum,seed.y,-gain));
     }}
     outputImage.Store4((pixel.x+FRAME_WIDTH*pixel.y)*16,asuint(float4(rgb,1)));
 }}
@@ -242,7 +281,7 @@ def native_mean_boundary(root,template,dxc,*,build):
 
     root.mkdir()
     path=root/"mean-boundary.nwgraph"
-    path.write_text(nw08_editor.emit_graph_text(signed_jitter_transport_source()),encoding="utf-8",newline="\n")
+    path.write_text(nw08_editor.emit_graph_text(bloom_mean_boundary_source()),encoding="utf-8",newline="\n")
     emit=film.emit
     generated=set()
     def proof_emit(*args,**kwargs):
@@ -274,11 +313,18 @@ def native_mean_boundary(root,template,dxc,*,build):
                 rgba[2:]!=(0,0x3f800000)):
             raise ValueError(f"{name}: incorrect native mean for exact {exact}: {rgba}")
         observed[name]=dict(significand=m,exponent=e,count=n,normal_band=band,rgba_bits=rgba)
+    bloom={}
+    for x,(name,value,n,gain,expected) in enumerate(BLOOM_BOUNDARY_CASES):
+        rgba=struct.unpack_from("<4I",raw,16*(SIZE[0]+x))
+        negative=expected|0x80000000 if expected else 0
+        if rgba!=(expected,negative,negative,0x3f800000):
+            raise ValueError(f"{name}: incorrect native bloom integer mean for {value:#x}/{n}: {rgba}")
+        bloom[name]=dict(sum_bits=value,count=n,gain_bits=gain,rgba_bits=rgba)
     return {"scope":"Instrumented stock Common mean helper on real headless D3D12; not physical RTX.",
             "executable_sha256":sha256(exe.read_bytes()).hexdigest(),
             "package_sha256":sha256(a.package_bytes).hexdigest(),
             "instrumented_source_sha256":sorted(generated),
-            "capture_sha256":capture["capture_sha256"],"cases":observed}
+            "capture_sha256":capture["capture_sha256"],"cases":observed,"bloom_cases":bloom}
 
 
 def high_background_transport_source():
@@ -300,6 +346,7 @@ SMALL_MEAN_PROBES={"off-volume-halo":(88,34),"subnormal-taps":(92,30)}
 TAP_BOUNDARY_PROBES={"red-sky-boundary":(10,45)}
 CANCELLATION_PROBES={"cancelled-before-exposure":(88,34),"normal-residual":(90,32)}
 TRANSPORT_PROBES={"integrated-cell-energy":(81,29)}
+BLOOM_MEAN_PROBES={"dark-halo-mean":(89,34)}
 TRANSMISSION_PROBES={"recoverable-transmitted-background":(81,29)}
 
 
@@ -448,6 +495,8 @@ def native(root,template,dxc):
                            build=shared,ticks=(0,),points=TRANSPORT_PROBES)
     threshold_rays=_native_arm(root/"three-jitter-mean-controls",template,dxc,three_jitter_boundary_source(separated=True),
                                build=shared,ticks=(0,),points=TRANSPORT_PROBES)
+    bloom_mean=_native_arm(root/"bloom-mean-geometry",template,dxc,bloom_mean_boundary_source(separated=True),
+                           build=shared,ticks=(0,),points=BLOOM_MEAN_PROBES)
     mean_exact=native_mean_boundary(root/"exact-mean-boundary",template,dxc,build=shared)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
@@ -486,10 +535,13 @@ def native(root,template,dxc):
     r,g,b=read(threshold_rays,"integrated-cell-energy")
     if (r,b)!=(0.,0.) or g<.60:
         raise ValueError("the ordinary authored three-ray boundary controls diverged")
+    r,g,b=read(bloom_mean,"dark-halo-mean")
+    if (r,b)!=(0.,0.) or g<.62:
+        raise ValueError("the ordinary bloom mean lost separated below- and above-normal halo controls")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
             **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed,
             "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny,
             "luma_tap_below_normal":cutoff,"luma_tap_above_normal":normal_cutoff,"reinhard_signed_cancellation":cancel,
             "subnormal_cell_energy":weak_cells,"normal_cell_energy":normal_cells,"low_transmittance_hdr":transmitted,
             "mixed_subnormal_rays":mixed_rays,"subnormal_pixel_mean":below_rays,"signed_seven_rays":signed_rays,
-            "three_jitter_controls":threshold_rays,"exact_mean_boundary":mean_exact}
+            "three_jitter_controls":threshold_rays,"exact_mean_boundary":mean_exact,"bloom_mean_geometry":bloom_mean}

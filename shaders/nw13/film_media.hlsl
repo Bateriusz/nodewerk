@@ -149,25 +149,22 @@ uint mediaMeanClass(MediaWide w,uint count) {
     if(mediaWordsLess(scaled,lower)) return 0u;
     return mediaWordsLess(upper,scaled) ? 2u : 1u;
 }
+precise float mediaWideMean(MediaWide w,uint count) {
+    if(count==1u) return mediaWideNarrow(w);
+    uint band=mediaMeanClass(w,count);
+    float minimum=asfloat((asuint(w.m)&0x80000000u)|0x00800000u);
+    if(band<2u) return band==1u ? minimum : 0.0;
+    // Precise arithmetic on a normal significand. The exact integer
+    // band decides normal/zero independently of division accuracy.
+    precise float quotient=w.m/float(count);
+    MediaWide normalized=mediaWideFromFloat(quotient);
+    normalized.e+=w.e;
+    float rounded=mediaWideNarrow(normalized);
+    return rounded==0.0 ? minimum : rounded;
+}
 float3 mediaMeanRGB(MediaWideRGB total,uint count) {
-    float3 rgb;
-    [unroll] for(uint c=0;c<3u;++c) {
-        MediaWide w=total.channel[c];
-        uint band=count==1u ? 2u : mediaMeanClass(w,count);
-        float minimum=asfloat((asuint(w.m)&0x80000000u)|0x00800000u);
-        if(count==1u) rgb[c]=mediaWideNarrow(w);
-        else if(band<2u) rgb[c]=band==1u ? minimum : 0.0;
-        else {
-            // Precise arithmetic on a normal significand. The exact integer
-            // band decides normal/zero independently of division accuracy.
-            precise float quotient=w.m/float(count);
-            MediaWide normalized=mediaWideFromFloat(quotient);
-            normalized.e+=w.e;
-            float rounded=mediaWideNarrow(normalized);
-            rgb[c]=rounded==0.0 ? minimum : rounded;
-        }
-    }
-    return rgb;
+    return float3(mediaWideMean(total.channel[0],count),mediaWideMean(total.channel[1],count),
+                  mediaWideMean(total.channel[2],count));
 }
 
 float mediaDensityShape(MediaVolume v,float3 position,float seconds) {
