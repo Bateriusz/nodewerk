@@ -140,7 +140,7 @@ def ordinary_sources(document,film,model,extent,*,generic=False,optimization="O2
     for i,(clip,a,b) in enumerate(zip(film.clips,start,end,strict=True)):
         first=len(sources)+1
         data,_scratch,entries,block=whole.scene_program(clip,i,16+i,first,extent,partition_stack=reference,
-                    near_first=reference,height_cache=reference,pre_height_cache=reference,portable_bvh=not reference)
+                    near_first=reference,height_cache=reference,pre_height_cache=reference,portable_scene=not reference)
         require(tuple(block)==tuple(model.frame[a:a+len(block)]) and
                 data==params[f"nw.buffer.init.{16+i}"],"ordinary scene or frame program drift")
         sources.extend(entries)
@@ -152,7 +152,7 @@ def ordinary_sources(document,film,model,extent,*,generic=False,optimization="O2
         require(child is not None and not errors,"linked clip could not be re-admitted")
         root,=compiler._reachable_shader_roots(child)
         (_script,_recipes,bounds,scene,settings,_particles),_,_=nw13_film.admit_film(
-            child,root,composition_extent=None if extent==(1920,1080) else extent,portable_bvh=not reference)
+            child,root,composition_extent=None if extent==(1920,1080) else extent,portable_scene=not reference)
         surface=scene.film_surfaces or {}
         part=surface.get("partition")
         world=tuple(tuple((*lo,*hi)) for lo,hi in nw13_film._swept_candidate_bounds(

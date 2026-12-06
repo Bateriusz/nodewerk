@@ -14,10 +14,22 @@ All inputs live in the exported EXE; the report in
 `out/rings.export/composition.json` identifies the package, score, sampled
 routes, per-cue DXIL slot hashes, and executable. The last verifier checks
 the actual compiled root and resource inventory. It doesn't render a frame.
-CI additionally checks the genuine pinned package from an unrelated film
-cannot accept these ray slots, rejects an altered optional resource while
-Common still verifies, and bounds the headless WARP fallback to one small
-known-output frame. None of these proves an RTX result.
+
+**Download the hosted example.** The qualified GitHub Actions run publishes a
+distinct `rings-inline-dxr-<tested-revision>-<run-attempt>` ZIP with `rings.exe`,
+its compiler and verification receipts, checksum, usage notes, and two full
+96×54 CPU previews of the authored Rings views (global ticks 2400 and 7200).
+You can open the PPM images in a compatible image viewer. The Linux verdict
+authenticates the exact artifact ID and run/attempt, then re-lowers the
+pinned editable graph and peer blobs. It independently checks the Common
+scene/commands and lowering fingerprint, exact DXR route/box/slot binding,
+and reproduces the two CPU previews. The ordinary Signal ZIP is separate.
+
+Windows checks that the actual PE rejects an altered optional resource while
+Common still verifies and that the unrelated Signal package cannot accept these
+ray slots. It runs one headless WARP fallback frame of a separate synthetic
+scene. Neither the CPU previews nor the WARP fallback constitutes rendered
+Common/DXR parity, presentation, or a hardware performance claim for Rings.
 
 **Same-scene parity, timing and audio on RTX.** Select the test display's
 native resolution (`--render-profile 1080p`, `1440p` or `2160p` when exporting).

@@ -1963,6 +1963,8 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       signal: ${{ steps.signal.outputs.digest }}
       signal_id: ${{ steps.uploaded_signal.outputs.artifact-id }}
+      rings: ${{ steps.rings.outputs.digest }}
+      rings_id: ${{ steps.uploaded_rings.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2008,9 +2010,19 @@ jobs:
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/ci/film_dxr_proof.py --player build/rings/rings.exe --ordinary build/signal-export/signal.exe
+        python tools/ci/film_dxr_proof.py stage --player build/rings/rings.exe --ordinary build/signal-export/signal.exe --build-tree build/signal-ninja --directory build/rings-proof
         exit $LASTEXITCODE
-    - name: Acknowledge exact successful Signal proof
+    - name: Bind the standalone Rings ZIP inventory to this plan and attempt
+      id: rings
+      run: python tools/ci/payload.py seal whole-film-rings-inline-dxr.v1 build/rings-proof
+    - uses: actions/upload-artifact@v4
+      id: uploaded_rings
+      with:
+        name: ${{ format('rings-inline-dxr-{0}-{1}', fromJSON(needs.plan.outputs.plan).revision, github.run_attempt) }}
+        path: build/rings-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Acknowledge exact successful Signal and Rings proofs
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof
   windows-film:
@@ -3314,6 +3326,20 @@ jobs:
       run: |
         python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
         python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.rings_id }}
+        path: build/delivered-rings
+        merge-multiple: true
+    - name: Authenticate immutable Rings ZIP and independently lower its editable source
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.rings }}
+      run: |
+        python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
+        python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
       with:
