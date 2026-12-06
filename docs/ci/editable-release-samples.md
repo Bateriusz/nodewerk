@@ -1,0 +1,83 @@
+# Editable film ZIP delivery
+
+This is a product lane, not the generic CLI qualification, historical native
+production pipeline, audio auditions, hardware benchmark or a release tag. The
+ordinary change planner, product matrix and CI verdict remain authoritative.
+
+| Phase | Responsible process | Failure means |
+|---|---|---|
+| Route | Product planner at the tested commit checks each registered path, role and blob in its Git tree. | Unknown/partial sample, missing role or untrusted source: no sample archive. |
+| Preflight | Windows independently validates event/base, merge parents, PR head, score/hash/frame endpoint and the parent’s declared typed peer roles before toolchain acquisition, without a native compiler. After setup the full composer checks the exact peers it actually read before exporting. | No builds or uploads from an ambiguous tree. |
+| Build | One pinned Windows toolchain setup. One ordinary CLI FHD EXE export per *selected film*, never a separate executable per cue or role. Its returned NWP must match the unique PE resource. | A failed selected build, asset/transport check or package cannot produce a qualified set. |
+| Delivery | The Windows producer makes a named `<sample>-fhd.zip` per selected sample, then binds the set to the plan, run and attempt. One Actions artifact (separate named ZIPs inside) and its immutable ID serve the selection, not unrelated samples. | Missing ID/digest, skipped/cancelled producer or wrong inventory fails verdict. |
+| Verify | The required existing Linux verdict first checks actual job conclusions, downloads by **artifact ID**, checks the run/attempt manifest and independently reopens every ZIP, verifies each declared source blob, decodes every EXE and recalculates its expected score, drawing dimensions, title atlas and cue order. | Invalid archive, source, uploaded marker, report or substituted executable fails. No untrusted EXE is executed on the consumer. |
+
+## Opt in with an actual editable project
+
+Three sample identities may enroll: `samples/galloping-horse/`,
+`samples/black-hole-gargantua/`, `samples/in-walks-barbarella/`. An absent
+directory is not enrolled and never creates a selected role. A partial,
+unknown, unregistered or wholly removed runnable fails closed. Removing a previously declared local peer is allowed only if its authenticated base Git tree proves the same still-enrolled owner; the changed sample must still build. Commit the actual files
+and `delivery.json` in the same sample PR. Example:
+
+```json
+{"version":1,"children":["visual.nwgraph"],"titles":[],"docs":["README.md","PROMPT.md"],
+ "tools":["build.ps1","project.py"],"evidence":["evidence/motion.gif","evidence/capture.json"]}
+```
+
+The parent is always `<slug>.nwgraph`. List every other sample-owned file in
+its appropriate role. Only the two exact repository metadata files
+`.gitattributes` and `.gitignore` have implicit metadata roles. Use simple
+portable names, no traversal, case collisions, wildcards, links or
+executables. A role is not a license to include recordings or external art:
+evidence may contain only original, authorized project captures/receipts.
+Do not place audio source media in the project or evidence. The score is
+compiled strictly from its existing NW-24, NW-25 or NW-26 approved authoring
+manifest and exact numbered control peers; never add a duplicate recording
+or committed build product. Contributors align the manifest with the edited
+graph. An unused/fabricated dependency as well as a missing peer fails the
+standard composer read-set comparison. The shipping job **never calls sample
+Python/PowerShell helpers**; they are editable documentation/source only.
+
+Isolated sample or approved score edits select the corresponding enrolled
+film. Mixed changes take the union with independent ordinary products and
+audio auditions. Shared engine/toolchain/build changes, an unknown diff or
+a full ordinary regression conservatively select the enrolled films and the
+small original `chromatic-transit` fixture under `fixtures/release-samples/`.
+Explicit historical delivery profiles do not start film delivery; their
+original required gates remain intact. No sample causes CPU frame-generation
+or physical GPU probes to run by default.
+
+## What is qualified
+
+A PR plan qualifies the synthetic merge SHA/tree. The film is **compiled from
+the independently authenticated second parent** (the exact PR head/tree) in
+a separate clean checkout. The actual first parent supplies the diff and
+source-ownership baseline. An older event base is accepted only for a
+same-repository PR and only when both bases occur in forward order on
+`origin/main`'s first-parent history. The exact ordered second parent still
+has to be the event head. Both bases and head/merge identities are recorded
+alongside the plan, run and attempt. The sample input blobs and complete
+default pinned Windows setup inputs must match between the tested merge and
+the shipping checkout. A disagreement requires updating the branch, not
+labelling a merge-ref build as a PR-head build. For non-PR ordinary events
+the record names the tested source itself.
+
+Extract the Actions artifact and the sample's named ZIP. The top-level EXE is
+the standalone Windows player. `editable/` contains the exact parent, linked
+scene, score, controls and documented evidence, already arranged so that the
+parent can be opened **offline** in a compatible Nodewerk Studio. `OPEN.md`
+shows the ordinary SDK editing/build command. Raw source recordings,
+toolchains, caches and temporary exports are not shipped. The immutable
+`receipt.json` and compiler `composition.json` bind the actual PE package,
+render raster, score, timeline, inbox DLL imports and toolchain. The verifier regenerates the visual scene buffers from the actual editable child graphs as ordinary typed data; it neither recompiles DXIL nor links another EXE. A GitHub artifact ID is assigned
+*after* upload and therefore belongs to the CI producer output/download
+receipt, not inside the already sealed ZIP.
+
+Native positive asset and transport checks on hosted Windows PowerShell 5.1
+use the offline score cursor and native asset decoder. They do **not** prove
+physical display presentation, complete live playback, listening quality,
+WASAPI stability, visual fidelity or FPS on any RTX card. Those belong to
+separate labelled evidence. Sizes are informational; there is no aesthetic
+or byte-size threshold. The job timeout is a CI liveness bound, not a target
+for any film's complexity.

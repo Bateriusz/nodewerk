@@ -1,7 +1,7 @@
 """Read the editable film graph into one compiler IR; never build a scene target.
 
 The global cut clock, title intervals and score are graph inputs. A separate
-silent coda is optional for historical compositions. Sibling recipes supply referenced geometry and animation data, not
+silent coda is optional for historical compositions. Sibling scene graphs or legacy recipes supply geometry and animation data, not
 prebuilt packages, executables, or scene-local music. Rendering and packaging
 belong to nw20_whole_film, after the complete program has been read.
 """
@@ -51,7 +51,9 @@ def authored_duration(document):
         node = document.nodes[root.inputs["clips"][0]]
         coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
         end = int(_param(coda, "duration", 2*RATE)) if coda else 0
-        for _ in range(101):
+        seen = set()
+        while node.node_id not in seen:
+            seen.add(node.node_id)
             if node.operator_id == PREFIX+"clip_begin":
                 return end if end <= END_MAX else None
             if node.operator_id != PREFIX+"clip":
@@ -123,7 +125,45 @@ def sources_match(document, dependencies):
     return True
 
 
+def _linked_graph(read_peer, name, width, height):
+    """Admit one saved, self-contained Studio film. Never import/follow its peers."""
+    data = read_peer(name, ".nwgraph")
+    try:
+        text = data.decode("utf-8")
+        child, diagnostics = compiler.parse_graph_text(text, source_name=name)
+        if child is None or diagnostics:
+            reason = diagnostics[0]["message"] if diagnostics else "invalid document"
+            raise ValueError(reason)
+        # Compositions are not leaf clips. In particular a self or mutual
+        # composition link is rejected before resolving another filename.
+        if is_composition(child):
+            raise ValueError("nested film compositions are not supported as clips")
+        presents = [n for n in child.nodes.values() if n.operator_id == "nw.render.present"]
+        if len(presents) != 1:
+            raise ValueError("expected one Present output")
+        present = presents[0]
+        render = child.nodes[present.inputs["image"][0]]
+        if render.operator_id != "nw.render.film":
+            raise ValueError("Present must be fed by a stateless film render")
+        root = child.nodes[render.inputs["shader"][0]]
+        if root.operator_id != nw13_film.OPERATOR:
+            raise ValueError("expected a film shader on the presented path")
+        film, dispatch, _ = nw13_film.admit_film(child, root)
+        _, recipes, _, scene, _, emitter = film
+        if set(child.nodes) != {present.node_id, render.node_id, root.node_id, *recipes}:
+            raise ValueError("clip has nodes outside the presented film and its geometry")
+        if dispatch.profile != "production-v1" or dispatch.extent != (width, height):
+            raise ValueError("clip must use production-v1 at the composition's authored canvas")
+        if emitter is not None:
+            raise ValueError("particle history is not supported in composition clips")
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        raise ValueError(f"invalid linked film graph {name}: {exc}") from exc
+    return name, text, scene.duration_ticks, {"graph": sha256(data).hexdigest()}
+
+
 def _source_graph(read_peer, name, width, height):
+    if name.endswith(".nwgraph"):
+        return _linked_graph(read_peer, name, width, height)
     original = read_peer(name, ".production.json")
     spec = _json(original)
     stem = name.removesuffix(".production.json")
@@ -224,7 +264,6 @@ def read(document, *, observe_source=None):
         current = input_of(root, port)
         nodes = []
         while current.operator_id != PREFIX+kind+"_begin":
-            require(len(nodes)<100, f"too many {kind} nodes")
             allowed = ("title", "title_mirror") if kind == "title" else kind
             nodes.append(take(current, allowed))
             current = input_of(current, "previous")
@@ -253,7 +292,7 @@ def read(document, *, observe_source=None):
         end = cursor + length
         clips.append(Clip(node.node_id,label,target,cursor,end,offset,text,hashes))
         cursor = end
-    require(1 <= len(clips) <= 100, "composition needs 1 to 100 primary clips")
+    require(bool(clips), "composition needs at least one primary clip")
     titles, entries = [], {}
     for node in lane(root, "titles", "title"):
         if node.operator_id == PREFIX + "title_mirror":

@@ -18,6 +18,8 @@ The original NW-01…NW-12 decomposition also became part of the showcase experi
 
 See [`docs/README.md`](docs/README.md) for the full NW-01 Architecture Decision Records, dependency inventory, capability and toolchain manifests, size ledgers, and verification entry points.
 
+A complete Studio film and its procedural score can be [exported to one standalone Windows EXE](docs/whole-film-export.md) with the standard `nodewerkc export` command.
+
 ## NW-03 Compiler-to-Player Contract
 
 `nodewerkc` validates a typed graph, lowers reachable `ShaderExpr` DAGs to fused

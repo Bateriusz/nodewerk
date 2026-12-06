@@ -1,13 +1,21 @@
 {
-  "studio_package": "f722119551e3f093b66c86de49e43b2e731b9c7717d27ee2380e983722e2fc19",
-  "cli_package": "f722119551e3f093b66c86de49e43b2e731b9c7717d27ee2380e983722e2fc19",
-  "package_bytes": 6016902,
-  "change_label_visible_in_exported_schedule": true,
-  "pcm_sha256": "d6cb06478efef3a46322b88c0bcf60c1011bbe71f0b897b4e022e23dacfe8e58",
+  "studio_package": "e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f",
+  "cli_package": "e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f",
+  "package_bytes": 6016910,
+  "child_edit_package": "477c72c6e3be1a3528e9a09c10672a99050ef42d540fb48dfcba36193e86ff65",
+  "restored_package": "e1f5a24f8cddea311eb221da14c2b24a9b74648092d122f1f948cdd4ea59153f",
+  "same_typed_nodes_settings_as_captured_graph_after_two_present_path_renames": true,
+  "label_edit_survives_reopen_and_export": true,
+  "edited_child": "rim.major_radius, observer camera Z, light intensity",
+  "child_sha256": "5425a5b3a6a2a503739e7af1978e01e77df01eb318f82d47c98f2c68cca7a5e7",
   "score_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
+  "pcm_sha256": "d6cb06478efef3a46322b88c0bcf60c1011bbe71f0b897b4e022e23dacfe8e58",
   "frames": 21702113,
-  "scene_bytes": 178407,
-  "base": "9d7edfca466e71876625b5d4147e2e75a5b57c4b",
-  "linux_dxc_package_sha256": "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562733112a499ea1195c",
+  "shader_count": 4,
+  "source_dependency_prs": [
+    87,
+    89
+  ],
+  "linux_dxc_distribution_sha256": "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562733112a499ea1195c",
   "linux_dxc_reported": "1.8(dev;4662-416fab6b)"
 }

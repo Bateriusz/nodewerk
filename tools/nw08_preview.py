@@ -862,7 +862,7 @@ class RuntimePackageExporter:
             cache_dir=self.cache_dir, allow_test_payloads=self.allow_test_payloads,
         )
         report = result.report
-        package_path = output_directory / "the_cube.nwp"
+        package_path = output_directory / report["package_file"]
         try:
             if output_directory.is_symlink() or package_path.is_symlink() or not package_path.is_file():
                 raise OSError("whole-film package is absent or not a regular local artifact")

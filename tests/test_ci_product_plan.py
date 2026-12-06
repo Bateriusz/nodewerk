@@ -19,6 +19,8 @@ def states(p):
         needs["windows-production"]["outputs"][key]="1"*64
     needs["windows-production"]["outputs"]["nw23_input_id"]="101"
     needs["windows-nw23-proof"]["outputs"].update(comparison="2"*64,comparison_id="102")
+    needs[pp.WHOLE_FILM_JOB]["outputs"].update(signal="3"*64,signal_id="103")
+    needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
     return needs
 
 def test_owned_plans():

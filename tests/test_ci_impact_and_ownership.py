@@ -181,9 +181,9 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
         count=jobs[start.end():limit].count("uses: ./.github/actions/windows-build")
         if count:
             owners[start.group(1)]=count
-    ordinary={k:v for k,v in owners.items() if k!="windows-nw23-proof"}
+    ordinary={k:v for k,v in owners.items() if k not in ("windows-nw23-proof", product_plan.WHOLE_FILM_JOB, product_plan.release_samples.JOB)}
     assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs"),1)
-    assert owners["windows-nw23-proof"]==1
+    assert owners["windows-nw23-proof"]==owners[product_plan.WHOLE_FILM_JOB]==owners[product_plan.release_samples.JOB]==1
     optional=product_plan.make("pull_request",["tools/nw23_warp_fixture.py"],"a"*40,"b"*40,"c"*40,
                                nw23_head="d"*40)
     assert {job for job in owners if optional["jobs"][job]}=={"windows-production","windows-nw23-proof"}
@@ -197,7 +197,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     for name,case in cases.items():
         actual=product_plan.make(case["event"],case["paths"],"a"*40,"b"*40,
                                  "c"*40 if case["event"]=="pull_request" else None)
-        provisioned=[lane for lane in owners if actual["jobs"][lane]]
+        provisioned=[lane for lane in ordinary if actual["jobs"][lane]]
         assert provisioned==case["provisioned_windows_jobs"]
         assert len(provisioned)==case["provisioned_windows_lanes"]
         assert {g for g,enabled in actual["groups"].items() if enabled}==set(case["groups"])

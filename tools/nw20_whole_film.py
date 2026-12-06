@@ -67,6 +67,22 @@ GLYPHS={
 }
 
 
+def reference_delivery(document):
+    """Preserve the historical directory ABI only for the in-tree reference project.
+
+    Never select a compatibility profile by user-assigned clip label or output name.
+    An external graph named the_cube.nwgraph is still an independent production.
+    """
+    from nw20_composition import GRAPH
+    return Path(document.source_name).resolve() == (ROOT / GRAPH).resolve()
+
+
+def wide_literal(text):
+    units = text.encode("utf-16-le")
+    return "L\"" + "".join(f"\\x{int.from_bytes(units[i:i+2], 'little'):04x}"
+                           for i in range(0, len(units), 2)) + "\""
+
+
 def require(condition,message):
     if not condition:
         raise ValueError(message)
@@ -99,7 +115,8 @@ def overlay_atlas(film, render_extent=(WIDTH,HEIGHT)):
     if film.credit is not None:
         require(render_extent==(WIDTH,HEIGHT),"expanded whole-film output requires the source outro, not a legacy coda")
         rows.append((film.score_end,film.end,0.,1.,*credit_mask(film.credit)))
-    require(len(film.titles)<=100,"too many composition titles")
+    require(ATLAS_HEADER.size + ATLAS_TITLE.size * len(rows) <= nwp.MAX_BLOB_BYTES,
+            "composition title metadata exceeds the package format")
     header=ATLAS_HEADER.pack(ATLAS_MAGIC,len(film.titles),film.score_end,film.end,
                              len(film.titles),*render_extent)
     base=(len(header)+len(rows)*ATLAS_TITLE.size)//4
@@ -257,6 +274,11 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     identity=document.semantic_identity()
     if identity.is_test:
         raise compiler.CompilerError("whole-film export requires the native canonical graph identity")
+    # A relocation does not change compiled content for the exact shipped
+    # graph. Historical regression/edit probes in its source project keep
+    # their existing qualification checks; independent projects use stock lowering.
+    reference = (identity.digest == "sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
+                 or reference_delivery(document))
     resources=[
         gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
         gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
@@ -275,14 +297,21 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         # Only the ordinary whole-film exporter enables the shipping
         # promotion; fixed-baseline diagnostic replays keep the old source.
         data,scratch,shaders,frame=scene_program(
-            clip,i,resource,len(generated)+1,render_extent,partition_stack=True)
+            clip,i,resource,len(generated)+1,render_extent,partition_stack=reference,
+            near_first=reference,height_cache=reference,pre_height_cache=reference)
         resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
         parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
         maximum=max(maximum,scratch)
         generated.extend(shaders)
         blocks.append(frame)
     resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
-    generated.append(overlay_shader(render_extent))
+    overlay = overlay_shader(render_extent)
+    if not reference or len(film.titles) > 100:
+        # Keep the qualified reference shader byte-identical. The general
+        # compositor bounds the table against its actual SRV instead.
+        overlay = replace(overlay, hlsl=overlay.hlsl.replace("titles>100u",
+                             "titles>((words-7u)/10u)"))
+    generated.append(overlay)
 
     selected=nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
                                      nwp.make_root_signature_blob(FAMILY,BINDINGS),BINDINGS)
@@ -309,7 +338,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
         "score_sha256":sha256(film.score).hexdigest(),
     }
     promoted=False
-    if render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
+    if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured
         generated,promoted=measured.specialize(generated,fingerprint,frame,resources,parameters)
         if promoted:
@@ -365,7 +394,8 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
 
 
 def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
-           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p"):
+           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
+           generic_assets=False):
     """Emit one native NWP and its resource build files through ordinary export."""
     started=time.perf_counter()
     require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
@@ -374,6 +404,10 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
     import nw20_composition as composition
     from nw05_export import _publish_directory
 
+    reference = not generic_assets and reference_delivery(document)
+    target = "nw20.the_cube" if reference else Path(document.source_name).stem
+    basename = "the_cube" if reference else "film"
+    asset_name = "cube_assets" if reference else "film_assets"
     film=composition.read(document, observe_source=observe_source)
     atlas=overlay_atlas(film,render_extent)
     out=Path(output_directory)
@@ -394,11 +428,9 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
         score_sha=sha256(film.score).hexdigest()
         cue_rows=",\n".join(f"    {{100,{c.start},{c.end},{c.local_start},{json.dumps(c.label,ensure_ascii=True)}}}"
                            for c in film.clips)
-        escaped=(film.credit or "").encode("utf-16-le")
-        escaped="".join(f"\\x{int.from_bytes(escaped[i:i+2],'little'):04x}"
-                        for i in range(0,len(escaped),2))
+        caption=wide_literal(film.credit or "")
         end_caption = (f"#define NW20_END_CAPTION_ROW {len(film.titles)-1}u\n"
-                       if film.credit is None and film.titles and film.titles[-1].text is not None else "")
+                       if reference and film.credit is None and film.titles and film.titles[-1].text is not None else "")
         native_extent = (f"#define NW21_RENDER_WIDTH {render_extent[0]}u\n"
                          f"#define NW21_RENDER_HEIGHT {render_extent[1]}u\n"
                          if render_profile!="1080p" else "")
@@ -412,13 +444,18 @@ constexpr unsigned presentationEnd={film.end};
 constexpr unsigned titleCount={len(film.titles)};
 constexpr unsigned titleAtlasResource={ATLAS};
 constexpr char scoreSha256[]="{score_sha}";
-constexpr wchar_t credit[]=L"{escaped}";
+constexpr wchar_t credit[]={caption};
 '''
-        (stage/"the_cube.nwp").write_bytes(data)
-        (stage/"cube_assets.h").write_text(header,encoding="ascii",newline="\n")
+        # Film package SHA and window title are compile-time linker inputs:
+        # runtime also decodes and cross-checks the actual RCDATA schedule/score.
+        if not reference:
+            header += (f"constexpr wchar_t filmWindowTitle[]={wide_literal(target)};\n"
+                       f'constexpr char filmPackageSha256[]="{sha256(data).hexdigest()}";\n')
+        (stage/(basename+".nwp")).write_bytes(data)
+        (stage/(asset_name+".h")).write_text(header,encoding="ascii",newline="\n")
         receipt={
             "format":"nwgraph.film-composition-export","version":1,"ok":True,"success":True,
-            "delivery_state":"whole-film-package","target":"nw20.the_cube","source":Path(document.source_name).name,
+            "delivery_state":"whole-film-package","target":target,"source":Path(document.source_name).name,
             "semantic_digest":film.digest,"package_bytes":len(data),"package_sha256":sha256(data).hexdigest(),
             "render_profile":render_profile,"render_extent":list(render_extent),
             "render_output_bytes":16*render_extent[0]*render_extent[1],
@@ -432,13 +469,16 @@ constexpr wchar_t credit[]=L"{escaped}";
             "clips":[{"label":c.label,"begin":c.start,"end":c.end,"local_begin":c.local_start,
                       "source_sha256":c.sources} for c in film.clips],
         }
+        receipt["package_file"] = basename+".nwp"
+        if not reference:
+            receipt["window_title"] = target
         (stage/"composition.json").write_text(json.dumps(receipt,indent=2,sort_keys=True)+"\n",
                                               encoding="utf-8",newline="\n")
-        (stage/"cube_assets.rc").write_text(
-            '#pragma code_page(65001)\n'+f'100 RCDATA "{(out/"the_cube.nwp").resolve().as_posix()}"\n',
+        (stage/(asset_name+".rc")).write_text(
+            '#pragma code_page(65001)\n'+f'100 RCDATA "{(out/(basename+".nwp")).resolve().as_posix()}"\n',
             encoding="utf-8",newline="\n")
         stats.update(render_profile=render_profile,export_seconds=round(time.perf_counter()-started,6))
-        (stage/"cube_profile_stats.json").write_text(json.dumps(stats,indent=2,sort_keys=True)+"\n",
+        (stage/("cube_profile_stats.json" if reference else "film_profile_stats.json")).write_text(json.dumps(stats,indent=2,sort_keys=True)+"\n",
                                                    encoding="utf-8",newline="\n")
         _publish_directory(stage,out)
         return receipt

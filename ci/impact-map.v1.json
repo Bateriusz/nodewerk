@@ -3,6 +3,7 @@
   "description": "Repository-owned dependency-aware CI routing map. Unknown paths fail safe to all scopes.",
   "docs_patterns": [
     "README.md",
+    "fixtures/whole_film/README.md",
     "AGENTS.md",
     "docs/**/*.md",
     "docs/*.md",
@@ -112,6 +113,7 @@
     },
     "nw08": {
       "patterns": [
+        "fixtures/nw08/linked-film/**",
         "tools/nw08_*.py",
         "tests/test_nw08_*",
         "benchmarks/nw08/**",

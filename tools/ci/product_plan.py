@@ -12,6 +12,7 @@ import sys
 
 import changed_scope as impact
 import production_targets
+import release_samples
 
 SHA = re.compile(r"[0-9a-f]{40}")
 PROFILES = ("none", "production", "film-small", "film-inspection", "film-native", "compact", "gpu", "work-graphs", "audio", "examples")
@@ -22,6 +23,14 @@ JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
         "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
 DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 NW23_PLAN_ROLE = "nw23.native-comparison.v1"
+WHOLE_FILM_JOB = "windows-whole-film-proof"
+WHOLE_FILM_ROLE = "whole-film-signal.v1"
+WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
+WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
+WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
+                            "tools/film_executable.py", "tools/film_pe.py",
+                            "shaders/cube/**", "shaders/nw20/**",
+                            "src/package/**", "src/player/**", "src/audio/**")
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
 RECONSTRUCTION_INPUTS = (
     "CMakeLists.txt", "CMakePresets.json", "cmake/**", "shaders/nw13/**", "shaders/nw17/**",
@@ -86,13 +95,25 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
             or not isinstance(revision,str) or not isinstance(tree,str) or not SHA.fullmatch(revision)
             or not SHA.fullmatch(tree) or profile not in PROFILES or base is not None and (not isinstance(base,str) or not SHA.fullmatch(base))):
         raise ValueError("invalid checkout identity or profile")
-    targets,native_inputs,cube=production_targets.resolve(paths)
+    # Neutral authored content does not broaden or replace historical products.
+    # Shared/runtime edits keep the old matrix and independently add the proof.
+    neutral_paths={p for p in paths if p!=production_targets.WHOLE_FILM_FIXTURE_DOC
+                   and _matches(p,WHOLE_FILM_ONLY)}
+    # Explicit, complete sample sources have a distinct Windows owner. Never
+    # neutralize an unknown input or a legacy runtime/score consumer.
+    fixture_neutral=set(neutral_paths)
+    release_catalog=release_samples.catalog(production_targets.ROOT)
+    release_owned=release_samples.owned(release_catalog)
+    removed=release_samples.removed_inputs(release_catalog,paths,production_targets.ROOT,base)
+    neutral_paths |= (set(paths)&release_owned)|set(removed)
+    historical_paths=[p for p in paths if p not in neutral_paths]
+    targets,native_inputs,cube=production_targets.resolve(historical_paths)
     target_inputs=set().union(*(set(t["inputs"]) for t in targets))
     cube_inputs=set(cube["inputs"]) if cube else set()
-    cube_only_paths={p for p in paths if cube and (p in cube_inputs or _matches(p,NW20_CUBE_ONLY))}
+    cube_only_paths={p for p in historical_paths if cube and (p in cube_inputs or _matches(p,NW20_CUBE_ONLY))}
     owned=target_inputs|cube_inputs|cube_only_paths
-    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=owned)
-    outside=[p for p in paths if p not in owned]
+    result = impact.classify(event, paths, impact.DEFAULT_MAP,production_inputs=owned,neutral_paths=neutral_paths)
+    outside=[p for p in historical_paths if p not in owned]
     only_authored_or_docs=not outside or impact.classify(event,outside,impact.DEFAULT_MAP).docs_only
     fallback=bool(bad_diff or result.full_regression or result.fail_safe)
     ordinary_hits=set(paths)&target_inputs
@@ -112,7 +133,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         fnmatchcase(path, pattern) for path in paths for pattern in NW20_REFERENCE_INPUTS
     )
     docs = result.docs_only and not bad_diff and not nw20_reference
-    if bad_diff or not docs and not scopes: scopes = set(impact.SCOPES)
+    if bad_diff or not docs and not scopes and not neutral_paths: scopes = set(impact.SCOPES)
     groups = {"portable": not docs, "cpu": "nw13" in scopes,
               "canonical": bool(scopes & {"nw07","nw08a","nw10","nw11"}),
               "studio": "nw08" in scopes, "geometry": "nw08a" in scopes,
@@ -146,6 +167,29 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
                 "film-native":["native"], "gpu":["gpu","canonical"], "work-graphs":["work_graphs"],
                 "compact":["compact","canonical"], "audio":["core"], "examples":["core"]}[profile]:
             groups[k] = True
+    whole_film = (event!="workflow_dispatch" or profile=="none") and (
+        bool(fixture_neutral) or fallback or any(
+            _matches(p,NW20_CUBE_SHARED + WHOLE_FILM_PLAYER_INPUTS) for p in historical_paths
+        )
+    )
+    # The legacy matrix may conservatively cover a previously reference-only
+    # soundtrack. That does not make *other* films consumers of those exact
+    # controls. Unknown/missing diffs still select all enrolled samples.
+    sample_inputs={p for item in release_catalog.values() for p in item["inputs"]}
+    other_sample_paths=[p for p in paths if p not in sample_inputs]
+    isolated_sample=bool(set(paths)&sample_inputs) and (not other_sample_paths or
+        impact.classify(event,other_sample_paths,impact.DEFAULT_MAP).docs_only)
+    all_samples=fallback and not (event=="pull_request" and isolated_sample and not bad_diff and not result.error)
+    film_samples=release_samples.select(release_catalog,paths,comprehensive=all_samples,
+                                       explicit=(event=="workflow_dispatch" and profile!="none"))
+    if not (event=="workflow_dispatch" and profile!="none"):
+        film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
+    if film_samples:
+        groups["portable"]=True
+        docs=False
+    if whole_film:
+        groups["portable"] = True
+        docs = False
     # The whole-film CLI/native linker does not need the NW-07 executable
     # template. If the ordinary release producers are also selected, they
     # still prepare that template exactly once in this same Windows job.
@@ -158,12 +202,12 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
         nw23_head and cube_player and cube.get("profiles")==list(production_targets.CUBE_EXTENTS)
     ) else None
     jobs.update({"gpu-bundles":profile=="gpu","verify-delivered-gpu":profile=="gpu",
-                 "windows-nw23-proof":comparison is not None})
+                 "windows-nw23-proof":comparison is not None, WHOLE_FILM_JOB:whole_film,release_samples.JOB:bool(film_samples)})
     record = {"version":1,"revision":revision,"tree":tree,"base":base,"event":event,"delivery":profile,
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
-              "nw23_comparison":comparison,
+              "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
     return record
@@ -190,11 +234,16 @@ def validate_dispatch_budgets(inputs):
             raise ValueError(f"{workers_key} / {jobs_key}: {error}") from None
 
 
+def runner_event():
+    if os.environ.get("GITHUB_ACTIONS")=="true":
+        return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    return None
+
 def facts():
     """Trusted runner trigger, not a caller-provided plan or a job output."""
     if os.environ.get("GITHUB_ACTIONS")=="true":
         event=os.environ["GITHUB_EVENT_NAME"];expected=os.environ["GITHUB_SHA"]
-        raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        raw=runner_event()
         base=head=None;profile="none"
         if event=="pull_request":
             pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
@@ -223,8 +272,8 @@ def observed(context, *, conservative=False):
     if rev!=expected:raise ValueError("checkout does not match the independently requested source")
     paths=[];err=None;observed_nw23=None
     if event=="pull_request":
-        if os.environ.get("GITHUB_ACTIONS")=="true":
-            raw=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        raw=runner_event()
+        if raw is not None:
             if nw23_policy(event,raw):
                 # The mandatory comparison may not disappear when we cannot
                 # authenticate the merge (including in a shallow checkout).
@@ -239,10 +288,13 @@ def observed(context, *, conservative=False):
                     raise ValueError("NW-23 comparison requires an authenticated exact two-parent PR merge")
                 observed_nw23=head
         try:
-            if conservative or (observed_nw23 is None and (
-                    not base or not SHA.fullmatch(base) or base!=git("rev-parse","HEAD^1")
-                    or (head and head!=git("rev-parse","HEAD^2")))):
-                raise ValueError("merge parent mismatch or conservative diff")
+            if observed_nw23 is None:
+                if not base or not SHA.fullmatch(base) or (head and head!=git("rev-parse","HEAD^2")):
+                    raise ValueError("merge parent mismatch")
+                if base!=git("rev-parse","HEAD^1"):
+                    base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
+            if conservative:
+                raise ValueError("conservative diff")
             paths=impact.git_changed_paths(base,rev)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
             # A diff failure after authentication keeps the required proof.
@@ -286,6 +338,10 @@ def require_job(plan,needs,name):
             payloads.append(("nw23_input","nw23_input_id"))
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
+    elif name==WHOLE_FILM_JOB:
+        payloads.append(("signal","signal_id"))
+    elif name==release_samples.JOB:
+        payloads.append(("samples","samples_id"))
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None
@@ -366,6 +422,11 @@ def main():
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
             print(f"Tested `{rev}` / tree `{tree}`; delivery `{plan['delivery']}`",file=f)
             for name,value in plan["groups"].items(): print(f"- {name}: {value}",file=f)
+            for slug,target in sorted(plan["release_samples"].items()):
+                print(f'- Editable FHD film: `{slug}`; {len(target["inputs"])} exact inputs; '
+                      f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
+            if plan["jobs"][WHOLE_FILM_JOB]:
+                print(f'- Whole-film proof: one native export of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}); hosted software only',file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
                 if 'profiles' in plan['cube_target']:

@@ -37,5 +37,39 @@
     "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.0744900173611111,
     "file": "crossing-motion.mp4",
     "encoded_sha256": "dd3ee71dffc6fe11bc65447abdb97e2f87fa60e8b51c5aa3f1207557ac790a38"
+  },
+  {
+    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
+    "dimensions": [
+      256,
+      144
+    ],
+    "frames": 24,
+    "fps": 12,
+    "first_tick": 5347200,
+    "last_tick": 5439200,
+    "end_exclusive": 5443200,
+    "picture_rgb_stream_sha256": "067edcc1a7f958413912883b4c091d02cc3b00288b69e3843793c6155047bde3",
+    "unique_frame_hashes": 24,
+    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.03331163194444445,
+    "file": "approach-motion.mp4",
+    "encoded_sha256": "221868539d3af2e975d221ee44eade08c5d4e47c7e17d8578c596bb3de0340bb"
+  },
+  {
+    "kind": "actual Nodewerk CPU film evidence, display-encoded without audio; not a runtime asset",
+    "dimensions": [
+      256,
+      144
+    ],
+    "frames": 24,
+    "fps": 12,
+    "first_tick": 19161600,
+    "last_tick": 19253600,
+    "end_exclusive": 19257600,
+    "picture_rgb_stream_sha256": "4938ea1f076b59adff5adabb01e6bdd041b2384f3f7e7f5412f76472f7bfd205",
+    "unique_frame_hashes": 24,
+    "min_adjacent_frame_mean_absolute_rgb_change_8bit": 0.0890842013888889,
+    "file": "crest-motion.mp4",
+    "encoded_sha256": "83479e6f2f011dac49619c33978c7cd754d4932e13cc537bc803d992f7535223"
   }
 ]
