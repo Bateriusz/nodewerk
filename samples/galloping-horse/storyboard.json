@@ -1,0 +1,118 @@
+{
+  "clock": 48000,
+  "endpoint": 11717632,
+  "chapters": [
+    {
+      "start_tick": 0,
+      "end_tick": 264000,
+      "label": "Before the hoof",
+      "gait": "stand",
+      "clip": "prairie.nwgraph"
+    },
+    {
+      "start_tick": 264000,
+      "end_tick": 1056000,
+      "label": "Blue grama",
+      "gait": "walk",
+      "clip": "prairie.nwgraph"
+    },
+    {
+      "start_tick": 1056000,
+      "end_tick": 1920000,
+      "label": "The first fence",
+      "gait": "trot",
+      "clip": "prairie.nwgraph"
+    },
+    {
+      "start_tick": 1920000,
+      "end_tick": 2110080,
+      "label": "A change of lead",
+      "gait": "canter",
+      "clip": "prairie.nwgraph"
+    },
+    {
+      "start_tick": 2110080,
+      "end_tick": 3504000,
+      "label": "Match the stride",
+      "gait": "gallop",
+      "clip": "prairie.nwgraph"
+    },
+    {
+      "start_tick": 3504000,
+      "end_tick": 4216320,
+      "label": "Over the draw",
+      "gait": "canter",
+      "clip": "prairie-grass-sea.nwgraph"
+    },
+    {
+      "start_tick": 4216320,
+      "end_tick": 5268960,
+      "label": "The fritillary",
+      "gait": "walk",
+      "clip": "prairie-grass-sea.nwgraph"
+    },
+    {
+      "start_tick": 5268960,
+      "end_tick": 5952000,
+      "label": "Cottonwood shadow",
+      "gait": "trot",
+      "clip": "prairie-grass-sea.nwgraph"
+    },
+    {
+      "start_tick": 5952000,
+      "end_tick": 6322560,
+      "label": "High kettle",
+      "gait": "canter",
+      "clip": "prairie-grass-sea.nwgraph"
+    },
+    {
+      "start_tick": 6322560,
+      "end_tick": 8184000,
+      "label": "The gust front",
+      "gait": "gallop",
+      "clip": "prairie-cloudburst.nwgraph"
+    },
+    {
+      "start_tick": 8184000,
+      "end_tick": 8832000,
+      "label": "Water on the roan",
+      "gait": "canter",
+      "clip": "prairie-cloudburst.nwgraph"
+    },
+    {
+      "start_tick": 8832000,
+      "end_tick": 10464000,
+      "label": "Through the cloudburst",
+      "gait": "gallop",
+      "clip": "prairie-cloudburst-final.nwgraph"
+    },
+    {
+      "start_tick": 10464000,
+      "end_tick": 11040000,
+      "label": "Under a rising moon",
+      "gait": "canter",
+      "clip": "prairie-moon-run.nwgraph"
+    },
+    {
+      "start_tick": 11040000,
+      "end_tick": 11328000,
+      "label": "The last crossing",
+      "gait": "trot",
+      "clip": "prairie-moon-run.nwgraph"
+    },
+    {
+      "start_tick": 11328000,
+      "end_tick": 11521920,
+      "label": "Night grass",
+      "gait": "walk",
+      "clip": "prairie-moon-run.nwgraph"
+    },
+    {
+      "start_tick": 11521920,
+      "end_tick": 11717632,
+      "label": "The breathing dark",
+      "gait": "stand",
+      "clip": "prairie-moon-run.nwgraph"
+    }
+  ]
+}
