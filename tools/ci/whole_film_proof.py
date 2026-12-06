@@ -179,6 +179,14 @@ def _corrupt_checksum(image, raw):
     return image[:at]+bytes([image[at]^1])+image[at+1:]
 
 
+def _toolchain_manifest_sha256(root):
+    data = _load(root / TOOLCHAIN, 128*1024)
+    tracked = subprocess.check_output(["git", "show", "HEAD:" + TOOLCHAIN.as_posix()], cwd=root)
+    if data != tracked:
+        raise ValueError("toolchain manifest bytes differ from the tested tree")
+    return sha256(data).hexdigest()
+
+
 def _build_facts(root, build=None):
     if build is not None:
         text = _load(build / "CMakeCache.txt", 1024*1024).decode("utf-8")
@@ -186,8 +194,7 @@ def _build_facts(root, build=None):
         matches = [(m[1], m[2]) for m in entries if m is not None and m[1] in CONFIG]
         if len(matches) != len(CONFIG) or dict(matches) != CONFIG:
             raise ValueError("Signal was not built by the pinned release configuration")
-    manifest = _load(root / TOOLCHAIN, 128*1024)
-    return {"cache_values": CONFIG, "toolchain_manifest_sha256": sha256(manifest).hexdigest(),
+    return {"cache_values": CONFIG, "toolchain_manifest_sha256": _toolchain_manifest_sha256(root),
             "windows_powershell": "5.1"}
 
 
@@ -268,6 +275,7 @@ def main():
         if plan["jobs"].get(WHOLE_FILM_JOB) is not True:
             parser.error("whole-film proof is not selected")
         _tracked_inputs(root)
+        _toolchain_manifest_sha256(root)
         return
     if args.directory is None:
         parser.error("stage/verify requires --directory")

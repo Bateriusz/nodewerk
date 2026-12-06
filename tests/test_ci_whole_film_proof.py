@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -75,6 +76,26 @@ def test_signal_verdict_requires_exact_successful_artifact_before_download(monke
         payload.bind(tmp_path, p, pp.WHOLE_FILM_ROLE)
 
 
+def _git_proof_checkouts(tmp_path):
+    """Use actual Windows/Linux Git newline policies, not patched byte loaders."""
+    repository = tmp_path / "source-policy"
+    repository.mkdir()
+    shutil.copyfile(ROOT / ".gitattributes", repository / ".gitattributes")
+    manifest = repository / proof.TOOLCHAIN
+    manifest.parent.mkdir()
+    shutil.copyfile(ROOT / proof.TOOLCHAIN, manifest)
+    shutil.copytree(ROOT / proof.GRAPH.parent, repository / proof.GRAPH.parent)
+    subprocess.run(["git", "init", "-q"], cwd=repository, check=True)
+    subprocess.run(["git", "-c", "core.autocrlf=false", "add", "."], cwd=repository, check=True)
+    subprocess.run(["git", "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
+                    "commit", "-qm", "Exact source-policy test inputs"], cwd=repository, check=True)
+    producer, consumer = tmp_path / "windows-eol", tmp_path / "linux-eol"
+    for folder, autocrlf in ((producer, "true"), (consumer, "false")):
+        subprocess.run(["git", "clone", "-q", "--config", f"core.autocrlf={autocrlf}",
+                        str(repository), str(folder)], check=True)
+    return producer, consumer
+
+
 def test_signal_ordinary_export_is_independently_rechecked(project, portable_dxc, monkeypatch, tmp_path):
     # Portable DXIL stand-in is only for testing CI plumbing, never a Windows
     # run. Exercise real ordinary composition lowering and real PE extraction.
@@ -96,7 +117,7 @@ def test_signal_ordinary_export_is_independently_rechecked(project, portable_dxc
     report.update(executable_sha256=proof.sha256(image).hexdigest(),
                   executable_bytes=len(image), delivery_state="whole-film-executable", native_assets_verified=True)
     report_file.write_text(json.dumps(report), encoding="utf-8")
-    monkeypatch.setattr(proof, "_tracked_inputs", lambda root: {pp.WHOLE_FILM_GRAPH: "1"*40})
+    producer, consumer = _git_proof_checkouts(tmp_path)
     monkeypatch.setattr(proof, "windows_imports", lambda path: ["KERNEL32.dll"])
     modes = []
 
@@ -114,29 +135,36 @@ def test_signal_ordinary_export_is_independently_rechecked(project, portable_dxc
     extra = export / "foreign.nwp"
     extra.write_bytes(raw)
     with pytest.raises(ValueError, match="exactly one"):
-        proof.stage(p, ROOT, player, out, build)
+        proof.stage(p, producer, player, out, build)
     extra.unlink()
     player.write_bytes(pe(b"foreign program"))
     with pytest.raises(ValueError, match="does not match"):
-        proof.stage(p, ROOT, player, out, build)
+        proof.stage(p, producer, player, out, build)
     player.write_bytes(image)
     original_cache = cache.read_bytes()
     cache.write_bytes(original_cache.replace(b"NW_ENFORCE_PINNED_TOOLCHAIN:STRING=ON", b"NW_ENFORCE_PINNED_TOOLCHAIN:STRING=OFF"))
     with pytest.raises(ValueError, match="pinned release configuration"):
-        proof.stage(p, ROOT, player, out, build)
+        proof.stage(p, producer, player, out, build)
     cache.write_bytes(original_cache)
-    proof.stage(p, ROOT, player, out, build)
+    proof.stage(p, producer, player, out, build)
     assert modes == ["--verify-assets", "--verify-transport", proof.REJECTION]
     (out / "ci-payload.json").write_text("{}", encoding="ascii")  # payload.py authenticates separately.
-    proof.verify(p, ROOT, out)
+    proof.verify(p, consumer, out)
+    manifest = producer / proof.TOOLCHAIN
+    exact = (consumer / proof.TOOLCHAIN).read_bytes()
+    assert manifest.read_bytes() == exact and b"\r\n" not in exact
+    manifest.write_bytes(exact.replace(b"\n", b"\r\n"))
+    with pytest.raises(ValueError, match="toolchain manifest bytes differ from the tested tree"):
+        proof._build_facts(producer, build)
+
     evidence = out / proof.EVIDENCE
     receipt = json.loads(evidence.read_bytes())
     receipt["hosted_checks"]["--verify-transport"]["markers"][1] = "NW_FILM_PACKAGE_SHA256=wrong"
     evidence.write_text(json.dumps(receipt), encoding="utf-8")
     with pytest.raises(ValueError, match="wrong native Signal evidence"):
-        proof.verify(p, ROOT, out)
+        proof.verify(p, consumer, out)
     with pytest.raises(ValueError, match="disagree: executable_sha256"):
-        expected = proof.describe(p, ROOT, image)
+        expected = proof.describe(p, consumer, image)
         proof.verify_compiler_report({**report, "executable_sha256": "0"*64}, expected)
     with pytest.raises(ValueError, match="not independently selected"):
         proof.describe(plan(["README.md"]), ROOT, image)
