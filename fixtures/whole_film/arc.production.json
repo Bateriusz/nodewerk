@@ -1,0 +1,26 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "whole_film.arc",
+  "title": "Transit Rings",
+  "graph": "fixtures/whole_film/arc.nwgraph",
+  "geometry": "fixtures/whole_film/arc.geometry.json",
+  "scene": "fixtures/whole_film/arc.scene.json",
+  "song": "fixtures/whole_film/arc.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 72,
+    "max_distance": 15,
+    "epsilon": 0.002,
+    "shadows": true,
+    "reflection_bounces": 1,
+    "miss_radiance": [
+      0.008,
+      0.011,
+      0.017
+    ]
+  }
+}

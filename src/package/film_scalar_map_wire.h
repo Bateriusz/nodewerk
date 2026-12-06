@@ -5,6 +5,7 @@
 #include <limits>
 #include <span>
 
+#include "film_media_wire.h"
 #include "film_partition_wire.h"
 
 namespace nw::package::filmwire {
@@ -20,9 +21,10 @@ inline bool ValidSceneTail(std::span<const std::uint8_t> scene, std::uint32_t ve
                            std::uint64_t coreEnd, SceneTailValidation validation) noexcept {
     if (version == 1u) return coreEnd == scene.size();
     constexpr std::size_t directoryBytes = 7u * sizeof(std::uint32_t);
-    if ((version != 2u && version != 3u) || coreEnd < 120u || coreEnd % 4u != 0u || coreEnd > scene.size() ||
+    if ((version != 2u && version != 3u && version != 4u) || coreEnd < 120u || coreEnd % 4u != 0u || coreEnd > scene.size() ||
         scene.size() > (std::numeric_limits<std::uint32_t>::max)()) return false;
     const auto tail = scene.subspan(static_cast<std::size_t>(coreEnd));
+    if (version == 4u) return ValidMediaTail(tail, validation == SceneTailValidation::Content);
     if (tail.size() < directoryBytes) return false;
     const auto word = [&](std::size_t at) {
         return std::uint32_t(tail[at]) | (std::uint32_t(tail[at + 1u]) << 8u) |

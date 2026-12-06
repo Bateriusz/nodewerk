@@ -302,7 +302,11 @@ struct Request {Action action=Action::None; Arm arm=Arm::Common; std::vector<std
 inline Request parse(int argc,char** argv,std::uint32_t end){
     Request req;
     if(argc<2) return req;
-    const std::string_view op=argv[1];
+    std::string_view op=argv[1];
+    // Ordinary film exports use neutral names. Keep the legacy NW-23 protocol.
+    if(op=="--film-play") op="--nw23-play";
+    else if(op=="--film-hash") op="--nw23-hash";
+    else if(op=="--film-profile") op="--nw23-profile";
     if(op!="--verify-dxr-assets" && !op.starts_with("--nw23-")) return req;
     req.action=Action::Invalid;
     if(argc==2 && (op=="--verify-dxr-assets" || op=="--nw23-verify-fallback" || op=="--nw23-verify-fallback-smoke")){

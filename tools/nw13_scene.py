@@ -273,6 +273,8 @@ class Scene:
     film_tree: tuple | None = None
     film_light_tree: tuple | None = None
     film_surfaces: dict | None = None
+    film_portable_transforms: dict | None = None
+    film_media: Any | None = None
 
     @cached_property
     def contiguous_shots(self):

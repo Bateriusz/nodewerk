@@ -1,7 +1,9 @@
 {
   "version": 1,
   "children": [
-    "horizon.nwgraph"
+    "afterlight.nwgraph",
+    "horizon.nwgraph",
+    "labyrinth.nwgraph"
   ],
   "titles": [],
   "docs": [
@@ -15,16 +17,20 @@
   ],
   "evidence": [
     "evidence/README.md",
-    "evidence/approach-motion.mp4",
-    "evidence/canonical-1280x800-first.png",
-    "evidence/canonical-1280x800.json",
-    "evidence/canonical-1280x800.mp4",
-    "evidence/canonical-73.7s.png",
-    "evidence/canonical-motion.mp4",
-    "evidence/crest-motion.mp4",
-    "evidence/crossing-motion.mp4",
+    "evidence/above-the-flow.png",
+    "evidence/admission.json",
+    "evidence/aster-crossing.png",
+    "evidence/aster-flyby.mp4",
+    "evidence/canonical-window.mp4",
+    "evidence/cold-eclipse.png",
+    "evidence/controlled-media.json",
+    "evidence/far-image.mp4",
     "evidence/motion-receipt.json",
+    "evidence/nested-throat-entrance.png",
+    "evidence/nested-throat.mp4",
+    "evidence/outer-fold.png",
     "evidence/portable-receipt.json",
-    "evidence/sequence.png"
+    "evidence/sequence.png",
+    "evidence/through-the-threshold.mp4"
   ]
 }

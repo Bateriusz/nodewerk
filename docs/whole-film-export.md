@@ -44,6 +44,16 @@ failed replacement leaves the prior published files intact on a normal writable
 filesystem. Use `composition.json` in the companion directory or a separate
 path for the receipt.
 
+The ordinary whole-film path chooses each geometry BVH split axis and median
+from the same binary32 swept bounds it writes into the native scene table.
+Equal axis spreads keep X/Y/Z order; equal sort keys keep authored object ID.
+Zero is normalized before comparisons, and existing outward padding and
+median balance are retained. The Linux delivery verifier independently
+re-lowers the exact editable scene and still compares every emitted byte.
+A wrong geometry, bounds value, or noncanonical tree does not qualify.
+The historically qualified reference and direct single-scene compilation
+keep their existing topology and package identities.
+
 `--verify-assets` is a no-device check of the actual embedded release package,
 its authenticated digest, frame program, title atlas, score and endpoints.
 `--verify-transport` additionally exercises the real cursor across both ends
@@ -56,6 +66,24 @@ zero audio underruns/clock discontinuities and exit 0. For native captures,
 the compiled profile and writes a lossless midpoint frame for each segment.
 On Linux, ordinary export to `.nwp` is supported with DXC and the native
 graph identity helper. Linking/executing a Windows EXE is not.
+
+Ordinary whole-film exports use a portable offline policy for BVH partitions
+and cached inverses of isolated world-static frames. The inverse is derived
+from the authored position, Euler angles and scale, with exact degree
+reduction and fixed arithmetic instead of host trigonometry and matrix
+elimination. Static ancestry contracts before the final binary32 conversion,
+so structural zero-roll coefficients stay zero without erasing real small
+angles or nested translations that cancel. The immutable swept leaf encloses
+the delivered cached block.
+
+An object with any animated ancestor, or any static parent shared with an
+animated chain, retains the pre-existing source-swept leaf and cached
+transform policy. The player, animated interpolation and authored scene
+and resource admission limits are unchanged. The Windows producer and
+independent Linux verifier still compare every scene-table byte; there is no
+fallback that accepts a mismatch. Existing qualified archives remain bound
+to their original source, and legacy direct/reference outputs retain their
+historical numeric policy.
 
 Standard `.exe` export always uses the stock neutral player, including after
 editing the reference graph. The pre-existing [The Cube acceptance route](nw20/playback.md) retains its

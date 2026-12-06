@@ -167,12 +167,16 @@ def ordered_tree(boxes):
     return visit(0,len(boxes)) if boxes else None
 
 
-def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
+def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
-    # Contract runs of non-animated ancestors into one inverse. Thousands of
-    # static instances never rebuild sin/cos or walk their entire hierarchy
-    # in the pixel path. Logical parent IDs are retained independently.
+    # Keep the existing source/packed kernel for all animated frames and
+    # every ancestor they can consume. Only the isolated world-static rows
+    # get the same exact binary32 matrix used by their new swept leaf.
+    world={}
+    if portable:
+        import film_wire_transform
+        world=film_wire_transform.cached(scene)
     cached={}
     for obj in objects:
         stack=[]
@@ -180,6 +184,9 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
         while cur is not None and cur.id not in cached:
             stack.append(cur); cur=scene.objects.get(cur.parent)
         for cur in reversed(stack):
+            if cur.id in world:
+                cached[cur.id]=NONE,world[cur.id]
+                continue
             jump=object_ids.get(cur.parent,NONE)
             local=invert_matrix(cur.local_matrix(0))
             if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
@@ -204,14 +211,14 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene):
     return rows,curves,curve
 
 
-def validate_authored_transforms(scene,cpu_check):
+def validate_authored_transforms(scene,cpu_check, *, portable=False):
     """Check the very same binary32 table the production shader will traverse."""
     from film_affine_wire import transform_failure
     objects=list(scene.objects.values())
     ids={o.id:i for i,o in enumerate(objects)}
     # Transform records are independent of material/field table contents.
     fields={o.geometry:0 for o in objects};materials={o.material:0 for o in objects}
-    rows,keys,_=_object_records(objects,ids,materials,fields,scene)
+    rows,keys,_=_object_records(objects,ids,materials,fields,scene,portable=portable)
     failure=transform_failure(len(objects),len(keys)//KEY.size,
         lambda i:OBJECT.unpack_from(rows,i*OBJECT.size),lambda i:KEY.unpack_from(keys,i*KEY.size),
         scene.duration_ticks,{ids[o] for o in cpu_check})
@@ -220,12 +227,12 @@ def validate_authored_transforms(scene,cpu_check):
         raise ValueError(f"film object {objects[index].id} at tick {tick}: {reason} not safe for binary32 ray or offset; normalize scene units or separate the controls")
 
 
-def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
+def pack(scene, recipes, bounds, geometry_ids, tree, epsilon, *, portable=False):
     import nw13_geometry as geometry
     objects = list(scene.objects.values())
     object_ids = {obj.id: i for i, obj in enumerate(objects)}
     material_ids = {name: i for i, name in enumerate(scene.materials)}
-    rows, curves, curve = _object_records(objects, object_ids, material_ids, geometry_ids, scene)
+    rows, curves, curve = _object_records(objects, object_ids, material_ids, geometry_ids, scene, portable=portable)
     fields = bytearray()
     for name in geometry_ids:
         bound = bounds[name].expanded(4*epsilon)
@@ -271,11 +278,12 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon):
     surfaces=getattr(scene,"film_surfaces",None)
     partition=surfaces.get("partition") if surfaces else None
     maps=pack_scalar_map_tail(surfaces,directory=partition is not None)
-    tail=maps+(pack_table(partition) if partition else b"")
+    media=scene.film_media
+    tail=media.wire() if media else maps+(pack_table(partition) if partition else b"")
     offset+=len(tail)
     if offset > 0xffffffff:
         raise ValueError(f"film scene table requires {offset} bytes; addressable 4294967295. Split the scene.")
-    return HEADER.pack(0x3153464e,3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
+    return HEADER.pack(0x3153464e,4 if media else 3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
                        len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets[:5],
                        *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)+tail
 
@@ -424,7 +432,7 @@ def validate(data):
         return False
     magic,ver,n,g,m,b,k,*sections=HEADER.unpack_from(data)
     starts=sections[:5]+sections[5::2]; extra=sections[6::2]
-    if magic!=0x3153464e or ver not in (1,2,3) or not n or not g or not m or b!=2*n-1:
+    if magic!=0x3153464e or ver not in (1,2,3,4) or not n or not g or not m or b!=2*n-1:
         return False
     sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k,*(fmt.size*c for fmt,c in zip((LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET),extra)))
     at=HEADER.size
@@ -433,6 +441,9 @@ def validate(data):
         at+=size
     if ver==1:
         if at!=len(data): return False
+    elif ver==4:
+        from film_media_wire import valid_tail
+        if not valid_tail(data,at): return False
     else:
         from film_heightfield import scalar_map_end
         end=scalar_map_end(data,at,allow_empty=ver==3)
