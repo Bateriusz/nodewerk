@@ -1,30 +1,30 @@
 {
-  "graph_digest": "sha256:v1:e15e095028560e404fd07bee282bb4d80b0a22267af4eaa975deffb65b14400b",
+  "graph_digest": "sha256:v1:1e55efaa6cd47287daf98e068f1ba477a8a23b1811e7b9534fd8084098a758d9",
   "score_sha256": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
   "rate": 48000,
   "end": 11717632,
   "ground_and_speed": {
     "sampled_switch_ticks": 150,
-    "maximum_planted_sole_gap_abs_metres": 0.0009739616945975959,
-    "deepest_sampled_sole_intersection_metres": 0.0009739616945975959,
-    "minimum_unlisted_clearance_away_from_lift_and_landing_metres": 0.02902599901379204,
+    "maximum_planted_sole_gap_abs_metres": 0.0008206380180971739,
+    "deepest_sampled_sole_intersection_metres": 0.0008206380180971739,
+    "minimum_unlisted_clearance_away_from_lift_and_landing_metres": 0.029090735904472288,
     "disputed_tick": {
       "global_tick": 1071422,
       "soles": {
         "LH": {
-          "signed_metres": 0.00024435360172270833,
+          "signed_metres": 7.448563705889705e-05,
           "declared_support": true
         },
         "RH": {
-          "signed_metres": 0.0003208139325110827,
+          "signed_metres": 0.0002472967863177889,
           "declared_support": true
         },
         "LF": {
-          "signed_metres": 5.821228054408218e-05,
+          "signed_metres": 0.0001476528797894173,
           "declared_support": true
         },
         "RF": {
-          "signed_metres": 0.07502626808278676,
+          "signed_metres": 0.03539006868909715,
           "declared_support": false
         }
       }
@@ -35,155 +35,493 @@
         "gait": "stand",
         "metres_per_second": 0.0,
         "left_hind_stride_metres": null,
-        "fore_hind_extension_p95_metres": 1.0701456270592142,
+        "fore_hind_extension_p95_metres": 1.0699999925850507,
         "fixed_ground_pixels_per_second_1080": 281.30523291641543
       },
       {
         "shot": "Blue grama",
         "gait": "walk",
         "metres_per_second": 1.4499999999999957,
-        "left_hind_stride_metres": 1.3551458333333333,
-        "fore_hind_extension_p95_metres": 1.8135823101862083,
+        "left_hind_stride_metres": 1.3551458333333324,
+        "fore_hind_extension_p95_metres": 1.7725709006850088,
         "fixed_ground_pixels_per_second_1080": 495.37426842731924
       },
       {
         "shot": "The first fence",
         "gait": "trot",
         "metres_per_second": 3.400000000000034,
-        "left_hind_stride_metres": 2.0858999999999988,
-        "fore_hind_extension_p95_metres": 1.89222175118798,
-        "fixed_ground_pixels_per_second_1080": 1203.2970504340335
+        "left_hind_stride_metres": 2.085900007324586,
+        "fore_hind_extension_p95_metres": 1.8630182514696716,
+        "fixed_ground_pixels_per_second_1080": 1203.2970504340342
       },
       {
         "shot": "A change of lead",
         "gait": "canter",
         "metres_per_second": 5.000000000000071,
-        "left_hind_stride_metres": 2.7787879407407416,
-        "fore_hind_extension_p95_metres": 2.061278804077959,
-        "fixed_ground_pixels_per_second_1080": 2240.3119315915305
+        "left_hind_stride_metres": 2.7787096155437325,
+        "fore_hind_extension_p95_metres": 2.0060718118334764,
+        "fixed_ground_pixels_per_second_1080": 2240.3119315915324
       },
       {
         "shot": "Match the stride",
         "gait": "gallop",
         "metres_per_second": 9.150000000000205,
-        "left_hind_stride_metres": 4.644578491172126,
-        "fore_hind_extension_p95_metres": 2.4815701347463817,
-        "fixed_ground_pixels_per_second_1080": 3734.296888537181
+        "left_hind_stride_metres": 4.644578926754832,
+        "fore_hind_extension_p95_metres": 2.356450502969402,
+        "fixed_ground_pixels_per_second_1080": 3734.296888537179
       },
       {
         "shot": "Over the draw",
         "gait": "canter",
         "metres_per_second": 5.0,
-        "left_hind_stride_metres": 2.777812499999996,
-        "fore_hind_extension_p95_metres": 2.0630418585058465,
+        "left_hind_stride_metres": 2.777812032902535,
+        "fore_hind_extension_p95_metres": 1.9870795329840802,
         "fixed_ground_pixels_per_second_1080": 1328.7676327952
       },
       {
         "shot": "The fritillary",
         "gait": "walk",
         "metres_per_second": 1.4499999999999602,
-        "left_hind_stride_metres": 1.3551458333333386,
-        "fore_hind_extension_p95_metres": 1.8192676024084449,
-        "fixed_ground_pixels_per_second_1080": 210.3320681505282
+        "left_hind_stride_metres": 1.3551458333333244,
+        "fore_hind_extension_p95_metres": 1.7592330007484023,
+        "fixed_ground_pixels_per_second_1080": 210.3320757390918
       },
       {
         "shot": "Cottonwood shadow",
         "gait": "trot",
         "metres_per_second": 3.400000000000034,
-        "left_hind_stride_metres": 2.085899999999988,
-        "fore_hind_extension_p95_metres": 1.8892781953200952,
-        "fixed_ground_pixels_per_second_1080": 1301.7999354645672
+        "left_hind_stride_metres": 2.085899989359433,
+        "fore_hind_extension_p95_metres": 1.8606514986660763,
+        "fixed_ground_pixels_per_second_1080": 1301.799935464569
       },
       {
         "shot": "High kettle",
         "gait": "canter",
         "metres_per_second": 5.0,
-        "left_hind_stride_metres": 2.7778121128450692,
-        "fore_hind_extension_p95_metres": 2.073101697800527,
-        "fixed_ground_pixels_per_second_1080": 1258.6551605202103
+        "left_hind_stride_metres": 2.7778120329025313,
+        "fore_hind_extension_p95_metres": 1.9922060247497542,
+        "fixed_ground_pixels_per_second_1080": 1258.6551341061581
       },
       {
         "shot": "The gust front",
         "gait": "gallop",
         "metres_per_second": 8.789999999999907,
-        "left_hind_stride_metres": 4.461840625000008,
-        "fore_hind_extension_p95_metres": 2.4200701162555163,
+        "left_hind_stride_metres": 4.461840970540095,
+        "fore_hind_extension_p95_metres": 2.2995310667394064,
         "fixed_ground_pixels_per_second_1080": 2727.7128197858788
       },
       {
         "shot": "Water on the roan",
         "gait": "canter",
         "metres_per_second": 5.0,
-        "left_hind_stride_metres": 2.7778120352035103,
-        "fore_hind_extension_p95_metres": 2.0630615784036195,
-        "fixed_ground_pixels_per_second_1080": 2185.504275798928
+        "left_hind_stride_metres": 2.777812054329331,
+        "fore_hind_extension_p95_metres": 1.9872605066048437,
+        "fixed_ground_pixels_per_second_1080": 2185.5043638798643
       },
       {
         "shot": "Through the cloudburst",
         "gait": "gallop",
-        "metres_per_second": 9.4500000000005,
-        "left_hind_stride_metres": 4.796859375000054,
-        "fore_hind_extension_p95_metres": 2.532146580860524,
+        "metres_per_second": 9.449999999999363,
+        "left_hind_stride_metres": 4.796859412960146,
+        "fore_hind_extension_p95_metres": 2.4026426966668,
         "fixed_ground_pixels_per_second_1080": 3182.635092716639
       },
       {
         "shot": "Under a rising moon",
         "gait": "canter",
         "metres_per_second": 5.0,
-        "left_hind_stride_metres": 2.7778123499394596,
-        "fore_hind_extension_p95_metres": 2.074270833841095,
-        "fixed_ground_pixels_per_second_1080": 1861.806443673941
+        "left_hind_stride_metres": 2.77781220035088,
+        "fore_hind_extension_p95_metres": 1.9857693733624853,
+        "fixed_ground_pixels_per_second_1080": 1861.8064524120346
       },
       {
         "shot": "The last crossing",
         "gait": "trot",
         "metres_per_second": 3.400000000000034,
-        "left_hind_stride_metres": 2.085899999999995,
-        "fore_hind_extension_p95_metres": 1.8918399038167508,
+        "left_hind_stride_metres": 2.085899890827058,
+        "fore_hind_extension_p95_metres": 1.862668744454774,
         "fixed_ground_pixels_per_second_1080": 1013.6675064986696
       },
       {
         "shot": "Night grass",
         "gait": "walk",
-        "metres_per_second": 1.4498999999999285,
-        "left_hind_stride_metres": 1.1341600458333403,
-        "fore_hind_extension_p95_metres": 1.801424123655515,
-        "fixed_ground_pixels_per_second_1080": 501.8541796904923
+        "metres_per_second": 1.4497266666666064,
+        "left_hind_stride_metres": 1.1342859694444485,
+        "fore_hind_extension_p95_metres": 1.7418866672107867,
+        "fixed_ground_pixels_per_second_1080": 501.85236735824907
       },
       {
         "shot": "The breathing dark",
         "gait": "stand",
         "metres_per_second": 1.2203058474824502e-06,
         "left_hind_stride_metres": null,
-        "fore_hind_extension_p95_metres": 1.0700000082498327,
+        "fore_hind_extension_p95_metres": 1.0699981091466468,
         "fixed_ground_pixels_per_second_1080": 157.9798622559364
       }
     ]
   },
+  "forelimb_articulation": {
+    "prairie.nwgraph": {
+      "LF": {
+        "walk": {
+          "cycles": 16,
+          "weight_bearing_carpal_abs_median": 11.326661224010046,
+          "weight_bearing_carpal_abs_p90": 15.942703228372574,
+          "deepest_posterior_swing_carpal_deg": -71.06406239999994,
+          "recovery_elbow_deg_range": [
+            16.785501912500248,
+            40.38786932500017
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "trot": {
+          "cycles": 29,
+          "weight_bearing_carpal_abs_median": 8.83436100000051,
+          "weight_bearing_carpal_abs_p90": 11.205154000000329,
+          "deepest_posterior_swing_carpal_deg": -94.90690452500027,
+          "recovery_elbow_deg_range": [
+            19.963012137501032,
+            72.04800737500004
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "canter": {
+          "cycles": 6,
+          "weight_bearing_carpal_abs_median": 8.851176760417037,
+          "weight_bearing_carpal_abs_p90": 11.384993300000037,
+          "deepest_posterior_swing_carpal_deg": -112.46411527499954,
+          "recovery_elbow_deg_range": [
+            16.01139221666718,
+            79.33709613750062
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "gallop": {
+          "cycles": 56,
+          "weight_bearing_carpal_abs_median": 11.569126999998124,
+          "weight_bearing_carpal_abs_p90": 15.393811274168224,
+          "deepest_posterior_swing_carpal_deg": -114.70153381666618,
+          "recovery_elbow_deg_range": [
+            17.22608914583087,
+            96.49077337499516
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      },
+      "RF": {
+        "walk": {
+          "cycles": 17,
+          "weight_bearing_carpal_abs_median": 10.603005928251225,
+          "weight_bearing_carpal_abs_p90": 16.196650498490307,
+          "deepest_posterior_swing_carpal_deg": -75.10206678333354,
+          "recovery_elbow_deg_range": [
+            15.692431999999885,
+            45.848665020833664
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "trot": {
+          "cycles": 28,
+          "weight_bearing_carpal_abs_median": 8.83673619791674,
+          "weight_bearing_carpal_abs_p90": 11.407115699999967,
+          "deepest_posterior_swing_carpal_deg": -96.03026735000043,
+          "recovery_elbow_deg_range": [
+            17.663298541668205,
+            71.04636664999991
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "canter": {
+          "cycles": 6,
+          "weight_bearing_carpal_abs_median": 11.290531999999342,
+          "weight_bearing_carpal_abs_p90": 17.431455069770337,
+          "deepest_posterior_swing_carpal_deg": -93.17555306250031,
+          "recovery_elbow_deg_range": [
+            19.31779227500034,
+            79.10962437499887
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "gallop": {
+          "cycles": 56,
+          "weight_bearing_carpal_abs_median": 11.50859450000037,
+          "weight_bearing_carpal_abs_p90": 17.73484890727044,
+          "deepest_posterior_swing_carpal_deg": -105.21216799999976,
+          "recovery_elbow_deg_range": [
+            18.67031991666536,
+            92.38831066666268
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      }
+    },
+    "prairie-grass-sea.nwgraph": {
+      "LF": {
+        "canter": {
+          "cycles": 39,
+          "weight_bearing_carpal_abs_median": 8.854757541270114,
+          "weight_bearing_carpal_abs_p90": 11.343654799999902,
+          "deepest_posterior_swing_carpal_deg": -112.36490266666617,
+          "recovery_elbow_deg_range": [
+            16.004691291666308,
+            83.3252372124989
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "walk": {
+          "cycles": 22,
+          "weight_bearing_carpal_abs_median": 11.32661482270538,
+          "weight_bearing_carpal_abs_p90": 15.945273173749353,
+          "deepest_posterior_swing_carpal_deg": -72.12363687499992,
+          "recovery_elbow_deg_range": [
+            16.72169516666461,
+            40.86746262499951
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "trot": {
+          "cycles": 23,
+          "weight_bearing_carpal_abs_median": 8.835664712776342,
+          "weight_bearing_carpal_abs_p90": 11.20515540000024,
+          "deepest_posterior_swing_carpal_deg": -91.93424895000031,
+          "recovery_elbow_deg_range": [
+            20.87290621666746,
+            72.13375108333646
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      },
+      "RF": {
+        "canter": {
+          "cycles": 38,
+          "weight_bearing_carpal_abs_median": 11.303659000000788,
+          "weight_bearing_carpal_abs_p90": 17.44303989473628,
+          "deepest_posterior_swing_carpal_deg": -90.77223950000047,
+          "recovery_elbow_deg_range": [
+            17.38091666666711,
+            76.99302400000127
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "walk": {
+          "cycles": 23,
+          "weight_bearing_carpal_abs_median": 10.603506629628473,
+          "weight_bearing_carpal_abs_p90": 16.195831934999156,
+          "deepest_posterior_swing_carpal_deg": -76.35016400416626,
+          "recovery_elbow_deg_range": [
+            15.927763424999197,
+            50.225494375001134
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "trot": {
+          "cycles": 22,
+          "weight_bearing_carpal_abs_median": 8.842074720369464,
+          "weight_bearing_carpal_abs_p90": 11.407119700000154,
+          "deepest_posterior_swing_carpal_deg": -97.82112737499861,
+          "recovery_elbow_deg_range": [
+            16.782756791664063,
+            71.37739575000069
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      }
+    },
+    "prairie-cloudburst.nwgraph": {
+      "LF": {
+        "gallop": {
+          "cycles": 75,
+          "weight_bearing_carpal_abs_median": 11.421162999999888,
+          "weight_bearing_carpal_abs_p90": 13.754352445002912,
+          "deepest_posterior_swing_carpal_deg": -114.6717422750001,
+          "recovery_elbow_deg_range": [
+            17.032814999999623,
+            96.42185175000036
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "canter": {
+          "cycles": 23,
+          "weight_bearing_carpal_abs_median": 8.859119424999458,
+          "weight_bearing_carpal_abs_p90": 11.343633999996179,
+          "deepest_posterior_swing_carpal_deg": -112.40790241666745,
+          "recovery_elbow_deg_range": [
+            16.059575364286935,
+            77.18737712500283
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      },
+      "RF": {
+        "gallop": {
+          "cycles": 76,
+          "weight_bearing_carpal_abs_median": 11.359455000001645,
+          "weight_bearing_carpal_abs_p90": 17.353851120751102,
+          "deepest_posterior_swing_carpal_deg": -105.20717524999988,
+          "recovery_elbow_deg_range": [
+            18.34705282499888,
+            91.75048941666668
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "canter": {
+          "cycles": 23,
+          "weight_bearing_carpal_abs_median": 11.303676000003414,
+          "weight_bearing_carpal_abs_p90": 17.43795432807629,
+          "deepest_posterior_swing_carpal_deg": -90.95090823333568,
+          "recovery_elbow_deg_range": [
+            19.18875110000357,
+            78.47521772499667
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      }
+    },
+    "prairie-cloudburst-final.nwgraph": {
+      "LF": {
+        "gallop": {
+          "cycles": 66,
+          "weight_bearing_carpal_abs_median": 11.691324999995818,
+          "weight_bearing_carpal_abs_p90": 16.928835641249297,
+          "deepest_posterior_swing_carpal_deg": -115.3930733666665,
+          "recovery_elbow_deg_range": [
+            17.324930632489743,
+            101.19363888750601
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      },
+      "RF": {
+        "gallop": {
+          "cycles": 66,
+          "weight_bearing_carpal_abs_median": 11.631768500002002,
+          "weight_bearing_carpal_abs_p90": 18.24499597916717,
+          "deepest_posterior_swing_carpal_deg": -106.42802816666595,
+          "recovery_elbow_deg_range": [
+            18.62451700000109,
+            92.4764437916753
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      }
+    },
+    "prairie-moon-run.nwgraph": {
+      "LF": {
+        "canter": {
+          "cycles": 21,
+          "weight_bearing_carpal_abs_median": 8.844269900000597,
+          "weight_bearing_carpal_abs_p90": 11.343633999999915,
+          "deepest_posterior_swing_carpal_deg": -111.25578447368439,
+          "recovery_elbow_deg_range": [
+            16.1767076000001,
+            66.32215258333333
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "trot": {
+          "cycles": 8,
+          "weight_bearing_carpal_abs_median": 8.834361000001119,
+          "weight_bearing_carpal_abs_p90": 11.205151800000827,
+          "deepest_posterior_swing_carpal_deg": -91.26291286250012,
+          "recovery_elbow_deg_range": [
+            17.624027645833458,
+            70.67346197916629
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "walk": {
+          "cycles": 3,
+          "weight_bearing_carpal_abs_median": 9.910805999999624,
+          "weight_bearing_carpal_abs_p90": 13.245231202857621,
+          "deepest_posterior_swing_carpal_deg": -70.5943389625007,
+          "recovery_elbow_deg_range": [
+            17.807962312501807,
+            39.62791729999901
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      },
+      "RF": {
+        "canter": {
+          "cycles": 21,
+          "weight_bearing_carpal_abs_median": 11.303675999999887,
+          "weight_bearing_carpal_abs_p90": 17.437954328076955,
+          "deepest_posterior_swing_carpal_deg": -90.82040324166644,
+          "recovery_elbow_deg_range": [
+            17.46376833333265,
+            72.07877386666695
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "trot": {
+          "cycles": 9,
+          "weight_bearing_carpal_abs_median": 8.834361000001037,
+          "weight_bearing_carpal_abs_p90": 11.407088399999452,
+          "deepest_posterior_swing_carpal_deg": -95.5885873666665,
+          "recovery_elbow_deg_range": [
+            19.282788000001297,
+            70.58759050000006
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        },
+        "walk": {
+          "cycles": 3,
+          "weight_bearing_carpal_abs_median": 10.6034286743119,
+          "weight_bearing_carpal_abs_p90": 16.358161409999724,
+          "deepest_posterior_swing_carpal_deg": -69.78847139999986,
+          "recovery_elbow_deg_range": [
+            17.289031333334172,
+            39.19872016249926
+          ],
+          "minimum_corresponding_lateral_spacing_m": 0.29
+        }
+      }
+    }
+  },
+  "forelimb_act_boundaries": [
+    {
+      "global_tick": 3504000,
+      "max_horse_relative_difference_m": 2.65898414397725e-14
+    },
+    {
+      "global_tick": 6322560,
+      "max_horse_relative_difference_m": 1.6209256159527285e-14
+    },
+    {
+      "global_tick": 8832000,
+      "max_horse_relative_difference_m": 0.0
+    },
+    {
+      "global_tick": 10464000,
+      "max_horse_relative_difference_m": 1.251776460264864e-13
+    }
+  ],
   "camera_shots": 16,
   "children": [
     "prairie.nwgraph",
     "prairie-grass-sea.nwgraph",
     "prairie-cloudburst.nwgraph",
+    "prairie-cloudburst-final.nwgraph",
     "prairie-moon-run.nwgraph"
   ],
   "scene_objects": [
-    1391,
-    855,
-    2562,
-    561
+    1393,
+    857,
+    2564,
+    2564,
+    563
   ],
   "stances": 1614,
   "stance_samples": 14526,
-  "worst_horizontal_metres": 0.00215020058864146,
-  "p95_horizontal_metres": 0.0013820333313105948,
+  "worst_horizontal_metres": 0.0020605782692582064,
+  "p95_horizontal_metres": 0.0015303249585829626,
   "stance_centre_height_range": [
-    0.05003585297766604,
-    0.05195588054839053
+    0.04904682239967334,
+    0.05188794901149077
   ],
   "trot_shoulder_travel_metres": {
-    "LF": 0.06948277777777778,
-    "RF": 0.06948277777777784
+    "LF": 0.06945783333333339,
+    "RF": 0.06950383333333338
   },
   "trot_ticks": [
     1200000,
@@ -211,7 +549,7 @@
           "RF"
         ]
       ],
-      "suspension_observed_at": 2231172
+      "suspension_observed_at": 2230868
     },
     {
       "begin": 2233914,
@@ -234,7 +572,7 @@
           "RF"
         ]
       ],
-      "suspension_observed_at": 2255537
+      "suspension_observed_at": 2255233
     }
   ]
 }

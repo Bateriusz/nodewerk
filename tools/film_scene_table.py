@@ -167,12 +167,20 @@ def ordered_tree(boxes):
     return visit(0,len(boxes)) if boxes else None
 
 
+_UNUSED_TRACKED_INVERSE = (
+    (1.0, 0.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0, 0.0),
+    (0.0, 0.0, 1.0, 0.0),
+    (0.0, 0.0, 0.0, 1.0),
+)
+
+
 def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
-    # Keep the existing source/packed kernel for all animated frames and
-    # every ancestor they can consume. Only the isolated world-static rows
-    # get the same exact binary32 matrix used by their new swept leaf.
+    # Preserve the effective cached inverse for any untracked row an
+    # animated chain can consume. Isolated world-static rows share the
+    # exact binary32 inverse used by their swept leaf.
     world={}
     if portable:
         import film_wire_transform
@@ -188,6 +196,15 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
                 cached[cur.id]=NONE,world[cur.id]
                 continue
             jump=object_ids.get(cur.parent,NONE)
+            if portable and cur.tracks:
+                # frameAt takes the authored TRS + logical-parent branch
+                # whenever any key span is nonempty. Neither a static
+                # descendant fold nor the affine proof reads this inverse
+                # slot for a tracked row. Keep its ABI storage finite and
+                # deterministic, without a host-libm calculation no reader
+                # uses. Preserve the logical parent and historical writer.
+                cached[cur.id]=jump,_UNUSED_TRACKED_INVERSE
+                continue
             local=invert_matrix(cur.local_matrix(0))
             if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
                 jump,prior=cached[cur.parent]
@@ -278,11 +295,12 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon, *, portable=False)
     surfaces=getattr(scene,"film_surfaces",None)
     partition=surfaces.get("partition") if surfaces else None
     maps=pack_scalar_map_tail(surfaces,directory=partition is not None)
-    tail=maps+(pack_table(partition) if partition else b"")
+    media=scene.film_media
+    tail=media.wire() if media else maps+(pack_table(partition) if partition else b"")
     offset+=len(tail)
     if offset > 0xffffffff:
         raise ValueError(f"film scene table requires {offset} bytes; addressable 4294967295. Split the scene.")
-    return HEADER.pack(0x3153464e,3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
+    return HEADER.pack(0x3153464e,4 if media else 3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
                        len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets[:5],
                        *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)+tail
 
@@ -431,7 +449,7 @@ def validate(data):
         return False
     magic,ver,n,g,m,b,k,*sections=HEADER.unpack_from(data)
     starts=sections[:5]+sections[5::2]; extra=sections[6::2]
-    if magic!=0x3153464e or ver not in (1,2,3) or not n or not g or not m or b!=2*n-1:
+    if magic!=0x3153464e or ver not in (1,2,3,4) or not n or not g or not m or b!=2*n-1:
         return False
     sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k,*(fmt.size*c for fmt,c in zip((LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET),extra)))
     at=HEADER.size
@@ -440,6 +458,9 @@ def validate(data):
         at+=size
     if ver==1:
         if at!=len(data): return False
+    elif ver==4:
+        from film_media_wire import valid_tail
+        if not valid_tail(data,at): return False
     else:
         from film_heightfield import scalar_map_end
         end=scalar_map_end(data,at,allow_empty=ver==3)

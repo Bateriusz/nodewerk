@@ -1,7 +1,7 @@
 {
   "scope": "Studio GraphEditorSession, saved child, composed native scene table",
   "before": {
-    "graph": "sha256:v1:e15e095028560e404fd07bee282bb4d80b0a22267af4eaa975deffb65b14400b",
+    "graph": "sha256:v1:1e55efaa6cd47287daf98e068f1ba477a8a23b1811e7b9534fd8084098a758d9",
     "score": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
     "ribcage_scale": [
       1.0,
@@ -10,19 +10,20 @@
     ],
     "copper_roughness": 0.44,
     "tail_key_z": -56,
-    "child": "sha256:v1:5b7cecec11a83d8e1616f2795d69ecefaae7c9e792fb51802661ab4ad8888829",
-    "table": "fbaa427e57dc25021512af9efcc95f63a727ce68d0b34b8cf0a5f67469f30be2",
+    "child": "sha256:v1:50577983c9baab4010c02109af93f1d49bbe91ffe3bdd588f2f505a8555c13e5",
+    "table": "35f22270233fef406ba08d48eac89a392a13b968a50185c627d62f5e2316249e",
     "fov": 43.0,
-    "package_sha256": "c8141441deb5e884167363367b66cfa5e2784384cb24792560417eef1c0ab08a",
-    "packed_scene_sha256": "296fa56c5070e7d0dcf57c54afcb508a5aa1f8bf4e77ce30acde3a3ba8a6cfb8",
+    "package_sha256": "391f5448e587bfd58405a1ed77ed21fe67557ea216cfff91c53926a1af580005",
+    "packed_scene_sha256": "3f334fd2a0c7308caa0865dc05fb986ce0bab678512b126311d1cdcb45a0cab8",
     "other_scene_sha256": [
-      "97dd59d6812cd4cdfe5bd63da97ccff7ef3a2ed4c90bddcda40011c27fdb28cf",
-      "13c80bde158c6e0b9e9a6637c4e7dacdf704c7f2c8631f6460e29e79eb9f0ebf",
-      "617e39e2e51264c3ad22a1850f58554c7f6a2018d4ca1d557f98b94270739a94"
+      "2ffb3b20494a87d51ea7a4e0c4092dfe10fdbea25b3594e1d3ba04a88cb4e28a",
+      "266aa5bcc8eae1189c1df69c462098988fdb7fc6a29140fac37488f66beed9a6",
+      "5384fe0ee64d4400dcddf32222144ae63f58d8c8830423e6b8dbfc7ea53a5b40",
+      "9a5d6833a8f1b95e6a34f5e115cdc00f3d7e5a66b86434ea0cffab7a17987831"
     ]
   },
   "after": {
-    "graph": "sha256:v1:e15e095028560e404fd07bee282bb4d80b0a22267af4eaa975deffb65b14400b",
+    "graph": "sha256:v1:1e55efaa6cd47287daf98e068f1ba477a8a23b1811e7b9534fd8084098a758d9",
     "score": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
     "ribcage_scale": [
       1.05,
@@ -31,15 +32,16 @@
     ],
     "copper_roughness": 0.57,
     "tail_key_z": -53,
-    "child": "sha256:v1:740e5263e947403b024d2c6707c4809f92b1c8c8068cd8fd9c34b9ac06a0aa4a",
-    "table": "f2d46d8b183772275adcb1261d30894113be27aa8e8ac0e05b63138db154637f",
+    "child": "sha256:v1:f81ccc0a2d3d9dc5c083c5ee190cd15b51a5fd20549b64f3fa163896ad4f6aeb",
+    "table": "7a52aeefb91af22a111f4bcb8834c405f1ee42c4898ef1d5ea016ba5e37bcdc2",
     "fov": 39.0,
-    "package_sha256": "bda2810f564c6a9d934f568af66e3f082d93aa1ad0398d1e1e41cd6d2a2c3032",
-    "packed_scene_sha256": "80a2020551a11d3df0b5f1aeb4fc9bad70da21c6f7630a864721f988ba1047cd",
+    "package_sha256": "4166efe1b1d87ff0d32207a800a36fa1b03ae054b4e5f856f866b67ed8684dc5",
+    "packed_scene_sha256": "31a0f30d416d44cf2bdbded637b38a3da0c0bab14bce5822c3aa7d6e6f31a8ba",
     "other_scene_sha256": [
-      "97dd59d6812cd4cdfe5bd63da97ccff7ef3a2ed4c90bddcda40011c27fdb28cf",
-      "13c80bde158c6e0b9e9a6637c4e7dacdf704c7f2c8631f6460e29e79eb9f0ebf",
-      "617e39e2e51264c3ad22a1850f58554c7f6a2018d4ca1d557f98b94270739a94"
+      "2ffb3b20494a87d51ea7a4e0c4092dfe10fdbea25b3594e1d3ba04a88cb4e28a",
+      "266aa5bcc8eae1189c1df69c462098988fdb7fc6a29140fac37488f66beed9a6",
+      "5384fe0ee64d4400dcddf32222144ae63f58d8c8830423e6b8dbfc7ea53a5b40",
+      "9a5d6833a8f1b95e6a34f5e115cdc00f3d7e5a66b86434ea0cffab7a17987831"
     ]
   }
 }

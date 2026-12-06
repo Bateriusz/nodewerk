@@ -22,6 +22,16 @@ sample = _horse_peer("sample")
 
 
 class HorseSourceTests(unittest.TestCase):
+    def _staged_composition(self):
+        import nw03_compiler as compiler
+        import nw20_composition
+        # The repository stores the approved NW-24 block closure under
+        # productions; a staged source project has those actual peers.
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "horse"
+            sample.stage(target)
+            return nw20_composition.read(compiler.load_graph(target / sample.GRAPH))
+
     def test_from_merged_score_uses_only_exact_eleven_blocks(self):
         names = sample.source_files(sample.SCORE_DIR)
         self.assertEqual(len(names), 12)
@@ -57,7 +67,7 @@ class HorseSourceTests(unittest.TestCase):
         import nw03_compiler as compiler
         board = json.loads((sample.HERE / "storyboard.json").read_text(encoding="utf-8"))["chapters"]
         names = list(dict.fromkeys(q["clip"] for q in board))
-        self.assertEqual(len(names), 4)
+        self.assertEqual(len(names), 5)
         self.assertEqual(len(board), 16)
         self.assertEqual([q["end_tick"] for q in board[:-1]], [q["start_tick"] for q in board[1:]])
         self.assertEqual((board[0]["start_tick"], board[-1]["end_tick"]), (0, sample.FRAMES))
@@ -98,7 +108,14 @@ class HorseSourceTests(unittest.TestCase):
         actual = {leg: checks.sole_gap(scene, fields, terrain, leg, tick) for leg in checks.LEGS}
         self.assertEqual(expected, {"LH", "RH", "LF"})
         self.assertTrue(all(abs(actual[leg]) <= .003 for leg in expected))
-        self.assertGreater(actual["RF"], .04)
+        # Swing path changed with the corrective rig. The non-supporting
+        # foot must be physically clear of the sampled support envelope, not
+        # match the historical, mechanically wrong aerial height.
+        self.assertGreater(actual["RF"], .006)
+        motion = checks.verify_forelimbs(scene, contacts, 96, 59 * checks.R)
+        for leg in ("LF", "RF"):
+            self.assertEqual(set(motion[leg]), {"walk", "trot", "canter", "gallop"})
+            self.assertGreater(motion[leg]["gallop"]["cycles"], 10)
         self.assertTrue(all(math.isfinite(gap) for gap in actual.values()))
         def stride(gait, seconds):
             a, b = [v["touch"] for v in contacts["LH"] if v["gait"] == gait and
@@ -110,6 +127,27 @@ class HorseSourceTests(unittest.TestCase):
         extended, gsp = stride("gallop", 48)
         self.assertGreater(extended, 1.4*canter)
         self.assertGreater(gsp, 1.55*csp)
+
+    def test_cloudburst_link_reuses_exact_authored_time_at_the_existing_cut(self):
+        import nw03_compiler as compiler
+        import nw13_scene
+        film = self._staged_composition()
+        first, second = [q for q in film.clips if "cloudburst" in q.target]
+        cut = 184 * film.rate
+        self.assertEqual((first.end, second.start, second.local_start),
+                         (cut, cut, cut-first.start))
+        docs = [compiler.parse_graph_text(q.graph, source_name=q.target)[0] for q in (first,second)]
+        data = [json.loads(d.nodes["film"].params["scene"][0]) for d in docs]
+        self.assertEqual([{k:v for k,v in x.items() if k != "objects"} for x in data],
+                         [{k:v for k,v in data[0].items() if k != "objects"}]*2)
+        a,b = [nw13_scene.compile_scene(x) for x in data]
+        tick = second.local_start
+        # The complete graph remains editable. Verify identity at its
+        # adjoining active time, not hold behavior outside the linked windows.
+        for name in a.objects:
+            self.assertEqual(a.objects[name].local_components(tick),b.objects[name].local_components(tick),name)
+        self.assertEqual(nw13_scene.camera_state(a,tick),nw13_scene.camera_state(b,tick))
+        self.assertIn(tick, a.cuts)
 
     def test_evidence_loader_ignores_already_loaded_product_module(self):
         earlier = types.ModuleType("evidence")
@@ -128,7 +166,9 @@ class HorseSourceTests(unittest.TestCase):
         board = json.loads((home / "storyboard.json").read_bytes())["chapters"]
         sources = {c["clip"]: sha256((home / c["clip"]).read_bytes()).hexdigest() for c in board}
         root = sha256((home / sample.GRAPH).read_bytes()).hexdigest()
-        origin = {c: min(q["start_tick"] for q in board if q["clip"] == c) for c in sources}
+        authored = self._staged_composition()
+        origin = {name: clip.start-clip.local_start for name,clip in
+                  zip(sources,authored.clips,strict=True)}
         for filename, arcs, stills in (("capture-receipt.json", evidence.MOTION, evidence.STILLS),
                                       ("transition-receipt.json", evidence.TRANSITIONS, ())):
             receipt = json.loads((home / "evidence" / filename).read_bytes())

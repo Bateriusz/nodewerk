@@ -1,6 +1,7 @@
 """Render proof pixels from the authoritative Studio children, without a second demo renderer."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import multiprocessing
 import os
@@ -22,7 +23,7 @@ SHEET_LABEL = 20
 # A full moving cycle for each gait plus two editorial/gait transitions.
 MOTION = (("stand", 2.3, 10), ("walk", 11.0, 15), ("trot", 29.0, 13),
           ("canter", 41.0, 13), ("gallop", 48.0, 14))
-TRANSITIONS = (("walk-trot", 21.3, 17), ("canter-gallop", 43.1, 21))
+TRANSITIONS = (("walk-trot", 21.3, 17), ("trot-canter", 39.05, 24), ("canter-gallop", 43.1, 21))
 STILLS = (("before-the-hoof", 4.65), ("ground-level-walk", 11.0),
           ("trot", 29), ("lead-change", 41), ("first-run", 46.94375), ("draw", 75.0),
           ("fritillary", 91.75), ("cottonwood", 116), ("high-kettle", 127),
@@ -86,7 +87,9 @@ def verified_artifact_hashes(out, records, stills, motion, transitions):
 def generate(args):
     from PIL import Image, ImageDraw
     import nw20_composition
-    import sample
+    spec = importlib.util.spec_from_file_location("nw27_sample_exact", HERE / "sample.py")
+    sample = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sample)
     root = args.graph.resolve().parent
     graph = compiler.load_graph(args.graph)
     composition = nw20_composition.read(graph)
@@ -114,12 +117,12 @@ def generate(args):
         if doc.semantic_digest() != own.semantic_digest():
             raise ValueError(f"{child}: direct source differs from the composed clip")
         hashes[child] = hashlib.sha256(path.read_bytes()).hexdigest()
-        local = [(name, t - clip.start, wh) for name, t, wh in jobs if clip.start <= t < clip.end]
+        local = [(name, t - clip.start + clip.local_start, wh) for name, t, wh in jobs if clip.start <= t < clip.end]
         if not local:
             continue
         with multiprocessing.Pool(args.jobs, initializer=setup, initargs=(path, out)) as pool:
             for record in pool.imap_unordered(draw, local):
-                receipts.append(dict(record, clip=child, global_tick=clip.start + record["clip_tick"]))
+                receipts.append(dict(record, clip=child, global_tick=clip.start - clip.local_start + record["clip_tick"]))
     if len(receipts) != len(jobs):
         raise ValueError("a requested frame fell outside the real film")
     if stills:

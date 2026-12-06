@@ -2,18 +2,18 @@
 
 At dawn, a chestnut horse steps into a field of blue grama. The lens drops to hoof height, follows the gait into a gallop, and passes through cottonwood shade and a wind-driven squall. By moonrise the camera is close enough to pick out a flick of its ear. The final movement draws back into the open prairie.
 
-This is one **4:04.117, 1920×1080** procedural film. The editable [master](galloping-horse.nwgraph) binds the accepted NW-24 score and four [Studio](../../tools/nodewerk_studio.py) child graphs. The children share a world-space gait across cuts; each owns its actual geometry, animation, lights and materials. The film does not switch player processes, depend on rendered clips, or play an external audio file.
+This is one **4:04.117, 1920×1080** procedural film. The editable [master](galloping-horse.nwgraph) binds the accepted NW-24 score and five [Studio](../../tools/nodewerk_studio.py) child graphs. The children share a world-space gait across cuts; each owns its actual geometry, animation, lights and materials. The film does not switch player processes, depend on rendered clips, or play an external audio file.
 
-[16 rendered shots](evidence/views.png) · [Five gaits in motion](evidence/five-gaits.gif) · [Two gait transitions](evidence/transitions.gif) · [Authoring brief and references](PROMPT.md) · [Verification](VERIFICATION.md)
+[16 rendered shots](evidence/views.png) · [Five gaits in motion](evidence/five-gaits.gif) · [Three gait transitions](evidence/transitions.gif) · [Authoring brief and references](PROMPT.md) · [Verification](VERIFICATION.md)
 
 | Film time | Editable act | Camera and environment |
 |---|---|---|
 | 0:00–1:13 | [Before the hoof](prairie.nwgraph) | Quiet, forward push; eye and ear detail; walk at grass level, trot, canter, tracking gallop past the dawn grass. |
 | 1:13–2:11.72 | [Grass sea](prairie-grass-sea.nwgraph) | Wide drop into the draw; a fritillary passes close; cottonwoods, thermalling vultures and the high-sun tracking shot. |
-| 2:11.72–3:38 | [Cloudburst](prairie-cloudburst.nwgraph) | Wind front; a closer view of the wet coat; slanting rain over reflective patches of water. Foreground, rider-height air and background have different parallax. |
+| 2:11.72–3:38 | [Cloudburst](prairie-cloudburst.nwgraph) / [Through the cloudburst](prairie-cloudburst-final.nwgraph) | Wind front; a closer view of the wet coat; slanting rain over reflective patches of water. Foreground, rider-height air and background have different parallax. |
 | 3:38–4:04.117 | [Moon run](prairie-moon-run.nwgraph) | Last canter, trot and walk. The cool side light separates the legs against the ground, and the final take opens onto the moonlit plain. |
 
-Each [shot](storyboard.json) has a named camera position and target track, and a distinct score interval. The public NW-24 score remains unchanged: **11,717,632 stereo frames at 48 kHz**. There is no requirement to download a model, reference MP3, texture or image sequence.
+The two Cloudburst children meet at the existing 3:04 cut. The second keeps the authored local clock, weather and light trajectories; it is not a second player. Each [shot](storyboard.json) has a named camera position and target track, and a distinct score interval. The public NW-24 score remains unchanged: **11,717,632 stereo frames at 48 kHz**. There is no requirement to download a model, reference MP3, texture or image sequence.
 
 ## Open in Studio
 
@@ -26,6 +26,8 @@ python samples/galloping-horse/sample.py inspect build/horse-edit
 ```
 
 Open the matching child graph to change a shot: e.g. move the shoulder relief inside `ribcage_solid`, rotate the `head_poll` using its animation track, change the tail motion or move the camera. The `film` node owns the scene and settings; the connected field operators are geometric data. Save the child in place, reopen the parent and re-export it. The storyboard and contact ledger do not drive playback. Changing the motion or terrain calls for a refreshed contact check. The inspector compares the stock implicit hoof sole with the authored terrain and measures travel per stride on the 48 kHz score clock; it does not infer a gait from camera speed.
+
+Each foreleg now has a separately animated upper arm, forearm and cannon below the moving shoulder. The forearm turns at the elbow; the lower cannon folds backward at the carpus after lift, uncurls before strike, and is nearly aligned with the forearm under load. The fetlock and hoof are distinct from the carpus. A matching three-quarter view exposes the two separate leg planes where they overlap in silhouette in a side view. Each joint can be adjusted in Studio without a runtime rig plug-in.
 
 ## Compile or play
 
@@ -54,9 +56,9 @@ On a Windows SDK checkout that includes the [generic inline-DXR exporter](https:
 ```powershell
 python tools/nodewerkc.py export build/horse-edit/galloping-horse.nwgraph build/horse-dxr.exe --dxc (Get-Command dxc.exe).Source --film-dxr-comparison
 .\build\horse-dxr.exe --verify-dxr-assets
-$ticks = '2304000,4404000,9120000,11145600,2304000'
+$ticks = '2304000,4404000,7005600,9120000,11145600,2304000'
 .\build\horse-dxr.exe --film-hash common $ticks
 .\build\horse-dxr.exe --film-hash dxr $ticks
 ```
 
-These global ticks exercise all four acts, returning to the first point. Compare complete-frame hashes at matching ticks first. If they match, run `--film-profile` on those ticks in Common/DXR/DXR/Common order; look at queue-time versus Present separately and confirm positive hardware ray dispatches on the DXR leg. The [generic hardware procedure](https://github.com/Bateriusz/nodewerk/blob/4a2b30fa765ad041b8d3fe9f52d6929187141703/docs/film-inline-dxr.md) explains the counters and full playback checks.
+These global ticks exercise all five linked windows across the four acts, returning to the first point. Compare complete-frame hashes at matching ticks first. If they match, run `--film-profile` on those ticks in Common/DXR/DXR/Common order; look at queue-time versus Present separately and confirm positive hardware ray dispatches on the DXR leg. The [generic hardware procedure](https://github.com/Bateriusz/nodewerk/blob/4a2b30fa765ad041b8d3fe9f52d6929187141703/docs/film-inline-dxr.md) explains the counters and full playback checks.

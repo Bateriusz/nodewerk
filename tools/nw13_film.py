@@ -9,6 +9,7 @@ from typing import Any
 
 import geometry_dag
 import film_effects
+import film_media
 import film_resources
 import film_surfaces
 import film_scene_table as scene_table
@@ -96,6 +97,8 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     for key,recipe in recipes.items():
         factor=math.prod(recipe["parameters"]["counts"]) if recipe["operator"]=="nw.geom.repeat" else 1
         weight=32 if recipe["operator"]=="nw.geom.displace" else 1
+        if recipe["operator"]=="nw.geom.section_loft":
+            weight=geometry.loft_profile(recipe["parameters"]).work
         field_costs[key]=weight+factor*sum(field_costs[child["id"]] for child in recipe["children"])
 
     # HLSL shades a clipped tile including the bloom halo. Count every
@@ -170,7 +173,11 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
             raise ValueError(f"{identifier}: expected a film geometry operator")
         parameters = {}
         for name, tokens in node.params.items():
-            if name == "axis":
+            if name=="sections" and node.operator_id==geometry.section_loft.OP:
+                if len(tokens)!=1:raise ValueError(f"{identifier}: expected one section table")
+                geometry.loft_profile({"sections":tokens[0]})
+                parameters[name]=tokens[0]
+            elif name=="axis":
                 parameters[name] = tokens[0]
             elif name in {"offset", "scale", "spacing", "half_extents"}:
                 parameters[name] = [float(v) for v in tokens]
@@ -189,10 +196,18 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+def section_scene_inputs(document,root):
+    tree,recipes=graph_geometry(document,root)
+    settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
+    if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
+        geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
+                                            float(settings["rendering"]["max_distance"]),
+                                            packed_static=settings["rendering"].get("work_profile")=="production-v1")
+    return tree,recipes,settings,scene_doc
+
+
 def admit_film(document, root, *, portable_scene=False, **dispatch_options):
-    tree, recipes = graph_geometry(document, root)
-    settings = json.loads(root.params["production"][0])
-    scene_doc = json.loads(root.params["scene"][0])
+    tree,recipes,settings,scene_doc=section_scene_inputs(document,root)
     budget = settings.get("geometry_budget", {})
     expanded_nodes = 0
 
@@ -275,6 +290,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("the selected feedback must bind this exact film root")
     if dispatch.composition_output and (feedback is not None or emitter is not None):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
+    scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     if dispatch.composition_output and scene.film_surfaces and scene.film_surfaces["screen"]:
         scene.film_surfaces["screen"]["reference_scale"] = dispatch.height / 1080
@@ -337,6 +353,8 @@ def _sdf(recipe, names, *, production=False):
     if op == "capsule":
         h = n(p["half_height"])
         return f"p.y-=clamp(p.y,-{h},{h});return length(p)-{n(p['radius'])};"
+    if op == "section_loft":
+        return geometry.loft_profile(p).hlsl(n)
     if op == "torus":
         return f"return length(float2(length(p.xz)-{n(p['major_radius'])},p.y))-{n(p['minor_radius'])};"
     if op == "translate":
@@ -725,6 +743,9 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         f"float {names[key]}(float3 p){{{_sdf(recipe,names,production=production)}}}"
         for key, recipe in recipes.items() if key in solid_ids
     )
+    has_loft=any(recipes[key]["operator"]==geometry.section_loft.OP for key in solid_ids)
+    if has_loft:
+        solid_functions=geometry.section_loft.ELLIPSE_HLSL+"\n"+solid_functions
     timing, onsets = film_timing(scene, settings)
     def action_expression(span):
         offset = f"(t-{span.start}u)"
@@ -738,8 +759,23 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     effects = settings.get("effects", {})
     tone = effects.get("tonemap", {})
     bloom = effects.get("bloom", {})
-    if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
-        raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
+    medium = scene.film_media
+    if medium is not None:
+        optics = medium.effects
+        miss_radiance = "float3("+",".join(map(film_media.shader_literal,
+                          film_media.optical_miss(rendering["miss_radiance"])))+")"
+        bloom_radius = optics.bloom_radius
+        tone_enabled = optics.tone_enabled
+        exposure, gamma = map(film_media.shader_literal,(optics.tone_exposure,optics.tone_gamma))
+        bloom_gain, bloom_threshold = map(film_media.shader_literal,(optics.bloom_gain,optics.bloom_threshold))
+    else:
+        miss_radiance = _literal(rendering["miss_radiance"])
+        if tone.get("operator", "reinhard") != "reinhard" or not 0.1 <= float(tone.get("gamma", 2.2)) <= 5:
+            raise ValueError("film common pass requires Reinhard and gamma in 0.1..5")
+        bloom_radius = int(bloom.get("radius", 0))
+        tone_enabled = "tonemap" in effects
+        exposure, gamma = _literal(tone.get("exposure", 1)), _literal(tone.get("gamma", 2.2))
+        bloom_gain, bloom_threshold = _literal(bloom.get("intensity", 0)), _literal(bloom.get("threshold", 1))
     # Bound world ray origins/points from the actual swept tree, authored
     # camera eyes (including transitions) and all finite reflection travel.
     # Large numerical ranges retain the old swept broad phase, not a limit.
@@ -754,6 +790,33 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         if math.isfinite(envelope) and envelope<=1048576:
             refit_coord_limit=envelope
     template = _film_profile_source(TEMPLATE.read_text(encoding="utf-8"), production=production)
+    if has_loft and production:
+        # Keep legacy shader bytes fixed. A local finite-difference sample at a
+        # large representable coordinate may round right back to the center.
+        # Select adjacent representable points only when necessary and divide
+        # by the *actual* positive/negative stencil width on each axis.
+        old="""    [loop]
+    for (uint sampleIndex=0;sampleIndex<6;++sampleIndex) {
+        uint axis=sampleIndex/2;
+        float direction=sampleIndex%2==0?1:-1;
+        float3 q=p;
+        q[axis]+=direction*2*EPS;
+        normal[axis]+=direction*objectFieldScalar(pose.fieldId,q.x,q.y,q.z);
+    }"""
+        new="""    [loop]
+    for(uint axis=0;axis<3;++axis){
+        precise float3 hi=p,lo=p;
+        hi[axis]+=2*EPS;lo[axis]-=2*EPS;
+        if(hi[axis]==p[axis])hi[axis]=asfloat(asuint(p[axis])+(p[axis]>0?1u:0xffffffffu));
+        if(lo[axis]==p[axis])lo[axis]=asfloat(asuint(p[axis])+(p[axis]>0?0xffffffffu:1u));
+        // The ULP below a power of two is half the ULP above it. Use the
+        // larger side on both sides to avoid a spurious normal on symmetric shapes.
+        float h=max(hi[axis]-p[axis],p[axis]-lo[axis]);
+        hi[axis]=p[axis]+h;lo[axis]=p[axis]-h;
+        normal[axis]=(objectFieldScalar(pose.fieldId,hi.x,hi.y,hi.z)-
+                      objectFieldScalar(pose.fieldId,lo.x,lo.y,lo.z))/(hi[axis]-lo[axis]);
+    }"""
+        template=_specialize_once(template,old,new)
     source = template.replace("/* FILM_SETTINGS */", "\n".join(
         f"#define {key} {val}" for key, val in {
             "FRAME_WIDTH": dispatch.width, "FRAME_HEIGHT": dispatch.height, "TRACE_STEPS": rendering["max_steps"],
@@ -761,8 +824,9 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
             "FILM_CAPTURE_DEPTH": int(feedback is not None),
             "FILM_SHARED_OBJECTS": int(shared),
             "GROUP_X": dispatch.thread_group[0], "GROUP_Y": dispatch.thread_group[1],
-            "BLOOM_RADIUS": int(bloom.get("radius", 0)),
-            "TRACE_LIMIT": _literal(rendering["max_distance"]), "EPS": _literal(rendering["epsilon"]),
+            "BLOOM_RADIUS": bloom_radius,
+            "TRACE_LIMIT": (film_media.shader_literal(medium.distance) if medium is not None
+                            else _literal(rendering["max_distance"])), "EPS": _literal(rendering["epsilon"]),
             **({"RAY_SAMPLES":rendering["samples"],
                 "FILM_STEP_TICKS":history.STEP_TICKS,
                 "REFIT_COORD_LIMIT":_literal(refit_coord_limit),
@@ -773,10 +837,10 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
                 "FILM_CACHE_LIGHTS":int(usage["cache_lights"]),
                 "FILM_PARTICLE_CHUNK":usage["particle_chunk"]} if production else {}),
             "SHADOWS": int(rendering["shadows"]), "REFLECTIONS": rendering["reflection_bounces"],
-            "MISS_RADIANCE": _literal(rendering["miss_radiance"]), "EXPOSURE": _literal(tone.get("exposure", 1)),
-            "GAMMA": _literal(tone.get("gamma", 2.2)), "TONEMAP_ENABLED": int("tonemap" in effects),
-            "BLOOM_GAIN": _literal(bloom.get("intensity", 0)),
-            "BLOOM_THRESHOLD": _literal(bloom.get("threshold", 1)),
+            "MISS_RADIANCE": miss_radiance, "EXPOSURE": exposure,
+            "GAMMA": gamma, "TONEMAP_ENABLED": int(tone_enabled),
+            "BLOOM_GAIN": bloom_gain,
+            "BLOOM_THRESHOLD": bloom_threshold,
         }.items()
     )).replace("/* FILM_DATA */", "\n".join((
         solid_functions, timeline, "" if production else _camera(scene),
@@ -785,6 +849,7 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         "" if production else _qualification_particle_code(emitter,scene),
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
+    source=film_media.specialize(source,scene.film_media)
     return film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
 
 
@@ -810,6 +875,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
         raise ValueError("analytic surface reconstruction guides not implemented")
+    if "#define MEDIA_COUNT " in source:
+        raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")
     if "#define RAY_SAMPLES " not in source:
         raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
     source=_specialize_once(source, "float3 sceneSample(", reconstruction_jitter_source()+"\nfloat3 sceneSample(")
@@ -863,6 +930,10 @@ class FrameOracle:
         self.feedback = history.read_feedback(document)
         self.resets = history.reset_ticks(self.scene, self.timing)
         rendering = self.settings["rendering"]
+        if self.scene.film_media is not None:
+            medium=self.scene.film_media
+            rendering = dict(rendering, max_distance=medium.distance,
+                             miss_radiance=film_media.optical_miss(rendering["miss_radiance"]))
         self.renderer = nw13_render.Renderer(self.scene, prepared, width=self.width, height=self.height,
                                              production_resources=dispatch.profile=="production-v1", **{
             key: rendering[key] for key in ("max_steps", "samples", "epsilon", "max_distance",
@@ -877,7 +948,7 @@ class FrameOracle:
             return {flash["light"]: float(any(onset <= tick < onset + flash["duration_ticks"] for onset in self.onsets))}
         return {}
 
-    def sample(self, tick, region=None):
+    def sample(self, tick, region=None, *, media_work=None):
         import nw13_production
 
         tick = max(0, min(tick, self.scene.duration_ticks))
@@ -895,12 +966,16 @@ class FrameOracle:
                                  min(self.width,x1+radius), min(self.height,y1+radius))
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
-        image, depth = self.renderer.render_region(tick, expanded, action_tick=action, light_gain=self.light_gains(tick))
+        image, depth = self.renderer.render_region(tick, expanded, action_tick=action,
+                                                   light_gain=self.light_gains(tick), media_work=media_work)
         for emitter in film_effects.lanes(self.emitter):
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
                                                    film_cycle=True, region=expanded)
-        image = nw13_production._tone_image(self.settings, image, w, h)
+        if (medium := self.scene.film_media) is not None:
+            image = medium.effects.apply_reference(image, w, h)
+        else:
+            image = nw13_production._tone_image(self.settings, image, w, h)
         if expanded != (x0,y0,x1,y1):
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
@@ -1016,7 +1091,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces")
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media")
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:

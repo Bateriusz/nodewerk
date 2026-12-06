@@ -1,0 +1,21 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting deterministic true
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.0008,\"height\":1080,\"max_distance\":15,\"max_steps\":160,\"miss_radiance\":[0.018,0.027,0.039],\"reflection_bounces\":0,\"samples\":1,\"shadows\":false,\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[5,5,5],\"minimum\":[-5,-5,-5]},\"cameras\":[{\"id\":\"camera\",\"shots\":[{\"end_tick\":4800,\"id\":\"amber_view\",\"position\":[0.72,0.42,3.8],\"projection\":{\"aspect\":1.7777777777777777,\"far\":15,\"fov_degrees\":32,\"near\":0.04},\"start_tick\":0,\"target\":[0,-0.05,0]},{\"end_tick\":9600,\"id\":\"cyan_view\",\"position\":[-1.95,2.47,2.08],\"projection\":{\"aspect\":1.7777777777777777,\"far\":15,\"fov_degrees\":32,\"near\":0.04},\"start_tick\":4800,\"target\":[0.03,0.04,0]}]}],\"cuts\":[4800],\"duration_ticks\":9600,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.55,0.76,1],\"id\":\"rim\",\"intensity\":12,\"position\":[-1.6,2.0,-1.65],\"range\":10,\"type\":\"point\"},{\"color\":[1,0.72,0.48],\"id\":\"softbox\",\"intensity\":18,\"position\":[1.55,2.4,2.4],\"range\":10,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.066,0.32,0.26,1],\"emission\":[0,0,0],\"id\":\"celadon\",\"metallic\":0.47,\"roughness\":0.29,\"specular\":0.53}],\"objects\":[{\"geometry\":\"vessel_sections\",\"id\":\"vessel\",\"material\":\"celadon\"}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry vessel_sections.out
+node hotel_screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image corridor_render.image
+node vessel_sections nw.geom.section_loft@1.0.0 frequency=initialization residency=logical
+  param sections [[-0.82,-0.16,-0.02,0.35,0.29],[-0.44,-0.11,0.025,0.62,0.47],[0.09,0.025,0.08,0.7,0.53],[0.48,0.13,0.025,0.52,0.45],[0.8,0.17,-0.04,0.26,0.23]]
+layout corridor_render 1440 300
+layout film 1220 300
+layout hotel_screen 1660 300
+layout vessel_sections 1000 0

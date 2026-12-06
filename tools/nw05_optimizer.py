@@ -1401,7 +1401,7 @@ def _build_ir_nodes(
         node = document.nodes[node_id]
         params = (
             {name: tuple(value) for name, value in node.params.items()}
-            if node.operator_id == "nw.shader.film" else _normalised_params(node.params)
+            if node.operator_id in {"nw.shader.film","nw.geom.section_loft"} else _normalised_params(node.params)
         )
         inputs: list[IRInput] = []
         for port, (source_node, source_port) in sorted(node.inputs.items()):

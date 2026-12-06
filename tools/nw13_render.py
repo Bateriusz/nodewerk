@@ -409,6 +409,7 @@ class Renderer:
         action_tick: int | None = None,
         camera_tick: float | None = None,
         light_gain: Mapping[str, float] | None = None,
+        media_work=None,
     ) -> tuple[list[float], list[float]]:
         """Render a compact crop at this renderer's full-raster pixel centers."""
         x0, y0, x1, y1 = region
@@ -421,6 +422,9 @@ class Renderer:
         self.light_gain = light_gain or {}
         camera = scene_module.camera_state(self.scene, tick if camera_tick is None else camera_tick, action_tick=self.action_tick)
         self.surface_camera_position=camera.position
+        medium = self.scene.film_media
+        if medium:
+            import film_media
         forward = _normalize(camera.forward)
         right = _normalize(_cross(forward, camera.up))
         up = _normalize(_cross(right, forward))
@@ -431,6 +435,8 @@ class Renderer:
             for column, x in enumerate(range(x0, x1)):
                 local_pixel=row*region_width+column
                 pixel=local_pixel*4
+                if medium:
+                    total=film_media.RADIANCE_ZERO
                 for sample in range(self.samples):
                     sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
                     ny=(1.0-2.0*(y+sy)/height)*tangent
@@ -450,7 +456,15 @@ class Renderer:
                     else:
                         color = self.shade(hit, direction)
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
-                    for c in range(3): image[pixel+c]+=color[c]/self.samples
+                    if medium:
+                        end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)
+                        value=film_media.composite(medium, camera.position, direction, near_distance, end,
+                                                   self.action_tick / film_media.TICK_RATE, color, work=media_work)
+                        total=film_media.add_radiance(total,value)
+                    else:
+                        for c in range(3): image[pixel+c]+=color[c]/self.samples
+                if medium:
+                    image[pixel:pixel+3]=film_media.mean_radiance(total,self.samples)
                 image[pixel + 3] = 1.0
         return image, depth
 

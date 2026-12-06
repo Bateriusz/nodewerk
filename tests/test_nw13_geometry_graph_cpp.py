@@ -65,13 +65,14 @@ def test_public_geometry_graph_validates_evaluates_and_hashes(cli_binary: Path) 
     code, payload = _run(cli_binary, "validate", str(FIXTURE))
     assert code == 0, payload
     assert payload["valid"] is True
-    assert payload["node_count"] == 16
+    assert payload["node_count"] == 17
 
     code, evaluation = _run(cli_binary, "eval", str(FIXTURE))
     assert code == 0, evaluation
     assert evaluation["ok"] is True
     operators = {value["operator"] for value in evaluation["values"]}
     assert "nw.geom.sphere@1.0.0" in operators
+    assert "nw.geom.section_loft@1.0.0" in operators
     assert "nw.geom.union@1.0.0" in operators
     assert "nw.geom.displace@1.0.0" in operators
     assert all(value["type"] == "geometry_recipe" for value in evaluation["values"])
