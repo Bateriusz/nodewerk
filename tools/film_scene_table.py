@@ -167,12 +167,20 @@ def ordered_tree(boxes):
     return visit(0,len(boxes)) if boxes else None
 
 
+_UNUSED_TRACKED_INVERSE = (
+    (1.0, 0.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0, 0.0),
+    (0.0, 0.0, 1.0, 0.0),
+    (0.0, 0.0, 0.0, 1.0),
+)
+
+
 def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, portable=False):
     from nw13_render import invert_matrix
     import nw13_scene
-    # Keep the existing source/packed kernel for all animated frames and
-    # every ancestor they can consume. Only the isolated world-static rows
-    # get the same exact binary32 matrix used by their new swept leaf.
+    # Preserve the effective cached inverse for any untracked row an
+    # animated chain can consume. Isolated world-static rows share the
+    # exact binary32 inverse used by their swept leaf.
     world={}
     if portable:
         import film_wire_transform
@@ -188,6 +196,15 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
                 cached[cur.id]=NONE,world[cur.id]
                 continue
             jump=object_ids.get(cur.parent,NONE)
+            if portable and cur.tracks:
+                # frameAt takes the authored TRS + logical-parent branch
+                # whenever any key span is nonempty. Neither a static
+                # descendant fold nor the affine proof reads this inverse
+                # slot for a tracked row. Keep its ABI storage finite and
+                # deterministic, without a host-libm calculation no reader
+                # uses. Preserve the logical parent and historical writer.
+                cached[cur.id]=jump,_UNUSED_TRACKED_INVERSE
+                continue
             local=invert_matrix(cur.local_matrix(0))
             if not cur.tracks and cur.parent and not scene.objects[cur.parent].tracks:
                 jump,prior=cached[cur.parent]
