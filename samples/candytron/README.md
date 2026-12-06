@@ -1,0 +1,51 @@
+# Candytron: editable environment work in progress
+
+NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
+[original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
+as the structural reference. The authored half-open beat intervals and packed
+render targets are documented in the [29-interval work map](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7465418543).
+This editable draft is one stock Common composition with 12 scene sources,
+18 of those intervals, and one independently generated marker score. It ends
+at beat 184, tick 4,014,455 at 48 kHz (83.634 seconds). The complete demo is
+not implemented. There is no final audiovisual acceptance claim.
+
+## Open or compile
+
+Open `samples/candytron/candytron.nwgraph` in Nodewerk Studio. Keep the
+linked scene graphs and `neutral-clock.song.json` beside it. From the
+repository root, in the documented toolchain, use the standard commands:
+
+```powershell
+python tools/nodewerkc.py validate samples/candytron/candytron.nwgraph
+python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytron.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+```
+
+The Windows command is the ordinary [whole-film build path](../../docs/whole-film-export.md).
+Linux can export to NWP, not link or play the Windows executable. The
+checkpoint was exported to NWP with Studio and the ordinary CLI, and
+verified with a reversible child edit. It has not been built or played
+on Windows or a physical RTX card.
+
+## Known gaps
+
+- Only bounded environment geometry, camera/light roles and timing are
+  authored. The earlier opening cages stay byte-identical to their
+  experimental proof. A bounded correction is pending: the underlying
+  [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329)
+  starts with centered unit extents; tessellation counts are not dimensions.
+  Correct the old cage center and half-extents without changing the score
+  or cut schedule. Subdivided surface topology remains a separate comparison.
+- Held-up-vector windows approximate continuous camera roll; marker
+  geometry and finite point proxies are not the original geometry or
+  directional lighting. Projected material sampling, actor and pose,
+  Layer2D, original post effects and original music are not delivered.
+- No original media, geometry file, texture, fonts, code, or recording is
+  included. The marker score is authored for this test, not a reconstruction
+  of the original song. The graph's authored end and the intro executable's
+  source quit predicate are different boundaries.
+- This is not a registered release sample yet.
+  [The editable release lane](../../docs/ci/editable-release-samples.md)
+  currently accepts only its named catalog entries and exact score sources.
+  It is expected to reject this new root until an independently reviewed
+  enrollment is implemented. No CI, catalog, or verification rule is changed
+  by this draft, and there is no qualified Windows delivery artifact.

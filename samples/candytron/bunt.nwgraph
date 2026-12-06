@@ -1,0 +1,33 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting deterministic true
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.001,\"height\":1080,\"max_distance\":25.6,\"max_steps\":192,\"miss_radiance\":[0.03,0.018,0.03],\"reflection_bounces\":0,\"samples\":1,\"shadows\":false,\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[128,128,128],\"minimum\":[-128,-128,-128]},\"cameras\":[{\"id\":\"camera\",\"shots\":[{\"end_tick\":174542,\"id\":\"bunt\",\"position\":[-0.1328125,0.059518432617187506,0.0747528076171875],\"projection\":{\"aspect\":1.7777777777777777,\"far\":25.6,\"fov_degrees\":36.75947581831313,\"near\":0.0125},\"start_tick\":0,\"target\":[0.6917077724321244,-0.10302620537063736,-0.46723018197737776],\"up\":[0.13582769575542142,0.9867011911725897,-0.08928379698671934]}]}],\"cuts\":[],\"duration_ticks\":174542,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.8392156862745098,0.0,0.34509803921568627],\"id\":\"light_0\",\"intensity\":4.702911376953125,\"position\":[-1.4640625,3.073046875,-4.354298400878906],\"range\":16.837500000000002,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.32,0.1,0.27,1],\"emission\":[0.06,0.025,0.08],\"id\":\"inner\",\"metallic\":0.16,\"roughness\":0.35,\"specular\":0.35},{\"base_color\":[0.18,0.27,0.39,1],\"emission\":[0.03,0.1,0.18],\"id\":\"outer\",\"metallic\":0.18,\"roughness\":0.38,\"specular\":0.4}],\"objects\":[{\"geometry\":\"room\",\"id\":\"moving_room\",\"material\":\"inner\",\"tracks\":[{\"channel\":\"transform.scale\",\"keys\":[{\"tick\":0,\"value\":[6.24609375,8.34375,10.984375]},{\"tick\":174542,\"value\":[4.7695159912109375,8.34375,10.984375]}]}],\"transform\":{\"position\":[-0.05297088623046875,0.6875,0.0],\"rotation\":[575.15625,511.8804931640625,-243.8690185546875]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry room.out
+node room nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset -0.32578125 -0.245041227341 -0.601059544086
+  input child hollow.out
+node hollow nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a outer_cage.out
+  input b cavity.out
+node cavity nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.755642068386 0.500701618195 1.20211908817
+node outer_cage nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.780642068386 0.525701618195 1.22711908817
+node screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image corridor_render.image
+
+layout film 880 270
+layout corridor_render 1120 270
+layout screen 1340 270
+layout room 640 270
+layout hollow 420 270
+layout cavity 180 170
+layout outer_cage 180 390
