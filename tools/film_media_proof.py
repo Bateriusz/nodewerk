@@ -138,6 +138,29 @@ def small_cell_transport_source(*, emission=1e-37):
     return graph
 
 
+def two_jitter_transport_source(*, emission=3.2e-37):
+    """The actual two-ray witness: one subnormal ray, a normal combined pixel."""
+    graph=small_cell_transport_source(emission=emission)
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["media"]["volumes"][0].update(center=[-1.631,-.102,-1],outer_radius=.0395,
+                                   half_height=.05,density=1.)
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
+def signed_jitter_transport_source():
+    """Several signed opaque/sky contributions across an emissive silhouette."""
+    graph=two_jitter_transport_source()
+    node=graph.nodes["film"]
+    p=json.loads(node.params["production"][0])
+    p["rendering"].update(samples=7,miss_radiance=[-.022,-.085,.25])
+    p["media"]["volumes"][0]["emission"]=[1.6,2.,5.]
+    del p["effects"]["tonemap"]
+    node.params["production"]=[json.dumps(p,sort_keys=True,separators=(",",":"))]
+    return graph
+
+
 def high_background_transport_source():
     """The transmitted fraction is subnormal, but its HDR product is not."""
     graph=minimum_normal_mean_source(gain=0.)
@@ -292,11 +315,17 @@ def native(root,template,dxc):
     cancel=_native_arm(root/"signed-cancellation",template,dxc,signed_cancellation_source(),build=shared,ticks=(0,),
                        points=CANCELLATION_PROBES)
     weak_cells=_native_arm(root/"subnormal-cell-energy",template,dxc,small_cell_transport_source(),
-                           build=shared,ticks=(0,),points=TRANSPORT_PROBES,soak=16)
+                           build=shared,ticks=(0,),points=TRANSPORT_PROBES)
     normal_cells=_native_arm(root/"normal-cell-energy",template,dxc,small_cell_transport_source(emission=1e-35),
                              build=shared,ticks=(0,),points=TRANSPORT_PROBES)
     transmitted=_native_arm(root/"low-transmittance-hdr",template,dxc,high_background_transport_source(),
                              build=shared,ticks=(0,),points=TRANSMISSION_PROBES)
+    mixed_rays=_native_arm(root/"mixed-subnormal-rays",template,dxc,two_jitter_transport_source(),
+                           build=shared,ticks=(0,),points=TRANSPORT_PROBES,soak=16)
+    below_rays=_native_arm(root/"subnormal-pixel-mean",template,dxc,two_jitter_transport_source(emission=1.6e-37),
+                           build=shared,ticks=(0,),points=TRANSPORT_PROBES)
+    signed_rays=_native_arm(root/"signed-seven-rays",template,dxc,signed_jitter_transport_source(),
+                           build=shared,ticks=(0,),points=TRANSPORT_PROBES)
     probes=stress["frames"][0]["probes"]
     if (probes["finite-reinhard"]["actual_rgba32f"][0]<.999 or
             probes["resolved-thin"]["actual_rgba32f"][2]-probes["resolved-thin"]["plain_rgba"][2]<.2 or
@@ -326,8 +355,14 @@ def native(root,template,dxc):
             or min(read(normal_cells,"integrated-cell-energy"))<.95
             or not .055<read(transmitted,"recoverable-transmitted-background")[0]<.16):
         raise ValueError("the native transport lost a recoverable cell integral or HDR transmission")
+    signed_mean=read(signed_rays,"integrated-cell-energy")
+    if (min(read(mixed_rays,"integrated-cell-energy"))<.60
+            or read(below_rays,"integrated-cell-energy")!=(0.,0.,0.)
+            or not (signed_mean[0]>.005 and signed_mean[1]<-.01 and signed_mean[2]>.33)):
+        raise ValueError("the native sample reducer lost the mixed, below-normal or signed mean control")
     return {"scope":"Pinned real headless Common D3D12, software allowed. No physical RTX, live presentation or cadence claim.",
             **normal,"precision_and_hdr":stress,"canonical_zero_gain":canonical,"signed_linear_bloom":signed,
             "small_normal_bloom_gain":small,"small_mean_normal_bloom_gain":tiny,
             "luma_tap_below_normal":cutoff,"luma_tap_above_normal":normal_cutoff,"reinhard_signed_cancellation":cancel,
-            "subnormal_cell_energy":weak_cells,"normal_cell_energy":normal_cells,"low_transmittance_hdr":transmitted}
+            "subnormal_cell_energy":weak_cells,"normal_cell_energy":normal_cells,"low_transmittance_hdr":transmitted,
+            "mixed_subnormal_rays":mixed_rays,"subnormal_pixel_mean":below_rays,"signed_seven_rays":signed_rays}

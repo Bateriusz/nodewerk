@@ -829,6 +829,8 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
         raise ValueError("analytic surface reconstruction guides not implemented")
+    if "#define MEDIA_COUNT " in source:
+        raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")
     if "#define RAY_SAMPLES " not in source:
         raise ValueError("DLSS/DLAA film inputs require the production NFS1 path")
     source=_specialize_once(source, "float3 sceneSample(", reconstruction_jitter_source()+"\nfloat3 sceneSample(")

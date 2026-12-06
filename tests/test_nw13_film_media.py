@@ -58,6 +58,10 @@ def stack(*volumes, step=.13):
     return media.Media(step,volumes,512,16.,12000)
 
 
+def ray_rgb(*args):
+    return media.mean_radiance(media.composite(*args),1)
+
+
 def test_annular_intervals_skip_hole_outside_and_opaque_then_integrate_exact_slab(monkeypatch):
     v=volume()
     origin, ray=(0.,0.,-6.),(0.,0.,1.)
@@ -73,16 +77,16 @@ def test_annular_intervals_skip_hole_outside_and_opaque_then_integrate_exact_sla
     # the intentionally rounded binary32 transport, within a few ULP.
     for end,length in [(2.999,0),(4.,1),(6.5,2),(16.,4)]:
         work=media.Work()
-        a=media.composite(*kwargs,end,0,background,work)
+        a=ray_rgb(*kwargs,end,0,background,work)
         t=math.exp(-v.absorption*length)
         assert a==pytest.approx(tuple(v.emission[i]/v.absorption*(1-t)+t*background[i] for i in range(3)),rel=5e-7,abs=1e-8)
         assert work.interval_tests==1
         assert work.steps==work.density_samples
         assert work.intersecting_rays==(length>0)
         if length==0:
-            assert work.steps==0 and a is background
+            assert work.steps==0 and a==tuple(map(media.fp32,background))
     work=media.Work()
-    assert media.composite(stack(v),(0.,5.,-6.),ray,0,16,0,background,work) is background
+    assert ray_rgb(stack(v),(0.,5.,-6.),ray,0,16,0,background,work) ==tuple(map(media.fp32,background))
     assert work.rays==1 and work.interval_tests==1 and work.steps==0
 
 
@@ -90,14 +94,14 @@ def test_overlapping_emission_and_absorption_are_summed_front_to_back(monkeypatc
     origin,ray=(0.,0.,-6.),(0.,0.,1.)
     a,b=volume(),volume(absorption=.63,emission=(0.,.3,.5))
     monkeypatch.setattr(media,"density_shape_at",lambda v,p,t:1.)
-    result=media.composite(stack(a,b),origin,ray,0,8,0,(.1,.2,.3))
+    result=ray_rgb(stack(a,b),origin,ray,0,8,0,(.1,.2,.3))
     sigma=a.absorption+b.absorption
     # Finite occluder at z=+2: 2m front, 2m hole, 1m back.
     t=math.exp(-3*sigma)
     expected=tuple((a.emission[i]+b.emission[i])/sigma*(1-t)+t*x for i,x in enumerate((.1,.2,.3)))
     assert result==pytest.approx(expected,rel=5e-7,abs=1e-8)
     weak=stack(volume(absorption=0.))
-    assert media.composite(weak,origin,ray,0,8,0,(0.,0.,0.))==pytest.approx((1.5,.3,0.),rel=5e-7,abs=1e-8)
+    assert ray_rgb(weak,origin,ray,0,8,0,(0.,0.,0.))==pytest.approx((1.5,.3,0.),rel=5e-7,abs=1e-8)
 
 
 def test_taper_noise_and_action_time_are_deterministic_and_spatial():
@@ -654,17 +658,17 @@ def test_volume_transport_retains_small_cell_integrals_and_hdr_transmission(monk
     origin,ray=(0.,0.,-6.),(0.,0.,1.)
     dim=volume(density=.77,absorption=0.,emission=(1e-37,1e20,0.))
     assert dim.density*dim.emission[0]*.02<minimum
-    radiance=media.composite(stack(dim,step=.02),origin,ray,0,16,0,(0,0,0))
+    radiance=ray_rgb(stack(dim,step=.02),origin,ray,0,16,0,(0,0,0))
     assert radiance==pytest.approx((4*dim.density*dim.emission[0],4*dim.density*dim.emission[1],0.),rel=7e-6,abs=0.)
     assert radiance[0]>=minimum
 
     opaque=volume(absorption=22.,emission=(0.,0.,0.))
     huge=(1e37,-1e37,5e36)
     assert 0<math.exp(-88)<minimum
-    assert media.composite(stack(opaque,step=.2),origin,ray,0,16,0,huge)==pytest.approx(
+    assert ray_rgb(stack(opaque,step=.2),origin,ray,0,16,0,huge)==pytest.approx(
         tuple(math.exp(-88)*v for v in huge),rel=4e-5,abs=0.)
     past_numeric_tail=replace(opaque,absorption=300.)
-    assert media.composite(stack(past_numeric_tail,step=.2),origin,ray,0,16,0,huge)==(0.,0.,0.)
+    assert ray_rgb(stack(past_numeric_tail,step=.2),origin,ray,0,16,0,huge)==(0.,0.,0.)
 
     # The local density itself is below normal, yet large absorption must
     # still attenuate the background. Wide individual rates retain both.
@@ -672,7 +676,7 @@ def test_volume_transport_retains_small_cell_integrals_and_hdr_transmission(monk
     faint=volume(density=minimum,absorption=9e37,emission=(0.,0.,0.))
     assert faint.density*.25<minimum
     expected=math.exp(-4*faint.density*.25*faint.absorption)
-    assert media.composite(stack(faint,step=.2),origin,ray,0,16,0,(1,1,1))==pytest.approx(
+    assert ray_rgb(stack(faint,step=.2),origin,ray,0,16,0,(1,1,1))==pytest.approx(
         (expected,)*3,rel=4e-6,abs=0.)
 
 
@@ -696,7 +700,81 @@ def test_native_transport_witnesses_keep_reported_dim_energy_normal_neighbor_and
     assert "mediaWideProduct(mediaWideFromFloat(background[channel]),transmission)" in shader
     assert "MediaWide transport=mediaWideProduct(path,mediaTransmission(tau));" in shader
     assert "uint(clamp(w.e+127,1,254))<<23" in shader
-    assert "return mediaTransportRGB(averaged);" in shader
+    assert "return mediaMeanRGB(color,float(RAY_SAMPLES));" in shader
+
+
+def test_admitted_jitter_retains_normal_combination_of_normal_and_subnormal_rays(monkeypatch):
+    import film_media_proof as proof
+
+    original=media.composite
+    rays=[]
+    def record(m,o,d,lo,hi,sec,color,work=None):
+        wide=original(m,o,d,lo,hi,sec,color,work)
+        rays.append([math.ldexp(*x) for x in wide])
+        return wide
+    monkeypatch.setattr(media,"composite",record)
+    region=(81,29,82,30)
+    for energy,expected in ((3.2e-37,.655931353569),(1.6e-37,0.)):
+        graph=proof.two_jitter_transport_source(emission=energy)
+        root=graph.nodes["film"]
+        oracle=film.FrameOracle(graph,root)
+        rays.clear()
+        pixels,_=oracle.renderer.render_region(0,region)
+        assert [x[0] for x in rays]==pytest.approx(
+            [6.85491405e-39*energy/3.2e-37,1.93096914e-38*energy/3.2e-37],rel=6e-7,abs=0.)
+        # The independent midpoint reference at these actual camera rays
+        # gives the preceding two constants. Neither ray rounds to this mean.
+        normal=media.FLOAT32_NORMAL_MIN
+        assert 0<rays[0][0]<normal and rays[1][0]/2<normal
+        if expected:
+            assert rays[1][0]>=normal and sum(x[0] for x in rays)/2>=normal
+            assert pixels==pytest.approx([1.30823027e-38]*3+[1.],rel=2e-7,abs=0.)
+        else:
+            assert rays[1][0]<normal and pixels==[0.,0.,0.,1.]
+        assert oracle.sample(0,region)[0]==pytest.approx([expected]*3+[1.],abs=1e-7)
+        source=film.emit(graph,root,entry_point="CSMain")
+        assert "MediaWideRGB sceneSample(" in source
+        assert "color=mediaWideSumRGB(color,value);" in source
+        assert "precise float quotient=w.m/count;" in source
+        assert "return mediaMeanRGB(color,float(RAY_SAMPLES));" in source
+        assert "return radiance;" in source and "return mediaWideRGB(background);" in source
+        assert "mediaTransportRGB" not in source
+
+
+def test_seven_jitter_rays_keep_signed_hdr_chroma_and_unchanged_common_only_admission(monkeypatch):
+    import film_media_proof as proof
+
+    original=media.composite
+    rays=[]
+    def record(m,o,d,lo,hi,sec,color,work=None):
+        wide=original(m,o,d,lo,hi,sec,color,work)
+        rays.append(tuple(math.ldexp(*x) for x in wide))
+        return wide
+    monkeypatch.setattr(media,"composite",record)
+    graph=proof.signed_jitter_transport_source()
+    root=graph.nodes["film"]
+    oracle=film.FrameOracle(graph,root)
+    rgba,_=oracle.renderer.render_region(0,(81,29,82,30))
+    assert len(rays)==7
+    assert min(x[0] for x in rays)<-.02 and max(x[0] for x in rays)>.03
+    assert min(x[1] for x in rays)<-.08 and max(x[1] for x in rays)>.01
+    assert rgba==pytest.approx([math.fsum(values)/7 for values in zip(*rays,strict=True)]+[1.],abs=5e-8)
+    assert rgba==pytest.approx([.02245327272,-.02943341620,.38891646266,1.],abs=5e-8)
+    # Normal significand division covers the admitted uint sample interval.
+    count=0xfffffffe
+    assert media.mean_radiance(media.wide_rgb((2.**-94,-2.**-94,2.**120)),count)==(
+        media.FLOAT32_NORMAL_MIN,-media.FLOAT32_NORMAL_MIN,2.**88)
+    tiny=media.wide_rgb((2.**-100,2.**-102,0.))
+    assert media.mean_radiance(tiny,count)==(0.,0.,0.)
+    with pytest.raises(ValueError,match="only qualified for Common"):
+        film.emit_reconstruction(graph,root,entry_point="CSMain")
+    with pytest.raises(ValueError,match="only qualified for Common"):
+        film.emit_guides(graph,root)
+    p=json.loads(root.params["production"][0])
+    del p["media"]
+    root.params["production"]=[json.dumps(p)]
+    assert "nw17Jitter(t)" in film.emit_reconstruction(graph,root,entry_point="CSMain")
+    assert "void FilmGuides(" in film.emit_guides(graph,root)
 
 
 def test_media_and_transform_fixtures_share_one_exact_delivery_payload(tmp_path,portable_dxc,monkeypatch):

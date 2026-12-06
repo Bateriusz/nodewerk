@@ -403,11 +403,6 @@ def _noise(p, seed):
     return mix(mix(row(0,0),row(1,0),f[1]),mix(row(0,1),row(1,1),f[1]),f[2])
 
 
-def transport_value(value):
-    """Normal-or-zero binary32 at the shared transport/sample boundary."""
-    return _optical_f32(value)
-
-
 _WIDE_ZERO = (0.,0)
 _LOG2E = fp32(math.log2(math.e))
 _TAU_TAIL = 256.
@@ -446,6 +441,30 @@ def _wide_add(a,b):
 
 def _wide_narrow(value):
     return _optical_f32(math.ldexp(*value))
+
+
+RADIANCE_ZERO = (_WIDE_ZERO,) * 3
+
+
+def wide_rgb(rgb):
+    return tuple(map(_wide_float, rgb))
+
+
+def add_radiance(a,b):
+    return tuple(_wide_add(x,y) for x,y in zip(a,b,strict=True))
+
+
+def mean_radiance(total,count):
+    # The significand is in [1,2), so for a uint sample count its quotient
+    # stays normal even if the represented average is below binary32.
+    if count == 1:
+        return tuple(map(_wide_narrow,total))
+    divisor=fp32(count)
+    out=[]
+    for m,e in total:
+        q,shift=_wide_float(m/divisor)
+        out.append(_wide_narrow((q,e+shift)))
+    return tuple(out)
 
 
 def _wide_transmission(tau):
@@ -492,10 +511,11 @@ class Work:
 
 
 def composite(media, origin, ray, lo, hi, seconds, background, work=None):
+    """Return one signed wide RGB primary ray for the pixel reducer."""
     if work is not None:
         work.rays += 1
     if hi <= lo:
-        return background
+        return wide_rgb(background)
     events = []
     for i, v in enumerate(media.volumes):
         if work is not None:
@@ -503,7 +523,7 @@ def composite(media, origin, ray, lo, hi, seconds, background, work=None):
         for a,b in intervals(v,origin,ray,lo,hi):
             events.extend(((a,i,True),(b,i,False)))
     if not events:
-        return background
+        return wide_rgb(background)
     if work is not None:
         work.intersecting_rays += 1
     events.sort()
@@ -545,14 +565,14 @@ def composite(media, origin, ray, lo, hi, seconds, background, work=None):
                     out[k]=_wide_add(out[k],_wide_product(transport,e))
                 depth=_wide_add(depth,cell_depth)
                 if _wide_narrow(depth)>=_TAU_TAIL:
-                    return tuple(map(_wide_narrow,out))
+                    return tuple(out)
         if entries:
             active.add(i)
         else:
             active.discard(i)
         prev = bound
     transmission=_wide_transmission(_wide_narrow(depth))
-    return tuple(_wide_narrow(_wide_add(a,_wide_product(_wide_float(b),transmission)))
+    return tuple(_wide_add(a,_wide_product(_wide_float(b),transmission))
                  for a,b in zip(out,background,strict=True))
 
 
@@ -574,7 +594,8 @@ def specialize(source, media):
         flags += "".join(f"#define MEDIA_LUMA_{channel} {shader_literal(value)}\n"
                          for channel,value in zip("RGB",_LUMA32,strict=True))
         optics = "\n"+flags+module.with_name("film_media_optics.hlsl").read_text(encoding="utf-8")
-    once(entry, wire + module.read_text(encoding="utf-8") + optics + "\n" + entry)
+    once(entry, wire + module.read_text(encoding="utf-8") + optics + "\n" +
+         entry.replace("float3 ", "MediaWideRGB ", 1))
     hit = "    float projection=dot(ray,forward);\n    Hit hit;"
     once(hit, hit.replace("    Hit hit;","    float3 mediaRay=ray;\n"
         "    float mediaBegin=cam.lens.z/projection,mediaEnd=min(cam.lens.w/projection,TRACE_LIMIT);\n    Hit hit;"))
@@ -582,13 +603,12 @@ def specialize(source, media):
     once(stop, stop+"\n        mediaEnd=min(mediaEnd,hit.distance);")
     end = "    return color;\n}\nfloat3 scenePixel(int2 pixel,Camera cam,uint t,uint stateBase"
     once(end, end.replace("    return color;", "    return mediaComposite(cam.eye,mediaRay,mediaBegin,mediaEnd,actionAt(t),color);"))
+    once("    float3 color=0; depth=1e20;", "    MediaWideRGB color=mediaWideRGB(0); depth=1e20;")
     sample="        float d;color+=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);depth=min(depth,d);"
     once(sample, "        float d;\n"
-                 "        float3 value=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);\n"
-                 "        precise float3 next=mediaTransportRGB(color)+mediaTransportRGB(value);\n"
-                 "        color=mediaTransportRGB(next);depth=min(depth,d);")
-    once("    return color/RAY_SAMPLES;", "    precise float3 averaged=color/RAY_SAMPLES;\n"
-                                         "    return mediaTransportRGB(averaged);")
+                 "        MediaWideRGB value=sceneSample(pixel,jitter,cam,t,stateBase,FILM_OBJECT_ARG d);\n"
+                 "        color=mediaWideSumRGB(color,value);depth=min(depth,d);")
+    once("    return color/RAY_SAMPLES;", "    return mediaMeanRGB(color,float(RAY_SAMPLES));")
     # Do not evaluate zero-gain bloom. In particular 0*infinity cannot
     # arise from a finite but huge opted-in linear scene with bloom off.
     once("    float3 bloom=0;", "    if(BLOOM_GAIN!=0) {\n    float3 bloom=0;")

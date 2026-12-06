@@ -117,13 +117,33 @@ MediaWide mediaTransmission(float tau) {
     return w;
 }
 
-float3 mediaNarrowRGB(MediaWide v[3]) {
-    return float3(mediaWideNarrow(v[0]),mediaWideNarrow(v[1]),mediaWideNarrow(v[2]));
+struct MediaWideRGB { MediaWide channel[3]; };
+MediaWideRGB mediaWideRGB(float3 rgb) {
+    MediaWideRGB v;
+    [unroll] for(uint c=0;c<3u;++c) v.channel[c]=mediaWideFromFloat(rgb[c]);
+    return v;
 }
-
-float mediaTransportValue(float x) { return (asuint(x)&0x7f800000u) ? x : 0.0; }
-float3 mediaTransportRGB(float3 v) {
-    return float3(mediaTransportValue(v.r),mediaTransportValue(v.g),mediaTransportValue(v.b));
+MediaWideRGB mediaWideSumRGB(MediaWideRGB a,MediaWideRGB b) {
+    MediaWideRGB total;
+    [unroll] for(uint c=0;c<3u;++c) total.channel[c]=mediaWideAdd(a.channel[c],b.channel[c]);
+    return total;
+}
+float3 mediaMeanRGB(MediaWideRGB total,float count) {
+    float3 rgb;
+    [unroll] for(uint c=0;c<3u;++c) {
+        MediaWide w=total.channel[c];
+        if(count!=1.0) {
+            // Even the largest uint sample count leaves this normalized
+            // significand quotient in the normal range: at least 2^-32.
+            precise float quotient=w.m/count;
+            MediaWide normalized=mediaWideFromFloat(quotient);
+            normalized.e+=w.e;
+            w=normalized;
+        }
+        // Exactly one classification before the pixel enters the bloom tile.
+        rgb[c]=mediaWideNarrow(w);
+    }
+    return rgb;
 }
 
 float mediaDensityShape(MediaVolume v,float3 position,float seconds) {
@@ -142,13 +162,13 @@ float mediaDensityShape(MediaVolume v,float3 position,float seconds) {
     return saturate(density);
 }
 
-float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action,float3 background) {
-    if(begin>=end || word(4)!=4u) return background;
+MediaWideRGB mediaComposite(float3 origin,float3 ray,float begin,float end,uint action,float3 background) {
+    if(begin>=end || word(4)!=4u) return mediaWideRGB(background);
     uint tail=word(112)+4u*word(116);
     // Independently validated NFS1 data must agree with this shader's static
     // loop and storage envelope before per-record reads.
     if(word(tail)!=0x314d464eu || word(tail+4)!=MEDIA_COUNT || word(tail+20)!=MEDIA_MAX_CELLS ||
-       asfloat(word(tail+12))!=TRACE_LIMIT || word(tail+16)!=FILM_DURATION_TICKS) return background;
+       asfloat(word(tail+12))!=TRACE_LIMIT || word(tail+16)!=FILM_DURATION_TICKS) return mediaWideRGB(background);
     float step=asfloat(word(tail+8)),seconds=float(min(action,word(tail+16)))*(1.0/48000.0);
     uint base=tail+24u;
     float4 spans[MEDIA_COUNT];
@@ -158,11 +178,10 @@ float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action
         spans[i]=span;
         occupied=occupied || span.x<span.y || span.z<span.w;
     }
-    if(!occupied) return background;
+    if(!occupied) return mediaWideRGB(background);
     float cursor=begin;
     MediaWide depth=mediaWideZero();
-    MediaWide radiance[3];
-    [unroll] for(uint channel=0;channel<3u;++channel) radiance[channel]=mediaWideZero();
+    MediaWideRGB radiance=mediaWideRGB(0);
     uint remaining=MEDIA_MAX_CELLS;
     // At most four endpoints per finite annulus, plus the ray end. Empty
     // spans are skipped directly, including the annular hole: no density work.
@@ -178,7 +197,7 @@ float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action
         uint cells=max(1u,uint(ceil(len/step)));
         // A forged mismatch or a future unsupported numeric expansion cannot
         // cause an unbounded loop or a silently lower sample count.
-        if(cells>remaining) return background;
+        if(cells>remaining) return mediaWideRGB(background);
         remaining-=cells;
         float dt=len/float(cells);
         [loop] for(uint j=0;j<cells;++j) {
@@ -207,16 +226,16 @@ float3 mediaComposite(float3 origin,float3 ray,float begin,float end,uint action
             // One attenuation evaluation per cell, not one per channel.
             MediaWide transport=mediaWideProduct(path,mediaTransmission(tau));
             [unroll] for(uint channel=0;channel<3u;++channel)
-                radiance[channel]=mediaWideAdd(radiance[channel],mediaWideProduct(transport,emission[channel]));
+                radiance.channel[channel]=mediaWideAdd(radiance.channel[channel],mediaWideProduct(transport,emission[channel]));
             depth=mediaWideAdd(depth,cellDepth);
             // The unattenuated whole-ray source/background upper bound and
             // exp(-256) put the entire tail below 2^-244 linear RGB.
-            if(mediaWideNarrow(depth)>=256) return mediaNarrowRGB(radiance);
+            if(mediaWideNarrow(depth)>=256) return radiance;
         }
         cursor=edge;
     }
     MediaWide transmission=mediaTransmission(mediaWideNarrow(depth));
     [unroll] for(uint channel=0;channel<3u;++channel)
-        radiance[channel]=mediaWideAdd(radiance[channel],mediaWideProduct(mediaWideFromFloat(background[channel]),transmission));
-    return mediaNarrowRGB(radiance);
+        radiance.channel[channel]=mediaWideAdd(radiance.channel[channel],mediaWideProduct(mediaWideFromFloat(background[channel]),transmission));
+    return radiance;
 }

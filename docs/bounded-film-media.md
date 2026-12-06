@@ -120,17 +120,27 @@ exponents. Therefore subnormal transmittance multiplied by an HDR
 background can remain normal. Each cell computes transmittance once for
 all three channels.
 
-Only after combining emitted light and signed attenuated scene radiance
-does the renderer narrow to normal-or-zero binary32, with ties correctly
-rounded at the normal boundary. Primary samples are combined in authored
-order and averaged before the opt-in optics. Geometry, density shape and
-exp2 remain numerical reference comparisons rather than bitwise tracing
-guarantees. Entire rays are not rejected for using small-but-normal
+The signed sum of emitted light and attenuated scene radiance stays wide
+through each ray's return, including off-volume samples and the proven
+optical tail. Combine all jitter samples in their authored order, then
+divide the wide sum by the sample count before narrowing **once**, at the
+pixel entering the bloom tile. Only this linear pixel mean is classified
+as normal-or-zero binary32, with ties rounded to even at the boundary.
+The normalized significand divided by any admitted sample count remains
+normal before restoring its exponent. A subnormal ray can therefore still
+contribute to a normal pixel; a subnormal pixel is not left for later
+exposure to amplify. Summation rounds each significand to binary32 in the
+same order; it is not an exact real-valued sum. Geometry, density shape
+and exp2 remain numerical reference comparisons rather than bitwise
+tracing guarantees. Entire rays are not rejected for using small-but-normal
 emission. At optical depth 256 the admitted unattenuated whole-ray source
 plus opaque background is below `2^125`, while transmittance is less
 than `2^-369`; even their entire remaining product is below `2^-244`.
 This proven tail permits an early exit, not an artistic opacity cutoff.
 The existing NFS1/NFM1 bytes and count/step admissions are unchanged.
+Media takes only the ordinary Common path; the analytic-surface DoF chain,
+History, particle emitters, optional DLSS/DLAA and optional DXR are not
+qualified combinations.
 
 ### Postprocess arithmetic
 
@@ -193,8 +203,12 @@ tap products. Additional readbacks compare both sides of an exact
 one-ULP luminance-threshold change and both an expired signed cancellation
 and a normal residual under high exposure. The media transport witnesses
 compare the reported dim cell integral, a normal-emission neighbor and
-recoverable HDR transmission with the CPU reference. A same-tick
-16-frame native soak records each retired dispatch and requires the
-last complete raw frame to match the first cold capture. The frozen
+recoverable HDR transmission with the CPU reference. Two additional
+jittered renders use identical geometry: two individual rays contribute
+to a normal pixel mean under high exposure, while the paired lower-energy
+mean becomes exact zero. A seven-sample raw case tests mixed-sign color,
+including unwetted rays. A same-tick 16-frame native soak on the
+two-ray case records all retired dispatches and requires the last
+complete raw frame to match the first cold capture. The frozen
 physical validation helper includes the small wire-only NFM1 reader, not authoring
 code or shaders. Neither test represents live RTX presentation or audio timing.
