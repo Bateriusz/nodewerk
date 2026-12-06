@@ -59,7 +59,7 @@ def test_signal_verdict_requires_exact_successful_artifact_before_download(monke
             n[job]["result"] = result
         with pytest.raises(ValueError, match=f"{job}: required=True, actual={result}"):
             pp.verdict(p, n)
-    for key, value in [("signal", ""), ("signal_id", "0"), ("signal_id", "12,13"), ("receipt", "0"*64)]:
+    for key, value in [("signal", ""), ("signal_id", "0"), ("signal_id", "12,13"), ("rings", ""), ("rings_id", "12,13"), ("receipt", "0"*64)]:
         n = deepcopy(valid)
         n[job]["outputs"][key] = value
         with pytest.raises(ValueError, match="missing or"):
@@ -71,6 +71,8 @@ def test_signal_verdict_requires_exact_successful_artifact_before_download(monke
     assert first["run"] == "45" and first["attempt"] == "1"
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     assert payload.bind(tmp_path, p, pp.WHOLE_FILM_ROLE) != first
+    rings = payload.bind(tmp_path, p, pp.FILM_DXR_ROLE)
+    assert rings["run"] == "45" and rings["attempt"] == "2" and rings["configuration"] == pp.FILM_DXR_ROLE
     monkeypatch.delenv("GITHUB_RUN_ID")
     with pytest.raises(ValueError, match="exact run and attempt"):
         payload.bind(tmp_path, p, pp.WHOLE_FILM_ROLE)
@@ -207,3 +209,23 @@ def test_signal_workflow_is_one_scoped_producer_and_verified_historical_skip():
             < verdict.index("payload.py verify whole-film-signal.v1")
             < verdict.index("whole_film_proof.py verify"))
     assert "merge-multiple: true" in verdict.split("needs.windows-whole-film-proof.outputs.signal_id", 1)[1]
+
+
+def test_rings_sources_are_rebound_from_checkout_before_consuming_artifacts(tmp_path):
+    import film_dxr_proof as rings
+
+    windows, linux = _git_proof_checkouts(tmp_path)
+    p = plan([rings.GRAPH.as_posix()])
+    p["revision"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=linux, text=True).strip()
+    p["tree"] = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=linux, text=True).strip()
+    win, win_film, win_inputs = rings.source(p, windows)
+    consumer, linux_film, linux_inputs = rings.source(p, linux)
+    assert win.semantic_digest() == consumer.semantic_digest() == win_film.digest == linux_film.digest
+    assert win_inputs == linux_inputs
+    assert set(linux_inputs) == {rings.GRAPH.with_name(f).as_posix() for f in (
+        "rings.nwgraph", "arc.production.json", "arc.scene.json", "arc.geometry.json", "signal.song.json",
+        "sopho-b-control-00.json")}
+    path = linux / rings.GRAPH.with_name("arc.scene.json")
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="working fixture differs from tested Rings source"):
+        rings.source(p, linux)

@@ -122,10 +122,11 @@ def choose_routes(cases):
         c["parents"]=parent
 
 
-def ordinary_sources(document,film,model,extent):
+def ordinary_sources(document,film,model,extent,*,generic=False,optimization="O2"):
     """Reuse the actual ordinary exporter lowering and bind its exact source plan."""
     require(1<=len(film.clips)<=MAX_CUES and film.end==film.score_end,
             "DXR needs a contiguous native film within the comparison bounds")
+    reference=whole.uses_reference_lowering(document)
     params={p.name:p.value for p in model.parameters}
     require(model.audio_song==film.score and
             params["nw.buffer.init.8"]==whole.overlay_atlas(film,extent) and
@@ -138,7 +139,8 @@ def ordinary_sources(document,film,model,extent):
     depth_end="FilmSurfaceDofDepth"
     for i,(clip,a,b) in enumerate(zip(film.clips,start,end,strict=True)):
         first=len(sources)+1
-        data,_scratch,entries,block=whole.scene_program(clip,i,16+i,first,extent,partition_stack=True)
+        data,_scratch,entries,block=whole.scene_program(clip,i,16+i,first,extent,partition_stack=reference,
+                    near_first=reference,height_cache=reference,pre_height_cache=reference,portable_scene=not reference)
         require(tuple(block)==tuple(model.frame[a:a+len(block)]) and
                 data==params[f"nw.buffer.init.{16+i}"],"ordinary scene or frame program drift")
         sources.extend(entries)
@@ -150,7 +152,7 @@ def ordinary_sources(document,film,model,extent):
         require(child is not None and not errors,"linked clip could not be re-admitted")
         root,=compiler._reachable_shader_roots(child)
         (_script,_recipes,bounds,scene,settings,_particles),_,_=nw13_film.admit_film(
-            child,root,composition_extent=None if extent==(1920,1080) else extent)
+            child,root,composition_extent=None if extent==(1920,1080) else extent,portable_scene=not reference)
         surface=scene.film_surfaces or {}
         part=surface.get("partition")
         world=tuple(tuple((*lo,*hi)) for lo,hi in nw13_film._swept_candidate_bounds(
@@ -158,7 +160,7 @@ def ordinary_sources(document,film,model,extent):
         kinds=sorted({spec["kind"] for spec in surface.get("objects",{}).values()}) or ["implicit"]
         if surface.get("layer_blend") is not None:
             kinds.append("ordered_layers")
-        points=evidence.PROBES[i] if len(film.clips)==15 else ()
+        points=evidence.PROBES[i] if not generic and len(film.clips)==15 else ()
         points=tuple((tick,n) for tick,n in points if clip.start<=tick<clip.end)
         if not points:
             points=((clip.start+(clip.end-clip.start)//2,3),)
@@ -170,7 +172,7 @@ def ordinary_sources(document,film,model,extent):
                 "unexpected ray or output program")
         expected_depth=bool(surface.get("screen") and surface["screen"]["depth_of_field"])
         require(expected_depth==any(d["entry"]==depth_end for d in dispatches),"DoF depth is not represented")
-        cases.append(dict(index=i,name="c_outro" if i==len(film.clips)-1 and clip.label=="; outro" else clip.label,
+        cases.append(dict(index=i,name="c_outro" if not generic and i==len(film.clips)-1 and clip.label=="; outro" else clip.label,
                          begin=clip.start,end=clip.end,local_begin=clip.local_start,
                          points=[dict(tick=t,repeats=9) for t,_ in points],parity=parity,
                          schedule=dispatches,present=present,ray_slots=ray_slots,geometry=kinds,
@@ -195,13 +197,13 @@ def ordinary_sources(document,film,model,extent):
     for c in cases:
         key=(tuple(BOX.pack(*box) for box in c["boxes"]),c["parents"])
         c["as_static_group"]=groups.setdefault(key,len(groups))
-    sources.append(whole.overlay_shader(extent))
+    sources.append(whole.linked_overlay(film,extent,reference))
     key=lambda ss:[(s.hlsl_sha256,s.entry_point,s.target) for s in ss]
     fingerprint={"graph":document.semantic_identity().digest,"dxil":model.capability.toolchain_dxc_version,
-                 "optimization":"O2","scenes":[c.sources for c in film.clips],
+                 "optimization":optimization,"scenes":[c.sources for c in film.clips],
                  "shaders":key(sources),"overlay_sha256":digest(params["nw.buffer.init.8"]),
                  "score_sha256":digest(film.score)}
-    if extent==(3840,2160):
+    if reference and extent==(3840,2160) and optimization=="O2":
         sources,changed=prior.specialize(sources,fingerprint,model.frame,model.resources,model.parameters)
         if changed:
             fingerprint["shaders"]=key(sources)
@@ -298,9 +300,30 @@ def write_resource_script(path,output):
         +f'{warp.RESOURCE_ID} {warp.RESOURCE_TYPE} "{(output/warp.NAME).resolve().as_posix()}"\n',encoding="utf-8",newline="\n")
 
 
+def compile_bound_sidecar(raw,cases,sources,temp,binary,pin,dev,optimization="O2"):
+    jobs=[(slot,c) for c in cases for slot in c["ray_slots"]]
+    def compile_one(pair):
+        slot,c=pair
+        original=sources[slot-1]
+        hlsl=rays.specialize_fine_trace(original.hlsl,c["partition"],c["parents"])
+        shader=replace(original,target="cs_6_5",hlsl=hlsl)
+        compiled=compiler.compile_generated_shader(shader,temp/f"{slot}.dxil",dxc_executable=binary,
+                     optimization=optimization,pinned_dxc_version=pin,allow_unpinned_dxc=dev,
+                     qualified_shader_model="cs_6_5")
+        return slot,c["index"],compiled["blob"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        compiled=list(pool.map(compile_one,jobs))
+    return pack_sidecar(raw,cases,compiled)
+
+
 def prepare(graph_path,assets,output,dxc,dev=False):
-    raw=cube_delivery._load(assets/"the_cube.nwp",nwp.MAX_PACKAGE_BYTES)
     ordinary=json.loads(cube_delivery._load(assets/"composition.json",1024*1024))
+    # A relocated edited graph has used neutral filenames since NW-29. The
+    # legacy release proof still accepts only its independently sealed Cube.
+    filename=ordinary.get("package_file","the_cube.nwp")
+    require(filename=="the_cube.nwp" or (dev and filename=="film.nwp"),"unexpected ordinary package name")
+    header="cube_assets.h" if filename=="the_cube.nwp" else "film_assets.h"
+    raw=cube_delivery._load(assets/filename,nwp.MAX_PACKAGE_BYTES)
     profile,extent=ordinary["render_profile"],tuple(ordinary["render_extent"])
     require(whole.RENDER_PROFILES.get(profile)==extent and ordinary["package_sha256"]==digest(raw),
             "ordinary export metadata mismatch")
@@ -313,29 +336,17 @@ def prepare(graph_path,assets,output,dxc,dev=False):
     pin=compiler.load_pinned_dxc_version(ROOT)
     require(version==package.capability.toolchain_dxc_version and (dev or pin in version),
             "ordinary and DXR must use the same pinned build of DXC")
-    jobs=[(slot,c) for c in cases for slot in c["ray_slots"]]
     require(output!=assets and not output.exists() and not output.is_symlink() and
             not any(c in output.resolve().as_posix() for c in '"\r\n'),"output must be a distinct fresh directory")
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".nw23-",dir=output.parent) as tmp:
         temp=Path(tmp)
         stage=temp/"assets";stage.mkdir()
-        def compile_one(pair):
-            slot,c=pair
-            original=sources[slot-1]
-            hlsl=rays.specialize_fine_trace(original.hlsl,c["partition"],c["parents"])
-            shader=replace(original,target="cs_6_5",hlsl=hlsl)
-            compiled=compiler.compile_generated_shader(shader,temp/f"{slot}.dxil",dxc_executable=binary,
-                         optimization="O2",pinned_dxc_version=pin,allow_unpinned_dxc=dev,
-                         qualified_shader_model="cs_6_5")
-            return slot,c["index"],compiled["blob"]
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            compiled=list(pool.map(compile_one,jobs))
-        side=pack_sidecar(raw,cases,compiled)
+        side=compile_bound_sidecar(raw,cases,sources,temp,binary,pin,dev)
         cue_rows,shader_rows=inspect_sidecar(side,raw)
         (stage/"the_cube.nwp").write_bytes(raw)
         (stage/SIDE).write_bytes(side)
-        (stage/"cube_assets.h").write_bytes(cube_delivery._load(assets/"cube_assets.h",128*1024))
+        (stage/"cube_assets.h").write_bytes(cube_delivery._load(assets/header,128*1024))
         fixture,fixture_info=warp.build(binary,version,dev=dev)
         (stage/warp.NAME).write_bytes(fixture)
         with (stage/"nw23_warp_fixture_info.h").open("w",encoding="ascii",newline="\n") as header:

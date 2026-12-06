@@ -52,6 +52,7 @@ def test_public_schema_and_fixture_validate() -> None:
         "nw.geom.cylinder",
         "nw.geom.capsule",
         "nw.geom.torus",
+        "nw.geom.section_loft",
         "nw.geom.translate",
         "nw.geom.rotate",
         "nw.geom.scale",
@@ -207,7 +208,7 @@ def test_explicit_migration_preserves_parameters() -> None:
 
 def test_shared_nwgraph_reader_accepts_all_public_geometry_operators() -> None:
     document = nw03.load_graph(REPO_ROOT / "fixtures" / "nw13" / "geometry_operators.nwgraph")
-    assert len(document.nodes) == 16
+    assert len(document.nodes) == 17
     assert {node.operator_id for node in document.nodes.values()} == set(geometry.OPERATOR_CONTRACTS)
 
 

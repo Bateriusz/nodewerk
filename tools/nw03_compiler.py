@@ -221,6 +221,7 @@ KNOWN_OPERATORS = {
     "nw.geom.box",
     "nw.geom.cylinder",
     "nw.geom.capsule",
+    "nw.geom.section_loft",
     "nw.geom.torus",
     "nw.geom.translate",
     "nw.geom.rotate",
@@ -366,6 +367,7 @@ OUTPUT_PORTS = {
     "nw.geom.box": {"out"},
     "nw.geom.cylinder": {"out"},
     "nw.geom.capsule": {"out"},
+    "nw.geom.section_loft": {"out"},
     "nw.geom.torus": {"out"},
     "nw.geom.translate": {"out"},
     "nw.geom.rotate": {"out"},
@@ -641,6 +643,7 @@ PORT_SPECS: dict[str, dict[str, dict[str, tuple[str, int, str]]]] = {
     "nw.geom.box": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.cylinder": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.capsule": {"outputs": {"out": ("geometry", 1, "logical")}},
+    "nw.geom.section_loft": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.torus": {"outputs": {"out": ("geometry", 1, "logical")}},
     "nw.geom.translate": {
         "inputs": {"child": ("geometry", 1, "logical")},
@@ -851,6 +854,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
         "half_height": {"kind": "float", "min": 0.0, "max": 1000000.0},
     },
+    "nw.geom.section_loft": {"sections": {"kind": "string"}},
     "nw.geom.torus": {
         "major_radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
         "minor_radius": {"kind": "float", "min": 0.000001, "max": 1000000.0},
@@ -1700,6 +1704,15 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
                 )
             continue
         if kind == "string":
+            if node.operator_id=="nw.geom.section_loft" and name=="sections":
+                import section_loft
+                try:
+                    raw=node.params.get(name,[])
+                    if len(raw)!=1:raise ValueError("sections requires one quoted JSON table")
+                    section_loft.parse(raw[0])
+                except ValueError as exc:
+                    diagnostics.append(_diagnostic("invalid_parameter_value",str(exc),
+                        node_id=node.node_id,operator_id=node.operator_id,port_id=name))
             continue
         numeric_values: list[float] = []
         for token in tokens:
@@ -2312,6 +2325,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
 
     for node_id in document.nodes:
         visit(node_id, [])
+    if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
+        import nw13_film
+        for n in document.nodes.values():
+            if n.operator_id=="nw.shader.film":
+                try:nw13_film.section_scene_inputs(document,n)
+                except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
+                    diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
+                                                   operator_id=n.operator_id,port_id="geometry"))
     return diagnostics
 
 
@@ -2510,14 +2531,14 @@ def _shader_dependencies(document: GraphDocument, root: GraphNode) -> set[str]:
 
 
 def _lower_film_shader(document, root, entry_point, target, thread_group, dispatch_groups,
-                       image_width, image_height, composition_extent=None, *, portable_bvh=False):
+                       image_width, image_height, composition_extent=None, *, portable_scene=False):
     import nw13_film
     dependencies = tuple(sorted(_shader_dependencies(document, root)))
     try:
         hlsl = nw13_film.emit(
             document, root, entry_point=entry_point, thread_group=thread_group,
             dispatch_groups=dispatch_groups, width=image_width, height=image_height,
-            composition_extent=composition_extent, portable_bvh=portable_bvh,
+            composition_extent=composition_extent, portable_scene=portable_scene,
         )
     except (KeyError, ValueError, TypeError, OSError) as error:
         diagnostics = getattr(error, "diagnostics", []) or [
@@ -2541,7 +2562,7 @@ def lower_to_fused_hlsl(
     image_width: int | None = None,
     image_height: int | None = None,
     composition_extent: tuple[int, int] | None = None,
-    portable_bvh: bool = False,
+    portable_scene: bool = False,
 ) -> tuple[list[GeneratedShader], list[dict[str, Any]]]:
     """Lower shader roots; whole-film export selects its bounds topology policy."""
     diagnostics: list[dict[str, Any]] = []
@@ -2564,7 +2585,7 @@ def lower_to_fused_hlsl(
             try:
                 generated.append(_lower_film_shader(
                     document, root, entry_point, target, thread_group, dispatch_groups,
-                    image_width, image_height, composition_extent, portable_bvh=portable_bvh,
+                    image_width, image_height, composition_extent, portable_scene=portable_scene,
                 ))
             except CompilerError as error:
                 diagnostics.extend(error.diagnostics)

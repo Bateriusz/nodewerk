@@ -26,7 +26,10 @@ class BarbarellaSample(unittest.TestCase):
         self.assertEqual((r['clock'], r['score_end'], r['picture_end']), (48000, 10939392, 10939392))
         self.assertEqual(r['score_sha256'], project.SCORE_SHA)
         self.assertEqual(len(r['cues']), 12)
-        self.assertGreater(r['shots'], 1)
+        self.assertEqual(len(r['chapters']),10)
+        self.assertEqual(r['shots'],20)
+        self.assertEqual(r['chapters'][0]['start'],0)
+        self.assertEqual(r['chapters'][-1]['end'],project.END)
 
     def test_visible_crest_crossing_hits_the_unmodified_score_landmark(self):
         r = project.inspect(self.graph)
@@ -35,9 +38,10 @@ class BarbarellaSample(unittest.TestCase):
         self.assertEqual(r['exit_arch_x'], 4.1)
 
     def test_dependency_closure_matches_native_loader(self):
-        film, _, _, _ = project.load(self.graph)
-        self.assertEqual(set(film.clips[0].sources), {'graph'})
-        self.assertEqual(film.clips[0].sources['graph'], project.SHA((self.folder/'noctilux.nwgraph').read_bytes()))
+        film = project.load(self.graph)
+        for clip in film.clips:
+            self.assertEqual(set(clip.sources),{'graph'})
+            self.assertEqual(clip.sources['graph'],project.SHA((self.folder/clip.target).read_bytes()))
         self.assertEqual({p.name for p in self.folder.iterdir()},
                          {project.GRAPH, *project.VISUAL, project.SCORE, *project.BLOCKS})
         self.assertEqual(project.prepare(self.folder), self.graph)
@@ -45,10 +49,10 @@ class BarbarellaSample(unittest.TestCase):
     def test_preparing_again_preserves_locally_modified_visuals(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)
-            (path/'noctilux.nwgraph').write_text('unsaved session backup')
+            (path/'astrolabe.nwgraph').write_text('unsaved session backup')
             with self.assertRaisesRegex(ValueError, 'will not overwrite'):
                 project.prepare(path)
-            self.assertEqual((path/'noctilux.nwgraph').read_text(), 'unsaved session backup')
+            self.assertEqual((path/'astrolabe.nwgraph').read_text(), 'unsaved session backup')
             self.assertEqual(len(list(path.iterdir())), 1)
 
 

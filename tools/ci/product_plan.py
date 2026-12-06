@@ -25,10 +25,23 @@ DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 NW23_PLAN_ROLE = "nw23.native-comparison.v1"
 WHOLE_FILM_JOB = "windows-whole-film-proof"
 WHOLE_FILM_ROLE = "whole-film-signal.v1"
+FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
-WHOLE_FILM_ONLY = ("fixtures/whole_film/**", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
-WHOLE_FILM_PLAYER_INPUTS = ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
-                            "tools/film_executable.py", "tools/film_pe.py",
+SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
+SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
+                       WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
+                       "tools/nw03_compiler.py","tools/nw05_*.py","tools/nw08_*.py","tools/nw13_*.py",
+                       "tools/geometry_dag.py","tools/film_*.py","tools/scene_table*.py","tools/nwp_package.py",
+                       "tools/nodewerkc.py","tools/nw20_whole_film.py","tools/nw20_composition.py","tools/nw23_dxr.py",
+                       "tools/audio_*.py","tools/nw02_*.py","tools/nw20_film_assembly.py","tools/ci/cube_delivery.py",
+                       "src/core/**","src/platform/**","shaders/display_fixture.hlsl","tools/ci/payload.py","tools/ci/product_plan.py","src/graph/**","src/studio/**",
+                       "src/player/**","src/package/**","src/cube/**","src/audio/**","shaders/nw13/**",
+                       "shaders/cube/**","shaders/nw20/**","CMakeLists.txt","CMakePresets.json","cmake/**",
+                       "benchmarks/toolchain-manifest.v1.json",".github/workflows/ci.yml",".github/actions/windows-build/**")
+WHOLE_FILM_ONLY = ("fixtures/whole_film/**","fixtures/section_loft/**","tools/section_loft*.py", "tools/whole_film*.py", "src/whole_film/**", "tests/test_nw29_*.py")
+WHOLE_FILM_PLAYER_INPUTS = SECTION_LOFT_INPUTS + ("src/cube/**", "tools/nw20_whole_film.py", "tools/nw20_composition.py",
+                            "tools/film_executable.py", "tools/film_pe.py", "tools/nw23_*.py",
+                            "tools/ci/film_dxr_proof.py",
                             "shaders/cube/**", "shaders/nw20/**",
                             "src/package/**", "src/player/**", "src/audio/**")
 EVENTS = {"pull_request","push","schedule","workflow_dispatch"}
@@ -180,7 +193,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     isolated_sample=bool(set(paths)&sample_inputs) and (not other_sample_paths or
         impact.classify(event,other_sample_paths,impact.DEFAULT_MAP).docs_only)
     all_samples=fallback and not (event=="pull_request" and isolated_sample and not bad_diff and not result.error)
-    film_samples=release_samples.select(release_catalog,paths,comprehensive=all_samples,
+    film_samples=release_samples.select(release_catalog,paths,root=production_targets.ROOT,comprehensive=all_samples,
                                        explicit=(event=="workflow_dispatch" and profile!="none"))
     if not (event=="workflow_dispatch" and profile!="none"):
         film_samples.update((slug,release_catalog[slug]) for slug in removed.values())
@@ -207,6 +220,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "targets":targets,"groups":groups,"jobs":jobs,"paths":list(paths),"reasons":result.reasons,"docs_only":docs,
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
+              "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
@@ -339,7 +353,8 @@ def require_job(plan,needs,name):
     elif name=="windows-nw23-proof":
         payloads.append(("comparison","comparison_id"))
     elif name==WHOLE_FILM_JOB:
-        payloads.append(("signal","signal_id"))
+        payloads.extend((("signal","signal_id"), ("rings","rings_id")))
+        if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
     elif name==release_samples.JOB:
         payloads.append(("samples","samples_id"))
     for binding,identifier in payloads:
@@ -426,7 +441,7 @@ def main():
                 print(f'- Editable FHD film: `{slug}`; {len(target["inputs"])} exact inputs; '
                       f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
             if plan["jobs"][WHOLE_FILM_JOB]:
-                print(f'- Whole-film proof: one native export of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}); hosted software only',file=f)
+                print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
                 if 'profiles' in plan['cube_target']:

@@ -599,6 +599,24 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
         # One stock film transport for every Common film; only generated metadata
         # and a single offline package vary between independent productions.
         set(NW_FILM_ASSETS "" CACHE PATH "Directory produced by nodewerkc film export")
+        option(NW_FILM_DXR_COMPARISON "Embed the optional package-bound film ray-query comparison" OFF)
+        set(NW23_CUBE_DXR_ASSETS "" CACHE PATH "Optional NW-23 comparison resource directory")
+        if((NW_FILM_ASSETS AND NW_FILM_DXR_COMPARISON) OR NW23_CUBE_DXR_ASSETS)
+            add_library(nw23_player_bootstrap STATIC ${NW_PLAYER_BOOTSTRAP_SOURCES})
+            target_include_directories(nw23_player_bootstrap PUBLIC
+                "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/player"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform")
+            nw_apply_player_profile(nw23_player_bootstrap)
+            target_compile_definitions(nw23_player_bootstrap PUBLIC NW23_WHOLE_FILM_DXR=1)
+            target_compile_definitions(nw23_player_bootstrap PRIVATE NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>)
+            target_link_libraries(nw23_player_bootstrap PUBLIC d3d12 dxgi user32 kernel32)
+            if(NW10_COMPACT_PACKAGE)
+                target_link_libraries(nw23_player_bootstrap PUBLIC cabinet)
+            endif()
+            add_dependencies(nw23_player_bootstrap nw_offline_shaders nw_offline_display_shader)
+        endif()
         if(NW_FILM_ASSETS)
             enable_language(RC)
             add_executable(nw_film_player src/cube/main.cpp "${NW_FILM_ASSETS}/film_assets.rc")
@@ -606,13 +624,19 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
                 OBJECT_DEPENDS "${NW_FILM_ASSETS}/film.nwp")
             target_include_directories(nw_film_player PRIVATE "${NW_FILM_ASSETS}")
             target_compile_definitions(nw_film_player PRIVATE NW_GENERIC_FILM=1)
-            target_link_libraries(nw_film_player PRIVATE nw_wasapi_output nw_player_bootstrap nw_package_player_diagnostic gdi32)
+            if(NW_FILM_DXR_COMPARISON)
+                set_property(SOURCE "${NW_FILM_ASSETS}/film_assets.rc" APPEND PROPERTY OBJECT_DEPENDS
+                    "${NW_FILM_ASSETS}/film-dxr.bin;${NW_FILM_ASSETS}/nw23-warp-smoke.nwp")
+                set(nw_film_bootstrap nw23_player_bootstrap)
+            else()
+                set(nw_film_bootstrap nw_player_bootstrap)
+            endif()
+            target_link_libraries(nw_film_player PRIVATE nw_wasapi_output ${nw_film_bootstrap} nw_package_player_diagnostic gdi32)
             nw_apply_player_profile(nw_film_player)
         endif()
         set(NW_CUBE_ASSETS "" CACHE PATH "Exported Full HD Cube resource directory")
         set(NW_CUBE_ASSETS_1440P "" CACHE PATH "Exported QHD Cube resource directory")
         set(NW_CUBE_ASSETS_2160P "" CACHE PATH "Exported 4K UHD Cube resource directory")
-        set(NW23_CUBE_DXR_ASSETS "" CACHE PATH "Optional NW-23 comparison resource directory")
         if(NW_CUBE_ASSETS OR NW_CUBE_ASSETS_1440P OR NW_CUBE_ASSETS_2160P OR NW23_CUBE_DXR_ASSETS)
             enable_language(RC)
             function(nw_add_cube_profile target assets)
@@ -645,20 +669,6 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
                 endif()
                 # Only this opt-in target uses the comparison ABI. It still
                 # shares DXC-generated display code, decoder and audio inputs.
-                add_library(nw23_player_bootstrap STATIC ${NW_PLAYER_BOOTSTRAP_SOURCES})
-                target_include_directories(nw23_player_bootstrap PUBLIC
-                    "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src/player"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/src/platform")
-                nw_apply_player_profile(nw23_player_bootstrap)
-                target_compile_definitions(nw23_player_bootstrap PUBLIC NW23_WHOLE_FILM_DXR=1)
-                target_compile_definitions(nw23_player_bootstrap PRIVATE NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>)
-                target_link_libraries(nw23_player_bootstrap PUBLIC d3d12 dxgi user32 kernel32)
-                if(NW10_COMPACT_PACKAGE)
-                    target_link_libraries(nw23_player_bootstrap PUBLIC cabinet)
-                endif()
-                add_dependencies(nw23_player_bootstrap nw_offline_shaders nw_offline_display_shader)
                 nw_add_cube_profile(nw_cube_dxr_compare_2160p "${NW23_CUBE_DXR_ASSETS}" nw23_player_bootstrap)
                 set_property(SOURCE "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" APPEND PROPERTY
                     OBJECT_DEPENDS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin;${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp")

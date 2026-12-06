@@ -67,6 +67,24 @@ the compiled profile and writes a lossless midpoint frame for each segment.
 On Linux, ordinary export to `.nwp` is supported with DXC and the native
 graph identity helper. Linking/executing a Windows EXE is not.
 
+Ordinary whole-film exports use a portable offline policy for BVH partitions
+and cached inverses of isolated world-static frames. The inverse is derived
+from the authored position, Euler angles and scale, with exact degree
+reduction and fixed arithmetic instead of host trigonometry and matrix
+elimination. Static ancestry contracts before the final binary32 conversion,
+so structural zero-roll coefficients stay zero without erasing real small
+angles or nested translations that cancel. The immutable swept leaf encloses
+the delivered cached block.
+
+An object with any animated ancestor, or any static parent shared with an
+animated chain, retains the pre-existing source-swept leaf and cached
+transform policy. The player, animated interpolation and authored scene
+and resource admission limits are unchanged. The Windows producer and
+independent Linux verifier still compare every scene-table byte; there is no
+fallback that accepts a mismatch. Existing qualified archives remain bound
+to their original source, and legacy direct/reference outputs retain their
+historical numeric policy.
+
 Standard `.exe` export always uses the stock neutral player, including after
 editing the reference graph. The pre-existing [The Cube acceptance route](nw20/playback.md) retains its
 historical resource names, exact qualified compiler profiles, dedicated

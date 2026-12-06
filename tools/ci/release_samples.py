@@ -11,6 +11,8 @@ import re
 import subprocess
 
 FIXTURE = "chromatic-transit"
+MEDIA_FIXTURE = "chromatic-media"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -20,8 +22,9 @@ SCORES = {
         "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",21702113),
     "in-walks-barbarella": ("productions/nw26/nw26.song.json",
         "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",10939392),
-    FIXTURE: ("fixtures/release-samples/chromatic-transit/step.song.json",
-        "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)}
+    **{slug: (f"fixtures/release-samples/{slug}/step.song.json",
+               "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)
+       for slug in sorted(FIXTURES)}}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
           "tools": {".py", ".ps1"}, "evidence": {".json", ".md", ".png", ".mp4", ".gif", ".webp", ".txt"}}
 RUNTIME = {"graph","children","titles","score","control"}
@@ -94,7 +97,7 @@ def pairs(values):
 def load(raw):
     return json.loads(raw,object_pairs_hook=pairs)
 def folder(slug):
-    return ("fixtures/release-samples/" if slug==FIXTURE else "samples/")+slug+"/"
+    return ("fixtures/release-samples/" if slug in FIXTURES else "samples/")+slug+"/"
 def name_ok(name):
     if name in (".gitattributes",".gitignore"):return True
     if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*",name):
@@ -154,12 +157,12 @@ def _catalog(root,tree):
                     "invalid file for "+role+": "+name)
                 add(prefix+name,role,name)
         need(doc["children"] and "README.md" in doc["docs"] and
-             (slug==FIXTURE or "build.ps1" in doc["tools"]),
+             (slug in FIXTURES or "build.ps1" in doc["tools"]),
              "sample needs editable child, README and documented build route")
         add(score,"score",PurePosixPath(score).name)
         song=load(git(root,"cat-file","blob",blob(score)))
         need(song.get("duration_ticks")==end and song.get("tick_rate_hz")==48000,"approved score clock changed")
-        if slug!=FIXTURE:
+        if slug not in FIXTURES:
             blocks=song.get("blocks")
             need(song.get("format")=="nw20.procedural-trajectory-score" and isinstance(blocks,list) and blocks
                  and blocks==[f"sopho-b-control-{i:02d}.json" for i in range(len(blocks))],
@@ -192,8 +195,31 @@ def removed_inputs(catalog_now,paths,root,base):
     need(set(removed)==old_paths,"unregistered or removed release sample input")
     return removed
 
-def select(catalog,paths,*,comprehensive=False,explicit=False):
+# Only graph-declared uses consume these optional operator implementations. The
+# generic compiler/runtime and CI producer remain in the broad SHARED closure.
+OPERATOR_SOURCES = {"tools/section_loft.py": "nw.geom.section_loft"}
+
+@lru_cache(maxsize=256)
+def _declared_operators(root, oid):
+    import sys
+    compiler_dir = str(Path(__file__).resolve().parents[1])
+    if compiler_dir not in sys.path:
+        sys.path.insert(0, compiler_dir)
+    import nw03_compiler
+    # Parse the authenticated Git blob. A comment, label or parameter merely
+    # naming the operator is not a dependency, and the worktree is not input.
+    raw = git(root, "cat-file", "blob", oid).decode("utf-8-sig")
+    graph, diagnostics = nw03_compiler.parse_graph_text(raw)
+    need(graph is not None and not diagnostics, "invalid editable graph in operator dependency scan: " + oid)
+    return frozenset(node.operator_id for node in graph.nodes.values())
+
+def select(catalog,paths,*,comprehensive=False,explicit=False,root=None):
     from fnmatch import fnmatchcase
     if explicit:return {}
     shared=comprehensive or any(any(fnmatchcase(p,pat) for pat in SHARED) for p in paths)
-    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"])}
+    deps={OPERATOR_SOURCES[p] for p in paths if p in OPERATOR_SOURCES}
+    repo=Path(root or Path(__file__).resolve().parents[2]).resolve()
+    def uses_operator(target):
+        return bool(deps) and any(deps.intersection(_declared_operators(repo,item["blob"]))
+            for item in target["inputs"].values() if item["role"] in ("graph", "children"))
+    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"]) or uses_operator(t)}

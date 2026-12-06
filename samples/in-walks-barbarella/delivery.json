@@ -1,7 +1,16 @@
 {
   "version": 1,
   "children": [
-    "noctilux.nwgraph"
+    "astrolabe.nwgraph",
+    "immersion.nwgraph",
+    "the_gilt_leaf.nwgraph",
+    "orchid_lounge.nwgraph",
+    "mercury_exchange.nwgraph",
+    "still_life.nwgraph",
+    "the_violet_arcade.nwgraph",
+    "after_the_threshold.nwgraph",
+    "last_guest.nwgraph",
+    "the_register.nwgraph"
   ],
   "titles": [
     "letterpress.json"
@@ -19,8 +28,15 @@
   ],
   "evidence": [
     "evidence/authoring.json",
+    "evidence/motion.json",
+    "evidence/before-after.png",
+    "evidence/portrait.png",
     "evidence/exit-cue.png",
-    "evidence/motion.gif",
-    "evidence/storyboard.png"
+    "evidence/storyboard.png",
+    "evidence/motion.webp",
+    "evidence/astrolabe.mp4",
+    "evidence/the_gilt_leaf.mp4",
+    "evidence/the_violet_arcade.mp4",
+    "evidence/after_the_threshold.mp4"
   ]
 }
