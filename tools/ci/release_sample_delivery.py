@@ -261,6 +261,8 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         fixture_projected_negatives(model,candidates,replay)
     if slug==rs.SCREEN_LAYERS_FIXTURE:
         fixture_screen_layer_negatives(model,candidates,replay,source)
+    if slug==rs.JOINT_FIXTURE:
+        fixture_joint_negatives(root,ident["source"],model,candidates,replay,film)
     print("Independently matched patterned material slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
@@ -413,6 +415,48 @@ def fixture_screen_layer_negatives(model,candidates,replay,source):
           "wrong entry, matched patterned-off; ordinary/matched producers agreed",flush=True)
 
 
+def fixture_joint_negatives(root,source_revision,model,candidates,replay,film):
+    import joint_material_native as proof
+
+    proof.require_trusted_helper(root,source_revision)
+    proof.check_sources(film)
+    rows,_=proof.bindings(model)
+    by_role={(c["cue"],c["entry"]):c for c in candidates}
+    expected={(i,s.entry_point):s.shader_id for i in
+              (proof.PROJECTED,proof.BOTH,proof.RETURN) for s in rows[i][:3]}
+    expected[proof.LAYERS,"CSMain"]=rows[proof.LAYERS][2].shader_id
+    need({k:v["slot"] for k,v in by_role.items()}==expected and len(by_role)==len(candidates),
+         "joint fixture exact source replay did not cover all demanded roles")
+    anchor=proof.common_anchor(model)
+    for label,mutant in proof.wrong_packages(model):
+        if label=="prepare-both-stock-arms":
+            s,l=(rows[i][0].shader_id for i in (proof.STOCK,proof.LAYERS))
+            need(mutant.shaders[s-1].blob==mutant.shaders[l-1].blob,"invalid shared Prepare negative")
+            try:
+                proof.common_anchor(mutant)
+            except ValueError as exc:
+                need(str(exc)=="sealed FilmPrepare differs from common matched anchor",
+                     f"wrong source-anchor negative failure: {exc}")
+            else:
+                raise ValueError("common preparation anchor accepted the same wrong S/L Prepare")
+            expected_role=by_role[proof.PROJECTED,"FilmPrepare"]
+            wrong_blob=mutant.shaders[s-1].blob
+            reason="sealed FilmPrepare differs from independently compiled program"
+        else:
+            expected_role=by_role[proof.BOTH,"CSMain"]
+            wrong_blob=mutant.shaders[expected_role["slot"]-1].blob
+            reason="sealed primary differs from independently compiled program"
+        try:
+            replay.verify(hlsl=expected_role["hlsl"],slot=expected_role["ordinal"],
+                          actual_dxil=wrong_blob,entry_point=expected_role["entry"])
+        except ValueError as exc:
+            need(reason in str(exc),f"wrong joint fixture negative failure ({label}): {exc}")
+        else:
+            raise ValueError(f"joint fixture replay accepted {label}")
+    print("Independent joint fixture source and prepared anchors:",
+          json.dumps(anchor,sort_keys=True),"; wrong S/L Prepare and P-/L-only CSMain rejected",flush=True)
+
+
 def markers(fields):
     end=fields["score_end"]; n=fields["clip_count"]
     common=[f'NW_FILM_ASSETS=verified cues:{n} titles:{fields["title_count"]} score_end:{end} presentation_end:{end}',
@@ -455,6 +499,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
 def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
+    joint_digest=filehash(archive) if slug==rs.JOINT_FIXTURE else None
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
         need(len(members)==len(paths(slug,target)) and {i.filename for i in members}==paths(slug,target)
@@ -471,8 +516,40 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
-        if replay is not None and (slug in {rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE} or declares_pattern(film)):
+        replay_fixtures={rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE,rs.JOINT_FIXTURE}
+        if replay is not None and (slug in replay_fixtures or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug,film)
+    if joint_digest is not None:
+        need(filehash(archive)==joint_digest,"ordinary joint ZIP changed during independent readback")
+        return image,fields,joint_digest
+
+def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
+    """Bind the literal ordinary archive before starting the capture reader."""
+    import joint_material_native as joint
+
+    if verified is None:
+        work.mkdir()
+        verified=verify_one(root,rs.JOINT_FIXTURE,target,ident,archive,work,cfg)
+    image,fields,digest=verified
+    if sdk is not None:
+        # Before any submitted Windows readback, independently lower the
+        # exact authenticated linked source using the shipping SDK itself.
+        # This checks all parameter/resource/root/schedule bytes and expected
+        # feature roles, not Windows pixels or signed program equality.
+        source=work/"editable"/(rs.JOINT_FIXTURE+".nwgraph")
+        player=work/(rs.JOINT_FIXTURE+".exe")
+        env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+        env["PYTHONDONTWRITEBYTECODE"]="1"
+        probe=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
+                 "_pattern-program","--source",str(source),"--image",str(player)],
+                cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+        actual={(r["cue"],r["entry"],r["slot"]) for r in rs.load(probe.stdout)}
+        need(actual==set(joint.EXPECTED_DEMANDS),"wrong prelaunch shipping source role closure")
+        need(filehash(player)==fields["executable_sha256"],"frozen ordinary player changed during shipping readback preflight")
+    result=joint.ordinary_identity(digest,image,fields)
+    need(filehash(archive)==digest,"ordinary joint ZIP changed during verification")
+    return result
+
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
     # Setup ran on the qualified merge, export will run in the event head.
@@ -503,11 +580,22 @@ def run(command,plan,root,output,dxc=None):
             try:
                 need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==rev,"wrong shipping checkout")
                 for slug,target in sorted(targets.items()):package_one(root,sdk,slug,target,ident,output,work,dxc)
+                if rs.JOINT_FIXTURE in targets:
+                    import joint_material_native as joint
+                    slug=rs.JOINT_FIXTURE
+                    archive=output/(slug+"-fhd.zip")
+                    joint.produce(root,sdk,ident,cfg,output,work,
+                                  lambda p:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=sdk))
             finally:
                 if sdk!=root:rs.git(root,"worktree","remove","--force",str(sdk))
     if command in ("build","verify"):
         inventory={slug+"-fhd.zip" for slug in targets}
         if command=="verify":inventory.add("ci-payload.json")
+        if rs.JOINT_FIXTURE in targets:
+            # An intact outer artifact with a missing or failed joint proof
+            # must still complete ordinary verification before failing joint.
+            proof_name=rs.JOINT_FIXTURE+"-native.zip"
+            if (output/proof_name).exists():inventory.add(proof_name)
         need(output.is_dir() and {p.name for p in output.iterdir()}==inventory and
              all(p.is_file() and not p.is_symlink() for p in output.iterdir()),"wrong selected sample artifact inventory")
         from contextlib import nullcontext
@@ -516,13 +604,29 @@ def run(command,plan,root,output,dxc=None):
             check_shaders=SolidSurfaceReplay()
         else:
             check_shaders=nullcontext(None)
+        joint_input=None
         with check_shaders as replay:
             for slug,target in sorted(targets.items()):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
-                    verify_one(root,slug,target,ident,output/(slug+"-fhd.zip"),Path(temp),cfg,replay=replay)
+                    archive=output/(slug+"-fhd.zip")
+                    verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
+                    if slug==rs.JOINT_FIXTURE and command=="verify":
+                        joint_input=(archive,verified)
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
+        if joint_input is not None:
+            import joint_material_native as joint
+            print("All ordinary selected sample ZIPs independently verified; checking separate joint proof.",flush=True)
+            with tempfile.TemporaryDirectory(prefix="nw32-joint-verify-") as temp:
+                p=Path(temp)
+                archive,verified=joint_input
+                frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
+                result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
+                print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
     else:
+        if rs.JOINT_FIXTURE in targets:
+            import joint_material_native as joint
+            joint.require_trusted_helper(root,ident["source"])
         for slug,target in sorted(targets.items()):
             with tempfile.TemporaryDirectory(prefix="nw32-preflight-") as temp:
                 p=Path(temp)/"editable";stage_sources(root,target,p);preflight_sources(p,slug,target)

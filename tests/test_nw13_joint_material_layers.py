@@ -1,0 +1,380 @@
+"""Portable controls for the same-child fixture, not a native capture receipt."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+import sys
+
+import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"tools"),str(ROOT/"tools/ci")]
+import film_role_demand as demands
+import joint_material_native as proof
+import nw03_compiler as compiler
+import nw08_editor as editor
+import nw13_film
+import nw20_composition
+import nw20_whole_film
+
+FIXTURE=ROOT/"fixtures/release-samples/joint-material-layers"
+
+
+def program(master):
+    document=compiler.load_graph(master)
+    film=nw20_composition.read(document)
+    size=(proof.WIDTH,proof.HEIGHT)
+    return film,nw20_whole_film.lower_program(document,film,nw20_whole_film.overlay_atlas(film,size),size)
+
+
+def test_native_fixture_source_drives_ordinary_matched_roles_and_packed_inputs():
+    film,(_resources,parameters,_init,frame,_root,shaders,_scratch)=program(FIXTURE/"joint-material-layers.nwgraph")
+    proof.check_sources(film)
+    table={p.parameter_id:p.value for p in parameters if p.type=="film_scene_v1"}
+    assert all(table[16+i]==table[16] for i in proof.ARMS)
+    assert table[20]!=table[16]
+    assert sha256(table[16]).hexdigest()=="aa1fc78527cfd219b751e8d70f967d440ce8d348588ff2996745545f2aaa7c64"
+    for t,z in ((600,0x40414000),(1500,0x40457800)):
+        expected=(0,0,z,0,0,0,0,0x3f800000,0,0x42340000,0x3fe38e39,0x3dcccccd,0x41a00000,t,t,0)
+        assert all(proof.prepared_words(table[16+i],t)==expected for i in proof.ARMS)
+    roles=demands.resolve(frame,shaders,tuple(demands.authored_cues(film)),known_markers=demands.known_material_markers())
+    assert [(r.cue,r.entry,r.slot) for r in roles]==[
+        (1,"FilmPrepare",5),(1,"FilmRefit",6),(1,"CSMain",4),(2,"CSMain",7),
+        (3,"FilmPrepare",11),(3,"FilmRefit",12),(3,"CSMain",10),
+        (5,"FilmPrepare",17),(5,"FilmRefit",18),(5,"CSMain",16)]
+
+
+def test_portable_cpu_color_controls_keep_numeric_headroom_and_depth():
+    oracles=[]
+    for arm in ("stock","projected","layers","both"):
+        document=compiler.load_graph(FIXTURE/(arm+".nwgraph"))
+        oracles.append(nw13_film.FrameOracle(document,document.nodes["film"]))
+    rows={}
+    for t in proof.LOCAL:
+        arms={i:{} for i in proof.ARMS}
+        for p in proof.POINTS:
+            x,y=p
+            result=[p.sample(t,(x,y,x+1,y+1)) for p in oracles]
+            assert all(depth==result[0][1] for _color,depth,_rest in result)
+            for i,(rgba,_depth,_rest) in zip(proof.ARMS,(*result,result[3]),strict=True):
+                arms[i][p]=tuple(map(proof.f32,rgba))
+        rows.update({proof.global_tick(i,t):pixels for i,pixels in arms.items()})
+    result=proof.compare_pixels(rows)
+    assert result["q8"]=={600:(209,176,202),1500:(207,178,201)}
+    assert result["q8_min_boundary_distance"]==.5
+    assert result["min_clamp_headroom"]>.0075
+    assert result["min_visible_projection"]>.044
+    assert result["min_visible_layer"]>.032
+    assert result["max_background_difference"]==0.
+    # A full row taken from the genuine layer-only arm may be finite and
+    # nonclipping, but the measured projected contribution disappears.
+    wrong=dict(rows)
+    wrong[proof.global_tick(proof.BOTH,600)]=rows[proof.global_tick(proof.LAYERS,600)]
+    with pytest.raises(ValueError,match="wrong multiply|not visible"):
+        proof.compare_pixels(wrong)
+
+
+def test_linked_edit_reaches_both_cues_but_not_ordinary_scene_or_clock(tmp_path):
+    project=tmp_path/"joint"
+    shutil.copytree(FIXTURE,project)
+    master=project/"joint-material-layers.nwgraph"
+    original,before=program(master)
+    knob=project/"both.nwgraph"
+    session=editor.GraphEditorSession.open(knob)
+    production=json.loads(session.node("film").params["production"][0])
+    production["screen_layers"]["layers"][0]["base_rgb_q16"][0]+=256
+    update=session.set_parameter("film","production",[json.dumps(production,sort_keys=True,separators=(",",":"))])
+    assert update.valid
+    session.save(knob)
+    assert editor.GraphEditorSession.open(knob).semantic_digest==update.semantic_digest
+
+    edited,after=program(master)
+    assert before[:5]==after[:5] and original.score==edited.score
+    assert [i for i,(a,b) in enumerate(zip(before[5],after[5],strict=True)) if a.hlsl!=b.hlsl]==[9,10,11,15,16,17]
+    assert edited.clips[3].sources==edited.clips[5].sources!=original.clips[3].sources
+    with pytest.raises(ValueError,match="feature data differs"):
+        proof.check_sources(edited)
+
+
+def _sessions(digest,*,is_software=False):
+    """Portable receipt shape/counterexample only, no native claim."""
+    import struct
+
+    oracles=[]
+    for arm in ("stock","projected","layers","both"):
+        document=compiler.load_graph(FIXTURE/(arm+".nwgraph"))
+        oracles.append(nw13_film.FrameOracle(document,document.nodes["film"]))
+    adapter=dict(adapter_vendor_id=0x1414,adapter_device_id=0x8c,adapter_subsystem_id=0,
+                 adapter_luid_low=17,adapter_luid_high=-2,adapter_is_software=is_software,
+                 driver_version="12.34.56.78",windows_build_number=26100)
+    raw={}
+    for i,oracle in zip(proof.ARMS,(*oracles,oracles[-1]),strict=True):
+        for t in proof.LOCAL:
+            points=[]
+            for x,y in proof.POINTS:
+                values=oracle.sample(t,(x,y,x+1,y+1))[0]
+                points.append([x,y,list(struct.unpack("<4I",struct.pack("<4f",*values)))])
+            # Whole-frame SHA sentinel computed from deterministic sample
+            # rows, NOT a real full-frame readback or a Windows fixture run.
+            raw[proof.global_tick(i,t)]=(points,sha256(json.dumps(points).encode()).hexdigest())
+    results=[]
+    for ticks in (proof.SEQUENCE,*((t,) for t in proof.RETURNS)):
+        events=[{"event":"ready","adapter_identity_queried":True,"package_sha256":digest,**adapter}]
+        events.extend({"event":"rendered","ok":True,"tick":t,"capture":True,"stats":True,"exit_code":0} for t in ticks)
+        events.append({"event":"shutdown","ok":True,"fence_retired":True,"session_renders":len(ticks)})
+        rows=[{"tick":t,"cue":proof._occurrence(t),"bytes":proof.FRAME_BYTES,"sha256":raw[t][1],
+               "samples":raw[t][0]} for t in ticks]
+        results.append({"elapsed_ms":50,"events":events,"captures":rows,"stats":{
+            **adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":digest,
+            "session_renders":len(ticks),"width":proof.WIDTH,"height":proof.HEIGHT}})
+    return results
+
+
+def test_stock_events_words_and_actual_observed_adapter_gate():
+    import copy
+
+    digest="a"*64
+    stock=_sessions(digest)
+    good=proof._session_proof(stock,digest)
+    assert good["adapter_label"]=="observed Windows D3D12 adapter"
+    assert good["capture_bytes_total"]==398131200
+    assert good["capture_bytes_peak"]==331776000
+    software=copy.deepcopy(stock)
+    for case in software:
+        case["events"][0]["adapter_is_software"]=case["stats"]["adapter_is_software"]=True
+    assert proof._session_proof(software,digest)["adapter_label"]=="Microsoft WARP"
+    for field in ("capture","stats","ok"):
+        failed=copy.deepcopy(stock)
+        failed[0]["events"][1][field]=False
+        with pytest.raises(ValueError,match="render/readback"):
+            proof._session_proof(failed,digest)
+    failed=copy.deepcopy(stock)
+    failed[0]["events"][-1]["fence_retired"]=False
+    with pytest.raises(ValueError,match="retirement"):
+        proof._session_proof(failed,digest)
+    failed=copy.deepcopy(stock)
+    failed[0]["captures"][0]["samples"][0][2][0]=0x7f800000
+    with pytest.raises(ValueError,match="nonfinite"):
+        proof._session_proof(failed,digest)
+    failed=copy.deepcopy(stock)
+    failed[0]["captures"][0]["cue"][1]+=1
+    with pytest.raises(ValueError,match="occurrence"):
+        proof._session_proof(failed,digest)
+    failed=copy.deepcopy(stock)
+    failed[2]["captures"][0]["sha256"]="7"*64
+    with pytest.raises(ValueError,match="fresh/post-seek"):
+        proof._session_proof(failed,digest)
+
+
+def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,monkeypatch):
+    import copy
+    import whole_film_proof
+
+    raw=b"known ordinary package from the separately verified lane"
+    frozen={"zip_sha256":"a"*64,"exe_sha256":"b"*64,"package_sha256":sha256(raw).hexdigest()}
+    identity={"source":"1"*40,"source_tree":"2"*40,"qualified_merge":"3"*40,"qualified_tree":"4"*40,
+              "effective_base":"5"*40,"event_base":"5"*40,"plan":"6"*64,"run":"200","attempt":"3"}
+    anchor={"scene_sha256":"c"*64}
+    closure={"files":1,"sha256":"d"*64}
+    cfg={"toolchain_manifest_sha256":"e"*64}
+    files={proof.READER:b"frozen reader binary",**{k:k.encode() for k in proof.DERIVED}}
+    sessions=_sessions(frozen["package_sha256"])
+    envelope={**proof.base_receipt(identity),"outcome":"passed","ordinary":frozen,
+              "reader":proof._reader_record(files,closure,cfg,30,["d3d12.dll"]),"source_anchor":anchor,
+              "sessions":sessions,"observations":proof._session_proof(sessions,frozen["package_sha256"])}
+    monkeypatch.setattr(proof,"require_trusted_helper",lambda *a:None)
+    monkeypatch.setattr(proof,"reader_sources",lambda *a:closure)
+    monkeypatch.setattr(proof,"_verify_overlay",lambda *a:None)
+    monkeypatch.setattr(whole_film_proof,"windows_imports",lambda p:["d3d12.dll"])
+    def run(i,body,contents):
+        folder=tmp_path/str(i)
+        folder.mkdir()
+        archive=folder/proof.PROOF_FILE
+        proof._archive_bytes(archive,body,contents)
+        return proof.verify(ROOT,identity,cfg,archive,frozen,raw,anchor,folder)
+    assert run(0,envelope,files)["fresh_and_reentry_equal"]
+    other=copy.deepcopy(envelope);other["identity"]["attempt"]="2"
+    with pytest.raises(ValueError,match="run/attempt"):
+        run(1,other,files)
+    other=copy.deepcopy(envelope);other["ordinary"]["zip_sha256"]="f"*64
+    with pytest.raises(ValueError,match="exact checked ordinary"):
+        run(2,other,files)
+    with pytest.raises(ValueError,match="stock reader hash"):
+        run(3,envelope,{**files,proof.READER:b"bytes of another reader"})
+    other=copy.deepcopy(envelope);other["reader"]["source_closure"]["sha256"]="8"*64
+    with pytest.raises(ValueError,match="stock reader hash"):
+        run(4,other,files)
+    other=copy.deepcopy(envelope);other["observations"]["max_rgb_error"]=.25
+    with pytest.raises(ValueError,match="altered native observations"):
+        run(5,other,files)
+    other=copy.deepcopy(envelope);other["reader"]["toolchain"]=dict(cfg,version=5)
+    with pytest.raises(ValueError,match="stock reader hash"):
+        run(6,other,files)
+
+
+def test_native_failure_preserves_frozen_peer_zip_and_completes_ordinary_verification(tmp_path,monkeypatch):
+    import release_sample_delivery as delivery
+    import release_samples as rs
+    import solid_surface_shader_verify as strict
+    import whole_film_proof
+
+    out=tmp_path/"destination";out.mkdir()
+    work=tmp_path/"work";work.mkdir()
+    peer="solid-surface"
+    slugs=(rs.JOINT_FIXTURE,peer)
+    for slug in slugs:
+        (out/(slug+"-fhd.zip")).write_bytes((slug+" (ordinary bytes)").encode())
+    ordinary={p.name:p.read_bytes() for p in out.iterdir()}
+    identity={"source":"1"*40,"qualified_merge":"2"*40,"attempt":"1"}
+    frozen={"zip_sha256":"a"*64,"exe_sha256":"b"*64,"package_sha256":"c"*64}
+    monkeypatch.setattr(proof,"require_trusted_helper",lambda *a:None)
+    def failed_build(*args):
+        raise ValueError("private command paths should not leak")
+    monkeypatch.setattr(proof,"build_reader",failed_build)
+    proof.produce(ROOT,ROOT,identity,{},out,work,lambda p:(frozen,b"ordinary",{}))
+    receipt,extra=proof.read_proof(out/proof.PROOF_FILE)
+    assert receipt=={**proof.base_receipt(identity),"outcome":"failed","stage":"prepare stock reader",
+                     "failure":"ValueError","ordinary":frozen} and not extra
+    assert {p.name:p.read_bytes() for p in out.iterdir() if p.name in ordinary}==ordinary
+    assert not list(work.iterdir())
+    (out/"ci-payload.json").write_text("{}")
+    monkeypatch.setattr(delivery,"identity",lambda *a:identity)
+    monkeypatch.setattr(delivery,"toolchain",lambda *a:{})
+    monkeypatch.setattr(strict,"SolidSurfaceReplay",lambda:__import__("contextlib").nullcontext(None))
+    seen=[]
+    def individual(_root,slug,_target,*args,**kwargs):
+        seen.append(slug)
+        return None
+    monkeypatch.setattr(delivery,"verify_one",individual)
+    monkeypatch.setattr(delivery,"freeze_joint",lambda *a,**kw:(frozen,b"ordinary",{}))
+    monkeypatch.setattr(whole_film_proof,"windows_imports",lambda p:[])
+    plan={"release_samples":{slug:{} for slug in slugs}}
+    with pytest.raises(ValueError,match="selected joint native collection failed: prepare stock reader"):
+        delivery.run("verify",plan,ROOT,out)
+    assert seen==sorted(slugs)
+    (out/proof.PROOF_FILE).unlink()
+    seen.clear()
+    with pytest.raises(ValueError,match="missing selected joint native proof"):
+        delivery.run("verify",plan,ROOT,out)
+    assert seen==sorted(slugs)
+
+
+def test_unselected_route_cannot_consume_native_proof_or_do_reader_work(tmp_path,monkeypatch):
+    import release_samples as rs
+    import release_sample_delivery as delivery
+    import solid_surface_shader_verify as strict
+
+    peer=rs.SCREEN_LAYERS_FIXTURE
+    out=tmp_path/"out";out.mkdir()
+    (out/(peer+"-fhd.zip")).write_bytes(b"ordinary peer bytes")
+    (out/"ci-payload.json").write_text("{}")
+    seen=[]
+    identity={"source":"1"*40,"qualified_merge":"2"*40}
+    monkeypatch.setattr(delivery,"identity",lambda *a:identity)
+    monkeypatch.setattr(delivery,"toolchain",lambda *a:{})
+    monkeypatch.setattr(strict,"SolidSurfaceReplay",lambda:__import__("contextlib").nullcontext(None))
+    monkeypatch.setattr(delivery,"verify_one",lambda _,slug,*a,**k:seen.append(slug))
+    monkeypatch.setattr(proof,"verify",lambda *a:pytest.fail("unselected native verifier ran"))
+    monkeypatch.setattr(proof,"produce",lambda *a:pytest.fail("unselected native producer ran"))
+    plan={"release_samples":{peer:{}}}
+    delivery.run("verify",plan,ROOT,out)
+    assert seen==[peer]
+    assert not (out/proof.PROOF_FILE).exists()
+    (out/proof.PROOF_FILE).write_bytes(b"stale proof")
+    with pytest.raises(ValueError,match="wrong selected sample artifact inventory"):
+        delivery.run("verify",plan,ROOT,out)
+    assert seen==[peer]
+
+    catalog={peer:{"inputs":{"peer.nwgraph":{}}},rs.JOINT_FIXTURE:{"inputs":{"joint.nwgraph":{}}}}
+    # The real planner marks tools/ci/** comprehensive. Do not patch the
+    # lower-level sample selector to mask that existing infrastructure rule.
+    assert rs.select(catalog,(rs.JOINT_NATIVE_HELPER,))=={}
+    assert rs.select(catalog,(rs.JOINT_NATIVE_HELPER,),comprehensive=True)==catalog
+    assert rs.select({peer:catalog[peer]},(rs.JOINT_NATIVE_HELPER,))=={}
+    assert rs.select(catalog,(rs.JOINT_NATIVE_HELPER,),explicit=True)=={}
+
+
+def test_unselected_windows_producer_uses_only_ordinary_peer_path(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    import release_sample_delivery as delivery
+    import release_samples as rs
+
+    out=tmp_path/"out"
+    dxc=tmp_path/"dxc.exe"
+    dxc.touch()
+    identity={"source":"1"*40,"qualified_merge":"1"*40}
+    peer=rs.SOLID_SURFACE_FIXTURE
+    calls=[]
+    monkeypatch.setattr(delivery,"os",SimpleNamespace(name="nt"))
+    monkeypatch.setattr(delivery,"identity",lambda *a:identity)
+    monkeypatch.setattr(delivery,"toolchain",lambda *a:{})
+    monkeypatch.setattr(rs,"git",lambda *a:(identity["source"]+"\n").encode())
+    def normal(_root,_sdk,slug,_target,_ident,dest,_work,_dxc):
+        calls.append(("ordinary-build",slug))
+        (dest/(slug+"-fhd.zip")).write_bytes(b"ordinary fixture bytes")
+    monkeypatch.setattr(delivery,"package_one",normal)
+    def verify(_root,slug,_target,*args,**kwargs):
+        calls.append(("ordinary-verify",slug))
+    monkeypatch.setattr(delivery,"verify_one",verify)
+    monkeypatch.setattr(proof,"produce",lambda *a:pytest.fail("unselected native build or capture ran"))
+    delivery.run("build",{"release_samples":{peer:{}}},ROOT,out,dxc)
+    assert calls==[("ordinary-build",peer),("ordinary-verify",peer)]
+    assert {p.name for p in out.iterdir()}=={peer+"-fhd.zip"}
+
+
+def test_only_enrolled_joint_catalog_needs_repository_owned_helper(tmp_path):
+    import subprocess
+    import release_samples as rs
+
+    def git(*args):
+        return subprocess.check_output(["git","-C",str(tmp_path),*args],text=True).strip()
+    git("init","-q")
+    dir_=tmp_path/rs.folder(rs.JOINT_FIXTURE)
+    dir_.parent.mkdir(parents=True)
+    shutil.copytree(FIXTURE,dir_)
+    git("add","--all")
+    tree=git("write-tree")
+    with pytest.raises(ValueError,match=rs.JOINT_NATIVE_HELPER):
+        rs.catalog(tmp_path,tree)
+    helper=tmp_path/rs.JOINT_NATIVE_HELPER
+    helper.parent.mkdir(parents=True)
+    helper.write_text("# repository-owned fixture tool\n")
+    git("add","--all")
+    tree=git("write-tree")
+    catalog=rs.catalog(tmp_path,tree)
+    assert set(catalog)=={rs.JOINT_FIXTURE}
+    assert not any(m["role"]=="tools" for m in catalog[rs.JOINT_FIXTURE]["inputs"].values())
+    helper.unlink()
+    git("add","--all")
+    tree=git("write-tree")
+    with pytest.raises(ValueError,match=rs.JOINT_NATIVE_HELPER):
+        rs.catalog(tmp_path,tree)
+
+
+def test_pinned_reader_cache_rejects_merge_checkout_or_other_compiler(tmp_path):
+    sdk=tmp_path/"shipping"
+    merge=tmp_path/"tested-merge"
+    build=tmp_path/"reader"
+    for p in (sdk,merge,build):p.mkdir()
+    flags=proof.BUILD_SETTINGS
+    required={"NW_STUDIO_ROOT":sdk,"CMAKE_HOME_DIRECTORY":sdk/"src/studio"}
+    paths={}
+    for key in ("CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"):
+        p=tmp_path/key
+        p.touch(); paths[key]=p
+    def write(home):
+        entries={**flags,**required,**paths,"NW_STUDIO_ROOT":home}
+        (build/"CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k,v in entries.items()))
+    write(sdk)
+    proof._cache(build,flags,required)
+    assert proof._compiler_paths(build)==paths
+    write(merge)
+    with pytest.raises(ValueError,match="does not bind the exact SDK"):
+        proof._cache(build,flags,required)
+    write(sdk)
+    other=tmp_path/"different-compiler"
+    other.touch()
+    old=dict(paths)
+    paths["CMAKE_CXX_COMPILER"]=other
+    write(sdk)
+    assert proof._compiler_paths(build)!=old
