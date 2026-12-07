@@ -1,6 +1,8 @@
 """Real graph/Studio/CPU and exact-source mixed-film role checks."""
 from dataclasses import replace
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -96,6 +98,179 @@ def test_authored_mixed_film_demands_real_roles_and_reentry_not_stock(tmp_path):
     shifted[at]=replace(frame[at],operands=frame[at].operands[:-1]+(replace(frame[at].operands[-1],value=first.slot+1),))
     with pytest.raises(ValueError,match="repeated shader slot"):
         demands.resolve(shifted,shaders,sources,known_markers=demands.known_material_markers())
+
+
+def test_authored_cue_clock_and_bound_scene_reject_mismatch():
+    """Valid-shaped schedule substitutions, not corrupting PE or weakening parse."""
+    doc=graph("projected-material.nwgraph")
+    movie=nw20_composition.read(doc)
+    extent=(1920,1080)
+    args=(doc,movie,nw20_whole_film.overlay_atlas(movie,extent),extent)
+    _,_,_,frame,_,shaders,_=nw20_whole_film.lower_program(*args)
+    cues=tuple(demands.authored_cues(movie))
+    known=demands.known_material_markers()
+    assert len(demands.resolve(frame,shaders,cues,known_markers=known))==13
+
+    selected=[(i,ins) for i,ins in enumerate(frame) if ins.opcode=="frame.select_cue"]
+    idx,op=selected[2]
+    stale_clock=list(frame)
+    # Both original and substituted local_start fit the same 2,400-tick child.
+    stale_clock[idx]=replace(op,operands=op.operands[:2]+(replace(op.operands[2],value=201),))
+    with pytest.raises(ValueError,match="wrong source time range"):
+        demands.resolve(stale_clock,shaders,cues,known_markers=known)
+
+    idx2=selected[3][0]
+    table_at=next(i for i in range(idx+1,idx2)
+                  if frame[i].opcode=="frame.set_descriptor_table"
+                  and frame[i].operands[0].value==2)
+    op=frame[table_at]
+    # The normal-only child's table has identical bytes, but another cue
+    # owns its resource. The scheduled role cannot be justified by equality
+    # of payload size or even equality of the geometry records.
+    wrong_table=list(frame)
+    wrong_table[table_at]=replace(op,operands=op.operands[:2]+(replace(op.operands[2],value=19),))
+    with pytest.raises(ValueError,match="wrong scene resource"):
+        demands.resolve(wrong_table,shaders,cues,known_markers=known)
+
+
+def test_projection_presentation_phase_does_not_follow_hold_reverse_or_camera_override():
+    held=graph()
+    opt=json.loads(held.nodes["film"].params["production"][0])
+    opt["transport_script"]={"freeze_at":600,"reverse_at":1000,"forward_at":1400}
+    held.nodes["film"].params["production"]=[json.dumps(opt)]
+    oracle=film.FrameOracle(held,held.nodes["film"])
+    lighting={"left":0,"right":0}  # Isolate material phase from light/cue time.
+    def at(t,p=725.5):
+        a=oracle.timing.at(t)["action_tick"]
+        return a,*oracle.renderer.render_region(t,REGION,action_tick=a,camera_tick=p,light_gain=lighting)
+    a,early,depth=at(600)
+    b,later,depth_later=at(999)
+    assert a==b==600 and depth==depth_later and early!=later
+    # Reverse revisits geometry from the forward leg, but not its procedural
+    # material phase. The same override pose must not replace presentation t.
+    a,c,za=at(400)
+    b,d,zb=at(1200)
+    assert a==b==400 and za==zb and c!=d
+    assert at(1300)[0]==300 and at(1300)[2]!=zb
+    assert at(1200)==(b,d,zb)  # Re-entry after a later action.
+    assert at(1200,p=800.5)[1:]!=(d,zb)
+
+
+def test_backfacing_geometric_hit_normal_is_not_flipped_by_projection():
+    doc=graph()
+    root=doc.nodes["film"]
+    raw=json.loads(root.params["scene"][0])
+    raw["lights"]=[]
+    shot=raw["cameras"][0]["shots"][0]
+    shot.pop("position_track",None)
+    shot.update(position=[0,0,0],target=[0,0,1])
+    root.params["scene"]=[json.dumps(raw)]
+    opt=json.loads(root.params["production"][0])
+    opt.pop("flashes",None)
+    layer=opt["projected_surface"]["materials"]["plaster"]["layers"][1]
+    layer.update(axes=[[0,0,.25],[0,.25,0]],phase=[.25,.5],opacity=1,color=[1,0,0])
+    opt["projected_surface"]["materials"]["plaster"]["layers"]=[layer]
+    root.params["production"]=[json.dumps(opt)]
+    oracle=film.FrameOracle(doc,root)
+    hit=oracle.renderer.trace((0.,0.,0.),(0.,0.,1.))
+    assert hit is not None and hit.object_id=="tile" and hit.normal[2]>.9999
+    # This nonuniform parent has negative determinant. The ray from inside
+    # sees the geometrically backfacing surface, with normal parallel to ray.
+    basis=((-1.,0.,0.),(0.,1.,0.),(0.,0.,1.))
+    context=((0.,0.,0.),basis,0)
+    rgb=oracle.renderer.shade(hit,(0.,0.,1.),projection=context)
+    flipped=oracle.renderer.shade(replace(hit,normal=(0.,0.,-1.)),(0.,0.,1.),projection=context)
+    base=oracle.scene.materials["plaster"].base_color[:3]
+    assert rgb==pytest.approx((.065,.025,.025),abs=1e-8)
+    assert flipped==pytest.approx(tuple(.025+.04*v for v in base),abs=1e-8)
+    p,d,_=oracle.sample(0,(960,540,961,541))
+    opt.pop("projected_surface")
+    root.params["production"]=[json.dumps(opt)]
+    stock=film.FrameOracle(doc,root)
+    q,e,_=stock.sample(0,(960,540,961,541))
+    assert p!=q and d==e
+
+
+def test_projected_phase_and_camera_studio_cli_package_roundtrip(tmp_path):
+    dxc=shutil.which("dxc")
+    if not dxc:
+        pytest.skip("real DXC is unavailable")
+    import nodewerkc
+    import nw08_studio as studio
+    import nwp_package
+
+    project=tmp_path/"editable"
+    shutil.copytree(FIXTURE,project)
+    master=project/"projected-material.nwgraph"
+    child=project/"projected.nwgraph"
+    original_bytes={p.name:p.read_bytes() for p in project.iterdir()}
+    initial=editor.GraphEditorSession.open(child)
+    options=initial.node("film").params["production"][0]
+    scene=initial.node("film").params["scene"][0]
+    changed_phase=json.loads(options)
+    changed_phase["projected_surface"]["materials"]["plaster"]["layers"][0]["phase_track"]["keys"][1]["value"][1]=.625
+    changed_camera=json.loads(scene)
+    shot=changed_camera["cameras"][0]["shots"][0]
+    # Change eye X inside the existing scalar eye/scene extent; a camera
+    # edit that expands that envelope may legitimately change refit code.
+    shot["position_track"]["keys"][-1]["value"][0]+=.125
+
+    def change(param,raw):
+        app=studio.StudioApplication.create(child)
+        try:
+            update=app.set_parameter("film",param,[raw])
+            assert update.valid
+            app.session.save(child)
+        finally:
+            app.close()
+        reopened=editor.GraphEditorSession.open(child)
+        assert reopened.semantic_digest==update.semantic_digest
+        assert reopened.node("film").params[param]==[raw]
+
+    def build(label):
+        dest=tmp_path/(label+".nwp")
+        out=tmp_path/("studio-"+label)
+        cache=tmp_path/"cache"
+        app=studio.StudioApplication.create(master)
+        try:
+            report=app.export_report(out,dxc_executable=dxc,cache_dir=cache,allow_unpinned_dxc=os.name!="nt")
+        finally:
+            app.close()
+        raw=(out/report["package_file"]).read_bytes()
+        args=["export",str(master),str(dest),"--dxc",dxc,"--cache-dir",str(cache)]
+        if os.name!="nt": args.append("--allow-unpinned-dxc")
+        assert nodewerkc.main(args)==0
+        assert dest.read_bytes()==raw and sha256(raw).hexdigest()==report["package_sha256"]
+        return raw,nwp_package.decode_package(raw,allow_dev=os.name!="nt")
+
+    start,base=build("initial")
+    change("production",json.dumps(changed_phase,sort_keys=True,separators=(",",":")))
+    edit_phase,phase_package=build("phase")
+    change("production",options)
+    assert child.read_bytes()==original_bytes[child.name]
+    change("scene",json.dumps(changed_camera,sort_keys=True,separators=(",",":")))
+    moved=compiler.load_graph(child)
+    current=film.FrameOracle(moved,moved.nodes["film"])
+    old=graph()
+    before=film.FrameOracle(old,old.nodes["film"])
+    a,b,c=current.sample(1200,REGION)
+    x,y,z=before.sample(1200,REGION)
+    assert (a,b)!=(x,y) and c.position!=z.position
+    assert moved.nodes["film"].params["production"]==[options]
+    edit_camera,camera_package=build("camera")
+    change("scene",scene)
+    restored,final_package=build("restored")
+    assert original_bytes=={p.name:p.read_bytes() for p in project.iterdir()}
+    assert restored==start and final_package==base and len({start,edit_phase,edit_camera})==3
+    for later in (phase_package,camera_package):
+        for name in ("resources","initialization","frame","root_signatures","audio_song"):
+            assert getattr(later,name)==getattr(base,name),name
+        assert [replace(s,blob=b"") for s in later.shaders]==[replace(s,blob=b"") for s in base.shaders]
+    assert base.parameters==phase_package.parameters
+    assert [a.shader_id for a,b in zip(base.shaders,phase_package.shaders,strict=True) if a.blob!=b.blob]==[7,16]
+    assert base.shaders==camera_package.shaders
+    changed=[a.name for a,b in zip(base.parameters,camera_package.parameters,strict=True) if a!=b]
+    assert changed==["nw.buffer.init.18","nw.buffer.init.21"]
 
 
 def test_actual_projected_feature_fails_closed_for_unsupported_profiles_and_json(tmp_path):
