@@ -91,10 +91,16 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 cd5a76dbfcb696a895f12997159a2f7019d9af89c104dc5b826e2718b8dee7c7
+  param sha256 7d0e799e184ff05b6e478ebee5b30b7a1d97e8c42797a96d549014851311f1d1
   param source silent-clock.song.json
+node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 705097
+  param label "Breakout: radial prison wall"
+  param local_start 0
+  param production breakout-wall.nwgraph
+  input previous hund_breakout.out
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips hund_breakout.out
+  input clips breakout_wall.out
   input clock clock.out
   input score score.out
   input titles titles.out
