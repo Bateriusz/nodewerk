@@ -235,7 +235,7 @@ def test_authentic_stale_base_runner_and_outcomes(tmp_path):
     advanced=commit(actual,message="shared bootstrap changed on main")
     merge_setup=commit(advanced,head,message="merge would use a newer bootstrap")
     checkout(merge_setup);git("update-ref","refs/remotes/origin/main",advanced)
-    env["GITHUB_SHA"]=merge_setup;out.unlink()
+    env["GITHUB_SHA"]=merge_setup;out.unlink(missing_ok=True)
     run([*planner,"plan"])
     updated=json.loads(out.read_text().split("=",1)[1])
     run([*producer,"preflight","--out",str(tmp_path/"unused")],
