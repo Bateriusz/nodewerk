@@ -10,11 +10,11 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import pairwise
-from math import isfinite, isqrt
+from math import isfinite, isqrt, sqrt
 from operator import attrgetter
 import struct
 
-from film_wire_numeric import fp32
+from film_wire_numeric import fp32, vec32
 
 
 PHASE_TURN = 1 << 24
@@ -235,3 +235,54 @@ def certify_orientation(extent, tangent_range, aspect_range, axes_error):
     if error > ORIENTATION_BUDGET_1080P**2:
         raise CameraBankError("camera bank exceeds the final 1080p-equivalent orientation error reserve")
     return error
+
+
+def _cross_f32(left, right):
+    return tuple(fp32(fp32(left[j] * right[k]) - fp32(left[k] * right[j]))
+                 for j, k in ((1, 2), (2, 0), (0, 1)))
+
+
+def _reciprocal_sqrt(value):
+    return fp32(1. / sqrt(value))
+
+
+def _unit_f32(vector):
+    x, y, z = (fp32(value * value) for value in vector)
+    length_sq = fp32(fp32(x + y) + z)
+    if not isfinite(length_sq) or length_sq <= 0.:
+        raise CameraBankError("camera bank basis cannot normalize")
+    reciprocal = _reciprocal_sqrt(length_sq)
+    return tuple(fp32(value * reciprocal) for value in vector)
+
+
+def _camera_axes_f32(eye, target, reference_up):
+    eye, target, reference_up = map(vec32, (eye, target, reference_up))
+    forward = _unit_f32(tuple(fp32(b - a) for a, b in zip(eye, target, strict=True)))
+    right = _unit_f32(_cross_f32(forward, reference_up))
+    return forward, right, _unit_f32(_cross_f32(right, forward))
+
+
+def prepared_bank_up(eye, target, reference_up, phase):
+    """Nominal ordered binary32 helper for the unchanged prepared up slot.
+
+    Receives the stock, already-selected/blended eye and target, and the
+    incoming shot's packed reference up. No branch returns raw up at zero.
+    Inputs must already belong to a certified camera; a finite answer here
+    neither admits a scene nor bounds GPU rsqrt or FTZ.
+    """
+    sine, cosine = phase_sin_cos(phase)
+    _, right, up = _camera_axes_f32(eye, target, reference_up)
+    return tuple(fp32(fp32(cosine * u) + fp32(sine * r))
+                 for r, u in zip(right, up, strict=True))
+
+
+def nominal_consumed_bank_axes(eye, target, reference_up, phase):
+    """Point model: prepared up is narrowed/stored, then stock raster rebuilds F/R/U.
+
+    Separate multiplies/adds with rounded rsqrt are a nominal replay, not an
+    envelope of every primary-shader implementation. Admission still needs
+    outward final-axis errors accounting for the actual prepared and primary
+    arithmetic over all reachable local ticks.
+    """
+    stored_up = prepared_bank_up(eye, target, reference_up, phase)
+    return _camera_axes_f32(eye, target, stored_up)
