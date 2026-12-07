@@ -166,6 +166,25 @@ def test_stock_events_words_and_actual_observed_adapter_gate():
         proof._session_proof(failed,digest)
 
 
+def _prepared_anchor():
+    from types import SimpleNamespace
+    from nwp_package import ShaderRecord
+
+    film,(resources,parameters,_init,frame,_root,shaders,_scratch)=program(
+        FIXTURE/"joint-material-layers.nwgraph")
+    records=[]
+    for i,shader in enumerate(shaders,1):
+        # CMake/Windows DXIL is not part of portable tests. Represent the
+        # fixture's real prepared role-equality relationships with distinct
+        # stand-ins; keep authored tables, actual slots, scheduling and clock.
+        blob=(f"test-only {shader.entry_point}/{i in (14,15)}".encode()
+              if shader.entry_point in ("FilmPrepare","FilmRefit") else shader.hlsl.encode())
+        records.append(ShaderRecord(i,shader.entry_point,shader.target,blob,1,shader.family,
+                                    *shader.thread_group))
+    return proof.common_anchor(SimpleNamespace(audio_song=film.score,shaders=records,
+                               parameters=parameters,resources=resources,frame=frame))
+
+
 def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,monkeypatch):
     import copy
     import whole_film_proof
@@ -174,7 +193,17 @@ def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,m
     frozen={"zip_sha256":"a"*64,"exe_sha256":"b"*64,"package_sha256":sha256(raw).hexdigest()}
     identity={"source":"1"*40,"source_tree":"2"*40,"qualified_merge":"3"*40,"qualified_tree":"4"*40,
               "effective_base":"5"*40,"event_base":"5"*40,"plan":"6"*64,"run":"200","attempt":"3"}
-    anchor={"scene_sha256":"c"*64}
+    anchor=_prepared_anchor()
+    words=anchor["prepared_camera_input_words"]
+    assert set(words)=={"600","1500"} and all(
+        len(words[key])==16 and words[key][13:15]==(int(key),int(key)) for key in words)
+    # A two-tick JSON round trip must not change the strict comparison.
+    # With the former integer map, Python sorted 600 before 1500, then
+    # sorted the parsed JSON keys lexically in the other order.
+    wire=json.loads(proof._exact(anchor))
+    assert proof._exact(wire)==proof._exact(anchor)
+    legacy={**anchor,"prepared_camera_input_words":{int(k):v for k,v in words.items()}}
+    assert proof._exact(json.loads(proof._exact(legacy)))!=proof._exact(legacy)
     closure={"files":1,"sha256":"d"*64}
     cfg={"toolchain_manifest_sha256":"e"*64}
     files={proof.READER:b"frozen reader binary",**{k:k.encode() for k in proof.DERIVED}}
@@ -210,6 +239,24 @@ def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,m
     other=copy.deepcopy(envelope);other["reader"]["toolchain"]=dict(cfg,version=5)
     with pytest.raises(ValueError,match="stock reader hash"):
         run(6,other,files)
+    # Change one actual word; drop a tick, use a noncanonical tick string,
+    # add a tick, or associate otherwise exact words with the other tick.
+    changed=list(words["600"])
+    changed[2]^=1
+    for i,bad_words in enumerate((
+        {**words,"600":changed},
+        {"1500":words["1500"]},
+        {"0600":words["600"],"1500":words["1500"]},
+        {**words,"601":words["600"]},
+        {"600":words["1500"],"1500":words["600"]},
+    ),7):
+        other=copy.deepcopy(envelope)
+        other["source_anchor"]["prepared_camera_input_words"]=bad_words
+        with pytest.raises(ValueError,match="exact checked ordinary"):
+            run(i,other,files)
+    other=copy.deepcopy(envelope);other["observations"]["q8"]["600"][0]^=1
+    with pytest.raises(ValueError,match="altered native observations"):
+        run(12,other,files)
 
 
 @pytest.mark.parametrize("failure,reason",[

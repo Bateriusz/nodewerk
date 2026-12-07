@@ -211,8 +211,10 @@ def common_anchor(model):
     for t in LOCAL:
         values=tuple(prepared_words(tables[16+i],t) for i in ARMS)
         need(all(v==values[0] for v in values),"different prepared camera/time input words")
+    # This anchor is compared to decoded JSON: make decimal tick names
+    # strings here so both sides sort identically across the wire.
     return {"scene_sha256":sha(tables[16]), "anchors":{s.entry_point:sha(s.blob) for s in rows[PROJECTED][:2]},
-            "prepared_camera_input_words":{t:prepared_words(tables[16+PROJECTED],t) for t in LOCAL},
+            "prepared_camera_input_words":{str(t):prepared_words(tables[16+PROJECTED],t) for t in LOCAL},
             "dispatch_slots":[tuple(s.shader_id for s in row) for row in rows]}
 
 
