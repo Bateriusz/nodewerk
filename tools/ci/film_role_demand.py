@@ -1,0 +1,166 @@
+"""Bind authored film feature demands to independently lowered scheduled slots.
+
+Never discover a feature from a sealed shader, its ordinal, or its filename.
+The artifact verifier must first authenticate the source and verify the
+embedded resources, commands and descriptors against independent lowering.
+"""
+from dataclasses import asdict, dataclass
+from hashlib import sha256
+import json
+
+from film_shader_roles import entry_name
+
+
+@dataclass(frozen=True)
+class Feature:
+    name: str
+    version: int
+    binding_digest: str
+    marker: str
+    entries: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CueDemand:
+    begin: int
+    end: int
+    local_start: int
+    child_digest: str
+    root: str
+    features: tuple[Feature, ...]
+
+
+@dataclass(frozen=True)
+class SlotDemand:
+    cue: int
+    authored: CueDemand
+    entry: str
+    slot: int
+
+
+def _digest(value):
+    return sha256(json.dumps(value,ensure_ascii=True,allow_nan=False,
+                             sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
+
+
+def authored_cues(film):
+    """Derive exact source demands before looking at lowering/compiled inputs."""
+    import nw03_compiler as compiler
+    import nw13_film
+    import film_projected_surface as projected
+    import film_projected_surface_hlsl as projected_hlsl
+    import film_solid_surface as solid
+
+    cache={}
+    for clip in film.clips:
+        # Closure comes from the independently authenticated source archive and
+        # exact linked graph reader; retain every occurrence, even if identical.
+        identity=_digest(clip.sources)
+        if identity not in cache:
+            child,errors=compiler.parse_graph_text(clip.graph,source_name=clip.target)
+            require(child is not None and not errors,"invalid authored linked child")
+            roots=compiler._reachable_shader_roots(child)
+            require(len(roots)==1 and roots[0].operator_id==nw13_film.OPERATOR,
+                    "expected one reachable film root")
+            root=roots[0]
+            options=projected.strict_production(root.params["production"][0])
+            require(not (solid.KEY in options and projected.KEY in options),"mixed projected and v1 clip")
+            features=[]
+            if solid.KEY in options:
+                binding=options[solid.KEY]
+                rows=binding["materials"]
+                active=any("color" in row or ("bump" in row and row["bump"]["height"]!=0)
+                           for row in rows.values())
+                if active:
+                    features.append(Feature(solid.KEY,1,_digest(binding),solid.MARKER,("CSMain",)))
+            if projected.KEY in options:
+                scene=json.loads(root.params["scene"][0])
+                used={obj["material"] for obj in scene["objects"]}
+                layers=projected.parse(options[projected.KEY],scene["duration_ticks"],
+                                       tuple(m["id"] for m in scene["materials"] if m["id"] in used))
+                canonical={name:[asdict(layer) for layer in rows] for name,rows in layers.items()}
+                features.append(Feature(projected.KEY,1,_digest(canonical),projected_hlsl.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit")))
+            cache[identity]=root.node_id,tuple(features)
+        root,features=cache[identity]
+        yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features)
+
+
+def known_material_markers():
+    from film_solid_surface import MARKER as SOLID
+    from film_projected_surface_hlsl import MARKER as PROJECTED
+    return frozenset((SOLID,PROJECTED))
+
+
+def require(condition,reason):
+    if not condition:
+        raise ValueError(f"source-selected film replay: {reason}")
+
+
+def _values(instruction,types):
+    require(tuple(o.type for o in instruction.operands)==types,
+            f"unexpected operands for {instruction.opcode}")
+    return tuple(o.value for o in instruction.operands)
+
+
+def resolve(frame, shaders, cues, *, known_markers):
+    """Match each source-cue occurrence, including repeated identical children.
+
+    Uses the standard no-coda release-sample schedule, not a generic NWP
+    entry-point registry. The fixed generic compositor is not a feature role.
+    """
+    starts=[i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"]
+    require(starts and starts[0]==0 and len(starts)==len(cues),
+            "source / scheduled cue count mismatch")
+    overlay=None
+    used=set()
+    demands=[]
+    for i,cue in enumerate(cues):
+        offset,finish=starts[i],starts[i+1] if i+1<len(starts) else len(frame)
+        block=frame[offset:finish]
+        require(_values(block[0],("u32","u32","u32"))==(cue.begin,cue.end,cue.local_start),
+                f"cue {i} has wrong source time range")
+        active={f.marker:f for f in cue.features}
+        require(len(active)==len(cue.features) and set(active)<=set(known_markers),
+                f"cue {i} has an unknown or duplicate source feature")
+        wanted={role for feature in cue.features for role in feature.entries}
+        for role in wanted:
+            entry_name(role)
+        roles=[]
+        source_bound=0
+        for ins in block:
+            if ins.opcode=="frame.set_descriptor_table":
+                bind,kind,resource=_values(ins,("u32","string","resource_ref"))
+                if bind==2 and resource!=8:  # NWP whole-film scene descriptor, not compositor atlas.
+                    require(kind=="cbv_srv_uav" and resource==16+i,
+                            f"cue {i} has wrong scene resource")
+                    source_bound+=1
+                continue
+            if ins.opcode!="frame.dispatch":
+                continue
+            _,_,_,slot=_values(ins,("u32","u32","u32","shader_ref"))
+            require(type(slot) is int and 1<=slot<=len(shaders),
+                    f"cue {i} dispatch references an absent slot")
+            sh=shaders[slot-1]
+            role=sh.entry_point
+            roles.append(role)
+            present={mark for mark in known_markers if mark in sh.hlsl.splitlines()}
+            if role=="FilmCompose":
+                require(not present and (overlay is None or overlay==slot),
+                        "unexpected compositor program")
+                overlay=slot
+                continue
+            require(source_bound==1 and slot not in used,
+                    f"cue {i} has a missing scene binding or repeated shader slot")
+            used.add(slot)
+            require(present==set(active),f"cue {i} role {role} has wrong feature markers")
+            if role in wanted:
+                require(sh.target=="cs_6_0" and sh.thread_group==(8,8,1),
+                        f"cue {i} role {role} has wrong target or thread group")
+                demands.append(SlotDemand(i,cue,role,slot))
+        require(source_bound==1 and roles[:3]==["FilmPrepare","FilmRefit","CSMain"] and
+                roles[-1]=="FilmCompose" and len(set(roles))==len(roles) and wanted<=set(roles),
+                f"cue {i} has a missing, repeated or reordered scheduled role")
+    require(overlay is not None and overlay not in used and len(used)+1==len(shaders),
+            "unassigned or overlapping shader slots")
+    return demands

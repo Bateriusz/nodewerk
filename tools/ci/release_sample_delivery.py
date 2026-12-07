@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import film_solid_surface
+from film_role_demand import authored_cues, known_material_markers, resolve
 import nw03_compiler
 import nw20_composition
 import nw20_whole_film
@@ -155,20 +155,7 @@ def describe(slug,target,film,image,report):
         need(key in report and same(value,report[key]),"compiler/embedded/author disagreement: "+key)
     return fields
 def declares_pattern(film):
-    # Source-derived opt-in. Never infer it from the optional compiled slot or
-    # a claim in a producer report: a stale shader could suppress that check.
-    for clip in film.clips:
-        parsed,issues=nw03_compiler.parse_graph_text(clip.graph,source_name=clip.target)
-        need(parsed is not None and not issues,"invalid authored linked child")
-        for root in nw03_compiler._reachable_shader_roots(parsed):
-            if root.operator_id!="nw.shader.film":
-                continue
-            production=film_solid_surface.strict_production(root.params["production"][0])
-            if film_solid_surface.KEY in production:
-                rows=production[film_solid_surface.KEY]["materials"]
-                if any("color" in row or ("bump" in row and row["bump"]["height"]!=0) for row in rows.values()):
-                    return True
-    return False
+    return any(cue.features for cue in authored_cues(film))
 
 def pattern_program(source, image):
     """Run only with the separately authenticated exact shipping compiler."""
@@ -178,9 +165,9 @@ def pattern_program(source, image):
     model=nwp_package.decode_package(raw,allow_dev=False)
     atlas=nw20_whole_film.overlay_atlas(film,EXTENT)
     resources,params,init,frame,root,shaders,_=nw20_whole_film.lower_program(document,film,atlas,EXTENT)
-    cases=[(slot,shader) for slot,shader in enumerate(shaders,1)
-           if shader.entry_point=="CSMain" and film_solid_surface.MARKER in shader.hlsl]
-    need(bool(cases)==declares_pattern(film),"authored patterned primary was not emitted")
+    authored=tuple(authored_cues(film))
+    cases=resolve(frame,shaders,authored,known_markers=known_material_markers())
+    need(bool(cases)==any(cue.features for cue in authored),"authored patterned role was not emitted")
     if not cases:
         return []
     need(model.capability.toolchain_dxc_version=="1.8.2407.7" and
@@ -199,11 +186,13 @@ def pattern_program(source, image):
     for shader in shaders:
         key=shader.hlsl_sha256,shader.entry_point,shader.target
         ordinals.setdefault(key,len(ordinals))
-    return [dict(slot=slot,ordinal=ordinals[(sh.hlsl_sha256,sh.entry_point,sh.target)],hlsl=sh.hlsl)
-            for slot,sh in cases]
+    return [dict(slot=d.slot,cue=d.cue,entry=d.entry,source=d.authored.child_digest,root=d.authored.root,
+                 features=[[f.name,f.version,f.binding_digest] for f in d.authored.features],
+                 ordinal=ordinals[(sh.hlsl_sha256,sh.entry_point,sh.target)],hlsl=sh.hlsl)
+            for d in cases for sh in (shaders[d.slot-1],)]
 
 
-def replay_patterns(root,ident,source,player,work,replay,slug):
+def replay_patterns(root,ident,source,player,work,replay,slug,film):
     sdk=work/"shipping"
     # Checked commit IDs are hashes fixed by identity(), not an archive ref.
     rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
@@ -222,16 +211,40 @@ def replay_patterns(root,ident,source,player,work,replay,slug):
     if slug==rs.SOLID_SURFACE_FIXTURE:
         need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
     need(bool(candidates),"source-selected patterned film lacks an independently lowered primary")
+    authored=tuple(authored_cues(film))
+    expected={(i,entry) for i,cue in enumerate(authored) for f in cue.features for entry in f.entries}
+    metadata=all("entry" in row for row in candidates)
+    if metadata:
+        seen={(row["cue"],row["entry"]) for row in candidates}
+        need(len(seen)==len(candidates) and seen==expected,"incorrect source-selected cue/role replay inventory")
+    else:
+        # Only the historical static primary-only lowering may supply the
+        # old list shape. Never downgrade a projected cue to primary-only.
+        need(all("entry" not in row for row in candidates) and
+             all(f.name=="solid_surface" for cue in authored for f in cue.features),
+             "source-selected replay metadata is missing")
     model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
+    seen_slots=set()
     for row in candidates:
         slot=row["slot"]
-        need(type(slot) is int and 0<slot<=len(model.shaders) and model.shaders[slot-1].shader_id==slot,
-             "patterned primary slot is absent")
-        receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=model.shaders[slot-1].blob)
-        print("Patterned primary replay",slug,"slot",slot,json.dumps(receipt,sort_keys=True),flush=True)
+        entry=row.get("entry","CSMain")
+        need(type(slot) is int and 0<slot<=len(model.shaders) and slot not in seen_slots and
+             model.shaders[slot-1].shader_id==slot and model.shaders[slot-1].entry_point==entry,
+             "patterned role slot is absent, repeated or has a different entry")
+        seen_slots.add(slot)
+        if metadata:
+            cue=authored[row["cue"]]
+            need(row["source"]==cue.child_digest and row["root"]==cue.root and
+                 row["features"]==[[f.name,f.version,f.binding_digest] for f in cue.features],
+                 "source-selected replay child, root or binding digest mismatch")
+        receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=model.shaders[slot-1].blob,
+                             entry_point=entry)
+        print("Patterned role replay",slug,"slot",slot,entry,json.dumps(receipt,sort_keys=True),flush=True)
     if slug==rs.SOLID_SURFACE_FIXTURE:
         fixture_pattern_negatives(model,candidates,replay)
-    print("Independently matched patterned primary slots",slug,[row["slot"] for row in candidates],
+    if slug==rs.PROJECTED_FIXTURE:
+        fixture_projected_negatives(model,candidates,replay)
+    print("Independently matched patterned material slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
 def fixture_pattern_negatives(model,candidates,replay):
@@ -264,6 +277,45 @@ def fixture_pattern_negatives(model,candidates,replay):
         else:
             raise ValueError(f"patterned shader replay unexpectedly accepted {label} control")
     print("Independent same-scene patterned controls rejected: color, bump, stale-stock, wrong-entry",flush=True)
+
+def fixture_projected_negatives(model,candidates,replay):
+    from dataclasses import replace
+    slots={(row["cue"],row["entry"]):row for row in candidates}
+    primaries=[shader for shader in model.shaders if shader.entry_point=="CSMain"]
+    tables=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    need(len(primaries)==len(tables)==6 and len(slots)==13 and
+         all(tables[i]==tables[0] for i in (0,2,3,4,5)),
+         "wrong mixed projected fixture source/role inventory or scene-table controls")
+    normal=slots[2,"CSMain"]
+    prepare=slots[2,"FilmPrepare"]
+    prepared=model.shaders[prepare["slot"]-1].blob
+    old_prepare=next((shader for shader in model.shaders if shader.entry_point=="FilmPrepare"
+                      and shader.blob!=prepared),None)
+    need(old_prepare is not None,"missing genuine alternative camera/time producer negative")
+    tests=(
+        ("stock",normal,primaries[0],"sealed primary differs"),
+        ("normal-only",normal,primaries[3],"sealed primary differs"),
+        ("stale-phase",normal,primaries[4],"sealed primary differs"),
+        ("stale-camera-time-producer",prepare,old_prepare,"sealed FilmPrepare differs"),
+        ("wrong-entry",normal,model.shaders[prepare["slot"]-1],"not the scheduled Common primary entry"),
+    )
+    for label,selected,wrong,reason in tests:
+        index=selected["slot"]-1
+        records=list(model.shaders)
+        records[index]=replace(records[index],blob=wrong.blob)
+        mutant=nwp_package.decode_package(nwp_package.encode_package(replace(model,shaders=records)),allow_dev=False)
+        need((mutant.parameters,mutant.frame,mutant.initialization,mutant.audio_song,mutant.root_signatures,mutant.resources)
+             ==(model.parameters,model.frame,model.initialization,model.audio_song,model.root_signatures,model.resources),
+             "invalid mixed projected shader substitution")
+        try:
+            replay.verify(hlsl=selected["hlsl"],slot=selected["ordinal"],actual_dxil=mutant.shaders[index].blob,
+                          entry_point=selected["entry"])
+        except ValueError as exc:
+            need(reason in str(exc),f"wrong projected negative failure ({label}): {exc}")
+        else:
+            raise ValueError(f"projected replay unexpectedly accepted {label} control")
+    print("Independent projected controls rejected:",", ".join(t[0] for t in tests),flush=True)
+
 
 def markers(fields):
     end=fields["score_end"]; n=fields["clip_count"]
@@ -324,7 +376,7 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
         if replay is not None and (slug==rs.SOLID_SURFACE_FIXTURE or declares_pattern(film)):
-            replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug)
+            replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug,film)
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
     # Setup ran on the qualified merge, export will run in the event head.

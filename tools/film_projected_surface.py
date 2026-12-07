@@ -6,6 +6,7 @@ required before enabling this option in a compiler or native consumer.
 """
 from bisect import bisect_right
 from dataclasses import dataclass
+import json
 import math
 import struct
 
@@ -125,6 +126,64 @@ def parse(raw,duration,used_materials):
             typed.append(Layer(mode,(u,v),color,opacity,interp,ticks,phases))
         result[name]=tuple(typed)
     return result
+
+
+def strict_production(raw):
+    from film_solid_surface import strict_production as stock
+    result=stock(raw)
+    if not isinstance(result,dict) or KEY not in result:
+        return result
+
+    def pairs(items):
+        merged={}
+        for key,value in items:
+            if key in merged:
+                raise ValueError(f"{KEY}: duplicate authored JSON field {key!r}")
+            merged[key]=value
+        return merged
+
+    def constant(name):
+        raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
+
+    return json.loads(raw,object_pairs_hook=pairs,parse_constant=constant)
+
+
+def admit(settings, scene, dispatch, feedback, emitter):
+    if KEY not in settings:
+        return None
+    if ("solid_surface" in settings or "analytic_surfaces" in settings or "media" in settings or
+            dispatch.profile!="production-v1" or feedback is not None or emitter is not None or
+            settings["rendering"]["reflection_bounces"]!=0):
+        raise ValueError(f"{KEY}: requires an ordinary stateless solid Common clip without reflections or solid_surface v1")
+    used={obj.material for obj in scene.objects.values()}
+    return parse(settings[KEY],scene.duration_ticks,tuple(name for name in scene.materials if name in used))
+
+
+def admit_work(scene, rendering, report, policy):
+    from film_resources import require
+    from nwp_package import MAX_BLOB_BYTES
+    from film_projected_surface_hlsl import shader_source
+    rows=scene.film_projected_surfaces
+    if not rows:
+        return report
+    # Balanced material search plus the noinline scalar boundary and
+    # bounded per-material layer/track math. Units remain not runtime.
+    work=len(rows).bit_length()+24+max(
+        sum(128+32*len(layer.ticks).bit_length() for layer in layers) for layers in rows.values())
+    cost=work*rendering["samples"]
+    samples=report["scene_samples_per_pass"]*rendering["samples"]*report["max_scene_passes"]
+    require("projected shading samples",samples,policy["max_dispatch_samples"],"reduce halo or samples")
+    total=report["work_units"]+cost
+    require("worst pixel iterations with projected shading",total,policy["max_pixel_iterations"],
+            "reuse material recipes or adjust the measured film work budget")
+    # The source material description already holds all keys. The integer
+    # key suffixes alone exceed the blob budget once this footprint does.
+    minimum_bytes=sum(32*len(layer.ticks) for layers in rows.values() for layer in layers)
+    require("projected shader source bytes",minimum_bytes,MAX_BLOB_BYTES,"reuse material recipes or split the film scene")
+    source_bytes=len(shader_source(rows,scene.materials).encode("ascii"))
+    require("projected shader source bytes",source_bytes,MAX_BLOB_BYTES,"reuse material recipes or split the film scene")
+    return dict(report,work_units=total,projected_surface_shading_work=cost,
+                projected_surface_dispatch_work=work*samples,projected_surface_code_bytes=source_bytes)
 
 
 def _finite_vec(v):
