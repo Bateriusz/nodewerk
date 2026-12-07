@@ -6,6 +6,7 @@ required before enabling this option in a compiler or native consumer.
 """
 from bisect import bisect_right
 from dataclasses import dataclass
+from decimal import Decimal
 import json
 import math
 import struct
@@ -19,9 +20,49 @@ def _object(raw, keys, label):
         raise ValueError(f"{label}: expected exactly {', '.join(keys)}")
 
 
+# Consecutive binary32 values and their midpoint fit exactly in binary64.
+# Converting that midpoint to Decimal is exact and ignores ambient contexts.
+_MIN_BITS, _MAX_BITS = 0x00800000, 0x7f7fffff
+_MIN_MID = Decimal.from_float(2.**-126 - 2.**-150)
+_MAX_MID_FLOAT = 2.**128 - 2.**103
+_MAX_MID = Decimal.from_float(_MAX_MID_FLOAT)
+
+
+def _from_bits(bits):
+    return struct.unpack("<f",struct.pack("<I",bits))[0]
+
+
+def _exact_f32(value,label):
+    magnitude=value.copy_abs()
+    if magnitude<_MIN_MID:
+        raise ValueError(f"{label}: expected normal binary32 number or zero")
+    if magnitude>=_MAX_MID:
+        raise ValueError(f"{label}: expected finite binary32 number")
+    # Binary64 only locates a nearest candidate. Compare the original value
+    # to its exact midpoints; double rounding can move at most one neighbour.
+    approx=float(magnitude)
+    bits=(_MAX_BITS if approx>=_MAX_MID_FLOAT else
+          struct.unpack("<I",struct.pack("<f",approx))[0])
+    guess=_from_bits(bits)
+    if bits>_MIN_BITS:
+        lower=_from_bits(bits-1)
+        mid=Decimal.from_float((lower+guess)*.5)
+        if magnitude<mid or (magnitude==mid and bits&1):
+            guess=lower
+            return -guess if value.is_signed() else guess
+    if bits<_MAX_BITS:
+        upper=_from_bits(bits+1)
+        mid=Decimal.from_float((guess+upper)*.5)
+        if magnitude>mid or (magnitude==mid and bits&1):
+            guess=upper
+    return -guess if value.is_signed() else guess
+
+
 def _scalar(v, label):
     if type(v) not in (int,float):
         raise ValueError(f"{label}: expected finite binary32 number")
+    if type(v) is int and abs(v)>2**53:
+        return _exact_f32(Decimal(v),label)
     try:
         f = struct.unpack('<f',struct.pack('<f',v))[0]
     except (OverflowError,struct.error):
@@ -30,6 +71,31 @@ def _scalar(v, label):
         raise ValueError(f"{label}: expected normal binary32 number or zero")
     return f if f else 0.
 
+
+def _authored_float(token,label):
+    mantissa,has_exponent,exponent=token.lower().partition("e")
+    if not any("1"<=digit<="9" for digit in mantissa):
+        return -0. if token[0]=="-" else 0.
+    if has_exponent:
+        digits=exponent.lstrip("+-").lstrip("0")
+        # A mantissa of n characters cannot offset an exponent larger than
+        # n+50 into the binary32 range. Never scale or expand such exponents.
+        limit=len(mantissa)+50
+        if len(digits)>len(str(limit)) or (digits and int(digits)>limit):
+            kind="normal" if exponent.startswith("-") else "finite"
+            raise ValueError(f"{label}: expected {kind} binary32 number or zero")
+        token=mantissa+"e"+("-" if exponent.startswith("-") else "")+(digits or "0")
+    exact=_exact_f32(Decimal(token),label)
+    approx=float(token)
+    # Keep the existing JSON spelling when safe both in memory and through a
+    # normal JSON rewrite. Otherwise pass the exactly rounded, normal float,
+    # whose shortest decimal spelling round-trips to the same binary32.
+    try:
+        if _scalar(approx,label)==exact and _exact_f32(Decimal(repr(approx)),label)==exact:
+            return approx
+    except ValueError:
+        pass
+    return exact
 
 def _vec(raw, size, label):
     if type(raw) is not list or len(raw) != size:
@@ -130,51 +196,73 @@ def parse(raw,duration,used_materials):
 
 def strict_production(raw, *, extra_keys=()):
     from film_solid_surface import strict_production as stock
-    result=stock(raw,extra_keys=extra_keys)
-    if not isinstance(result,dict) or KEY not in result:
-        return result
+    return authored_production(raw,stock(raw,extra_keys=extra_keys),strict=True)
+
+
+@dataclass(frozen=True)
+class _RawNumber:
+    token: str
+
+
+@dataclass(frozen=True)
+class _RawObject:
+    fields: dict
+    duplicate: str | None
+
+
+def authored_production(raw,provisional, *, strict=False):
+    """Check opted-in original JSON and return rewrite-safe projected values.
+
+    Generic consumers keep their existing numeric and duplicate policy. The
+    ordinary projected compiler already rejects duplicates throughout its
+    production; rewrite callers must at least protect the projected object.
+    """
+    if not isinstance(provisional,dict) or KEY not in provisional:
+        return provisional
 
     def pairs(items):
         merged={}
+        duplicate=None
         for key,value in items:
             if key in merged:
-                raise ValueError(f"{KEY}: duplicate authored JSON field {key!r}")
+                if strict:
+                    raise ValueError(f"{KEY}: duplicate authored JSON field {key!r}")
+                if duplicate is None or key==KEY:
+                    duplicate=key
             merged[key]=value
-        return merged
+        return _RawObject(merged,duplicate)
 
     def constant(name):
-        raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
+        if strict:
+            raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
+        return float(name)
 
-    check_authored_decimals(raw,result,object_pairs_hook=pairs,parse_constant=constant)
-    return result
-
-
-def check_authored_decimals(raw,provisional, *, object_pairs_hook=None,parse_constant=None):
-    """Check original projected numeric spelling before any authored rewrite."""
-    if not isinstance(provisional,dict) or KEY not in provisional:
-        return
-    # The existing binary32 admission can check a nonzero binary64 value,
-    # but not a decimal already rounded to signed zero by JSON decoding.
-    # Retain exactly that distinction until we can restrict it to this field.
-    lost_nonzero=object()
-
-    def real(token):
-        value=float(token)
-        if value == 0 and any("1"<=digit<="9" for digit in token.lower().split("e",1)[0]):
-            return lost_nonzero
-        return value
-
-    strict=json.loads(raw,object_pairs_hook=object_pairs_hook,parse_constant=parse_constant,parse_float=real)
-    todo=[(KEY,strict[KEY])]
+    parsed=json.loads(raw,object_pairs_hook=pairs,parse_constant=constant,parse_float=_RawNumber)
+    if parsed.duplicate==KEY:
+        raise ValueError(f"{KEY}: duplicate authored JSON field {KEY!r}")
+    result=provisional.copy()
+    todo=[(parsed.fields[KEY],KEY,result,KEY)]
     while todo:
-        path,value=todo.pop()
-        if value is lost_nonzero:
-            raise ValueError(f"{path}: expected normal binary32 number or zero; authored nonzero underflows binary64")
-        if isinstance(value,dict):
-            todo.extend((f"{path}.{key}",child) for key,child in value.items())
+        value,path,destination,key=todo.pop()
+        if isinstance(value,_RawObject):
+            if value.duplicate is not None:
+                raise ValueError(f"{path}: duplicate authored JSON field {value.duplicate!r}")
+            # Keep authored object order despite reverse traversal on the stack.
+            member=dict.fromkeys(value.fields)
+            todo.extend((v,f"{path}.{k}",member,k) for k,v in reversed(tuple(value.fields.items())))
+            value=member
         elif isinstance(value,list):
-            todo.extend((f"{path}[{i}]",child) for i,child in enumerate(value))
-
+            items=[None]*len(value)
+            todo.extend((value[i],f"{path}[{i}]",items,i) for i in reversed(range(len(value))))
+            value=items
+        elif isinstance(value,_RawNumber):
+            value=_authored_float(value.token,path)
+        elif isinstance(value,float) and not math.isfinite(value):
+            raise ValueError(f"{path}: expected finite binary32 number")
+        # Integer metadata, in particular phase ticks and version, remains
+        # exactly integer; large integers in scalar positions round in _scalar.
+        destination[key]=value
+    return result
 
 def admit(settings, scene, dispatch, feedback, emitter):
     if KEY not in settings:

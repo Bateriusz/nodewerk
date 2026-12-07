@@ -354,6 +354,16 @@ def test_projected_and_screen_roles_only_coexist_in_separate_children(tmp_path):
         tuple(demands.authored_cues(replace(movie,clips=tuple(clips))))
 
 
+def _normal_midpoint_cases():
+    from decimal import Decimal, localcontext
+    with localcontext() as ctx:
+        ctx.prec=300
+        middle=Decimal(2)**-126-Decimal(2)**-150
+        delta=Decimal(2)**-220
+        interior=Decimal("0.875")+Decimal(2)**-25+delta
+        return tuple(format(v,"f") for v in (middle-delta,middle,middle+delta,interior))
+
+
 def test_raw_projected_decimals_in_editor_linked_cli_and_source_binder(tmp_path,capsys):
     import nodewerkc
     import nw08_studio as studio
@@ -369,8 +379,10 @@ def test_raw_projected_decimals_in_editor_linked_cli_and_source_binder(tmp_path,
     original_editor=editor.GraphEditorSession.open(child)
     original_json=original_editor.node("film").params["production"][0]
     assert original_json.count('"opacity":0.875')==1
+    below,tie,above,interior=_normal_midpoint_cases()
     for literal,expected in (("0",0.),("-0.000e-700",0.),("1.1754943508222875e-38",2.**-126),
-                             ("0.875",.875),("1e-400",None),("-1E-400",None),("1e-60",None),
+                             ("0.875",.875),(below,None),(tie,2.**-126),(above,2.**-126),(interior,.875+2.**-24),
+                             ("1e-400",None),("-1E-400",None),("1e-60",None),
                              ("1.1754942106924411e-38",None)):
         raw=authored.replace(token,rf'\"opacity\":{literal}',1)
         child.write_text(raw,encoding="utf-8",newline="\n")
@@ -408,7 +420,7 @@ def test_raw_projected_decimals_in_editor_linked_cli_and_source_binder(tmp_path,
                         if clip.target=="projected.nwgraph" else clip for clip in initial.clips)
         with pytest.raises(ValueError,match=pattern):
             tuple(demands.authored_cues(replace(initial,clips=new_clips)))
-        if "400" in literal:
+        if literal in ("1e-400","-1E-400",below):
             app=studio.StudioApplication.create(child)
             try:
                 before=app.session.semantic_digest
@@ -418,6 +430,22 @@ def test_raw_projected_decimals_in_editor_linked_cli_and_source_binder(tmp_path,
                 assert app.session.node("film").params["production"]==[param]
             finally:
                 app.close()
+
+    # Both review reproductions must fail before the budget editor can
+    # launder an earlier value, and must leave the saved source untouched.
+    for repeated in ("0.125","1e-400"):
+        duplicate=authored.replace(token,rf'\"opacity\":{repeated},\"opacity\":0.875',1)
+        child.write_text(duplicate,encoding="utf-8",newline="\n")
+        original=child.read_bytes()
+        app=studio.StudioApplication.create(child)
+        try:
+            before=(app.session.semantic_digest,app.session.snapshot_generation,app.session.source_text)
+            with pytest.raises(editor.EditorError,match="duplicate authored JSON field 'opacity'"):
+                app.set_film_budgets("film",geometry={},rendering={})
+            assert (app.session.semantic_digest,app.session.snapshot_generation,app.session.source_text)==before
+            assert child.read_bytes()==original
+        finally:
+            app.close()
 
     # Authored representation outside #127 deliberately retains old numeric
     # behavior, including other options in a document containing it.
@@ -451,9 +479,12 @@ def test_raw_projected_decimals_in_legacy_recipe_imports(tmp_path):
     master.write_text(source.replace('"projected.nwgraph"','"projected.production.json"'),encoding="utf-8")
     doc=compiler.load_graph(master)
 
-    for literal in ("1e-400","-1e-400","-0e-400","0.875"):
+    below,tie,above,interior=_normal_midpoint_cases()
+    cases=(("1e-400",None),("-1e-400",None),(below,None),("-0e-400",0.0),
+           ("0.875",.875),(tie,2.**-126),(above,2.**-126),(interior,.875+2.**-24))
+    for literal,expected in cases:
         manifest.write_text(authored.replace('"opacity":0.875',f'"opacity":{literal}',1),encoding="utf-8")
-        if literal in ("1e-400","-1e-400"):
+        if expected is None:
             pattern=r"projected_surface\.materials\.plaster.*opacity: expected normal binary32"
             with pytest.raises(nw13_production.ProductionError,match=pattern):
                 nw13_production.load_production(project,manifest)
@@ -461,8 +492,8 @@ def test_raw_projected_decimals_in_legacy_recipe_imports(tmp_path):
                 nw20_composition.read(doc)
             continue
         spec=nw13_production.load_production(project,manifest)
-        expected=0. if literal.startswith("-") else .875
-        assert spec["projected_surface"]["materials"]["plaster"]["layers"][0]["opacity"]==expected
+        assert film.film_projected_surface._scalar(
+            spec["projected_surface"]["materials"]["plaster"]["layers"][0]["opacity"],"test")==expected
         imported=project/"imported.nwgraph"
         nw13_production.import_graph(project,spec,imported)
         for actual in [compiler.load_graph(imported),*[
@@ -471,3 +502,12 @@ def test_raw_projected_decimals_in_legacy_recipe_imports(tmp_path):
         ]]:
             (_,_,_,scene,_,_),_,_=film.admit_film(actual,actual.nodes["film"])
             assert scene.film_projected_surfaces["plaster"][0].opacity==expected
+
+
+    for repeated in ("0.125","1e-400"):
+        bad=authored.replace('"opacity":0.875',f'"opacity":{repeated},"opacity":0.875',1)
+        manifest.write_text(bad,encoding="utf-8")
+        with pytest.raises(nw13_production.ProductionError,match="duplicate authored JSON field 'opacity'"):
+            nw13_production.load_production(project,manifest)
+        with pytest.raises(ValueError,match="duplicate.*opacity"):
+            nw20_composition.read(doc)

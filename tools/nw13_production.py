@@ -55,7 +55,7 @@ def load_production(repo_root: Path, path: str | Path) -> dict[str, Any]:
     if document.get("format") != FORMAT or document.get("version") != VERSION:
         raise ProductionError("production must use nw13.production version 1")
     try:
-        nw13_film.film_projected_surface.check_authored_decimals(raw, document)
+        document = nw13_film.film_projected_surface.authored_production(raw, document)
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
     document["_path"] = str(production_path)

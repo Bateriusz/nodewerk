@@ -64,3 +64,69 @@ def test_duplicate_mode_and_unused_material():
         parse(row(),row())
     with pytest.raises(ValueError,match="used materials"):
         surface.parse({"version":1,"materials":{"m":{"layers":[row()]}}},16,["other"])
+
+
+def test_exact_authored_rounding_and_json_rewrite_at_both_midpoints():
+    from decimal import Decimal as D, localcontext
+    import json
+    import struct
+
+    bits=lambda f:struct.unpack("<I",struct.pack("<f",f))[0]
+    with localcontext() as ctx:
+        ctx.prec=300
+        delta=D(2)**-220
+        low=D(2)**-126-D(2)**-150
+        # The lower f32 is even at the first interior midpoint, odd at the
+        # second; a blanket tie-down/tie-up fix would fail one of these.
+        even=D(1)+D(2)**-24
+        odd=D(1)+3*D(2)**-24
+        high=D(2)**128-D(2)**103
+        cases=(
+            (low-delta,None),(low,0x00800000),(low+delta,0x00800000),
+            (even-delta,0x3f800000),(even,0x3f800000),(even+delta,0x3f800001),
+            (odd-delta,0x3f800001),(odd,0x3f800002),(odd+delta,0x3f800002),
+            (high-D(1),0x7f7fffff),(high,None),(high+D(1),None),
+        )
+        tokens=[(format(v,"f")+(".0" if v>=high-1 else ""),b) for v,b in cases]
+    for token,target in tokens:
+        for sign in ("","-"):
+            raw='{"projected_surface":{"lane":'+sign+token+'}}'
+            if target is None:
+                with pytest.raises(ValueError,match="binary32"):
+                    surface.strict_production(raw)
+                continue
+            expect=target | (0x80000000 if sign else 0)
+            first=surface.strict_production(raw)
+            second=surface.strict_production(json.dumps(first))
+            for settings in (first,second):
+                assert bits(surface._scalar(settings["projected_surface"]["lane"],"lane"))==expect
+    imid=2**64+2**40
+    assert [bits(surface._scalar(imid+d,"integer")) for d in (-1,0,1)]==[0x5f800000,0x5f800000,0x5f800001]
+
+
+def test_projection_only_duplicate_and_huge_exponent_guards(monkeypatch):
+    import json
+
+    scope='{"other":17,"other":3,"projected_surface":{"lane":0.125}}'
+    assert surface.authored_production(scope,json.loads(scope))["other"]==3
+    with pytest.raises(ValueError,match="duplicate.*other"):
+        surface.strict_production(scope)
+    for raw,duplicate in (
+        ('{"projected_surface":{"lane":0.125},"projected_surface":{}}',"projected_surface"),
+        ('{"projected_surface":{"lane":1e-400,"lane":0.125}}',"lane"),
+        ('{"projected_surface":{"legit":0,"nested":[{"dup":2,"dup":3}]}}',"dup"),
+    ):
+        with pytest.raises(ValueError,match=f"duplicate.*{duplicate}"):
+            surface.authored_production(raw,json.loads(raw))
+
+    def unexpected_decimal(_):
+        pytest.fail("unbounded exponent must not reach decimal conversion")
+    monkeypatch.setattr(surface,"Decimal",unexpected_decimal)
+    exponent="9"*4096
+    for literal in ("1e"+exponent,"-1e-"+exponent):
+        with pytest.raises(ValueError,match="binary32"):
+            surface.strict_production('{"projected_surface":{"lane":'+literal+'}}')
+    for literal,sign in (("0e"+exponent,1.),("-0.000E-"+exponent,-1.)):
+        settings=surface.strict_production('{"projected_surface":{"lane":'+literal+'}}')
+        value=settings["projected_surface"]["lane"]
+        assert value==0. and math.copysign(1.,value)==sign
