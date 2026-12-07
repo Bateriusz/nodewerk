@@ -309,7 +309,7 @@ The two new clip boundaries in the existing rebased Buzz clock are 2,350,324 / 2
 
 These are sampled analytical proxies, not continuous bounds, native pixels or visual parity. Adaptive position sampling and piecewise-linear rotation keys avoid an unnecessarily large uniform animation table. Seven-decimal JSON precision is an authoring representation choice. The five sampled camera times (0/.15/.30/.55/.80) contain in-frustum stroke centers and line centers in each child (not a pixel/visibility/occlusion proof). No compiler, Studio or native playback check was run locally for this increment. The exact hosted build and independent archive verifier are pending.
 
-## Source fade event 663: saturated black plateau, keyed overlap still open
+## Source fade event 663: display-RGB overlap and saturated black plateau
 
 The pinned [base author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k)
 (blob `c325456c7fd64acc471aae210107ad9aaa168f01`, Doc v14+Nova) was decoded through all 311 pages, 49,701 operator records and 161 events. Zero-based event 133 selects store 663 `fadeout`, lane 7, [1000,1020), interval [0,3.5], flags 0. The independent camera 9423 ends at beat 1008. Store 663 connects Layer2D 610 (class 0xe9), viewport 609 and MatHack 608. Layer2D selects screen size 4, normalized rectangle (0,0,1,1), flags 0x20, and linked material 584 `mat.fade` (class 0xd0), with no texture links. The material's 48-word block starts at byte 78,584 in that blob. The little-endian words at indices 0, 9, 10, 23, 28 and 29 are respectively `0x1000, 0, 0x10, 8, 0xff000000, 0`. RGB and alpha select **different** registers. Word 10 is Combiner[COLOR1]=SET, so RGB is taken from static Color[1] (word 29), which is black. Alpha selector 8 takes Color[0].a. The animation STOREPARABYTE 0xbf writes KV_TIME to all four bytes of Color[0] at word 28, not to the RGB register selected by the combiner.
@@ -321,9 +321,51 @@ establish the source alpha law. The [pixel shader source and alpha register tabl
 
 With the [Buzz clock](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L429-L438) (1,687 samples per eighth beat at 44.1 kHz), the 16.16 beat expression is ((sample<<16)//1687)//8. At source samples 13,573,120 and 13,573,121, float32 event time is approximately 0.999998927 and 1.000012279, giving bytes 254 and 255. Ceil-map the latter sample to the existing rebased 48 kHz clock (origin source sample 10,580,864): tick 3,256,879. Beat 1020 maps to end tick 3,466,728. The preceding beat-1000 overlap begins at tick 3,172,938. These calculations are a discrete source-clock model, not matched capture PTS or a legacy x87 rounding guarantee.
 
-The master selects the unchanged camera 9423 child until tick 3,256,879, then the editable `fade-black.nwgraph` for exactly 209,849 ticks. In this child the camera points straight down from y=3 and the only box is entirely behind it (y=4.75 to 5.25). Its rays therefore miss and always have negative y, so the [ordinary shader's miss path](../../shaders/nw13/film.hlsl) adds no sky to the authored zero miss radiance. Do not use a visible unlit rectangle as a substitute: Nodewerk adds 0.025 on a surface hit. No filter, title, scene-specific shader or runtime change is needed for this saturated portion. The complete base-camera child and its local clock remain available for the eventual real overlap.
+The master selects the camera 9423 child at the same boundaries as before, until tick 3,256,879, then the editable `fade-black.nwgraph` for exactly 209,849 ticks. In this child the camera points straight down from y=3 and the only box is entirely behind it (y=4.75 to 5.25). Its rays therefore miss and always have negative y, so the [ordinary shader's miss path](../../shaders/nw13/film.hlsl) adds no sky to the authored zero miss radiance. Do not use a visible unlit rectangle as a substitute: Nodewerk adds 0.025 on a surface hit. No filter, title, scene-specific shader or runtime change is needed for this saturated portion. The camera, stock bloom, child interval and local clock are unchanged by the display-layer contribution.
 
-The unsaturated interval from beat 1000 to the saturation boundary still uses the original study camera without its graded alpha layer; therefore the transition currently cuts to black instead of reproducing the ramp. The stateless RGB multiply/add layer from [#128](https://github.com/Bateriusz/nodewerk/issues/128) is now on main. Attenuating toward black can use a multiply factor of (255 − alpha_byte)/255 only if the expected incoming color range, blend position and output-domain clamp agree; this is not support for arbitrary alpha-over. Reconstruct the legacy step times and prove the relevant color-domain and pre-/post-grade ordering before changing this portion; do not extend the title atlas or make a demo-specific runtime branch. The pre-glare grade, sunflare, full source groups, procedural music and capture comparison remain open. The Windows producer and independent archive verifier are still required; an authored black frame is not itself a reference comparison or physical qualification.
+The decoded author graph fixes the relative order rather than inferring it
+from the event lanes. The root store 666 goes through store 665 to Demo 664.
+Its left-to-right inputs include 660 → camera group 9425/9424 → camera 9423,
+then 620 → `ipp.02` 10482 → event 10480 → viewport 10478 → scene group
+10475 → Glare 10470, then fade 663. No separate Color Correction is active
+during the overlap; not all other image-effect events share this route.
+[Exec_Misc_Demo](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L3094-L3118)
+runs input order, and [the player's overlay configuration](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.hpp#L18-L24)
+uses the screen rather than an intermediate HDR overlay target. At size 4,
+the 609/610 chain targets that screen without clearing color (viewport flags
+0, Layer2D flags 0x20). The screen copy is a no-op on its null bitmap.
+The normal [D3D9 backbuffer format](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_start.cpp#L1604-L1615)
+is A8R8G8B8; the optional RGB565 mode also has bounded normalized RGB.
+So this black layer attenuates the already composited **display code values**
+after glare; multiplying unclipped HDR or applying it before glare is not
+the same.
+
+The new sample-local track uses [#128's](https://github.com/Bateriusz/nodewerk/issues/128)
+ordinary stateless RGB multiply after the existing bloom substitute and
+before the stock display pass, which clamps and writes UNORM. It multiplies
+clamped RGB by (255 − alpha_byte)/255; this is **only** the black-layer,
+display-RGB law, not arbitrary alpha-over. No tone curve or replacement
+glare was inserted. The neutral factor before fade is 255/255, so the final
+display values before fade cannot change (the baseline display already
+clamps); raw HDR/alpha identity is not claimed. A full-window rectangle
+covers the authored FHD raster, including the 60-pixel margins outside its
+centered legacy comparison canvas. It does not introduce letterboxing.
+
+For global integer tick `T` use the rebased source sample
+`10,580,864 + floor(T * 44,100 / 48,000)`, the 16.16 Buzz beat used above
+and the float32 event-time/clamp model. Emit a step precisely when the alpha
+byte changes, at child-local tick `T − 2,702,873`, with three identical
+signed Q16 offsets of `256 × (255 − alpha_byte)` on a zero base. There
+are 256 keys including the initial neutral key. Witnesses (global tick,
+alpha, resulting factor code) are (3,172,938, 0, 255), (3,173,267, 1, 254),
+(3,194,005, 64, 191), (3,215,073, 128, 127), (3,235,811, 191, 64),
+(3,256,549, 254, 1) and (3,256,879, 255, 0). The already authored black
+plateau takes over at the last tick; no cue or score timing changes.
+The final converted 8-bit result depends on the legacy driver's blend and
+rounding and the chosen source clock. This is a source-derived factor
+sequence, not a reconstruction of original Glare or a raster/capture
+match. Sunflare, faithful pre-glare grade on other cue groups, soundtrack
+and hardware evidence remain open.
 
 ## Hund street [1020,1036): base-camera and wordmark study
 
@@ -363,15 +405,15 @@ light intensity, letter surface tint and stock sky are author choices.
 No engine, title atlas or shared compositing change. No original font,
 material bitmap, mesh, code or media is included. This base study does
 not supply the original sky, full scene detail or matched image/capture
-proof. The preceding 12 children are untouched, including the incomplete
-fade ramp: the master appends one child and extends the technical silent
-score to 3,701,760 ticks. The next enabled move is 8434 [1036,1056);
+proof. This Hund increment appended one child after the black plateau and
+extended the technical silent score to 3,701,760 ticks without changing
+the preceding clip schedule. The next enabled move is 8434 [1036,1056);
 it reaches a distinct hierarchy and lens spline, not an extension of
 this camera.
 
 ## Remaining source groups and a production route
 
-The authored base-camera children cover 240 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the unsaturated overlap is not yet realized. This is not a percentage of complete fidelity. Treat the
+The authored base-camera children cover 240 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval now attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -383,12 +425,12 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [464,640) | Tower/bridge, noise and wool sequences. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
-| [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 has a saturated black plateau through 1020; its independently keyed overlap/ramp, pre-glare and capture proof remain outstanding. |
+| [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1248) | Second Hund and breakout views, render-to-target roses, bridge and tumble. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
-Next, resolve the unsaturated keyed color overlap of event 663 through the shared reviewed layer capability #128; verify the newly authored greeting/lines and saturated tail windows. Introduce only
+Verify the greeting, display-domain fade and black plateau against reference playback before a fidelity decision; current claims concern only the stock renderer's compositing boundary. Introduce only
 the stock geometry, motion, post and compositing that serve the actual
 source need; log and isolate only demonstrated missing contracts.
 Then continue the remaining groups at real event boundaries. Keep a single authoritative editable parent and identify a
@@ -400,7 +442,7 @@ The canonical master basename follows the sample slug, and `delivery.json`
 declares all thirteen linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
 `8d4efa79660182d8c0d4d8ef12b146047416e3cf01e047bb73bbaccd51687c04`.
-The connected clip duration and source score endpoint are both 3,701,760 ticks. The previous twelve-child head ended at 3,466,728 ticks; all twelve of those child graph blobs remain unchanged.
+The connected clip duration and source score endpoint are both 3,701,760 ticks. The preceding Hund increment retained all twelve child graph blobs. The shaped fade only edits the production parameter on the already-linked greeting child; all other graph and score blobs stay unchanged.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The next source camera is appended without changing any preceding clips. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
