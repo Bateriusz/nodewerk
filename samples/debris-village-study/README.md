@@ -6,9 +6,9 @@
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
 `greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
-`hund-lookout.nwgraph` are ordinary editable Common
+`hund-lookout.nwgraph` and `hund-breakout.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the sixteen graph/score data files together. There are no external asset
+cameras and viewport. Keep the seventeen graph/score data files together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
 
 ## Source and rights
@@ -466,9 +466,67 @@ claim the original post behavior. This is an editable camera/depth study,
 not a native/legacy image match or music. The next enabled move is 8896
 [1056,1088) with its own separate image effect; alternative 5463 is disabled.
 
+## Hund ground breakup [1056,1088): directional slab and intact wordmark
+
+The next enabled source camera is event 44, lane 6, local [0,1], following the
+rail lookout without a blank. The executable route is 666 → 665 → Demo 664
+→ 629 → 711 → 710 → 707 → 8910 → 8903 → 8896. Viewport 8887 takes its
+six-key base camera from spline 8845 (280-byte SHA-256
+`75b343d5f7a8b9b9d3b39a802db515c9cf0c65d45b952265685f43882342e766`).
+It holds one eye, eases the yaw and changes base zoom from 1 to 1.375; this
+is a separate source camera, not a held continuation of the previous shot.
+The source routes Shakers 8857, 8869 and 8886, with 8875 bypassed. The
+ordinary graph samples the base pose/lens into editable camera rows using
+the same reflected-X, 0.35-unit basis and FHD comparison aperture. No
+legacy shake implementation, original sky or original procedural materials
+are reproduced here.
+
+Scene 8876 remaps event time `u` to `1.5u`. The two effects in `s.hund.01`
+are separate. The 88× Font3D 8884 follows a −¼-turn placement 8914 and
+animated transform 8921, with 8917 bypassed. After the scene placement its
+text anchor is at source Z = `42 − 60u`, not a breaking wordmark. Existing
+independently drawn lowercase stroke grammar is retained as solid capsules;
+the font outlines are not inputs. The separate broken surface is Grid
+8867 (40×32, one retained face side) transformed to 24×96 by 8873 and fed
+to Explode 8908. TransformEx 8893 adjusts UV0, not geometry. The inner
+wrapper 8916 changes the explosion time to `3u + .25`, while the actual
+world slab is translated 28 units along Z by 8922/8940.
+
+The editable slab approximates the input grid with 8×12 independently
+authored shallow solid tiles. It reuses the source directional launch
+toward −Z, center radius 4 and radial-delay coefficient 0.125. For our
+tile centers the source delay formula gives the clipped nonnegative
+flight time `tau = max(0, 3u + .25 − delay)`. The source's flipped normal
+contributes −4 along Y and gravity contributes +16 times `tau²`; holding
+and release are authored with ordinary position/rotation keys. This uses
+the [original offset and kinetic law](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877)
+as behavioral reference only. The authored tile count, seed, velocity
+directions, bounded rotation rates, shape and material are not the
+original face topology, PRNG sequence or UV textures. Stock architectural
+envelopes and wires mark the scene's independent backdrop roles
+8930–8933 and 8934; they are not copies of those meshes. The two
+animated source point-light gains have not been reconstructed.
+
+The independent post branch is 664 → 615 → 10537 → 10535 → 10533 → 10531,
+with Color Correction 10528 followed by Glare 10527. Its transfer has
+average-RGB-dependent gain before glare and cannot be replaced with
+a time-only per-channel multiply/add from #128. No synthetic grade or
+glare was inserted and no engine, workflow, original media or music is
+added. The alternative camera 5463 in the same interval is disabled.
+Source capture/legacy hardware parity remains open.
+
+The source cut maps to ticks [3,995,551, 4,465,616); prior clip ranges,
+the earlier shaped transition and plateau are unchanged. The ordinary
+Common CPU oracle hit both separate behaviors at nine sampled times
+through the cut (10–24 wordmark and 18–57 slab center-ray hits, including
+raised fragments at each sample). These are selected ray probes and
+authoring controls, not raster or native hardware evidence. The active
+next source camera is 9056 [1088,1136), with authored local interval
+[.125,.75] and separate post 10524.
+
 ## Remaining source groups and a production route
 
-The authored base-camera children cover 260 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval now attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+The authored base-camera children cover 292 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval now attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -483,7 +541,8 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
-| [1056,1248) | Hund breakout and later breakout views, render-to-target roses, bridge and tumble. |
+| [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
+| [1088,1248) | Later breakout views, render-to-target roses, bridge and tumble. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
 Verify the greeting, display-domain fade and black plateau against reference playback before a fidelity decision; current claims concern only the stock renderer's compositing boundary. Introduce only
@@ -495,11 +554,11 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all fourteen linked graphs and the silent 48 kHz score.
+declares all fifteen linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`420153094e522d742c90aad92393401f75f1a8d96214f5670e6747c8824dc0b6`.
-The connected clip duration and source score endpoint are both 3,995,551 ticks. The preceding Hund increment retained all twelve child graph blobs. The shaped fade only edits the production parameter on the already-linked greeting child; all other graph and score blobs stay unchanged.
-The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. Both following source cameras were appended at their real cut boundaries; the second Hund addition retains all preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
+`cd5a76dbfcb696a895f12997159a2f7019d9af89c104dc5b826e2718b8dee7c7`.
+The connected clip duration and source score endpoint are both 4,465,616 ticks. The preceding Hund increment retained all twelve child graph blobs. The shaped fade only edits the production parameter on the already-linked greeting child; all other graph and score blobs stay unchanged.
+The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
 complete remake, physical RTX playback, release promotion or owner acceptance.
