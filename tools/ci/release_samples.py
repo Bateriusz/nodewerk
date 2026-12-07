@@ -26,6 +26,10 @@ SCORES = {
     **{slug: (f"fixtures/release-samples/{slug}/step.song.json",
                "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)
        for slug in sorted(FIXTURES)}}
+# Explicit opt-in; these are authored local scores, not accepted central audio.
+LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron"})
+LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
+                      "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
           "tools": {".py", ".ps1"}, "evidence": {".json", ".md", ".png", ".mp4", ".gif", ".webp", ".txt"}}
 RUNTIME = {"graph","children","titles","score","control"}
@@ -108,6 +112,24 @@ def name_ok(name):
                and not re.fullmatch(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?",part,re.I)
                for part in name.split("/"))
 
+def local_score_end(song):
+    """Validate local score authority; the ordinary compiler validates musical data."""
+    need(isinstance(song,dict) and set(song)<=LOCAL_SCORE_FIELDS
+         and song.get("format")=="nw13.instrument-sequence"
+         and type(song.get("version")) is int and song["version"]==2
+         and type(song.get("tick_rate_hz")) is int and song["tick_rate_hz"]==48000
+         and type(song.get("duration_ticks")) is int and song["duration_ticks"]>0,
+         "invalid sample-local score format, version, clock or fields")
+    return song["duration_ticks"]
+
+
+def local_score_name(name):
+    # Match the composer's portable sibling grammar, in addition to the
+    # catalog's portable destination rules.
+    return (isinstance(name,str) and name_ok(name) and len(name)<=112 and name.endswith(".song.json")
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}(?:[-.][a-z0-9_]+)*",name) is not None)
+
+
 def catalog(root,revision="HEAD"):
     root=Path(root).resolve()
     # Only content-addressed trees are cached; never cache mutable branch names.
@@ -127,23 +149,44 @@ def _catalog(root,tree):
         need(item and item[0] in ("100644","100755") and item[1]=="blob","untracked/linked sample source: "+path)
         return item[2]
     targets={}
-    known=tuple(folder(s) for s in SCORES)
+    known=tuple(folder(s) for s in (*SCORES,*sorted(LOCAL_SCORES)))
     for path in index:
         if path.startswith(("samples/","fixtures/release-samples/")):
             need(path.startswith(known),"unrecognized release sample root: "+path)
-    for slug,(score,nwas,end) in SCORES.items():
+    for slug in (*SCORES,*sorted(LOCAL_SCORES)):
         prefix=folder(slug)
+        local_score=slug in LOCAL_SCORES
         local={p for p in index if p.startswith(prefix)}
         if not local:continue
         mf=prefix+"delivery.json"
         doc=load(git(root,"cat-file","blob",blob(mf)))
-        need(isinstance(doc,dict) and set(doc)=={"version",*FIELDS} and type(doc["version"]) is int and doc["version"]==1,
-             "invalid release enrollment: "+mf)
+        fields={"version",*FIELDS}
+        if local_score:fields.add("score")
+        need(isinstance(doc,dict) and set(doc)==fields and type(doc["version"]) is int
+             and doc["version"]==(2 if local_score else 1),"invalid release enrollment: "+mf)
+        if local_score:
+            declaration=doc["score"]
+            need(isinstance(declaration,dict) and set(declaration)=={"source","sha256"}
+                 and local_score_name(declaration["source"])
+                 and isinstance(declaration["sha256"],str)
+                 and re.fullmatch(r"[a-f0-9]{64}",declaration["sha256"]) is not None,
+                 "invalid sample-local score declaration")
+            score=prefix+declaration["source"]; nwas=declaration["sha256"]
+            end=local_score_end(load(git(root,"cat-file","blob",blob(score))))
+        else:
+            score,nwas,end=SCORES[slug]
         graph=prefix+slug+".nwgraph"
         sources={}; dests=set()
         def add(path,role,name):
             need(name_ok(name) and path not in sources and name.casefold() not in dests,
                  "unsafe, duplicate or colliding source destination: "+str(name))
+            folded=name.casefold()
+            if local_score:
+                need(not any(folded.startswith(d+"/") or d.startswith(folded+"/") for d in dests),
+                     "file/directory collision in sample destination: "+name)
+                if role in {"children","titles"}:
+                    need(len(name)<=112 and re.fullmatch(r"[a-z][a-z0-9_]{0,63}(?:[-.][a-z0-9_]+)*",name),
+                         "unsafe composition peer: "+name)
             sources[path]={"role":role,"name":name,"blob":blob(path)}
             dests.add(name.casefold())
         add(mf,"manifest","delivery.json"); add(graph,"graph",slug+".nwgraph")
@@ -164,7 +207,7 @@ def _catalog(root,tree):
         add(score,"score",PurePosixPath(score).name)
         song=load(git(root,"cat-file","blob",blob(score)))
         need(song.get("duration_ticks")==end and song.get("tick_rate_hz")==48000,"approved score clock changed")
-        if slug not in FIXTURES:
+        if not local_score and slug not in FIXTURES:
             blocks=song.get("blocks")
             need(song.get("format")=="nw20.procedural-trajectory-score" and isinstance(blocks,list) and blocks
                  and blocks==[f"sopho-b-control-{i:02d}.json" for i in range(len(blocks))],
@@ -176,6 +219,14 @@ def _catalog(root,tree):
 
 def owned(catalog):
     return {p for item in catalog.values() for p in item["inputs"] if p.startswith(("samples/","fixtures/release-samples/"))}
+
+def require_local_continuity(root, base, revision):
+    """An authenticated prior v2 enrollment cannot vanish even on diff failure."""
+    prior=catalog(root,base)
+    current=catalog(root,revision)
+    lost=(set(prior)&LOCAL_SCORES)-set(current)
+    need(not lost,"removed sample-local enrollment: "+", ".join(sorted(lost)))
+
 
 def removed_inputs(catalog_now,paths,root,base):
     """Only a provably owned old path can disappear during a normal project edit.

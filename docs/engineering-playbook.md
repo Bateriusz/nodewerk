@@ -47,9 +47,12 @@ Objective exit; if not possible, what remains blocked and who decides:
 
 **Author and independent reviews**
 
+Use the [implementation publication rule](engineering-process.md#publishing-implementation)
+for the first draft and subsequent checkpoints.
+
 ```text
-Author: exact published head/base, elapsed effort, affected scope,
-what changed, evidence links and claims still untested; no PII.
+Author (PR): exact published head/base, elapsed effort, delivered scope,
+remaining work, validation status/evidence, untested claims and blockers; no PII.
 Reviewer: exact head, independent role/scope, elapsed work, commands /
 witnesses, findings; each finding has severity, source or artifact link,
 actual/expected consequence, and what would verify a repair.
