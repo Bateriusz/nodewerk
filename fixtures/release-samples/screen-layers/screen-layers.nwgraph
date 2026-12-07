@@ -7,32 +7,38 @@ node stock nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "neutral.nwgraph"
   param label "Stock control"
   param local_start 0
-  param duration 2400
+  param duration 2000
   input previous clips.out
 node layers nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "layered.nwgraph"
   param label "Ordered keyed layers"
   param local_start 0
-  param duration 2400
+  param duration 2000
   input previous stock.out
 node reverse nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "reversed.nwgraph"
   param label "Reversed keyed layers"
   param local_start 0
-  param duration 2400
+  param duration 2000
   input previous layers.out
 node pattern nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "patterned-layered.nwgraph"
   param label "Solid and screen layers"
   param local_start 0
-  param duration 2400
+  param duration 2000
   input previous reverse.out
 node repeat nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "layered.nwgraph"
   param label "Repeated layers with local offset"
   param local_start 600
-  param duration 2400
+  param duration 2000
   input previous pattern.out
+node matched_off nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "patterned-off.nwgraph"
+  param label "Same solid surface without layers"
+  param local_start 0
+  param duration 2000
+  input previous repeat.out
 node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 node neutral_title nw.film.title@1.0.0 frequency=initialization residency=logical
   param source "neutral-title.json"
@@ -44,7 +50,7 @@ node score nw.film.score@1.0.0 frequency=initialization residency=logical
   param source "step.song.json"
   param sha256 "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips repeat.out
+  input clips matched_off.out
   input titles neutral_title.out
   input clock clock.out
   input score score.out

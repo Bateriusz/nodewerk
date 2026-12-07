@@ -23,11 +23,23 @@ FRAME_BYTES = WIDTH * HEIGHT * 16
 # Avoid the frame-global title at x=480,y=540 while crossing both half-open edges.
 POINTS = [(x, y) for y in (527, 553) for x in (100, 479, 480, 959, 960, 1600)]
 LOCAL = (600, 1500)
-# Re-enter the ordered cue immediately after the reversed-order image.
-SEQUENCE = (600, 1500, 3900, 6300, 7800, 9600, 10500, 5400, 3000)
-REENTRY = 3000
-MIXED = 7800  # Cue 3 at local 600; #117 solid surface and #128 layers are both active.
-CUES = tuple((i*2400, (i+1)*2400, 600 if i==4 else 0) for i in range(5))
+# Re-enter the ordered child through the offset cue after the reversed image.
+CUES = tuple((i*2000, (i+1)*2000, 600 if i==4 else 0) for i in range(6))
+STOCK, ORDERED, REVERSED, MIXED, REPEAT, MATCHED_OFF = range(len(CUES))
+
+
+def global_tick(cue, local):
+    start, end, offset = CUES[cue]
+    tick = start+local-offset
+    if not start<=tick<end:
+        raise ValueError("screen-layer proof local tick is outside the cue")
+    return tick
+
+
+REENTRY = global_tick(REPEAT, LOCAL[0])
+SEQUENCE = tuple(global_tick(cue,t) for cue in range(len(CUES)) for t in LOCAL
+                 if t!=LOCAL[0] or cue not in (REPEAT, REVERSED)) + (
+                     global_tick(REVERSED,LOCAL[0]), REENTRY)
 STAGES = ("FilmPrepare", "FilmRefit", "CSMain", "FilmCompose")
 
 
@@ -82,10 +94,10 @@ def compare(rows):
     worst = 0.0
     separation = 0.0
     for local in LOCAL:
-        stock = rows[local]
-        fwd = rows[2400 + local]
-        rev = rows[4800 + local]
-        repeat = rows[9600 + local - 600]
+        stock = rows[global_tick(STOCK,local)]
+        fwd = rows[global_tick(ORDERED,local)]
+        rev = rows[global_tick(REVERSED,local)]
+        repeat = rows[global_tick(REPEAT,local)]
         for (x,y) in POINTS:
             p = (x,y)
             # At tick 600 interpolation is a binary-exact midpoint. At 1500
@@ -99,22 +111,47 @@ def compare(rows):
             need(fwd[p] == repeat[p], "nonzero-local-start replay changed a measured RGBA pixel")
             separation = max(separation, max(abs(a-b) for a,b in zip(fwd[p],rev[p],strict=True)))
     need(separation > .01, "measured controls do not distinguish layer order")
-    # Same key and geometry in both cues. The four outer samples miss the
-    # plaster entirely and still have layers. Across the interior/exact
-    # coverage boundaries the co-opted material must actually be visible.
-    mixed = rows[MIXED]
-    plain = rows[REENTRY]
-    material_differences = []
+    # The two actual native controls share geometry, material, camera and
+    # local tick. The matched off image is the only pre-layer authority.
+    mixed_error = 0.0
+    mixed_layer_deltas = []
+    mixed_material_deltas = []
+    for local in LOCAL:
+        stock = rows[global_tick(STOCK,local)]
+        before = rows[global_tick(MATCHED_OFF,local)]
+        after = rows[global_tick(MIXED,local)]
+        for p in POINTS:
+            expected = oracle(before[p][:3],p[0],local,False)
+            delta = max(abs(a-b) for a,b in zip(after[p][:3],expected,strict=True))
+            need(delta <= 2e-6,f"co-opted RGB disagrees with matched off at local={local} xy={p}: {delta}")
+            mixed_error = max(mixed_error,delta)
+            mixed_layer_deltas.append(max(abs(a-b) for a,b in zip(after[p][:3],before[p][:3],strict=True)))
+            if p[0] not in (100,1600):
+                mixed_material_deltas.append(max(abs(a-b) for a,b in zip(before[p][:3],stock[p][:3],strict=True)))
+    need(max(mixed_layer_deltas) > .02 and min(mixed_material_deltas) > .02,
+         "matched co-use controls cannot distinguish material and screen effects")
+    # A correct clamp can erase a material even when both input arms and the
+    # layer effect are distinct. The mixed image itself must retain surface
+    # differences and preserve the matching background at local tick 600.
+    after = rows[global_tick(MIXED,600)]
+    ordered = rows[global_tick(ORDERED,600)]
+    visible = []
+    background = []
     for p in POINTS:
-        delta = max(abs(a-b) for a,b in zip(mixed[p][:3],plain[p][:3],strict=True))
+        delta = max(abs(a-b) for a,b in zip(after[p][:3],ordered[p][:3],strict=True))
         if p[0] in (100,1600):
-            need(delta <= 2e-6, "co-opted material changed the layered background")
+            need(delta <= 2e-6,f"co-opted material changed layered background at {p}")
+            background.append(delta)
         else:
-            need(delta > .02, "co-opted material is not visible on the layered surface")
-            material_differences.append(delta)
+            need(delta > .02,f"layered material no longer visible at {p}")
+            visible.append(delta)
     return {"pixels_per_frame": len(POINTS), "local_ticks": list(LOCAL),
             "max_abs_rgb_error": worst, "max_order_difference": separation,
-            "mixed_global_tick": MIXED, "min_mixed_surface_difference": min(material_differences),
+            "min_visible_material_difference_local600": min(visible),
+            "max_background_difference_local600": max(background),
+            "mixed_local_ticks": list(LOCAL), "max_mixed_abs_rgb_error": mixed_error,
+            "max_mixed_layer_difference": max(mixed_layer_deltas),
+            "min_mixed_material_difference": min(mixed_material_deltas),
             "sampled_alpha": 1.0}
 
 
@@ -181,11 +218,11 @@ def bindings(model):
             need(bool(dispatches) and values[3] in shaders, "unknown fixture dispatch")
             shader = shaders[values[3]]
             dispatches[-1].append((shader,scene,values[:3]))
-    need(tuple(cues) == CUES, "not the five-cue screen-layer control")
+    need(tuple(cues) == CUES, "not the six-cue matched screen-layer control")
     roles = []
     for i,program in enumerate(dispatches):
         primary = 1+3*i
-        expected_slots = (primary+1,primary+2,primary,16)
+        expected_slots = (primary+1,primary+2,primary,3*len(CUES)+1)
         need(tuple(sh.entry_point for sh,_,_ in program) == STAGES and
              tuple(sh.shader_id for sh,_,_ in program) == expected_slots and
              tuple(scene for _,scene,_ in program) == (16+i,16+i,16+i,8) and
@@ -195,8 +232,9 @@ def bindings(model):
         roles.append({"cue":i, "scene_resource":16+i, "primary_slot":primary,
                       "dispatch_slots":expected_slots,
                       "dxil_sha256":tuple(sha(sh.blob) for sh,_,_ in program)})
-    need(roles[1]["dxil_sha256"][2] == roles[4]["dxil_sha256"][2] and
-         len({r["dxil_sha256"][2] for r in roles[:4]}) == 4,
+    need(roles[ORDERED]["dxil_sha256"][2] == roles[REPEAT]["dxil_sha256"][2] and
+         len({r["dxil_sha256"][2] for r in roles}) == len(roles)-1 and
+         roles[MIXED]["dxil_sha256"][:2] == roles[MATCHED_OFF]["dxil_sha256"][:2],
          "screen-layer control lost a distinct primary or exact child reuse")
     return roles
 
@@ -208,7 +246,7 @@ def bind_fixture(image, expected_exe, expected_package):
     model = nwp_package.decode_package(raw,allow_dev=False)
     roles = bindings(model)
     tables = [p.value for p in model.parameters if p.type == "film_scene_v1"]
-    need(len(tables) == 5 and all(t == tables[0] for t in tables), "off/on fixture geometry differs")
+    need(len(tables) == len(CUES) and all(t == tables[0] for t in tables), "off/on fixture geometry differs")
     atlases = [p.value for p in model.parameters if p.type == "film_overlay_v1"]
     need(len(atlases) == 1, "wrong title atlas count")
     atlas = atlases[0]

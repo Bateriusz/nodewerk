@@ -270,7 +270,7 @@ def replay_patterns(root,ident,source,player,work,replay,slug):
     if slug==rs.SOLID_SURFACE_FIXTURE:
         fixture_pattern_negatives(model,candidates,replay)
     if slug==rs.SCREEN_LAYERS_FIXTURE:
-        fixture_screen_layer_negatives(model,candidates,replay)
+        fixture_screen_layer_negatives(model,candidates,replay,source)
     print("Independently matched patterned primary slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
@@ -305,26 +305,68 @@ def fixture_pattern_negatives(model,candidates,replay):
             raise ValueError(f"patterned shader replay unexpectedly accepted {label} control")
     print("Independent same-scene patterned controls rejected: color, bump, stale-stock, wrong-entry",flush=True)
 
-def fixture_screen_layer_negatives(model,candidates,replay):
+def check_screen_layer_sources(film):
+    """Match the two stage subjects in authenticated editable cue order."""
+    from screen_layer_rgba_proof import CUES, MATCHED_OFF, MIXED, ORDERED, REPEAT
+
+    need(tuple((c.start,c.end,c.local_start) for c in film.clips)==CUES,
+         "screen-layer fixture cue clocks differ from the matched control")
+    need(declared_patterns(film)==[(False,False),(False,True),(False,True),
+                                   (True,True),(False,True),(True,False)],
+         "screen-layer fixture feature arms differ from the matched control")
+    need(film.clips[ORDERED].sources==film.clips[REPEAT].sources,
+         "screen-layer offset repeat is not the same child")
+    need(rs.sha(film.score)=="bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e" and
+         rs.sha(nw20_whole_film.overlay_atlas(film,EXTENT))==
+         "146eac9b5230874920732898486b9c32fc6b80c52f6dd88874667e570c4659b6",
+         "screen-layer fixture score or title changed")
+
+    def production(clip):
+        prefix="  param production "
+        lines=clip.graph.splitlines(keepends=True)
+        choices=[i for i,line in enumerate(lines) if line.startswith(prefix)]
+        need(len(choices)==1,"screen-layer matched control must have one authored production")
+        i=choices[0]
+        row=film_solid_surface.strict_production(json.loads(lines.pop(i)[len(prefix):]),
+                                                 extra_keys=(film_screen_layers.KEY,))
+        return i,lines,row
+
+    on_at,on_text,on=production(film.clips[MIXED])
+    off_at,off_text,off=production(film.clips[MATCHED_OFF])
+    on.pop(film_screen_layers.KEY)
+    need(on_at==off_at and on_text==off_text and same(on,off),
+         "screen-layer matched control must differ only by removing screen_layers")
+
+
+def fixture_screen_layer_negatives(model,candidates,replay,source):
     from dataclasses import replace
-    slots=[s for s in model.shaders if s.entry_point=="CSMain"]
-    need(len(slots)==5 and [c["slot"] for c in candidates]==[s.shader_id for s in slots[1:]],
+    from screen_layer_rgba_proof import CUES, MATCHED_OFF, MIXED, ORDERED, REPEAT, STOCK, REVERSED, bindings
+
+    check_screen_layer_sources(nw20_composition.read(nw03_compiler.load_graph(source)))
+    scheduled=bindings(model)
+    slots=[model.shaders[r["primary_slot"]-1] for r in scheduled]
+    need([c["slot"] for c in candidates]==[s.shader_id for s in slots[1:]],
          "wrong screen-layer fixture clip/primary order")
     tables=[p.value for p in model.parameters if p.type=="film_scene_v1"]
-    need(len(tables)==5 and tables==[tables[0]]*5,"screen-layer controls must share NFS1 scene bytes")
+    need(len(tables)==len(CUES) and all(t==tables[0] for t in tables),
+         "screen-layer controls must share NFS1 scene bytes")
     # These are actual compiled native programs in the delivered artifact.
     # A change in the non-primary producers cannot be silently certified by
     # a primary-only proof. Fail closed if adding layers changes their bytes.
     for entry in ("FilmPrepare","FilmRefit"):
         producers=[s for s in model.shaders if s.entry_point==entry]
-        need(len(producers)==5 and all(s.blob==producers[0].blob for s in producers[1:3])
-             and producers[4].blob==producers[1].blob,
+        need(len(producers)==len(CUES) and
+             all(producers[i].blob==producers[STOCK].blob for i in (ORDERED,REVERSED,REPEAT)) and
+             producers[MIXED].blob==producers[MATCHED_OFF].blob,
              "screen_layers changed an ordinary non-primary program: "+entry)
-    first=candidates[0]
-    slot=first["slot"]-1
-    prep=next(s for s in model.shaders if s.entry_point=="FilmPrepare")
-    for label,wrong in (("stale-stock",slots[0]),("reversed-layers",slots[2]),
-                        ("wrong-material-variant",slots[3]),("wrong-entry",prep)):
+    by_slot={c["slot"]:c for c in candidates}
+    ordered,combined=(by_slot[slots[i].shader_id] for i in (ORDERED,MIXED))
+    prep=model.shaders[scheduled[ORDERED]["dispatch_slots"][0]-1]
+    controls=((ordered,"stale-stock",slots[STOCK]),(ordered,"reversed-layers",slots[REVERSED]),
+              (ordered,"wrong-material-variant",slots[MIXED]),(ordered,"wrong-entry",prep),
+              (combined,"matched-patterned-off",slots[MATCHED_OFF]))
+    for expected_role,label,wrong in controls:
+        slot=expected_role["slot"]-1
         records=list(model.shaders)
         records[slot]=replace(records[slot],blob=wrong.blob)
         raw=nwp_package.encode_package(replace(model,shaders=records))
@@ -333,14 +375,15 @@ def fixture_screen_layer_negatives(model,candidates,replay):
              ==(model.parameters,model.frame,model.initialization,model.audio_song,model.root_signatures,model.resources),
              "invalid same-scene screen-layer negative fixture")
         try:
-            replay.verify(hlsl=first["hlsl"],slot=first["ordinal"],actual_dxil=mutated.shaders[slot].blob)
+            replay.verify(hlsl=expected_role["hlsl"],slot=expected_role["ordinal"],actual_dxil=mutated.shaders[slot].blob)
         except ValueError as exc:
             expected=("not the scheduled Common primary entry" if label=="wrong-entry"
                       else "sealed primary differs from independently compiled program")
             need(expected in str(exc),f"wrong screen-layer negative failure ({label}): {exc}")
         else:
             raise ValueError(f"screen-layer shader replay unexpectedly accepted {label} control")
-    print("Independent same-scene screen-layer controls rejected: stock, reversed, material variant, wrong entry; ordinary producers matched",flush=True)
+    print("Independent same-scene screen-layer controls rejected: stock, reversed, material variant, "
+          "wrong entry, matched patterned-off; ordinary/matched producers agreed",flush=True)
 
 
 def markers(fields):

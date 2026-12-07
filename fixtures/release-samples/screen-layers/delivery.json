@@ -4,7 +4,8 @@
     "neutral.nwgraph",
     "layered.nwgraph",
     "reversed.nwgraph",
-    "patterned-layered.nwgraph"
+    "patterned-layered.nwgraph",
+    "patterned-off.nwgraph"
   ],
   "titles": [
     "neutral-title.json"
