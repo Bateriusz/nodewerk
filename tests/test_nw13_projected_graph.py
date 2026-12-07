@@ -306,6 +306,7 @@ def test_actual_projected_feature_fails_closed_for_unsupported_profiles_and_json
     assert not lowered and "Common cs_6_0" in str(diagnostics)
 
 def test_projected_and_screen_roles_only_coexist_in_separate_children(tmp_path):
+    """Keep the original collection node for the unaffected separate-child route."""
     screen=ROOT/"fixtures/release-samples/screen-layers/layered.nwgraph"
     linked=tmp_path/"film"
     shutil.copytree(FIXTURE,linked)
@@ -326,32 +327,142 @@ def test_projected_and_screen_roles_only_coexist_in_separate_children(tmp_path):
     assert [c.entry for c in cases if c.cue==2]==["FilmPrepare","FilmRefit","CSMain"]
     assert [c.entry for c in cases if c.cue==3]==["CSMain"]
 
-    child=linked/"projected.nwgraph"
-    session=editor.GraphEditorSession.open(child)
-    values=json.loads(session.node("film").params["production"][0])
+def _joint_options():
+    # Keep one actual neutral scene/camera/geometry for all four arms.
+    target=graph()
+    opt=json.loads(target.nodes["film"].params["production"][0])
+    screen=ROOT/"fixtures/release-samples/screen-layers/layered.nwgraph"
     layers=json.loads(compiler.load_graph(screen).nodes["film"].params["production"][0])["screen_layers"]
     for lane in layers["layers"]:
         for key in lane["offset_track"]["keys"]:
             if key["tick"]==3000:
-                key["tick"]=2400  # valid in the projected child, not an admission shortcut
+                key["tick"]=2400
     assert film.film_screen_layers.parse(layers,2400)
-    values["screen_layers"]=layers
-    mixed=compiler.load_graph(child)
-    root=mixed.nodes["film"]
-    raw=json.dumps(values)
-    root.params["production"]=[raw]
-    with pytest.raises(ValueError,match="require separate ordinary film clips"):
-        film.admit_film(mixed,root)
-    bad=child.read_text(encoding="utf-8")
-    before=next(line for line in bad.splitlines() if line.startswith("  param production "))
-    mixed_child=bad.replace(before,"  param production "+json.dumps(raw))
-    child.write_text(mixed_child,encoding="utf-8")
-    with pytest.raises(ValueError,match="require separate ordinary film clips"):
-        nw20_composition.read(compiler.load_graph(master))
-    clips=list(movie.clips)
-    clips[2]=replace(clips[2],graph=mixed_child,sources={"graph":sha256(mixed_child.encode()).hexdigest()})
-    with pytest.raises(ValueError,match="require separate ordinary film clips"):
-        tuple(demands.authored_cues(replace(movie,clips=tuple(clips))))
+    return opt,layers
+
+
+def _joint_document(options):
+    doc=graph()
+    doc.nodes["film"].params["production"]=[json.dumps(options,separators=(",",":"))]
+    return doc
+
+
+def test_joint_layers_and_projection_lower_in_same_primary_with_exact_source_roles(tmp_path):
+    from film_screen_layers_hlsl import MARKER as SCREEN_MARKER
+    project=tmp_path/"joint"
+    shutil.copytree(FIXTURE,project)
+    master=project/"projected-material.nwgraph"
+    source=master.read_text(encoding="utf-8")
+    opt,layers=_joint_options()
+    p=opt["projected_surface"]
+    base={k:v for k,v in opt.items() if k!="projected_surface"}
+    arms={"S":base,"P":dict(base,projected_surface=p),"L":dict(base,screen_layers=layers),
+          "B":dict(base,projected_surface=p,screen_layers=layers)}
+    for arm,values in arms.items():
+        doc=_joint_document(values)
+        target=project/(arm.lower()+".nwgraph")
+        target.write_text(editor.emit_graph_text(doc),encoding="utf-8",newline="\n")
+    for old,new,count in (("moving-stock","S",1),("static-v1","P",1),
+                          ("projected","B",2),("normal-only","L",1),("stale-phase","S",1)):
+        token=f'"{old}.nwgraph"'
+        assert source.count(token)==count
+        source=source.replace(token,f'"{new.lower()}.nwgraph"')
+    # Match the first four arms at the same local tick, with a different
+    # inlet for the real B re-entry. No screenshot determines arm identity.
+    assert source.count("  param local_start 0") == 1
+    source=source.replace("  param local_start 0","  param local_start 200",1)
+    reentry='  param label "Projected re-entry"'+chr(10)+'  param local_start 200'
+    assert source.count(reentry)==1
+    source=source.replace(reentry,reentry.replace("200","400"),1)
+    master.write_text(source,encoding="utf-8",newline="\n")
+    doc=compiler.load_graph(master)
+    movie=nw20_composition.read(doc)
+    extent=(1920,1080)
+    resources,params,init,frame,root,shaders,_=nw20_whole_film.lower_program(
+        doc,movie,nw20_whole_film.overlay_atlas(movie,extent),extent)
+    authored=tuple(demands.authored_cues(movie))
+    assert [tuple(f.name for f in cue.features) for cue in authored]==[
+        (),("projected_surface",),("projected_surface","screen_layers"),("screen_layers",),
+        (),("projected_surface","screen_layers")]
+    assert authored[2].child_digest==authored[5].child_digest
+    assert [cue.local_start for cue in authored[:4]]==[200]*4
+    assert authored[5].local_start==400
+    markers=demands.known_material_markers()
+    slots=demands.resolve(frame,shaders,authored,known_markers=markers)
+    assert [(s.cue,s.entry) for s in slots]==[
+        (i,entry) for i,entries in ((1,("FilmPrepare","FilmRefit","CSMain")),
+                                    (2,("FilmPrepare","FilmRefit","CSMain")),
+                                    (3,("CSMain",)),(5,("FilmPrepare","FilmRefit","CSMain")))
+        for entry in entries]
+    core=[p.value for p in params if p.type=="film_scene_v1"]
+    assert len(core)==6 and all(raw==core[0] for raw in core)
+    joint=next(s for s in slots if s.cue==2 and s.entry=="CSMain")
+    actual=shaders[joint.slot-1].hlsl
+    assert actual.count(emitter.MARKER)==actual.count(SCREEN_MARKER)==1
+    assert actual.count("nwPSApply(word(sceneObject")==1
+    assert actual.count("color=nwSLApply(color,pixel.xy,t);")==1
+    assert actual.index("nwPSApply(word(sceneObject") < actual.index("color=nwSLApply(color,pixel.xy,t);")
+    assert shaders[next(s.slot for s in slots if s.cue==5 and s.entry=="CSMain")-1].hlsl==actual
+    for cue in (1,3):
+        substitute=next(s for s in slots if s.cue==cue and s.entry=="CSMain")
+        wrong=list(shaders)
+        wrong[joint.slot-1]=shaders[substitute.slot-1]
+        with pytest.raises(ValueError,match=r"cue 2 role CSMain has wrong feature markers"):
+            demands.resolve(frame,wrong,authored,known_markers=markers)
+    # This first proof does not require developer DXC on all portable hosts.
+    # Exact sealed producer equality and native RGB go through the later
+    # fixture; the ordinary role union is already exercised above.
+
+
+def test_joint_admission_retains_cumulative_work_raw_lexemes_and_fail_closed_options(tmp_path):
+    opt,layers=_joint_options()
+    projection=opt["projected_surface"]
+    stock={k:v for k,v in opt.items() if k!="projected_surface"}
+    choices=[stock,dict(stock,projected_surface=projection),dict(stock,screen_layers=layers),
+             dict(stock,projected_surface=projection,screen_layers=layers)]
+
+    def report(settings):
+        doc=_joint_document(settings)
+        return film.admit_film(doc,doc.nodes["film"])[2]
+
+    base,p,l,b=map(report,choices)
+    assert p["projected_surface_shading_work"]>0 and l["screen_layer_pixel_work"]>0
+    assert b["work_units"]==base["work_units"]+p["projected_surface_shading_work"]+l["screen_layer_pixel_work"]
+    assert b["work_units"]==p["work_units"]+l["work_units"]-base["work_units"]
+    for i,options in enumerate(choices):
+        limited=dict(options,rendering=dict(options["rendering"],resource_budget={
+            "max_pixel_iterations":max(p["work_units"],l["work_units"])}))
+        if i==3:
+            with pytest.raises(ValueError,match="worst pixel iterations with projected shading"):
+                report(limited)
+        else:
+            assert report(limited)["work_units"] <= limited["rendering"]["resource_budget"]["max_pixel_iterations"]
+
+    mixed=_joint_document(choices[-1])
+    node=mixed.nodes["film"]
+    raw=node.params["production"][0]
+    for altered,reason in (
+            ('{"unused":1,"unused":2,'+raw[1:], "duplicate authored JSON"),
+            (raw.replace('"screen_layers":{','"screen_layers":{"version":1,',1), "duplicate authored JSON"),
+            (raw.replace('"opacity":0.875','"opacity":1e-400',1), "normal binary32 number or zero")):
+        assert altered!=raw
+        node.params["production"]=[altered]
+        with pytest.raises(ValueError,match=reason):
+            film.admit_film(mixed,node)
+    _,_,_,interior=_normal_midpoint_cases()
+    node.params["production"]=[raw.replace('"opacity":0.875','"opacity":'+interior,1)]
+    (_,_,_,scene,_,_),_,_=film.admit_film(mixed,node)
+    assert scene.film_screen_layers and scene.film_projected_surfaces["plaster"][0].opacity==.875+2**-24
+    node.params["production"]=[raw]
+    with pytest.raises(ValueError,match="not DLSS/DLAA"):
+        film.emit_reconstruction(mixed,node,entry_point="CSMain")
+    with pytest.raises(ValueError,match="not inline DXR"):
+        film.compile_inline_ray_payload(mixed,tmp_path,None)
+    lowered,diagnostics=compiler.lower_to_fused_hlsl(mixed,target="cs_6_5")
+    assert not lowered and "Common cs_6_0" in str(diagnostics)
+    for extra in ("solid_surface","analytic_surfaces","media"):
+        with pytest.raises(ValueError,match="ordinary stateless solid Common"):
+            report(dict(choices[-1],**{extra:{}}))
 
 
 def _normal_midpoint_cases():

@@ -202,10 +202,9 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 
 def parse_production(raw):
-    settings=film_projected_surface.strict_production(raw,extra_keys=(film_screen_layers.KEY,))
-    if isinstance(settings,dict) and film_projected_surface.KEY in settings and film_screen_layers.KEY in settings:
-        raise ValueError("projected_surface and screen_layers require separate ordinary film clips")
-    return settings
+    # Resolve both declarations from the same raw source before either opt-in
+    # can materialize it. Each feature still admits the actual ordinary clip.
+    return film_projected_surface.strict_production(raw,extra_keys=(film_screen_layers.KEY,))
 
 
 def section_scene_inputs(document,root):
