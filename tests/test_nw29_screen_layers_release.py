@@ -1,6 +1,5 @@
 """Real editable mixed film and independent ordered RGB oracle."""
 from dataclasses import replace
-from fractions import Fraction as Q
 from pathlib import Path
 import sys
 
@@ -13,6 +12,7 @@ import nw13_film as film
 import nw20_composition as composition
 import nw20_whole_film as whole
 import release_sample_delivery as delivery
+import screen_layer_rgba_proof as rgba
 
 FIX=ROOT/"fixtures/release-samples/screen-layers"
 
@@ -50,38 +50,51 @@ def test_real_mixed_screen_layer_source_demand():
         delivery.demanded_primary_slots(authored,bad,shaders)
 
 
-def oracle(rgb,x,tick,reverse):
-    # Independent rational factors from the fixture's authored constants,
-    # including signed offset before clamp and floor-to-Q8 conversion.
-    t=Q(tick,1200) if tick<=1200 else Q(tick-1200,1800)
-    start,end=((-16384,0,0),(16384,-32768,16384)) if tick<=1200 else ((16384,-32768,16384),(0,0,0))
-    offset=[a+(b-a)*t for a,b in zip(start,end,strict=True)]
-    q=lambda base,off: [max(0,min(255,(Q(a)+b)//256))/255 for a,b in zip(base,off,strict=True)]
-    mult=q((49152,65536,32768),offset)
-    add=q((8192,0,16384),(0,8192,-8192) if tick<1500 else (8192,16384,0))
-    c=list(rgb)
-    for blend in (("add","multiply") if reverse else ("multiply","add")):
-        if blend=="multiply" and x<960:
-            c=[max(0,min(1,v))*k for v,k in zip(c,mult,strict=True)]
-        elif blend=="add" and x>=480:
-            c=[min(1,max(0,min(1,v))+k) for v,k in zip(c,add,strict=True)]
-    return c
-
-
 def test_real_keyed_screen_layers_cpu_order_coverage_and_reentry():
     renderers=[]
-    for name in ("neutral","layered","reversed"):
+    for name in ("neutral","layered","reversed","patterned-layered"):
         doc=compiler.load_graph(FIX/(name+".nwgraph"))
         renderers.append(film.FrameOracle(doc,doc.nodes["film"]))
     region=(959,539,962,542)
     for tick in (0,600,1200,1500,2400):
         before,depth,_=renderers[0].sample(tick,region)
-        for i,renderer in enumerate(renderers[1:]):
+        for i,renderer in enumerate(renderers[1:3]):
             after,actual_depth,_=renderer.sample(tick,region)
             assert actual_depth==depth and after[3::4]==[1.]*9
             for j in range(9):
-                assert after[4*j:4*j+3]==pytest.approx(oracle(before[4*j:4*j+3],959+j%3,tick,bool(i)),abs=1e-12)
+                assert after[4*j:4*j+3]==pytest.approx(rgba.oracle(before[4*j:4*j+3],959+j%3,tick,bool(i)),abs=1e-12)
     assert renderers[1].sample(600,region)==renderers[1].sample(600,region)
+
+    # Exercise the native witness evaluator with source values. This only
+    # qualifies the evaluator; the sealed Windows readback remains separate.
+    frames = {}
+    for tick in rgba.SEQUENCE:
+        cue = tick//2400
+        local = tick%2400 + (600 if cue==4 else 0)
+        renderer = renderers[min(cue,3) if cue<4 else 1]
+        pixels = {p:tuple(renderer.sample(local,(*p,p[0]+1,p[1]+1))[0]) for p in rgba.POINTS}
+        frames[tick] = (pixels,rgba.sha(repr(pixels).encode("ascii")))
+    proof = rgba.BoundFixture(b"",{"not_native":True})
+    fresh = rgba.Capture({rgba.REENTRY:frames[rgba.REENTRY]},{"test-only":True},True)
+    check = lambda rows: rgba.verify_captures(proof,rgba.Capture(rows,fresh.adapter,True),fresh)
+    result = check(frames)
+    assert result["min_mixed_surface_difference"] > .04
+    assert result["max_abs_rgb_error"] < 1e-12
+    with pytest.raises(ValueError,match="not visible"):
+        check({**frames,rgba.MIXED:frames[rgba.REENTRY]})
+    with pytest.raises(ValueError,match="wrong RGB"):
+        rejected = dict(frames)
+        rejected[3900] = frames[6300]
+        check(rejected)
+    with pytest.raises(ValueError,match="opaque"):
+        p=rgba.POINTS[0]
+        check({**frames, 600:({**frames[600][0],p:(0.0,0.0,0.0,0.5)},frames[600][1])})
+    with pytest.raises(ValueError,match="previous frame was not distinct"):
+        check({**frames,rgba.SEQUENCE[-2]:frames[rgba.REENTRY]})
+    with pytest.raises(ValueError,match="wrong capture order"):
+        check(dict(reversed(list(frames.items()))))
+    with pytest.raises(ValueError,match="did not retire"):
+        rgba.verify_captures(proof,rgba.Capture(frames,fresh.adapter,False),fresh)
 
 
 def test_studio_key_edit_restore_changes_both_reachable_primaries(tmp_path):
