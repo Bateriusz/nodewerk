@@ -38,7 +38,8 @@ def test_exact_hook_supplies_resolved_basis_without_geometry_or_normal_edit():
     m=fields();s=hlsl.specialize(stock,m,["m","z"])
     assert "uint stateBase,float3 eye,float3 right,float3 up,float3 forward) {" in s
     assert s.count("stateBase,cam.eye,right,up,forward)")==2
-    assert s.count("asuint(hit.position),asuint(hit.normal),t,m.base)")==1
+    assert s.count("asuint(hit.position.x),asuint(hit.position.y),asuint(hit.position.z),"
+                   "asuint(hit.normal.x),asuint(hit.normal.y),asuint(hit.normal.z),t,m.base.x,m.base.y,m.base.z)")==1
     assert "REFLECTIONS || FILM_CAPTURE_DEPTH" in s
     assert hlsl.specialize(stock,{},[])==stock
     for wrong in (s,stock.replace(hlsl._CALL,"wrong"),stock+stock):

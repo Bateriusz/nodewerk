@@ -97,10 +97,17 @@ def shader_source(materials, material_order):
             return f"if(index=={i}u)nwPSMaterial{i}(eye,r,u,f,hit,ng,t,base);"
         mid=(a+b)//2
         return f"if(index<{rows[mid][0]}u){{{branch(a,mid)}}}else{{{branch(mid,b)}}}"
-    # Separate the material arithmetic from upstream stock hit/ray evaluation.
-    code.extend(("[noinline] void nwPSApply(uint index,uint3 eb,uint3 rb,uint3 ub,uint3 fb,uint3 pb,uint3 nb,uint t,inout float3 base){",
-                 "float3 eye=asfloat(eb),r=asfloat(rb),u=asfloat(ub),f=asfloat(fb),hit=asfloat(pb),ng=asfloat(nb);",
-                 branch(0,len(rows)),"}"))
+    # Keep the noinline arithmetic boundary: precise material inputs must
+    # not propagate into the stock hit/camera producer. SM6.0 DXIL permits
+    # neither vector-valued nor pointer-to-vector formals at this boundary.
+    # Pass canonical input bits as scalars and reconstruct vectors locally.
+    inputs=("eb","rb","ub","fb","pb","nb")
+    scalars=",".join(f"uint {name}{c}" for name in inputs for c in "xyz")
+    unpack=",".join(f"{dst}=asfloat(uint3({name}x,{name}y,{name}z))"
+                    for name,dst in zip(inputs,("eye","r","u","f","hit","ng"),strict=True))
+    code.extend((f"[noinline] void nwPSApply(uint index,{scalars},uint t,inout float x,inout float y,inout float z){{",
+                 "float3 base=float3(x,y,z);","float3 "+unpack+";",
+                 branch(0,len(rows)),"x=base.x;y=base.y;z=base.z;","}"))
     return "\n".join(code)
 
 
@@ -111,9 +118,10 @@ def specialize(source, materials, material_order):
     if (MARKER in source or source.count(_DIRECT)!=1 or source.count(_BASE)!=1
             or source.count(_CALL)!=2):
         raise ValueError("projected_surface: unrecognized or already specialized primary")
+    inputs=("eye","right","up","forward","hit.position","hit.normal")
+    bits=",".join(f"asuint({v}.{c})" for v in inputs for c in "xyz")
     return source.replace(_DIRECT,shader_source(materials,material_order)+"\n"+
         _DIRECT[:-3]+",float3 eye,float3 right,float3 up,float3 forward) {").replace(
         _CALL,_CALL[:-1]+",cam.eye,right,up,forward)").replace(
         _BASE,"    Material m=materialAt(hit.objectId);\n"
-        "    nwPSApply(word(sceneObject(hit.objectId)+8u),asuint(eye),asuint(right),asuint(up),asuint(forward),"
-        "asuint(hit.position),asuint(hit.normal),t,m.base);\n    float3 color=")
+        f"    nwPSApply(word(sceneObject(hit.objectId)+8u),{bits},t,m.base.x,m.base.y,m.base.z);\n    float3 color=")

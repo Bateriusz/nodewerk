@@ -38,6 +38,7 @@
   "tests/test_nw09_review_fixes.py::test_native_bloom_tonemap_chain_validation_when_available": "native NW-04 fixture is not built on this host",
   "tests/test_nw09_review_fixes.py::test_native_tonemap_chain_validation_when_available": "native NW-04 fixture is not built on this host",
   "tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata": "real generated-player launch runs in Windows CI",
+  "tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes[neutral/projected-material]": "real DXC is unavailable",
   "tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes[nw13/hotel_corridor.inspection]": "real DXC is unavailable",
   "tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes[nw13/hotel_corridor]": "real DXC is unavailable",
   "tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes[nw14/hotel_corridor]": "real DXC is unavailable"
