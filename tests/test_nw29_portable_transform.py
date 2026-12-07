@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "ci")]
 import film_scene_table as table
+import film_sweep_affine as affine
 import film_sweep_numeric as sweep
 import film_wire_transform as wire
 import nodewerkc
@@ -614,3 +615,83 @@ def test_sweep_intervals_enclose_wide_domains_and_preserve_exact_cancellation(mo
         I.point(1)/I(-1,0)
     with pytest.raises(ValueError,match="includes negatives"):
         I(-1,4).sqrt()
+
+
+def test_sweep_affine_certifies_rotated_corners_and_exact_control():
+    I=sweep.Interval
+    # A packed nonuniform inverse has an offset that does not round-trip to
+    # the authored object's world position. Use the actual serialized wire.
+    a=sweep.f32_rational(0x3e8a60dd)
+    assert a == Fraction(struct.unpack("<f",struct.pack("<I",0x3e8a60dd))[0])
+    z=I.point(0)
+    one=I.point(1)
+    mat=((I.point(a),z,z),(z,one,z),(z,z,one))
+    local=(I(Fraction(-1,8),Fraction(1,8)),)*3
+    proof=affine.certify_preimage(mat,(one,z,z),local)
+    assert proof is not None
+    assert set(proof.methods) == {"residual","determinant"}
+    assert proof.bounds[0].low <= (Fraction(-1,8)-1)/a
+    assert proof.bounds[0].high >= (Fraction(1,8)-1)/a
+    lo,hi=proof.wire_bounds()
+    assert lo[0] <= proof.bounds[0].low <= proof.bounds[0].high <= hi[0] < -3
+    assert proof.bounds[1:] == local[1:]
+    exact=affine.certify_preimage(((one,z,z),(z,one,z),(z,z,one)),(z,z,z),local)
+    assert exact.bounds == local
+    assert exact.wire_bounds() == ((-.125,)*3,(.125,)*3)
+
+    a,b,c=Fraction(-2),Fraction(3,8),Fraction(-5,4)
+    d,e,f=Fraction(1,8),Fraction(3,2),Fraction(5,4)
+    g,h,i=Fraction(1,4),Fraction(2),Fraction(-3)
+    transform=((a,b,c),(d,e,f),(g,h,i))
+    packed_transform=tuple(tuple(I.point(v) for v in row) for row in transform)
+    support=(I(-3,4),I(-1,1),I(-2,3))
+    offset=(Fraction(-3,4),Fraction(1,8),Fraction(7))
+    proof=affine.certify_preimage(packed_transform,tuple(map(I.point,offset)),support)
+    assert proof is not None
+    rows=wire._inverse3(transform)
+    common=product(*[(v.low,v.high) for v in support])
+    for corner in common:
+        expected=[sum(k*(v-off) for k,v,off in zip(row,corner,offset,strict=True)) for row in rows]
+        assert all(bound.low <= value <= bound.high for bound,value in zip(proof.bounds,expected,strict=True))
+
+
+@pytest.mark.parametrize("step",[-1,0,1])
+def test_sweep_affine_near_rho_determinant_fallback_retains_both_extrema(step):
+    I=sweep.Interval
+    z=I.point(0)
+    one=I.point(1)
+    width=1+Fraction(step,1<<53)
+    proof=affine.certify_preimage(((one,I(-width,width),z),(z,one,z),(z,z,one)),
+                                 (z,z,z),(I(-1,1),)*3)
+    assert proof is not None and proof.residual_norm == width and proof.determinant == one
+    assert proof.methods == (("residual","determinant") if step<0 else ("determinant",))
+    assert proof.bounds == (I(-(1+width),1+width),I(-1,1),I(-1,1))
+
+
+def test_sweep_affine_fail_closed_and_norm_certificate_threshold():
+    I=sweep.Interval
+    one=I.point(1)
+    z=I.point(0)
+    # This interval matrix deliberately drops the correlation along a valid
+    # sampled family: no interval-only residual or determinant may certify it.
+    diagonal=I(0,2)
+    mat=((diagonal,z,z),(z,diagonal,z),(z,z,one))
+    local=(I(-1,1),)*3
+    assert affine.certify_preimage(mat,(z,z,z),local) is None
+    assert affine.certify_preimage(mat,(z,z,z),local,exact_inverse_norm=2,rounded_error_norm=Fraction(1,2)) is None
+    # A genuine independently proved norm for a tighter underlying family
+    # can certify despite dependency loss in the coarser interval matrix.
+    # The exact base is identity and the admitted rounding/error witness
+    # bounds each sampled diagonal perturbation by 1/4.
+    def valid_source(k):
+        return ((k,0,0),(0,2-k,0),(0,0,1))
+    proof=affine.certify_preimage(mat,(z,z,z),local,exact_inverse_norm=1,rounded_error_norm=Fraction(1,4))
+    assert proof.methods == ("inverse_norm",)
+    assert proof.bounds == (I(Fraction(-4,3),Fraction(4,3)),)*3
+    for k in (Fraction(3,4),Fraction(5,4)):
+        rows=wire._inverse3(valid_source(k))
+        for corner in product((-1,1),repeat=3):
+            assert all(bound.low <= sum(row[j]*corner[j] for j in range(3)) <= bound.high
+                       for bound,row in zip(proof.bounds,rows,strict=True))
+    with pytest.raises(ValueError,match="lacks rounding error"):
+        affine.certify_preimage(mat,(z,z,z),local,exact_inverse_norm=1)
