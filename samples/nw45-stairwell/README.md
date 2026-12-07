@@ -84,3 +84,9 @@ helper or introduce per-scene build jobs. This enrollment is a delivery
 migration, not a new creative revision or acceptance claim. Actual
 exact-head hosted native/ZIP qualification, real RTX playback and
 reference still/motion comparison remain separate gates.
+
+R8 corrects the local color/bump projection of three transverse brick
+walls and eighteen timber braces using the existing stock material
+contract. The R7 playback succeeded but the appearance was not accepted;
+this projection repair does not recreate the original procedural bitmap
+layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).

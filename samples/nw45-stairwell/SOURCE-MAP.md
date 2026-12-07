@@ -140,3 +140,69 @@ shapes, tile scale/dirt, introduced closure tone, contrast and camera
 readability rather than treating graph reachability as fidelity. Qualify one
 native FHD Common EXE and validate real playback/video and sound. No score
 impersonation, added CI lane, or claimed visual/RTX result.
+
+## R8 material projection repair — stock route, not fidelity approval
+
+The R7 native FHD playback completed all 13 cues without audio underruns
+or clock discontinuities, but the owner rejected the visual appearance
+([observation](https://github.com/Bateriusz/nodewerk/pull/120#issuecomment-7474939760)).
+The first four children's broad side brick faces are Z-normal and their
+local X/Y mapping is correct; Wood-side's X-normal side walls correctly
+use Z/Y. A blanket axis swap would therefore break working surfaces.
+
+Three transverse walls and eighteen timber braces used inappropriate
+local material axes. For the unrotated thin X-normal
+`es07_closing_wall`, bind an otherwise identical `brick_zy` with Z/Y
+color and bump axes. For the unrotated thin Z-normal `closed_backing`
+and `endlight_rear`, bind `brick_xy` with X/Y axes. The nine pairs of
+rotated timber braces in Wood-side have a thin local X extent; bind
+`timber_yz` so the long local Y and cross-section Z face coordinates
+both contribute. Keep the original material rows, frequencies, phases,
+colors, bump heights and treads; only clone/rebind the required rows.
+No geometry, lights, camera, cut, master or score changes.
+
+Focused CPU material-response witness against main `fb9e8f07c4e299de45bf0259bc9eddcce632d3fc`:
+copied exact `film_solid_surface.py` ranges 1–29, 53–88, 142–189
+(3967 ASCII bytes, FNV-1a 6b1d1d19), with the stock binary32 helper;
+the unused transform-cache import was stubbed. At the positive thin-axis
+face, local Y=.1, 257 evenly spaced samples across the full horizontal
+extent, use the authored rigid translations and `material_point` /
+`response`. The unmodified configurations had zero horizontal red
+span and zero horizontal shading-normal component span; corrected
+ranges are:
+
+| Face | Red span (linear) | Horizontal shading-normal span |
+|---|---:|---:|
+| es07_closing_wall | 0.198357 | 0.224753 |
+| closed_backing | 0.198334 | 0.224750 |
+| endlight_rear | 0.198357 | 0.224748 |
+
+For the first left/right rotated brace pair (+/-36 degrees), sample
+257 points along local Y on X=.116, Z=.1 with the rigid inverse and
+world normal/tangent. Old red span < 5e-8, lengthwise shading-normal
+span < 1e-14; corrected red span approximately .0995312 and
+lengthwise normal component span .107327. This is a reduced exact
+stock-function coordinate/response check, not full graph admission,
+wire precision certification, shader execution, ray sampling or a
+reference-aligned image. Existing Common export and independent shader
+proof must qualify the exact new graph revision.
+
+### Remaining first material slice
+
+The pinned source material class 0xd0 uses independent texture slots and
+a post-light combiner, with a separate bump input; the stock v1 field
+computes one separable periodic pulse weight and one RGB endpoint
+interpolation plus an independent single bump. Even with correct axes,
+all its RGB colors lie on a single line segment. As a neutral capability
+discriminator (not source pixels), take base RGB (.8,.5,.3), independent
+multipliers (1,.5,1) and (.5,1,.5). The base and separately modulated
+colors have nonzero cross product (.0375,0,-.1); no two-endpoint RGB
+interpolation can reproduce these three colors. The v1 schema also
+has no independent color-layer fields. Thus do not mistake the axis
+repair for restored brick courses, independent dirt/drip layers or
+wood grain. NW-41 already established that the typed NW06 raster texture
+edge cannot connect directly to an ordinary film shader. The next
+source-aligned reduced brick/wood/light witness and shared material
+design are separate High work; coordinate with #127 rather than
+forking the film surface path. The full reference material/lighting
+comparison and new native visual acceptance remain outstanding.
