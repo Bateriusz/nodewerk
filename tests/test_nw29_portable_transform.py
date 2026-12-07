@@ -16,8 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "ci")]
 import film_scene_table as table
 import film_sweep_affine as affine
+import film_sweep_frame as sweep_frame
 import film_sweep_numeric as sweep
 import film_sweep_ray as sweep_ray
+import film_sweep_slab as sweep_slab
 import film_wire_transform as wire
 import nodewerkc
 import nw13_render
@@ -383,6 +385,13 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
     assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
     assert keys[0][1] == keys[1][1] == 33554432
     assert objects[1][18]==0 and objects[0][9]==wire.fp32(scale)
+    frame = sweep_frame.packed_frame(b"".join(table.OBJECT.pack(*r) for r in objects),
+                                     b"".join(table.KEY.pack(*r) for r in keys),1,0,0)
+    assert frame.visits == 2
+    if scale == 1.:
+        assert frame.bias[0] == sweep.Interval.point(0)
+    else:
+        assert frame.bias[0].low <= 1 <= frame.bias[0].high
     if scale==1.:
         field=fields[objects[1][1]]
         assert -.1<leaves[1][0]<=field[0] and field[3]<=leaves[1][4]<.1
@@ -837,6 +846,9 @@ def test_sweep_roundoff_models_start_shortfall_and_tiny_zero_axis():
         assert abs(Fraction(result)-exact_sample)<=proof.local_sample_error[0]
     dot=sweep_ray.enclosed_dot((I.point(1),I.point(0),I.point(0)),origin)
     assert dot.actual==I.point(-4) and dot.error==0
+    not_exact=sweep_ray.enclosed_dot((I.point(1),),(I.point(1),),
+                                     I.point(sweep.f32_rational(1)))
+    assert not_exact.error>0 and not_exact.actual.low<=1<=not_exact.actual.high
     tiny=sweep.f32_rational(1)
     assert sweep_ray.zero_axis_margin(I.point(.25),I.point(tiny),16)==16*tiny
     assert sweep_ray.zero_axis_margin(I.point(tiny),I.point(tiny),16)==17*tiny
@@ -858,3 +870,205 @@ def test_sweep_roundoff_uses_reconstructed_origins_for_secondary_rays(factor):
         values=(f(p+f(f(factor*epsilon)*d)),f(p+f(f(factor*d)*epsilon)),
                 f(p+f(f(epsilon*d)*factor)),f(p+factor*epsilon*d))
         assert all(out.low<=x<=out.high for x in values)
+
+
+def test_packed_frame_encloses_animated_shader_and_respects_packed_key_boundaries(tmp_path,portable_dxc,monkeypatch):
+    def edit(doc,session):
+        mat=doc["objects"][0]["material"]
+        doc["objects"]=[
+            dict(id="animated",geometry="sphere",material=mat,tracks=[
+                dict(channel="transform.position",keys=[dict(tick=0,value=[0,0,0]),
+                       dict(tick=6000,value=[1,-.25,0],interpolation="step"),
+                       dict(tick=12000,value=[0,.5,0])]),
+                dict(channel="transform.rotation",keys=[dict(tick=0,value=[3,0,-12]),
+                       dict(tick=12000,value=[9,7,48],interpolation="smoothstep")]),
+                dict(channel="transform.scale",keys=[dict(tick=0,value=[2,1.5,1]),
+                       dict(tick=12000,value=[1.25,1.1,1])]),
+            ]),
+            dict(id="live_child",geometry="sphere",material=mat,parent="animated",
+                 transform=dict(position=[.6,-.5,.1],scale=[-1.25,1,1],rotation=[0,11,0])),
+        ]
+    source,target=_edited_scene(tmp_path,edit)
+    rows,_,_,keys=_scene_archive(tmp_path,source,target)
+    objects=b"".join(table.OBJECT.pack(*r) for r in rows)
+    packed_keys=b"".join(table.KEY.pack(*r) for r in keys)
+    fp=wire.fp32
+    I=sweep.Interval
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="track boundary"):
+        sweep_frame.packed_frame(objects,packed_keys,1,5999,6001)
+    actual_static=decoded_affine(rows[1][19:])
+
+    def track(channel,tick):
+        i=12+channel*2
+        a,count=rows[0][i:i+2]
+        clip=keys[a:a+count]
+        if tick<=clip[0][0]:return clip[0][1:4]
+        if tick>=clip[-1][0]:return clip[-1][1:4]
+        j=next(j for j,k in enumerate(clip) if k[0]>=tick)
+        l,r=clip[j-1:j+1]
+        if r[4]==1:return l[1:4]
+        u=fp(fp(tick-l[0])/fp(r[0]-l[0]))
+        if r[4]==2:u=fp(fp(u*u)*fp(3-fp(2*u)))
+        return tuple(fp(x+fp(fp(y-x)*u)) for x,y in zip(l[1:4],r[1:4],strict=True))
+
+    def local(tick):
+        p,angles,k=(track(ch,tick) for ch in range(3))
+        phase=[fp(-v*fp(math.pi/180)) for v in angles]
+        cos=[fp(math.cos(t)) for t in phase]
+        sin=[fp(math.sin(t)) for t in phase]
+        cols=[]
+        for i in range(3):
+            v=[float(i==j) for j in range(3)]
+            for a in (2,1,0):
+                j,j2=(a+1)%3,(a+2)%3
+                v[j],v[j2]=(fp(fp(cos[a]*v[j])-fp(sin[a]*v[j2])),
+                            fp(fp(sin[a]*v[j])+fp(cos[a]*v[j2])))
+            cols.append(tuple(fp(v[j]/k[j]) for j in range(3)))
+        return tuple((*r,-dot(r,p)) for r in zip(*cols,strict=True))+((0.,0.,0.,1.),)
+
+    def dot(v,w):
+        out=0.
+        for x,y in zip(v,w,strict=True):
+            out=fp(out+fp(x*y))
+        return out
+
+    check=[]
+    groups=[(0,0),(1,5999),(6000,6000),(6001,11999),(12000,12000)]
+    for a,b in groups:
+        for tick in sorted({a,(a+b)//2,b}):
+            kernel=local(tick)
+            composed=[tuple(dot(r,c) for c in zip(*kernel)) for r in actual_static[:3]]
+            vector=(.3,.4,fp(math.sqrt(.75)))
+            raw=[dot(r[:3],vector) for r in composed]
+            scale=fp(math.sqrt(dot(raw,raw)))
+            check.append((a,b,composed,tuple(map(I.point,vector)),scale))
+    assert track(0,6000)==(0.,0.,0.)
+    assert track(0,6001)[0]>.999
+    def forbidden(*args):
+        pytest.fail("packed certificate used host libm")
+    with monkeypatch.context() as patch:
+        for name in ("sin","cos","sqrt","hypot"):
+            patch.setattr(math,name,forbidden)
+        for a,b,composed,vector,scale in check:
+            frame=sweep_frame.packed_frame(objects,packed_keys,1,a,b)
+            assert frame.visits==2
+            assert all(i.low<=value<=i.high for r,c in zip(frame.rows,composed,strict=True)
+                       for i,value in zip(r,c,strict=True))
+            norm=sweep_frame.positive_raw_length(frame,vector)
+            assert norm.low<=scale<=norm.high
+
+
+def test_packed_scale_lower_proof_requires_ray_reach_when_component_box_includes_zero():
+    I=sweep.Interval
+    z=I.point(0)
+    one=I.point(1)
+    f=sweep_frame.FrameEnclosure(((one,z,z,z),(z,one,z,z),(z,z,one,z)),1)
+    cube=(I(-1,1),)*3
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="positive raw length"):
+        sweep_frame.positive_raw_length(f,cube)
+    length=sweep_frame.positive_raw_length(f,cube,ray_length_lower=1)
+    assert Fraction(1,2)<length.low<=1<=length.high<2
+
+
+def _reciprocal_arms(d):
+    # Independent finite IEEE witnesses: direct division, and a rounded
+    # reciprocal or either binary32 neighbor followed by a multiply.
+    bits=struct.unpack("<I",struct.pack("<f",1/d))[0]
+    return (None,*[struct.unpack("<f",struct.pack("<I",b))[0] for b in (bits-1,bits,bits+1)])
+
+
+@pytest.mark.parametrize("direction",(1.,-.5,.13,-.13,2.**-100,-2.**-100))
+def test_signed_outer_slab_prunes_with_shared_rounded_start(direction):
+    I=sweep.Interval
+    d=wire.fp32(direction)
+    o=wire.fp32(.17)
+    near=Fraction(149,100)
+    begin=Fraction(3,2) # The actual local-to-world result may undershoot this.
+    end=4
+    exact=Fraction(o)+Fraction(d)*near
+    low,high=sweep_slab.certify_world_axis(I.point(exact),I.point(o),I.point(d),end,begin-near)
+    f=wire.fp32
+    for reciprocal in _reciprocal_arms(d):
+        a,b=[f(f(v-o)/d) if reciprocal is None else f(f(v-o)*reciprocal) for v in (low,high)]
+        assert min(a,b)<=begin<=max(a,b)
+
+
+@pytest.mark.parametrize("direction",(.13,-.13,1.,-1.,2.**-100,-2.**-100))
+def test_signed_local_slab_support_contains_split_and_fused_boundary_samples(direction):
+    I=sweep.Interval
+    d=wire.fp32(direction)
+    o=wire.fp32(.05)
+    field=I(wire.fp32(-.1254),wire.fp32(.1254))
+    limit=2*10**29
+    support=sweep_slab.local_slab_support(field,I.point(o),I.point(d),limit)
+    f=wire.fp32
+    for reciprocal in _reciprocal_arms(d):
+        a,b=[f(f(float(v)-o)/d) if reciprocal is None else f(f(float(v)-o)*reciprocal)
+             for v in (field.low,field.high)]
+        near,far=max(0,min(a,b)),min(limit,max(a,b))
+        if far<near:
+            continue
+        for t in (near,far):
+            split=f(o+f(d*t))
+            fused=sweep.stored_f32(Fraction(o)+Fraction(d)*Fraction(t),"nearest")
+            assert all(support.low<=x<=support.high for x in (split,fused))
+
+
+def test_slab_certificate_does_not_conflate_ftz_and_preserved_tiny_axes():
+    I=sweep.Interval
+    tiny=sweep.f32_rational(1)
+    origin=I.point(tiny)
+    direction=I.point(tiny)
+    field=I(-1,1)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="preserved slab-divide"):
+        sweep_slab.local_slab_support(field,origin,direction,16)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="preserved slab-divide"):
+        sweep_slab.certify_world_axis(I.point(17*tiny),origin,direction,16,0)
+    support=sweep_slab.local_slab_support(field,origin,direction,16,tiny_ftz=True)
+    lo,hi=sweep_slab.certify_world_axis(I.point(17*tiny),origin,direction,16,0,tiny_ftz=True)
+    assert support.low<=-1 and support.high>=1
+    assert lo<=0<=hi                     # Compared origin flushes to zero.
+    assert lo<=tiny<=hi                  # Conservative if only direction flushes.
+    assert sweep_slab.local_slab_support(field,I.point(0),I.point(0),16)==field
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="finite binary32"):
+        sweep_slab.local_slab_support(I.point(sweep_ray.MAXIMUM),
+                                      I.point(-sweep_ray.MAXIMUM),I.point(1),16)
+
+
+def test_packed_camera_eye_encloses_tracks_and_active_blend(tmp_path,portable_dxc):
+    def edit(doc,_):
+        a=doc["cameras"][0]["shots"][0]
+        a.update(end_tick=4000,position_track=dict(keys=[dict(tick=0,value=[0,0,-4]),
+                 dict(tick=6000,value=[.5,0,-4])]))
+        b=dict(a,id="second",start_tick=4000,end_tick=12000,
+               transition="smoothstep",transition_ticks=2000,
+               position_track=dict(keys=[dict(tick=0,value=[-1,0,-4]),
+                                        dict(tick=12000,value=[-2,0,-4])]))
+        doc["cameras"][0]["shots"]=[a,b]
+    source,target=_edited_scene(tmp_path,edit)
+    _scene_archive(tmp_path,source,target)
+    data=_embedded_scene(tmp_path/"stock-export/film.nwp")
+    h=table.HEADER.unpack_from(data)
+    shots=data[h[20]:h[20]+h[21]*table.SHOT.size]
+    keys=data[h[11]:h[12]]
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="shot boundary"):
+        sweep_frame.packed_primary_origin(shots,keys,3999,4000)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="blend boundary"):
+        sweep_frame.packed_primary_origin(shots,keys,5999,6000)
+    f=wire.fp32
+    for a,b in ((1,3999),(4000,5999),(6000,11999),(12000,12000)):
+        eye=sweep_frame.packed_primary_origin(shots,keys,a,b)
+        assert eye[1].low<=0<=eye[1].high
+        assert eye[2].low<=-4<=eye[2].high
+        for t in (a,(a+b)//2,b):
+            old=f(.5*f(f(t)/6000)) if t<=6000 else .5
+            new=f(-1+f(-f(f(t)/12000)))
+            if t<4000:
+                x=old
+            elif t<6000:
+                w=f(f(t-4000)/2000)
+                eased=f(f(w*w)*f(3-f(2*w)))
+                x=f(old+f(f(new-old)*eased))
+            else:
+                x=new
+            assert eye[0].low<=x<=eye[0].high

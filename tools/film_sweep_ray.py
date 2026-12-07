@@ -9,7 +9,7 @@ replacing the existing writer/admission checks.
 from dataclasses import dataclass
 from fractions import Fraction
 
-from film_sweep_numeric import Interval, f32_rational
+from film_sweep_numeric import Interval, f32_bits, f32_rational
 
 
 ZERO=Interval.point(0)
@@ -95,6 +95,15 @@ def enclosed_dot(row,vector,offset=ZERO):
     count=len(products)+(offset!=ZERO)
     if count==0:
         return Rounded(ZERO,Fraction(0))
+    # A packed signed identity times an exact normal point followed by an
+    # exactly representable sum has no rounding loss in either split or
+    # contracted evaluation. Keep aligned parent/child cancellation exact.
+    if len(products)==1 and offset.low==offset.high and not _ftz_loss(offset):
+        a,x=products[0]
+        if (a in (ONE,Interval.point(-1)) and x.low==x.high and not _ftz_loss(x)
+                and exact.low==exact.high and exact.magnitude()<=MAXIMUM
+                and f32_rational(f32_bits(exact.low))==exact.low):
+            return _with_error(exact,_ftz_loss(exact))
     radius=_upper(sum(_product_error(a,x) for a,x in products)+_ftz_loss(offset))
     terms=sum(a.magnitude()*x.magnitude() for a,x in products)+offset.magnitude()
     # The 0 multiplications/additions not in count are exact identities.
