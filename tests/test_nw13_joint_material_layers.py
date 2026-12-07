@@ -212,7 +212,12 @@ def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,m
         run(6,other,files)
 
 
-def test_native_failure_preserves_frozen_peer_zip_and_completes_ordinary_verification(tmp_path,monkeypatch):
+@pytest.mark.parametrize("failure,reason",[
+    (ValueError("private command paths should not leak"),"ValueError"),
+    (proof.ReaderBuildCheck("reader-tool-mismatch"),"reader-tool-mismatch"),
+])
+def test_native_failure_preserves_frozen_peer_zip_and_completes_ordinary_verification(
+        tmp_path,monkeypatch,failure,reason):
     import release_sample_delivery as delivery
     import release_samples as rs
     import solid_surface_shader_verify as strict
@@ -229,13 +234,13 @@ def test_native_failure_preserves_frozen_peer_zip_and_completes_ordinary_verific
     frozen={"zip_sha256":"a"*64,"exe_sha256":"b"*64,"package_sha256":"c"*64}
     monkeypatch.setattr(proof,"require_trusted_helper",lambda *a:None)
     def failed_build(*args):
-        raise ValueError("private command paths should not leak")
+        raise failure
     monkeypatch.setattr(proof,"build_reader",failed_build)
     monkeypatch.setattr(proof,"exact_reader_sdk",lambda *a:__import__("contextlib").nullcontext((ROOT,False)))
     proof.produce(ROOT,ROOT,identity,{},out,work,lambda p,sdk:(frozen,b"ordinary",{}),dxc=work/"dxc.exe")
     receipt,extra=proof.read_proof(out/proof.PROOF_FILE)
     assert receipt=={**proof.base_receipt(identity),"outcome":"failed","stage":"prepare stock reader",
-                     "failure":"ValueError","ordinary":frozen} and not extra
+                     "failure":reason,"ordinary":frozen} and not extra
     assert {p.name:p.read_bytes() for p in out.iterdir() if p.name in ordinary}==ordinary
     assert not list(work.iterdir())
     (out/"ci-payload.json").write_text("{}")
@@ -352,33 +357,95 @@ def test_only_enrolled_joint_catalog_needs_repository_owned_helper(tmp_path):
         rs.catalog(tmp_path,tree)
 
 
-def test_pinned_reader_cache_rejects_merge_checkout_or_other_compiler(tmp_path):
+CMAKE_VERSION="3.30.2"
+CL,LINK,NINJA="CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"
+
+
+def write_configure(build, entries, tools, *, cached=False, detected=True):
+    # Shapes emitted by CMake 3.30.2: Ninja is cached; cl/link may be
+    # non-cache variables supplied by the toolchain. All effective CXX tools
+    # are named in the generated CXX platform metadata.
+    majors={f"CMAKE_CACHE_{k}_VERSION":v for k,v in
+            zip(("MAJOR","MINOR","PATCH"),CMAKE_VERSION.split("."),strict=True)}
+    cache={**entries,**majors,"CMAKE_CACHEFILE_DIR":build,NINJA:tools[NINJA]}
+    if cached:
+        cache.update({k:tools[k] for k in (CL,LINK)})
+    cache_path=build/"CMakeCache.txt"
+    cache_path.write_text("".join(f"{k}:STRING={v.as_posix() if isinstance(v,Path) else v}\n"
+                                  for k,v in cache.items()),encoding="utf-8")
+    generated=build/"CMakeFiles"/CMAKE_VERSION/"CMakeCXXCompiler.cmake"
+    generated.parent.mkdir(parents=True,exist_ok=True)
+    generated.write_text(f'set({CL} "{tools[CL].as_posix()}")\n'
+                         f'set({LINK} "{tools[LINK].as_posix()}")\n'
+                         f'set(CMAKE_CXX_COMPILER_LINKER "{tools[LINK].as_posix() if detected else ""}")\n',
+                         encoding="utf-8")
+    return generated
+
+
+def pinned_tools(folder):
+    folder.mkdir()
+    tools=dict(zip((CL,LINK,NINJA),(folder/name for name in ("cl.exe","link.exe","ninja.exe")),strict=True))
+    for p in tools.values():p.touch()
+    return tools
+
+
+def test_pinned_reader_rejects_merge_and_stale_cmake_cache(tmp_path):
     sdk=tmp_path/"shipping"
     merge=tmp_path/"tested-merge"
     build=tmp_path/"reader"
     for p in (sdk,merge,build):p.mkdir()
+    tools=pinned_tools(tmp_path/"Visual Studio with spaces")
     flags=proof.BUILD_SETTINGS
-    required={"NW_STUDIO_ROOT":sdk,"CMAKE_HOME_DIRECTORY":sdk/"src/studio"}
-    paths={}
-    for key in ("CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"):
-        p=tmp_path/key
-        p.touch(); paths[key]=p
-    def write(home):
-        entries={**flags,**required,**paths,"NW_STUDIO_ROOT":home}
-        (build/"CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k,v in entries.items()))
-    write(sdk)
-    proof._cache(build,flags,required)
-    assert proof._compiler_paths(build)==paths
-    write(merge)
-    with pytest.raises(ValueError,match="does not bind the exact SDK"):
-        proof._cache(build,flags,required)
-    write(sdk)
-    other=tmp_path/"different-compiler"
-    other.touch()
-    old=dict(paths)
-    paths["CMAKE_CXX_COMPILER"]=other
-    write(sdk)
-    assert proof._compiler_paths(build)!=old
+    paths={"NW_STUDIO_ROOT":sdk,"CMAKE_HOME_DIRECTORY":sdk/"src/studio"}
+    write_configure(build,{**flags,**paths},tools)
+    proof._cache(build,flags,paths)
+    shutil.copytree(build,tmp_path/"copy")
+    with pytest.raises(ValueError,match="reader-cache-binding"):
+        proof._cache(tmp_path/"copy",flags,paths)
+    write_configure(build,{**flags,**paths,"NW_STUDIO_ROOT":merge},tools)
+    with pytest.raises(ValueError,match="reader-cache-binding"):
+        proof._cache(build,flags,paths)
+
+
+@pytest.mark.parametrize("cached",[False,True])
+def test_cmake_330_2_generated_msvc_identity_with_or_without_optional_cache(tmp_path,cached):
+    build=tmp_path/"reader"
+    build.mkdir()
+    tools=pinned_tools(tmp_path/"Visual Studio with spaces")
+    metadata=write_configure(build,{},tools,cached=cached,detected=cached)
+    # This file is parsed as literal data, never included for execution.
+    baseline=metadata.read_text(encoding="utf-8")
+    metadata.write_text(baseline+'message(FATAL_ERROR "do not execute generated CMake")\n',encoding="utf8")
+    assert proof._compiler_paths(build,CMAKE_VERSION)==tools
+    with pytest.raises(ValueError,match="reader-tool-metadata"):
+        proof._compiler_paths(build,"3.30.1")
+    for bad in (baseline+baseline.splitlines(keepends=True)[0],
+                baseline.replace(tools[CL].as_posix(),"cl.exe"),
+                baseline.replace(f'set({LINK} ',f'set({LINK} BAD ')):
+        metadata.write_text(bad,encoding="utf-8")
+        with pytest.raises(ValueError,match="reader-tool-metadata"):
+            proof._compiler_paths(build,CMAKE_VERSION)
+    metadata.write_text(baseline.replace(tools[LINK].as_posix(),(tmp_path/"missing.exe").as_posix()),
+                        encoding="utf-8")
+    with pytest.raises(ValueError,match="reader-tool-metadata"):
+        proof._compiler_paths(build,CMAKE_VERSION)
+    foreign=pinned_tools(tmp_path/"other")
+    metadata.write_text(baseline.rsplit("set(",1)[0]+
+                        f'set(CMAKE_CXX_COMPILER_LINKER "{foreign[LINK].as_posix()}")\n',encoding="utf-8")
+    with pytest.raises(ValueError,match="reader-tool-mismatch"):
+        proof._compiler_paths(build,CMAKE_VERSION)
+    cache=build/"CMakeCache.txt"
+    cache_data=cache.read_text(encoding="utf-8")
+    metadata.write_text(baseline,encoding="utf-8")
+    if cached:
+        cache.write_text(cache_data.replace(tools[LINK].as_posix(),foreign[LINK].as_posix()),encoding="utf-8")
+        with pytest.raises(ValueError,match="reader-tool-mismatch"):
+            proof._compiler_paths(build,CMAKE_VERSION)
+    for bad_cache in (cache_data+f"{NINJA}:FILEPATH={tools[NINJA].as_posix()}\n",
+                      cache_data.replace(tools[NINJA].as_posix(), "ninja.exe")):
+        cache.write_text(bad_cache,encoding="utf-8")
+        with pytest.raises(ValueError,match="reader-tool-metadata"):
+            proof._compiler_paths(build,CMAKE_VERSION)
 
 
 def test_exact_joint_sdk_reuses_pr_and_cleans_same_source_worktree(tmp_path):
@@ -432,15 +499,14 @@ def test_same_source_header_configure_keeps_same_pinned_tools(tmp_path,monkeypat
     dxc=tmp_path/"pinned-dxc.exe"
     dxc.touch()
     for p in (sdk,ordinary_sdk,ordinary):p.mkdir()
-    tools={}
-    for key in ("CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"):
-        v=tmp_path/key
-        v.touch()
-        tools[key]=v
+    tools=pinned_tools(tmp_path/"Visual Studio")
     def write(build,root,actual=tools):
-        cfg={**CONFIG,**actual,"CMAKE_HOME_DIRECTORY":root,
+        cfg={**CONFIG,"CMAKE_HOME_DIRECTORY":root,
              "CMAKE_TOOLCHAIN_FILE":root/proof.TOOLCHAIN_FILE}
-        (build/"CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k,v in cfg.items()))
+        write_configure(build,cfg,actual,cached=build==ordinary)
+    from whole_film_proof import TOOLCHAIN
+    (sdk/TOOLCHAIN).parent.mkdir()
+    (sdk/TOOLCHAIN).write_bytes((ROOT/TOOLCHAIN).read_bytes())
     write(ordinary,ordinary_sdk)
     calls=[]
     def configured(args,cwd,timeout):
@@ -461,7 +527,7 @@ def test_same_source_header_configure_keeps_same_pinned_tools(tmp_path,monkeypat
         fresh.mkdir()
         write(fresh,sdk,dict(tools,CMAKE_CXX_COMPILER=foreign))
     monkeypatch.setattr(proof,"_tool",wrong)
-    with pytest.raises(ValueError,match="differ from the pinned ordinary runtime"):
+    with pytest.raises(ValueError,match="reader-tool-mismatch"):
         proof.configure_header_runtime(sdk,ordinary_sdk,ordinary,fresh,dxc)
 
 

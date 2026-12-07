@@ -310,8 +310,21 @@ ADAPTER = ("adapter_vendor_id","adapter_device_id","adapter_subsystem_id",
            "adapter_luid_low","adapter_luid_high","adapter_is_software",
            "driver_version","windows_build_number")
 STAGES = {"freeze ordinary ZIP","prepare stock reader","capture stock sessions","record proof"}
+BUILD_CHECKS = {"reader-cache-binding","reader-tool-metadata","reader-tool-mismatch"}
 FAILURES = {"ValueError","RuntimeError","OSError","FileNotFoundError","PermissionError",
-            "CalledProcessError","TimeoutExpired","BadZipFile","JSONDecodeError"}
+            "CalledProcessError","TimeoutExpired","BadZipFile","JSONDecodeError",*BUILD_CHECKS}
+
+
+class ReaderBuildCheck(ValueError):
+    """Fixed diagnostic ID only: no host paths or command output in receipts."""
+    def __init__(self, check):
+        self.check=check
+        super().__init__(check)
+
+
+def _build_check(condition, check):
+    if not condition:
+        raise ReaderBuildCheck(check)
 
 
 def require_trusted_helper(root, revision):
@@ -346,35 +359,74 @@ def reader_sources(root,revision,*,checkout=None):
     return {"files":len(index),"sha256":sha(json.dumps(index,sort_keys=True,separators=(",",":")).encode())}
 
 
-def _cache(build, values, paths):
+def _cache_entries(build, keys, check):
+    cache=build/"CMakeCache.txt"
+    _build_check(cache.is_file() and not cache.is_symlink(),check)
     entries={}
-    for line in (build/"CMakeCache.txt").read_text(encoding="utf-8").splitlines():
-        m=re.fullmatch(r"(\w+):\w+=(.*)",line)
-        if m and m[1] in (values.keys()|paths.keys()):
-            need(m[1] not in entries,"duplicated required reader cache variable")
-            entries[m[1]]=m[2]
-    need(all(entries.get(k)==v for k,v in values.items()) and
-         all(k in entries and Path(entries[k]).resolve()==v.resolve() for k,v in paths.items()),
-         "reader CMake configuration does not bind the exact SDK and runtime build")
-
-
-def _compiler_paths(build):
-    # The authoring CMake project does not independently enter the pinned
-    # environment. Prove that the effective tools match the verified root
-    # configure/build instead of trusting an unused -D cache flag.
-    keys={"CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"}
-    result={}
-    for line in (build/"CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+    for line in cache.read_text(encoding="utf-8").splitlines():
         m=re.fullmatch(r"(\w+):\w+=(.*)",line)
         if m and m[1] in keys:
-            path=Path(m[2])
-            if not path.is_absolute():
-                found=shutil.which(m[2])
-                need(found is not None,"reader build tool is not in the pinned environment")
-                path=Path(found)
-            need(m[1] not in result and path.is_file(),"missing or repeated reader build tool")
-            result[m[1]]=path.resolve()
-    need(set(result)==keys,"incomplete pinned reader build tool identities")
+            _build_check(m[1] not in entries,check)
+            entries[m[1]]=m[2]
+    return entries
+
+
+def _cache(build, values, paths):
+    paths={**paths,"CMAKE_CACHEFILE_DIR":build}
+    check="reader-cache-binding"
+    entries=_cache_entries(build,values.keys()|paths.keys(),check)
+    _build_check(all(entries.get(k)==v for k,v in values.items()) and
+                 all(k in entries and Path(entries[k]).is_absolute() and
+                     Path(entries[k]).resolve()==v.resolve() for k,v in paths.items()),check)
+
+
+def _cmake_version(sdk):
+    # Shipping source closure, and the ordinary setup input hash, are checked
+    # before use. Pin the exact metadata path instead of globbing stale files.
+    from whole_film_proof import TOOLCHAIN
+    manifest=rs.load((sdk/TOOLCHAIN).read_bytes())
+    dependencies=manifest.get("pinned_dependencies") if type(manifest) is dict else None
+    _build_check(type(dependencies) is dict and "cmake_version" in dependencies,"reader-tool-metadata")
+    return dependencies["cmake_version"]
+
+
+def _compiler_paths(build, cmake_version):
+    # The pinned MSVC toolchain sets cl and link as *normal* CMake variables.
+    # CMake's compiler/binutils discovery need not cache them. Its generated
+    # CXX platform file holds the resolved values used by the Ninja rules.
+    # Read only exact literal lines, never include or evaluate this file.
+    cc,link,ninja="CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"
+    observed_link="CMAKE_CXX_COMPILER_LINKER"
+    version_keys=tuple("CMAKE_CACHE_"+k+"_VERSION" for k in ("MAJOR","MINOR","PATCH"))
+    check="reader-tool-metadata"
+    _build_check(type(cmake_version) is str and re.fullmatch(r"\d+\.\d+\.\d+",cmake_version),check)
+    entries=_cache_entries(build,{cc,link,ninja,*version_keys},check)
+    _build_check(tuple(entries.get(k) for k in version_keys)==tuple(cmake_version.split(".")),check)
+    cmake_dir=build/"CMakeFiles"
+    platform=cmake_dir/cmake_version/"CMakeCXXCompiler.cmake"
+    _build_check(platform.is_file() and not any(p.is_symlink() for p in (cmake_dir,platform.parent,platform)),check)
+    names="|".join((cc,link,observed_link))
+    prefix=re.compile(rf"^\s*set\(\s*({names})(?=\s|\))",re.IGNORECASE)
+    literal=re.compile(rf'set\(({names}) "([^"\\;$<>|&]*)"\)')
+    generated={}
+    for line in platform.read_text(encoding="utf-8").splitlines():
+        if prefix.match(line):
+            m=literal.fullmatch(line)
+            _build_check(m is not None and m[1] not in generated,check)
+            generated[m[1]]=m[2]
+    _build_check({cc,link}<=generated.keys() and ninja in entries,check)
+
+    def effective(path):
+        tool=Path(path)
+        # No PATH lookup or unverified aliases: all configured tools must be
+        # named by their resolved executable path.
+        _build_check(tool.is_absolute() and tool.is_file(),check)
+        return tool.resolve()
+
+    result={cc:effective(generated[cc]),link:effective(generated[link]),ninja:effective(entries[ninja])}
+    _build_check(all(effective(entries[k])==result[k] for k in (cc,link) if k in entries)
+                 and (not generated.get(observed_link) or effective(generated[observed_link])==result[link]),
+                 "reader-tool-mismatch")
     return result
 
 
@@ -411,8 +463,8 @@ def configure_header_runtime(sdk,ordinary_sdk,ordinary_runtime,runtime,dxc):
     _tool(["cmake","--preset","nw07-release","-B",str(runtime),"-DNW_BUILD_AUDIO=ON",
            "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON","-DNW_DXC_EXECUTABLE="+str(dxc.resolve())],sdk,180)
     _cache(runtime,CONFIG,paths(sdk))
-    need(_compiler_paths(runtime)==_compiler_paths(ordinary_runtime),
-         "private header build compiler/linker/Ninja differ from the pinned ordinary runtime")
+    version=_cmake_version(sdk)
+    _build_check(_compiler_paths(runtime,version)==_compiler_paths(ordinary_runtime,version),"reader-tool-mismatch")
 
 
 def build_reader(root,sdk,revision,runtime,build):
@@ -432,7 +484,8 @@ def build_reader(root,sdk,revision,runtime,build):
            "-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],sdk,180)
     _cache(build,BUILD_SETTINGS,{**paths,"CMAKE_HOME_DIRECTORY":sdk/"src/studio",
                  "NW_STUDIO_ROOT":sdk,"NW_STUDIO_RUNTIME_BUILD_DIR":runtime})
-    need(_compiler_paths(build)==_compiler_paths(runtime),"reader compiler/linker/Ninja differ from the pinned runtime")
+    version=_cmake_version(sdk)
+    _build_check(_compiler_paths(build,version)==_compiler_paths(runtime,version),"reader-tool-mismatch")
     _tool(["cmake","--build",str(build),"--target","nodewerk-studio-preview","--parallel","2"],sdk,180)
     files={}
     for name,p in reader_files(runtime,build).items():
@@ -700,7 +753,7 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
                 zipfile.BadZipFile) as exc:
             # No exception content from the host or subprocess is published.
             # Ordinary ZIPs are never reopened for writing or replaced.
-            kind=type(exc).__name__
+            kind=exc.check if isinstance(exc,ReaderBuildCheck) else type(exc).__name__
             reason=kind if kind in FAILURES else "ValueError"
             failure={**base_receipt(ident),"outcome":"failed","stage":stage,"failure":reason,"ordinary":frozen}
             (private/PROOF_FILE).unlink(missing_ok=True)
@@ -727,6 +780,7 @@ def verify(root,ident,cfg,archive,frozen,raw,anchor,work):
     if body.get("outcome")=="failed":
         need(set(body)==set(expected)|{"outcome","stage","failure","ordinary"} and not files and
              body["stage"] in STAGES and body["failure"] in FAILURES and
+             (body["failure"] not in BUILD_CHECKS or body["stage"]=="prepare stock reader") and
              (body["ordinary"] is None if body["stage"]=="freeze ordinary ZIP" else
               _exact(body["ordinary"])==_exact(frozen)),"malformed separate joint failure receipt")
         raise ValueError(f"selected joint native collection failed: {body['stage']} ({body['failure']})")
