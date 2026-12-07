@@ -59,6 +59,28 @@ The existing independent Linux verifier checks all ordinary ZIPs first, then
 recalculates this fixture's oracle from those bound records. It never runs
 the delivered reader, nor any editable or downloaded script.
 
+For each of the 12 native FHD readbacks, the producer streams the same bytes
+through SHA-256 and a complete RGBA32F sanity check. All 2,073,600 pixels
+must have finite RGB and alpha exactly 1; HDR values outside [0,1] are not
+rejected just for their magnitude. Only a count, digest and the 12 frozen
+sample tuples travel with the receipt. The consumer verifies the exact
+whole-frame **producer count** and digest comparisons, but independently
+recalculates the numeric oracle **only at the sample points**. This does
+not assert whole-frame image parity with a reference image.
+
+The two stock reader shader headers have a separate authority from the joint
+receipt: the [ordinary Windows release-template artifact](https://github.com/Bateriusz/nodewerk/actions/runs/47929180344/artifacts/16107704852)
+from attempt 1 (outer SHA-256
+`e20e19f6b8dcb0e857d5729cb3a87d73b2714f8c0628798cfe81335f873e2f7d`).
+It was built without this joint test. The verifier binds its two literal file
+digests to the exact shipping HLSL, the two CMake target declarations, compiler
+recipe, header packer and pinned DXC distribution. The producer also checks
+the actual configured DXC executable against the template's tool signature.
+Neither the producer nor consumer downloads the reference artifact at run time.
+If an input intentionally changes, requalify the two headers from a separately
+authenticated ordinary template produced with the new inputs, not by accepting
+digests printed by a failing joint specimen.
+
 The readback does not imply a DXGI Present, scanout, speaker playback or RTX
 performance. Only the exact observed Microsoft software identity is labeled
 WARP. The standalone EXE is not launched by the capture verifier; it reads

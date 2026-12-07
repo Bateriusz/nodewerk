@@ -290,7 +290,7 @@ PROOF_FILE = "joint-material-layers-native.zip"
 RECEIPT = "receipt.json"
 READER = "nodewerk-studio-preview.exe"
 JOB = "windows-release-samples"
-ROLE = "joint-material-layers-headless-rgba.v1"
+ROLE = "joint-material-layers-headless-rgba.v2"
 BUILD_SETTINGS = {"CMAKE_GENERATOR":"Ninja", "CMAKE_BUILD_TYPE":"MinSizeRel",
                   "NW_BUILD_PROFILE":"release","NW_ENABLE_DLSS":"OFF",
                   "NW_ENFORCE_PINNED_TOOLCHAIN":"ON","NW_USE_INBOX_UCRT":"ON",
@@ -477,6 +477,9 @@ def build_reader(root,sdk,revision,runtime,build):
     from whole_film_proof import CONFIG
     paths={"CMAKE_HOME_DIRECTORY":sdk,"CMAKE_TOOLCHAIN_FILE":sdk/TOOLCHAIN_FILE}
     _cache(runtime,CONFIG,paths)
+    dxc=Path(_cache_entries(runtime,{"NW_DXC_EXECUTABLE"},"reader-cache-binding").get("NW_DXC_EXECUTABLE",""))
+    need(dxc.is_absolute() and dxc.is_file() and sha(dxc.read_bytes())==FIXED_DXC_EXE,
+         "fixed header DXC does not match the independently qualified producer")
     need(not build.exists(),"stock reader build path is not fresh")
     _tool(["cmake","--build",str(runtime),"--target","nw_offline_shaders","nw_offline_display_shader",
            "--parallel","2"],sdk,180)
@@ -560,7 +563,8 @@ def _checked_session(body,ticks,digest):
     need(type(rows) is list and len(rows)==len(ticks),"incorrect readback count")
     frames={}
     for tick,row in zip(ticks,rows,strict=True):
-        need(type(row) is dict and set(row)=={"tick","cue","bytes","sha256","samples"} and
+        need(type(row) is dict and set(row)=={"tick","cue","bytes","sha256","finite_opaque_pixels","samples"} and
+             _integer(row["finite_opaque_pixels"],WIDTH*HEIGHT,WIDTH*HEIGHT) and
              _exact(row["tick"])==_exact(tick) and _exact(row["cue"])==_exact(_occurrence(tick)) and
              row["bytes"]==FRAME_BYTES and _sha(row["sha256"]) and type(row["samples"]) is list and
              len(row["samples"])==len(POINTS),"invalid sample frame coverage or occurrence")
@@ -575,6 +579,29 @@ def _checked_session(body,ticks,digest):
             values[p]=color
         frames[tick]=(values,row["sha256"])
     return Capture(frames,adapter,True)
+
+
+def _scan_rgba32f(stream,width,height,points):
+    """Hash and check the same bounded stream; keep only the frozen sample words."""
+    pixel=struct.Struct("<4f")
+    count=width*height
+    words={}
+    digest=hashlib.sha256()
+    for start in range(0,count,65536):
+        n=min(65536,count-start)  # at most 1 MiB scratch
+        block=stream.read(n*pixel.size)
+        need(len(block)==n*pixel.size,"incomplete stock RGBA32F")
+        digest.update(block)
+        for r,g,b,a in pixel.iter_unpack(block):
+            if a!=1.0 or not (math.isfinite(r) and math.isfinite(g) and math.isfinite(b)):
+                raise ValueError("full-frame RGBA32F is nonfinite or not opaque")
+        for x,y in points:
+            offset=y*width+x-start
+            if 0<=offset<n:
+                words[x,y]=list(struct.unpack_from("<4I",block,offset*pixel.size))
+    need(not stream.read(1) and len(words)==len(points),"unexpected RGBA32F extent")
+    return {"sha256":digest.hexdigest(),"finite_opaque_pixels":count,
+            "samples":[[x,y,words[x,y]] for x,y in points]}
 
 
 def _collect_session(reader,nwp,digest,ticks,folder):
@@ -600,14 +627,8 @@ def _collect_session(reader,nwp,digest,ticks,folder):
         p=folder/f"tick_{tick}.rgba32f"
         need(p.is_file() and not p.is_symlink() and p.stat().st_size==FRAME_BYTES,"incomplete stock RGBA32F")
         with p.open("rb") as f:
-            points=[]
-            for x,y in POINTS:
-                f.seek(16*(y*WIDTH+x))
-                points.append([x,y,list(struct.unpack("<4I",f.read(16)))])
-            f.seek(0)
-            frame_sha=hashlib.file_digest(f,"sha256").hexdigest()
-        body["captures"].append({"tick":tick,"cue":_occurrence(tick),"bytes":FRAME_BYTES,
-                                 "sha256":frame_sha,"samples":points})
+            measured=_scan_rgba32f(f,WIDTH,HEIGHT,POINTS)
+        body["captures"].append({"tick":tick,"cue":_occurrence(tick),"bytes":FRAME_BYTES,**measured})
     _checked_session(body,ticks,digest)
     return body
 
@@ -623,6 +644,7 @@ def _session_proof(body,digest):
     verified["q8"]={str(t):list(code) for t,code in verified["q8"].items()}
     return {**verified,"adapter":adapter,
             "adapter_label":"Microsoft WARP" if warp else "observed Windows D3D12 adapter",
+            "producer_checked_finite_opaque_pixels":WIDTH*HEIGHT*(len(SEQUENCE)+len(RETURNS)),
             "capture_bytes_total":FRAME_BYTES*(len(SEQUENCE)+len(RETURNS)),
             "capture_bytes_peak":FRAME_BYTES*len(SEQUENCE)}
 
@@ -648,7 +670,7 @@ def capture(reader,reader_sha,raw,nwp_sha,work):
 
 
 def base_receipt(ident):
-    return {"version":1,"role":ROLE,"job":JOB,"identity":ident}
+    return {"version":2,"role":ROLE,"job":JOB,"identity":ident}
 
 
 def ordinary_identity(zip_sha,image,fields):
@@ -666,6 +688,41 @@ def _reader_record(files,closure,cfg,elapsed_ms,inbox):
     return {"source_closure":closure,"toolchain":cfg,"cmake":BUILD_SETTINGS,"inbox_imports":inbox,
             "outputs":{p:{"bytes":len(b),"sha256":sha(b)} for p,b in sorted(files.items())},
             "build_elapsed_ms":elapsed_ms}
+
+
+# Separate Windows release-template artifact 16107704852, not the joint
+# envelope. See the fixture README for provenance / requalification. These
+# two fixed programs have no includes. Qualify changes to their inputs from
+# the ordinary template, not by accepting new self-reported header hashes.
+FIXED_HEADER_INPUTS="1268e63b633d74846a4118f4e63079aeb8a0e35ba4acab56730bc4d5f7e0e272"
+FIXED_HEADER_SHA={
+    "generated/compute_fixture_dxil.h":"dd2020d6b7422d91f55f1d48e77b50c2ec65631b0efee3f7457634b8d663dc13",
+    "generated/display_fixture_dxil.h":"6ed54148a54c84145313c3c8fe56e903c356066d7679473d932f40bcbf6abb08",
+}
+FIXED_DXC_EXE="a0ea17e77bca8eaf8d5da7758c9821db478c066d5ebcc6cdc5ca20f838200b5a"
+
+
+def _fixed_header_inputs(root,revision):
+    def source(path):
+        return rs.git(root,"show",revision+":"+path)
+    recipe={p:sha(source(p)) for p in ("shaders/compute_fixture.hlsl","shaders/display_fixture.hlsl",
+                                        "cmake/CompileShaders.cmake","tools/offline_shader_pack.py")}
+    # Include the target/entry/profile/symbol declarations, not other films
+    # or unrelated targets in the root CMake file. An unknown shape fails closed.
+    calls=re.findall(rb"(?m)^nw_add_offline_compute_shader\(\n[ \t]+(?:nw_offline_shaders|nw_offline_display_shader)\n[^()]*?^\)",
+                     source("CMakeLists.txt"))
+    need(len(calls)==2,"unknown fixed reader header target definitions")
+    recipe["fixed-targets"]=sha(b"\n".join(calls))
+    recipe["dxc"]=rs.load(source("benchmarks/toolchain-manifest.v1.json"))["pinned_dependencies"]["dxc_version"]
+    recipe["dxc_archive"]=rs.load(source("tools/nw01/toolchain-sources.json"))["dxc"]
+    return sha(_exact(recipe).encode())
+
+
+def _verify_fixed_headers(root,revision,files):
+    need(_fixed_header_inputs(root,revision)==FIXED_HEADER_INPUTS,
+         "fixed reader header recipe differs from independently qualified shipping inputs")
+    need(all(sha(files[name])==digest for name,digest in FIXED_HEADER_SHA.items()),
+         "fixed reader header differs from the independently qualified Windows release template")
 
 
 def _verify_overlay(root,revision,files,work):
@@ -735,6 +792,7 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
                     configure_header_runtime(shipping,sdk,ordinary_runtime,runtime,dxc)
                 files,closure,_=build_reader(root,shipping,ident["source"],runtime,build)
                 elapsed_ms=(time.monotonic_ns()-started)//1_000_000
+                _verify_fixed_headers(root,ident["source"],files)
                 _verify_overlay(root,ident["source"],files,private/"verify-overlay")
                 reader=build/READER
                 reader_record=_reader_record(files,closure,cfg,elapsed_ms,windows_imports(reader))
@@ -794,6 +852,7 @@ def verify(root,ident,cfg,archive,frozen,raw,anchor,work):
     record=body["reader"]
     need(type(record) is dict and _integer(record.get("build_elapsed_ms"),0,2**32-1) and
          set(files)=={READER,*DERIVED},"incomplete bounded stock reader proof")
+    _verify_fixed_headers(root,ident["source"],files)
     _verify_overlay(root,ident["source"],files,work/"verify-overlay")
     reader=work/READER
     reader.write_bytes(files[READER])

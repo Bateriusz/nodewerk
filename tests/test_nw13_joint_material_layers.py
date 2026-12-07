@@ -74,26 +74,100 @@ def test_portable_cpu_color_controls_keep_numeric_headroom_and_depth():
         proof.compare_pixels(wrong)
 
 
-def test_linked_edit_reaches_both_cues_but_not_ordinary_scene_or_clock(tmp_path):
+def _feature_edit(original,feature):
+    changed=json.loads(original)
+    if feature=="projected_surface":
+        keys=changed[feature]["materials"]["plaster"]["layers"][0]["phase_track"]["keys"]
+        keys[1]["value"][1]=.625
+    else:
+        changed[feature]["layers"][0]["base_rgb_q16"][0]+=256
+    return json.dumps(changed,sort_keys=True,separators=(",",":"))
+
+
+def _studio_save_reopen(child,raw):
+    session=editor.GraphEditorSession.open(child)
+    update=session.set_parameter("film","production",[raw])
+    assert update.valid
+    session.save(child)
+    reopened=editor.GraphEditorSession.open(child)
+    assert reopened.semantic_digest==update.semantic_digest
+    assert reopened.node("film").params["production"]==[raw]
+
+
+@pytest.mark.parametrize("feature",["projected_surface","screen_layers"])
+def test_linked_edit_reaches_both_cues_but_not_ordinary_scene_or_clock(tmp_path,feature):
     project=tmp_path/"joint"
     shutil.copytree(FIXTURE,project)
     master=project/"joint-material-layers.nwgraph"
     original,before=program(master)
     knob=project/"both.nwgraph"
-    session=editor.GraphEditorSession.open(knob)
-    production=json.loads(session.node("film").params["production"][0])
-    production["screen_layers"]["layers"][0]["base_rgb_q16"][0]+=256
-    update=session.set_parameter("film","production",[json.dumps(production,sort_keys=True,separators=(",",":"))])
-    assert update.valid
-    session.save(knob)
-    assert editor.GraphEditorSession.open(knob).semantic_digest==update.semantic_digest
-
+    source=editor.GraphEditorSession.open(knob).node("film").params["production"][0]
+    initial_files={p.name:p.read_bytes() for p in project.iterdir()}
+    _studio_save_reopen(knob,_feature_edit(source,feature))
     edited,after=program(master)
     assert before[:5]==after[:5] and original.score==edited.score
     assert [i for i,(a,b) in enumerate(zip(before[5],after[5],strict=True)) if a.hlsl!=b.hlsl]==[9,10,11,15,16,17]
     assert edited.clips[3].sources==edited.clips[5].sources!=original.clips[3].sources
+    other="screen_layers" if feature=="projected_surface" else "projected_surface"
+    changed=editor.GraphEditorSession.open(knob).node("film").params["production"][0]
+    assert json.loads(changed)[other]==json.loads(source)[other]
+    assert {p.name for p in project.iterdir() if p.read_bytes()!=initial_files[p.name]}=={knob.name}
     with pytest.raises(ValueError,match="feature data differs"):
         proof.check_sources(edited)
+    _studio_save_reopen(knob,source)
+    assert {p.name:p.read_bytes() for p in project.iterdir()}==initial_files
+    assert program(master)[1]==before
+
+
+def check_studio_edits_restore_ordinary_joint_export(tmp_path,dxc):
+    """Called by the existing pinned Windows film shader qualification matrix."""
+    import os
+    import nodewerkc
+    import nwp_package
+    project=tmp_path/"editable"
+    shutil.copytree(FIXTURE,project)
+    child=project/"both.nwgraph"
+    master=project/"joint-material-layers.nwgraph"
+    source=editor.GraphEditorSession.open(child).node("film").params["production"][0]
+    def export(label):
+        dest=tmp_path/(label+".nwp")
+        args=["export",str(master),str(dest),"--dxc",dxc,"--cache-dir",str(tmp_path/"cache")]
+        if os.name!="nt":
+            args.append("--allow-unpinned-dxc")
+        assert nodewerkc.main(args)==0
+        return dest.read_bytes()
+    base=export("base")
+    package=nwp_package.decode_package(base,allow_dev=os.name!="nt")
+    for feature in ("projected_surface","screen_layers"):
+        _studio_save_reopen(child,_feature_edit(source,feature))
+        raw=export(feature)
+        edited=nwp_package.decode_package(raw,allow_dev=os.name!="nt")
+        assert edited.parameters==package.parameters and edited.frame==package.frame
+        assert edited.audio_song==package.audio_song and edited.resources==package.resources
+        assert [a.shader_id for a,b in zip(edited.shaders,package.shaders,strict=True) if a.blob!=b.blob]==[10,16]
+        _studio_save_reopen(child,source)
+        assert export("restored-"+feature)==base
+
+
+def test_full_frame_sanity_covers_off_grid_pixels_across_chunk_boundary():
+    import io
+    import struct
+    width,height=257,256
+    points=((0,0),(1,255))
+    pixel=struct.pack("<4f",-3.0,.25,2.0,1.0) # finite HDR is allowed
+    raw=pixel*(width*height)
+    good=proof._scan_rgba32f(io.BytesIO(raw),width,height,points)
+    assert good=={"sha256":sha256(raw).hexdigest(),"finite_opaque_pixels":width*height,
+                  "samples":[[x,y,list(struct.unpack("<4I",pixel))] for x,y in points]}
+    for index,channel,word in ((23,0,0x7f800000),(65536,1,0x7fc00000),
+                               (width*height-1,2,0xff800000),(65537,3,0x3f7fffff)):
+        bad=bytearray(raw)
+        struct.pack_into("<I",bad,index*16+channel*4,word)
+        with pytest.raises(ValueError,match="full-frame RGBA32F"):
+            proof._scan_rgba32f(io.BytesIO(bad),width,height,points)
+    for wrong in (raw[:-16],raw+b"X"):
+        with pytest.raises(ValueError,match="RGBA32F"):
+            proof._scan_rgba32f(io.BytesIO(wrong),width,height,points)
 
 
 def _sessions(digest,*,is_software=False):
@@ -123,7 +197,7 @@ def _sessions(digest,*,is_software=False):
         events.extend({"event":"rendered","ok":True,"tick":t,"capture":True,"stats":True,"exit_code":0} for t in ticks)
         events.append({"event":"shutdown","ok":True,"fence_retired":True,"session_renders":len(ticks)})
         rows=[{"tick":t,"cue":proof._occurrence(t),"bytes":proof.FRAME_BYTES,"sha256":raw[t][1],
-               "samples":raw[t][0]} for t in ticks]
+               "samples":raw[t][0],"finite_opaque_pixels":proof.WIDTH*proof.HEIGHT} for t in ticks]
         results.append({"elapsed_ms":50,"events":events,"captures":rows,"stats":{
             **adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":digest,
             "session_renders":len(ticks),"width":proof.WIDTH,"height":proof.HEIGHT}})
@@ -139,6 +213,11 @@ def test_stock_events_words_and_actual_observed_adapter_gate():
     assert good["adapter_label"]=="observed Windows D3D12 adapter"
     assert good["capture_bytes_total"]==398131200
     assert good["capture_bytes_peak"]==331776000
+    assert good["producer_checked_finite_opaque_pixels"]==24883200
+    missing=copy.deepcopy(stock)
+    missing[0]["captures"][0]["finite_opaque_pixels"]-=1
+    with pytest.raises(ValueError,match="coverage or occurrence"):
+        proof._session_proof(missing,digest)
     software=copy.deepcopy(stock)
     for case in software:
         case["events"][0]["adapter_is_software"]=case["stats"]["adapter_is_software"]=True
@@ -207,6 +286,11 @@ def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,m
     closure={"files":1,"sha256":"d"*64}
     cfg={"toolchain_manifest_sha256":"e"*64}
     files={proof.READER:b"frozen reader binary",**{k:k.encode() for k in proof.DERIVED}}
+    # Stand-ins for the independently pinned Windows template outputs in
+    # this synthetic envelope. Never derive the pins from the candidate in run().
+    monkeypatch.setattr(proof,"FIXED_HEADER_SHA",{name:sha256(name.encode()).hexdigest()
+                       for name in proof.FIXED_HEADER_SHA})
+    monkeypatch.setattr(proof,"_fixed_header_inputs",lambda root,rev:proof.FIXED_HEADER_INPUTS)
     sessions=_sessions(frozen["package_sha256"])
     envelope={**proof.base_receipt(identity),"outcome":"passed","ordinary":frozen,
               "reader":proof._reader_record(files,closure,cfg,30,["d3d12.dll"]),"source_anchor":anchor,
@@ -257,6 +341,22 @@ def test_separate_proof_same_attempt_same_reader_and_ordinary_package(tmp_path,m
     other=copy.deepcopy(envelope);other["observations"]["q8"]["600"][0]^=1
     with pytest.raises(ValueError,match="altered native observations"):
         run(12,other,files)
+    for i,name in enumerate(proof.FIXED_HEADER_SHA,13):
+        stale={**files,name:files[name]+b" stale header"}
+        other=copy.deepcopy(envelope)
+        other["reader"]=proof._reader_record(stale,closure,cfg,30,["d3d12.dll"])
+        with pytest.raises(ValueError,match="independently qualified Windows release template"):
+            run(i,other,stale)
+
+
+def test_fixed_header_inputs_use_exact_shipping_rules_not_the_envelope(monkeypatch):
+    assert proof._fixed_header_inputs(ROOT,"HEAD")==proof.FIXED_HEADER_INPUTS
+    git=proof.rs.git
+    path="HEAD:shaders/display_fixture.hlsl"
+    monkeypatch.setattr(proof.rs,"git",lambda root,cmd,arg: git(root,cmd,arg)+(b"// changed" if arg==path else b""))
+    assert proof._fixed_header_inputs(ROOT,"HEAD")!=proof.FIXED_HEADER_INPUTS
+    with pytest.raises(ValueError,match="independently qualified shipping inputs"):
+        proof._verify_fixed_headers(ROOT,"HEAD",{})
 
 
 @pytest.mark.parametrize("failure,reason",[
