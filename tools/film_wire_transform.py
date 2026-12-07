@@ -11,6 +11,7 @@ from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from fractions import Fraction
 from functools import lru_cache
 import math
+import struct
 
 from film_wire_numeric import fp32, usable_scale
 
@@ -165,6 +166,8 @@ def portable_live_segments(scene):
             precise[obj.id]=local
             jumps[obj.id]=jump
 
+    def wire_bytes(rows):
+        return struct.pack("<16f",*(value for row in rows for value in row))
     records={}
     for identifier,matrix in precise.items():
         try:
@@ -173,7 +176,8 @@ def portable_live_segments(scene):
                 raise ValueError("nonfinite stored inverse")
         except (ArithmeticError, ValueError) as error:
             raise ValueError(f"film object {identifier}: cannot pack portable static segment ({error})") from error
-        if identifier in world and (jumps[identifier] is not None or packed != world[identifier]):
+        if identifier in world and (jumps[identifier] is not None or
+                                    wire_bytes(packed)!=wire_bytes(world[identifier])):
             raise ValueError(f"film object {identifier}: isolated and live portable transforms disagree")
         records[identifier]=jumps[identifier],packed
     return records

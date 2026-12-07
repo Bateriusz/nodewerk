@@ -695,3 +695,49 @@ def test_sweep_affine_fail_closed_and_norm_certificate_threshold():
                        for bound,row in zip(proof.bounds,rows,strict=True))
     with pytest.raises(ValueError,match="lacks rounding error"):
         affine.certify_preimage(mat,(z,z,z),local,exact_inverse_norm=1)
+
+
+def test_live_segments_isolated_overlap_requires_exact_signed_bytes():
+    obj=scene.SceneObject("root","geom","mat",None)
+    src=SimpleNamespace(objects={obj.id:obj})
+    proof=wire.portable_live_segments(src)
+    rows=list(proof[obj.id][1])
+    rows[0]=(rows[0][0],-0.,*rows[0][2:])
+    src.film_portable_transforms={obj.id:tuple(rows)}
+    # Tuple float equality would falsely describe these two rows as identical.
+    assert proof[obj.id][1]==tuple(rows)
+    with pytest.raises(ValueError,match="isolated and live portable transforms disagree"):
+        wire.portable_live_segments(src)
+
+
+def test_sweep_proof_work_is_key_sized_and_checks_each_boundary():
+    I=sweep.Interval
+    z=I.point(0)
+    one=I.point(1)
+    mat=((one,z,z),(z,one,z),(z,z,one))
+    visited=[]
+    def candidate(a,b):
+        visited.append((a,b))
+        if (a,b)==(2,7):
+            return None
+        return affine.certify_preimage(mat,(z,z,z),(I(a,b),I(-1,1),I(0,0)))
+    end=(1<<32)-1
+    work=affine.SweepWork.for_scene(3,5)
+    result=affine.swept_preimage("edge",end,[1,1,8,end],3,work,candidate)
+    assert result==(I(0,end),I(-1,1),I(0,0))
+    assert visited==[(0,0),(1,1),(2,7),(2,4),(5,7),(8,8),(9,end-1),(end,end)]
+    assert work.intervals==8 and work.chain_visits==24
+    assert work.remaining==64*(3+5+1)-32
+
+
+def test_sweep_proof_stops_at_bound_or_unproved_singleton():
+    tried=[]
+    def incomplete(a,b):
+        tried.append((a,b))
+        return None
+    work=affine.SweepWork(7)
+    with pytest.raises(affine.SweepIncomplete,match=r"prop at ticks 0\.\.7.*work exhausted"):
+        affine.swept_preimage("prop",15,[],3,work,incomplete)
+    assert tried==[(0,15)]
+    with pytest.raises(affine.SweepIncomplete,match=r"prop at ticks 0\.\.0.*no enclosing certificate"):
+        affine.swept_preimage("prop",0,[],1,affine.SweepWork.for_scene(1,0),incomplete)

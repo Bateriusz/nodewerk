@@ -115,3 +115,61 @@ def certify_preimage(matrix,offset,local_support,*,exact_inverse_norm=None,round
     intervals=tuple(zip(*(box for _,box in candidates),strict=True))
     result=tuple(Interval(max(i.low for i in axis),min(i.high for i in axis)) for axis in intervals)
     return AffineCertificate(result,tuple(name for name,_ in candidates),rho,d)
+
+@dataclass(slots=True)
+class SweepWork:
+    remaining: int
+    intervals: int = 0
+    chain_visits: int = 0
+
+    @classmethod
+    def for_scene(cls,object_count,key_count):
+        if object_count < 1 or key_count < 0:
+            raise ValueError("portable sweep needs admitted record counts")
+        return cls(64*(object_count+key_count+1))
+
+
+class SweepIncomplete(ValueError):
+    """The authoring proof is incomplete, not evidence that the scene is unsafe."""
+
+
+def swept_preimage(identifier,last,keys,chain_length,work,prove):
+    """Union certified spans, never iterate the presentation clock.
+
+    `last` and `keys` are already verified packed action ticks; `keys` includes
+    all controls of the compressed shader chain. `prove(a,b)` must return a
+    certificate for the *closed integer* span or None when subdivision is
+    needed. Time is not a work criterion and no unchecked result is emitted.
+    The same work ledger is shared by all leaves of a scene.
+    """
+    if not 0 <= last < 1 << 32 or chain_length < 1:
+        raise ValueError("portable sweep needs validated action ticks and chain")
+    # At inner keys, HLSL trackAt can still evaluate the preceding interval;
+    # either side of tick+1 may use a different key pair or step value.
+    boundaries={0,last+1}
+    for key in keys:
+        if not 0 <= key <= last:
+            raise ValueError("portable sweep key outside validated action domain")
+        boundaries.update((key,key+1))
+    cuts=sorted(boundaries)
+    pending=list(reversed([(a,b-1) for a,b in zip(cuts,cuts[1:])]))
+    result=None
+    while pending:
+        a,b=pending.pop()
+        charge=1+chain_length
+        if work.remaining<charge:
+            raise SweepIncomplete(f"film object {identifier} at ticks {a}..{b}: incomplete portable sweep proof (work exhausted)")
+        work.remaining-=charge
+        work.intervals+=1
+        work.chain_visits+=chain_length
+        proof=prove(a,b)
+        if proof is not None:
+            result=proof.bounds if result is None else tuple(
+                Interval(min(p.low,q.low),max(p.high,q.high))
+                for p,q in zip(result,proof.bounds,strict=True))
+        elif a==b:
+            raise SweepIncomplete(f"film object {identifier} at ticks {a}..{b}: incomplete portable sweep proof (no enclosing certificate)")
+        else:
+            mid=(a+b)//2
+            pending.extend(((mid+1,b),(a,mid)))
+    return result
