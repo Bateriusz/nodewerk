@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "children": [
+    "breakout.nwgraph",
+    "facade.nwgraph",
+    "greet-02.nwgraph",
+    "greet-03.nwgraph",
+    "greet-06.nwgraph",
+    "parking-01.nwgraph",
+    "release.nwgraph",
+    "rise.nwgraph",
+    "stairs.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1"
+  ],
+  "evidence": [],
+  "score": {
+    "source": "silent-clock.song.json",
+    "sha256": "370a6ea968b9e668e01eb4c051e917f0d30b18fe7c4dea674772131960e874e8"
+  }
+}

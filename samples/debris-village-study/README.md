@@ -1,7 +1,7 @@
 # NW-42 village to parking: stock nine-shot study
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
-`village-study.nwgraph` in Nodewerk Studio. The linked scene documents
+`debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph` and `parking-01.nwgraph` are ordinary saved Common
@@ -317,25 +317,38 @@ the stock geometry, motion, post and compositing that serve the actual
 source need; log and isolate only demonstrated missing contracts.
 Then continue the remaining groups at real event boundaries. Keep a single authoritative editable parent and identify a
 procedural score with rights cleared separately from source/capture material.
-Before a production PR, record a reviewed, ordinary delivery enrollment
-for the exact source and score, reusing the existing Windows producer and
-independent artifact verifier. The current unregistered-study path rejects
-publication; no hidden path, new lane or required-check waiver is proposed.
-Only claim native/RTX playback or fidelity after the corresponding evidence.
+The draft is now enrolled under the [version 2 editable film delivery contract](../../docs/ci/editable-release-samples.md)
+introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
+([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
+The canonical master basename follows the sample slug, and `delivery.json`
+declares all nine linked graphs and the existing silent 48 kHz score.
+The declared NWAS SHA-256 is the same as the master's score node:
+`370a6ea968b9e668e01eb4c051e917f0d30b18fe7c4dea674772131960e874e8`.
+The connected clip duration and source score endpoint are both 2,350,324 ticks.
+No authored camera, scene, audio or master-graph bytes changed during
+enrollment. The ordinary Windows producer and independent Linux archive
+verifier must still establish exact-head compilation and qualification.
+A technically qualified partial study is not the final soundtrack, the
+complete remake, physical RTX playback, release promotion or owner acceptance.
 
-From an appropriately provisioned Windows release developer shell at the
-repository root, the **normal** manual build is:
+From an appropriately provisioned Windows release developer shell, use
+`build.ps1` from the sample directory (or set `NODEWERK_SDK_ROOT` to a
+compatible SDK when editing the extracted archive). From the repository
+root, the equivalent **normal** manual build is:
 
 ```powershell
-$graph = 'samples/debris-village-study/village-study.nwgraph'
+$graph = 'samples/debris-village-study/debris-village-study.nwgraph'
 python tools/nodewerkc.py validate $graph
 python tools/nodewerkc.py export $graph out/debris-village-study.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
 & .\out\debris-village-study.exe --verify-assets
 & .\out\debris-village-study.exe --verify-transport
 ```
 
-Check each exit status before the next step. For Linux verification export
-to `.nwp` with the appropriate Linux DXC instead. The observed proof was
-the latter on a Linux development toolchain, not native playback or a
-Windows shipping archive. This is not enrolled in the three-sample
-delivery lane. No publication or merges are implied.
+Check each exit status before the next step; the supplied `build.ps1`
+does this automatically and reports the resulting EXE hash. For Linux
+verification export to `.nwp` with the appropriate Linux DXC instead.
+The earlier observed proof was on a Linux development toolchain, not
+native playback or a Windows shipping archive. New hosted results must
+be bound to the exact migrated head and verified artifact. The
+`silent-clock.song.json` remains a zero-gain technical clock, not a
+soundtrack or an acceptance decision. This draft remains open.

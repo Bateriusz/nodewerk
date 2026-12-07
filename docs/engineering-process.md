@@ -81,7 +81,7 @@ not merely because a change is high-risk.
 | **1. Intake** | Coordinator; owner decides material scope | Goal, exclusions, risk route, compatibility and acceptance claims; dependencies/current main; what is intentionally unchanged. Distinguish a verified defect, necessary reusable capability, and discretionary product or creative request. For a relevant recurrence, link known prior or parallel manifestations. |
 | **2. Investigate** | Author | Pin a failing or comparison source, consumer and smallest trace with an honest boundary. Show expected versus actual; mark unknown cause or missing evidence. Consult relevant audit, RCA/design and contract records and check analogous consumers before treating a symptom as isolated. Count recurrence across work boundaries. |
 | **3. Design** | Author; independent Astra and Sol for high risk; coordinator owns readiness | Compare the stock route and the smallest reusable change. Describe source authority, compatibility/fallback, wire versus runtime semantics, resource/cost impact, negative coverage and exit criteria. For high risk, capture both independent verdicts and resolved material objections; record the coordinator’s readiness decision before delegating full implementation. |
-| **4. Implement** | Author | Use the standard editable source/compile path; preserve other route behavior and already approved content. Verify working/index bytes and scope, and publish the commit and English checkpoint in the PR before review. No review of unpublished local changes counts. |
+| **4. Implement** | Author publishes; coordinator verifies | Use the standard editable source/compile path and preserve other routes and approved content. Verify scope and working/index bytes. [Publish the first coherent increment as a Draft PR](#publishing-implementation) and continue there. No review of unpublished local changes counts. |
 | **5. Review and repair** | Two independent reviewers; author owns repairs | Each reviewer records exact head/scope, elapsed work, evidence, P1/P2 or approval, and untested claims. Review system interfaces, affected neighboring paths, negative coverage and artifact meaning, not only edited lines. Publish repairs first; any new head resets approvals for merge. |
 | **6. Validate** | Author and coordinator; owner/physical operator as needed | Observe actual applicable successful jobs; bind the correct head and tested merge/tree, toolchain, inputs, run+attempt and artifact/receipt. Separate functional, parity, performance and artistic evidence. Obtain exact physical or owner acceptance only where needed. |
 | **7. Integrate and close** | Coordinator; owner holds authority | Verify current base/head, effective authorizations, required exact evidence and requested state immediately before action. Use normal integration, verify main and issue state afterwards, and record residual risks and pending acceptance. “Leave open” is not merge permission. Record any authorized [task-specific deferral](#task-specific-acceptance-exceptions). |
@@ -95,6 +95,41 @@ or merge a qualified support dependency need not be re-confirmed at every
 small fix. It does not cover material product expansion, unresolved rights,
 or a principal PR when the owner reserved acceptance. Log discretionary
 choices as such. Only the owner can adopt this process.
+
+### Publishing implementation
+
+As soon as the first coherent, substantive, authorized implementation increment
+exists, the author must commit it to the task branch, publish it, and immediately
+open a Draft PR linked to the issue. This applies to code and to documentation,
+including a change that fits in one commit. Keep applicable prepublication
+checks. Do not wait for the rest of the implementation, tests, CI, validation,
+final review, or another task. The coordinator verifies the actual PR link,
+published head and inspectable diff, including for delegated work.
+
+Publish independent tasks separately. Link a genuine shared prerequisite to
+its own issue or PR, identify what depends on it, and continue unaffected work.
+If there is no PR yet, report which applies: investigation or design is in
+progress; there is no coherent implementation yet; or publication is blocked.
+State the next action. If a branch was published but PR creation failed, report
+the verified branch and the actual blocker, not a PR. Follow the existing
+[escalation rules](#stop-narrow-or-escalate). Never publish an empty,
+placeholder-only, unsafe or unauthorized change to show activity. A reversible
+High design spike is not full implementation and does not bypass readiness.
+
+Push later meaningful commits to the same PR. Use concise English PR
+checkpoints for the exact published head, delivered scope, remaining work,
+validation status and any blocker. Keep implementation discussion, code review,
+repairs, tests and validation evidence in the PR. Reserve issue comments for
+scope and design decisions, required investigation or design review, dependencies,
+real blockers and links to PRs. Published code or documentation demonstrates
+implementation progress; comments, analyses and completed delegations do not.
+
+A draft makes work inspectable, not ready, approved, validated or authorized
+to merge. Mark it ready for review once the intended implementation is
+complete and the existing review-entry conditions are met. Pending or failed
+CI does not delay opening the draft or become a pass. Follow normal CI routing
+and cost rules; do not launch unnecessary full runs just to report progress.
+All existing design, review, validation, adoption and merge gates still apply.
 
 ## Coordinator decision before full high-risk implementation
 
