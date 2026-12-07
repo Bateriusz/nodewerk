@@ -13,7 +13,8 @@ import subprocess
 FIXTURE = "chromatic-transit"
 MEDIA_FIXTURE = "chromatic-media"
 SOLID_SURFACE_FIXTURE = "solid-surface"
-FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE}
+SCREEN_LAYERS_FIXTURE = "screen-layers"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, SCREEN_LAYERS_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
