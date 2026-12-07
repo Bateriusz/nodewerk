@@ -82,3 +82,11 @@ def test_real_keyed_screen_layers_cpu_order_coverage_and_reentry():
             for j in range(9):
                 assert after[4*j:4*j+3]==pytest.approx(oracle(before[4*j:4*j+3],959+j%3,tick,bool(i)),abs=1e-12)
     assert renderers[1].sample(600,region)==renderers[1].sample(600,region)
+
+
+def test_studio_key_edit_restore_changes_both_reachable_primaries(tmp_path):
+    import screen_layer_edit_proof as proof
+
+    report = proof.prove(tmp_path)
+    assert report["scope"] == "source only" and not report["package_sha256"]
+    assert report["changed_shader_slots"] == [4, 13]
