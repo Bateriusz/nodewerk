@@ -14,7 +14,7 @@ ordinary change planner, product matrix and CI verdict remain authoritative.
 
 ## Opt in with an actual editable project
 
-Three sample identities may enroll: `samples/galloping-horse/`,
+Three existing v1 sample identities may enroll: `samples/galloping-horse/`,
 `samples/black-hole-gargantua/`, `samples/in-walks-barbarella/`. An absent
 directory is not enrolled and never creates a selected role. A partial,
 unknown, unregistered or wholly removed runnable fails closed. Removing a previously declared local peer is allowed only if its authenticated base Git tree proves the same still-enrolled owner; the changed sample must still build. Commit the actual files
@@ -25,16 +25,45 @@ and `delivery.json` in the same sample PR. Example:
  "tools":["build.ps1","project.py"],"evidence":["evidence/motion.gif","evidence/capture.json"]}
 ```
 
+Four additional explicitly authorized roots may opt into version 2:
+`samples/theta/`, `samples/nw45-stairwell/`,
+`samples/debris-village-study/`, and `samples/candytron/`.
+Use the same role fields but set `"version":2` and add
+`"score":{"source":"local.song.json","sha256":"<lowercase NWAS SHA-256>"}`.
+The score is an ordinary editable `nw13.instrument-sequence` version 2
+with explicit integer 48000 Hz clock and duration; no external control
+peers or legacy trajectory format on this route. Compile its exact source
+with the ordinary compiler, put the actual compiled NWAS digest in both
+the parent score node and enrollment, and keep score and connected visual
+end identical (no silent coda). The digest may change with authored content;
+this qualifies technical identity, not final music, release or art approval.
+V1 and v2 authority are disjoint, and the original three approved score
+identities and all fixtures retain their v1 contracts. Unknown/partial roots
+still fail closed. For ordinary PRs the authenticated actual base catalog
+must retain every previously enrolled v2 root in the tested merge, even if
+the changed-path diff is unavailable. An ancestry or base-catalog failure
+fails planning, not comprehensive fallback. A main snapshot is not proof
+of historic continuity; retirement is a separate authorized operation.
+The existing NWP audio section limit is checked before materializing
+unrepresentable repeated notes and before encoding, in preflight, ordinary
+export and independent readback. The counted repeat plan and normalized
+instrument, bus and automation metadata select the same exact header, row
+and curve sizes as the encoder; the encoder still independently checks
+the normalized sequence and resulting byte length. This is a package wire
+bound, not an artistic duration/event cap; standalone audio defaults remain
+unchanged.
+
 The parent is always `<slug>.nwgraph`. List every other sample-owned file in
 its appropriate role. Only the two exact repository metadata files
 `.gitattributes` and `.gitignore` have implicit metadata roles. Use simple
 portable names, no traversal, case collisions, wildcards, links or
 executables. A role is not a license to include recordings or external art:
 evidence may contain only original, authorized project captures/receipts.
-Do not place audio source media in the project or evidence. The score is
+Do not place audio source media in the project or evidence. For v1 production samples the score is
 compiled strictly from its existing NW-24, NW-25 or NW-26 approved authoring
-manifest and exact numbered control peers; never add a duplicate recording
-or committed build product. Contributors align the manifest with the edited
+manifest and exact numbered control peers. For v2 it is compiled from the
+declared local score sibling; never add a duplicate recording or committed
+build product. Contributors align the manifest with the edited
 graph. An unused/fabricated dependency as well as a missing peer fails the
 standard composer read-set comparison. The shipping job **never calls sample
 Python/PowerShell helpers**; they are editable documentation/source only.

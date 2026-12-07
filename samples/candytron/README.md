@@ -27,6 +27,32 @@ CLI, and verified with a reversible child edit. The 20-cue increment has only
 source/structure and timing checks; compiler, Studio round-trip, CPU/native
 render and physical RTX validation have not been performed for it.
 
+The documented Windows helper uses only the ordinary compiler and stock
+player checks; pass the SDK root and a build directory outside the editable
+kit. From the repository root in the pinned Windows developer environment:
+
+```powershell
+.\samples\candytron\build.ps1 -SdkRoot . -OutputDirectory .\out\candytron
+```
+
+The generated `candytron.exe` and its export receipt are not checked into
+source. The offline asset/transport checks do not prove physical playback.
+
+## CI enrollment
+
+`delivery.json` opts into the shared
+[version 2 sample-local score contract](../../docs/ci/editable-release-samples.md)
+introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126).
+It declares the exact fourteen linked scene peers, this README, the build
+helper and the local marker score. The declared NWAS digest matches the
+master score node; the score and connected visual endpoint are both
+4,712,621 ticks. When editing the score, regenerate its compiled NWAS
+digest and keep both declarations and the connected endpoint in sync.
+The standard existing lane independently verifies source, score, package
+and ZIP; no sample helper is executed by CI. Enrollment is not qualified
+delivery, final music approval, visual acceptance or release promotion.
+The migration leaves all prior graph and score blobs unchanged.
+
 ## Known gaps
 
 - Only bounded environment geometry, camera/light roles and timing are
@@ -54,9 +80,7 @@ render and physical RTX validation have not been performed for it.
   included. The marker score is authored for this test, not a reconstruction
   of the original song. The graph's authored end and the intro executable's
   source quit predicate are different boundaries.
-- This is not a registered release sample yet.
-  [The editable release lane](../../docs/ci/editable-release-samples.md)
-  currently accepts only its named catalog entries and exact score sources.
-  It is expected to reject this new root until an independently reviewed
-  enrollment is implemented. No CI, catalog, or verification rule is changed
-  by this draft, and there is no qualified Windows delivery artifact.
+- The draft is technically enrolled under the new contract, but exact-head
+  CI qualification and independent archive verification must succeed before
+  calling any Windows delivery qualified. No physical RTX or audiovisual
+  acceptance result is claimed.

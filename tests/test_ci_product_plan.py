@@ -286,6 +286,7 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
     def git(*args):
         return subprocess.check_output(["git",*args],cwd=checkout,env=local_git,text=True).strip()
     base=git("rev-parse","HEAD")
+    git("update-ref","refs/remotes/origin/main",base)
     git("-c","core.autocrlf=false","checkout","-q","--detach",base)
     for i,(path,ordinary) in enumerate((
         ("productions/nw20/the_cube.nwgraph",False),
@@ -302,7 +303,7 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         output=tmp_path/f"output-{i}.txt"
         summary=tmp_path/f"summary-{i}.md"
         event.write_text(json.dumps({"action":"synchronize","number":74,"repository":{"full_name":"Bateriusz/nodewerk"},
-                        "pull_request":{"number":74,"base":{"sha":base,"ref":"main"},
+                        "pull_request":{"number":74,"base":{"sha":base,"ref":"main","repo":{"full_name":"Bateriusz/nodewerk"}},
                             "head":{"sha":head,"ref":"nw23/whole-film-inline-dxr","repo":{"full_name":"Bateriusz/nodewerk"}}}}),
                         encoding="utf-8")
         env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
@@ -359,6 +360,7 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     reverse=git("commit-tree",tree,"-p",head,"-p",base,"-m","reversed parents")
     triple=git("commit-tree",tree,"-p",base,"-p",head,"-p",origin,"-m","unexpected third parent")
     git("branch","event-merge",merge)
+    git("update-ref","refs/remotes/origin/main",base)
     shallow=tmp_path/"shallow"
     subprocess.run(["git","clone","-q","--no-local","--depth","1","--branch","event-merge",
                     str(checkout),str(shallow)],check=True,env=local_git)
@@ -369,7 +371,7 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     output=tmp_path/"output.txt"
     summary=tmp_path/"summary.md"
     policy={"action":"synchronize","number":74,"repository":{"full_name":repo},
-            "pull_request":{"number":74,"base":{"sha":base,"ref":"main"},
+            "pull_request":{"number":74,"base":{"sha":base,"ref":"main","repo":{"full_name":"Bateriusz/nodewerk"}},
                             "head":{"sha":head,"ref":"nw23/whole-film-inline-dxr","repo":{"full_name":repo}}}}
 
     def invoke(verb,revision,policy=policy,*,cwd=checkout,record=None,needs=None):
@@ -402,15 +404,16 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
             result=invoke(verb,revision,cwd=cwd,record=waived,needs=states(waived))
             assert result.returncode!=0 and refusal in result.stderr
 
-    # A fork must retain the ordinary comprehensive fallback, never acquire
-    # owner-only comparison authority through a matching branch label/PR.
+    # A valid equal-base fork cannot acquire owner-only comparison authority;
+    # a shallow fork without authenticated ancestry is now rejected.
     fork=deepcopy(policy);fork["pull_request"]["head"]["repo"]["full_name"]="fork/nodewerk"
-    record=plan_output(merge,fork,cwd=shallow)
-    assert record["routing_error"]==pp.DIFF_FALLBACK and record["cube_player"]
-    assert record["nw23_comparison"] is None and not record["jobs"]["windows-nw23-proof"]
-    assert invoke("verdict",merge,fork,cwd=shallow,record=record,needs=states(record)).returncode==0
-
+    rejected=invoke("plan",merge,fork,cwd=shallow)
+    assert rejected.returncode and "authenticated PR" in rejected.stderr and not output.exists()
     git("-c","core.autocrlf=false","checkout","-q","--detach",merge)
+    record=plan_output(merge,fork)
+    assert record["routing_error"] is None and record["cube_player"]
+    assert record["nw23_comparison"] is None and not record["jobs"]["windows-nw23-proof"]
+    assert invoke("verdict",merge,fork,record=record,needs=states(record)).returncode==0
     for bad_sha in ("a"*40,"not-a-sha"):
         bad_event=deepcopy(policy);bad_event["pull_request"]["head"]["sha"]=bad_sha
         result=invoke("plan",merge,bad_event)
@@ -426,7 +429,16 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     diff=subprocess.run(["git","diff","--name-only",base,merge],cwd=checkout,
                         env=local_git,capture_output=True)
     assert diff.returncode!=0
-    repaired=plan_output(merge)
+    rejected=invoke("plan",merge)
+    assert rejected.returncode and not output.exists()
+    base_object.write_bytes(stored)
+    # Force only the diff fallback with a valid inspected base tree.
+    event.write_text(json.dumps(policy),encoding="utf-8")
+    env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
+         "GITHUB_SHA":merge,"GITHUB_EVENT_PATH":str(event)}
+    code=("import sys,json; sys.path[:0]=['tools/ci','tools']; import product_plan as p;"
+          "print(json.dumps(p.observed(p.facts(),conservative=True)))")
+    repaired=json.loads(subprocess.check_output([sys.executable,"-c",code],cwd=checkout,env=env,text=True))
     assert repaired["routing_error"]==pp.DIFF_FALLBACK and repaired["paths"]==[]
     assert repaired["nw23_comparison"]=={"role":pp.NW23_PLAN_ROLE,"head":head}
     assert repaired["jobs"]["windows-nw23-proof"]
@@ -439,9 +451,8 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
         result=invoke(verb,merge,record=waived,needs=states(waived))
         assert result.returncode!=0 and "plan disagrees" in result.stderr
 
-    # The canonical conservative envelope remains checkable if Git's diff
-    # failure recovered before consumers started; no skipped-proof exception.
-    base_object.write_bytes(stored)
+    # The canonical conservative envelope remains independently checkable
+    # with a valid base, with no skipped-proof exception.
     assert invoke("check",merge,record=repaired).returncode==0
     result=invoke("verdict",merge,record=repaired,needs=states(repaired))
     assert result.returncode==0,result.stderr
@@ -500,6 +511,10 @@ def test_exact_work_group_manifest_and_revision(monkeypatch):
     p=plan(["unknown"])
     monkeypatch.setattr(pp,"facts",lambda:("pull_request","a"*40,"c"*40,"d"*40,"none"))
     monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    # This unit tests reconstruction and verdict tampering, not Git ancestry;
+    # real synthetic merge tests exercise the authentication/continuity boundary.
+    monkeypatch.setattr(pp.release_samples,"authenticated_pr_base",lambda root,rev,base,head,**kw:base)
+    monkeypatch.setattr(pp.release_samples,"require_local_continuity",lambda *a:None)
     monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
     pp.check(p);p["groups"]["gpu"]=False
     with pytest.raises(ValueError):pp.check(p)
@@ -917,6 +932,10 @@ def test_forged_plan_with_resigned_digest_cannot_skip_required_jobs(monkeypatch)
     p=plan(["unknown"]);context=("pull_request","a"*40,"c"*40,"d"*40,"none")
     monkeypatch.setattr(pp,"facts",lambda:context)
     monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    # This unit tests reconstruction and verdict tampering, not Git ancestry;
+    # real synthetic merge tests exercise the authentication/continuity boundary.
+    monkeypatch.setattr(pp.release_samples,"authenticated_pr_base",lambda root,rev,base,head,**kw:base)
+    monkeypatch.setattr(pp.release_samples,"require_local_continuity",lambda *a:None)
     monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
     pp.check(p)
     for field,subkey,value in (("jobs","windows-production",False),("groups","portable",False),("groups","cpu",1),
