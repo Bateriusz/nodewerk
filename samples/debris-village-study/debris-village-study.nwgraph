@@ -54,6 +54,12 @@ node greet_lines_04 nw.film.clip@1.0.0 frequency=initialization residency=logica
   param local_start 0
   param production greet-lines-04.nwgraph
   input previous greet_04.out
+node hund_street nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Hund: street wordmark"
+  param local_start 0
+  param production hund-street.nwgraph
+  input previous fade_black.out
 node parking_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Parking hall"
@@ -73,10 +79,10 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 459110cdf0600841862fad5d67b5940a3ddf3f6129201960b289bb32a2f79a86
+  param sha256 8d4efa79660182d8c0d4d8ef12b146047416e3cf01e047bb73bbaccd51687c04
   param source silent-clock.song.json
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips fade_black.out
+  input clips hund_street.out
   input clock clock.out
   input score score.out
   input titles titles.out

@@ -5,9 +5,9 @@
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
-`greet-lines-04.nwgraph` and `fade-black.nwgraph` are ordinary editable Common
+`greet-lines-04.nwgraph`, `fade-black.nwgraph` and `hund-street.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the fourteen graph/score data files together. There are no external asset
+cameras and viewport. Keep the fifteen graph/score data files together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
 
 ## Source and rights
@@ -323,11 +323,55 @@ With the [Buzz clock](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae011
 
 The master selects the unchanged camera 9423 child until tick 3,256,879, then the editable `fade-black.nwgraph` for exactly 209,849 ticks. In this child the camera points straight down from y=3 and the only box is entirely behind it (y=4.75 to 5.25). Its rays therefore miss and always have negative y, so the [ordinary shader's miss path](../../shaders/nw13/film.hlsl) adds no sky to the authored zero miss radiance. Do not use a visible unlit rectangle as a substitute: Nodewerk adds 0.025 on a surface hit. No filter, title, scene-specific shader or runtime change is needed for this saturated portion. The complete base-camera child and its local clock remain available for the eventual real overlap.
 
-The unsaturated interval from beat 1000 to the saturation boundary still uses the original study camera without its graded alpha layer; therefore the transition currently cuts to black instead of reproducing the ramp. The general independently keyed same-frame layer is already under High-risk design in [#128](https://github.com/Bateriusz/nodewerk/issues/128). Reuse it after material/color-domain semantics, design readiness and implementation qualification; do not extend the title atlas or make a demo-specific runtime branch. The pre-glare grade, sunflare, full source groups, procedural music and capture comparison remain open. The Windows producer and independent archive verifier are still required; an authored black frame is not itself a reference comparison or physical qualification.
+The unsaturated interval from beat 1000 to the saturation boundary still uses the original study camera without its graded alpha layer; therefore the transition currently cuts to black instead of reproducing the ramp. The stateless RGB multiply/add layer from [#128](https://github.com/Bateriusz/nodewerk/issues/128) is now on main. Attenuating toward black can use a multiply factor of (255 − alpha_byte)/255 only if the expected incoming color range, blend position and output-domain clamp agree; this is not support for arbitrary alpha-over. Reconstruct the legacy step times and prove the relevant color-domain and pre-/post-grade ordering before changing this portion; do not extend the title atlas or make a demo-specific runtime branch. The pre-glare grade, sunflare, full source groups, procedural music and capture comparison remain open. The Windows producer and independent archive verifier are still required; an authored black frame is not itself a reference comparison or physical qualification.
+
+## Hund street [1020,1036): base-camera and wordmark study
+
+Immediately after the saturated fade, enabled event 34 starts store 8431
+`cam.hund.01` on lane 6. The half-open beat window [1020,1036), local interval
+[0,1] and existing Buzz clock yield ticks [3,466,728,3,701,760). The camera
+route is 8431 → Viewport 8423 → Shaker 8415 → BlobSpline 8404. Its 244-byte
+camera blob has SHA-256
+`2c50df9b4cf1904f61b8ef2a30ec2456f7794aae97ff5f8f7ee7b5ca9f90f747`. All five
+source keys have the same eye and zoom 1; the normalized key times are
+0, 0.125, 0.25, 0.5 and 1. The source spline is mode 0, time-aware Hermite,
+with tension, continuity and roll zero. [Original spline evaluation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genblobspline.cpp#L203-L287)
+and the [viewport spline binding](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1070-L1091)
+support that fixed-eye pan and tilt. This child translates to the camera eye,
+reflects X and scales source distances by 0.35. Its edit-ready camera rows
+linearly approximate the base direction with a held row-midpoint up vector;
+the FHD lens preserves the centered 1920×960 comparison canvas without
+letterboxing. **Not represented:** the 8415 mode-0x23 Perlin pitch/yaw
+(0.013/0.009 rad controls) and 10517's independently scheduled Glare 10509
+and Color Correction 10510.
+
+Scene input 8416 applies a −9.375 Y parent translation and reaches
+`whund` 8535. This is a typographic cue, not a dog model: the frontal
+Font3D 8477 passes through MaterialLink 8488, 160× transform 8497, and
+translations 8508/8511 to source anchor (12, 0, 48) before the parent offset.
+The second Font3D 8478 uses 256× transform 8489 and a half-turn at 8510,
+anchored at (78.625, 0, −143.125) before the same parent offset; it is
+behind this base camera. Both are newly drawn lowercase solid strokes
+with extrusion, not source font outlines. The scene contains representations
+of the road and parking/Rorschach/factory volumes connected through
+store 3312 `s.indie.00` and placements 3284/3291/3293/3294/3295.
+Their envelopes and surface treatments are new stock geometry, not an
+asset or raster match; the source sky branch is not reconstructed. The
+two point lights use source 8367/8369 offsets, range and packed colors;
+light intensity, letter surface tint and stock sky are author choices.
+
+No engine, title atlas or shared compositing change. No original font,
+material bitmap, mesh, code or media is included. This base study does
+not supply the original sky, full scene detail or matched image/capture
+proof. The preceding 12 children are untouched, including the incomplete
+fade ramp: the master appends one child and extends the technical silent
+score to 3,701,760 ticks. The next enabled move is 8434 [1036,1056);
+it reaches a distinct hierarchy and lens spline, not an extension of
+this camera.
 
 ## Remaining source groups and a production route
 
-The authored base-camera children cover 224 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the unsaturated overlap is not yet realized. This is not a percentage of complete fidelity. Treat the
+The authored base-camera children cover 240 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the unsaturated overlap is not yet realized. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -340,7 +384,8 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 has a saturated black plateau through 1020; its independently keyed overlap/ramp, pre-glare and capture proof remain outstanding. |
-| [1020,1248) | Hund/breakout, render-to-target roses, bridge and tumble. |
+| [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
+| [1036,1248) | Second Hund and breakout views, render-to-target roses, bridge and tumble. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
 Next, resolve the unsaturated keyed color overlap of event 663 through the shared reviewed layer capability #128; verify the newly authored greeting/lines and saturated tail windows. Introduce only
@@ -352,11 +397,11 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all twelve linked graphs and the silent 48 kHz score.
+declares all thirteen linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`459110cdf0600841862fad5d67b5940a3ddf3f6129201960b289bb32a2f79a86`.
-The connected clip duration and source score endpoint are both 3,466,728 ticks. The previous eleven-child head ended at 3,290,454 ticks; all eleven of those child graph blobs remain unchanged.
-The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. This increment shortens only the selected final camera window at the source's saturated fade, appends the plateau, and updates the master and silent score duration. After a sample edit the ordinary Windows producer and independent Linux archive
+`8d4efa79660182d8c0d4d8ef12b146047416e3cf01e047bb73bbaccd51687c04`.
+The connected clip duration and source score endpoint are both 3,701,760 ticks. The previous twelve-child head ended at 3,466,728 ticks; all twelve of those child graph blobs remain unchanged.
+The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The next source camera is appended without changing any preceding clips. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
 complete remake, physical RTX playback, release promotion or owner acceptance.
