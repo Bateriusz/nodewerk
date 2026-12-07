@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "children": [
+    "counterorbit.nwgraph",
+    "generation11.nwgraph",
+    "grid_cascade.nwgraph",
+    "highway_lattice.nwgraph",
+    "interlock.nwgraph",
+    "long_runway.nwgraph",
+    "orbital_transit.nwgraph",
+    "red_wells.nwgraph",
+    "tripod_array.nwgraph"
+  ],
+  "titles": [
+    "author_marks.json",
+    "white_flash.json"
+  ],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "verify_source.py"
+  ],
+  "evidence": [
+    "timeline.json"
+  ],
+  "score": {
+    "source": "theta_marker_clock.song.json",
+    "sha256": "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620"
+  }
+}

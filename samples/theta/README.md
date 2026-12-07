@@ -21,12 +21,22 @@ submitted to the ordinary standalone export command:
 python tools/nodewerkc.py export samples/theta/theta.nwgraph theta.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
 ```
 
-The published draft is not accepted for editable release-sample delivery:
-the [current catalog](../../tools/ci/release_samples.py) does not enroll
-`samples/theta/`. It therefore rejects this sample root rather than
-qualifying an artifact. This draft intentionally does not alter CI, shared
-catalogs or the repository's merge gates. Local compilation is not native
-Windows/RTX, fidelity, performance or packaging qualification.
+## Editable film CI delivery
+
+This draft opts into the existing [version 2 editable film delivery contract](../../docs/ci/editable-release-samples.md)
+with [`delivery.json`](delivery.json). It declares the exact master, nine
+child graphs, two title assets, local procedural marker score, manual tools
+and nonruntime timeline evidence. The score SHA-256 is the compiled NWAS
+digest, not the JSON file hash. Update the manifest and master score digest
+alongside any score or peer change; the connected visual end must equal the
+score duration with no silent coda.
+
+The existing planner, `windows-release-samples` and independent `ci-verdict`
+own qualification. After successful exact-source CI, the expected named
+archive is `theta-fhd.zip`, with one standalone FHD EXE and editable sources.
+Enrollment alone does not establish a successful build, native playback,
+physical RTX performance, soundtrack or original reference fidelity, final
+production acceptance, or merge readiness. No shared workflow is changed.
 
 ## Repeatable source-clock checks
 
@@ -56,8 +66,9 @@ For relocated editable sources, pass `--nodewerk-root` to the Python witness
 or `-NodewerkRoot` to the PowerShell helper, pointing at a compatible checkout.
 Use the normal pinned toolchain; the helper does not install or substitute
 tools. These are sample-owned manual authoring helpers, not CI entry points
-or new required checks. They do not enroll this sample or qualify a ZIP,
-native playback, hardware performance, or original reference fidelity.
+or new required checks. They do not replace the manifest or independent ZIP verification,
+and do not qualify native playback, hardware performance, or original
+reference fidelity.
 
 ## Source and coverage
 
