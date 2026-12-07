@@ -14,15 +14,8 @@ uint bankSegmentPhase(uint tick, uint firstTick, uint lastTick, uint firstPhase,
     return (firstPhase + asuint(int(round(step)))) & 0x00ffffffu;
 }
 
-float2 bankSinCos(uint phase) {
-    uint quadrant = phase >> 22u;
-    int local = int(phase & 0x003fffffu);
-    if (local > 0x00200000) {
-        local -= 0x00400000;
-        quadrant = (quadrant + 1u) & 3u;
-    }
-    // Binary32 constants and ordered Horner steps match the nominal CPU model.
-    precise float x = float(local) * asfloat(0x34c90fdbu);
+// Keep the ordered folded polynomial identical for bank phase and lens.
+float2 bankFoldedSinCos(float x) {
     precise float z = x * x;
     precise float sinTail = asfloat(0xb9500d01u) + z * asfloat(0x3638ef1du);
     sinTail = asfloat(0x3c088889u) + z * sinTail;
@@ -32,10 +25,37 @@ float2 bankSinCos(uint phase) {
     cosTail = asfloat(0xbf000000u) + z * cosTail;
     precise float sine = x * (1.0 + z * sinTail);
     precise float cosine = 1.0 + z * cosTail;
+    return float2(sine, cosine);
+}
+
+float2 bankSinCos(uint phase) {
+    uint quadrant = phase >> 22u;
+    int local = int(phase & 0x003fffffu);
+    if (local > 0x00200000) {
+        local -= 0x00400000;
+        quadrant = (quadrant + 1u) & 3u;
+    }
+    // Binary32 constants and ordered Horner steps match the nominal CPU model.
+    precise float x = float(local) * asfloat(0x34c90fdbu);
+    precise float2 pair = bankFoldedSinCos(x);
+    precise float sine = pair.x;
+    precise float cosine = pair.y;
     if (quadrant == 0u) return float2(sine, cosine);
     if (quadrant == 1u) return float2(cosine, -sine);
     if (quadrant == 2u) return float2(-sine, -cosine);
     return float2(-cosine, sine);
+}
+
+// D1 opt-in primary only: keep the incoming packed FOV and existing lens
+// ABI. Caller must have certified the denominator and positive projection
+// scales before scheduling this program. This is not a stock Tan rewrite.
+float bankPackedFovTangent(float fov) {
+    bool complement = fov > 90.0;
+    precise float fold = complement ? 180.0 - fov : fov;
+    precise float x = fold * asfloat(0x3c0efa35u);
+    precise float2 pair = bankFoldedSinCos(x);
+    precise float tangent = complement ? pair.y / pair.x : pair.x / pair.y;
+    return tangent;
 }
 
 float3 bankCross(float3 left, float3 right) {
