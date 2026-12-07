@@ -182,15 +182,25 @@ def demanded_primary_slots(film,frame,shaders):
     cases=[]
     cue=-1
     primaries=[]
+    scene_resource=None
     for op in frame:
         if op.opcode=="frame.select_cue":
             cue+=1
+            scene_resource=None
+            if cue<len(demands):
+                clip=film.clips[cue]
+                need([a.value for a in op.operands]==[clip.start,clip.end,clip.local_start],
+                     "lowered cue clock disagrees with authored child")
+        elif op.opcode=="frame.set_descriptor_table" and op.operands[0].value==2:
+            scene_resource=op.operands[-1].value
         elif op.opcode=="frame.dispatch":
             slot=op.operands[-1].value
             need(type(slot) is int and 0<slot<=len(shaders),"invalid lowered dispatch shader slot")
             sh=shaders[slot-1]
             if sh.entry_point=="CSMain":
                 need(0<=cue<len(demands),"primary outside authored clip")
+                need(scene_resource==16+cue and sh.target=="cs_6_0" and tuple(sh.thread_group)==(8,8,1),
+                     "lowered primary scene/entry descriptor disagrees with authored cue")
                 primaries.append(cue)
                 markers=(film_solid_surface.MARKER in sh.hlsl,film_screen_layers_hlsl.MARKER in sh.hlsl)
                 need(markers==demands[cue],"authored primary feature demand disagrees with lowering")
@@ -259,6 +269,8 @@ def replay_patterns(root,ident,source,player,work,replay,slug):
         print("Patterned primary replay",slug,"slot",slot,json.dumps(receipt,sort_keys=True),flush=True)
     if slug==rs.SOLID_SURFACE_FIXTURE:
         fixture_pattern_negatives(model,candidates,replay)
+    if slug==rs.SCREEN_LAYERS_FIXTURE:
+        fixture_screen_layer_negatives(model,candidates,replay)
     print("Independently matched patterned primary slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
@@ -292,6 +304,44 @@ def fixture_pattern_negatives(model,candidates,replay):
         else:
             raise ValueError(f"patterned shader replay unexpectedly accepted {label} control")
     print("Independent same-scene patterned controls rejected: color, bump, stale-stock, wrong-entry",flush=True)
+
+def fixture_screen_layer_negatives(model,candidates,replay):
+    from dataclasses import replace
+    slots=[s for s in model.shaders if s.entry_point=="CSMain"]
+    need(len(slots)==5 and [c["slot"] for c in candidates]==[s.shader_id for s in slots[1:]],
+         "wrong screen-layer fixture clip/primary order")
+    tables=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    need(len(tables)==5 and tables==[tables[0]]*5,"screen-layer controls must share NFS1 scene bytes")
+    # These are actual compiled native programs in the delivered artifact.
+    # A change in the non-primary producers cannot be silently certified by
+    # a primary-only proof. Fail closed if adding layers changes their bytes.
+    for entry in ("FilmPrepare","FilmRefit"):
+        producers=[s for s in model.shaders if s.entry_point==entry]
+        need(len(producers)==5 and all(s.blob==producers[0].blob for s in producers[1:3])
+             and producers[4].blob==producers[1].blob,
+             "screen_layers changed an ordinary non-primary program: "+entry)
+    first=candidates[0]
+    slot=first["slot"]-1
+    prep=next(s for s in model.shaders if s.entry_point=="FilmPrepare")
+    for label,wrong in (("stale-stock",slots[0]),("reversed-layers",slots[2]),
+                        ("wrong-material-variant",slots[3]),("wrong-entry",prep)):
+        records=list(model.shaders)
+        records[slot]=replace(records[slot],blob=wrong.blob)
+        raw=nwp_package.encode_package(replace(model,shaders=records))
+        mutated=nwp_package.decode_package(raw,allow_dev=False)
+        need((mutated.parameters,mutated.frame,mutated.initialization,mutated.audio_song,mutated.root_signatures,mutated.resources)
+             ==(model.parameters,model.frame,model.initialization,model.audio_song,model.root_signatures,model.resources),
+             "invalid same-scene screen-layer negative fixture")
+        try:
+            replay.verify(hlsl=first["hlsl"],slot=first["ordinal"],actual_dxil=mutated.shaders[slot].blob)
+        except ValueError as exc:
+            expected=("not the scheduled Common primary entry" if label=="wrong-entry"
+                      else "sealed primary differs from independently compiled program")
+            need(expected in str(exc),f"wrong screen-layer negative failure ({label}): {exc}")
+        else:
+            raise ValueError(f"screen-layer shader replay unexpectedly accepted {label} control")
+    print("Independent same-scene screen-layer controls rejected: stock, reversed, material variant, wrong entry; ordinary producers matched",flush=True)
+
 
 def markers(fields):
     end=fields["score_end"]; n=fields["clip_count"]
@@ -351,7 +401,7 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
-        if replay is not None and (slug==rs.SOLID_SURFACE_FIXTURE or declares_pattern(film)):
+        if replay is not None and (slug in {rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE} or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug)
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN

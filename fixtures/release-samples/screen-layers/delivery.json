@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "children": [
+    "neutral.nwgraph",
+    "layered.nwgraph",
+    "reversed.nwgraph",
+    "patterned-layered.nwgraph"
+  ],
+  "titles": [
+    "neutral-title.json"
+  ],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [],
+  "evidence": []
+}
