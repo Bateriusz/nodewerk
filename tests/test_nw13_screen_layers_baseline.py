@@ -79,3 +79,45 @@ def test_real_stock_linked_bloom_title_and_post_negative(tmp_path):
     source=shaders[0].hlsl
     assert hlsl.specialize(source,(),1920,1080)==source
     assert hlsl.specialize(source,layer,1920,1080).count(hlsl.MARKER)==1
+
+
+def test_real_screen_layers_edit_and_primary(tmp_path):
+    import nw03_compiler as compiler
+    import nw08_editor as studio
+    import nw13_film as film
+    import film_screen_layers_hlsl as hlsl
+
+    child=tmp_path/"tread-neutral.nwgraph"
+    shutil.copyfile(ROOT/"fixtures/release-samples/solid-surface/tread-neutral.nwgraph",child)
+    old=compiler.load_graph(child)
+    region=(959,539,962,542)
+    stock=film.FrameOracle(old,old.nodes["film"])
+    before,depth,_=stock.sample(600,region)
+    session=studio.GraphEditorSession.open(child)
+    settings=json.loads(session.node("film").params["production"][0])
+    settings["screen_layers"]={"version":1,"layers":[{"blend":"multiply",
+         "rect_q16":[0,0,32768,65536],"base_rgb_q16":[65536,0,32768],
+         "offset_q16":[0,0,0]}]}
+    report=session.set_parameter("film","production",[json.dumps(settings)])
+    assert report.valid
+    session.save(child)
+    assert studio.GraphEditorSession.open(child).semantic_digest==report.semantic_digest
+    changed=compiler.load_graph(child)
+    new=film.FrameOracle(changed,changed.nodes["film"])
+    after,actual_depth,_=new.sample(600,region)
+    assert actual_depth==depth and after[3::4]==[1.]*9
+    for i in range(9):
+        rgb=before[4*i:4*i+3]
+        if i%3==0:
+            rgb=[max(0.,min(1.,v))*k for v,k in zip(rgb,(1.,0.,128/255),strict=True)]
+        assert after[4*i:4*i+3]==pytest.approx(rgb)
+    generated,issues=compiler.lower_to_fused_hlsl(changed,portable_scene=True)
+    assert not issues and len(generated)==1 and hlsl.MARKER in generated[0].hlsl
+    assert "color=nwSLApply(color,pixel.xy,t);" in generated[0].hlsl
+    _,issues=compiler.lower_to_fused_hlsl(changed,target="cs_6_5")
+    assert issues
+    with pytest.raises(ValueError,match="screen_layers requires Common"):
+        film.emit_reconstruction(changed,changed.nodes["film"],entry_point="CSMain")
+    changed.nodes["film"].params["production"]=[json.dumps(settings)[:-1]+',"screen_layers":null}']
+    with pytest.raises(ValueError,match="duplicate authored JSON field"):
+        film.admit_film(changed,changed.nodes["film"])

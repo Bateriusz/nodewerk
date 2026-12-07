@@ -136,3 +136,54 @@ def apply_pixel(layers, rgb, x, y, width, height, tick):
         else:
             c = tuple(min(1.,v+f) for v,f in zip(c,k,strict=True))
     return c
+
+
+def admit(settings, scene, dispatch, feedback, emitter):
+    """Admit only the R2 ordinary stateless solid Common source."""
+    if KEY not in settings:
+        return ()
+    if (dispatch.profile != "production-v1" or feedback is not None
+            or emitter is not None or "analytic_surfaces" in settings or "media" in settings):
+        raise ValueError(f"{KEY}: requires an ordinary stateless solid film")
+    return parse(settings[KEY], scene.duration_ticks)
+
+
+def apply_crop(layers, image, region, width, height, tick):
+    """Apply at final raster centers after stock bloom/tone and before titles.
+
+    Input RGBA alpha is deliberately ignored; the opted-in output is opaque.
+    No-layer input preserves the original object and its legacy alpha.
+    """
+    if not layers:
+        return image
+    x0,y0,x1,y1 = region
+    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height
+            and len(image) == 4*(x1-x0)*(y1-y0)):
+        raise ValueError(f"{KEY}: invalid output crop")
+    result = []
+    for y in range(y0,y1):
+        for x in range(x0,x1):
+            i = 4*((y-y0)*(x1-x0)+x-x0)
+            result.extend((*apply_pixel(layers,image[i:i+3],x,y,width,height,tick),1.0))
+    return result
+
+
+def admit_work(layers, dispatch, report, policy):
+    """Charge the ordered layer loop once per final output pixel, not per ray."""
+    if not layers:
+        return report
+    from film_resources import require
+    from film_screen_layers_hlsl import shader_source
+    from nwp_package import MAX_BLOB_BYTES
+    # At most one balanced track lookup per covering layer; the fixed
+    # allowance includes coverage, factor conversion, clamp and RGB arithmetic.
+    cost = sum(128 + 32*max(1,len(layer.ticks)).bit_length() for layer in layers)
+    total = report["work_units"] + cost
+    require("worst pixel iterations with screen layers", total, policy["max_pixel_iterations"],
+            "reduce authored layer/key work or adjust the measured film work budget")
+    code_bytes = len(shader_source(layers,dispatch.width,dispatch.height).encode("ascii"))
+    require("screen-layer generated shader source bytes", code_bytes, MAX_BLOB_BYTES,
+            "reuse keys or split the film")
+    return dict(report,work_units=total,screen_layer_pixel_work=cost,
+                screen_layer_frame_work=cost*dispatch.width*dispatch.height,
+                screen_layer_code_bytes=code_bytes)

@@ -16,6 +16,8 @@ import zipfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import film_solid_surface
+import film_screen_layers
+import film_screen_layers_hlsl
 import nw03_compiler
 import nw20_composition
 import nw20_whole_film
@@ -154,21 +156,48 @@ def describe(slug,target,film,image,report):
     for key,value in fields.items():
         need(key in report and same(value,report[key]),"compiler/embedded/author disagreement: "+key)
     return fields
-def declares_pattern(film):
-    # Source-derived opt-in. Never infer it from the optional compiled slot or
-    # a claim in a producer report: a stale shader could suppress that check.
+def declared_patterns(film):
+    """Source-derived primary demand, independently for every reachable child."""
+    result=[]
     for clip in film.clips:
         parsed,issues=nw03_compiler.parse_graph_text(clip.graph,source_name=clip.target)
         need(parsed is not None and not issues,"invalid authored linked child")
-        for root in nw03_compiler._reachable_shader_roots(parsed):
-            if root.operator_id!="nw.shader.film":
-                continue
-            production=film_solid_surface.strict_production(root.params["production"][0])
-            if film_solid_surface.KEY in production:
-                rows=production[film_solid_surface.KEY]["materials"]
-                if any("color" in row or ("bump" in row and row["bump"]["height"]!=0) for row in rows.values()):
-                    return True
-    return False
+        roots=[r for r in nw03_compiler._reachable_shader_roots(parsed)
+               if r.operator_id=="nw.shader.film"]
+        need(len(roots)==1,"expected one reachable film root")
+        production=film_solid_surface.strict_production(roots[0].params["production"][0],
+                                                       extra_keys=(film_screen_layers.KEY,))
+        rows=production.get(film_solid_surface.KEY,{}).get("materials",{})
+        solid=any("color" in row or ("bump" in row and row["bump"]["height"]!=0) for row in rows.values())
+        result.append((solid,film_screen_layers.KEY in production))
+    return result
+
+
+def declares_pattern(film):
+    return any(any(row) for row in declared_patterns(film))
+
+
+def demanded_primary_slots(film,frame,shaders):
+    demands=declared_patterns(film)
+    cases=[]
+    cue=-1
+    primaries=[]
+    for op in frame:
+        if op.opcode=="frame.select_cue":
+            cue+=1
+        elif op.opcode=="frame.dispatch":
+            slot=op.operands[-1].value
+            need(type(slot) is int and 0<slot<=len(shaders),"invalid lowered dispatch shader slot")
+            sh=shaders[slot-1]
+            if sh.entry_point=="CSMain":
+                need(0<=cue<len(demands),"primary outside authored clip")
+                primaries.append(cue)
+                markers=(film_solid_surface.MARKER in sh.hlsl,film_screen_layers_hlsl.MARKER in sh.hlsl)
+                need(markers==demands[cue],"authored primary feature demand disagrees with lowering")
+                if any(demands[cue]):
+                    cases.append((slot,sh))
+    need(primaries==list(range(len(demands))),"expected one primary per authored clip in order")
+    return cases
 
 def pattern_program(source, image):
     """Run only with the separately authenticated exact shipping compiler."""
@@ -178,8 +207,7 @@ def pattern_program(source, image):
     model=nwp_package.decode_package(raw,allow_dev=False)
     atlas=nw20_whole_film.overlay_atlas(film,EXTENT)
     resources,params,init,frame,root,shaders,_=nw20_whole_film.lower_program(document,film,atlas,EXTENT)
-    cases=[(slot,shader) for slot,shader in enumerate(shaders,1)
-           if shader.entry_point=="CSMain" and film_solid_surface.MARKER in shader.hlsl]
+    cases=demanded_primary_slots(film,frame,shaders)
     need(bool(cases)==declares_pattern(film),"authored patterned primary was not emitted")
     if not cases:
         return []
@@ -323,6 +351,8 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
+        need(replay is not None or not any(screen for _,screen in declared_patterns(film)),
+             "screen_layers requires independent sealed primary replay")
         if replay is not None and (slug==rs.SOLID_SURFACE_FIXTURE or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug)
 def toolchain(root,revision):
