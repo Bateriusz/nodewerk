@@ -301,17 +301,16 @@ def observed(context, *, conservative=False):
                         or parents!=[rev,base,head]):
                     raise ValueError("NW-23 comparison requires an authenticated exact two-parent PR merge")
                 observed_nw23=head
+        # Ancestry and enrolled-root continuity are independent of diff
+        # availability. A failure here must not turn into a successful plan.
+        base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
+        release_samples.require_local_continuity(production_targets.ROOT,base,rev)
         try:
-            if observed_nw23 is None:
-                if not base or not SHA.fullmatch(base) or (head and head!=git("rev-parse","HEAD^2")):
-                    raise ValueError("merge parent mismatch")
-                if base!=git("rev-parse","HEAD^1"):
-                    base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
             if conservative:
                 raise ValueError("conservative diff")
             paths=impact.git_changed_paths(base,rev)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
-            # A diff failure after authentication keeps the required proof.
+            # Only a diff failure after authentication/continuity keeps the required proof.
             err=DIFF_FALLBACK
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
                 bad_diff=err,nw23_head=observed_nw23)
