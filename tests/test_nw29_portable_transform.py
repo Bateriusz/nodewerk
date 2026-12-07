@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "ci")]
 import film_scene_table as table
 import film_sweep_affine as affine
 import film_sweep_numeric as sweep
+import film_sweep_ray as sweep_ray
 import film_wire_transform as wire
 import nodewerkc
 import nw13_render
@@ -741,3 +742,119 @@ def test_sweep_proof_stops_at_bound_or_unproved_singleton():
     assert tried==[(0,15)]
     with pytest.raises(affine.SweepIncomplete,match=r"prop at ticks 0\.\.0.*no enclosing certificate"):
         affine.swept_preimage("prop",0,[],1,affine.SweepWork.for_scene(1,0),incomplete)
+
+
+def test_admitted_rotated_ray_cancellation_needs_rounded_enclosure(tmp_path,portable_dxc):
+    # Supplemental #134 witness: exercise real graph admission and NFS bytes,
+    # then compare explicit, permitted f32 arms. It is not a GPU execution
+    # claim and does not say the existing padded stock leaf misses this ray.
+    y=8388608
+    origin=(.25,y,-1.)
+    direction=(0.,0.,1.)
+    def edit(doc,session):
+        doc["bounds"].update(minimum=[-6,-6,-6],maximum=[6,y+4,6])
+        shot=doc["cameras"][0]["shots"][0]
+        shot.update(position=list(origin),target=[.25,y,0.])
+        material=doc["objects"][0]["material"]
+        doc["objects"]=[
+            dict(id="tracked",geometry="sphere",material=material,tracks=[
+                dict(channel="transform.position",keys=[dict(tick=0,value=[0,0,0]),
+                                                        dict(tick=12000,value=[0,0,0])])]),
+            dict(id="rotated",geometry="sphere",material=material,parent="tracked",
+                 transform=dict(position=[0,y,0],rotation=[0,0,45])),
+        ]
+        config=json.loads(session.node("film").params["production"][0])
+        config["rendering"].update(epsilon=.0001)
+        assert session.set_parameter("film","production",[json.dumps(config)]).valid
+        assert session.set_parameter("sphere","radius",["0.125"]).valid
+    src,target=_edited_scene(tmp_path,edit)
+    objects,leaves,fields,_=_scene_archive(tmp_path,src,target)
+    assert objects[1][18]==0 and leaves[1][0]<=origin[0]<=leaves[1][4]
+    inv=decoded_affine(objects[1][19:])
+    c=wire.fp32(.7071067690849304)
+    assert inv[:3]==((c,c,0.,-5931641.5),(-c,c,0.,-5931641.5),(0.,0.,1.,0.))
+    field=fields[objects[1][1]]
+    assert field[3]==.12540000677108765
+    I=sweep.Interval
+    rows=tuple(tuple(map(I.point,row[:3])) for row in inv[:3])
+    offsets=tuple(I.point(row[3]) for row in inv[:3])
+    packed=tuple(I(a,b) for a,b in zip(field[:3],field[3:6],strict=True))
+    geometric=affine.certify_preimage(rows,offsets,packed)
+    assert geometric.wire_bounds()[1][0]<origin[0]
+
+    fp32=wire.fp32
+    def split(row,point):
+        terms=[fp32(a*b) for a,b in zip(row,point,strict=True)]
+        return fp32(fp32(fp32(terms[0]+terms[1])+terms[2])+terms[3])
+    def fused(row,point):
+        exact=sum(Fraction(a)*Fraction(b) for a,b in zip(row,point,strict=True))
+        return sweep.stored_f32(exact,"nearest")
+    local=tuple(split(row,(*origin,1.)) for row in inv[:3])
+    assert local==(0.,0.,-1.)                          # Split dot permits the hit.
+    fused_local=tuple(fused(row,(*origin,1.)) for row in inv[:3])
+    assert fused_local[0]!=0. and fused_local[1]!=0.      # Some fused evaluations don't.
+    assert tuple(split(row,(*direction,0.)) for row in inv[:3])==direction
+    t=fp32(field[2]-local[2])
+    d=abs(fp32(abs(fp32(local[2]+t))-.125))
+    t=fp32(t+fp32(d*field[6]))
+    p_z=fp32(local[2]+t)
+    assert t==.8749799728393555 and abs(p_z+.125)<=fp32(.0001)
+
+    ray=sweep_ray.roundoff_for_candidate(rows,offsets,tuple(map(I.point,origin)),
+                                        tuple(map(I.point,direction)),I.point(1),16,I.point(.1))
+    image=tuple(I(a-e,b+e) for a,b,e in zip(field[:3],field[3:6],ray.local_sample_error,strict=True))
+    proof=affine.certify_preimage(rows,offsets,image)
+    x=(Fraction(.25),Fraction(y),Fraction(p_z))
+    lo,hi=proof.wire_bounds()
+    assert all(a<=v<=b for a,v,b in zip(lo,x,hi,strict=True))
+    assert 0<ray.local_sample_error[0]<10 and 0<ray.local_sample_error[1]<10
+    assert ray.local_sample_error[2]<Fraction(1,1000)
+    for i,local_arm in enumerate(zip(local,fused_local,strict=True)):
+        ideal=sum(Fraction(a)*Fraction(v) for a,v in zip(inv[i],(*origin,1.),strict=True))
+        doc=sweep_ray.enclosed_dot(rows[i],tuple(map(I.point,origin)),offsets[i])
+        for result in local_arm:
+            assert doc.actual.low<=result<=doc.actual.high and abs(Fraction(result)-ideal)<=doc.error
+
+
+def test_sweep_roundoff_models_start_shortfall_and_tiny_zero_axis():
+    I=sweep.Interval
+    a=wire.fp32(1/3.7)
+    norms=I.point(a)
+    direction=(I.point(1),I.point(0),I.point(0))
+    mat=((norms,I.point(0),I.point(0)),(I.point(0),I.point(1),I.point(0)),(I.point(0),I.point(0),I.point(1)))
+    offset=(I.point(1),I.point(0),I.point(0))
+    origin=(I.point(-4),I.point(0),I.point(0))
+    start=next(wire.fp32(n/1000) for n in range(1,1000)
+               if wire.fp32(wire.fp32(wire.fp32(n/1000)*a)/a)<wire.fp32(n/1000))
+    local_t=wire.fp32(start*a)
+    observed_s=wire.fp32(local_t/a)
+    proof=sweep_ray.roundoff_for_candidate(mat,offset,origin,direction,norms,16,I.point(start))
+    assert 0<Fraction(start)-Fraction(observed_s)<=proof.begin_shortfall
+    exact_sample=Fraction(a)*(Fraction(-4)+Fraction(observed_s))+1
+    split_sample=wire.fp32(wire.fp32(wire.fp32(a*-4)+1)+local_t)
+    fused_sample=sweep.stored_f32(Fraction(a)*Fraction(-4)+1+Fraction(local_t),"nearest")
+    for result in (split_sample,fused_sample):
+        assert abs(Fraction(result)-exact_sample)<=proof.local_sample_error[0]
+    dot=sweep_ray.enclosed_dot((I.point(1),I.point(0),I.point(0)),origin)
+    assert dot.actual==I.point(-4) and dot.error==0
+    tiny=sweep.f32_rational(1)
+    assert sweep_ray.zero_axis_margin(I.point(.25),I.point(tiny),16)==16*tiny
+    assert sweep_ray.zero_axis_margin(I.point(tiny),I.point(tiny),16)==17*tiny
+    assert sweep_ray.zero_axis_margin(I.point(1),I.point(1),16)==0
+    assert sweep_ray.enclosed_dot((I.point(1),),(I.point(tiny),)).actual.low<=0
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="scale and finite reciprocal"):
+        sweep_ray.roundoff_for_candidate(mat,offset,origin,direction,I.point(tiny),16,I.point(start))
+
+
+@pytest.mark.parametrize("factor",(4,6),ids=("shadow","reflection"))
+def test_sweep_roundoff_uses_reconstructed_origins_for_secondary_rays(factor):
+    I=sweep.Interval
+    point=(-.12502002716064453,8388608.,.25)
+    r=(wire.fp32(.1),-1.,wire.fp32(.33))
+    epsilon=wire.fp32(.0001)
+    origins=sweep_ray.secondary_origins(tuple(map(I.point,point)),tuple(map(I.point,r)),I.point(epsilon),factor)
+    f=wire.fp32
+    for p,d,out in zip(point,r,origins,strict=True):
+        values=(f(p+f(f(factor*epsilon)*d)),f(p+f(f(factor*d)*epsilon)),
+                f(p+f(f(epsilon*d)*factor)),f(p+factor*epsilon*d))
+        assert all(out.low<=x<=out.high for x in values)
