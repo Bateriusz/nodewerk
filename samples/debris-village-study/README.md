@@ -1,12 +1,13 @@
-# NW-42 village to greetings: stock eleven-shot study
+# NW-42 village to greetings: stock study with saturated transition
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
-`greet-03.nwgraph` `parking-01.nwgraph`, `greet-04.nwgraph` and `greet-lines-04.nwgraph` are ordinary saved Common
+`greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
+`greet-lines-04.nwgraph` and `fade-white.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the thirteen graph/score data files together. There are no external asset
+cameras and viewport. Keep the fourteen graph/score data files together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
 
 ## Source and rights
@@ -59,8 +60,8 @@ inputs to the graphs. No endorsement is claimed.
 
 | Named hypothesis | Consecutive half-open cut boundaries and endpoint @ 48 kHz |
 | --- | --- |
-| **Buzz-aligned study** | 0, 235033, 470065, 705098, 940130, 1410195, 1645227, 1880260, 2115292, 2350324 |
-| Direct `_c` clock, not used here | 0, 235103, 470205, 705307, 940409, 1410613, 1645715, 1880817, 2115919, 2351021 |
+| **Earlier nine-camera Buzz-aligned study** | 0, 235033, 470065, 705098, 940130, 1410195, 1645227, 1880260, 2115292, 2350324 |
+| Earlier nine-camera direct `_c` clock, not used here | 0, 235103, 470205, 705307, 940409, 1410613, 1645715, 1880817, 2115919, 2351021 |
 
 This baseline is source-aligned, not capture-exact. The comparison area is
 1920×960 centered in the ordinary FHD raster (crop 60 pixels top and bottom,
@@ -308,11 +309,25 @@ The two new clip boundaries in the existing rebased Buzz clock are 2,350,324 / 2
 
 These are sampled analytical proxies, not continuous bounds, native pixels or visual parity. Adaptive position sampling and piecewise-linear rotation keys avoid an unnecessarily large uniform animation table. Seven-decimal JSON precision is an authoring representation choice. The five sampled camera times (0/.15/.30/.55/.80) contain in-frustum stroke centers and line centers in each child (not a pixel/visibility/occlusion proof). No compiler, Studio or native playback check was run locally for this increment. The exact hosted build and independent archive verifier are pending.
 
-The source fadeout event 663 is independently scheduled [1000,1020), with local [0,3.5]. It overlaps 9423 for eight beats and persists after that camera ends. **Not implemented** in this increment. Do not treat the base-camera end at beat 1008 as fidelity of the overlap, fade tail or the complete demo.
+## Source fade event 663: saturated white plateau, keyed overlap still open
+
+The pinned [base author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k)
+(blob `c325456c7fd64acc471aae210107ad9aaa168f01`, Doc v14+Nova) was decoded through all 311 pages, 49,701 operator records and 161 events. Zero-based event 133 selects store 663 `fadeout`, lane 7, [1000,1020), interval [0,3.5], flags 0. The independent camera 9423 ends at beat 1008. Store 663 connects Layer2D 610 (class 0xe9), viewport 609 and MatHack 608. Layer2D selects screen size 4, normalized rectangle (0,0,1,1), flags 0x20, and linked material 584 `mat.fade` (class 0xd0), with no texture links. Material base flags 0x1000 choose alpha blending, color-1 combiner 0x10 sets RGB and alpha selector 8 reads that color. Its animation is LOADVAR 0 (KV_TIME) followed by STOREPARABYTE 0xbf at word 28 (all four components of Color[0]), not an alpha-only black fade.
+
+The pinned [event-time law](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L698-L708), [bytecode clamp](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1430-L1441),
+[material fields](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/materials/material11.hpp#L174-L189),
+[blend factors](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/materials/material11.cpp#L446-L466) and [Layer2D draw](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1499-L1585)
+support a gray-to-white color whose alpha rises at the same time. For local event time t, the source byte is clamp(trunc(255*t),0,255); the encoded-color straight-alpha blend is C_out=(1-a)*C_in+a*(a,a,a), a=byte/255. At saturation the full rectangle is opaque white, irrespective of the incoming image. This is a source/code witness, not a measured legacy frame or a claim about exact intermediate display color conversion.
+
+With the [Buzz clock](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L429-L438) (1,687 samples per eighth beat at 44.1 kHz), the 16.16 beat expression is ((sample<<16)//1687)//8. At source samples 13,573,120 and 13,573,121, float32 event time is approximately 0.999998927 and 1.000012279, giving bytes 254 and 255. Ceil-map the latter sample to the existing rebased 48 kHz clock (origin source sample 10,580,864): tick 3,256,879. Beat 1020 maps to end tick 3,466,728. The preceding beat-1000 overlap begins at tick 3,172,938. These calculations are a discrete source-clock model, not matched capture PTS or a legacy x87 rounding guarantee.
+
+The master now uses the unchanged 9423 child until 3,256,879 (local duration 554,006), then a new ordinary editable `fade-white.nwgraph` for 209,849 ticks. Its one emissive box is viewed downward with no lights, bloom, tone mapping or reflections; every ray has negative Y, so both a panel hit (0.025 + 0.975) and a miss (white miss radiance plus zero sky term) produce white in the stock shader's color arithmetic. The authored full-FHD corner ray intersects the panel within its half extents (max X 1.31, Z 0.74 at its top face). This realizes only the source's saturated visible plateau and standalone tail using existing graph operators. It is not a new composition operator or an invented black gap. The complete base-camera child and its local clock remain available unchanged for the subsequent proper overlap.
+
+The unsaturated interval from beat 1000 to the saturation boundary still uses the original study camera without its graded alpha layer; therefore the transition currently cuts to white instead of reproducing the ramp. The general independently keyed same-frame layer is already under High-risk design in [#128](https://github.com/Bateriusz/nodewerk/issues/128). Reuse it after material/color-domain semantics, design readiness and implementation qualification; do not extend the title atlas or make a demo-specific runtime branch. The pre-glare grade, sunflare, full source groups, procedural music and capture comparison remain open. No local compiler, Studio or native playback of the new head was possible (checkout DNS unavailable). Exact hosted compiler and independent archive proof are required; the numerical source and stock color checks are not a raster or physical qualification.
 
 ## Remaining source groups and a production route
 
-This milestone covers 224 base-camera beats of an authored 1425-beat timeline (the separate fade remains missing). Treat the
+The authored base-camera children cover 224 of 1425 source beats. The connected study now also realizes the saturated portion of the independent fade through beat 1020; the unsaturated overlap is not yet realized. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -324,11 +339,11 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [464,640) | Tower/bridge, noise and wool sequences. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
-| [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 [1000,1020) is outstanding, including overlap and standalone tail. |
+| [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 has a saturated white plateau through 1020; its independently keyed overlap/ramp, pre-glare and capture proof remain outstanding. |
 | [1020,1248) | Hund/breakout, render-to-target roses, bridge and tumble. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
-Next, resolve the independent live fade [1000,1020) which is not an implicit black gap, and verify the newly authored greeting/lines windows. Introduce only
+Next, resolve the unsaturated keyed color overlap of event 663 through the shared reviewed layer capability #128; verify the newly authored greeting/lines and saturated tail windows. Introduce only
 the stock geometry, motion, post and compositing that serve the actual
 source need; log and isolate only demonstrated missing contracts.
 Then continue the remaining groups at real event boundaries. Keep a single authoritative editable parent and identify a
@@ -337,11 +352,11 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all eleven linked graphs and the silent 48 kHz score.
+declares all twelve linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`fbaf4f0d5f319ce631085d288a2e67d9119eb9a12324247558ca2e5f9ae55a0f`.
-The connected clip duration and source score endpoint are both 3,290,454 ticks.
-The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appends two children and updates the master and silent score duration. The ordinary Windows producer and independent Linux archive
+`459110cdf0600841862fad5d67b5940a3ddf3f6129201960b289bb32a2f79a86`.
+The connected clip duration and source score endpoint are both 3,466,728 ticks. The previous eleven-child head ended at 3,290,454 ticks; all eleven of those child graph blobs remain unchanged.
+The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. This increment shortens only the selected final camera window at the source's saturated fade, appends the white plateau, and updates the master and silent score duration. The ordinary Windows producer and independent Linux archive
 verifier must still establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
 complete remake, physical RTX playback, release promotion or owner acceptance.

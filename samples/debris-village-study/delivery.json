@@ -3,6 +3,7 @@
   "children": [
     "breakout.nwgraph",
     "facade.nwgraph",
+    "fade-white.nwgraph",
     "greet-02.nwgraph",
     "greet-03.nwgraph",
     "greet-04.nwgraph",
@@ -23,6 +24,6 @@
   "evidence": [],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "fbaf4f0d5f319ce631085d288a2e67d9119eb9a12324247558ca2e5f9ae55a0f"
+    "sha256": "459110cdf0600841862fad5d67b5940a3ddf3f6129201960b289bb32a2f79a86"
   }
 }

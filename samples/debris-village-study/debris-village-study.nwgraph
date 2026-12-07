@@ -18,6 +18,12 @@ node breakout nw.film.clip@1.0.0 frequency=initialization residency=logical
   input previous rise.out
 node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node fade_white nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 209849
+  param label "Greetings: saturated white transition"
+  param local_start 0
+  param production fade-white.nwgraph
+  input previous greet_lines_04.out
 node greet_02 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
   param label "Greetings: industrial rise"
@@ -43,7 +49,7 @@ node greet_06 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production greet-06.nwgraph
   input previous release.out
 node greet_lines_04 nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 587581
+  param duration 554006
   param label "Greetings: Traction, Neuro and MFX"
   param local_start 0
   param production greet-lines-04.nwgraph
@@ -67,10 +73,10 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 fbaf4f0d5f319ce631085d288a2e67d9119eb9a12324247558ca2e5f9ae55a0f
+  param sha256 459110cdf0600841862fad5d67b5940a3ddf3f6129201960b289bb32a2f79a86
   param source silent-clock.song.json
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips greet_lines_04.out
+  input clips fade_white.out
   input clock clock.out
   input score score.out
   input titles titles.out
