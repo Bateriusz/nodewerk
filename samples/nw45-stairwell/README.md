@@ -64,7 +64,23 @@ hashes must remain unchanged during the checks. The wrapper then reports
 the EXE SHA-256. These commands
 prepare native evidence, not proof of visual quality, audible sync or
 authoritative playback timing on RTX. The wrapper was not run on Windows
-for this checkpoint. The ordinary shipping planner does not yet admit this
-production slug and score kind: no fixture identity is used. Hosted native
-and independent EXE/ZIP qualification, real RTX playback, and reference
-still/motion comparison remain separate, incomplete items.
+for the previous author checkpoint.
+
+## Editable release delivery (v2)
+
+The canonical `samples/nw45-stairwell/` project now opts into the
+[editable sample-local score contract](https://github.com/Bateriusz/nodewerk/blob/fb9e8f07c4e299de45bf0259bc9eddcce632d3fc/docs/ci/editable-release-samples.md)
+introduced by PR #126. Use a Nodewerk SDK containing that qualified
+baseline for delivery. `delivery.json` declares the existing five linked
+children, exact local `passage.song.json` score, and the same NWAS SHA-256
+as the master. The score and connected clip lane both end at 2976000 ticks
+(62 seconds, 48 kHz), without a silent presentation coda.
+
+The existing `windows-release-samples` lane exports one FHD Common EXE
+and a named `nw45-stairwell-fhd.zip` with its exact editable source peers.
+The independent CI verdict verifies the actual native package, source
+identity and shader/score contracts. It does not execute this sample
+helper or introduce per-scene build jobs. This enrollment is a delivery
+migration, not a new creative revision or acceptance claim. Actual
+exact-head hosted native/ZIP qualification, real RTX playback and
+reference still/motion comparison remain separate gates.
