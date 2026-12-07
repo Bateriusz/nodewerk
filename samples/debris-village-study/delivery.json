@@ -3,7 +3,7 @@
   "children": [
     "breakout.nwgraph",
     "facade.nwgraph",
-    "fade-white.nwgraph",
+    "fade-black.nwgraph",
     "greet-02.nwgraph",
     "greet-03.nwgraph",
     "greet-04.nwgraph",
