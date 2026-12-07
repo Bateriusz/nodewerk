@@ -1,0 +1,56 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+node stock nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "neutral.nwgraph"
+  param label "Stock control"
+  param local_start 0
+  param duration 2000
+  input previous clips.out
+node layers nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "layered.nwgraph"
+  param label "Ordered keyed layers"
+  param local_start 0
+  param duration 2000
+  input previous stock.out
+node reverse nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "reversed.nwgraph"
+  param label "Reversed keyed layers"
+  param local_start 0
+  param duration 2000
+  input previous layers.out
+node pattern nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "patterned-layered.nwgraph"
+  param label "Solid and screen layers"
+  param local_start 0
+  param duration 2000
+  input previous reverse.out
+node repeat nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "layered.nwgraph"
+  param label "Repeated layers with local offset"
+  param local_start 600
+  param duration 2000
+  input previous pattern.out
+node matched_off nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "patterned-off.nwgraph"
+  param label "Same solid surface without layers"
+  param local_start 0
+  param duration 2000
+  input previous repeat.out
+node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+node neutral_title nw.film.title@1.0.0 frequency=initialization residency=logical
+  param source "neutral-title.json"
+  param layer "neutral"
+  param begin 0
+  param end 12000
+  input previous titles.out
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source "step.song.json"
+  param sha256 "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"
+node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clips matched_off.out
+  input titles neutral_title.out
+  input clock clock.out
+  input score score.out

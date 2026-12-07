@@ -542,7 +542,55 @@ def test_native_capture_rejects_truncated_or_nonfinite_readback(tmp_path):
         measure._read_capture(path, (1, 1))
 
 
-@pytest.mark.parametrize("profile", ["nw13/hotel_corridor", "nw13/hotel_corridor.inspection", "nw14/hotel_corridor"])
+def _check_projected_material_programs(tmp_path, dxc):
+    """Native codegen regression, not projection admission or package parity."""
+    import os
+    import subprocess
+    import film_projected_surface as projected
+    import film_projected_surface_hlsl as emitter
+    import nw03_compiler as compiler
+
+    graph = compiler.load_graph(REPO_ROOT / "fixtures/release-samples/solid-surface/tread.nwgraph")
+    root = graph.nodes["film"]
+    options = json.loads(root.params["production"][0])
+    del options["solid_surface"]
+    root.params["production"] = [json.dumps(options)]
+    scene = film.FrameOracle(graph, root).scene
+    programs, errors = compiler.lower_to_fused_hlsl(graph, portable_scene=True)
+    assert not errors and len(programs) == 1
+    stock = programs[0]
+    normal = {"coordinates": "camera_normal", "axes": [[1, 0, 0], [0, 1, 0]],
+              "phase": [.5, .5], "pattern": "pulse_rect", "color": [1, 0, 0], "opacity": 1}
+    def variant(end):
+        position = dict(normal, coordinates="camera_position", color=[0, 1, 0])
+        del position["phase"]
+        position["phase_track"] = {"interpolation": "linear", "keys": [
+            {"tick": 0, "value": [-.5, 0]}, {"tick": 1200, "value": [end, 0]}]}
+        rows = projected.parse({"version": 1, "materials": {"plaster": {"layers": [normal, position]}}},
+                               scene.duration_ticks, scene.materials)
+        return emitter.specialize(stock.hlsl, rows, scene.materials)
+
+    def sealed(entry, source):
+        # A constant source basename avoids introducing path/slot differences.
+        path = tmp_path / "neutral" / "shader.dxil"
+        actual = compiler.compile_generated_shader(
+            replace(stock, hlsl=source, entry_point=entry), path, dxc_executable=dxc,
+            allow_unpinned_dxc=os.name != "nt")["blob"]
+        dump = subprocess.check_output([dxc, "-dumpbin", str(path)]).splitlines()
+        assert dump.count(b"define void @" + entry.encode("ascii") + b"() {") == 1
+        assert dump.count(b"; NumThreads=(8,8,1)") == 1
+        assert actual == path.read_bytes()
+        return actual
+
+    current = variant(.75)
+    assert len({sealed("CSMain", source) for source in (stock.hlsl, current, variant(.5))}) == 3
+    for entry in ("FilmPrepare", "FilmRefit"):
+        assert sealed(entry, current) == sealed(entry, stock.hlsl)
+
+
+@pytest.mark.parametrize("profile", ["nw13/hotel_corridor", "nw13/hotel_corridor.inspection",
+                                     "nw14/hotel_corridor", "neutral/projected-material",
+                                     "neutral/joint-material-layers"])
 def test_release_film_shaders_validate_and_report_actual_bytes(tmp_path, profile):
     import os
     import shutil
@@ -555,6 +603,13 @@ def test_release_film_shaders_validate_and_report_actual_bytes(tmp_path, profile
     dxc = shutil.which("dxc")
     if dxc is None:
         pytest.skip("real DXC is unavailable")
+    if profile == "neutral/joint-material-layers":
+        from test_nw13_joint_material_layers import check_studio_edits_restore_ordinary_joint_export
+        check_studio_edits_restore_ordinary_joint_export(tmp_path, dxc)
+        return
+    if profile == "neutral/projected-material":
+        _check_projected_material_programs(tmp_path, dxc)
+        return
     document = production.load_production(REPO_ROOT, REPO_ROOT / f"fixtures/{profile}.production.json")
     graph = compiler.load_graph(REPO_ROOT / document["graph"])
     spec = nw13_film.resolve_dispatch(graph, graph.nodes["film"])
