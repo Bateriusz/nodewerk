@@ -50,6 +50,8 @@ def authored_cues(film):
     import film_projected_surface as projected
     import film_projected_surface_hlsl as projected_hlsl
     import film_solid_surface as solid
+    import film_screen_layers as screen
+    import film_screen_layers_hlsl as screen_hlsl
 
     cache={}
     for clip in film.clips:
@@ -63,7 +65,7 @@ def authored_cues(film):
             require(len(roots)==1 and roots[0].operator_id==nw13_film.OPERATOR,
                     "expected one reachable film root")
             root=roots[0]
-            options=projected.strict_production(root.params["production"][0])
+            options=nw13_film.parse_production(root.params["production"][0])
             require(not (solid.KEY in options and projected.KEY in options),"mixed projected and v1 clip")
             features=[]
             if solid.KEY in options:
@@ -81,6 +83,13 @@ def authored_cues(film):
                 canonical={name:[asdict(layer) for layer in rows] for name,rows in layers.items()}
                 features.append(Feature(projected.KEY,1,_digest(canonical),projected_hlsl.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit")))
+            if screen.KEY in options:
+                binding=options[screen.KEY]
+                scene=json.loads(root.params["scene"][0])
+                # Validate the authored binding against child duration before
+                # using its identity; never select a role by a binary marker.
+                screen.parse(binding,scene["duration_ticks"])
+                features.append(Feature(screen.KEY,1,_digest(binding),screen_hlsl.MARKER,("CSMain",)))
             cache[identity]=root.node_id,tuple(features)
         root,features=cache[identity]
         yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features)
@@ -89,7 +98,8 @@ def authored_cues(film):
 def known_material_markers():
     from film_solid_surface import MARKER as SOLID
     from film_projected_surface_hlsl import MARKER as PROJECTED
-    return frozenset((SOLID,PROJECTED))
+    from film_screen_layers_hlsl import MARKER as SCREEN
+    return frozenset((SOLID,PROJECTED,SCREEN))
 
 
 def require(condition,reason):

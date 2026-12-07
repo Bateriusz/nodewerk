@@ -299,3 +299,51 @@ def test_actual_projected_feature_fails_closed_for_unsupported_profiles_and_json
         film.compile_inline_ray_payload(doc,tmp_path,None)
     lowered,diagnostics=compiler.lower_to_fused_hlsl(doc,target="cs_6_5")
     assert not lowered and "Common cs_6_0" in str(diagnostics)
+
+def test_projected_and_screen_roles_only_coexist_in_separate_children(tmp_path):
+    screen=ROOT/"fixtures/release-samples/screen-layers/layered.nwgraph"
+    linked=tmp_path/"film"
+    shutil.copytree(FIXTURE,linked)
+    (linked/"screen-layered.nwgraph").write_bytes(screen.read_bytes())
+    master=linked/"projected-material.nwgraph"
+    source=master.read_text(encoding="utf-8")
+    assert source.count('"normal-only.nwgraph"')==1
+    master.write_text(source.replace('"normal-only.nwgraph"','"screen-layered.nwgraph"'),encoding="utf-8")
+    doc=compiler.load_graph(master)
+    movie=nw20_composition.read(doc)
+    extent=(1920,1080)
+    _,_,_,frame,_,shaders,_=nw20_whole_film.lower_program(
+        doc,movie,nw20_whole_film.overlay_atlas(movie,extent),extent)
+    authored=tuple(demands.authored_cues(movie))
+    assert [f.name for f in authored[2].features]==["projected_surface"]
+    assert [f.name for f in authored[3].features]==["screen_layers"]
+    cases=demands.resolve(frame,shaders,authored,known_markers=demands.known_material_markers())
+    assert [c.entry for c in cases if c.cue==2]==["FilmPrepare","FilmRefit","CSMain"]
+    assert [c.entry for c in cases if c.cue==3]==["CSMain"]
+
+    child=linked/"projected.nwgraph"
+    session=editor.GraphEditorSession.open(child)
+    values=json.loads(session.node("film").params["production"][0])
+    layers=json.loads(compiler.load_graph(screen).nodes["film"].params["production"][0])["screen_layers"]
+    for lane in layers["layers"]:
+        for key in lane["offset_track"]["keys"]:
+            if key["tick"]==3000:
+                key["tick"]=2400  # valid in the projected child, not an admission shortcut
+    assert film.film_screen_layers.parse(layers,2400)
+    values["screen_layers"]=layers
+    mixed=compiler.load_graph(child)
+    root=mixed.nodes["film"]
+    raw=json.dumps(values)
+    root.params["production"]=[raw]
+    with pytest.raises(ValueError,match="require separate ordinary film clips"):
+        film.admit_film(mixed,root)
+    bad=child.read_text(encoding="utf-8")
+    before=next(line for line in bad.splitlines() if line.startswith("  param production "))
+    mixed_child=bad.replace(before,"  param production "+json.dumps(raw))
+    child.write_text(mixed_child,encoding="utf-8")
+    with pytest.raises(ValueError,match="require separate ordinary film clips"):
+        nw20_composition.read(compiler.load_graph(master))
+    clips=list(movie.clips)
+    clips[2]=replace(clips[2],graph=mixed_child,sources={"graph":sha256(mixed_child.encode()).hexdigest()})
+    with pytest.raises(ValueError,match="require separate ordinary film clips"):
+        tuple(demands.authored_cues(replace(movie,clips=tuple(clips))))

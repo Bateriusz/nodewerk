@@ -128,9 +128,9 @@ def parse(raw,duration,used_materials):
     return result
 
 
-def strict_production(raw):
+def strict_production(raw, *, extra_keys=()):
     from film_solid_surface import strict_production as stock
-    result=stock(raw)
+    result=stock(raw,extra_keys=extra_keys)
     if not isinstance(result,dict) or KEY not in result:
         return result
 

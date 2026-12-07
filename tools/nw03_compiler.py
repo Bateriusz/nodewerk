@@ -2544,6 +2544,8 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             raise ValueError("projected_surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and nw13_film.film_solid_surface.MARKER in hlsl:
             raise ValueError("solid-surface fields require the Common cs_6_0 film target")
+        if target != SHADER_TARGET and nw13_film.film_screen_layers_hlsl.MARKER in hlsl:
+            raise ValueError("screen_layers requires the Common cs_6_0 film target")
     except (KeyError, ValueError, TypeError, OSError) as error:
         diagnostics = getattr(error, "diagnostics", []) or [
             _diagnostic("invalid_film", str(error), node_id=root.node_id, operator_id=root.operator_id)
@@ -3713,6 +3715,8 @@ def compile_package(
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
             if film_data[3].film_solid_surfaces:
                 raise ValueError("solid-surface fields require the ordinary linked-film export")
+            if film_data[3].film_screen_layers:
+                raise ValueError("screen_layers requires the ordinary linked-film export")
             feedback = nw13_film.history.read_feedback(document)
             if generated_shaders_override is None:
                 if feedback is not None:
