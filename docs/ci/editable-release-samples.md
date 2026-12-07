@@ -46,8 +46,12 @@ fails planning, not comprehensive fallback. A main snapshot is not proof
 of historic continuity; retirement is a separate authorized operation.
 The existing NWP audio section limit is checked before materializing
 unrepresentable repeated notes and before encoding, in preflight, ordinary
-export and independent readback. This is a package wire bound, not an
-artistic duration/event cap; standalone audio defaults remain unchanged.
+export and independent readback. The counted repeat plan and normalized
+instrument, bus and automation metadata select the same exact header, row
+and curve sizes as the encoder; the encoder still independently checks
+the normalized sequence and resulting byte length. This is a package wire
+bound, not an artistic duration/event cap; standalone audio defaults remain
+unchanged.
 
 The parent is always `<slug>.nwgraph`. List every other sample-owned file in
 its appropriate role. Only the two exact repository metadata files

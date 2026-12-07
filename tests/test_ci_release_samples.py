@@ -306,10 +306,10 @@ LOCAL="nw45-stairwell"
 LOCAL_FOLDER="samples/"+LOCAL+"/"
 
 
-def local_project(root):
-    """A small synthetic project, not the actual NW-45 film or a native receipt."""
+def local_project(root,slug=LOCAL):
+    """A small synthetic project, not an actual authored film or a native receipt."""
     import nw13_audio
-    folder=root/LOCAL_FOLDER
+    folder=root/rs.folder(slug)
     folder.mkdir(parents=True)
     source=ROOT/FOLDER
     shutil.copyfile(source/"orb.nwgraph",folder/"orb.nwgraph")
@@ -322,7 +322,7 @@ def local_project(root):
     (folder/"local.song.json").write_text(json.dumps(song),encoding="utf-8")
     graph=(source/(FIX+".nwgraph")).read_text().replace("step.song.json","local.song.json")
     graph=graph.replace(rs.SCORES[FIX][1],digest)
-    (folder/(LOCAL+".nwgraph")).write_text(graph,encoding="utf-8")
+    (folder/(slug+".nwgraph")).write_text(graph,encoding="utf-8")
     manifest=json.loads((source/"delivery.json").read_bytes())
     manifest.update(version=2,tools=["build.ps1"],score={"source":"local.song.json","sha256":digest})
     (folder/"delivery.json").write_text(json.dumps(manifest),encoding="utf-8")
@@ -392,6 +392,19 @@ def test_local_score_preflight_rejects_mismatched_hash_and_connected_end(tmp_pat
     root=repo(tmp_path);folder=local_project(root);commit(root)
     target=rs.catalog(root)[LOCAL];stage=tmp_path/"stage"
     delivery.stage_sources(root,target,stage)
+    graph=stage/(LOCAL+".nwgraph")
+    original_graph=graph.read_text()
+    # A naive total-duration check accepts the shorter visual clip plus
+    # silent coda; this release route must reject that actual connected graph.
+    graph.write_text(original_graph.replace("param duration 12000","param duration 11999")
+        .replace("node sequence nw.film.compose@",'node tail nw.film.coda@1.0.0 frequency=initialization residency=logical\n'
+                 '  param duration 1\n  param text "Silent coda"\nnode sequence nw.film.compose@')
+        + "  input coda tail.out\n",encoding="utf-8")
+    parsed=delivery.nw03_compiler.load_graph(graph)
+    assert delivery.nw20_composition.authored_duration(parsed)==target["end"]
+    with pytest.raises(ValueError,match="silent coda"):
+        delivery.preflight_sources(stage,LOCAL,target)
+    graph.write_text(original_graph,encoding="utf-8")
     score=stage/"local.song.json"
     modify(score,lambda d:d["tracks"][0]["notes"][0].update(velocity=0.1))
     with pytest.raises(ValueError,match="score identity"):
@@ -407,12 +420,38 @@ def test_local_score_preflight_rejects_mismatched_hash_and_connected_end(tmp_pat
         delivery.composition(stage,LOCAL,changed)
 
 
+def reset_local_score_fixture(root):
+    """Normalize only the disposable clone, never the source checkout."""
+    before=rs.catalog(root)
+    enrolled=set(before)&rs.LOCAL_SCORES
+    if enrolled:
+        rs.git(root,"rm","-r","--",*(rs.folder(slug).rstrip("/") for slug in sorted(enrolled)))
+        revision=commit(root)
+    else:
+        revision=rs.git(root,"rev-parse","HEAD").decode().strip()
+    assert rs.catalog(root,revision)=={slug:target for slug,target in before.items() if slug not in enrolled}
+    return revision
+
+
 def test_local_score_actual_merge_continuity_and_conservative_check(tmp_path,monkeypatch):
     # Reuse the actual tracked production registry and portable fixtures in a
     # separate Git checkout, then use real merge parents and immutable trees.
     root=tmp_path/"clone"
     subprocess.run(["git","clone","-q","--no-local","--depth=1",str(ROOT),str(root)],check=True)
-    initial=rs.git(root,"rev-parse","HEAD").decode().strip()
+    # Real downstream checkouts may already enroll any of the four roots.
+    # Normalize first, and explicitly exercise both empty and populated
+    # starting inventories with actual tracked, preflight-valid projects.
+    initial=reset_local_score_fixture(root)
+    assert reset_local_score_fixture(root)==initial
+    for slug in (LOCAL,"theta"):
+        local_project(root,slug)
+    populated=commit(root)
+    enrolled=rs.catalog(root,populated)
+    assert set(enrolled)&rs.LOCAL_SCORES=={LOCAL,"theta"}
+    for slug in (LOCAL,"theta"):
+        delivery.preflight_sources(root/rs.folder(slug),slug,enrolled[slug])
+    initial=reset_local_score_fixture(root)
+    assert initial!=populated and not (set(rs.catalog(root,initial))&rs.LOCAL_SCORES)
     folder=local_project(root);base=commit(root)
     rs.git(root,"update-ref","refs/remotes/origin/main",base)
     resolve=pp.production_targets.resolve
