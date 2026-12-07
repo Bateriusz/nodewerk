@@ -37,3 +37,8 @@ def test_entry_exact_name_and_metadata(entry):
 def test_entry_allowlist_is_closed(entry):
     with pytest.raises(ValueError,match="unsupported Common"):
         entry_name(entry)
+
+
+def test_legacy_primary_negative_retains_diagnostic():
+    with pytest.raises(ValueError,match="not the scheduled Common primary entry"):
+        validate_entry(dump("FilmPrepare"),"CSMain")

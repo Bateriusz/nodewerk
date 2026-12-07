@@ -48,6 +48,7 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
+    "tools/ci/film_shader_roles.py",
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",

@@ -26,7 +26,8 @@ def validate_entry(lines, entry_point):
     if (lines.count(b"; NumThreads=(8,8,1)") != 1
             or lines.count(b"define void @" + entry + b"() {") != 1
             or sum(re.fullmatch(metadata, line) is not None for line in lines) != 1):
-        raise ValueError("solid surface replay: not the scheduled Common film entry")
+        label = "primary" if entry_point == "CSMain" else entry_point
+        raise ValueError(f"solid surface replay: not the scheduled Common {label} entry")
     # The supported roles are separate compute programs, never multiple
     # entries in one blob. Do not normalize or select one among competitors.
     for other in ENTRIES - {entry_point}:

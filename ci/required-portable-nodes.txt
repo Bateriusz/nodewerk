@@ -2027,3 +2027,4 @@ tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[FilmCompose]
 tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[CSMain.*]
 tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[None]
 tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[True]
+tests/test_ci_film_shader_roles.py::test_legacy_primary_negative_retains_diagnostic
