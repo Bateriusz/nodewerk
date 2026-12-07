@@ -200,6 +200,7 @@ def _source_graph(read_peer, name, width, height):
         return _linked_graph(read_peer, name, width, height)
     original = read_peer(name, ".production.json")
     spec = _json(original)
+    nw13_film.film_projected_surface.check_authored_decimals(original,spec)
     stem = name.removesuffix(".production.json")
     identifier = spec.get("id", "")
     require(spec.get("format") == "nw13.production" and spec.get("version") == 1

@@ -145,7 +145,35 @@ def strict_production(raw, *, extra_keys=()):
     def constant(name):
         raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
 
-    return json.loads(raw,object_pairs_hook=pairs,parse_constant=constant)
+    check_authored_decimals(raw,result,object_pairs_hook=pairs,parse_constant=constant)
+    return result
+
+
+def check_authored_decimals(raw,provisional, *, object_pairs_hook=None,parse_constant=None):
+    """Check original projected numeric spelling before any authored rewrite."""
+    if not isinstance(provisional,dict) or KEY not in provisional:
+        return
+    # The existing binary32 admission can check a nonzero binary64 value,
+    # but not a decimal already rounded to signed zero by JSON decoding.
+    # Retain exactly that distinction until we can restrict it to this field.
+    lost_nonzero=object()
+
+    def real(token):
+        value=float(token)
+        if value == 0 and any("1"<=digit<="9" for digit in token.lower().split("e",1)[0]):
+            return lost_nonzero
+        return value
+
+    strict=json.loads(raw,object_pairs_hook=object_pairs_hook,parse_constant=parse_constant,parse_float=real)
+    todo=[(KEY,strict[KEY])]
+    while todo:
+        path,value=todo.pop()
+        if value is lost_nonzero:
+            raise ValueError(f"{path}: expected normal binary32 number or zero; authored nonzero underflows binary64")
+        if isinstance(value,dict):
+            todo.extend((f"{path}.{key}",child) for key,child in value.items())
+        elif isinstance(value,list):
+            todo.extend((f"{path}[{i}]",child) for i,child in enumerate(value))
 
 
 def admit(settings, scene, dispatch, feedback, emitter):

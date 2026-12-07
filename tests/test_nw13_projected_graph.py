@@ -244,6 +244,11 @@ def test_projected_phase_and_camera_studio_cli_package_roundtrip(tmp_path):
         return raw,nwp_package.decode_package(raw,allow_dev=os.name!="nt")
 
     start,base=build("initial")
+    assert options.count('"opacity":0.875')==1
+    change("production",options.replace('"opacity":0.875','"opacity":-0e-400',1))
+    _,zero=build("literal-zero")
+    assert zero.parameters==base.parameters and zero.frame==base.frame
+    assert [a.shader_id for a,b in zip(base.shaders,zero.shaders,strict=True) if a.blob!=b.blob]==[7,16]
     change("production",json.dumps(changed_phase,sort_keys=True,separators=(",",":")))
     edit_phase,phase_package=build("phase")
     change("production",options)
@@ -347,3 +352,122 @@ def test_projected_and_screen_roles_only_coexist_in_separate_children(tmp_path):
     clips[2]=replace(clips[2],graph=mixed_child,sources={"graph":sha256(mixed_child.encode()).hexdigest()})
     with pytest.raises(ValueError,match="require separate ordinary film clips"):
         tuple(demands.authored_cues(replace(movie,clips=tuple(clips))))
+
+
+def test_raw_projected_decimals_in_editor_linked_cli_and_source_binder(tmp_path,capsys):
+    import nodewerkc
+    import nw08_studio as studio
+
+    project=tmp_path/"edit"
+    shutil.copytree(FIXTURE,project)
+    master=project/"projected-material.nwgraph"
+    child=project/"projected.nwgraph"
+    authored=child.read_text(encoding="utf-8")
+    initial=nw20_composition.read(compiler.load_graph(master))
+    token=r'\"opacity\":0.875'
+    assert authored.count(token)==1
+    original_editor=editor.GraphEditorSession.open(child)
+    original_json=original_editor.node("film").params["production"][0]
+    assert original_json.count('"opacity":0.875')==1
+    for literal,expected in (("0",0.),("-0.000e-700",0.),("1.1754943508222875e-38",2.**-126),
+                             ("0.875",.875),("1e-400",None),("-1E-400",None),("1e-60",None),
+                             ("1.1754942106924411e-38",None)):
+        raw=authored.replace(token,rf'\"opacity\":{literal}',1)
+        child.write_text(raw,encoding="utf-8",newline="\n")
+        session=editor.GraphEditorSession.open(child)
+        param=original_json.replace('"opacity":0.875',f'"opacity":{literal}',1)
+        assert session.node("film").params["production"]==[param]
+        session.save(child)
+        assert editor.GraphEditorSession.open(child).node("film").params["production"]==[param]
+        doc=compiler.load_graph(child)
+        if expected is not None:
+            (_,_,_,scene,_,_),_,_=film.admit_film(doc,doc.nodes["film"])
+            assert scene.film_projected_surfaces["plaster"][0].opacity==expected
+            updated=nw20_composition.read(compiler.load_graph(master))
+            assert len(tuple(demands.authored_cues(updated)))==6
+            app=studio.StudioApplication.create(child)
+            try:
+                assert app.set_film_budgets("film",geometry={},rendering={}).valid
+                app.session.save(child)
+            finally:
+                app.close()
+            reopened=compiler.load_graph(child)
+            (_,_,_,scene,_,_),_,_=film.admit_film(reopened,reopened.nodes["film"])
+            assert scene.film_projected_surfaces["plaster"][0].opacity==expected
+            continue
+
+        pattern=r"projected_surface\.materials\.plaster.*opacity: expected normal binary32"
+        out=tmp_path/"not-produced.nwp"
+        assert nodewerkc.main(["export",str(master),str(out)])==1 and not out.exists()
+        assert "expected normal binary32 number or zero" in capsys.readouterr().err
+        # Exercise the independent binder separately from composition
+        # admission. Hash and supply the actual edited linked child bytes.
+        encoded=child.read_bytes()
+        new_clips=tuple(replace(clip,graph=encoded.decode("utf-8"),
+                                sources={"graph":sha256(encoded).hexdigest()})
+                        if clip.target=="projected.nwgraph" else clip for clip in initial.clips)
+        with pytest.raises(ValueError,match=pattern):
+            tuple(demands.authored_cues(replace(initial,clips=new_clips)))
+        if "400" in literal:
+            app=studio.StudioApplication.create(child)
+            try:
+                before=app.session.semantic_digest
+                with pytest.raises(editor.EditorError,match=pattern):
+                    app.set_film_budgets("film",geometry={},rendering={})
+                assert app.session.semantic_digest==before
+                assert app.session.node("film").params["production"]==[param]
+            finally:
+                app.close()
+
+    # Authored representation outside #127 deliberately retains old numeric
+    # behavior, including other options in a document containing it.
+    assert film.parse_production('{"projected_surface":{},"foreign":[1e-400,-1e-400]}')["foreign"]==[0.,-0.]
+    for key in ("solid_surface","screen_layers"):
+        settings=film.parse_production(f'{{"{key}":{{"legacy_decimal":1e-400}}}}')
+        assert settings[key]["legacy_decimal"]==0.
+
+
+def test_raw_projected_decimals_in_legacy_recipe_imports(tmp_path):
+    import nw13_geometry
+    import nw13_production
+
+    project=tmp_path/"recipe"
+    shutil.copytree(FIXTURE,project)
+    master=project/"projected-material.nwgraph"
+    child=compiler.load_graph(project/"projected.nwgraph")
+    root=child.nodes["film"]
+    geometry,_=film.graph_geometry(child,root)
+    manifest=project/"projected.production.json"
+    settings=json.loads(root.params["production"][0])
+    settings.update(format="nw13.production",version=1,id="recipe.projected",graph="projected.nwgraph",
+                    geometry="projected.geometry.json",scene="projected.scene.json",song="projected.song.json")
+    authored=json.dumps(settings,sort_keys=True,separators=(",",":"))
+    assert authored.count('"opacity":0.875')==1
+    (project/settings["geometry"]).write_text(json.dumps({"format":nw13_geometry.FORMAT,
+        "schema_version":nw13_geometry.SCHEMA_VERSION,"root":geometry,"budget":{}}),encoding="utf-8")
+    (project/settings["scene"]).write_text(root.params["scene"][0],encoding="utf-8")
+    source=master.read_text(encoding="utf-8")
+    assert source.count('"projected.nwgraph"')==2
+    master.write_text(source.replace('"projected.nwgraph"','"projected.production.json"'),encoding="utf-8")
+    doc=compiler.load_graph(master)
+
+    for literal in ("1e-400","-1e-400","-0e-400","0.875"):
+        manifest.write_text(authored.replace('"opacity":0.875',f'"opacity":{literal}',1),encoding="utf-8")
+        if literal in ("1e-400","-1e-400"):
+            pattern=r"projected_surface\.materials\.plaster.*opacity: expected normal binary32"
+            with pytest.raises(nw13_production.ProductionError,match=pattern):
+                nw13_production.load_production(project,manifest)
+            with pytest.raises(ValueError,match=pattern):
+                nw20_composition.read(doc)
+            continue
+        spec=nw13_production.load_production(project,manifest)
+        expected=0. if literal.startswith("-") else .875
+        assert spec["projected_surface"]["materials"]["plaster"]["layers"][0]["opacity"]==expected
+        imported=project/"imported.nwgraph"
+        nw13_production.import_graph(project,spec,imported)
+        for actual in [compiler.load_graph(imported),*[
+            compiler.parse_graph_text(clip.graph,source_name=clip.target)[0]
+            for clip in nw20_composition.read(doc).clips if clip.target=="recipe.projected"
+        ]]:
+            (_,_,_,scene,_,_),_,_=film.admit_film(actual,actual.nodes["film"])
+            assert scene.film_projected_surfaces["plaster"][0].opacity==expected

@@ -247,7 +247,14 @@ class StudioApplication:
             raise EditorError("budgets must be JSON objects")
         candidate = copy.deepcopy(self.session.document)
         root = candidate.nodes[node_id]
-        settings = json.loads(root.params["production"][0])
+        raw = root.params["production"][0]
+        settings = json.loads(raw)
+        # Check original projected decimals before rewriting the JSON
+        # for an unrelated budget edit; the rewritten token is too late.
+        try:
+            nw13_film.film_projected_surface.check_authored_decimals(raw, settings)
+        except ValueError as exc:
+            raise EditorError(str(exc)) from exc
         settings["geometry_budget"] = dict(geometry)
         settings["rendering"]["resource_budget"] = dict(rendering)
         token = json.dumps(settings, sort_keys=True, separators=(",", ":"), allow_nan=False)
