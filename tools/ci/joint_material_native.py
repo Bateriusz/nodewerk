@@ -4,6 +4,7 @@ The native command uses the stock fenced PackagePlayer capture protocol. The
 prepared-word result below is a deterministic check of consumed inputs, not
 a readback of the private prepared UAV. Run this file only from trusted source.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from fractions import Fraction
 import hashlib
@@ -383,6 +384,37 @@ def _tool(args,cwd,timeout):
     subprocess.run(args,cwd=cwd,check=True,timeout=timeout)
 
 
+@contextmanager
+def exact_reader_sdk(root,sdk,revision,private):
+    """Reuse the PR SDK. Never use a regular push/schedule checkout to read or build."""
+    if sdk.resolve()!=root.resolve():
+        need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==revision,"reader checkout is not shipping source")
+        reader_sources(root,revision,checkout=sdk)
+        yield sdk,False
+        return
+    exact=private/"shipping-sdk"
+    rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(exact),revision)
+    try:
+        need(rs.git(exact,"rev-parse","HEAD").decode().strip()==revision,"reader checkout is not shipping source")
+        reader_sources(root,revision,checkout=exact)
+        yield exact,True
+    finally:
+        rs.git(root,"worktree","remove","--force",str(exact))
+
+
+def configure_header_runtime(sdk,ordinary_sdk,ordinary_runtime,runtime,dxc):
+    """Same-source native only: configure pinned header inputs, no extra EXE."""
+    from whole_film_proof import CONFIG
+    paths=lambda tree:{"CMAKE_HOME_DIRECTORY":tree,"CMAKE_TOOLCHAIN_FILE":tree/TOOLCHAIN_FILE}
+    _cache(ordinary_runtime,CONFIG,paths(ordinary_sdk))
+    need(dxc.is_file() and not runtime.exists(),"missing pinned DXC or non-fresh private header build")
+    _tool(["cmake","--preset","nw07-release","-B",str(runtime),"-DNW_BUILD_AUDIO=ON",
+           "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON","-DNW_DXC_EXECUTABLE="+str(dxc.resolve())],sdk,180)
+    _cache(runtime,CONFIG,paths(sdk))
+    need(_compiler_paths(runtime)==_compiler_paths(ordinary_runtime),
+         "private header build compiler/linker/Ninja differ from the pinned ordinary runtime")
+
+
 def build_reader(root,sdk,revision,runtime,build):
     started=time.monotonic_ns()
     need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==revision,"reader checkout is not shipping source")
@@ -625,7 +657,7 @@ def read_proof(path):
     return doc,files
 
 
-def produce(root,sdk,ident,cfg,dest,work,freeze):
+def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc):
     """Called only after all ordinary ZIPs have been produced."""
     from whole_film_proof import windows_imports
     stage="freeze ordinary ZIP"
@@ -636,19 +668,26 @@ def produce(root,sdk,ident,cfg,dest,work,freeze):
         private=Path(directory)
         try:
             require_trusted_helper(root,ident["source"])
-            frozen,raw,anchor=freeze(private/"freeze")
-            build=private/"reader"
-            runtime=work/"shared-pinned-ninja"
-            stage="prepare stock reader"
-            files,closure,elapsed_ms=build_reader(root,sdk,ident["source"],runtime,build)
-            _verify_overlay(root,ident["source"],files,private/"verify-overlay")
-            reader=build/READER
-            reader_record=_reader_record(files,closure,cfg,elapsed_ms,windows_imports(reader))
-            stage="capture stock sessions"
-            sessions=capture(reader,reader_record["outputs"][READER]["sha256"],raw,frozen["package_sha256"],private)
-            result=_session_proof(sessions,frozen["package_sha256"])
-            need(all(p.read_bytes()==files[k] for k,p in reader_files(runtime,build).items()),
-                 "reader, fixed headers or overlay changed after native capture")
+            with exact_reader_sdk(root,sdk,ident["source"],private) as (shipping,separate):
+                frozen,raw,anchor=freeze(private/"freeze",shipping)
+                build=private/"reader"
+                ordinary_runtime=work/"shared-pinned-ninja"
+                runtime=ordinary_runtime
+                stage="prepare stock reader"
+                started=time.monotonic_ns()
+                if separate:
+                    runtime=private/"pinned-header-runtime"
+                    configure_header_runtime(shipping,sdk,ordinary_runtime,runtime,dxc)
+                files,closure,_=build_reader(root,shipping,ident["source"],runtime,build)
+                elapsed_ms=(time.monotonic_ns()-started)//1_000_000
+                _verify_overlay(root,ident["source"],files,private/"verify-overlay")
+                reader=build/READER
+                reader_record=_reader_record(files,closure,cfg,elapsed_ms,windows_imports(reader))
+                stage="capture stock sessions"
+                sessions=capture(reader,reader_record["outputs"][READER]["sha256"],raw,frozen["package_sha256"],private)
+                result=_session_proof(sessions,frozen["package_sha256"])
+                need(all(p.read_bytes()==files[k] for k,p in reader_files(runtime,build).items()),
+                     "reader, fixed headers or overlay changed after native capture")
             stage="record proof"
             ordinary=dest/(rs.JOINT_FIXTURE+"-fhd.zip")
             with ordinary.open("rb") as f:
@@ -697,7 +736,7 @@ def verify(root,ident,cfg,archive,frozen,raw,anchor,work):
          "joint proof does not bind the exact checked ordinary input")
     closure=reader_sources(root,ident["source"])
     record=body["reader"]
-    need(type(record) is dict and _integer(record.get("build_elapsed_ms"),0,600000) and
+    need(type(record) is dict and _integer(record.get("build_elapsed_ms"),0,2**32-1) and
          set(files)=={READER,*DERIVED},"incomplete bounded stock reader proof")
     _verify_overlay(root,ident["source"],files,work/"verify-overlay")
     reader=work/READER

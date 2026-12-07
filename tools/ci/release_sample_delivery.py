@@ -585,7 +585,8 @@ def run(command,plan,root,output,dxc=None):
                     slug=rs.JOINT_FIXTURE
                     archive=output/(slug+"-fhd.zip")
                     joint.produce(root,sdk,ident,cfg,output,work,
-                                  lambda p:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=sdk))
+                                  lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
+                                  dxc=dxc)
             finally:
                 if sdk!=root:rs.git(root,"worktree","remove","--force",str(sdk))
     if command in ("build","verify"):

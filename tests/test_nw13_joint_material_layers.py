@@ -231,7 +231,8 @@ def test_native_failure_preserves_frozen_peer_zip_and_completes_ordinary_verific
     def failed_build(*args):
         raise ValueError("private command paths should not leak")
     monkeypatch.setattr(proof,"build_reader",failed_build)
-    proof.produce(ROOT,ROOT,identity,{},out,work,lambda p:(frozen,b"ordinary",{}))
+    monkeypatch.setattr(proof,"exact_reader_sdk",lambda *a:__import__("contextlib").nullcontext((ROOT,False)))
+    proof.produce(ROOT,ROOT,identity,{},out,work,lambda p,sdk:(frozen,b"ordinary",{}),dxc=work/"dxc.exe")
     receipt,extra=proof.read_proof(out/proof.PROOF_FILE)
     assert receipt=={**proof.base_receipt(identity),"outcome":"failed","stage":"prepare stock reader",
                      "failure":"ValueError","ordinary":frozen} and not extra
@@ -378,3 +379,102 @@ def test_pinned_reader_cache_rejects_merge_checkout_or_other_compiler(tmp_path):
     paths["CMAKE_CXX_COMPILER"]=other
     write(sdk)
     assert proof._compiler_paths(build)!=old
+
+
+def test_exact_joint_sdk_reuses_pr_and_cleans_same_source_worktree(tmp_path):
+    import subprocess
+
+    root=tmp_path/"active"
+    root.mkdir()
+    def git(cwd,*args):
+        return subprocess.check_output(["git","-C",str(cwd),*args],text=True).strip()
+    git(root,"init","-q")
+    git(root,"config","core.autocrlf","true")
+    # Ensure the same-source test represents ordinary Windows smudging
+    # without setting any global Git preference or borrowing the real runner.
+    for path in proof.BUILD_FILES:
+        out=root/path
+        out.parent.mkdir(parents=True,exist_ok=True)
+        out.write_bytes(b"fixture bytes\n")
+    git(root,"add","--all")
+    git(root,"-c","user.name=Nodewerk test","-c","user.email=nodewerk-test@users.noreply.github.com",
+        "commit","-qm","isolated SDK")
+    rev=git(root,"rev-parse","HEAD")
+    (root/proof.BUILD_FILES[0]).unlink()
+    git(root,"checkout","--",proof.BUILD_FILES[0])
+    assert (root/proof.BUILD_FILES[0]).read_bytes()==b"fixture bytes\r\n"
+    separate=tmp_path/"pr"
+    git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(separate),rev)
+    private=tmp_path/"private"
+    private.mkdir()
+    with proof.exact_reader_sdk(root,separate,rev,private) as (selected,reconfigured):
+        assert selected==separate and not reconfigured
+        assert not list(private.iterdir())
+    assert separate.is_dir()
+    with pytest.raises(RuntimeError,match="capture failed"):
+        with proof.exact_reader_sdk(root,root,rev,private) as (selected,reconfigured):
+            assert selected==private/"shipping-sdk" and reconfigured
+            assert (selected/proof.BUILD_FILES[0]).read_bytes()==b"fixture bytes\n"
+            assert proof.reader_sources(root,rev,checkout=selected)==proof.reader_sources(root,rev)
+            raise RuntimeError("capture failed")
+    assert not list(private.iterdir())
+    assert str(private/"shipping-sdk") not in git(root,"worktree","list","--porcelain")
+    assert (root/proof.BUILD_FILES[0]).read_bytes()==b"fixture bytes\r\n"
+
+
+def test_same_source_header_configure_keeps_same_pinned_tools(tmp_path,monkeypatch):
+    from whole_film_proof import CONFIG
+
+    sdk=tmp_path/"exact"
+    ordinary_sdk=tmp_path/"active"
+    ordinary=tmp_path/"ordinary"
+    fresh=tmp_path/"private"
+    dxc=tmp_path/"pinned-dxc.exe"
+    dxc.touch()
+    for p in (sdk,ordinary_sdk,ordinary):p.mkdir()
+    tools={}
+    for key in ("CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM"):
+        v=tmp_path/key
+        v.touch()
+        tools[key]=v
+    def write(build,root,actual=tools):
+        cfg={**CONFIG,**actual,"CMAKE_HOME_DIRECTORY":root,
+             "CMAKE_TOOLCHAIN_FILE":root/proof.TOOLCHAIN_FILE}
+        (build/"CMakeCache.txt").write_text("".join(f"{k}:STRING={v}\n" for k,v in cfg.items()))
+    write(ordinary,ordinary_sdk)
+    calls=[]
+    def configured(args,cwd,timeout):
+        calls.append(args)
+        assert cwd==sdk and timeout==180
+        fresh.mkdir()
+        write(fresh,sdk)
+    monkeypatch.setattr(proof,"_tool",configured)
+    proof.configure_header_runtime(sdk,ordinary_sdk,ordinary,fresh,dxc)
+    assert calls==[["cmake","--preset","nw07-release","-B",str(fresh),"-DNW_BUILD_AUDIO=ON",
+                    "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON","-DNW_DXC_EXECUTABLE="+str(dxc.resolve())]]
+    with pytest.raises(ValueError,match="non-fresh"):
+        proof.configure_header_runtime(sdk,ordinary_sdk,ordinary,fresh,dxc)
+    shutil.rmtree(fresh)
+    foreign=tmp_path/"other-cl.exe"
+    foreign.touch()
+    def wrong(_args,_cwd,_timeout):
+        fresh.mkdir()
+        write(fresh,sdk,dict(tools,CMAKE_CXX_COMPILER=foreign))
+    monkeypatch.setattr(proof,"_tool",wrong)
+    with pytest.raises(ValueError,match="differ from the pinned ordinary runtime"):
+        proof.configure_header_runtime(sdk,ordinary_sdk,ordinary,fresh,dxc)
+
+
+def test_loaded_joint_scripts_have_path_specific_raw_lf_policy():
+    import subprocess
+    import release_samples as rs
+
+    protected=(rs.JOINT_NATIVE_HELPER,"tools/ci/release_sample_delivery.py",
+               "tools/ci/release_samples.py",proof.OVERLAY_GENERATOR)
+    # This Git check verifies the real repository's exact paths, not a
+    # Python newline conversion. Checkout positive/negative is exercised
+    # separately in the synthetic CRLF preflight.
+    attrs=subprocess.check_output(["git","-C",str(ROOT),"check-attr","text","eol","--",*protected],text=True)
+    assert attrs.splitlines()==[f"{name}: {check}" for name in protected for check in ("text: set","eol: lf")]
+    for name in protected:
+        assert b"\r" not in (ROOT/name).read_bytes()
