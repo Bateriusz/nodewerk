@@ -196,7 +196,7 @@ def parse(raw,duration,used_materials):
 
 def strict_production(raw, *, extra_keys=()):
     from film_solid_surface import strict_production as stock
-    return authored_production(raw,stock(raw,extra_keys=extra_keys),strict=True)
+    return authored_production(raw,stock(raw,extra_keys=extra_keys))
 
 
 @dataclass(frozen=True)
@@ -204,52 +204,36 @@ class _RawNumber:
     token: str
 
 
-@dataclass(frozen=True)
-class _RawObject:
-    fields: dict
-    duplicate: str | None
+def authored_production(raw,provisional):
+    """Enforce one original JSON policy before any opted-in rewrite.
 
-
-def authored_production(raw,provisional, *, strict=False):
-    """Check opted-in original JSON and return rewrite-safe projected values.
-
-    Generic consumers keep their existing numeric and duplicate policy. The
-    ordinary projected compiler already rejects duplicates throughout its
-    production; rewrite callers must at least protect the projected object.
+    R2 rejects repeated members throughout a production which selects
+    projected_surface. Without that opt-in, keep the caller's prior parsing
+    behavior and return the input unmodified.
     """
     if not isinstance(provisional,dict) or KEY not in provisional:
         return provisional
 
     def pairs(items):
         merged={}
-        duplicate=None
         for key,value in items:
             if key in merged:
-                if strict:
-                    raise ValueError(f"{KEY}: duplicate authored JSON field {key!r}")
-                if duplicate is None or key==KEY:
-                    duplicate=key
+                raise ValueError(f"{KEY}: duplicate authored JSON field {key!r}")
             merged[key]=value
-        return _RawObject(merged,duplicate)
+        return merged
 
     def constant(name):
-        if strict:
-            raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
-        return float(name)
+        raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
 
     parsed=json.loads(raw,object_pairs_hook=pairs,parse_constant=constant,parse_float=_RawNumber)
-    if parsed.duplicate==KEY:
-        raise ValueError(f"{KEY}: duplicate authored JSON field {KEY!r}")
     result=provisional.copy()
-    todo=[(parsed.fields[KEY],KEY,result,KEY)]
+    todo=[(parsed[KEY],KEY,result,KEY)]
     while todo:
         value,path,destination,key=todo.pop()
-        if isinstance(value,_RawObject):
-            if value.duplicate is not None:
-                raise ValueError(f"{path}: duplicate authored JSON field {value.duplicate!r}")
+        if isinstance(value,dict):
             # Keep authored object order despite reverse traversal on the stack.
-            member=dict.fromkeys(value.fields)
-            todo.extend((v,f"{path}.{k}",member,k) for k,v in reversed(tuple(value.fields.items())))
+            member=dict.fromkeys(value)
+            todo.extend((v,f"{path}.{k}",member,k) for k,v in reversed(tuple(value.items())))
             value=member
         elif isinstance(value,list):
             items=[None]*len(value)
@@ -257,8 +241,6 @@ def authored_production(raw,provisional, *, strict=False):
             value=items
         elif isinstance(value,_RawNumber):
             value=_authored_float(value.token,path)
-        elif isinstance(value,float) and not math.isfinite(value):
-            raise ValueError(f"{path}: expected finite binary32 number")
         # Integer metadata, in particular phase ticks and version, remains
         # exactly integer; large integers in scalar positions round in _scalar.
         destination[key]=value

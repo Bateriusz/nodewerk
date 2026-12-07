@@ -511,3 +511,77 @@ def test_raw_projected_decimals_in_legacy_recipe_imports(tmp_path):
             nw13_production.load_production(project,manifest)
         with pytest.raises(ValueError,match="duplicate.*opacity"):
             nw20_composition.read(doc)
+
+    # #127 also protects non-material fields in the same authored production.
+    # A legacy standalone importer must not drop the earlier valid distance.
+    outside='"max_distance":12,"max_distance":1'
+    manifest.write_text(authored.replace('"max_distance":12',outside,1),encoding="utf-8")
+    blocked=project/"not-imported.nwgraph"
+    with pytest.raises(nw13_production.ProductionError,match="duplicate.*max_distance"):
+        spec=nw13_production.load_production(project,manifest)
+        nw13_production.import_graph(project,spec,blocked)
+    assert not blocked.exists()
+    with pytest.raises(ValueError,match="duplicate.*max_distance"):
+        nw20_composition.read(doc)
+    del settings["projected_surface"]
+    ordinary=json.dumps(settings,sort_keys=True,separators=(",",":"))
+    manifest.write_text(ordinary.replace('"max_distance":12',outside,1),encoding="utf-8")
+    spec=nw13_production.load_production(project,manifest)
+    assert spec["rendering"]["max_distance"]==1
+    unopted=project/"last-wins.nwgraph"
+    nw13_production.import_graph(project,spec,unopted)
+    loaded=compiler.load_graph(unopted)
+    assert film.parse_production(loaded.nodes["film"].params["production"][0])["rendering"]["max_distance"]==1
+    # Linked legacy recipes already had their own strict JSON rule.
+    with pytest.raises(ValueError,match="duplicate.*max_distance"):
+        nw20_composition.read(doc)
+
+
+def test_opted_in_render_distance_duplicate_rejects_before_studio_rewrite(tmp_path,capsys):
+    import math
+    import nodewerkc
+    import nw08_studio as studio
+
+    project=tmp_path/"edit"
+    shutil.copytree(FIXTURE,project)
+    master=project/"projected-material.nwgraph"
+    child=project/"projected.nwgraph"
+    clean=compiler.load_graph(child)
+    point=(960,540,961,541)
+    _,depth,_=film.FrameOracle(clean,clean.nodes["film"]).sample(0,point)
+    assert math.isfinite(depth[0]) and depth[0]>1
+    canonical=child.read_text(encoding="utf-8")
+    key=r'\"max_distance\":12'
+    assert canonical.count(key)==1
+    dup=canonical.replace(key,key+r',\"max_distance\":1',1)
+    child.write_text(dup,encoding="utf-8",newline="\n")
+    exact=child.read_bytes()
+    out=tmp_path/"not-produced.nwp"
+    assert nodewerkc.main(["export",str(master),str(out)])==1 and not out.exists()
+    assert "duplicate authored JSON field 'max_distance'" in capsys.readouterr().err
+    app=studio.StudioApplication.create(child)
+    try:
+        before=(app.session.semantic_digest,app.session.snapshot_generation,app.session.source_text)
+        with pytest.raises(editor.EditorError,match="duplicate authored JSON field 'max_distance'"):
+            app.set_film_budgets("film",geometry={},rendering={})
+        assert (app.session.semantic_digest,app.session.snapshot_generation,app.session.source_text)==before
+        assert child.read_bytes()==exact
+    finally:
+        app.close()
+
+    # Real unopted Studio behavior remains unchanged: an unrelated budget
+    # edit on historical stock JSON consumes the old last-key value.
+    stock=project/"moving-stock.nwgraph"
+    old=stock.read_text(encoding="utf-8")
+    assert old.count(key)==1
+    stock.write_text(old.replace(key,key+r',\"max_distance\":1',1),encoding="utf-8",newline="\n")
+    app=studio.StudioApplication.create(stock)
+    try:
+        assert app.set_film_budgets("film",geometry={},rendering={}).valid
+        app.session.save(stock)
+    finally:
+        app.close()
+    ordinary=compiler.load_graph(stock)
+    settings=film.parse_production(ordinary.nodes["film"].params["production"][0])
+    assert "projected_surface" not in settings and settings["rendering"]["max_distance"]==1
+    assert math.isinf(film.FrameOracle(ordinary,ordinary.nodes["film"]).sample(0,point)[1][0])

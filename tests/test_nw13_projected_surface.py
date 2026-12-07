@@ -107,11 +107,13 @@ def test_exact_authored_rounding_and_json_rewrite_at_both_midpoints():
 def test_projection_only_duplicate_and_huge_exponent_guards(monkeypatch):
     import json
 
-    scope='{"other":17,"other":3,"projected_surface":{"lane":0.125}}'
-    assert surface.authored_production(scope,json.loads(scope))["other"]==3
-    with pytest.raises(ValueError,match="duplicate.*other"):
-        surface.strict_production(scope)
+    stock='{"other":17,"other":3,"rendering":{"max_distance":12,"max_distance":1}}'
+    unopted=json.loads(stock)
+    assert surface.authored_production(stock,unopted) is unopted
+    assert surface.strict_production(stock)=={"other":3,"rendering":{"max_distance":1}}
     for raw,duplicate in (
+        ('{"other":17,"other":3,"projected_surface":{"lane":0.125}}',"other"),
+        ('{"rendering":{"max_distance":12,"max_distance":1},"projected_surface":{}}',"max_distance"),
         ('{"projected_surface":{"lane":0.125},"projected_surface":{}}',"projected_surface"),
         ('{"projected_surface":{"lane":1e-400,"lane":0.125}}',"lane"),
         ('{"projected_surface":{"legit":0,"nested":[{"dup":2,"dup":3}]}}',"dup"),
