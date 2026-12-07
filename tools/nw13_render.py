@@ -325,7 +325,7 @@ class Renderer:
         hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
         return hit is not None
 
-    def _direct(self,hit,view_direction):
+    def _direct(self,hit,view_direction,*,projection=None):
         material = self.scene.materials[hit.material]
         normal = hit.normal
         if self.scene.film_surfaces is not None:
@@ -349,6 +349,13 @@ class Renderer:
             inverse = self.scene.film_portable_transforms[hit.object_id]
             p = film_solid_surface.material_point(inverse,hit.position)
             base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
+        projected=self.scene.film_projected_surfaces
+        if projected and projection is None:
+            raise RenderError("projected_surface requires the resolved camera basis")
+        if projected and (layers:=projected.get(hit.material)):
+            from film_projected_surface import color_at
+            eye,basis,tick=projection
+            base=color_at(layers,base,eye,basis,hit.position,hit.normal,tick)
         color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
@@ -381,12 +388,13 @@ class Renderer:
             color[channel] += material.emission[channel]
         return color
 
-    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0) -> tuple[float,float,float]:
+    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0, *, projection=None) -> tuple[float,float,float]:
         # Preserve the historical blend order while avoiding recursion for
         # legitimate high-bounce materials.
         layers=[]
         while True:
-            color=self._direct(hit,view_direction)
+            color=(self._direct(hit,view_direction) if projection is None else
+                   self._direct(hit,view_direction,projection=projection))
             material=self.scene.materials[hit.material]
             if bounce>=self.reflection_bounces or material.metallic<=.2:break
             normal=hit.normal
@@ -440,6 +448,11 @@ class Renderer:
         forward = _normalize(camera.forward)
         right = _normalize(_cross(forward, camera.up))
         up = _normalize(_cross(right, forward))
+        projection=None
+        if self.scene.film_projected_surfaces:
+            if type(tick) is not int or not 0<=tick<=self.scene.duration_ticks:
+                raise RenderError("projected_surface requires an in-range integer presentation tick")
+            projection=(camera.position,(right,up,forward),tick)
         tangent = math.tan(math.radians(camera.fov_degrees) * 0.5)
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
@@ -466,7 +479,8 @@ class Renderer:
                     if hit is None:
                         color = self._miss(direction)
                     else:
-                        color = self.shade(hit, direction)
+                        color = (self.shade(hit,direction) if projection is None else
+                                 self.shade(hit,direction,projection=projection))
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
                     if medium:
                         end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)

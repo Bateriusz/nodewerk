@@ -276,6 +276,7 @@ class Scene:
     film_portable_transforms: dict | None = None
     film_media: Any | None = None
     film_solid_surfaces: dict | None = None
+    film_projected_surfaces: dict | None = None
     film_screen_layers: tuple = ()
 
     @cached_property

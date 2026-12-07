@@ -47,13 +47,13 @@ def test_real_mixed_screen_layer_source_demand():
     stale=list(shaders)
     slot=cases[0][0]-1
     stale[slot]=replace(stale[slot],hlsl=primaries[0][1].hlsl)
-    with pytest.raises(ValueError,match="feature demand"):
+    with pytest.raises(ValueError,match="wrong feature markers"):
         delivery.demanded_primary_slots(authored,frame,stale)
     bad=list(frame)
     at=next(i for i,op in enumerate(bad) if op.opcode=="frame.select_cue")
     op=bad[at]
     bad[at]=replace(op,operands=(*op.operands[:2],replace(op.operands[2],value=1)))
-    with pytest.raises(ValueError,match="cue clock"):
+    with pytest.raises(ValueError,match="wrong source time range"):
         delivery.demanded_primary_slots(authored,bad,shaders)
 
 
