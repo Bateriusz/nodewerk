@@ -1,12 +1,12 @@
-# NW-42 village to parking: stock nine-shot study
+# NW-42 village to greetings: stock eleven-shot study
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
-`greet-03.nwgraph` and `parking-01.nwgraph` are ordinary saved Common
+`greet-03.nwgraph` `parking-01.nwgraph`, `greet-04.nwgraph` and `greet-lines-04.nwgraph` are ordinary saved Common
 film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the eleven data files together. There are no external asset
+cameras and viewport. Keep the thirteen graph/score data files together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
 
 ## Source and rights
@@ -20,7 +20,7 @@ source pages [project license](https://github.com/farbrausch/fr_public/blob/8c8f
 release the project and music under
 [Creative Commons Attribution 3.0 Unported](https://creativecommons.org/licenses/by/3.0/).
 
-The adapted material is the selected optics, nine camera paths, shot timing,
+The adapted material is the selected optics, eleven camera paths, shot timing,
 and selected scene/key-light placements. Authored paths 5132/5136/5131/9384/9354
 (scene event roots 5143/5144/5145/9415/9419) agree across the [base document](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k)
 and [compatibility document](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241_c.k);
@@ -293,9 +293,26 @@ isolate visible contribution from lines, optical zoom/shake, rigid
 glyph motion and individual stock bloom arms. Physical playback,
 performance, capture timing and fidelity remain untested.
 
+## Additional greeting cameras [944,1008) — authored base-camera increment
+
+The pinned CC BY 3.0 author project `debris_9241.k` (blob `c325456c7fd64acc471aae210107ad9aaa168f01`) schedules 9416 [944,968) and 9423 [968,1008), each with local [0,1]. Their separate viewport and camera routes are 9416 → 9406 → 9389 → 9361 (four active Euler pose keys, nonuniform timing, mode 0), and 9423 → 9413 → 9404 → 9350 (fourteen active keys, uniform-tangent mode 0). Camera 9361 is fixed-eye; 9350 translates and has materially varying zoom. Both mode-0x23 Shakers have zero translation amplitude; the first has two nonzero rotation components (0.016 rad), the second three (0.024 rad). The authored camera rows sample the source base splines with the seed-1 vector-noise model and reverse normalized open-event-time hypothesis. The event-to-Shaker clock binding, float rounding, exact compact camera identity and raster output are not independently replayed here. The original source is analysis-only; no legacy implementation or original geometry/media is packaged.
+
+Both roots reach the same `s.clothes.lines` store 15867 through 3136, also used in 9422. Reuse all 336 previously authored capsule segments, retaining their dimensions and rotation to numerical precision, with a pure coordinate-origin translation of the earlier reflected-X, 0.255-unit basis. No dynamic cloth or original raster ribbons are claimed. 9416 reaches store 9836, with Font3D 9690 (`smashdesigns.`) and the seven separate letter roots 9664–9669 and 9659 (Equinox). 9423 reaches 9873, with Font3D 9816, 9823 and 9824 (Traction, Neuro, MFX). The new solid-stroke labels are independent, centered geometric uppercase drawings, not the original font outlines. Their explicit position/rotation tracks approximate distance-staggered release, local time multiplication, velocity, gravity and tumbling; individual Equinox letter lifts and exact face/seed timings remain unqualified. Source transforms guide the new placements; light positions/range/colors are adapted from 9346 and 9321/9349. Stock bloom approximates 10514 and glare-only 10480; the legacy sunflare and pre-glare grade remain unimplemented.
+
+The two new clip boundaries in the existing rebased Buzz clock are 2,350,324 / 2,702,873 / 3,290,454 ticks. Original nine children remain byte-identical. The silent procedural score endpoint changes with the appended source interval only. Camera-row local numerical samples (eighths of each held row) and static graph/track closure checks:
+
+| Child | Camera rows | Capsule segments | Animated strokes | Held-lens edge-scale proxy (px) | Up-vector proxy (px) | Position curve sampling proxy (local units) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| greet-04 | 277 | 336 | 105 | 0.000 | 3.881 | 0.002992 |
+| greet-lines-04 | 1195 | 336 | 74 | 3.972 | 3.989 | 0.002993 |
+
+These are sampled analytical proxies, not continuous bounds, native pixels or visual parity. Adaptive position sampling and piecewise-linear rotation keys avoid an unnecessarily large uniform animation table. Seven-decimal JSON precision is an authoring representation choice. The five sampled camera times (0/.15/.30/.55/.80) contain in-frustum stroke centers and line centers in each child (not a pixel/visibility/occlusion proof). No compiler, Studio or native playback check was run locally for this increment. The exact hosted build and independent archive verifier are pending.
+
+The source fadeout event 663 is independently scheduled [1000,1020), with local [0,3.5]. It overlaps 9423 for eight beats and persists after that camera ends. **Not implemented** in this increment. Do not treat the base-camera end at beat 1008 as fidelity of the overlap, fade tail or the complete demo.
+
 ## Remaining source groups and a production route
 
-This milestone covers 160 beats of an authored 1425-beat timeline. Treat the
+This milestone covers 224 base-camera beats of an authored 1425-beat timeline (the separate fade remains missing). Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -306,13 +323,12 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [272,464) | Park, wool and pipe passages. |
 | [464,640) | Tower/bridge, noise and wool sequences. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
-| [944,968) | Camera event 9416, industrial greeting, with separately scheduled post 10514. |
-| [968,1020) | Lines camera 9423 and glare-only event 10480 to beat 1008; fade 663 [1000,1020) overlaps them, then continues by itself. |
+| [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
+| [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 [1000,1020) is outstanding, including overlap and standalone tail. |
 | [1020,1248) | Hund/breakout, render-to-target roses, bridge and tumble. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
-Next, trace the remaining adjacent greeting/lines windows, including
-the live fade which is not an implicit black gap. Introduce only
+Next, resolve the independent live fade [1000,1020) which is not an implicit black gap, and verify the newly authored greeting/lines windows. Introduce only
 the stock geometry, motion, post and compositing that serve the actual
 source need; log and isolate only demonstrated missing contracts.
 Then continue the remaining groups at real event boundaries. Keep a single authoritative editable parent and identify a
@@ -321,12 +337,11 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all nine linked graphs and the existing silent 48 kHz score.
+declares all eleven linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`370a6ea968b9e668e01eb4c051e917f0d30b18fe7c4dea674772131960e874e8`.
-The connected clip duration and source score endpoint are both 2,350,324 ticks.
-No authored camera, scene, audio or master-graph bytes changed during
-enrollment. The ordinary Windows producer and independent Linux archive
+`fbaf4f0d5f319ce631085d288a2e67d9119eb9a12324247558ca2e5f9ae55a0f`.
+The connected clip duration and source score endpoint are both 3,290,454 ticks.
+The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appends two children and updates the master and silent score duration. The ordinary Windows producer and independent Linux archive
 verifier must still establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
 complete remake, physical RTX playback, release promotion or owner acceptance.

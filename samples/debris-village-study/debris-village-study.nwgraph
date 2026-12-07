@@ -30,12 +30,24 @@ node greet_03 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production greet-03.nwgraph
   input previous greet_02.out
+node greet_04 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 352549
+  param label "Greetings: Smash Designs and Equinox"
+  param local_start 0
+  param production greet-04.nwgraph
+  input previous parking_01.out
 node greet_06 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Greetings: clothes lines"
   param local_start 0
   param production greet-06.nwgraph
   input previous release.out
+node greet_lines_04 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 587581
+  param label "Greetings: Traction, Neuro and MFX"
+  param local_start 0
+  param production greet-lines-04.nwgraph
+  input previous greet_04.out
 node parking_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Parking hall"
@@ -55,10 +67,10 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 370a6ea968b9e668e01eb4c051e917f0d30b18fe7c4dea674772131960e874e8
+  param sha256 fbaf4f0d5f319ce631085d288a2e67d9119eb9a12324247558ca2e5f9ae55a0f
   param source silent-clock.song.json
 node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips parking_01.out
+  input clips greet_lines_04.out
   input clock clock.out
   input score score.out
   input titles titles.out

@@ -5,7 +5,9 @@
     "facade.nwgraph",
     "greet-02.nwgraph",
     "greet-03.nwgraph",
+    "greet-04.nwgraph",
     "greet-06.nwgraph",
+    "greet-lines-04.nwgraph",
     "parking-01.nwgraph",
     "release.nwgraph",
     "rise.nwgraph",
@@ -21,6 +23,6 @@
   "evidence": [],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "370a6ea968b9e668e01eb4c051e917f0d30b18fe7c4dea674772131960e874e8"
+    "sha256": "fbaf4f0d5f319ce631085d288a2e67d9119eb9a12324247558ca2e5f9ae55a0f"
   }
 }
