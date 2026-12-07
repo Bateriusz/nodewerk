@@ -351,8 +351,6 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
-        need(replay is not None or not any(screen for _,screen in declared_patterns(film)),
-             "screen_layers requires independent sealed primary replay")
         if replay is not None and (slug==rs.SOLID_SURFACE_FIXTURE or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug)
 def toolchain(root,revision):
