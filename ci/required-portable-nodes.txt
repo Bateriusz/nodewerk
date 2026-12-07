@@ -2019,3 +2019,11 @@ tests/test_ci_release_samples.py::test_local_score_preflight_rejects_mismatched_
 tests/test_ci_release_samples.py::test_local_score_actual_merge_continuity_and_conservative_check
 tests/test_ci_release_samples.py::test_local_score_archive_independent_source_and_embedded_audio
 tests/test_nw13_audio.py::test_package_bound_exact_layout_and_standalone_bytes[envelope]
+tests/test_ci_film_shader_roles.py::test_entry_exact_name_and_metadata[CSMain]
+tests/test_ci_film_shader_roles.py::test_entry_exact_name_and_metadata[FilmPrepare]
+tests/test_ci_film_shader_roles.py::test_entry_exact_name_and_metadata[FilmRefit]
+tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[FilmGuides]
+tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[FilmCompose]
+tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[CSMain.*]
+tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[None]
+tests/test_ci_film_shader_roles.py::test_entry_allowlist_is_closed[True]
