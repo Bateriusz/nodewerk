@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "ci")]
 import film_scene_table as table
+import film_sweep_numeric as sweep
 import film_wire_transform as wire
 import nodewerkc
 import nw13_render
@@ -523,3 +524,93 @@ def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
     direct=whole.scene_program(clip,0,16,1)[0]
     monkeypatch.setattr(wire,"inverse_local",lambda *a: pytest.fail("historical path selected portable inverse"))
     assert whole.scene_program(clip,0,16,1)[0]==direct
+
+
+def test_live_segments_match_jump_and_only_narrow_after_contraction(monkeypatch):
+    rx = scene.TypedTrack("transform.rotation", "vec3", (
+        scene.TrackKey(0, (6,17,50)), scene.TrackKey(60, (9,58,40))))
+    top = scene.SceneObject("top", "geom", "mat", None, position=(.7,.3,.2),
+                            rotation=(0,5,46), scale=(.75,1.3,2.4))
+    shared = replace(top,id="shared",parent="top",rotation=(0,33,34),scale=(-1.5,2,.75))
+    moving = replace(top,id="moving",parent="shared",tracks={"transform.rotation":rx})
+    anchor = replace(top,id="anchor",parent="moving",rotation=(0,33,34))
+    child = replace(shared,id="child",parent="anchor")
+    second = replace(moving,id="second",parent="child")
+    peer = replace(shared,id="peer",parent="shared")
+    tiny = scene.SceneObject("tiny","geom","mat","second",rotation=(1e-18,0,0))
+    objects = (tiny,second,child,peer,anchor,moving,shared,top)
+    local = lambda obj: wire.inverse_local(*obj.local_components(0))
+    object_map = lambda items: SimpleNamespace(objects={obj.id:obj for obj in items})
+    src = object_map(objects)
+    baseline = wire.portable_live_segments(src)
+    child_precise = wire.compose(local(child),local(anchor))
+    assert baseline["tiny"][0] == "second" and baseline["tiny"][1][1][2] > 0
+    assert "moving" not in baseline and "second" not in baseline
+    assert baseline["anchor"] == ("moving",wire._pack_matrix(local(anchor)))
+    assert baseline["child"] == ("moving",wire._pack_matrix(child_precise))
+    premature = tuple(tuple(wire.Decimal.from_float(x) for x in row) for row in baseline["anchor"][1])
+    assert wire._pack_matrix(wire.compose(local(child),premature)) != baseline["child"][1]
+    assert baseline["shared"] == (None,wire._pack_matrix(wire.compose(local(shared),local(top))))
+    assert baseline["top"] == (None,wire._pack_matrix(local(top)))
+    assert wire.cached(src) == {"peer":baseline["peer"][1]}
+    assert baseline["peer"][0] is None
+    math_host = {name:getattr(math,name) for name in ("sin","cos","sqrt","hypot")}
+    for direction in (math.inf,-math.inf):
+        with monkeypatch.context() as patch:
+            for name,original in math_host.items():
+                def nudge(*args, original=original):
+                    out=original(*args)
+                    return math.nextafter(out,direction) if out and math.isfinite(out) else out
+                patch.setattr(math,name,nudge)
+            assert wire.portable_live_segments(object_map(reversed(objects))) == baseline
+
+
+def test_sweep_binary32_narrows_rational_without_binary64_midpoint_alias():
+    mid = 1+Fraction(1,1<<24)
+    above = mid+Fraction(1,1<<80)
+    below = mid-Fraction(1,1<<80)
+    assert float(above) == float(mid) == float(below)
+    assert sweep.f32_bits(mid) == sweep.f32_bits(below) == 0x3f800000
+    assert sweep.f32_bits(above) == 0x3f800001
+    assert sweep.f32_bits(-above) == 0xbf800001
+    assert sweep.f32_bits(-above,"down") == 0xbf800001
+    assert sweep.f32_bits(-above,"up") == 0xbf800000
+    for bits in (0x00000000,0x00000001,0x007fffff,0x00800000,0x7f7fffff,
+                 0x80000001,0x807fffff,0x80800000,0xff7fffff):
+        value=sweep.f32_rational(bits)
+        assert [sweep.f32_bits(value,mode) for mode in ("nearest","down","up")] == [bits]*3
+    tiny=Fraction(1,1<<150)
+    assert sweep.f32_bits(tiny) == sweep.f32_bits(-tiny) == 0
+    assert sweep.f32_bits(tiny,"up") == 1
+    assert sweep.f32_bits(-tiny,"down") == 0x80000001
+    with pytest.raises(ValueError,match="nonfinite"):
+        sweep.f32_bits(sweep.f32_rational(0x7f7fffff)+1,"up")
+
+
+def test_sweep_intervals_enclose_wide_domains_and_preserve_exact_cancellation(monkeypatch):
+    I=sweep.Interval
+    with monkeypatch.context() as patch:
+        def no_host(*args):
+            pytest.fail("authoring proof used host libm")
+        for name in ("sin","cos","sqrt","hypot"):
+            patch.setattr(math,name,no_host)
+        positive=I.point(Fraction(1,3))
+        negative=I.point(Fraction(-1,3))
+        root=I.point(2).sqrt()
+        assert root.low**2 < 2 < root.high**2
+        assert root.high-root.low == Fraction(1,1<<127)
+        assert I.point(4).sqrt() == I.point(2)
+        assert I.point(0).sqrt() == I.point(0)
+        assert I.point(33554432)+I.point(-33554432) == I.point(0)
+        assert I(-2,3)*I(-5,7) == I(-15,21)
+        assert I(-3,6)/I(1,2) == I(-3,6)
+        for bound,expected in ((positive,Fraction(1,3)),(negative,Fraction(-1,3))):
+            assert bound.low < expected < bound.high
+            assert bound.low.denominator.bit_count() == bound.high.denominator.bit_count() == 1
+            lo=sweep.f32_rational(sweep.f32_bits(bound.low,"down"))
+            hi=sweep.f32_rational(sweep.f32_bits(bound.high,"up"))
+            assert lo < expected < hi
+    with pytest.raises(ValueError,match="divisor includes zero"):
+        I.point(1)/I(-1,0)
+    with pytest.raises(ValueError,match="includes negatives"):
+        I(-1,4).sqrt()

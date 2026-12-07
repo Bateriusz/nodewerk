@@ -135,6 +135,50 @@ def cached(scene):
     return records
 
 
+def portable_live_segments(scene):
+    """Prepare authoring-only (tracked jump, packed inverse) for static rows.
+
+    This is distinct from the isolated-world membership used by the existing
+    material and bounds paths. The caller must only integrate these records
+    with bounds certified against their actual packed values.
+    """
+    objects=scene.objects
+    world=cached(scene)
+    precise={}
+    jumps={}
+    for source in objects.values():
+        chain=[]
+        obj=source
+        while obj is not None and not obj.tracks and obj.id not in precise:
+            chain.append(obj)
+            obj=objects[obj.parent] if obj.parent is not None else None
+        for obj in reversed(chain):
+            parent=objects[obj.parent] if obj.parent is not None else None
+            try:
+                local=inverse_local(*obj.local_components(0))
+                jump=obj.parent
+                if parent is not None and not parent.tracks:
+                    local=compose(local,precise[parent.id])
+                    jump=jumps[parent.id]
+            except (ArithmeticError, ValueError) as error:
+                raise ValueError(f"film object {obj.id}: cannot contract portable static segment ({error})") from error
+            precise[obj.id]=local
+            jumps[obj.id]=jump
+
+    records={}
+    for identifier,matrix in precise.items():
+        try:
+            packed=_pack_matrix(matrix)
+            if not all(math.isfinite(value) for row in packed for value in row):
+                raise ValueError("nonfinite stored inverse")
+        except (ArithmeticError, ValueError) as error:
+            raise ValueError(f"film object {identifier}: cannot pack portable static segment ({error})") from error
+        if identifier in world and (jumps[identifier] is not None or packed != world[identifier]):
+            raise ValueError(f"film object {identifier}: isolated and live portable transforms disagree")
+        records[identifier]=jumps[identifier],packed
+    return records
+
+
 @lru_cache(maxsize=4096)
 def _exact_forward(inverse):
     # An entire static hierarchy is a single cached affine block at runtime.
