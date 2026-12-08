@@ -1025,10 +1025,56 @@ jobs:
           }
         }
         $nativeCapture = "$build/native-capture"
-        New-Item -ItemType Directory -Force $nativeCapture | Out-Null
-        & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter
-        if ($LASTEXITCODE -ne 0 -or (Get-Item "$nativeCapture/tick_800.rgba32f").Length -ne 33177600) {
-          throw "Native did not produce the expected unqualified software capture without vendor libraries"
+        $expectedCaptureBytes = 33177600
+        $nativeExit = $null
+        $captureBytes = $null
+        $frameStatus = 'not-checked'
+        $failure = 'capture-directory'
+        $captureClock = [System.Diagnostics.Stopwatch]::new()
+        $nativeErrorPreference = $PSNativeCommandUseErrorActionPreference
+        try {
+          # Refuse a pre-existing directory; a stale frame cannot satisfy this run.
+          New-Item -ItemType Directory -Path $nativeCapture -ErrorAction Stop | Out-Null
+          $failure = 'preview-launch'
+          $captureClock.Start()
+          $global:LASTEXITCODE = $null
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter *> $null
+          $nativeExit = $global:LASTEXITCODE
+        } catch {
+          # Keep the bounded setup/launch reason, not the exception or its paths.
+        } finally {
+          $PSNativeCommandUseErrorActionPreference = $nativeErrorPreference
+          $captureClock.Stop()
+        }
+        if ($nativeExit -is [int]) {
+          $frameStatus = 'metadata-unreadable'
+          try {
+            $captureFile = Get-Item -LiteralPath "$nativeCapture/tick_800.rgba32f" -ErrorAction Stop
+            if ($captureFile -is [System.IO.FileInfo]) {
+              $captureBytes = $captureFile.Length
+              $frameStatus = if ($captureBytes -eq $expectedCaptureBytes) { 'exact-size' } else { 'wrong-length' }
+            }
+          } catch [System.Management.Automation.ItemNotFoundException] {
+            $frameStatus = 'file-missing'
+          } catch {
+            # Unavailable metadata must not be interpreted as a missing or valid frame.
+          }
+          $failure = if ($nativeExit -ne 0) { 'preview-nonzero' } else { $frameStatus }
+        } else {
+          $nativeExit = $null
+        }
+        if ($failure -ne 'exact-size') {
+          $captureFailure = [ordered]@{
+            reason = $failure
+            preview_exit = $nativeExit
+            frame = $frameStatus
+            bytes = $captureBytes
+            expected_bytes = $expectedCaptureBytes
+            elapsed_ms = $captureClock.ElapsedMilliseconds
+          }
+          Write-Host ('NW17_COMMON_CAPTURE=' + (ConvertTo-Json -InputObject $captureFailure -Compress))
+          throw 'Native did not produce the expected unqualified software capture without vendor libraries (see NW17_COMMON_CAPTURE).'
         }
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
