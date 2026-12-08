@@ -1024,77 +1024,33 @@ jobs:
             throw "Optional $mode does not preserve the exact Native song and cue identity"
           }
         }
-        $nativeCapture = "$build/native-capture"
-        $expectedCaptureBytes = 33177600
-        $nativeExit = $null
-        $captureBytes = $null
-        $frameStatus = 'not-checked'
-        $failure = 'capture-directory'
-        $phaseMarkerCount = 0
-        $phaseCandidate = 'unknown'
-        $captureClock = [System.Diagnostics.Stopwatch]::new()
-        $nativeErrorPreference = $PSNativeCommandUseErrorActionPreference
-        try {
-          # Refuse a pre-existing directory; a stale frame cannot satisfy this run.
-          New-Item -ItemType Directory -Path $nativeCapture -ErrorAction Stop | Out-Null
-          $failure = 'preview-launch'
-          $captureClock.Start()
+        # Check each complete exported package without rendering the delivered raster on the hosted runner.
+        foreach ($mode in @('native','dlss-quality','dlaa')) {
+          $out = "$delivery/$mode"
+          $files = @(Get-ChildItem $out -Filter '*.nwp' -File)
+          $executables = @(Get-ChildItem $out -Filter '*.exe' -File)
+          if ($files.Count -ne 1 -or $executables.Count -ne 1 -or
+              @(Get-ChildItem $out -Filter '*.dll' -File -Recurse).Count -ne 0) {
+            throw "Unexpected NW-17 delivery inventory for $mode"
+          }
+          $manifest = Get-Content "$out/link-manifest.json" -Raw | ConvertFrom-Json
+          if (-not $manifest.audio -or $manifest.present_geometry.width -ne 1920 -or
+              $manifest.present_geometry.height -ne 1080 -or ($mode -eq 'native' -and $manifest.reconstruction)) {
+            throw "Unexpected NW-17 full-size export identity for $mode"
+          }
+          $packageHash = (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not [string]::Equals($packageHash, $manifest.package_sha256, [System.StringComparison]::Ordinal)) {
+            throw "NW-17 release package does not match the manifest for $mode"
+          }
           $global:LASTEXITCODE = $null
-          $PSNativeCommandUseErrorActionPreference = $false
-          & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter 2>&1 | ForEach-Object {
-            # PowerShell wraps the stock executable's plain stderr, not stdout, in native error records.
-            if ($_ -is [System.Management.Automation.ErrorRecord] -and
-                ([string]::Equals($_.FullyQualifiedErrorId, 'NativeCommandError', [System.StringComparison]::Ordinal) -or
-                 [string]::Equals($_.FullyQualifiedErrorId, 'NativeCommandErrorMessage', [System.StringComparison]::Ordinal))) {
-              $line = $_.Exception.Message
-              if ($line.StartsWith('NW_STUDIO_CAPTURE_FENCE_TIMEOUT', [System.StringComparison]::OrdinalIgnoreCase)) {
-                # Saturate at two, counting malformed as well as well-formed stderr markers.
-                if ($phaseMarkerCount -lt 2) { $phaseMarkerCount++ }
-                if ($phaseMarkerCount -eq 1) {
-                  if ([string]::Equals($line, 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize', [System.StringComparison]::Ordinal)) { $phaseCandidate = 'initialize' }
-                  elseif ([string]::Equals($line, 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=render', [System.StringComparison]::Ordinal)) { $phaseCandidate = 'render' }
-                }
-              }
-              $line = $null
-            }
-          }
-          $nativeExit = $global:LASTEXITCODE
-        } catch {
-          # Keep the bounded setup/launch reason, not the exception or its paths.
-        } finally {
-          $PSNativeCommandUseErrorActionPreference = $nativeErrorPreference
-          $captureClock.Stop()
+          python tools/nodewerkc.py inspect $files[0].FullName --json *> $null
+          if ($global:LASTEXITCODE -ne 0) { throw "NW-17 release package decode failed for $mode" }
         }
-        if ($nativeExit -is [int]) {
-          $frameStatus = 'metadata-unreadable'
-          try {
-            $captureFile = Get-Item -LiteralPath "$nativeCapture/tick_800.rgba32f" -ErrorAction Stop
-            if ($captureFile -is [System.IO.FileInfo]) {
-              $captureBytes = $captureFile.Length
-              $frameStatus = if ($captureBytes -eq $expectedCaptureBytes) { 'exact-size' } else { 'wrong-length' }
-            }
-          } catch [System.Management.Automation.ItemNotFoundException] {
-            $frameStatus = 'file-missing'
-          } catch {
-            # Unavailable metadata must not be interpreted as a missing or valid frame.
-          }
-          $failure = if ($nativeExit -ne 0) { 'preview-nonzero' } else { $frameStatus }
-        } else {
-          $nativeExit = $null
-        }
-        if ($failure -ne 'exact-size') {
-          $captureFailure = [ordered]@{
-            reason = $failure
-            preview_exit = $nativeExit
-            phase = if ($nativeExit -eq 50 -and $phaseMarkerCount -eq 1) { $phaseCandidate } else { 'unknown' }
-            frame = $frameStatus
-            bytes = $captureBytes
-            expected_bytes = $expectedCaptureBytes
-            elapsed_ms = $captureClock.ElapsedMilliseconds
-          }
-          Write-Host ('NW17_COMMON_CAPTURE=' + (ConvertTo-Json -InputObject $captureFailure -Compress))
-          throw 'Native did not produce the expected unqualified software capture without vendor libraries (see NW17_COMMON_CAPTURE).'
-        }
+        # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
+        # The helper stages its package/readback in a fresh temporary directory outside the delivery.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
       uses: actions/upload-artifact@v4
