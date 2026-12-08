@@ -8,10 +8,12 @@ import struct
 
 from film_wire_numeric import FLOAT32_MAX, FLOAT32_NORMAL_MIN, fp32
 import film_wire_transform
+import film_solid_postlight as postlight
 
 
 KEY = "solid_surface"
 MARKER = "#define NW_SOLID_SURFACE_V1 1"
+POSTLIGHT_MARKER = "#define NW_SOLID_SURFACE_V2 1"
 # Conservative forward error of the small projected-phase/normal expression.
 _MARGIN = 64 * 2.0**-24
 
@@ -26,6 +28,7 @@ class Field:
 class Surface:
     color: tuple[Field, tuple[float, ...], tuple[float, ...]] | None
     bump: tuple[Field, float] | None
+    postlight: postlight.Recipe | None = None
 
 
 def strict_production(raw, *, extra_keys=()):
@@ -50,6 +53,31 @@ def strict_production(raw, *, extra_keys=()):
         selected = next((key for key in keys if key in value), None)
         if selected is not None:
             raise ValueError(f"{selected}: duplicate authored JSON field {duplicates[0]!r}")
+    if isinstance(value,dict) and isinstance(binding:=value.get(KEY),dict) and binding.get("version")==2:
+        # Keep the original decimal before authoring parsers can round a
+        # tiny nonzero to zero or move a binary32 midpoint. Only postlight
+        # uses this policy; existing v1 fields retain their parser unchanged.
+        from decimal import Decimal
+        from film_projected_surface import _RawNumber, _authored_float
+        original=json.loads(raw,parse_float=_RawNumber).get(KEY,{})
+        rows=original.get("materials")
+        if isinstance(rows,dict):
+            def exact(node,path,rgb=None):
+                if isinstance(node,dict):
+                    return {k:exact(v,f"{path}.{k}",k in ("ground","low","high"))
+                            for k,v in node.items()}
+                if isinstance(node,list):
+                    return [exact(v,path,rgb) for v in node]
+                if isinstance(node,_RawNumber):
+                    canonical=_authored_float(node.token,path)
+                    if rgb and not 0<=Decimal(node.token)<=1:
+                        raise ValueError(f"{path}: expected linear RGB in [0,1]")
+                    return canonical
+                return node
+            for name,row in rows.items():
+                if isinstance(row,dict) and "postlight" in row:
+                    binding["materials"][name]["postlight"] = exact(row["postlight"],
+                                                                    f"{KEY} v2 material {name!r}.postlight")
     return value
 
 
@@ -91,13 +119,60 @@ def _field(raw, name):
     return Field((u,v), _vec(raw["phase"], 2, name+".phase"))
 
 
+def postlight_bindings(raw, material_ids, used):
+    """Lower the opt-in recipe in the same slot order the scene writer uses."""
+    _object(raw, ("version", "materials"), KEY)
+    rows = raw["materials"]
+    if type(raw["version"]) is not int or raw["version"] != 2:
+        raise ValueError(f"{KEY}: unsupported version")
+    if type(rows) is not dict or not rows or rows.keys()-set(material_ids) or rows.keys()-set(used):
+        raise ValueError(f"{KEY} v2: expected nonempty bindings to used materials")
+    result = {}
+    for name in material_ids:
+        if name not in rows:
+            continue
+        row = rows[name]
+        label = f"{KEY} v2 material {name!r}"
+        if type(row) is not dict or not row or set(row)-{"bump","color","postlight"}:
+            raise ValueError(f"{label}: expected color, bump, and/or postlight")
+        if "postlight" not in row:
+            continue
+        value = row["postlight"]
+        _object(value, ("ground","course","wash"), label)
+        def rgb(mapping, key):
+            in_range = mapping[key]
+            if type(in_range) is not list or any(type(x) not in (int,float) or not 0<=x<=1 for x in in_range):
+                raise ValueError(f"{label}.{key}: expected linear RGB in [0,1]")
+            return _vec(in_range,3,f"{label}.{key}")
+        def layer(key):
+            config = value[key]
+            sub = f"{label}.{key}"
+            fields = ("axes","phase","low","high")
+            _object(config, fields+("stagger",) if key=="course" else fields, sub)
+            f = _field(config, sub)
+            return postlight.Layer(f.axes,f.phase,rgb(config,"low"),rgb(config,"high"))
+        course = layer("course")
+        stagger = value["course"]["stagger"]
+        if type(stagger) is not bool:
+            raise ValueError(f"{label}.course.stagger: expected boolean")
+        result[name] = postlight.Recipe(rgb(value,"ground"),course,layer("wash"),stagger)
+    if not result:
+        raise ValueError(f"{KEY} v2: expected at least one reachable postlight recipe")
+    return result
+
+
 def admit(settings, scene, dispatch, feedback, emitter):
     if KEY not in settings:
         return None
     raw = settings[KEY]
     _object(raw, ("version","materials"), KEY)
-    if type(raw["version"]) is not int or raw["version"] != 1:
+    if type(raw["version"]) is not int or raw["version"] not in (1,2):
         raise ValueError(f"{KEY}: unsupported version")
+    layered = raw["version"] == 2
+    if layered and (settings["rendering"]["reflection_bounces"] or
+                    ("projected_surface" in settings or "screen_layers" in settings) or
+                    any(light.type != "point" for light in scene.lights.values())):
+        raise ValueError(f"{KEY} v2: requires ordinary Common without reflections, directional, projected or screen-layer shading")
     rows = raw["materials"]
     if not isinstance(rows, dict) or not rows:
         raise ValueError(f"{KEY}: expected nonempty material bindings")
@@ -108,13 +183,14 @@ def admit(settings, scene, dispatch, feedback, emitter):
     by_mat = {}
     for obj in scene.objects.values():
         by_mat.setdefault(obj.material, []).append(obj)
+    post = postlight_bindings(raw,tuple(scene.materials),by_mat) if layered else {}
     result = {}
     for material in scene.materials:  # exactly the ordering in film_scene_table.pack
         if material not in rows:
             continue
         rawmat = rows[material]
         name = f"{KEY} material {material!r}"
-        if not isinstance(rawmat,dict) or not rawmat or not set(rawmat)<={"color","bump"}:
+        if not isinstance(rawmat,dict) or not rawmat or not set(rawmat)<=({"color","bump","postlight"} if layered else {"color","bump"}):
             raise ValueError(f"{name}: expected color and/or bump")
         color=bump=None
         if "color" in rawmat:
@@ -135,8 +211,8 @@ def admit(settings, scene, dispatch, feedback, emitter):
             raise ValueError(f"{name}: bound material is not used by a solid")
         if bump and not bump[1]:
             bump=None
-        if color or bump:
-            result[material]=Surface(color,bump)
+        if color or bump or material in post:
+            result[material]=Surface(color,bump,post.get(material))
     if rows.keys()-scene.materials.keys():
         raise ValueError(f"{KEY}: unknown solid material {sorted(rows.keys()-scene.materials.keys())[0]!r}")
     return result
@@ -287,7 +363,7 @@ def _shader_source(scene):
         mid=(a+b)//2
         return f"if(index<{rows[mid][0]}u){{{branch(a,mid)}}}else{{{branch(mid,b)}}}"
 
-    return "\n".join((MARKER,
+    return "\n".join((POSTLIGHT_MARKER if any(recipe.postlight for _,recipe in rows) else MARKER,
         "#ifdef INLINE_RAY",
         "#error solid-surface fields require Common, not inline DXR",
         "#endif",
@@ -307,17 +383,77 @@ def _shader_source(scene):
         "uint index=word(sceneObject(hit.objectId)+8u);",branch(0,len(rows)),"}"))
 
 
+def _postlight_shader(scene):
+    slots = [(idx,scene.film_solid_surfaces[name].postlight) for idx,name in enumerate(scene.materials)
+             if name in scene.film_solid_surfaces and scene.film_solid_surfaces[name].postlight is not None]
+    if not slots:
+        return ""
+    # DXIL noinline boundaries use only scalar inputs/outputs. Preserve
+    # the stock hit arithmetic instead of letting precise field math mark
+    # the producer (ray/march/depth) precise through a shared float vector.
+    def functions():
+        for i, recipe in slots:
+            lines = [f"[noinline] void postlight{i}(uint bx,uint by,uint bz,uint stateBase,uint objectId,out float fx,out float fy,out float fz){{",
+                     "    float4x4 inv=readPreparedFrame(stateBase,objectId).inverse;",
+                     "    float3 world=float3(asfloat(bx),asfloat(by),asfloat(bz));",
+                     "    precise float3 local=float3(solidAffine(inv[0],world),solidAffine(inv[1],world),solidAffine(inv[2],world));"]
+            for name in ("course","wash"):
+                layer = getattr(recipe,name)
+                coords = _coords(Field(layer.axes,layer.phase),"local")
+                lines.append(f"    precise float2 {name}UV={coords};")
+                if name=="course" and recipe.stagger:
+                    lines.append("    courseUV.x=frac(courseUV.x)+(frac(courseUV.y*0.5)>=0.5?0.5:0.0);")
+                lines.extend((f"    precise float {name}Weight=postlightPulse({name}UV.x)*postlightPulse({name}UV.y);",
+                              f"    precise float3 {name}={_literal(layer.low)}+({_literal(layer.high)}-{_literal(layer.low)})*{name}Weight;"))
+            lines.extend((f"    precise float3 product=(4.0*{_literal(recipe.ground)}*course)*wash;",
+                          "    float3 f=2.0*saturate(product);fx=f.x;fy=f.y;fz=f.z;","}"))
+            yield "\n".join(lines)
+    return "\n".join(("float postlightPulse(float t){",
+                      "    precise float f=frac(t), s=1-f;",
+                      "    precise float p=((16*f)*f)*s*s;return p;","}",
+                      "bool postlightNormalOK(float3 n){",
+                      "    uint3 b=asuint(n)&0x7fffffffu;",
+                      "    uint q=max(b.x,max(b.y,b.z));",
+                      "    return q>=0x3e800000u&&q<=0x3fa00000u;","}",
+                      *functions(),
+                      "bool hasPostlight(uint slot){return "+"||".join(f"slot=={i}u" for i,_ in slots)+";}",
+                      "float3 postlightFactor(uint slot,uint3 bits,uint stateBase,uint objectId){float3 f=1;switch(slot){",
+                      *(f"case {i}u:postlight{i}(bits.x,bits.y,bits.z,stateBase,objectId,f.x,f.y,f.z);break;" for i,_ in slots),
+                      "default:break;}return f;}"))
+
+
+def normal_ok(n):
+    return all(map(math.isfinite,n)) and .25<=max(map(abs,n))<=1.25
+
+
 def specialize(source, scene):
     if not scene.film_solid_surfaces:
         return source
     from nw13_film import _specialize_once
-    source=_specialize_once(source,"float3 direct(",_shader_source(scene)+"\nfloat3 direct(")
+    post = _postlight_shader(scene)
+    source=_specialize_once(source,"float3 direct(",_shader_source(scene)+"\n"+(post+"\n" if post else "")+"float3 direct(")
     source=_specialize_once(source,"    Material m=materialAt(hit.objectId);\n    float3 color=",
         "    Material m=materialAt(hit.objectId);\n    float3 shadingNormal=hit.normal;\n"
         "    solidSurface(hit,stateBase,m.base,shadingNormal);\n    float3 color=")
     source=_specialize_once(source,"        if (cosine<=0) continue;",
         "        if (cosine<=0) continue;\n        cosine=dot(shadingNormal,toward);\n        if (cosine<=0) continue;")
-    return _specialize_once(source,"dot(hit.normal,halfRay)","dot(shadingNormal,halfRay)")
+    source=_specialize_once(source,"dot(hit.normal,halfRay)","dot(shadingNormal,halfRay)")
+    if post:
+        source=_specialize_once(source,"    float3 color=0.025+m.base*0.04+m.emission;",
+            "    uint postSlot=word(sceneObject(hit.objectId)+8u);\n"
+            "    bool postSelected=hasPostlight(postSlot);\n"
+            "    float3 color=0.025+m.base*0.04+m.emission;")
+        source=_specialize_once(source,"        float3 toward=delta/d;",
+            "        if (postSelected&&(!postlightNormalOK(hit.normal)||!postlightNormalOK(shadingNormal))) continue;\n"
+            "        float3 toward=delta/d;")
+        source=_specialize_once(source,"        float3 halfRay=normalize(toward-ray);",
+            "        float3 halfRay;\n"
+            "        if (postSelected) {float3 r=toward-ray;halfRay=dot(r,r)>1e-24?normalize(r):float3(0,0,0); }\n"
+            "        else halfRay=normalize(toward-ray);")
+        source=_specialize_once(source,"    return color;\n}\nfloat3 sceneSample(",
+            "    if(postSelected) return color*postlightFactor(postSlot,asuint(hit.position),stateBase,hit.objectId);\n"
+            "    return color;\n}\nfloat3 sceneSample(")
+    return source
 
 
 def admit_work(scene, rendering, report, policy):
@@ -332,7 +468,10 @@ def admit_work(scene, rendering, report, policy):
     # per call site; they are not extra runtime calls or GPU resources.
     boundary=10 if any(recipe.bump for recipe in scene.film_solid_surfaces.values()) else 0
     cost=(len(scene.film_solid_surfaces).bit_length()+128+boundary)*rendering["samples"]*(1+rendering["reflection_bounces"])
-    code_bytes=len(_shader_source(scene).encode("ascii"))
+    post = _postlight_shader(scene)
+    if post:
+        cost += (96 + 2*len(scene.film_solid_surfaces))*rendering["samples"]
+    code_bytes=len((_shader_source(scene)+post).encode("ascii"))
     from film_resources import require
     from nwp_package import MAX_BLOB_BYTES
     require("solid-surface generated shader source bytes",code_bytes,MAX_BLOB_BYTES,

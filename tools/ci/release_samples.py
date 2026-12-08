@@ -15,7 +15,10 @@ MEDIA_FIXTURE = "chromatic-media"
 SOLID_SURFACE_FIXTURE = "solid-surface"
 PROJECTED_FIXTURE = "projected-material"
 SCREEN_LAYERS_FIXTURE = "screen-layers"
-FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE}
+JOINT_FIXTURE = "joint-material-layers"
+POSTLIGHT_FIXTURE = "layered-solid-material"
+JOINT_NATIVE_HELPER = "tools/ci/joint_material_native.py"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE, POSTLIGHT_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -141,7 +144,7 @@ def catalog(root,revision="HEAD"):
 
 @lru_cache(maxsize=12)
 def _catalog(root,tree):
-    patterns=["samples","fixtures/release-samples",*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
+    patterns=["samples","fixtures/release-samples",JOINT_NATIVE_HELPER,*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
     index={}
     for row in git(root,"ls-tree","-rz",tree,"--",*patterns).split(b"\0"):
         if row:
@@ -161,6 +164,8 @@ def _catalog(root,tree):
         local_score=slug in LOCAL_SCORES
         local={p for p in index if p.startswith(prefix)}
         if not local:continue
+        if slug==JOINT_FIXTURE:
+            blob(JOINT_NATIVE_HELPER)
         mf=prefix+"delivery.json"
         doc=load(git(root,"cat-file","blob",blob(mf)))
         fields={"version",*FIELDS}
