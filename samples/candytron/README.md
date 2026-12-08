@@ -106,7 +106,7 @@ remain separate; no sequence of rendered frames is embedded.
 | 0xce45 | -112385 | -15360 | -48384 |
 | 0x10000 | -258561 | -262401 | -261121 |
 
-**Checks and scope.** Full local FHD CLI exports of stock and modified
+**Opening checks and scope.** Full local FHD CLI exports of stock and modified
 20-cue films differ in only the first primary DXIL blob and the two
 source-dependent capability fingerprints. All 60 other DXIL blobs,
 including first-cue Prepare/Refit, are identical, as are resources,
@@ -125,6 +125,49 @@ carry the upstream [CC BY 3.0 notice](https://github.com/farbrausch/fr_public/bl
 this is a conversion to an editable Nodewerk track. The
 [separately licensed BSD code](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/LICENSE.txt)
 was consulted for semantics; no upstream code or media is bundled.
+
+## `start004` return colors: three independent local phases
+
+The same editable room child serves the original `start004` intervals
+[8–24](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4201-L4208),
+[85.1875–86](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4443-L4450),
+and [87.4375–88](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4434-L4441).
+Each original branch restarts Spline 11 over its own interval. The child
+uses one editable stock step track in three disjoint local windows:
+
+| Master clip | Global 48 kHz interval | Child-local interval | RGB8 runs |
+|---|---:|---:|---:|
+| 02 | [174542, 523625) | [0, 349083) | 1510 |
+| 08 | [1858595, 1876322) | [349083, 366810) | 1313 |
+| 11 | [1907685, 1919957) | [366810, 379082) | 1250 |
+
+The child camera and scene are constant across these windows; only the
+color changes. The stock clip `local_start` binds each window. There are
+no extra cuts, copied scenes, alternate playback rate, or audio edits.
+Keeping the first local window for either short return would miss its
+original normalized phase.
+
+Use the same global 48 kHz → source 44.1 kHz → Q16 conversion described
+above. For each phase, subtract the interval's Q16 beat start before
+dividing by its own beat width. Divide before evaluating the
+[pinned four Spline 11 knots](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3541-L3547)
+using its authored tension `0x13600` and zero continuity/bias. Add the
+reset RGB `0xff00` from the original render loop and quantize/clamp as for
+the opening color. The layer uses the same white source and [rectangle
+following the original FXMerge](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2883-L2889).
+The three expanded modeled RGB8 byte stream digests, in master order, are:
+
+- `10c5fe1c029c634869202542a249f26b72305d4accf7b2df5419bf25b561f8e6`
+- `e6b86abc65d012b89f140d980b954122a81c90e0f5b69c27b71feb3061dd9082`
+- `91f667e2dc12e9c28d1e9d4bbb146dfd7a0cbe90509a10c8dae79702e3200ecb`
+
+Only the source diffuse factor is reconstructed. It multiplies the current
+stock scene at the existing output hook. The original actor, material,
+FXBlur8/FXWideBlur/FXColor/FXMerge, and framebuffer gamma and quantization
+are not recreated by this pass. In particular Spline 9 and 10 drive the
+[label 42 actor transform](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2851),
+not the room. No actor, substitute effect, texture, original media, engine
+or CI change is included here.
 
 ## Known gaps
 
@@ -148,7 +191,7 @@ was consulted for semantics; no upstream code or media is bundled.
 - Held-up-vector windows approximate continuous camera roll; marker
   geometry and finite point proxies are not the original geometry or
   directional lighting. Projected material sampling, actor and pose,
-  all other Layer2D passes, original post effects and original music are not
+  the remaining Layer2D passes, original post effects and original music are not
   delivered. Even the opening room does not yet reproduce the original
   camera-normal texture, its six filtered GlowRect operations, or the
   second camera-position/glyph material. The latter's authored projection
