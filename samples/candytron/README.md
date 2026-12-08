@@ -169,6 +169,61 @@ are not recreated by this pass. In particular Spline 9 and 10 drive the
 not the room. No actor, substitute effect, texture, original media, engine
 or CI change is included here.
 
+## `start`: an editable camera path for beats 72–84.5
+
+The sixth clip's camera looks at a fixed point. Its eye, however, follows
+[Spline 16](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3567-L3572),
+added to the [reset position of viewport 47](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4468)
+at normalized time [within this cut](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4217-L4225).
+The saved `position_track` refines the old 33 uniform samples. The target,
+up vector, lens, carrier motion, geometry and master clock are untouched.
+This converts Farbrausch's [CC BY 3.0 project data](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE);
+it models the [spline evaluation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L429-L514)
+and [look-at mode](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genfx.cpp#L69-L129),
+not binary-identical legacy arithmetic or rendered pixels.
+
+**To regenerate the position keys:**
+
+1. Read the four signed-Q16 XYZ triplets and reset from the links above;
+   their Q16 time words are `0, 0x415f, 0xc791, 65536`. Use a cubic
+   Hermite interpolant in binary64 with zero tension, continuity and bias.
+   The slope at an interior knot is the secant **across both neighbours**
+   divided by their actual time interval. Each endpoint uses its adjacent
+   segment's secant. Multiply slopes by each segment's own width in the
+   Hermite evaluation. Add the reset, then scale XYZ by `(-0.1, 0.1, 0.1)`.
+2. Let `N = 272722`. Evaluate the ideal eye at phase `65536*t/N` for
+   each integer local tick. Anchor the exact four source values at nearest
+   local ticks **0, 69641, 212602, 272722**. The first three are visible;
+   the last is a stored interpolation endpoint, not an additional frame.
+3. For each adjacent pair of anchors, linearly interpolate their values.
+   Compare to the ideal eye at every enclosed tick using Euclidean distance
+   in scene units. When the largest distance exceeds **0.00045**, insert
+   the ideal value at the earliest tick attaining that maximum and repeat
+   on each side. The resulting 137 XYZ keys use stock linear interpolation;
+   moving a key in Studio changes the actual packed camera data.
+4. As a second check, convert each of the 272,722 *displayed* local ticks
+   to the original clock: `sample = floor((1570874+t)*147/160)`,
+   `beatQ = floor(sample*65536/20045)` and
+   `phaseQ = clamp(floor(2*(beatQ-72*65536)/25), 0, 65536)`.
+   The two interior knot crossings are the same ticks as in step 2.
+   Evaluate the same binary64 Hermite curve at `phaseQ` and compare
+   against decoded float32 key values and float32 linear interpolation.
+   This checks clock quantization separately from approximation of the
+   continuous curve. It is not a GPU execution or an x87 rounding model.
+
+| Maximum position error over the cut (scene units) | 33-key baseline | 137 keys |
+|---|---:|---:|
+| Authored keys against the ideal continuous-time curve | 0.028668 | 0.000445 |
+| Float32 interpolation model against the quantized-clock curve | 0.028875 | 0.000692 |
+
+The cue's NFS1 scene payload grows by 104 twenty-byte key records
+(7,348 to 9,428 bytes). `FilmPrepare` still uses one group and 1,280 bytes
+of cue scratch: one camera lane does at most eight binary-search iterations
+instead of five; this is not a per-pixel cost. The ordinary local FHD
+development packages have identical 61 DXIL blobs, root signatures,
+init/frame programs and audio. No new shader, operator, image claim,
+physical timing or `#146` projection capability is implied.
+
 ## Known gaps
 
 - Only bounded environment geometry, camera/light roles and timing are
