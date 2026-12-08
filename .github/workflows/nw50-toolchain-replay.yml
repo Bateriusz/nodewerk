@@ -1,9 +1,12 @@
-name: NW-50 isolated toolchain replay
+name: NW-50 isolated cache transport
+# Local MSVC replay and Windows 2022 stock comparison are complete.
+# This stage tests only Actions cache transport; it cannot qualify MSVC.
 on:
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/nw50-toolchain-replay.yml'
+      - 'tools/ci/nw50-cache-transport.py'
       - 'tools/ci/nw50-toolchain-replay.ps1'
 permissions:
   contents: read
@@ -11,10 +14,12 @@ concurrency:
   group: nw50-replay-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
-  replay:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike'
+  cache-seed:
+    if: ${{ github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' }}
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 8
+    outputs:
+      key: ${{ steps.key.outputs.value }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,22 +27,40 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Parse isolated probe before provisioning
+      - name: Pin synthetic cache identity
+        id: key
         shell: pwsh
         run: |
-          $tokens = $null
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/nw50-toolchain-replay.ps1).Path, [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { throw ($errors | Out-String) }
-      - uses: ./.github/actions/windows-build
-      - name: Measure local toolset replay without publishing Microsoft payloads
+          $hash = (Get-FileHash tools/ci/nw50-cache-transport.py -Algorithm SHA256).Hash.ToLowerInvariant()
+          "value=nw50-pr165-synthetic-v1-${{ runner.os }}-${{ runner.arch }}-$hash" >> $env:GITHUB_OUTPUT
+          Write-Host "NW50 arm=seed image=$env:ImageOS version=$env:ImageVersion source=$env:GITHUB_SHA run=$env:GITHUB_RUN_ID attempt=$env:GITHUB_RUN_ATTEMPT"
+      - name: Require an empty cache destination
         shell: pwsh
         run: |
-          ./tools/ci/nw50-toolchain-replay.ps1
-  stock-candidate:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike'
-    runs-on: windows-2022
-    timeout-minutes: 20
+          if (Test-Path (Join-Path $env:RUNNER_TEMP 'nw50-synthetic-cache')) { throw 'Cache destination unexpectedly exists' }
+      - name: Restore exact synthetic cache if already present
+        id: existing
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/nw50-synthetic-cache
+          key: ${{ steps.key.outputs.value }}
+      - name: Generate and verify synthetic data on miss
+        if: steps.existing.outputs.cache-hit != 'true'
+        run: python tools/ci/nw50-cache-transport.py generate "${{ runner.temp }}/nw50-synthetic-cache"
+      - name: Verify existing synthetic data on hit
+        if: steps.existing.outputs.cache-hit == 'true'
+        run: python tools/ci/nw50-cache-transport.py verify "${{ runner.temp }}/nw50-synthetic-cache"
+      - name: Save synthetic data only in this PR scope
+        if: steps.existing.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/nw50-synthetic-cache
+          key: ${{ steps.key.outputs.value }}
+  cache-restore-fresh:
+    if: ${{ github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' }}
+    needs: cache-seed
+    runs-on: windows-2025
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,26 +68,41 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Pin source and start the stock provisioning measurement
+      - name: Check clean runner and bind timing to exact cache key
+        shell: pwsh
+        env:
+          EXPECTED_KEY: ${{ needs.cache-seed.outputs.key }}
+        run: |
+          $hash = (Get-FileHash tools/ci/nw50-cache-transport.py -Algorithm SHA256).Hash.ToLowerInvariant()
+          $key = "nw50-pr165-synthetic-v1-${{ runner.os }}-${{ runner.arch }}-$hash"
+          if ($env:EXPECTED_KEY -cne $key) { throw 'Cache key is not bound to this source' }
+          if (Test-Path (Join-Path $env:RUNNER_TEMP 'nw50-synthetic-cache')) { throw 'Restore must start on an empty destination' }
+          Write-Host "NW50 arm=fresh-restore image=$env:ImageOS version=$env:ImageVersion source=$env:GITHUB_SHA run=$env:GITHUB_RUN_ID attempt=$env:GITHUB_RUN_ATTEMPT"
+          "NW50_RESTORE_START_MS=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" >> $env:GITHUB_ENV
+      - name: Restore exact synthetic cache on fresh runner
+        id: restored
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/nw50-synthetic-cache
+          key: ${{ needs.cache-seed.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Require exact cache hit and verify restored content independently
+        shell: pwsh
+        env:
+          CACHE_HIT: ${{ steps.restored.outputs.cache-hit }}
+        run: |
+          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$env:NW50_RESTORE_START_MS
+          if ($env:CACHE_HIT -cne 'true' -or $elapsed -lt 0) { throw 'Exact cache hit or valid timing missing' }
+          Write-Host "NW50 synthetic_cache_hit=true restore_wall_ms=$elapsed"
+          python tools/ci/nw50-cache-transport.py verify "${{ runner.temp }}/nw50-synthetic-cache"
+          if ($LASTEXITCODE -ne 0) { throw 'Restored synthetic data verification failed' }
+          'NW-50 synthetic transport PASS only; no MSVC or SDK was cached or installed.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Inventory pinned SDK files present before any installation
         shell: pwsh
         run: |
-          $tokens = $null
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/nw50-toolchain-replay.ps1).Path, [ref]$tokens, [ref]$errors)
-          if ($errors.Count) { throw ($errors | Out-String) }
-          $revision = git rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $revision -cne $env:GITHUB_SHA) { throw 'Unexpected probe revision' }
-          $tree = git rev-parse 'HEAD^{tree}'
-          if ($LASTEXITCODE -ne 0 -or $tree -cnotmatch '^[0-9a-f]{40}$') { throw 'Cannot resolve probe tree' }
-          if (-not $env:ImageOS -or -not $env:ImageVersion) { throw 'Missing hosted image identity' }
-          Write-Host "NW50 arm=stock-candidate label=windows-2022 runner=$env:ImageOS image_version=$env:ImageVersion source=$revision tree=$tree run=$env:GITHUB_RUN_ID attempt=$env:GITHUB_RUN_ATTEMPT"
-          "NW50_SETUP_START_MS=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" >> $env:GITHUB_ENV
-      - uses: ./.github/actions/windows-build
-      - name: Record exact stock selection and run the existing smoke without replay
-        shell: pwsh
-        run: |
-          if ($env:NW50_SETUP_START_MS -cnotmatch '^[0-9]{13}$') { throw 'Missing provisioning start time' }
-          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$env:NW50_SETUP_START_MS
-          if ($elapsed -lt 0) { throw 'Invalid provisioning interval' }
-          Write-Host "NW50 stock_action_wall_ms=$elapsed"
-          ./tools/ci/nw50-toolchain-replay.ps1 -StockOnly
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10'
+          $required = @('Include/10.0.26100.0/um/Windows.h','Include/10.0.26100.0/ucrt/stdio.h','Lib/10.0.26100.0/um/x64/kernel32.lib','Lib/10.0.26100.0/ucrt/x64/ucrt.lib','bin/10.0.26100.0/x64/rc.exe')
+          foreach ($item in $required) {
+            Write-Host "NW50 stock_sdk_file=$item present=$(Test-Path -LiteralPath (Join-Path $sdk $item) -PathType Leaf)"
+          }
+          Write-Host 'SDK inventory only: not toolchain activation or proof of SDK completeness.'
