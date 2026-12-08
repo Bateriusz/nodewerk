@@ -4,6 +4,7 @@ The ordinary NWP is immutable. The depth twin is an explicitly derived test
 input, never an editable sample or a shipping player. The independent host
 does not execute a downloaded reader or infer unsampled GPU output.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import json
 import math
@@ -52,6 +53,8 @@ TWIN_LIMIT, ALPHA_LIMIT = 256*1024, 64*1024
 RECEIPT = "receipt.json"
 STAGES = ("freeze ordinary", "derive diagnostic twin", "prepare stock reader",
           "capture stock sessions", "check numeric samples")
+SDK_RELEASE = "release stock reader checkout"
+NON_READER_FAILURE = "NonReaderProcessError"
 FAILURES = frozenset({"ValueError","RuntimeError","OSError","PermissionError","FileNotFoundError",
                       "CalledProcessError","TimeoutExpired","BadZipFile","CompilerError",
                       "PackageValidationError","ReaderBuildCheck","JSONDecodeError"})
@@ -454,11 +457,40 @@ def compile_controls(origin, dxc, directory):
     return encode_twin(origin,replacements),compile_one(alpha_source(origin.overlay),"alpha-control")
 
 
+class ReaderSdkCleanupError(ValueError):
+    """Fixed classification; do not retain a private Git command or its output."""
+
+
+@contextmanager
+def _reader_sdk(root,sdk,revision,private):
+    entered=False
+    body_error=None
+    try:
+        with stock.exact_reader_sdk(root,sdk,revision,private) as reader:
+            entered=True
+            try:
+                yield reader
+            except BaseException as exc:  # retain identity only, never suppress a body failure
+                body_error=exc
+                raise
+    except subprocess.CalledProcessError as exc:
+        # The stock context can raise a different error while unwinding the
+        # body (including after a known child error). Never infer a child exit
+        # from a worktree release failure.
+        if entered and exc is not body_error:
+            raise ReaderSdkCleanupError("layered reader checkout release failed") from None
+        raise
+
+
 def _failure_body(ident,stage,frozen,exc):
     failure={"outcome":"failed","stage":stage,"ordinary":frozen}
     if type(exc) is CaptureProcessError:
         need(stage==STAGES[3],"capture process failure outside stock capture")
         failure.update(failure="CalledProcessError",process=exc.fields)
+    elif type(exc) is ReaderSdkCleanupError:
+        failure.update(stage=SDK_RELEASE,failure="CalledProcessError")
+    elif stage==STAGES[3] and type(exc) is subprocess.CalledProcessError:
+        failure["failure"]=NON_READER_FAILURE
     else:
         kind=type(exc).__name__
         failure["failure"]=kind if kind in FAILURES else "ValueError"
@@ -487,7 +519,7 @@ def produce(root,sdk,ident,cfg,dest,work,archive,freeze,*,dxc):
             twin,alpha=compile_controls(origin,dxc,private/"diagnostic")
             require_twin(origin,twin)
             stage=STAGES[2]
-            with stock.exact_reader_sdk(root,sdk,ident["source"],private) as (shipping,separate):
+            with _reader_sdk(root,sdk,ident["source"],private) as (shipping,separate):
                 build=private/"reader"
                 ordinary_runtime=work/"shared-pinned-ninja"
                 runtime=ordinary_runtime
@@ -544,11 +576,14 @@ def verify(root,ident,cfg,archive,verified,source,work,replay):
          "layered proof run, attempt, source, plan or tree differs")
     if body.get("outcome")=="failed":
         keys=set(expected)|{"outcome","stage","ordinary","failure"}
-        process_failure=(body.get("stage"),body.get("failure"))==(STAGES[3],"CalledProcessError")
+        stage,failure=body.get("stage"),body.get("failure")
+        process_failure=(stage,failure)==(STAGES[3],"CalledProcessError")
+        known_failure=(type(stage) is str and type(failure) is str and
+                       (stage in STAGES and failure in FAILURES or
+                        (stage,failure) in ((SDK_RELEASE,"CalledProcessError"),(STAGES[3],NON_READER_FAILURE))))
         # A current source/run cannot pass a historical failed envelope whose
         # arm and exit were unknown. Other stages and error types stay closed.
-        need(set(body)==keys|({"process"} if process_failure else set()) and not files and
-             body["stage"] in STAGES and body["failure"] in FAILURES and
+        need(set(body)==keys|({"process"} if process_failure else set()) and not files and known_failure and
              (_dump(body["ordinary"])==_dump(frozen) if body["stage"]!=STAGES[0] else body["ordinary"] is None),
              "malformed layered diagnostic failure")
         result={"outcome":"no-go","stage":body["stage"],"failure":body["failure"]}

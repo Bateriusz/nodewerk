@@ -300,6 +300,7 @@ def test_v2_source_demands_all_roles_for_each_cue_and_rejects_marker_loss(tmp_pa
     _check_layered_compositor_opt_in(monkeypatch)
     _check_required_joint_precedes_layered(tmp_path,monkeypatch,capsys)
     _check_shared_capture_deadline(tmp_path,monkeypatch)
+    _check_reader_checkout_release_is_not_child_exit(tmp_path,monkeypatch)
 
 
 def _native_session(native,ticks,digest):
@@ -602,3 +603,90 @@ def _check_shared_capture_deadline(tmp_path,monkeypatch):
                           {"arm":"twin-sequence","exit_code":21,"path":"private-name"}):
             with pytest.raises(ValueError,match="invalid layered capture arm or Windows process exit"):
                 native._checked_process_failure(malformed)
+
+
+def _check_reader_checkout_release_is_not_child_exit(tmp_path,monkeypatch):
+    import subprocess
+    import layered_material_native as native
+    import whole_film_proof
+
+    rs=native.rs
+    src=tmp_path/"proof-source";src.mkdir()
+    work=tmp_path/"proof-work";work.mkdir()
+    archive=tmp_path/"ordinary.zip";archive.write_bytes(b"untouched ordinary archive")
+    ident=dict(source="1"*40,source_tree="2"*40,qualified_tree="2"*40)
+    frozen=dict(zip_sha256=native.sha(archive.read_bytes()),exe_sha256="b"*64,package_sha256="c"*64)
+    calls=[]
+
+    def capture(*args):
+        calls.append("capture")
+        if body_failure=="child exit":
+            raise native.CaptureProcessError("twin-sequence",42)
+        if body_failure=="other subprocess":
+            raise subprocess.CalledProcessError(129,["private-helper"],stderr="private detail")
+        return [],b"",0
+
+    def git(_root,*args):
+        if args[:4]==("-c","core.autocrlf=false","worktree","add"):
+            calls.append("enter")
+            if git_failure=="enter":
+                raise subprocess.CalledProcessError(128,["private-git","add"],stderr="private detail")
+            return b""
+        if args==("rev-parse","HEAD"):
+            return ident["source"].encode()+b"\n"
+        assert args[:3]==("worktree","remove","--force")
+        calls.append("release")
+        if git_failure=="release":
+            raise subprocess.CalledProcessError(128,["private-git","remove"],stderr="private detail")
+        return b""
+
+    with monkeypatch.context() as m:
+        m.setattr(native,"sys",SimpleNamespace(platform="win32"))
+        m.setattr(native,"trust",lambda *a:None)
+        m.setattr(native,"ordinary",lambda *a:(frozen,b"ordinary"))
+        m.setattr(native,"subject",lambda *a:"narrow source")
+        m.setattr(native,"compile_controls",lambda *a:(b"twin",b"alpha"))
+        m.setattr(native,"require_twin",lambda *a:None)
+        m.setattr(rs,"git",git)
+        m.setattr(native.stock,"reader_sources",lambda *a,**kw:{})
+        m.setattr(native.stock,"configure_header_runtime",lambda *a:None)
+        m.setattr(native.stock,"build_reader",lambda *a:({}, {}, None))
+        m.setattr(native.stock,"_verify_fixed_headers",lambda *a:None)
+        m.setattr(native.stock,"_verify_overlay",lambda *a:None)
+        m.setattr(native.stock,"_reader_record",lambda *a:{"outputs":{native.stock.READER:{"sha256":"d"*64}}})
+        m.setattr(whole_film_proof,"windows_imports",lambda *a:[])
+        m.setattr(native,"_capture_sessions",capture)
+        m.setattr(native,"sessions_proof",lambda *a:pytest.fail("failure must not qualify samples"))
+
+        cases=((None,"release",native.SDK_RELEASE,"CalledProcessError",None),
+               ("child exit","release",native.SDK_RELEASE,"CalledProcessError",None),
+               ("child exit",None,native.STAGES[3],"CalledProcessError",{"arm":"twin-sequence","exit_code":42}),
+               ("other subprocess",None,native.STAGES[3],native.NON_READER_FAILURE,None),
+               (None,"enter",native.STAGES[2],"CalledProcessError",None))
+        for i,(body_failure,git_failure,stage,failure,extra) in enumerate(cases):
+            calls.clear()
+            dest=tmp_path/f"no-go-{i}";dest.mkdir()
+            native.produce(src,src,ident,{},dest,work,archive,lambda p:None,dxc=src/"dxc.exe")
+            proof=dest/native.PROOF_FILE
+            record,members=native._read(proof)
+            assert not members and record["failure"]==failure and record["stage"]==stage
+            assert not list(work.iterdir()) and native.sha(archive.read_bytes())==frozen["zip_sha256"]
+            assert "private" not in native._dump(record)
+            assert calls==(["enter"] if git_failure=="enter" else ["enter","capture","release"])
+            expected={"outcome":"no-go","stage":stage,"failure":failure}
+            if extra is not None:
+                expected["process"]=extra
+            else:
+                assert "process" not in record
+            observed=native.verify(src,ident,{},proof,None,src,work,None)
+            assert observed==expected
+
+        # A release failure cannot assert an arm or attach any raw payload.
+        invalid=dest/"forged.zip"
+        native._write(invalid,{**record,"stage":native.SDK_RELEASE,"process":{"arm":"twin-sequence","exit_code":42}},{})
+        with pytest.raises(ValueError,match="malformed layered diagnostic failure"):
+            native.verify(src,ident,{},invalid,None,src,work,None)
+        invalid.unlink()
+        native._write(invalid,{**record,"stage":native.SDK_RELEASE,"failure":"TimeoutExpired"},{})
+        with pytest.raises(ValueError,match="malformed layered diagnostic failure"):
+            native.verify(src,ident,{},invalid,None,src,work,None)
