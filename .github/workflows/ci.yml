@@ -1042,14 +1042,20 @@ jobs:
           $global:LASTEXITCODE = $null
           $PSNativeCommandUseErrorActionPreference = $false
           & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter 2>&1 | ForEach-Object {
-            $line = [string]$_
-            if ($line.StartsWith('NW_STUDIO_CAPTURE_FENCE_TIMEOUT', [System.StringComparison]::OrdinalIgnoreCase)) {
-              # Saturate at two. Never keep a raw line, even from a malformed marker.
-              if ($phaseMarkerCount -lt 2) { $phaseMarkerCount++ }
-              if ($phaseMarkerCount -eq 1) {
-                if ($line -ceq 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize') { $phaseCandidate = 'initialize' }
-                elseif ($line -ceq 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=render') { $phaseCandidate = 'render' }
+            # PowerShell wraps the stock executable's plain stderr, not stdout, in native error records.
+            if ($_ -is [System.Management.Automation.ErrorRecord] -and
+                ([string]::Equals($_.FullyQualifiedErrorId, 'NativeCommandError', [System.StringComparison]::Ordinal) -or
+                 [string]::Equals($_.FullyQualifiedErrorId, 'NativeCommandErrorMessage', [System.StringComparison]::Ordinal))) {
+              $line = $_.Exception.Message
+              if ($line.StartsWith('NW_STUDIO_CAPTURE_FENCE_TIMEOUT', [System.StringComparison]::OrdinalIgnoreCase)) {
+                # Saturate at two, counting malformed as well as well-formed stderr markers.
+                if ($phaseMarkerCount -lt 2) { $phaseMarkerCount++ }
+                if ($phaseMarkerCount -eq 1) {
+                  if ([string]::Equals($line, 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize', [System.StringComparison]::Ordinal)) { $phaseCandidate = 'initialize' }
+                  elseif ([string]::Equals($line, 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=render', [System.StringComparison]::Ordinal)) { $phaseCandidate = 'render' }
+                }
               }
+              $line = $null
             }
           }
           $nativeExit = $global:LASTEXITCODE
