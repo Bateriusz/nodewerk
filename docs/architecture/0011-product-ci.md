@@ -22,6 +22,13 @@ and [CI preflight checklist](../ci/preflight.md).
 | GPU | Schema, capability, graph/cost and stripping contracts | Two independently configured variant builds; exact canonical package binding; one WARP group for common/fallback/optional commands; absent optional capability is not a PASS on hardware |
 | Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds; native CPU crops run only on manual Artifact Delivery. Work Graphs remains a rejected isolated experiment, never a production lowering |
 
+The GPU and Film rows describe the existing plan, not an assertion that a
+particular hosted run selected WARP or executed an optional feature. For
+each claim use the [CI eligibility and transfer rules](../ci/design-contract.md#decide-by-claim-not-by-fixture-size).
+Small raster size and offline export do not qualify a driver-dependent
+physical operation; existing required checks remain binding until their
+reviewed replacement is adopted.
+
 See `ci/test-ownership.v1.json` for file ownership, the portable collection artifact
 for actual node IDs and dispositions, and the workflow's native commands for exact
 node/mode selections. Common CUDA/GPU caches or copied VS/CMake directories are

@@ -39,6 +39,39 @@ separate:
    A hosted pass does not satisfy an outstanding hardware gate; do not create
    a hardware gate for unrelated changes.
 
+### Decide by claim, not by fixture size
+
+For each claim, identify the operation, comparator (including its failure
+control), eligible environment and actual selected execution path:
+
+- **Export and build identity:** retain all selected shipping variants,
+  including hardware-specific shaders, packages and standalones. Verify
+  exact source/tree/plan, variant inputs and pinned tools against delivered
+  PE, embedded package and manifest. Where two independent builds are
+  required, verify their separate provenance *and* the specified output
+  equality; copying one build into two roles proves neither independence
+  nor reproducibility. Retain capability, fallback, malformed and unsupported
+  controls. Building a variant does not establish that it ran.
+- **Supported hosted operation:** a 48×27 fixture, headless launch, runner
+  label or advertised feature bit does not establish eligibility. Establish
+  the environment independently of the result under test, identify the
+  actual selected adapter/backend and check that the required operation
+  ran. A specialized hosted witness is admissible only on a demonstrated
+  eligible route and proves only that route's scoped functionality.
+  A planned, independently checked unsupported outcome can satisfy the
+  capability-control case only. If required execution unexpectedly reports
+  unsupported, produces no trustworthy route receipt, or fails its readback
+  or lifecycle check, the required gate is red.
+- **Physical operation:** assign driver/device-dependent image determinism,
+  native parity, AS/PSO creation and dispatch to an eligible physical role,
+  together with presentation, audible playback or hardware timing **when
+  claimed**. Bind the exact artifact and role to the actual adapter, driver
+  and session. Preserve original first observations and failures before
+  repeats. Where required, compare the first A/B bytes exactly; apply the
+  original numeric tolerances to the distinct cross-path comparison, and
+  each control's own semantic/temporal predicate. Cross-environment byte
+  equality is not implicit; retain the independent reference checks.
+
 A mandatory production-scale hosted execution is an exception. Before adopting
 one, the author must identify the claim that a smaller representative witness
 cannot prove, its evidence owner and checked output. Demonstrate the workload,
@@ -56,6 +89,34 @@ and preserves acceptance obligations. When a CI limitation recurs, the
 coordinator and reviewers must consider analogous affected consumers and
 prior evidence under the [recurrence rules](../engineering-process.md#stop-narrow-or-escalate);
 a similar symptom alone does not establish a shared cause.
+
+### Transferring a claim or stopping a historical investigation
+
+Before changing a gate, map each old obligation to its retained hosted
+positive/negative witness and, where needed, a physical operation with the
+original comparator and controls. Record applicability, evidence owner,
+exact artifact and adapter/driver receipts, independent verifier, and the
+outstanding integration or release condition. Keep existing controls until
+the equivalent replacement coverage is independently reviewed and the
+coordinator records the scoped adoption decision under the applicable owner
+authority. This policy alone changes no executable route or gate.
+
+An owner-approved **STOP/NARROW** may end an investigation of a historical
+observation on an unsuitable or unqualified proxy without proving its cause.
+Record the original failed run and first evidence, known and unknown facts,
+the affected claim/environment, unchanged gates, successor responsibility,
+and what new evidence would justify reopening. Do not retry merely to
+explain the proxy before designing a replacement. No tolerance relaxation,
+retroactive PASS, or waiver of a supported failure follows.
+
+| Case | Disposition |
+|---|---|
+| A bounded Common software dispatch retires; its readback matches an independent reference and its negative rejects. | Retain this hosted check. It proves that scoped operation, not physical presentation. |
+| A small DXR fixture cannot run on the identified CPU-only route. | Keep export, capability/fallback checks and Common witness; assign the DXR claim to RTX with its applicable physical gate still open. Do not silently skip an existing required check. |
+| The supported hosted Common readback fails. | Keep the failure red. A clean physical result cannot replace it. |
+| First independent A/B differ, but a repeat matches or Common–DXR is within its tolerance. | Preserve the first failure: neither comparison satisfies exact first A/B equality. Conversely, first A/B equality does not discharge numeric or temporal controls. |
+| A physical receipt is missing, stale, from a different artifact/role, unsupported, deferred or failed. | No physical PASS. Do not promote the route or advance an integration/release gate requiring that receipt. |
+| [Hotel Corridor #138](https://github.com/Bateriusz/nodewerk/issues/138#issuecomment-7531622993): [#158](https://github.com/Bateriusz/nodewerk/pull/158#issuecomment-7531427192) observed clean captures across 15 ticks on one RTX configuration. | The scoped owner decision ends historical RCA, not the existing gate. The cause remains unknown; this is neither production qualification nor retrospective green. #138 owns concrete replacement coverage; [#154](https://github.com/Bateriusz/nodewerk/issues/154) addresses shared physical evidence custody. |
 
 ## Verification responsibilities
 
