@@ -270,13 +270,19 @@ def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
         end = time.monotonic() + deadline["retire"]
         send(b"quit\n")
         quit_ack = read_event("retire", end, "shutdown")
+        exit_code = proc.wait(timeout=max(0.001, end - time.monotonic()))
+        evidence["exit_code"] = exit_code
+        trailing_stdout = out.line("retire", end - time.monotonic())
+        evidence["trailing_stdout"] = (None if trailing_stdout is None
+                                       else trailing_stdout.decode("utf-8", errors="replace"))
+        trailing_stderr = err.line("retire", end - time.monotonic())
+        evidence["trailing_stderr"] = (None if trailing_stderr is None
+                                       else trailing_stderr.decode("utf-8", errors="replace"))
         if (quit_ack != {"event": "shutdown", "ok": True, "fence_retired": True,
                         "session_renders": len(stock.TICKS)}
                 or type(quit_ack.get("session_renders")) is not int
                 or quit_ack["ok"] is not True or quit_ack["fence_retired"] is not True
-                or proc.wait(timeout=max(0.001, end - time.monotonic())) != 0
-                or out.line("retire", end - time.monotonic()) != b""
-                or err.line("retire", end - time.monotonic()) != b""
+                or exit_code != 0 or trailing_stdout != b"" or trailing_stderr != b""
                 or time.monotonic() > end):
             raise ValueError("preview did not retire cleanly")
         qualified = True

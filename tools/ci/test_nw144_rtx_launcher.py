@@ -54,6 +54,8 @@ def fixture(mode):
     send("shutdown", ok=True, fence_retired=True, session_renders=2)
     if mode == "exit":
         sys.exit(7)
+    if mode == "trailing":
+        print("unexpected output", flush=True)
 
 
 def self_test():
@@ -66,7 +68,7 @@ def self_test():
         raise AssertionError("ambiguous device accepted")
 
     initial = os.environ.get("NODEWERK_ADAPTER_LUID")
-    for mode in ("good", "software", "fence", "nan", "exit", "hang"):
+    for mode in ("good", "software", "fence", "nan", "exit", "trailing", "hang"):
         with tempfile.TemporaryDirectory(prefix="nw144-selftest-") as directory:
             work = Path(directory)
             started = time.monotonic()
@@ -82,6 +84,10 @@ def self_test():
                 for fixture, key in {"software": "ready", "fence": "stats_0", "exit": "shutdown"}.items():
                     if fixture == mode:
                         assert private.get(key), f"missing rejected raw evidence: {key}"
+                if mode == "exit":
+                    assert private["exit_code"] == 7 and private["trailing_stdout"] == ""
+                if mode == "trailing":
+                    assert private["exit_code"] == 0 and private["trailing_stdout"].strip() == "unexpected output"
                 if mode == "hang":
                     assert (work / "descendant-started").is_file()
                     assert time.monotonic() - started < 12, "child retained the capture pipe"
