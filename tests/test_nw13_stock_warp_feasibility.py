@@ -20,18 +20,17 @@ ID={**{k:"b"*40 for k in f.IDENT_KEYS-{"plan","run","attempt"}},
     "plan":"a"*64,"run":"26","attempt":"1"}
 INPUT={"sample_zip":"c"*64,"sample_exe":"d"*64,"package":f.WIN_PACKAGE_SHA,
        "package_bytes":42522,"scene_version":1}
-BUILD={"stock_inputs":"e"*64,"generated_headers":f.HEADER_PINS,
-       "overlay":{"package_player.cpp":"2"*64,"package_player.h":"3"*64},
-       "tools":f.BUILD_TOOLS,"compiler_metadata_schema":"generated-msvc-v1",
-       "config":f.PREVIEW_CONFIG,"proof_sources":{k:"4"*64 for k in f.PROBE_PATHS}}
+SOURCES={k:"4"*64 for k in f.PROBE_PATHS}
+REUSE={"joint_zip":"e"*64,"joint_ordinary_zip":"2"*64,"joint_receipt":"3"*64,
+       "source_closure":{"files":158,"sha256":"4"*64},"reader_bytes":88,"reader_sha":"1"*64}
 
 
 def positive():
-    return deepcopy({"version":1,"role":f.ROLE,"identity":ID,"fixture":f.FIXTURE,
+    return deepcopy({"version":f.VERSION,"role":f.ROLE,"identity":ID,"fixture":f.FIXTURE,
             "expected_extent":[f.WIDTH,f.HEIGHT],"budget":f.TOTAL_BYTES,
-            "outcome":"observed","inputs":INPUT,"build":{
-                **BUILD,"preview_bytes":88,"preview_sha":"1"*64,"enumerator_sha":"0"*64,"enumerator_bytes":42},
-            "powershell":"5.1","enumeration":ENUM,
+            "outcome":"observed","inputs":INPUT,"reuse":REUSE,
+            "selector":{"bytes":42,"sha":"0"*64,"tools":f.BUILD_TOOLS,"proof_sources":SOURCES},
+            "job_preflight":f.PREFLIGHT_FACTS,"powershell":"5.1","enumeration":ENUM,
             "capture":{"requested_luid":f.luid(A),"selected_luid":f.luid(A),
              "selected":{"high":A["high"],"low":A["low"],"vendor":A["vendor"],"device":A["device"],
                         "subsystem":A["subsystem"],"software":True,"queried":True,
@@ -49,7 +48,7 @@ def log(d):
 
 def test_exact_synthetic_qualified_receipt_and_official_log_grammar():
     sample=positive()
-    assert f.verify(f.from_job_log(b"section start\r\n"+log(sample)),ID,INPUT,BUILD)=={
+    assert f.verify(f.from_job_log(b"section start\r\n"+log(sample)),ID,INPUT,REUSE,SOURCES)=={
         "result":"stock_v1_warp_feasibility_only","preview_sha":"1"*64,
         "reads":f.TICKS,"read_bytes":66355200}
 
@@ -59,8 +58,11 @@ def test_exact_synthetic_qualified_receipt_and_official_log_grammar():
     lambda d:d["identity"].update(source="9"*40),
     lambda d:d["inputs"].update(sample_zip="9"*64),
     lambda d:d["inputs"].update(package="9"*64),
-    lambda d:d["build"]["overlay"].update({"package_player.h":"0"*64}),
-    lambda d:d["build"].update(preview_sha="0"*64),
+    lambda d:d["reuse"].update(joint_receipt="0"*64),
+    lambda d:d["reuse"].update(reader_sha="0"*64),
+    lambda d:d["job_preflight"].update(forced_active_zero=False),
+    lambda d:d.update(version=1),
+    lambda d:d["selector"]["proof_sources"].update({f.PROBE_PATHS[2]:"0"*64}),
     lambda d:d.update(powershell="7.5"),
     lambda d:d["enumeration"].update(matches=[]),
     lambda d:d["enumeration"]["matches"].append(dict(A)),
@@ -84,27 +86,54 @@ def test_bad_proof_never_passes_even_with_exact_reference_package(mutate):
     d=positive()
     mutate(d)
     with pytest.raises((ValueError,f.Failure)):
-        f.verify(f.from_job_log(log(d)),ID,INPUT,BUILD)
+        f.verify(f.from_job_log(log(d)),ID,INPUT,REUSE,SOURCES)
 
 
 @pytest.mark.parametrize("raw",[
     b"No checkpoint.", log(positive())+log(positive()),
     b"echo "+log(positive()),
-    b"NW144_STOCK_V1_PROBE={\"a\":1,\"a\":2}\n",
-    b"NW144_STOCK_V1_PROBE="+b"x"*12289+b"\n",
+    b"NW144_STOCK_R4_PROBE={\"a\":1,\"a\":2}\n",
+    b"NW144_STOCK_R4_PROBE="+b"x"*12289+b"\n", b"NW144_STOCK_V1_PROBE={}",
 ])
 def test_missing_duplicate_unbounded_and_unsourced_prefix_are_not_a_proof(raw):
     with pytest.raises(ValueError):
         f.from_job_log(raw)
 
 
-def test_native_adapter_failure_remains_separate_from_successful_ordinary_job():
+@pytest.mark.parametrize("stage,code",[
+    ("selection","not_stock_visible"),
+    ("startup","stock_dxgi_enumeration_failed"),
+    ("startup","stock_no_fl12_device"),
+    ("startup","stock_init_ambiguous"),
+])
+def test_native_adapter_failure_remains_separate_from_successful_ordinary_job(stage,code):
     d=positive()
-    for k in ("inputs","build","powershell","enumeration","capture"):
+    for k in ("inputs","reuse","selector","job_preflight","powershell","enumeration","capture"):
         d.pop(k)
-    d.update(outcome="blocked",failure={"stage":"selection","code":"not_stock_visible"})
-    with pytest.raises(f.Failure,match="selection/not_stock_visible"):
-        f.verify(f.from_job_log(log(d)),ID,INPUT,BUILD)
+    d.update(outcome="blocked",failure={"stage":stage,"code":code})
+    with pytest.raises(f.Failure,match=stage+"/"+code):
+        f.verify(f.from_job_log(log(d)),ID,INPUT,REUSE,SOURCES)
+
+
+def test_stock_exit21_allowlist_matches_the_unmodified_preview_overlay(tmp_path):
+    import re
+    from nw08_authoring_runtime_overlay import generate
+    sdk=HERE.parent
+    out=tmp_path/"overlay"
+    generate(sdk,out)
+    cpp=(out/"package_player.cpp").read_text(encoding="utf-8")
+    preview=(sdk/"src/studio/nw_studio_preview_host.cpp").read_text(encoding="utf-8")
+    sites=re.findall(r'Fail\(ExitCode::AdapterEnumerationFailed, "device",\s*'
+                     r'"([^"]+)", "adapter", "([^"]+)",\s*"[^"]+", "adapter",\s*"([^"]+)"\);',cpp)
+    assert len(sites)==2
+    literal={f"{code}: {expected} ({detail})".encode() for code,expected,detail in sites}
+    assert literal==set(f.STOCK_EXIT21_DIAGNOSTICS)
+    assert 'std::fprintf(stderr, "%s: %s (%s)\\n", diagnostic.code.c_str(),' in preview
+    assert 'std::printf("{\\"event\\":\\"init-failed\\",\\"exit_code\\":%d}\\n",' in preview
+    assert 'return static_cast<int>(initialized);' in preview
+    exit_codes=(sdk/"src/player/exit_codes.h").read_text(encoding="utf-8")
+    assert re.search(r"AdapterEnumerationFailed\s*=\s*21\b",exit_codes)
+
 
 
 def route():
@@ -116,7 +145,7 @@ def route():
          "base":{"sha":delivery._NW144_BASE,"ref":"main","repo":repo}}}
     plan={"event":"pull_request","delivery":"none","routing_error":None,"revision":ident["qualified_merge"],
           "base":delivery._NW144_BASE,"paths":list(delivery._NW144_PLAN_PATHS),
-          "jobs":{"windows-release-samples":True},"release_samples":{f.FIXTURE:{}}}
+          "jobs":{"windows-release-samples":True},"release_samples":{f.FIXTURE:{},delivery.rs.JOINT_FIXTURE:{}}}
     return plan,ident,raw
 
 
@@ -183,11 +212,13 @@ def test_probe_call_boundary_keeps_ordinary_router_and_zip_inventory(tmp_path,mo
     monkeypatch.setattr(delivery,"package_one",create)
     monkeypatch.setattr(delivery,"verify_one",independent)
     touched=[]
+    fake=b'class Containment:\n def __init__(self,*a): self.unsafe=False\nPREFIX="NW144_STOCK_R4_PROBE="\n'
     helper_source={
         "syntax":b'def # bad import\n',
-        "raise":b"def produce(*a): raise RuntimeError('private path')\n",
-        "bad_receipt":b"def produce(*a): return {}\ndef wire(a): return b'invalid payload'\n",
-    }.get(arm,b"def produce(*a): return {}\ndef wire(a): return b'{}'\n")
+        "raise":fake+b"def produce(*a): raise RuntimeError('private path')\n",
+        "bad_receipt":fake+b"def produce(*a): return {}\ndef wire(a): return b'invalid payload'\n",
+        "unsafe":fake+b'def produce(*a): a[3].unsafe=True; return {"outcome":"blocked"}\ndef wire(a): return b"{}"\n',
+    }.get(arm,fake+b"def produce(*a): return {}\ndef wire(a): return b'{}'\n")
     def optional(*ctx):
         touched.append("optional source")
         order.append("stock second")
@@ -218,36 +249,43 @@ def test_probe_call_boundary_keeps_ordinary_router_and_zip_inventory(tmp_path,mo
             if path.name==Path(delivery._NW144_SELECTOR).name:
                 path.write_bytes(b"// private injected source")
         monkeypatch.setattr(delivery,"write_new",tamper_on_write)
+    import shutil,tempfile
+    staging=tmp_path/"outside-mandatory"
+    staging.mkdir()
+    original_tmp=delivery.tempfile.mkdtemp
+    def mkdir(*a,**kw):
+        if str(kw.get("prefix","")).startswith("nw144-stock-r4-"):
+            kw["dir"]=staging
+        return original_tmp(*a,**kw)
+    monkeypatch.setattr(delivery.tempfile,"mkdtemp",mkdir)
     if arm=="cleanup":
-        temp=delivery.tempfile.TemporaryDirectory
-        class FaultOnDiagnosticCleanup:
-            def __init__(self,*a,**kw):
-                self.private=str(kw.get("prefix","")).startswith("nw144-stock-")
-                self.actual=temp(*a,**kw)
-            def __enter__(self):
-                return self.actual.__enter__()
-            def __exit__(self,*ctx):
-                self.actual.__exit__(*ctx)
-                if self.private:
-                    raise OSError("diagnostic cleanup")
-        monkeypatch.setattr(delivery.tempfile,"TemporaryDirectory",FaultOnDiagnosticCleanup)
+        original=shutil.rmtree
+        def fail_private(path,*args,**kwargs):
+            if Path(path).name.startswith("nw144-stock-r4-"):
+                raise OSError("private diagnostic cleanup")
+            return original(path,*args,**kwargs)
+        monkeypatch.setattr(shutil,"rmtree",fail_private)
     out=tmp_path/"output"
     delivery.run("build",plan,tmp_path,out,dxc)
     result=capsys.readouterr().out
     assert set(p.name for p in out.iterdir())=={joint+"-native.zip",*(n+"-fhd.zip" for n in ordinary)}
     assert (out/(joint+"-native.zip")).read_bytes()==b"independent joint envelope"
     assert sorted(verified)==sorted(ordinary)
-    chosen=arm in {"source","materialize","syntax","raise","bad_receipt","cleanup","observed"}
+    chosen=arm in {"source","materialize","syntax","raise","bad_receipt","cleanup","unsafe","observed"}
     assert bool(touched) is chosen
     assert order==(["joint first","stock second"] if chosen else ["joint first"])
     if not chosen:
-        assert "NW144_STOCK_V1" not in result
+        assert "NW144_STOCK_R4" not in result
     elif arm in {"source","materialize","syntax","raise","cleanup"}:
-        assert "NW144_STOCK_V1_PROBE_COLLECTION_UNAVAILABLE" in result
+        assert "NW144_STOCK_R4_PROBE_COLLECTION_UNAVAILABLE" in result
         assert f.PREFIX not in result and "private" not in result
     else:
         with pytest.raises(ValueError):
-            f.verify(f.from_job_log(result.encode()),ID,INPUT,BUILD)
+            f.verify(f.from_job_log(result.encode()),ID,INPUT,REUSE,SOURCES)
+    if arm in {"cleanup","unsafe"}:
+        assert len(list(staging.iterdir()))==1
+    else:
+        assert list(staging.iterdir())==[]
 
 
 def test_rgba_full_stream_checks_nonfinite_and_nonopaque_beyond_first_chunk(tmp_path):
@@ -278,6 +316,23 @@ info={"adapter_luid_high":-2147483648,"adapter_luid_low":258,"adapter_vendor_id"
       "adapter_device_id":0x008c,"adapter_subsystem_id":0,"adapter_is_software":True,
       "adapter_identity_queried":True,"package_sha256":d,"driver_version":"","windows_build_number":26100}
 mode=Path("mode").read_text()
+if mode.startswith("exit21"):
+    exit21_rows={
+        "exit21-enum":b"adapter_enumeration_failed: enumerated (DXGI adapter enumeration failed)\n",
+        "exit21-fl12":b"no_d3d12_adapter: D3D_FEATURE_LEVEL_12_0 (no hardware adapter supports D3D_FEATURE_LEVEL_12_0)\r\n",
+        "exit21-none":b"",
+        "exit21-unknown":b"no_d3d12_adapter: secret host path or different stock detail\n",
+        "exit21-truncated":b"adapter_enumeration_failed: enumerated (DXGI adapter enumeration failed)",
+        "exit21-extra":b"adapter_enumeration_failed: enumerated (DXGI adapter enumeration failed)\nextra\n",
+        "exit21-wrong-status":b"adapter_enumeration_failed: enumerated (DXGI adapter enumeration failed)\n",
+        "exit21-wrong-transcript":b"",
+    }
+    sys.stderr.buffer.write(exit21_rows[mode])
+    sys.stderr.buffer.flush()
+    emit({"event":"init-failed","exit_code":21})
+    if mode=="exit21-wrong-transcript":
+        emit({"event":"ready",**info})
+    sys.exit(22 if mode=="exit21-wrong-status" else 21)
 if mode=="software":
     info["adapter_is_software"]=False
 luid=os.environ.get("NODEWERK_ADAPTER_LUID","missing")
@@ -304,12 +359,32 @@ for row in sys.stdin:
 @pytest.mark.parametrize("mode,cause",[
     ("ok",None),("software","selection/queried_identity"),("luid","selection/selected_luid"),
     ("fence","frame/fence"),("quit","retire/fence"),("tick","frame/process"),
+    ("exit21-enum","startup/stock_dxgi_enumeration_failed"),
+    ("exit21-fl12","startup/stock_no_fl12_device"),
+    ("exit21-none","startup/stock_init_ambiguous"),
+    ("exit21-unknown","startup/stock_init_ambiguous"),
+    ("exit21-truncated","startup/stock_init_ambiguous"),
+    ("exit21-extra","startup/stock_init_ambiguous"),
+    ("exit21-wrong-status","startup/protocol"),
+    ("exit21-wrong-transcript","startup/protocol"),
 ])
 def test_real_fake_subprocess_parser_and_retirement_not_windows_evidence(tmp_path,monkeypatch,mode,cause):
     exe=tmp_path/"reader"
     exe.write_text(FAKE)
     real_popen=f.sp.Popen
-    monkeypatch.setattr(f.sp,"Popen",lambda argv,**kw:real_popen([sys.executable,*argv],**kw))
+    class PortableControlOnly:
+        def spawn(self,argv,directory,env,*,capture):
+            proc=real_popen([sys.executable,*argv],cwd=directory,env=env,
+                            stdin=f.sp.PIPE,stdout=f.sp.PIPE,stderr=f.sp.PIPE)
+            def finish(*,force):
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                for pipe in (proc.stdin,proc.stdout,proc.stderr):
+                    pipe.close()
+            proc.finish=finish
+            return proc
+    custody=PortableControlOnly()
     (tmp_path/"mode").write_text(mode)
     pkg=tmp_path/"fake.nwp"
     pkg.write_bytes(b"fixture for parser test")
@@ -318,28 +393,29 @@ def test_real_fake_subprocess_parser_and_retirement_not_windows_evidence(tmp_pat
     monkeypatch.setattr(f,"HEIGHT",1)
     monkeypatch.setattr(f,"TOTAL_BYTES",64)
     monkeypatch.setenv("NODEWERK_ADAPTER_LUID","00000001:00000002")
+    # The independent selector already observed exactly one stock-visible
+    # matching WARP LUID; its positive visibility is not native init success.
+    selected=f.enumeration(ENUM)
     if cause:
-        with pytest.raises(f.Failure,match=cause):
-            f.session(exe,pkg,tmp_path,A)
+        with pytest.raises(f.Failure,match=cause) as outcome:
+            f.session(exe,pkg,tmp_path,selected,custody=custody,env={})
+        assert outcome.value.code!="not_stock_visible"
+        assert "secret host" not in str(outcome.value)
     else:
-        d=f.session(exe,pkg,tmp_path,A)
+        d=f.session(exe,pkg,tmp_path,A,custody=custody,env={})
         assert [x["tick"] for x in d["reads"]]==list(f.TICKS)
         assert d["retirement"]["fence_retired"] is True
         assert list((tmp_path/"frames").iterdir())==[]
     assert f.os.environ["NODEWERK_ADAPTER_LUID"]=="00000001:00000002"
 
-def windows_shape(tmp_path, monkeypatch, *, kind="runtime"):
+def windows_shape(tmp_path,monkeypatch):
     sdk=tmp_path/"sdk"
-    home=sdk/"src/studio" if kind=="preview" else sdk
-    home.mkdir(parents=True)
-    b=tmp_path/kind
+    sdk.mkdir()
+    b=tmp_path/"runtime"
     b.mkdir()
-    runtime=tmp_path/"runtime-root"
-    if kind=="preview":
-        runtime.mkdir()
     tools=tmp_path/"pinned"
     tools.mkdir()
-    vals={k:tools/name for k,name in f.TOOL_EXE_NAMES.items()}
+    vals={k:tools/f.EXE_NAMES[f.CMAKE_NAMES[k]] for k in f.BUILD_TOOLS if k!="CMAKE_TOOLCHAIN_FILE"}
     vals["CMAKE_TOOLCHAIN_FILE"]=sdk/f.TOOLCHAIN_SOURCE
     vals["CMAKE_TOOLCHAIN_FILE"].parent.mkdir(parents=True)
     for k,path in vals.items():
@@ -347,41 +423,43 @@ def windows_shape(tmp_path, monkeypatch, *, kind="runtime"):
     pins={k:f.file_sha(p) for k,p in vals.items()}
     monkeypatch.setattr(f,"BUILD_TOOLS",pins)
     cache_file=b/"CMakeCache.txt"
-    cache={**(f.ROOT_CONFIG if kind=="runtime" else f.PREVIEW_CONFIG),
-        "CMAKE_COMMAND":vals["CMAKE_COMMAND"],"CMAKE_MAKE_PROGRAM":vals["CMAKE_MAKE_PROGRAM"],
-        "CMAKE_TOOLCHAIN_FILE":vals["CMAKE_TOOLCHAIN_FILE"],
-        "CMAKE_HOME_DIRECTORY":home,"CMAKE_CACHEFILE_DIR":b,
-        "CMAKE_CACHE_MAJOR_VERSION":"3","CMAKE_CACHE_MINOR_VERSION":"30","CMAKE_CACHE_PATCH_VERSION":"2"}
-    if kind=="preview":
-        cache.update(NW_STUDIO_ROOT=sdk,NW_STUDIO_RUNTIME_BUILD_DIR=runtime)
-    else:
-        cache["NW_DXC_EXECUTABLE"]=vals["NW_DXC_EXECUTABLE"]
+    cache={**f.ROOT_CONFIG,"CMAKE_MAKE_PROGRAM":vals["CMAKE_MAKE_PROGRAM"],
+           "CMAKE_TOOLCHAIN_FILE":vals["CMAKE_TOOLCHAIN_FILE"],"NW_DXC_EXECUTABLE":vals["NW_DXC_EXECUTABLE"],
+           "CMAKE_HOME_DIRECTORY":sdk,"CMAKE_CACHEFILE_DIR":b,
+           "CMAKE_CACHE_MAJOR_VERSION":"3","CMAKE_CACHE_MINOR_VERSION":"30","CMAKE_CACHE_PATCH_VERSION":"2"}
     cache_file.write_text("".join(f"{k}:INTERNAL={v}\n" for k,v in cache.items()))
     body=b/"CMakeFiles/3.30.2/CMakeCXXCompiler.cmake"
     body.parent.mkdir(parents=True)
     body.write_text("".join(f'set({k} "{vals[k].as_posix()}")\n'
                            for k in ("CMAKE_CXX_COMPILER","CMAKE_LINKER"))
                     + 'set(CMAKE_CXX_COMPILER_ID "MSVC")\n')
-    return sdk,b,runtime,vals,cache_file,body
+    return sdk,b,vals,cache_file,body
 
 
-@pytest.mark.parametrize("kind",["preview","runtime"])
-def test_effective_generated_compiler_and_linker_need_not_be_in_cache(tmp_path,monkeypatch,kind):
-    sdk,b,runtime,vals,cache,body=windows_shape(tmp_path,monkeypatch,kind=kind)
+def test_effective_generated_compiler_and_linker_need_not_be_in_cache(tmp_path,monkeypatch):
+    sdk,b,vals,cache,body=windows_shape(tmp_path,monkeypatch)
     for k in ("CMAKE_CXX_COMPILER","CMAKE_LINKER"):
         assert k not in cache.read_text()
         assert k in body.read_text()
-    actual=f._bound_build(b,sdk,kind,pre=vals,runtime=runtime,dxc=vals["NW_DXC_EXECUTABLE"])
-    expect={k:v for k,v in vals.items() if k!="NW_DXC_EXECUTABLE" or kind=="runtime"}
-    assert actual==expect
+    actual=f.selector_tools(b,sdk,vals["NW_DXC_EXECUTABLE"])
+    assert actual==vals
     assert actual["CMAKE_CXX_COMPILER"].is_absolute() and actual["CMAKE_LINKER"].is_absolute()
 
 
-@pytest.mark.parametrize("arm",["missing","wrong_path","path_name","cache_conflict","foreign_tree",
-                                "stale_version","digest","same_bytes_alias","non_msvc","launcher",
-                                "wrong_dxc","same_keys_with_different_metadata","observed_link_conflict"])
-def test_generated_cache_and_tool_mismatches_fail_closed(tmp_path,monkeypatch,arm):
-    sdk,b,runtime,vals,cache,body=windows_shape(tmp_path,monkeypatch)
+@pytest.mark.parametrize("arm,reason",[
+    ("missing","runtime-generated/file/missing"),
+    ("wrong_path","absolute/compiler/canonical"),("path_name","absolute/compiler/relative"),
+    ("cache_conflict","runtime-cache/compiler/conflict"),("foreign_tree","runtime-cache/home/mismatch"),
+    ("stale_version","runtime-cache/version/mismatch"),("digest","absolute/compiler/digest"),
+    ("same_bytes_alias","absolute/compiler/basename"),("non_msvc","runtime-generated/compiler-id/mismatch"),
+    ("launcher","runtime-cache/override/conflict"),("wrong_dxc","runtime-cache/dxc/conflict"),
+    ("same_keys_with_different_metadata","runtime-generated/compiler/duplicate"),
+    ("observed_link_conflict","runtime-generated/observed-linker/conflict"),
+    ("duplicate_version","runtime-cache/version/duplicate"),
+    ("missing_linker","runtime-generated/linker/missing"),
+])
+def test_generated_cache_and_tool_mismatches_fail_closed(tmp_path,monkeypatch,arm,reason):
+    sdk,b,vals,cache,body=windows_shape(tmp_path,monkeypatch)
     dxc=vals["NW_DXC_EXECUTABLE"]
     if arm=="missing":
         body.unlink()
@@ -399,7 +477,7 @@ def test_generated_cache_and_tool_mismatches_fail_closed(tmp_path,monkeypatch,ar
     if arm=="stale_version":
         cache.write_text(cache.read_text().replace("PATCH_VERSION:INTERNAL=2","PATCH_VERSION:INTERNAL=1"))
     if arm=="digest":
-        vals["CMAKE_COMMAND"].write_bytes(b"other cmake")
+        vals["CMAKE_CXX_COMPILER"].write_bytes(b"other compiler")
     if arm=="same_bytes_alias":
         alt=tmp_path/"clang-cl.exe"
         alt.write_bytes(vals["CMAKE_CXX_COMPILER"].read_bytes())
@@ -414,31 +492,25 @@ def test_generated_cache_and_tool_mismatches_fail_closed(tmp_path,monkeypatch,ar
         body.write_text(body.read_text()+f'set(CMAKE_CXX_COMPILER "{vals["CMAKE_CXX_COMPILER"].as_posix()}")\n')
     if arm=="observed_link_conflict":
         alt=tmp_path/"link.exe"
-        alt.write_bytes(b"alternate tool")
+        alt.write_bytes(vals["CMAKE_LINKER"].read_bytes())
         body.write_text(body.read_text()+f'set(CMAKE_CXX_COMPILER_LINKER "{alt.as_posix()}")\n')
-    with pytest.raises(f.Failure,match="build/(tool_mismatch|cache_binding|tool_metadata)"):
-        f._bound_build(b,sdk,"runtime",pre=vals,dxc=dxc)
-
-
-def test_build_environment_uses_known_first_bin_and_removes_compiler_override(monkeypatch,tmp_path):
-    cl=tmp_path/"verified"/"cl.exe"
-    link=cl.parent/"link.exe"
-    monkeypatch.setenv("PATH",str(tmp_path/"foreign"))
-    monkeypatch.setenv("CL","/Dpretend")
-    monkeypatch.setenv("_LINK_","/DEBUG")
-    assert f._clean_build_env(cl,link)["PATH"].split(f.os.pathsep)[0]==str(cl.parent)
-    assert "CL" not in f._clean_build_env(cl,link) and "_LINK_" not in f._clean_build_env(cl,link)
-    with pytest.raises(f.Failure,match="build/tool_mismatch"):
-        f._clean_build_env(cl,tmp_path/"other"/"link.exe")
+    if arm=="duplicate_version":
+        cache.write_text(cache.read_text()+"CMAKE_CACHE_PATCH_VERSION:INTERNAL=2\n")
+    if arm=="missing_linker":
+        body.write_text("".join(l+"\n" for l in body.read_text().splitlines() if not l.startswith("set(CMAKE_LINKER")))
+    with pytest.raises(f.Failure,match="toolchain/"+reason+"$"):
+        f.selector_tools(b,sdk,dxc)
 
 
 SYNTHETIC_PROOF_HELPER=b"""from pathlib import Path
-def produce(sdk, ident, archive, runtime, work, selector, dxc):
+PREFIX="NW144_STOCK_R4_PROBE="
+class Containment:
+    def __init__(self, path): self.unsafe=False
+def produce(ident, work, selector, custody, prepare):
     assert Path(__file__) == work / "nw144_stock_warp.py"
     assert selector == work / "nw144_stock_warp_adapter.cpp"
     assert selector.read_bytes() == b"// stock selector LF\\n"
     assert b"\\r" not in Path(__file__).read_bytes()
-    assert not work.is_relative_to(sdk)
     return {}
 def wire(result):
     assert result == {}
@@ -468,7 +540,7 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
         target.write_bytes((name+" exact Stage 1\n").encode())
     git(repo,"add",".")
     git(repo,"commit","-qm","anonymous synthetic Stage 1")
-    before=git(repo,"rev-parse","HEAD")
+    stage1=git(repo,"rev-parse","HEAD")
     git(repo,"switch","--detach",old_base)
     (repo/"main-only").write_bytes(b"independent joint fixture\n")
     if lf_attribute:
@@ -476,9 +548,9 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
     git(repo,"add",".")
     git(repo,"commit","-qm","current synthetic main")
     base=git(repo,"rev-parse","HEAD")
-    git(repo,"switch","--detach",before)
+    git(repo,"switch","--detach",stage1)
     git(repo,"merge","--no-ff","--no-commit",base)
-    monkeypatch.setattr(delivery,"_NW144_BEFORE",before)
+    monkeypatch.setattr(delivery,"_NW144_STAGE1",stage1)
     monkeypatch.setattr(delivery,"_NW144_BASE",base)
     monkeypatch.setattr(delivery,"_NW144_STAGE1_BASE",old_base)
     data={name:(name+"\nsecond line\nthird line\n").encode() for name in delivery._NW144_TRANSITION}
@@ -487,9 +559,13 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
     for name,payload in data.items():
         target=repo/name
         target.parent.mkdir(parents=True,exist_ok=True)
-        target.write_bytes(payload)
+        target.write_bytes(payload if name==delivery._NW144_SELECTOR else payload+b"# old\n")
     git(repo,"add",".")
-    git(repo,"commit","-qm","single synthetic stock probe")
+    git(repo,"commit","-qm","synthetic initial stock probe with exact base merge")
+    monkeypatch.setattr(delivery,"_NW144_BEFORE",git(repo,"rev-parse","HEAD"))
+    for name in delivery._NW144_R4_PATHS:
+        (repo/name).write_bytes(data[name])
+    git(repo,"commit","-qam","single synthetic R4 successor")
     revision=git(repo,"rev-parse","HEAD")
     git(repo,"switch","--detach",base)
     git(repo,"merge","--no-ff","-m","synthetic Actions tested merge",revision)
@@ -537,7 +613,7 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
     with monkeypatch.context() as mp:
         mp.setattr(delivery,"__file__",str(actual))
         mp.setattr(delivery,"runner_event",lambda:raw)
-        delivery._nw144_stock_probe(plan,ident,runner,shipping,tmp_path/"output",work,tmp_path/"dxc.exe")
+        delivery._nw144_stock_probe(plan,ident,runner,shipping,tmp_path/"output",work,tmp_path/"dxc.exe",{}, {})
     assert capsys.readouterr().out==f.PREFIX+"{}\n"
     assert list(work.iterdir())==[]
 
@@ -566,7 +642,7 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
     wide={**ids,"source":too_wide,"source_tree":git(wide_shipping,"rev-parse","HEAD^{tree}"),
           "qualified_merge":git(repo,"rev-parse","HEAD"),
           "qualified_tree":git(repo,"rev-parse","HEAD^{tree}")}
-    with pytest.raises(ValueError,match="unexpected stock proof changed paths"):
+    with pytest.raises(ValueError,match="unexpected R4 proof changed paths"):
         delivery._nw144_stock_source(repo,wide_shipping,wide,repo/delivery._NW144_CALLER)
 
     git(wide_shipping,"checkout","--detach",revision)
@@ -581,84 +657,184 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
         delivery._nw144_stock_source(repo,wide_shipping,outside,repo/delivery._NW144_CALLER)
 
 
-@pytest.mark.parametrize("arm",["working_selector","working_helper","mutated_selector","mutated_helper"])
-def test_probe_build_rejects_nonmaterialized_or_changed_exact_sources(tmp_path,monkeypatch,arm):
-    private=tmp_path/"locked-temp"
-    private.mkdir()
-    helper=private/Path(f.PROBE_PATHS[1]).name
-    cpp=private/Path(f.PROBE_PATHS[2]).name
-    helper.write_bytes(b"helper")
-    cpp.write_bytes(b"selector")
-    bindings={f.PROBE_PATHS[1]:f.file_sha(helper),f.PROBE_PATHS[2]:f.file_sha(cpp)}
-    monkeypatch.setattr(f,"__file__",str(helper))
-    f._bound_probe_material(private,cpp,bindings)
-    if arm=="working_helper":
-        alt=tmp_path/helper.name
-        alt.write_bytes(helper.read_bytes())
-        monkeypatch.setattr(f,"__file__",str(alt))
-    if arm=="working_selector":
-        alt=tmp_path/cpp.name
-        alt.write_bytes(cpp.read_bytes())
-        cpp=alt
-    if arm=="mutated_helper":
-        helper.write_bytes(b"injected helper")
-    if arm=="mutated_selector":
-        cpp.write_bytes(b"injected selector")
-    with pytest.raises(f.Failure,match="build/stock_inputs"):
-        f._bound_probe_material(private,cpp,bindings)
-
-
-def test_stock_build_uses_absolute_bound_commands_and_split_selector_link(tmp_path,monkeypatch):
-    sdk,runtime,_,tools,cache,body=windows_shape(tmp_path,monkeypatch)
+@pytest.mark.parametrize("arm",["good","wrong_selector_path","wrong_helper_path",
+                                      "modified_selector","modified_helper","between_compile_link"])
+def test_split_selector_is_absolute_private_and_binds_exact_files(tmp_path,monkeypatch,arm):
+    _,_,tools,_,_=windows_shape(tmp_path,monkeypatch)
     work=tmp_path/"probe-build"
     work.mkdir()
     enum=work/Path(f.PROBE_PATHS[2]).name
-    enum.write_bytes(b"same trusted source")
-    private_helper=work/Path(f.PROBE_PATHS[1]).name
-    private_helper.write_bytes(Path(f.__file__).read_bytes())
-    monkeypatch.setattr(f,"__file__",str(private_helper))
-    shader=runtime/"shaders/generated"
-    shader.mkdir(parents=True)
-    headers={k:k.encode() for k in f.HEADER_PINS}
-    for k,data in headers.items():
-        (shader/k).write_bytes(data)
-    monkeypatch.setattr(f,"HEADER_PINS",{k:f.sha(data) for k,data in headers.items()})
-    monkeypatch.setattr(f,"source_inputs",lambda *a,**kw:"a"*64)
-    monkeypatch.setattr(f,"overlay_expected",lambda *a,**kw:{"package_player.h":f.sha(b"stock")})
-    monkeypatch.setattr(f,"probe_sources",lambda *a,**kw:{
-        f.PROBE_PATHS[0]:"d"*64,f.PROBE_PATHS[1]:f.file_sha(Path(f.__file__)),
-        f.PROBE_PATHS[2]:f.file_sha(enum)})
+    helper=work/Path(f.PROBE_PATHS[1]).name
+    enum.write_bytes(b"exact selector")
+    helper.write_bytes(b"exact Python")
+    hashes={f.PROBE_PATHS[1]:f.file_sha(helper),f.PROBE_PATHS[2]:f.file_sha(enum)}
     calls=[]
-    def command(args,cwd,stage,reason,limit,**kw):
-        assert isinstance(args[0],Path) and args[0].is_absolute()
-        assert kw["env"]["PATH"].split(f.os.pathsep)[0]==str(tools["CMAKE_CXX_COMPILER"].parent)
+    if arm=="wrong_selector_path":
+        enum=tmp_path/enum.name
+        enum.write_bytes(b"exact selector")
+    if arm=="wrong_helper_path":
+        helper=tmp_path/helper.name
+        helper.write_bytes(b"exact Python")
+    if arm=="modified_selector":
+        enum.write_bytes(b"wrong selector")
+    if arm=="modified_helper":
+        helper.write_bytes(b"wrong helper")
+    monkeypatch.setattr(f,"__file__",str(helper))
+    def command(custody,args,directory,env,stage,reason,limit):
+        assert directory==work and args[0].is_absolute()
+        assert stage=="selector"
         calls.append((args,reason))
-        if reason=="preview_config":
-            cm=work/"preview"
-            cm.mkdir()
-            rows={**f.PREVIEW_CONFIG,"CMAKE_COMMAND":tools["CMAKE_COMMAND"],
-                  "CMAKE_MAKE_PROGRAM":tools["CMAKE_MAKE_PROGRAM"],
-                  "CMAKE_TOOLCHAIN_FILE":tools["CMAKE_TOOLCHAIN_FILE"],
-                  "CMAKE_HOME_DIRECTORY":sdk/"src/studio","CMAKE_CACHEFILE_DIR":cm,
-                  "NW_STUDIO_ROOT":sdk,"NW_STUDIO_RUNTIME_BUILD_DIR":runtime,
-                  "CMAKE_CACHE_MAJOR_VERSION":"3","CMAKE_CACHE_MINOR_VERSION":"30",
-                  "CMAKE_CACHE_PATCH_VERSION":"2"}
-            (cm/"CMakeCache.txt").write_text("".join(f"{k}:INTERNAL={v}\n" for k,v in rows.items()))
-            meta=cm/"CMakeFiles/3.30.2/CMakeCXXCompiler.cmake"
-            meta.parent.mkdir(parents=True)
-            meta.write_bytes(body.read_bytes())
-            derived=cm/"generated/nw08-authoring-runtime"
-            derived.mkdir(parents=True)
-            (derived/"package_player.h").write_bytes(b"stock")
-        if reason=="preview_build":
-            (work/"preview/nodewerk-studio-preview.exe").write_bytes(b"stock-preview-fixture")
-        if reason=="enumerator_build" and args[0]==tools["CMAKE_LINKER"]:
-            (work/"warp-enumerator.exe").write_bytes(b"stock-enumerator-fixture")
-    monkeypatch.setattr(f,"_run",command)
-    _,_,facts=f.build_stock(sdk,"a"*40,work,runtime,enum,tools["NW_DXC_EXECUTABLE"])
-    assert [a[0][0] for a in calls]==[tools["CMAKE_COMMAND"]]*3+[
-        tools["CMAKE_CXX_COMPILER"],tools["CMAKE_LINKER"]]
-    assert "/c" in calls[-2][0] and "/link" not in calls[-2][0]
-    assert calls[-1][0][-1]=="dxgi.lib"
-    assert facts["proof_sources"][f.PROBE_PATHS[2]]==f.file_sha(enum)
-    assert facts["compiler_metadata_schema"]=="generated-msvc-v1"
+        if reason=="compile" and arm=="between_compile_link":
+            enum.write_bytes(b"changed mid-build")
+        if reason=="link":
+            (work/"warp-enumerator.exe").write_bytes(b"expected fixed selector PE")
+    monkeypatch.setattr(f,"run_tool",command)
+    if arm!="good":
+        with pytest.raises(f.Failure,match="reader/source_closure"):
+            f._selector(None,work,enum,tools,{},hashes)
+        assert len(calls)==int(arm=="between_compile_link")
+    else:
+        assert f._selector(None,work,enum,tools,{},hashes).read_bytes()==b"expected fixed selector PE"
+        assert [x[0][0] for x in calls]==[tools["CMAKE_CXX_COMPILER"],tools["CMAKE_LINKER"]]
+        assert "/c" in calls[0][0] and "/link" not in calls[0][0] and calls[1][0][-1]=="dxgi.lib"
+
+
+@pytest.mark.parametrize("arm",["exact","missing","wrong-source","wrong-digest"])
+def test_optional_verification_uses_bound_graph_without_portable_compiler_or_global_cache(tmp_path,monkeypatch,arm):
+    slug=f.FIXTURE
+    package=tmp_path/"stock.zip"
+    graph=b"exact Git parent graph"
+    target={"inputs":{"sample/"+slug+".nwgraph":{"blob":"2"*40,"name":slug+".nwgraph","role":"graph"}}}
+    digest="sha256:v1:"+"5"*64
+    film=delivery.nw20_composition.Composition(digest,48000,1920,1080,(),(),b"x",12000,12000,None)
+    key=delivery._stock_graph_key(slug,target)
+    bindings={
+        "exact":(key,digest,film),"missing":None,"wrong-source":(("different",()),digest,film),
+        "wrong-digest":(key,"sha256:v1:"+"7"*64,film),
+    }
+    def no_ambient(*a,**kw):
+        pytest.fail("optional path fell through to graph/compiler resolution or ambient spawn")
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST",raising=False)
+    monkeypatch.setattr(delivery,"composition",no_ambient)
+    monkeypatch.setattr(delivery.nw03_compiler,"_native_nw02_digest",no_ambient)
+    monkeypatch.setattr(delivery.subprocess,"Popen",no_ambient)
+    monkeypatch.setattr(delivery,"gitbytes",lambda *a:graph)
+    monkeypatch.setattr(delivery,"windows_imports",lambda *a:[])
+    monkeypatch.setattr(delivery,"receipt",lambda *a:{})
+    def describe(_,__,actual,image,report):
+        assert actual is film and actual.digest==digest and image==b"EXE"
+        return {}
+    monkeypatch.setattr(delivery,"describe",describe)
+    with zipfile.ZipFile(package,"w") as z:
+        z.writestr(slug+".exe",b"EXE")
+        z.writestr("OPEN.md",delivery.GUIDE.format(slug))
+        z.writestr("composition.json",b"{}")
+        z.writestr("receipt.json",b"{}")
+        z.writestr("editable/"+slug+".nwgraph",graph)
+    work=tmp_path/"validation"
+    work.mkdir()
+    if arm=="exact":
+        assert delivery.verify_one(None,slug,target,{},package,work,{},bound_graph=bindings[arm])==(b"EXE",{},None)
+    else:
+        with pytest.raises(ValueError,match="ordinary graph identity"):
+            delivery.verify_one(None,slug,target,{},package,work,{},bound_graph=bindings[arm])
+        assert not (work/(slug+".exe")).exists()
+
+
+@pytest.mark.parametrize("arm",["zero","lingering","forced","terminate_error","unreaped"])
+def test_job_root_exit_never_substitutes_for_descendant_retirement(monkeypatch,arm):
+    from types import SimpleNamespace
+    actions=[]
+    active=[0 if arm=="zero" else 2]
+    class Api:
+        def active(self,job):
+            assert job==44
+            actions.append(("query",active[0]))
+            return active[0]
+        def TerminateJobObject(self,job,code):
+            assert (job,code)==(44,125)
+            actions.append(("terminate",job))
+            if arm!="unreaped":
+                active[0]=0
+            return arm!="terminate_error"
+    api=Api()
+    api.win=SimpleNamespace(WAIT_OBJECT_0=0,WAIT_TIMEOUT=258,WaitForSingleObject=lambda *a:0,
+                           GetExitCodeProcess=lambda *a:0,CloseHandle=lambda h:actions.append(("close",h)))
+    owner=SimpleNamespace(api=api,unsafe=False)
+    monkeypatch.setattr(f,"DRAIN_SECONDS",0)
+    proc=f.JobProcess(owner,33,44,(None,None,None))
+    assert proc.wait(timeout=0)==0
+    if arm in {"forced","zero"}:
+        proc.finish(force=arm=="forced")
+        assert not owner.unsafe
+    else:
+        with pytest.raises(f.Failure,match="containment/"+("terminate" if arm=="terminate_error" else "retire")):
+            proc.finish()
+        assert owner.unsafe==(arm in {"unreaped","terminate_error"})
+    assert actions[-2:]==[("close",33),("close",44)]
+    assert (("terminate",44) in actions)==(arm!="zero")
+    if arm=="forced":
+        assert ("query",0) in actions
+
+
+@pytest.mark.parametrize("allow", [False,True])
+def test_suspended_assignment_must_precede_resume_and_only_child_pipes_are_inherited(tmp_path,monkeypatch,allow):
+    import os
+    from types import SimpleNamespace
+    actions=[]
+    class Mock:
+        msvcrt=SimpleNamespace(get_osfhandle=lambda fd:fd)
+        win=SimpleNamespace(WaitForSingleObject=lambda *a:0,WAIT_OBJECT_0=0,WAIT_TIMEOUT=258,
+                            GetExitCodeProcess=lambda *a:0,
+                            TerminateProcess=lambda *a:actions.append("kill-suspended"),
+                            CloseHandle=lambda h:actions.append(("close",h)))
+        def new_job(self): return 44
+        def suspended(self,argv,directory,env,inherit):
+            assert len(set(inherit))==3 and all(os.get_inheritable(x) for x in inherit)
+            assert Path(argv[0]).is_absolute() and directory==tmp_path
+            actions.append("suspended")
+            return 33,55
+        def assign(self,process,job):
+            assert (process,job)==(33,44)
+            actions.append("assign-and-check")
+            return allow
+        def ResumeThread(self,handle):
+            assert handle==55
+            actions.append("resume")
+            return 1
+        def active(self,job): return 0
+    custody=f.Containment(tmp_path)
+    monkeypatch.setattr(f,"WinApi",lambda:Mock())
+    env={"TEMP":str(tmp_path),"TMP":str(tmp_path)}
+    if allow:
+        proc=custody.spawn([tmp_path/"literal.exe"],tmp_path,env,capture=True)
+        assert not any(os.get_inheritable(x.fileno()) for x in (proc.stdin,proc.stdout,proc.stderr))
+        proc.finish()
+        assert actions[:3]==["suspended","assign-and-check","resume"]
+    else:
+        with pytest.raises(f.Failure,match="containment/assignment"):
+            custody.spawn([tmp_path/"literal.exe"],tmp_path,env,capture=True)
+        assert actions[:3]==["suspended","assign-and-check","kill-suspended"]
+        assert "resume" not in actions
+        assert not custody.unsafe
+
+
+def test_unqualified_preflight_stops_before_selector_or_preview(tmp_path,monkeypatch):
+    selector=tmp_path/"nw144_stock_warp_adapter.cpp"
+    selector.write_bytes(b"selector source")
+    raw=b"stock package"
+    reader=b"previously verified reader"
+    class NoWindowsClaim:
+        unsafe=False
+        def preflight(self,env):
+            raise f.Failure("containment","assignment")
+        def spawn(self,*a,**b):
+            pytest.fail("executed native tool without verified Windows preflight")
+    monkeypatch.setattr(f,"_win_env",lambda *a:{})
+    def prepared():
+        return (raw,{"package":f.sha(raw)},reader,
+                {"reader_sha":f.sha(reader),"reader_bytes":len(reader)}),{},{}
+    result=f.produce(ID,tmp_path,selector,NoWindowsClaim(),prepared)
+    assert result["outcome"]=="blocked"
+    assert result["failure"]=={"stage":"containment","code":"assignment"}
+    assert "capture" not in result and "selector" not in result

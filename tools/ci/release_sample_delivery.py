@@ -473,6 +473,20 @@ def receipt(slug,target,identity,fields,config,imports):
             "source_inputs":target["inputs"],"content":fields,"inbox_imports":imports,"hosted_native_markers":markers(fields)}
 def paths(slug,target):
     return {slug+".exe","OPEN.md","composition.json","receipt.json",*("editable/"+v["name"] for v in target["inputs"].values())}
+def _stock_graph_key(slug,target):
+    return slug,tuple(sorted((p,x["role"],x["name"],x["blob"])
+                             for p,x in target["inputs"].items()))
+
+def _stock_bound_film(slug,target,bound):
+    # This path must never call graph parsing, composition, or a cache-backed
+    # semantic digest. The mandatory parent already evaluated this exact closure.
+    need(type(bound) is tuple and len(bound)==3 and bound[0]==_stock_graph_key(slug,target)
+         and isinstance(bound[2],nw20_composition.Composition)
+         and type(bound[1]) is str and re.fullmatch(r"sha256:v1:[0-9a-f]{64}",bound[1])
+         and bound[2].digest==bound[1] and os.environ.get("NODEWERK_NW03_TEST_DIGEST")!="1",
+         "missing exact ordinary graph identity")
+    return bound[2]
+
 def package_one(root,sdk,slug,target,ident,dest,work,dxc):
     local=work/slug
     source=local/"editable"
@@ -497,7 +511,10 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         z.writestr(slug+".exe",image); z.writestr("OPEN.md",GUIDE.format(slug).encode())
         z.writestr("composition.json",report); z.writestr("receipt.json",(json.dumps(evidence,sort_keys=True,indent=2)+"\n").encode())
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
-def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
+    if slug in ("chromatic-transit",rs.JOINT_FIXTURE):
+        return _stock_graph_key(slug,target),film.digest,film
+
+def verify_one(root,slug,target,ident,archive,work,config,*,replay=None,bound_graph=False):
     folder=work/"editable"; folder.mkdir()
     joint_digest=filehash(archive) if slug==rs.JOINT_FIXTURE else None
     with zipfile.ZipFile(archive) as z:
@@ -511,7 +528,8 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
             need(z.getinfo(key).file_size==len(data) and z.read(key)==data,"archive source mismatch: "+key)
             write_new(folder/entry["name"],data)
         need(z.read("OPEN.md")==GUIDE.format(slug).encode(),"unexpected offline build instructions")
-        film=composition(folder,slug,target)
+        film=(composition(folder,slug,target) if bound_graph is False
+              else _stock_bound_film(slug,target,bound_graph))
         image=z.read(slug+".exe"); player=work/(slug+".exe");write_new(player,image)
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
@@ -522,6 +540,8 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     if joint_digest is not None:
         need(filehash(archive)==joint_digest,"ordinary joint ZIP changed during independent readback")
         return image,fields,joint_digest
+    if bound_graph is not False:
+        return image,fields,None
 
 def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
     """Bind the literal ordinary archive before starting the capture reader."""
@@ -567,17 +587,19 @@ def toolchain(root,revision):
 _NW144_REPO="Bateriusz/nodewerk"
 _NW144_BASE="c6d9020c04bb3f3d7eb95c4f8557652ae379adda"
 _NW144_STAGE1_BASE="0f0d829452f624f198c784b1baec45e78a7c2e6b"
-_NW144_BEFORE="3758945489e8a33e81bb4e101d520ba14bb55527"
+_NW144_BEFORE="6e388fb48792c77f41dd3f8c1fed2caddc64c46a"
+_NW144_STAGE1="3758945489e8a33e81bb4e101d520ba14bb55527"
 _NW144_HELPER="tools/ci/nw144_stock_warp.py"
 _NW144_SELECTOR="tools/ci/nw144_stock_warp_adapter.cpp"
 _NW144_CALLER="tools/ci/release_sample_delivery.py"
 _NW144_TRANSITION=frozenset({_NW144_CALLER,_NW144_HELPER,_NW144_SELECTOR,
                               "tests/test_nw13_stock_warp_feasibility.py"})
+_NW144_R4_PATHS=_NW144_TRANSITION-{_NW144_SELECTOR}
 _NW144_STAGE1_PATHS=frozenset({"tools/film_static_chart.py","tests/test_nw13_static_chart.py"})
 _NW144_PLAN_PATHS=_NW144_TRANSITION|_NW144_STAGE1_PATHS
 
 def _nw144_stock_selected(plan,ident,event):
-    """Only the old Stage 1 -> single diagnostic PR head transition."""
+    """Only the authorized first attempt of the exact R4 successor."""
     obj=lambda x:x if type(x) is dict else {}
     pr=obj(event.get("pull_request")) if type(event) is dict else {}
     head,base=obj(pr.get("head")),obj(pr.get("base"))
@@ -597,7 +619,8 @@ def _nw144_stock_selected(plan,ident,event):
             and head.get("ref")=="nw144/canonical-static-chart" and base.get("ref")=="main"
             and obj(head.get("repo")).get("full_name")==obj(base.get("repo")).get("full_name")==_NW144_REPO
             and obj(plan.get("jobs")).get("windows-release-samples") is True
-            and type(obj(plan.get("release_samples")).get("chromatic-transit")) is dict
+            and all(type(obj(plan.get("release_samples")).get(slug)) is dict
+                    for slug in ("chromatic-transit",rs.JOINT_FIXTURE))
             and type(paths) is list and len(paths)==len(_NW144_PLAN_PATHS)
             and all(type(p) is str for p in paths) and set(paths)==_NW144_PLAN_PATHS)
 
@@ -629,13 +652,18 @@ def _nw144_stock_source(root,sdk,ident,executed_caller):
     need(rs.git(root,"rev-list","--parents","-n","1",merge).decode("ascii").split()
          ==[merge,_NW144_BASE,source],"unexpected stock proof tested merge")
     need(rs.git(sdk,"rev-list","--parents","-n","1",source).decode("ascii").split()
-         ==[source,_NW144_BEFORE,_NW144_BASE],"unexpected stock proof integration transition")
-    need(rs.git(sdk,"rev-list","--parents","-n","1",_NW144_BEFORE).decode("ascii").split()
-         ==[_NW144_BEFORE,_NW144_STAGE1_BASE] and
-         rs.git(sdk,"merge-base","--all",_NW144_BEFORE,_NW144_BASE).decode("ascii").split()
+         ==[source,_NW144_BEFORE] and
+         rs.git(sdk,"rev-list","--parents","-n","1",_NW144_BEFORE).decode("ascii").split()
+         ==[_NW144_BEFORE,_NW144_STAGE1,_NW144_BASE],
+         "unexpected stock proof integration transition")
+    need(_nw144_stock_diff(sdk,_NW144_BEFORE,source)==dict.fromkeys(_NW144_R4_PATHS,"M"),
+         "unexpected R4 proof changed paths")
+    need(rs.git(sdk,"rev-list","--parents","-n","1",_NW144_STAGE1).decode("ascii").split()
+         ==[_NW144_STAGE1,_NW144_STAGE1_BASE] and
+         rs.git(sdk,"merge-base","--all",_NW144_STAGE1,_NW144_BASE).decode("ascii").split()
          ==[_NW144_STAGE1_BASE],"unexpected stock proof Stage 1 ancestry")
     stage1=dict.fromkeys(_NW144_STAGE1_PATHS,"A")
-    need(_nw144_stock_diff(sdk,_NW144_STAGE1_BASE,_NW144_BEFORE)==stage1 and
+    need(_nw144_stock_diff(sdk,_NW144_STAGE1_BASE,_NW144_STAGE1)==stage1 and
          not _nw144_stock_diff(sdk,_NW144_STAGE1_BASE,_NW144_BASE,_NW144_STAGE1_PATHS),
          "stock proof Stage 1 files are not disjoint additions")
     transition=dict.fromkeys(_NW144_TRANSITION,"A")
@@ -647,14 +675,17 @@ def _nw144_stock_source(root,sdk,ident,executed_caller):
          _nw144_stock_diff(root,_NW144_BASE,merge)==expected,
          "unexpected stock proof changed paths")
     for name in sorted(_NW144_STAGE1_PATHS):
-        proof=_nw144_stock_blob(sdk,_NW144_BEFORE,name)
-        need(proof==_nw144_stock_blob(sdk,source,name)==_nw144_stock_blob(root,merge,name),
+        proof=_nw144_stock_blob(sdk,_NW144_STAGE1,name)
+        need(proof==_nw144_stock_blob(sdk,_NW144_BEFORE,name)==_nw144_stock_blob(sdk,source,name)
+             ==_nw144_stock_blob(root,merge,name),
              "stock diagnostic Stage 1 Git blob changed")
     data={}
     for name in sorted(_NW144_TRANSITION):
         proof=_nw144_stock_blob(sdk,source,name)
         need(proof==_nw144_stock_blob(root,merge,name),
              "stock diagnostic Git blob differs in tested merge")
+        if name==_NW144_SELECTOR:
+            need(proof==_nw144_stock_blob(sdk,_NW144_BEFORE,name),"R4 selector source changed")
         data[name]=proof[1]
     # The existing caller, unlike the optional sources, is already executing
     # from the runner worktree. Accept only the literal canonical LF blob or
@@ -669,10 +700,72 @@ def _nw144_stock_source(root,sdk,ident,executed_caller):
          "executed stock diagnostic caller differs from its Git blob")
     return data
 
-def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc):
-    # This boundary must not interfere with ordinary archive sealing or verification.
-    # An independently expected selected probe without one receipt is failed.
+def _nw144_existing_inputs(root,ident,output,cfg,bound,targets,verification,helper):
+    # No semantic-digest cache lookup or optional executable is involved.
+    import joint_material_native as joint
+    def verify_step(code, fn, *args, **kwargs):
+        try:
+            return fn(*args,**kwargs)
+        except helper.Failure:
+            raise
+        except (ValueError,OSError,RuntimeError,zipfile.BadZipFile) as e:
+            raise helper.Failure("reader",code) from e
+    stock,joint_slug=helper.FIXTURE,rs.JOINT_FIXTURE
+    need(type(bound) is dict and all(slug in bound for slug in (stock,joint_slug)),
+         "missing ordinary graph binding")
+    for slug in (stock,joint_slug):
+        _stock_bound_film(slug,targets[slug],bound[slug])
+    verify_step("source_closure",joint.require_trusted_helper,root,ident["source"])
+    snapshot=verification/"joint.zip"
+    verification.mkdir()
+    original={slug:output/(slug+"-fhd.zip") for slug in (stock,joint_slug)}
+    original["joint-proof"]=output/joint.PROOF_FILE
+    for p in original.values():
+        helper.regular(p,32<<20,"reader","archive")
+    hashes={slug:filehash(p) for slug,p in original.items()}
+    for slug in (stock,joint_slug):
+        with zipfile.ZipFile(original[slug]) as z:
+            need(len(z.infolist())<=128 and
+                 all(0<i.file_size<=16<<20 for i in z.infolist()) and
+                 sum(i.file_size for i in z.infolist())<=32<<20,
+                 "unbounded ordinary sample used by optional reader")
+    sj=verification/"joint-ordinary"
+    sj.mkdir()
+    verified=verify_step("ordinary_binding",verify_one,root,joint_slug,targets[joint_slug],ident,
+                         original[joint_slug],sj,cfg,bound_graph=bound[joint_slug])
+    image,fields,joint_sha=verified
+    frozen,raw,anchor=verify_step("ordinary_binding",joint.ordinary_identity,joint_sha,image,fields)
+    st=verification/"stock-ordinary"
+    st.mkdir()
+    _,stock_fields,_=verify_step("ordinary_binding",verify_one,root,stock,targets[stock],ident,
+                                 original[stock],st,cfg,bound_graph=bound[stock])
+    stock_raw,stock_inputs=helper.stock_archive(original[stock])
+    need(stock_fields["package_sha256"]==stock_inputs["package"]
+         and stock_fields["executable_sha256"]==stock_inputs["sample_exe"],
+         "different ordinary stock package")
+    exact=original["joint-proof"].read_bytes()
+    need(hashlib.sha256(exact).hexdigest()==hashes["joint-proof"],"changed joint proof archive")
+    write_new(snapshot,exact)
+    verify_work=verification/"verify-native"
+    verify_work.mkdir()
+    verify_step("joint_verification",joint.verify,root,ident,cfg,snapshot,frozen,raw,anchor,verify_work)
+    body,files=verify_step("archive",joint.read_proof,snapshot)
+    with zipfile.ZipFile(snapshot) as z:
+        receipt_bytes=z.read(joint.RECEIPT)
+    reader=files[joint.READER]
+    need(snapshot.read_bytes()==exact and hashes=={k:filehash(p) for k,p in original.items()},
+         "changed ordinary input while verifying reuse")
+    reuse={"joint_zip":hashes["joint-proof"],"joint_ordinary_zip":joint_sha,
+           "joint_receipt":hashlib.sha256(receipt_bytes).hexdigest(),
+           "source_closure":body["reader"]["source_closure"],
+           "reader_bytes":len(reader),"reader_sha":hashlib.sha256(reader).hexdigest()}
+    return stock_raw,stock_inputs,reader,reuse
+
+def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc,cfg,bound):
+    # Protected optional scratch is independent from ordinary worktree cleanup.
     selected=False
+    custody=None
+    private=None
     try:
         if type(plan) is not dict or plan.get("event")!="pull_request":
             return
@@ -680,32 +773,51 @@ def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc):
         if not selected:
             return
         from types import ModuleType
+        import shutil
         inputs=_nw144_stock_source(root,sdk,ident,Path(__file__))
-        with tempfile.TemporaryDirectory(prefix="nw144-stock-",dir=work) as directory:
-            private=Path(directory).resolve()
-            helper_file=private/Path(_NW144_HELPER).name
-            selector_file=private/Path(_NW144_SELECTOR).name
-            write_new(helper_file,inputs[_NW144_HELPER])
-            write_new(selector_file,inputs[_NW144_SELECTOR])
-            checked=helper_file.read_bytes()
-            need(checked==inputs[_NW144_HELPER] and
-                 selector_file.read_bytes()==inputs[_NW144_SELECTOR],"stock diagnostic materialization differs")
-            helper=ModuleType("nw144_stock_warp")
-            helper.__file__=str(helper_file)
-            # Compile the exact checked private Git materialization; no import
-            # resolution via checkout, sys.path, or a stale bytecode file.
-            exec(compile(checked,helper.__file__,"exec"),helper.__dict__)
-            result=helper.produce(sdk,ident,output/"chromatic-transit-fhd.zip",
-                                  work/"shared-pinned-ninja",private,selector_file,dxc.resolve())
-            line=helper.wire(result)
-            need(type(line) is bytes and 0<len(line)<=12288 and b"\n" not in line and b"\r" not in line,
-                 "invalid stock diagnostic receipt")
-        # No positive is emitted until the private proof context has retired.
-        print("NW144_STOCK_V1_PROBE="+line.decode("ascii"),flush=True)
+        private=Path(tempfile.mkdtemp(prefix="nw144-stock-r4-")).resolve()
+        need(not private.is_relative_to(work) and not private.is_relative_to(root),
+             "unexpected diagnostic scratch parent")
+        helper_file=private/Path(_NW144_HELPER).name
+        selector_file=private/Path(_NW144_SELECTOR).name
+        write_new(helper_file,inputs[_NW144_HELPER])
+        write_new(selector_file,inputs[_NW144_SELECTOR])
+        checked=helper_file.read_bytes()
+        need(checked==inputs[_NW144_HELPER] and
+             selector_file.read_bytes()==inputs[_NW144_SELECTOR],"stock diagnostic materialization differs")
+        helper=ModuleType("nw144_stock_warp")
+        helper.__file__=str(helper_file)
+        exec(compile(checked,helper.__file__,"exec"),helper.__dict__)
+        # Once the typed helper is authenticated, preserve bounded failures
+        # rather than making ordinary build success stand for feasibility.
+        def prepare():
+            proof=_nw144_existing_inputs(root,ident,output,cfg,bound,plan["release_samples"],
+                                          private/"parent-verification",helper)
+            shutil.rmtree(private/"parent-verification")
+            tools=helper.selector_tools(work/"shared-pinned-ninja",sdk,dxc.resolve())
+            hashes={k:helper.sha(inputs[k]) for k in (_NW144_CALLER,_NW144_HELPER,_NW144_SELECTOR)}
+            return proof,tools,hashes
+        custody=helper.Containment(private)
+        result=helper.produce(ident,private,selector_file,custody,prepare)
+        line=helper.wire(result)
+        need(type(line) is bytes and 0<len(line)<=12288 and b"\n" not in line and b"\r" not in line,
+             "invalid stock diagnostic receipt")
+        if not custody.unsafe:
+            shutil.rmtree(private)
+            private=None
+        else:
+            need(result.get("outcome")=="blocked","unretired proof cannot be positive")
+        print(helper.PREFIX+line.decode("ascii"),flush=True)
     except Exception:
         if selected:
             try:
-                print("NW144_STOCK_V1_PROBE_COLLECTION_UNAVAILABLE",flush=True)
+                if private is not None and (custody is None or not custody.unsafe):
+                    import shutil
+                    shutil.rmtree(private)
+            except OSError:
+                pass
+            try:
+                print("NW144_STOCK_R4_PROBE_COLLECTION_UNAVAILABLE",flush=True)
             except OSError:
                 pass
 
@@ -724,7 +836,11 @@ def run(command,plan,root,output,dxc=None):
                 rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),rev)
             try:
                 need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==rev,"wrong shipping checkout")
-                for slug,target in sorted(targets.items()):package_one(root,sdk,slug,target,ident,output,work,dxc)
+                bound={}
+                for slug,target in sorted(targets.items()):
+                    result=package_one(root,sdk,slug,target,ident,output,work,dxc)
+                    if result is not None:
+                        bound[slug]=result
                 if rs.JOINT_FIXTURE in targets:
                     import joint_material_native as joint
                     slug=rs.JOINT_FIXTURE
@@ -732,7 +848,7 @@ def run(command,plan,root,output,dxc=None):
                     joint.produce(root,sdk,ident,cfg,output,work,
                                   lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
                                   dxc=dxc)
-                _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc)
+                _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc,cfg,bound)
             finally:
                 if sdk!=root:rs.git(root,"worktree","remove","--force",str(sdk))
     if command in ("build","verify"):

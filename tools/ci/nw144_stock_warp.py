@@ -1,4 +1,4 @@
-"""Private proposal: bounded stock-v1 WARP feasibility, not Stage 2 activation."""
+"""Bounded stock-v1 WARP feasibility with same-attempt reader reuse, not Stage 2."""
 from __future__ import annotations
 
 import hashlib
@@ -8,13 +8,15 @@ from pathlib import Path
 import queue
 import re
 import struct
+import sys
 import subprocess as sp
 import threading
 import time
 import zipfile
 
 ROLE = "nw144.stock-v1-warp-feasibility.v1"
-PREFIX = "NW144_STOCK_V1_PROBE="
+PREFIX = "NW144_STOCK_R4_PROBE="
+VERSION = 2
 FIXTURE = "chromatic-transit"
 WIDTH, HEIGHT = 1920, 1080
 PIXELS = WIDTH * HEIGHT
@@ -26,39 +28,53 @@ MAX_EVENT = 16384
 MAX_LOG_INSPECT_BYTES = 32 * 1024 * 1024
 EXE_LIMIT = 4 * 1024 * 1024
 WIN_PACKAGE_SHA = "50e227461efb88c402f9d897b68f27451d9aa3b8f92d4b69bcd422b5f3d4f6c6"
-ROOT_MAIN = "0f0d829452f624f198c784b1baec45e78a7c2e6b"
 ADAPTER_KEYS = {"high", "low", "vendor", "device", "subsystem", "revision", "software"}
 STAGES = {
-    "input": {"archive", "not_exact_v1", "missing_stock_build"},
-    "environment": {"windows_required", "powershell_51_required"},
-    "build": {"stock_inputs", "runtime_config", "shader_headers", "preview_config",
-              "preview_build", "overlay", "enumerator_build", "tool_metadata",
-              "tool_mismatch", "cache_binding"},
+    "input": {"archive", "not_exact_v1"},
+    "environment": {"powershell_51_required", "timeout"},
     "selection": {"enum", "not_canonical_warp", "not_stock_visible", "selected_luid",
-                  "queried_identity", "protocol"},
-    "startup": {"timeout", "process", "protocol"},
+                  "queried_identity", "protocol", "timeout"},
+    "startup": {"timeout", "process", "protocol", "stock_dxgi_enumeration_failed",
+                "stock_no_fl12_device", "stock_init_ambiguous"},
     "frame": {"timeout", "process", "protocol", "identity", "fence", "device_removed", "readback", "rgba"},
     "retire": {"timeout", "process", "protocol", "fence", "identity"},
     "collector": {"unavailable"},
 }
-BLOB_PREFIX = ("CMakeLists.txt", "CMakePresets.json", "cmake", "src/studio",
-               "src/player", "src/package", "src/platform", "src/audio", "src/nw13",
-               "shaders/compute_fixture.hlsl", "shaders/display_fixture.hlsl",
-               "tools/nw08_authoring_runtime_overlay.py", "tools/offline_shader_pack.py",
-               "benchmarks/toolchain-manifest.v1.json", "tools/nw01/toolchain-sources.json")
-HEADER_PINS = {
-    "compute_fixture_dxil.h": "dd2020d6b7422d91f55f1d48e77b50c2ec65631b0efee3f7457634b8d663dc13",
-    "display_fixture_dxil.h": "6ed54148a54c84145313c3c8fe56e903c356066d7679473d932f40bcbf6abb08",
-}
 PINNED_DXC = "a0ea17e77bca8eaf8d5da7758c9821db478c066d5ebcc6cdc5ca20f838200b5a"
-PREVIEW_CONFIG = {"CMAKE_GENERATOR": "Ninja", "CMAKE_BUILD_TYPE": "MinSizeRel",
-                  "NW_ACTIVE_TOOLCHAIN_ID": "msvc-ltcg", "NW_BUILD_PROFILE": "release",
-                  "NW_ENABLE_DLSS": "OFF", "NW07_CAPTURE_CONTROLS": "OFF"}
-ROOT_CONFIG = {**PREVIEW_CONFIG,"NW_BUILD_AUDIO":"ON","NW_ENFORCE_PINNED_TOOLCHAIN":"ON",
-               "NW_USE_INBOX_UCRT":"ON"}
+ROOT_CONFIG = {"CMAKE_GENERATOR":"Ninja","CMAKE_BUILD_TYPE":"MinSizeRel",
+               "NW_ACTIVE_TOOLCHAIN_ID":"msvc-ltcg","NW_BUILD_PROFILE":"release",
+               "NW_ENABLE_DLSS":"OFF","NW07_CAPTURE_CONTROLS":"OFF","NW_BUILD_AUDIO":"ON",
+               "NW_ENFORCE_PINNED_TOOLCHAIN":"ON","NW_USE_INBOX_UCRT":"ON"}
 OPERATION = {"startup": 15, "frame": 15, "retire": 8}
 SOURCE_LINE = re.compile(rb"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]{5,32}Z) ")
 LUID_LINE = re.compile(rb"NODEWERK_SELECTED_ADAPTER_LUID=([0-9A-Fa-f]{8}:[0-9A-Fa-f]{8})\r?\n?\Z")
+
+
+# Every field/check combination that can cross the official log boundary is
+# generated from these exact closed sets, never host values/exceptions.
+STAGES.update({
+    **{"toolchain/"+phase+"/file":{"missing","not_regular","size","encoding"}
+       for phase in ("runtime-cache","runtime-generated")},
+    **{"toolchain/runtime-cache/"+k:{"duplicate","syntax",*v} for k,v in {
+        "version":("mismatch",),"config":("mismatch",),"home":("mismatch",),
+        "directory":("mismatch",),"toolchain":("mismatch",),"compiler":("conflict",),
+        "linker":("conflict",),"ninja":(),"dxc":("conflict",),"override":("conflict",),
+    }.items()},
+    **{"toolchain/runtime-generated/"+k:{"duplicate","syntax",*v} for k,v in {
+        "compiler":("missing",),"linker":("missing",),"observed-linker":("conflict",),
+        "compiler-id":("mismatch",),"compiler-arg":("conflict",),
+    }.items()},
+    **{"toolchain/absolute/"+k:{"missing","relative","canonical","digest","not_regular",
+                                *(() if k=="toolchain" else ("basename",))}
+       for k in ("compiler","linker","ninja","dxc","toolchain")},
+    "toolchain/absolute/sdk":{"mismatch"},
+    "toolchain/absolute/environment":{"mismatch"},
+})
+STAGES.update({
+    "reader":{"archive","identity","ordinary_binding","source_closure","joint_verification","pe_hash"},
+    "selector":{"compile","link","exit","retire"},
+    "containment":{"setup","assignment","preflight","terminate","retire","cleanup"},
+})
 
 
 class Failure(Exception):
@@ -254,12 +270,35 @@ def event(stdout, stage, until):
     return item
 
 
-def session(reader, package, directory, warp, *, ticks=TICKS):
+# The pinned preview formats stock PackagePlayer diagnostics as
+# "code: required_value (message)". Both adapter branches return exit 21.
+# Keep the raw stderr private, and never infer why no FL12_0 device was made.
+STOCK_EXIT21_DIAGNOSTICS = {
+    b"adapter_enumeration_failed: enumerated (DXGI adapter enumeration failed)":
+        "stock_dxgi_enumeration_failed",
+    b"no_d3d12_adapter: D3D_FEATURE_LEVEL_12_0 (no hardware adapter supports D3D_FEATURE_LEVEL_12_0)":
+        "stock_no_fl12_device",
+}
+
+
+def stock_exit21(proc, stdout, stderr, until):
+    stage = "startup"
+    need(proc.wait(timeout=max(.001, until-time.monotonic())) == 21,
+         stage, "protocol")
+    need(stdout.line(stage, until-time.monotonic()) == b"", stage, "protocol")
+    line = stderr.line(stage, until-time.monotonic())
+    if line not in (b"", None) and stderr.line(stage, until-time.monotonic()) == b"":
+        for literal, reason in STOCK_EXIT21_DIAGNOSTICS.items():
+            if line in (literal + b"\n", literal + b"\r\n"):
+                raise Failure(stage, reason)
+    raise Failure(stage, "stock_init_ambiguous")
+
+
+def session(reader, package, directory, warp, *, custody, env, ticks=TICKS):
     need(ticks == TICKS, "frame", "protocol")
     binary_sha, pkg_sha = file_sha(reader), file_sha(package)
     need(pkg_sha == WIN_PACKAGE_SHA, "input", "not_exact_v1")
-    env = {k: v for k,v in os.environ.items() if k.upper() != "NODEWERK_ADAPTER_LUID"}
-    env["NODEWERK_ADAPTER_LUID"] = luid(warp)
+    env = {**env,"NODEWERK_ADAPTER_LUID":luid(warp)}
     frames = directory/"frames"
     frames.mkdir()
     stats = directory/"stats.json"
@@ -267,19 +306,23 @@ def session(reader, package, directory, warp, *, ticks=TICKS):
     stage = "startup"
     proc = None
     try:
-        proc = sp.Popen([str(reader), "--package", str(package), "--session", "--allow-software-adapter",
-                         "--width", str(WIDTH), "--height", str(HEIGHT),
-                         "--capture-dir", str(frames), "--stats-json", str(stats)],
-                        cwd=directory, env=env, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE)
+        proc = custody.spawn([reader,"--package",str(package),"--session","--allow-software-adapter",
+                              "--width",str(WIDTH),"--height",str(HEIGHT),
+                              "--capture-dir",str(frames),"--stats-json",str(stats)],
+                             directory,env,capture=True)
         out, err = PipeReader(proc.stdout, MAX_EVENT), PipeReader(proc.stderr, MAX_EVENT)
 
         def send(s):
             proc.stdin.write(s.encode("ascii") + b"\n")
             proc.stdin.flush()
 
-        init = event(out, stage, begin + OPERATION[stage])
-        if init.get("event") == "init-failed" and init.get("exit_code") == 21:
-            raise Failure("selection","not_stock_visible")
+        until = begin + OPERATION[stage]
+        init = event(out, stage, until)
+        if init.get("event") == "init-failed":
+            need(exact_keys(init, {"event","exit_code"}) and type(init["exit_code"]) is int,
+                 stage, "protocol")
+            if init["exit_code"] == 21:
+                stock_exit21(proc, out, err, until)
         need(init.get("event") == "ready", stage, "process")
         stage = "selection"
         mark = err.line("startup", begin + OPERATION["startup"] - time.monotonic())
@@ -351,17 +394,11 @@ def session(reader, package, directory, warp, *, ticks=TICKS):
                       else ("queried_identity" if stage == "selection" else "process")) from e
     finally:
         if proc is not None:
-            if proc.poll() is None:
-                # A timed out/terminated process is a failure, never a successful retirement.
-                proc.kill()
-                proc.wait(timeout=5)
-            for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                pipe.close()
+            proc.finish(force=sys.exc_info()[0] is not None)
 
 IDENT_KEYS = {"source", "source_tree", "qualified_merge", "qualified_tree",
               "effective_base", "event_base", "plan", "run", "attempt"}
 BUILD_TOOLS = {
-    "CMAKE_COMMAND": "52e92ee42d17fa73998efb7cc9abcbb183f76ab8274dd3f0948c22181e6215e5",
     "NW_DXC_EXECUTABLE": PINNED_DXC,
     "CMAKE_CXX_COMPILER": "fd1eb3b6314b2b1baf0664fc916b5c9c078fb3f1e97ca39daefafab14e25baa0",
     "CMAKE_LINKER": "ab1eed2aaef50c6e53c05d41a83d8815245d1bbe2a3af4a59b8cb8083a99b69c",
@@ -382,275 +419,557 @@ def project_identity(ident):
     return out
 
 
-def _git(sdk, *args):
-    return sp.check_output(["git",*args],cwd=sdk)
-
-
-def source_inputs(sdk, revision, *, working=False):
-    revision = revision.lower()
-    if not re.fullmatch(r"[a-f0-9]{40}",revision):
-        raise Failure("build","stock_inputs")
-    def tree(rev):
-        return _git(sdk,"ls-tree","-rz",rev,"--",*BLOB_PREFIX)
-    raw = tree(revision)
-    need(bool(raw) and raw == tree(ROOT_MAIN), "build","stock_inputs")
-    if working:
-        for row in raw.rstrip(b"\0").split(b"\0"):
-            prefix, name = row.decode("ascii").split("\t", 1)
-            mode, kind, oid = prefix.split()
-            p = sdk/name
-            need(kind == "blob" and mode in ("100644","100755")
-                 and p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(sdk),
-                 "build","stock_inputs")
-            disk = _git(sdk,"hash-object","--no-filters","--",name).decode().strip()
-            need(disk == oid,"build","stock_inputs")
-    return sha(raw)
-
-
-def overlay_expected(sdk, revision, temp):
-    # Validator actually executes only the exact trusted pinned generator in
-    # a verified checkout and hashes the two regenerated source outputs.
-    snapshot = temp/"overlay-exact-inputs"
-    base = snapshot/"src/player"
-    base.mkdir(parents=True)
-    for n in ("package_player.cpp","package_player.h"):
-        (base/n).write_bytes(_git(sdk,"show",revision+":src/player/"+n))
-    generator = temp/"generate.py"
-    generator.write_bytes(_git(sdk,"show",revision+":tools/nw08_authoring_runtime_overlay.py"))
-    expected = temp/"overlay-expected"
-    import sys
-    sp.run([sys.executable,str(generator),"--repo-root",str(snapshot),
-            "--output-dir",str(expected)],check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=10)
-    return {p.name: file_sha(p) for p in (expected/"package_player.cpp",expected/"package_player.h")}
-
-
-def _run(args, cwd, stage, code, limit, *, output=False, env=None):
-    try:
-        # Machine/path output never enters the public feasibility receipt.
-        dst = sp.PIPE if output else sp.DEVNULL
-        p = sp.run([str(x) for x in args],cwd=cwd,check=True,timeout=limit,env=env,
-                   stdin=sp.DEVNULL,stdout=dst,stderr=sp.DEVNULL)
-        return p.stdout if output else None
-    except (OSError,sp.SubprocessError) as e:
-        if stage == "selection" and isinstance(e,sp.CalledProcessError):
-            if e.returncode in (3,4):
-                raise Failure(stage,"not_canonical_warp") from e
-            if e.returncode == 6:
-                raise Failure(stage,"not_stock_visible") from e
-        raise Failure(stage,code) from e
-
-
 CMAKE_VERSION="3.30.2"
 TOOLCHAIN_SOURCE="cmake/toolchains/msvc-x64.cmake"
-TOOL_EXE_NAMES={
-    "CMAKE_COMMAND":"cmake.exe",
-    "CMAKE_CXX_COMPILER":"cl.exe",
-    "CMAKE_LINKER":"link.exe",
-    "CMAKE_MAKE_PROGRAM":"ninja.exe",
-    "NW_DXC_EXECUTABLE":"dxc.exe",
-}
-COMPILER_META=("CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_CXX_COMPILER_LINKER",
-               "CMAKE_CXX_COMPILER_ID","CMAKE_CXX_COMPILER_ARG1")
-CACHE_COMPILER_OVERRIDES=("CMAKE_CXX_COMPILER_LAUNCHER","CMAKE_CXX_LINKER_LAUNCHER",
-                          "CMAKE_RULE_LAUNCH_COMPILE","CMAKE_RULE_LAUNCH_LINK",
-                          "CMAKE_CXX_COMPILER_ARG1")
 PROBE_PATHS=("tools/ci/release_sample_delivery.py","tools/ci/nw144_stock_warp.py",
              "tools/ci/nw144_stock_warp_adapter.cpp")
+CMAKE_NAMES={"CMAKE_CXX_COMPILER":"compiler","CMAKE_LINKER":"linker",
+             "CMAKE_CXX_COMPILER_LINKER":"observed-linker","CMAKE_CXX_COMPILER_ID":"compiler-id",
+             "CMAKE_CXX_COMPILER_ARG1":"compiler-arg","CMAKE_MAKE_PROGRAM":"ninja",
+             "NW_DXC_EXECUTABLE":"dxc","CMAKE_TOOLCHAIN_FILE":"toolchain"}
+EXE_NAMES={"compiler":"cl.exe","linker":"link.exe","ninja":"ninja.exe","dxc":"dxc.exe"}
+OVERRIDES=("CMAKE_CXX_COMPILER_LAUNCHER","CMAKE_CXX_LINKER_LAUNCHER",
+           "CMAKE_RULE_LAUNCH_COMPILE","CMAKE_RULE_LAUNCH_LINK","CMAKE_CXX_COMPILER_ARG1")
 
 
-def _checked_text(path,limit,stage,code):
-    need(path.is_absolute() and path.is_file() and not path.is_symlink()
-         and path.resolve()==path and 0<path.stat().st_size<=limit,stage,code)
-    return path.read_text(encoding="utf-8")
+def fault(phase,field,check):
+    raise Failure("toolchain/"+phase+"/"+field,check)
 
 
-def _cache(build):
-    text=_checked_text(build/"CMakeCache.txt",1<<20,"build","tool_metadata")
-    vals={}
-    for line in text.splitlines():
-        p=re.fullmatch(r"(\w+):\w+=(.*)",line)
-        if p:
-            need(p[1] not in vals,"build","tool_metadata")
-            vals[p[1]]=p[2]
-    return vals
+def _reparse(path):
+    stat=path.lstat()
+    return path.is_symlink() or bool(getattr(stat,"st_file_attributes",0)&0x400)
 
 
-def _absolute_tool(s,key):
+def regular(path,limit,stage,reason):
+    need(path.is_absolute() and path.is_file() and not _reparse(path) and
+         path.resolve()==path and 0<path.stat().st_size<=limit,stage,reason)
+    return path
+
+
+def tool_text(p,limit,phase):
+    try:
+        if not p.is_file():
+            fault(phase,"file","missing")
+        if _reparse(p) or p.resolve()!=p:
+            fault(phase,"file","not_regular")
+        if not 0<p.stat().st_size<=limit:
+            fault(phase,"file","size")
+        return p.read_text(encoding="utf-8")
+    except UnicodeError:
+        fault(phase,"file","encoding")
+    except OSError:
+        fault(phase,"file","not_regular")
+
+
+def _tool(s,key):
+    field=CMAKE_NAMES[key]
     p=Path(s or "")
-    need(p.is_absolute() and p.is_file() and not p.is_symlink() and p.resolve()==p,
-         "build","tool_metadata")
-    if key in TOOL_EXE_NAMES:
-        need(p.name.lower()==TOOL_EXE_NAMES[key],"build","tool_metadata")
+    if not s:
+        fault("absolute",field,"missing")
+    if not p.is_absolute():
+        fault("absolute",field,"relative")
+    if field in EXE_NAMES and p.name.lower()!=EXE_NAMES[field]:
+        fault("absolute",field,"basename")
+    try:
+        if not p.is_file() or _reparse(p) or p.resolve()!=p:
+            fault("absolute",field,"canonical")
+        if file_sha(p)!=BUILD_TOOLS[key]:
+            fault("absolute",field,"digest")
+    except OSError:
+        fault("absolute",field,"not_regular")
     return p
 
 
-def _bound_build(build,sdk,kind,*,runtime=None,dxc=None,pre=None):
-    """Use generated resolved CXX metadata, not PATH or generated CMake execution."""
-    cache=_cache(build)
-    expect=PREVIEW_CONFIG if kind=="preview" else ROOT_CONFIG
-    home=sdk/"src/studio" if kind=="preview" else sdk
-    bind={"CMAKE_HOME_DIRECTORY":home,"CMAKE_CACHEFILE_DIR":build,"CMAKE_TOOLCHAIN_FILE":sdk/TOOLCHAIN_SOURCE}
-    if kind=="preview":
-        bind.update(NW_STUDIO_ROOT=sdk,NW_STUDIO_RUNTIME_BUILD_DIR=runtime)
-    need(all(cache.get(k)==v for k,v in expect.items()) and
-         all(Path(cache.get(k,"")).is_absolute() and Path(cache[k]).resolve()==v
-             for k,v in bind.items()) and
-         all(not cache.get(k) for k in CACHE_COMPILER_OVERRIDES),"build","cache_binding")
-    parts=("CMAKE_CACHE_MAJOR_VERSION","CMAKE_CACHE_MINOR_VERSION","CMAKE_CACHE_PATCH_VERSION")
-    need(tuple(cache.get(k) for k in parts)==tuple(CMAKE_VERSION.split(".")),
-         "build","tool_metadata")
-    meta=build/"CMakeFiles"/CMAKE_VERSION/"CMakeCXXCompiler.cmake"
-    text=_checked_text(meta,1<<18,"build","tool_metadata")
-    names="|".join(COMPILER_META)
-    any_definition=re.compile(rf"^\s*set\(\s*({names})(?=\s|\))",re.IGNORECASE)
-    exact_definition=re.compile(rf'^set\(({names}) "([^"\\;$<>|&]*)"\)$')
+def selector_tools(runtime,sdk,dxc):
+    # The previously successful ordinary build is inspected read-only. This
+    # authority never discovers or executes CMake or searches for executables.
+    cache={}
+    version=("CMAKE_CACHE_MAJOR_VERSION","CMAKE_CACHE_MINOR_VERSION","CMAKE_CACHE_PATCH_VERSION")
+    bindings={"CMAKE_HOME_DIRECTORY":("home",sdk),"CMAKE_CACHEFILE_DIR":("directory",runtime),
+              "CMAKE_TOOLCHAIN_FILE":("toolchain",sdk/TOOLCHAIN_SOURCE)}
+    fields={**dict.fromkeys(version,"version"),**dict.fromkeys(ROOT_CONFIG,"config"),
+            **{k:x[0] for k,x in bindings.items()},**dict.fromkeys(OVERRIDES,"override"),
+            **{k:CMAKE_NAMES[k] for k in ("CMAKE_CXX_COMPILER","CMAKE_LINKER","CMAKE_MAKE_PROGRAM","NW_DXC_EXECUTABLE")}}
+    for line in tool_text(runtime/"CMakeCache.txt",1<<20,"runtime-cache").splitlines():
+        p=re.fullmatch(r"(\w+):\w+=(.*)",line)
+        if p and p[1] in fields:
+            if p[1] in cache:
+                fault("runtime-cache",fields[p[1]],"duplicate")
+            cache[p[1]]=p[2]
+        elif not p and line.split(":",1)[0] in fields:
+            fault("runtime-cache",fields[line.split(":",1)[0]],"syntax")
+    if tuple(cache.get(k) for k in version)!=tuple(CMAKE_VERSION.split(".")):
+        fault("runtime-cache","version","mismatch")
+    if any(cache.get(k)!=v for k,v in ROOT_CONFIG.items()):
+        fault("runtime-cache","config","mismatch")
+    if any(cache.get(k) for k in OVERRIDES):
+        fault("runtime-cache","override","conflict")
+    for k,(field,target) in bindings.items():
+        p=Path(cache.get(k,""))
+        if not p.is_absolute() or p.resolve()!=target:
+            fault("runtime-cache",field,"mismatch")
     gen={}
-    for line in text.splitlines():
-        if any_definition.match(line):
-            p=exact_definition.fullmatch(line)
-            need(p is not None and p[1] not in gen,"build","tool_metadata")
-            gen[p[1]]=p[2]
-    need(gen.get("CMAKE_CXX_COMPILER_ID")=="MSVC" and not gen.get("CMAKE_CXX_COMPILER_ARG1"),
-         "build","tool_metadata")
-    cc,link=("CMAKE_CXX_COMPILER","CMAKE_LINKER")
-    selected={k:_absolute_tool(gen.get(k),k) for k in (cc,link)}
-    selected.update({k:_absolute_tool(cache.get(k),k) for k in ("CMAKE_COMMAND","CMAKE_MAKE_PROGRAM")})
-    selected["CMAKE_TOOLCHAIN_FILE"]=_absolute_tool(cache.get("CMAKE_TOOLCHAIN_FILE"),"CMAKE_TOOLCHAIN_FILE")
+    keys=tuple(k for k in CMAKE_NAMES if k.startswith("CMAKE_CXX") or k=="CMAKE_LINKER")
+    wanted="|".join(keys)
+    generated=runtime/"CMakeFiles"/CMAKE_VERSION/"CMakeCXXCompiler.cmake"
+    for line in tool_text(generated,1<<18,"runtime-generated").splitlines():
+        m=re.match(rf"^\s*set\(\s*({wanted})(?=\s|\))",line,re.I)
+        if m is None:
+            continue
+        key=m[1].upper()
+        field=CMAKE_NAMES[key]
+        val=re.fullmatch(rf'set\({key} "([^"\;$<>|&]*)"\)',line)
+        if val is None:
+            fault("runtime-generated",field,"syntax")
+        if key in gen:
+            fault("runtime-generated",field,"duplicate")
+        gen[key]=val[1]
+    if gen.get("CMAKE_CXX_COMPILER_ID")!="MSVC":
+        fault("runtime-generated","compiler-id","mismatch")
+    if gen.get("CMAKE_CXX_COMPILER_ARG1"):
+        fault("runtime-generated","compiler-arg","conflict")
+    cc,link="CMAKE_CXX_COMPILER","CMAKE_LINKER"
+    selected={}
     for k in (cc,link):
-        if k in cache:
-            need(_absolute_tool(cache[k],k)==selected[k],"build","tool_mismatch")
-    if gen.get("CMAKE_CXX_COMPILER_LINKER"):
-        need(_absolute_tool(gen["CMAKE_CXX_COMPILER_LINKER"],link)==selected[link],"build","tool_mismatch")
-    if kind=="runtime":
-        selected["NW_DXC_EXECUTABLE"]=_absolute_tool(cache.get("NW_DXC_EXECUTABLE"),"NW_DXC_EXECUTABLE")
-        need(dxc is not None and dxc==selected["NW_DXC_EXECUTABLE"],"build","tool_mismatch")
-    else:
-        need(pre is not None and selected=={k:pre[k] for k in selected},"build","tool_mismatch")
-        need("NW_DXC_EXECUTABLE" not in cache,"build","tool_metadata")
-    need({k:file_sha(v) for k,v in selected.items()}=={k:BUILD_TOOLS[k] for k in selected},
-         "build","tool_mismatch")
+        if not gen.get(k):
+            fault("runtime-generated",CMAKE_NAMES[k],"missing")
+        selected[k]=_tool(gen[k],k)
+        if k in cache and _tool(cache[k],k)!=selected[k]:
+            fault("runtime-cache",CMAKE_NAMES[k],"conflict")
+    observed=gen.get("CMAKE_CXX_COMPILER_LINKER")
+    if observed and _tool(observed,link)!=selected[link]:
+        fault("runtime-generated","observed-linker","conflict")
+    for k in ("CMAKE_MAKE_PROGRAM","NW_DXC_EXECUTABLE","CMAKE_TOOLCHAIN_FILE"):
+        selected[k]=_tool(cache.get(k),k)
+    if dxc!=selected["NW_DXC_EXECUTABLE"] or selected[cc].parent!=selected[link].parent:
+        fault("runtime-cache","dxc" if dxc!=selected["NW_DXC_EXECUTABLE"] else "linker","conflict")
     return selected
 
 
-def _clean_build_env(cc,link):
-    need(cc.parent==link.parent,"build","tool_mismatch")
-    suppressed={"CL","_CL_","LINK","_LINK_","CC","CXX","CCACHE_PREFIX","CMAKE_TOOLCHAIN_FILE",
-                "CMAKE_PROJECT_INCLUDE","CMAKE_PROJECT_INCLUDE_BEFORE","CMAKE_PROJECT_TOP_LEVEL_INCLUDES"}
-    env={k:v for k,v in os.environ.items() if k.upper() not in suppressed|{"PATH"}}
-    inherited=next((v for k,v in os.environ.items() if k.upper()=="PATH"),"")
-    # CMake's unchanged toolchain defines normal cl/link names. Its configure
-    # search begins in the already verified SDK bin directory. It is not
-    # our authority; the generated absolute identities and hashes must agree.
-    env["PATH"]=str(cc.parent)+os.pathsep+inherited
+def _win_env(work, tools=None):
+    if (os.name!="nt" or sys.implementation.name!="cpython" or struct.calcsize("P")!=8
+            or not (3,12,4)<=sys.version_info[:3]<(3,13,0)):
+        raise Failure("containment","setup")
+    ambient={k.upper():v for k,v in os.environ.items()}
+    system=Path(ambient.get("SYSTEMROOT",""))
+    if not system.is_absolute() or not (system/"System32").is_dir():
+        raise Failure("containment","setup")
+    env={"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),
+         "TEMP":str(work),"TMP":str(work)}
+    if tools is not None:
+        cc=tools["CMAKE_CXX_COMPILER"]
+        sdk=Path(ambient.get("WINDOWSSDKDIR",""))
+        actual=ambient.get("WINDOWSSDKVERSION","").rstrip("/"+chr(92))
+        msvc=cc.parents[3]
+        installed=Path(ambient.get("PROGRAMFILES(X86)",""))
+        if not (installed.is_absolute() and sdk.is_absolute() and sdk.is_dir()
+                and sdk.resolve()==(installed/"Windows Kits"/"10").resolve()
+                and actual=="10.0.26100.0"
+                and Path(ambient.get("VCTOOLSINSTALLDIR","")).resolve()==msvc
+                and Path(ambient.get("UNIVERSALCRTSDKDIR","")).resolve()==sdk.resolve()
+                and ambient.get("UCRTVERSION")==actual):
+            fault("absolute","sdk","mismatch")
+        sdk=sdk.resolve()
+        include=sdk/"Include"/actual
+        lib=sdk/"Lib"/actual
+        # The real developer environment also contains .NET/VS auxiliary paths.
+        # This fixed native, non-/clr selector must not inherit those extensions.
+        required={"INCLUDE":(msvc/"include",*(include/d for d in ("ucrt","um","shared","winrt","cppwinrt"))),
+                  "LIB":(msvc/"lib"/"x64",lib/"ucrt"/"x64",lib/"um"/"x64")}
+        for key,directories in required.items():
+            inherited={Path(v).resolve() for v in ambient.get(key,"").split(os.pathsep) if v}
+            if any(not p.is_dir() or p.resolve() not in inherited for p in directories):
+                fault("absolute","environment","mismatch")
+            env[key]=os.pathsep.join(str(p.resolve()) for p in directories)
+        env["PATH"]=str(cc.parent)+os.pathsep+env["PATH"]
     return env
 
 
-def _bound_probe_material(directory,enum_source,sources):
-    helper=Path(__file__)
-    for path,role in ((helper,PROBE_PATHS[1]),(enum_source,PROBE_PATHS[2])):
-        need(path==directory/Path(role).name and path.is_absolute() and path.is_file()
-             and not path.is_symlink() and path.resolve()==path and 0<path.stat().st_size<=131072
-             and file_sha(path)==sources[role],"build","stock_inputs")
+def _selector(custody,work,source,tools,env,hashes):
+    cc,link=(tools[k] for k in ("CMAKE_CXX_COMPILER","CMAKE_LINKER"))
+    obj,exe=work/"warp-adapter.obj",work/"warp-enumerator.exe"
+    def bind():
+        need(source==work/Path(PROBE_PATHS[2]).name and Path(__file__)==work/Path(PROBE_PATHS[1]).name,
+             "reader","source_closure")
+        for p,k in ((source,PROBE_PATHS[2]),(Path(__file__),PROBE_PATHS[1])):
+            regular(p,131072,"reader","source_closure")
+            need(file_sha(p)==hashes[k],"reader","source_closure")
+        for key in ("CMAKE_CXX_COMPILER","CMAKE_LINKER"):
+            _tool(str(tools[key]),key)
+    bind()
+    run_tool(custody,[cc,"/nologo","/std:c++20","/W4","/WX","/EHsc","/MT","/c","/Fo"+str(obj),source],
+             work,env,"selector","compile",20)
+    bind()
+    run_tool(custody,[link,"/NOLOGO","/INCREMENTAL:NO","/MACHINE:X64","/OUT:"+str(exe),obj,"dxgi.lib"],
+             work,env,"selector","link",15)
+    bind()
+    regular(exe,EXE_LIMIT,"selector","link")
+    return exe
 
 
-def build_stock(sdk,revision,directory,runtime,enum_source,dxc):
-    need(runtime.is_dir(),"input","missing_stock_build")
-    inputs=source_inputs(sdk,revision,working=True)
-    tools=_bound_build(runtime,sdk,"runtime",dxc=dxc)
-    cc,link=tools["CMAKE_CXX_COMPILER"],tools["CMAKE_LINKER"]
-    env=_clean_build_env(cc,link)
-    cmake=tools["CMAKE_COMMAND"]
-    _run([cmake,"--build",runtime,"--target","nw_offline_shaders","nw_offline_display_shader",
-          "--parallel","2"],sdk,"build","shader_headers",60,env=env)
-    need(_bound_build(runtime,sdk,"runtime",dxc=dxc)==tools,"build","tool_mismatch")
-    shader_headers={k:file_sha(runtime/"shaders/generated"/k) for k in HEADER_PINS}
-    need(shader_headers==HEADER_PINS,"build","shader_headers")
-    cm=directory/"preview"
-    _run([cmake,"-S",sdk/"src/studio","-B",cm,"-G","Ninja",
-          "-DCMAKE_BUILD_TYPE=MinSizeRel","-DNW_BUILD_PROFILE=release","-DNW_ENABLE_DLSS=OFF",
-          "-DNW07_CAPTURE_CONTROLS=OFF","-DCMAKE_TOOLCHAIN_FILE="+str(sdk/TOOLCHAIN_SOURCE),
-          "-DCMAKE_CXX_COMPILER:FILEPATH="+str(cc),"-DCMAKE_LINKER:FILEPATH="+str(link),
-          "-DCMAKE_MAKE_PROGRAM:FILEPATH="+str(tools["CMAKE_MAKE_PROGRAM"]),
-          "-DNW_STUDIO_ROOT="+str(sdk),"-DNW_STUDIO_RUNTIME_BUILD_DIR="+str(runtime)],
-         sdk,"build","preview_config",60,env=env)
-    preview_tools=_bound_build(cm,sdk,"preview",runtime=runtime,pre=tools)
-    expected=overlay_expected(sdk,revision,directory)
-    overlay=cm/"generated/nw08-authoring-runtime"
-    need({k:file_sha(overlay/k) for k in expected}==expected,"build","overlay")
-    _run([cmake,"--build",cm,"--target","nodewerk-studio-preview","--parallel","2"],
-         sdk,"build","preview_build",180,env=env)
-    reader=cm/"nodewerk-studio-preview.exe"
-    need(reader.is_file() and not reader.is_symlink() and 0<reader.stat().st_size<=EXE_LIMIT,
-         "build","preview_build")
-    need(_bound_build(cm,sdk,"preview",runtime=runtime,pre=tools)==preview_tools and
-         _bound_build(runtime,sdk,"runtime",dxc=dxc)==tools,"build","tool_mismatch")
-    need({k:file_sha(overlay/k) for k in expected}==expected and
-         {k:file_sha(runtime/"shaders/generated"/k) for k in HEADER_PINS}==HEADER_PINS and
-         source_inputs(sdk,revision,working=True)==inputs,"build","overlay")
-    sources=probe_sources(sdk,revision)
-    _bound_probe_material(directory,enum_source,sources)
-    obj,exe=directory/"warp-adapter.obj",directory/"warp-enumerator.exe"
-    # Compile and link separately: never let cl resolve a different child link.exe.
-    _run([cc,"/nologo","/std:c++20","/W4","/WX","/EHsc","/MT","/c","/Fo"+str(obj),enum_source],
-         directory,"build","enumerator_build",20,env=env)
-    _run([link,"/NOLOGO","/INCREMENTAL:NO","/MACHINE:X64","/OUT:"+str(exe),obj,"dxgi.lib"],
-         directory,"build","enumerator_build",15,env=env)
-    _bound_probe_material(directory,enum_source,sources)
-    need(exe.is_file() and not exe.is_symlink() and 0<exe.stat().st_size<=EXE_LIMIT and
-         file_sha(cc)==BUILD_TOOLS["CMAKE_CXX_COMPILER"] and
-         file_sha(link)==BUILD_TOOLS["CMAKE_LINKER"],"build","enumerator_build")
-    return reader,exe,{"stock_inputs":inputs,"generated_headers":shader_headers,"overlay":expected,
-                       "tools":BUILD_TOOLS,"compiler_metadata_schema":"generated-msvc-v1",
-                       "config":PREVIEW_CONFIG,"proof_sources":sources,
-                       "enumerator_sha":file_sha(exe),"enumerator_bytes":exe.stat().st_size,
-                       "preview_bytes":reader.stat().st_size,"preview_sha":file_sha(reader)}
+PREFLIGHT_FACTS={"assignment_guard":True,"root_exit_not_retirement":True,
+                 "held_no_delete_share":True,"forced_active_zero":True,"normal_active_zero":True}
+DRAIN_SECONDS=5.
 
 
-def probe_sources(sdk,revision):
-    return {path:sha(_git(sdk,"show",revision+":"+path)) for path in PROBE_PATHS}
+class WinApi:
+    """Pinned CPython 3.12 CreateProcessW bridge retains the primary thread."""
+    def __init__(self):
+        import _winapi as win
+        import ctypes as c
+        from ctypes import wintypes as w
+        import msvcrt
+        self.win,self.c,self.msvcrt=win,c,msvcrt
 
-def powershell_51():
-    need(os.name == "nt","environment","windows_required")
-    root = os.environ.get("SystemRoot","")
-    need(bool(root),"environment","powershell_51_required")
-    ps = Path(root) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    r = _run([ps,"-NoLogo","-NoProfile","-NonInteractive","-Command",
-              "[Console]::Write(('{0}.{1}' -f $PSVersionTable.PSVersion.Major,$PSVersionTable.PSVersion.Minor))"],
-             ps.parent,"environment","powershell_51_required",10,output=True)
-    need(r == b"5.1","environment","powershell_51_required")
+        class Basic(c.Structure):
+            _fields_=[("process_time",c.c_longlong),("job_time",c.c_longlong),
+                      ("flags",w.DWORD),("min_ws",c.c_size_t),("max_ws",c.c_size_t),
+                      ("limit",w.DWORD),("affinity",c.c_size_t),("priority",w.DWORD),
+                      ("scheduling",w.DWORD)]
+
+        class Extended(c.Structure):
+            _fields_=[("basic",Basic),("io",c.c_ulonglong*6),
+                      ("process_memory",c.c_size_t),("job_memory",c.c_size_t),
+                      ("peak_process",c.c_size_t),("peak_job",c.c_size_t)]
+
+        class Accounting(c.Structure):
+            _fields_=[("cpu",c.c_longlong*4),("faults",w.DWORD),("total",w.DWORD),
+                      ("active",w.DWORD),("terminated",w.DWORD)]
+
+        self.ext,self.account,self.bool=Extended,Accounting,w.BOOL
+        dll=c.WinDLL("kernel32.dll",use_last_error=True)
+        for name,typ,args in (
+            ("CreateJobObjectW",w.HANDLE,(w.LPVOID,w.LPCWSTR)),
+            ("SetInformationJobObject",w.BOOL,(w.HANDLE,c.c_int,w.LPVOID,w.DWORD)),
+            ("AssignProcessToJobObject",w.BOOL,(w.HANDLE,w.HANDLE)),
+            ("IsProcessInJob",w.BOOL,(w.HANDLE,w.HANDLE,c.POINTER(w.BOOL))),
+            ("QueryInformationJobObject",w.BOOL,(w.HANDLE,c.c_int,w.LPVOID,w.DWORD,c.POINTER(w.DWORD))),
+            ("TerminateJobObject",w.BOOL,(w.HANDLE,w.UINT)),
+            ("ResumeThread",w.DWORD,(w.HANDLE,)),
+        ):
+            f=getattr(dll,name)
+            f.restype,f.argtypes=typ,args
+            setattr(self,name,f)
+        need(c.sizeof(Extended)==144 and c.sizeof(Accounting)==48,"containment","setup")
+
+    def new_job(self):
+        handle=self.CreateJobObjectW(None,None)
+        need(bool(handle),"containment","setup")
+        limits=self.ext()
+        limits.basic.flags=0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; no breakaway.
+        if not self.SetInformationJobObject(handle,9,self.c.byref(limits),self.c.sizeof(limits)):
+            self.win.CloseHandle(handle)
+            raise Failure("containment","setup")
+        return handle
+
+    def assign(self,process,job):
+        member=self.bool()
+        return (self.AssignProcessToJobObject(job,process)
+                and self.IsProcessInJob(process,job,self.c.byref(member)) and member.value==1)
+
+    def active(self,job):
+        data=self.account()
+        need(self.QueryInformationJobObject(job,1,self.c.byref(data),self.c.sizeof(data),None),
+             "containment","retire")
+        return data.active
+
+    def suspended(self,argv,directory,env,inherit):
+        si=sp.STARTUPINFO()
+        si.dwFlags=sp.STARTF_USESTDHANDLES
+        si.hStdInput,si.hStdOutput,si.hStdError=inherit
+        si.lpAttributeList={"handle_list":list(inherit)}
+        args=[str(a) for a in argv]
+        # _winapi.CreateProcess in this pinned CPython calls CreateProcessW with
+        # STARTUPINFOEX/Unicode, permits only this handle list and returns hThread.
+        return self.win.CreateProcess(args[0],sp.list2cmdline(args),None,None,True,0x4,
+                                      env,str(directory),si)[:2]
 
 
-def produce(sdk, ident, archive, runtime, work, enum_source, dxc):
-    # Caller prints ONE compact sanitized line, outside its product outputs.
-    out = {"version":1,"role":ROLE,"identity":project_identity(ident),"fixture":FIXTURE,
-           "expected_extent":[WIDTH,HEIGHT],"budget":TOTAL_BYTES}
-    checkpoint = "input"
+class JobProcess:
+    def __init__(self,owner,handle,job,streams):
+        self.owner,self.api,self.handle,self.job=owner,owner.api,handle,job
+        self.stdin,self.stdout,self.stderr=streams
+        self.closed=False
+
+    def wait(self,timeout):
+        win=self.api.win
+        state=win.WaitForSingleObject(self.handle,min(0xFFFFFFFE,max(0,int(timeout*1000))))
+        if state==win.WAIT_TIMEOUT:
+            raise sp.TimeoutExpired("private job",timeout)
+        need(state==win.WAIT_OBJECT_0,"containment","retire")
+        return win.GetExitCodeProcess(self.handle)
+
+    def active(self):
+        return self.api.active(self.job)
+
+    def await_zero(self,until):
+        while self.active():
+            remaining=until-time.monotonic()
+            if remaining<=0:
+                return False
+            time.sleep(min(.01,remaining))
+        return True
+
+    def finish(self,*,force=False):
+        if self.closed:
+            return
+        self.closed=True
+        reason=None
+        try:
+            active=bool(self.active())
+            if active and not force:
+                try:
+                    self.wait(timeout=0)
+                except sp.TimeoutExpired:
+                    pass
+                else:
+                    active=not self.await_zero(time.monotonic()+DRAIN_SECONDS)
+            if active:
+                reason="retire"
+                if not self.api.TerminateJobObject(self.job,125):
+                    raise Failure("containment","terminate")
+                need(self.await_zero(time.monotonic()+DRAIN_SECONDS),"containment","retire")
+                self.wait(timeout=DRAIN_SECONDS)
+                if force:
+                    reason=None
+            else:
+                self.wait(timeout=DRAIN_SECONDS)
+        except (Failure,OSError,sp.SubprocessError) as e:
+            self.owner.unsafe=True
+            if isinstance(e,Failure):
+                raise
+            raise Failure("containment","retire") from e
+        finally:
+            # With an uncertain drain, closing the Job is a last-resort kill,
+            # never an observed retirement. The caller must not delete scratch.
+            for f in (self.stdin,self.stdout,self.stderr):
+                if f is not None:
+                    f.close()
+            self.api.win.CloseHandle(self.handle)
+            self.api.win.CloseHandle(self.job)
+        if reason is not None:
+            raise Failure("containment",reason)
+
+
+class Containment:
+    def __init__(self,directory):
+        self.directory=directory
+        self.api=None
+        self.unsafe=False
+
+    def spawn(self,argv,directory,env,*,capture=False,deny=False):
+        need(not self.unsafe and Path(argv[0]).is_absolute() and directory.is_relative_to(self.directory)
+             and Path(env["TEMP"])==self.directory and Path(env["TMP"])==self.directory,
+             "containment","setup")
+        if self.api is None:
+            self.api=WinApi()
+        api=self.api
+        fds=[]
+        opened=[]
+        process=thread=job=None
+        assigned=False
+        try:
+            job=api.new_job()
+            for input_stream in (True,False,False):
+                if capture:
+                    read,write=os.pipe()
+                    fds.extend((read,write))
+                    child,parent=(read,write) if input_stream else (write,read)
+                    opened.append((child,parent))
+                else:
+                    fd=os.open(os.devnull,os.O_RDONLY if input_stream else os.O_WRONLY)
+                    fds.append(fd)
+                    opened.append((fd,None))
+            inherit=[]
+            for fd,_ in opened:
+                os.set_inheritable(fd,True)
+                inherit.append(api.msvcrt.get_osfhandle(fd))
+            process,thread=api.suspended(argv,directory,env,inherit)
+            need(not deny and api.assign(process,job),"containment","assignment")
+            assigned=True
+            streams=[]
+            for i,(child,parent) in enumerate(opened):
+                os.close(child)
+                fds.remove(child)
+                if parent is None:
+                    streams.append(None)
+                else:
+                    streams.append(os.fdopen(parent,"wb" if i==0 else "rb",buffering=0))
+                    fds.remove(parent)
+            try:
+                need(api.ResumeThread(thread)==1,"containment","assignment")
+            except Exception:
+                for f in streams:
+                    if f is not None:
+                        f.close()
+                raise
+            proc=JobProcess(self,process,job,streams)
+            process=job=None
+            return proc
+        except Exception as e:
+            if process is not None:
+                try:
+                    if assigned:
+                        cleanup=JobProcess(self,process,job,(None,None,None))
+                        process=job=None
+                        cleanup.finish(force=True)
+                    else:
+                        api.win.TerminateProcess(process,125)
+                        need(api.win.WaitForSingleObject(process,5000)==api.win.WAIT_OBJECT_0,
+                             "containment","retire")
+                except (Failure,OSError,sp.SubprocessError) as drain:
+                    self.unsafe=True
+                    raise Failure("containment","retire") from drain
+            if isinstance(e,Failure):
+                raise
+            raise Failure("containment","setup") from e
+        finally:
+            for fd in fds:
+                os.close(fd)
+            for handle in (thread,process,job):
+                if handle is not None:
+                    api.win.CloseHandle(handle)
+
+    def preflight(self,env):
+        python=regular(Path(sys.executable),64<<20,"containment","setup")
+        pyhash=file_sha(python)
+        private=self.directory/"containment-control"
+        private.mkdir()
+        def trial(script):
+            return [python,"-I","-S","-c",script]
+        # Exercise the actual suspended creation, terminal guard rejection and
+        # non-execution; this injected refusal is not a claim that nesting fails.
+        control=trial("from pathlib import Path; Path('refused-ran').touch()")
+        try:
+            unexpected=self.spawn(control,private,env,deny=True)
+        except Failure as f:
+            if (f.stage,f.code)!=("containment","assignment"):
+                raise
+        else:
+            unexpected.finish(force=True)
+            raise Failure("containment","preflight")
+        need(not (private/"refused-ran").exists(),"containment","preflight")
+        normal=self.spawn(trial("pass"),private,env)
+        try:
+            need(normal.wait(timeout=5)==0 and normal.await_zero(time.monotonic()+DRAIN_SECONDS),
+                 "containment","preflight")
+        finally:
+            normal.finish()
+        grandchild=r"""
+import ctypes as c,time
+from ctypes import wintypes as w
+from pathlib import Path
+openfile=c.WinDLL("kernel32.dll",use_last_error=True).CreateFileW
+openfile.restype=w.HANDLE
+openfile.argtypes=[w.LPCWSTR,w.DWORD,w.DWORD,w.LPVOID,w.DWORD,w.DWORD,w.HANDLE]
+handle=openfile("held-sentinel",0x40000000,0,None,1,0x80,None)
+if not handle or handle==c.c_void_p(-1).value:
+    raise SystemExit(7)
+Path("holding").touch()
+time.sleep(120)
+"""
+        def launch_child(script,*,wait):
+            return ("import sys, subprocess; p=subprocess.Popen([sys.executable,'-I','-S','-c',"
+                    +repr(script)+"],close_fds=True);"+("sys.exit(p.wait())" if wait else "sys.exit(0)"))
+        ctrl=self.spawn(trial(launch_child(launch_child(grandchild,wait=True),wait=False)),private,env)
+        forced=False
+        try:
+            need(ctrl.wait(timeout=5)==0,"containment","preflight")
+            until=time.monotonic()+5.
+            while not (private/"holding").is_file() and time.monotonic()<until:
+                time.sleep(.01)
+            sentinel=private/"held-sentinel"
+            need((private/"holding").is_file() and sentinel.is_file() and ctrl.active()==2,
+                 "containment","preflight")
+            try:
+                sentinel.unlink()
+            except PermissionError as e:
+                need(getattr(e,"winerror",None)==32,"containment","preflight")
+            else:
+                raise Failure("containment","preflight")
+            need(not ctrl.await_zero(time.monotonic()+.2),"containment","preflight")
+            forced=True
+        finally:
+            ctrl.finish(force=True)
+        need(forced and not self.unsafe and file_sha(python)==pyhash,"containment","preflight")
+        sentinel.unlink()
+        with sentinel.open("xb") as f: f.write(b"retired")
+        need(sentinel.read_bytes()==b"retired","containment","preflight")
+        sentinel.unlink()
+        (private/"holding").unlink()
+        private.rmdir()
+        return dict(PREFLIGHT_FACTS)
+
+
+def run_tool(custody,argv,work,env,stage,code,limit,*,output=False):
+    proc=None
+    started=time.monotonic()
     try:
-        raw, facts = stock_archive(archive)
-        powershell_51()
-        p = work/"stock-v1.nwp"
-        with p.open("xb") as f:
-            f.write(raw)
-        checkpoint = "build"
-        reader,exe,build = build_stock(sdk,ident["source"],work,runtime,enum_source,dxc)
-        checkpoint = "selection"
-        need(file_sha(exe)==build["enumerator_sha"] and exe.stat().st_size==build["enumerator_bytes"],
-             "selection","enum")
-        adapter_json = bounded_json(_run([exe],work,"selection","enum",10,output=True), MAX_EVENT)
-        select = enumeration(adapter_json)
-        captured = session(reader,p,work,select)
-        need(captured["preview_sha"] == build["preview_sha"] and
-             file_sha(exe) == build["enumerator_sha"],"retire","identity")
-        result = {**out,"outcome":"observed","inputs":facts,"build":build,
-                  "powershell":"5.1","enumeration":adapter_json,"capture":captured}
-        if len(wire(result)) > MAX_RECEIPT_BYTES:
-            raise Failure("collector","unavailable")
+        proc=custody.spawn(argv,work,env,capture=output)
+        if output:
+            reader=PipeReader(proc.stdout,MAX_EVENT)
+        total=proc.wait(timeout=max(.001,started+limit-time.monotonic()))
+        if stage=="selection" and total in (3,4,6):
+            raise Failure(stage,"not_stock_visible" if total==6 else "not_canonical_warp")
+        need(total==0,stage,code)
+        if output:
+            line=reader.line(stage,started+limit-time.monotonic())
+            need(type(line) is bytes and 0<len(line)<=MAX_EVENT and
+                 reader.line(stage,started+limit-time.monotonic())==b"",stage,code)
+            return line
+    except (OSError,sp.SubprocessError) as e:
+        raise Failure(stage,code) from e
+    finally:
+        if proc is not None:
+            proc.finish(force=sys.exc_info()[0] is not None)
+
+
+def produce(ident,work,source,custody,prepare):
+    out={"version":VERSION,"role":ROLE,"identity":project_identity(ident),"fixture":FIXTURE,
+         "expected_extent":[WIDTH,HEIGHT],"budget":TOTAL_BYTES}
+    checkpoint="reader"
+    try:
+        (raw,inputs,reader_bytes,reuse),tools,hashes=prepare()
+        pkg,reader=work/"stock-v1.nwp",work/"nodewerk-studio-preview.exe"
+        with pkg.open("xb") as f: f.write(raw)
+        with reader.open("xb") as f: f.write(reader_bytes)
+        def snapshot():
+            need(file_sha(pkg)==inputs["package"] and file_sha(reader)==reuse["reader_sha"]
+                 and reader.stat().st_size==reuse["reader_bytes"],"reader","pe_hash")
+        snapshot()
+        checkpoint="containment"
+        env=_win_env(work,tools)
+        preflight=custody.preflight(env)
+        need(wire(preflight)==wire(PREFLIGHT_FACTS) and not custody.unsafe,
+             "containment","preflight")
+        system=Path(env["SystemRoot"])
+        ps=system/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        shell=run_tool(custody,[ps,"-NoLogo","-NoProfile","-NonInteractive","-Command",
+                               "[Console]::WriteLine(('{0}.{1}' -f $PSVersionTable.PSVersion.Major,$PSVersionTable.PSVersion.Minor))"],
+                       work,env,"environment","powershell_51_required",10,output=True)
+        need(shell in (b"5.1\n",b"5.1\r\n"),"environment","powershell_51_required")
+        checkpoint="selector"
+        selector=_selector(custody,work,source,tools,env,hashes)
+        digest,selector_bytes=file_sha(selector),selector.stat().st_size
+        checkpoint="selection"
+        adapter_json=bounded_json(run_tool(custody,[selector],work,env,"selection","enum",10,output=True),MAX_EVENT)
+        selected=enumeration(adapter_json)
+        snapshot()
+        capture=session(reader,pkg,work,selected,custody=custody,env=env)
+        snapshot()
+        need(capture["preview_sha"]==reuse["reader_sha"] and file_sha(selector)==digest
+             and selector.stat().st_size==selector_bytes and not custody.unsafe,"retire","identity")
+        result={**out,"outcome":"observed","inputs":inputs,"reuse":reuse,
+                "selector":{"sha":digest,"bytes":selector_bytes,"tools":BUILD_TOOLS,"proof_sources":hashes},
+                "job_preflight":preflight,"powershell":"5.1","enumeration":adapter_json,"capture":capture}
+        need(len(wire(result))<=MAX_RECEIPT_BYTES,"collector","unavailable")
         return result
     except Failure as f:
         return {**out,"outcome":"blocked","failure":{"stage":f.stage,"code":f.code}}
-    except (ValueError,OSError,sp.SubprocessError,UnicodeError,RecursionError) as e:
-        code = {"selection":"enum","input":"archive","build":"stock_inputs"}[checkpoint]
-        return {**out,"outcome":"blocked","failure":{"stage":checkpoint,"code":code}}
+    except (ValueError,OSError,RuntimeError,sp.SubprocessError,UnicodeError,RecursionError) as e:
+        cause={"reader":"identity","containment":"setup","selector":"compile","selection":"enum"}[checkpoint]
+        return {**out,"outcome":"blocked","failure":{"stage":checkpoint,"code":cause}}
 
 
 def from_job_log(log):
@@ -675,8 +994,8 @@ def from_job_log(log):
     return doc
 
 
-def verify(doc, expected_identity, expected_inputs, expected_stock_build):
-    base = {"version":1,"role":ROLE,"identity":project_identity(expected_identity),
+def verify(doc, expected_identity, expected_inputs, expected_reuse, expected_sources):
+    base = {"version":VERSION,"role":ROLE,"identity":project_identity(expected_identity),
             "fixture":FIXTURE,"expected_extent":[WIDTH,HEIGHT],"budget":TOTAL_BYTES}
     if not (type(doc) is dict and all(k in doc and wire(doc[k]) == wire(v) for k,v in base.items())):
         raise ValueError("stock feasibility source/run/attempt/fixture mismatch")
@@ -688,23 +1007,33 @@ def verify(doc, expected_identity, expected_inputs, expected_stock_build):
                 and failure["code"] in STAGES.get(failure["stage"],set())):
             raise ValueError("invalid stock feasibility negative")
         raise Failure(failure["stage"],failure["code"])
-    if not (exact_keys(doc,base.keys() | {"outcome","inputs","build","powershell","enumeration","capture"})
-            and doc["outcome"] == "observed" and doc["powershell"] == "5.1" and
-            wire(doc["inputs"]) == wire(expected_inputs) and doc["inputs"]["package"] == WIN_PACKAGE_SHA):
-        raise ValueError("invalid stock feasibility positive or stock NWP digest")
-    build = doc["build"]
-    aliases = {"preview_sha","preview_bytes","enumerator_sha","enumerator_bytes"}
-    if not (exact_keys(build,expected_stock_build.keys() | aliases)
-            and all(k in build and wire(build[k]) == wire(v) for k,v in expected_stock_build.items())
-            and all(valid_sha(build[k]) for k in ("preview_sha","enumerator_sha"))
-            and all(uint(build[k],EXE_LIMIT) and build[k]>0 for k in ("preview_bytes","enumerator_bytes"))):
-        raise ValueError("invalid preview provenance")
+    if not (exact_keys(doc,base.keys() | {"outcome","inputs","reuse","selector","job_preflight",
+                                            "powershell","enumeration","capture"})
+            and doc["outcome"]=="observed" and doc["powershell"]=="5.1"
+            and wire(doc["inputs"])==wire(expected_inputs) and doc["inputs"]["package"]==WIN_PACKAGE_SHA
+            and wire(doc["reuse"])==wire(expected_reuse)):
+        raise ValueError("invalid stock feasibility inputs or same-attempt reuse")
+    reuse=doc["reuse"]
+    selector=doc["selector"]
+    preflight=doc["job_preflight"]
+    if not (exact_keys(reuse,{"joint_zip","joint_ordinary_zip","joint_receipt","source_closure","reader_bytes","reader_sha"})
+            and all(valid_sha(reuse[k]) for k in ("joint_zip","joint_ordinary_zip","joint_receipt","reader_sha"))
+            and uint(reuse["reader_bytes"],EXE_LIMIT) and reuse["reader_bytes"]>0
+            and exact_keys(reuse["source_closure"],{"files","sha256"})
+            and uint(reuse["source_closure"]["files"],256) and reuse["source_closure"]["files"]>0
+            and valid_sha(reuse["source_closure"]["sha256"])
+            and exact_keys(selector,{"sha","bytes","tools","proof_sources"})
+            and wire(selector["tools"])==wire(BUILD_TOOLS)
+            and wire(selector["proof_sources"])==wire(expected_sources)
+            and valid_sha(selector["sha"]) and uint(selector["bytes"],EXE_LIMIT) and selector["bytes"]>0
+            and wire(preflight)==wire(PREFLIGHT_FACTS)):
+        raise ValueError("invalid selector provenance, containment or preview reuse")
     w = enumeration(doc["enumeration"])
     c = doc["capture"]
     if not (exact_keys(c,{"requested_luid","selected_luid","selected","preview_sha","startup_ms",
                           "reads","read_bytes","retirement"})
             and c["requested_luid"] == c["selected_luid"] == luid(w)
-            and c["preview_sha"] == build["preview_sha"]
+            and c["preview_sha"] == reuse["reader_sha"]
             and uint(c["startup_ms"],1000*OPERATION["startup"])
             and uint(c["read_bytes"]) and c["read_bytes"] == TOTAL_BYTES
             and type(c["reads"]) is list and len(c["reads"]) == len(TICKS)):
@@ -732,21 +1061,13 @@ def verify(doc, expected_identity, expected_inputs, expected_stock_build):
             "reads":TICKS,"read_bytes":c["read_bytes"]}
 
 
-def stock_build_expectation(sdk, revision, scratch):
-    return {"stock_inputs":source_inputs(sdk,revision),"generated_headers":HEADER_PINS,
-            "overlay":overlay_expected(sdk,revision,scratch),"tools":BUILD_TOOLS,
-            "config":PREVIEW_CONFIG,"compiler_metadata_schema":"generated-msvc-v1",
-            "proof_sources":probe_sources(sdk,revision)}
+def probe_sources(sdk,revision):
+    return {path:sha(sp.check_output(["git","show",revision+":"+path],cwd=sdk)) for path in PROBE_PATHS}
 
-def verify_official(log, archive, sdk, ident, scratch, *, finish):
-    """Call with an externally authenticated official job/attempt and verified artifact.
 
-    The caller must positively identify a unique selected expected job and exact
-    attempt from Actions metadata; this function is not a log downloader or an
-    authority for signature/job identity. Never pass a pasted/untrusted log.
-    """
-    if finish != "success":
+def verify_official(log,stock_archive_path,sdk,ident,*,finish,verified_reuse):
+    """Use only the authenticated official job/attempt and independent artifact facts."""
+    if finish!="success":
         raise ValueError("the independently selected Windows producer did not finish")
-    _, inputs = stock_archive(archive)
-    expectation = stock_build_expectation(sdk,ident["source"],scratch)
-    return verify(from_job_log(log),ident,inputs,expectation)
+    _,inputs=stock_archive(stock_archive_path)
+    return verify(from_job_log(log),ident,inputs,verified_reuse,probe_sources(sdk,ident["source"]))
