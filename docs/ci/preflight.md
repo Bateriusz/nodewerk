@@ -6,12 +6,14 @@ job graph. Record the following in the PR before hosted qualification:
 - [ ] Responsibility matrix, exact event/plan/paths and selected jobs, true
   dependencies, deadlines/workloads and clear fail/skip semantics.
 - [ ] Apply the [hosted and physical verification policy](design-contract.md#hosted-and-physical-verification-policy).
-  Name the selected complete production artifacts and their independent
-  verification, including independent build identities and output comparisons
-  where required. For each hosted claim identify the supported operation,
-  independently demonstrated environment eligibility, actual route/adapter,
-  comparator, lifecycle and negative control. Distinguish an expected typed
-  unsupported capability result from an unexpected unsupported required run.
+  For offline export, verify pinned tools, exact source/tree/plan, selected
+  artifacts and negative controls; check separate build provenance and output
+  equality where required. Neither offline export nor portable schema/receipt
+  validation needs an adapter identity. For hosted functional execution, name
+  the supported operation, independently demonstrated eligibility, actual
+  path, applicable lifecycle, checked result and negative control. Identify
+  the selected backend/adapter when the operation uses one. Distinguish an
+  expected typed unsupported result from unexpectedly missing required execution.
   For a transfer, map original obligations to retained hosted witnesses and
   physical operation/unchanged predicates, first observations, exact artifact,
   actual device/driver, evidence owner, independent verifier and outstanding

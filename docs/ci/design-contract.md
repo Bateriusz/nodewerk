@@ -42,7 +42,7 @@ separate:
 ### Decide by claim, not by fixture size
 
 For each claim, identify the operation, comparator (including its failure
-control), eligible environment and actual selected execution path:
+control), eligible environment and evidence appropriate to that operation:
 
 - **Export and build identity:** retain all selected shipping variants,
   including hardware-specific shaders, packages and standalones. Verify
@@ -54,9 +54,9 @@ control), eligible environment and actual selected execution path:
   controls. Building a variant does not establish that it ran.
 - **Supported hosted operation:** a 48×27 fixture, headless launch, runner
   label or advertised feature bit does not establish eligibility. Establish
-  the environment independently of the result under test, identify the
-  actual selected adapter/backend and check that the required operation
-  ran. A specialized hosted witness is admissible only on a demonstrated
+  the environment independently of the result under test. For a functional
+  execution, verify the actual path and lifecycle; identify the selected
+  backend or adapter when the operation uses one. A specialized hosted witness is admissible only on a demonstrated
   eligible route and proves only that route's scoped functionality.
   A planned, independently checked unsupported outcome can satisfy the
   capability-control case only. If required execution unexpectedly reports
@@ -111,9 +111,10 @@ retroactive PASS, or waiver of a supported failure follows.
 
 | Case | Disposition |
 |---|---|
+| A CPU-only build exports the selected DXR executable without executing it. | Accept the export claim on pinned tools, verified source/tree/plan, independent artifact and applicable negative evidence. Neither offline builds nor portable schema/receipt checks select a graphics adapter; neither establishes DXR execution. |
 | A bounded Common software dispatch retires; its readback matches an independent reference and its negative rejects. | Retain this hosted check. It proves that scoped operation, not physical presentation. |
 | A small DXR fixture cannot run on the identified CPU-only route. | Keep export, capability/fallback checks and Common witness; assign the DXR claim to RTX with its applicable physical gate still open. Do not silently skip an existing required check. |
-| The supported hosted Common readback fails. | Keep the failure red. A clean physical result cannot replace it. |
+| Required Common dispatch lacks the selected-adapter receipt, or its supported readback fails. | Keep the failure red; matching pixels alone do not authenticate the executed route. A clean physical result cannot replace it. |
 | First independent A/B differ, but a repeat matches or Common–DXR is within its tolerance. | Preserve the first failure: neither comparison satisfies exact first A/B equality. Conversely, first A/B equality does not discharge numeric or temporal controls. |
 | A physical receipt is missing, stale, from a different artifact/role, unsupported, deferred or failed. | No physical PASS. Do not promote the route or advance an integration/release gate requiring that receipt. |
 | [Hotel Corridor #138](https://github.com/Bateriusz/nodewerk/issues/138#issuecomment-7531622993): [#158](https://github.com/Bateriusz/nodewerk/pull/158#issuecomment-7531427192) observed clean captures across 15 ticks on one RTX configuration. | The scoped owner decision ends historical RCA, not the existing gate. The cause remains unknown; this is neither production qualification nor retrospective green. #138 owns concrete replacement coverage; [#154](https://github.com/Bateriusz/nodewerk/issues/154) addresses shared physical evidence custody. |
