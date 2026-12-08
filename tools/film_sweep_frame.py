@@ -11,7 +11,7 @@ import hashlib
 from math import factorial, isfinite
 
 from film_scene_table import HEADER, KEY, NONE, OBJECT, SHOT, _track_segment
-from film_sweep_affine import certify_preimage
+from film_sweep_affine import SweepIncomplete, SweepWork, certify_preimage
 from film_sweep_numeric import Interval, f32_bits, f32_rational
 from film_sweep_ray import (NORMAL, ONE, U, ZERO, RayProofIncomplete,
                             _ensure_finite, _ftz_loss, _op_error, _product_error, _upper,
@@ -656,6 +656,83 @@ class FrameEnclosure:
         return tuple(row[3] for row in self.rows)
 
 
+def _packed_frame_link(row):
+    # frameAt selects transform tracks and the immediate parent for a
+    # tracked row. Only a cached row reads the packed static inverse/jump.
+    spans=tuple(zip(row[12:18:2],row[13:18:2],strict=True))
+    return (spans,row[0]) if any(count for _,count in spans) else ((),row[18])
+
+
+@dataclass(frozen=True)
+class PackedFrameSweepPlan:
+    """Inputs to swept_preimage, derived from one admitted packed chain.
+
+    The domain is an already authorized *action* clock [0,last]. This plan
+    does not establish a cue/clock conversion, affine/ray/slab containment,
+    or writer eligibility. Partition reads are charged to the same scene
+    ledger as later proof spans, but not counted as interval evaluations.
+    """
+    object_index: int
+    last: int
+    chain: tuple[int,...]
+    key_ticks: tuple[int,...]
+    key_records: int
+
+
+def packed_frame_sweep_plan(objects,keys,index,last,work):
+    """Derive mandatory cuts from the stock compressed frameAt chain only.
+
+    Existing NFS1 admission, including all curve and matrix invariants,
+    remains a separate prerequisite. Visit each referenced key *record*
+    at most once for this plan, even when adjacent/overlapping ranges
+    share storage. Distinct records with equal action ticks yield one cut.
+    """
+    if (type(objects) is not bytes or type(keys) is not bytes or
+            len(objects)%OBJECT.size or len(keys)%KEY.size or
+            type(last) is not int or not 0<=last<1<<32 or type(index) is not int or
+            not 0<=index<len(objects)//OBJECT.size or type(work) is not SweepWork):
+        raise ValueError("invalid admitted packed action sweep inputs")
+    count,key_count=len(objects)//OBJECT.size,len(keys)//KEY.size
+    start=index
+    chain=[]
+    seen=set()
+    ranges=set()
+    def charge(units):
+        if work.remaining<units:
+            raise SweepIncomplete(f"film object {start} at action ticks 0..{last}: incomplete packed partition (work exhausted)")
+        work.remaining-=units
+    while index!=NONE:
+        if index in seen or not 0<=index<count:
+            raise ValueError("invalid admitted packed frame chain")
+        charge(1)
+        seen.add(index)
+        chain.append(index)
+        spans,index=_packed_frame_link(OBJECT.unpack_from(objects,index*OBJECT.size))
+        for first,count_ in spans:
+            if count_:
+                if first+count_>key_count:
+                    raise ValueError("invalid admitted packed frame key range")
+                ranges.add((first,first+count_))
+    merged=[]
+    for a,b in sorted(ranges):
+        if merged and a<=merged[-1][1]:
+            merged[-1]=(merged[-1][0],max(merged[-1][1],b))
+        else:
+            merged.append((a,b))
+    ticks=set()
+    reads=0
+    for a,b in merged:
+        charge(b-a)
+        reads+=b-a
+        for index in range(a,b):
+            tick=KEY.unpack_from(keys,index*KEY.size)[0]
+            # A later key can influence interpolation up to last but never
+            # changes the selected track expression within this domain.
+            if tick<=last:
+                ticks.add(tick)
+    return PackedFrameSweepPlan(start,last,tuple(chain),tuple(sorted(ticks)),reads)
+
+
 def packed_frame(objects,keys,index,begin,end):
     """Evaluate one synchronized span [begin,end] of actual object/key bytes.
 
@@ -673,18 +750,17 @@ def packed_frame(objects,keys,index,begin,end):
     result=None
     for visits in range(1,count+1):
         row=OBJECT.unpack_from(objects,index*OBJECT.size)
-        if any(row[13:18:2]):
+        spans,parent=_packed_frame_link(row)
+        if spans:
             triples=[]
-            for j in range(3):
-                segment,stop=_track_segment(row[3+3*j:6+3*j],row[12+2*j],row[13+2*j],begin,key)
+            for j,(first,count_) in enumerate(spans):
+                segment,stop=_track_segment(row[3+3*j:6+3*j],first,count_,begin,key)
                 if end>stop:
                     raise RayProofIncomplete("packed track boundary inside candidate span")
                 triples.append(_channel(segment,begin,end))
             local=_dynamic(*triples)
-            parent=row[0]
         else:
             local=tuple(tuple(map(Interval.point,row[19+4*i:23+4*i])) for i in range(3))
-            parent=row[18]
         result=local if result is None else _compose(result,local)
         if parent==NONE:
             return FrameEnclosure(result,visits)

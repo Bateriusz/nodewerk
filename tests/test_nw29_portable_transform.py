@@ -413,9 +413,13 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
         def prove(a,b):
             witness=sweep_frame.packed_frame(packed_objects,packed_keys,index,a,b)
             return affine.certify_preimage(witness.linear,witness.bias,field)
-        certificates.append(affine.swept_preimage(index,12000,(0,12000),
-                              1 if index==0 else 2,work,prove))
+        plan=sweep_frame.packed_frame_sweep_plan(packed_objects,packed_keys,index,12000,work)
+        assert plan.chain==((0,) if index==0 else (index,0))
+        assert plan.key_ticks==(0,12000) and plan.key_records==2
+        certificates.append(affine.swept_preimage(plan.object_index,plan.last,
+                              plan.key_ticks,len(plan.chain),work,prove))
     assert work.intervals==9 and work.chain_visits==15
+    assert work.remaining==64*(len(objects)+len(keys)+1)-(5+6)-(9+15)
     a,b=certificates[1:]
     assert all(max(x.low,y.low)<min(x.high,y.high) for x,y in zip(a,b,strict=True))
     tree=affine.packed_swept_tree(certificates)
@@ -864,6 +868,55 @@ def test_sweep_proof_work_is_key_sized_and_checks_each_boundary():
     assert visited==[(0,0),(1,1),(2,7),(2,4),(5,7),(8,8),(9,end-1),(end,end)]
     assert work.intervals==8 and work.chain_visits==24
     assert work.remaining==64*(3+5+1)-32
+
+
+def test_packed_frame_partition_follows_cached_jumps_and_shares_record_budget():
+    none=table.NONE
+    identity=struct.unpack("<16f",IDENTITY_BYTES)
+    def row(parent=none,jump=none,tracks=(0,0,0,0,0,0)):
+        return table.OBJECT.pack(parent,0,0,0.,0.,0.,0.,0.,0.,1.,1.,1.,
+                                 *tracks,jump,*identity)
+    root=row(tracks=(0,4,0,0,0,0))
+    unrelated=row(tracks=(6,1,0,0,0,0))
+    tracked=row(parent=0,jump=1,tracks=(2,4,1,3,0,0))
+    cached=row(parent=1,jump=2)
+    objects=root+unrelated+tracked+cached
+    key_list=((0,0,0,0,0),(1,1,0,0,1),(1,2,0,0,2),
+              (7,3,0,0,0),(9,4,0,0,0),(11,5,0,0,0),(333,6,0,0,0))
+    keys=b"".join(table.KEY.pack(*entry) for entry in key_list)
+    work=affine.SweepWork(64)
+    plan=sweep_frame.packed_frame_sweep_plan(objects,keys,3,8,work)
+    assert (plan.object_index,plan.last,plan.chain,plan.key_ticks,plan.key_records)==(
+        3,8,(3,2,0),(0,1,7),6)
+    assert (work.remaining,work.intervals,work.chain_visits)==(55,0,0)
+    # The independent track interpreter in the packed frame accepts every
+    # resulting span. At an interior STEP cut, tick itself keeps the old
+    # root offset, while the next tick uses the later duplicate.
+    calls=[]
+    def certify(a,b):
+        calls.append((a,b))
+        packed=sweep_frame.packed_frame(objects,keys,3,a,b)
+        assert packed.visits==3
+        return affine.certify_preimage(packed.linear,packed.bias,(sweep_ray.ZERO,)*3)
+    result=affine.swept_preimage(plan.object_index,plan.last,plan.key_ticks,
+                                len(plan.chain),work,certify)
+    assert result is not None
+    assert calls==[(0,0),(1,1),(2,6),(7,7),(8,8)]
+    assert (work.remaining,work.intervals,work.chain_visits)==(35,5,15)
+    assert sweep_frame.packed_frame(objects,keys,0,1,1).bias[0]==sweep_ray.ZERO
+    assert sweep_frame.packed_frame(objects,keys,0,2,2).bias[0].high<-1
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="track boundary"):
+        sweep_frame.packed_frame(objects,keys,3,1,2)
+    large=affine.SweepWork(9)
+    wide=sweep_frame.packed_frame_sweep_plan(objects,keys,3,(1<<32)-1,large)
+    assert wide.key_ticks==(0,1,7,9,11) and large.remaining==0
+    with pytest.raises(affine.SweepIncomplete,match="incomplete packed partition"):
+        sweep_frame.packed_frame_sweep_plan(objects,keys,3,8,affine.SweepWork(8))
+    with pytest.raises(ValueError,match="invalid admitted packed frame chain"):
+        sweep_frame.packed_frame_sweep_plan(objects[:-table.OBJECT.size]+row(jump=3),keys,3,8,
+                                           affine.SweepWork(64))
+    with pytest.raises(ValueError,match="packed frame key range"):
+        sweep_frame.packed_frame_sweep_plan(objects,keys[:5*table.KEY.size],3,8,affine.SweepWork(64))
 
 
 def test_sweep_proof_stops_at_bound_or_unproved_singleton():
