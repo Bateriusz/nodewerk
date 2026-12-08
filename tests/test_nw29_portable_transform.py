@@ -378,6 +378,8 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
                                                         dict(tick=12000,value=[33554433,1,0])])]),
             dict(id="attached",geometry="sphere",material=m,parent="animated",
                  transform=dict(position=[-33554433/scale,0,0])),
+            dict(id="overlapping",geometry="sphere",material=m,parent="animated",
+                 transform=dict(position=[-33554433/scale,0,.04])),
         ]
     source,target=_edited_scene(tmp_path,edit)
     objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
@@ -385,8 +387,9 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
     assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
     assert keys[0][1] == keys[1][1] == 33554432
     assert objects[1][18]==0 and objects[0][9]==wire.fp32(scale)
-    frame = sweep_frame.packed_frame(b"".join(table.OBJECT.pack(*r) for r in objects),
-                                     b"".join(table.KEY.pack(*r) for r in keys),1,0,0)
+    packed_objects=b"".join(table.OBJECT.pack(*row) for row in objects)
+    packed_keys=b"".join(table.KEY.pack(*row) for row in keys)
+    frame=sweep_frame.packed_frame(packed_objects,packed_keys,1,0,0)
     assert frame.visits == 2
     if scale == 1.:
         assert frame.bias[0] == sweep.Interval.point(0)
@@ -395,6 +398,37 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
     if scale==1.:
         field=fields[objects[1][1]]
         assert -.1<leaves[1][0]<=field[0] and field[3]<=leaves[1][4]<.1
+
+
+    # Exercise complete interval unions for this admitted graph's actual
+    # compressed rows and decoded field bytes, but only geometrically:
+    # these boxes are not injected into the ordinary archive or ray path.
+    I=sweep.Interval
+    work=affine.SweepWork.for_scene(len(objects),len(keys))
+    certificates=[]
+    for index,obj in enumerate(objects):
+        f=fields[obj[1]]
+        field=tuple(I(lo,hi) for lo,hi in zip(f[:3],f[3:6],strict=True))
+        def prove(a,b):
+            witness=sweep_frame.packed_frame(packed_objects,packed_keys,index,a,b)
+            return affine.certify_preimage(witness.linear,witness.bias,field)
+        certificates.append(affine.swept_preimage(index,12000,(0,12000),
+                              1 if index==0 else 2,work,prove))
+    assert work.intervals==9 and work.chain_visits==15
+    a,b=certificates[1:]
+    assert all(max(x.low,y.low)<min(x.high,y.high) for x,y in zip(a,b,strict=True))
+    tree=affine.packed_swept_tree(certificates)
+    branches=_assert_packed_tree(tree,certificates)
+    assert len(branches)==2*len(objects)-1
+    if scale!=1:
+        row=next(row for row in branches if row[-1]==1)
+        extent=Fraction(fields[objects[1][1]][3])
+        actual_scale=Fraction(wire.fp32(1/scale))
+        assert Fraction(row[0])<=(-extent-1)/actual_scale
+        assert (extent-1)/actual_scale<=Fraction(row[4])
+    # The control still goes through the stock writer. Only directly tracked
+    # cached identity words differ from the historical output as before.
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
 
 
 @pytest.mark.parametrize("scale,edge,valid", ((25.,3.125,True),(10.,1.24999999,False)),
@@ -596,6 +630,97 @@ def test_sweep_binary32_narrows_rational_without_binary64_midpoint_alias():
     assert sweep.f32_bits(-tiny,"down") == 0x80000001
     with pytest.raises(ValueError,match="nonfinite"):
         sweep.f32_bits(sweep.f32_rational(0x7f7fffff)+1,"up")
+
+
+def _assert_packed_tree(tree,certificates):
+    # Use the actual NFS1 branch representation and check every skip link,
+    # leaf enclosure, and subtree hull after packing and independent decode.
+    rows=list(table.BRANCH.iter_unpack(b"".join(
+        table.BRANCH.pack(*row) for row in table.flatten(tree))))
+    assert rows[0][3]==len(rows)
+    leaves=set()
+    for i,row in enumerate(rows):
+        low,end,high,leaf=row[:3],row[3],row[4:7],row[7]
+        if leaf!=table.NONE:
+            assert leaf not in leaves and end==i+1
+            leaves.add(leaf)
+            for a,b,v in zip(low,high,certificates[leaf],strict=True):
+                assert a<=v.low<=v.high<=b
+                assert Fraction(a)==sweep.f32_rational(sweep.f32_bits(v.low,"down"))
+                assert Fraction(b)==sweep.f32_rational(sweep.f32_bits(v.high,"up"))
+        else:
+            left=rows[i+1]
+            assert i+1<left[3]<end
+            right=rows[left[3]]
+            assert right[3]==end
+            assert low==tuple(map(min,zip(left[:3],right[:3],strict=True)))
+            assert high==tuple(map(max,zip(left[4:7],right[4:7],strict=True)))
+    assert leaves==set(range(len(certificates)))
+    return rows
+
+
+@pytest.mark.parametrize("kind,order",[
+    ("sum",[2,0,1]),("center-extent",[1,2,0]),("subtract-extent",[1,2,0]),
+])
+def test_sweep_tree_uses_the_existing_binary64_median_ties(monkeypatch,kind,order):
+    I=sweep.Interval
+    p=I.point
+    z,h,t=p(0),1<<30,Fraction(1,1<<24)
+    if kind=="sum":
+        leaves=((I(t,h),z,z),(I(0,h),z,z),(p(-1),z,z))
+    elif kind=="center-extent":
+        leaves=((I(0,h),z,z),(z,I(t,h),z),(z,z,z))
+    else:
+        leaves=((p(h),p(h),z),(p(-t),z,z),(z,p(-2*t),z))
+    # Each fixture changes preorder if exact-real arithmetic replaces one
+    # of the ordinary writer's IEEE rounded operations. Verify the complete
+    # wire result against the unchanged writer, not a second local clone.
+    boxes=tuple((tuple(float(i.low) for i in v),tuple(float(i.high) for i in v))
+                for v in leaves)
+    monkeypatch.setattr(whole.nw13_film,"_swept_candidate_bounds",lambda *_: iter(boxes))
+    baseline=whole.nw13_film._bounds_tree(None,None,0,portable=True)
+    with monkeypatch.context() as m:
+        def no_host(*_):
+            pytest.fail("median proof consulted host libm")
+        for name in ("sin","cos","sqrt","hypot","nextafter"):
+            m.setattr(math,name,no_host)
+        tree=affine.packed_swept_tree(leaves)
+    rows=_assert_packed_tree(tree,leaves)
+    assert [row[-1] for row in rows if row[-1]!=table.NONE]==order
+    raw=lambda values:b"".join(table.BRANCH.pack(*row) for row in values)
+    assert raw(rows)==raw(table.flatten(baseline))
+
+
+def test_sweep_tree_rounds_outward_once_and_refuses_unproved_boxes():
+    I=sweep.Interval
+    tiny=Fraction(1,1<<150)
+    half=1+Fraction(1,1<<24)
+    leaves=((I(half,half),I(-tiny,tiny),I.point(-0.)),
+            (I(-half,-half),I(0,tiny),I.point(0)))
+    rows=_assert_packed_tree(affine.packed_swept_tree(leaves),leaves)
+    assert rows[0][0]==-wire.fp32(1+2**-23) and rows[0][4]==wire.fp32(1+2**-23)
+    assert rows[0][1]==-2**-149 and rows[0][5]==2**-149
+    for row in rows:
+        assert struct.pack("<ff",row[2],row[6])==bytes(8)
+    with pytest.raises(affine.SweepIncomplete,match="object 1: missing certified sweep box"):
+        affine.packed_swept_tree((leaves[0],None))
+    with pytest.raises(ValueError,match="nonfinite portable binary32"):
+        affine.packed_swept_tree(((I.point(2**128),I.point(0),I.point(0)),))
+
+
+def test_sweep_binary64_rounds_signed_ties_and_underflow_without_host_cast():
+    r=sweep.rn_binary64
+    step=Fraction(1,1<<52)
+    below=1+step/2-Fraction(1,1<<112)
+    above=1+step/2+Fraction(1,1<<112)
+    assert r(below)==r(1+step/2)==1
+    assert r(above)==1+step
+    assert r(-above)==-(1+step)
+    assert r(1+3*step/2)==1+2*step
+    tiny=Fraction(1,1<<1074)
+    assert r(tiny/2)==0 and r(3*tiny/2)==2*tiny
+    with pytest.raises(ValueError,match="nonfinite portable binary64"):
+        r(2**1024)
 
 
 def test_sweep_intervals_enclose_wide_domains_and_preserve_exact_cancellation(monkeypatch):

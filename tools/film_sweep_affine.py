@@ -8,7 +8,7 @@ containment alone isn't a certificate for finite-precision ray traversal.
 from dataclasses import dataclass
 from fractions import Fraction
 
-from film_sweep_numeric import Interval, stored_f32
+from film_sweep_numeric import Interval, rn_binary64, stored_f32
 
 
 _ZERO=Interval.point(0)
@@ -173,3 +173,47 @@ def swept_preimage(identifier,last,keys,chain_length,work,prove):
             mid=(a+b)//2
             pending.extend(((mid+1,b),(a,mid)))
     return result
+
+
+def packed_swept_tree(certified_boxes):
+    """Build the existing median NFS1 shape from proved leaves, in authored order.
+
+    Each leaf is a complete three-axis interval certificate (e.g. the result
+    of swept_preimage), not an authored approximation. The caller still owes
+    the ray/slab proof. This function does not choose a writer or certify
+    scene admission. NFS1's existing flatten() can serialize the result.
+    """
+    leaves=[]
+    for index,box in enumerate(certified_boxes):
+        if box is None or len(box)!=3 or not all(isinstance(v,Interval) for v in box):
+            raise SweepIncomplete(f"film object {index}: missing certified sweep box")
+        low=tuple(stored_f32(v.low,"down") for v in box)
+        high=tuple(stored_f32(v.high,"up") for v in box)
+        # Conversion of a decoded binary32 to Fraction is exact. Use separate
+        # nearest-even f64 operations as in the portable median writer:
+        # addition for the sort key, then multiplication by half for center.
+        keys=tuple(rn_binary64(Fraction(a)+Fraction(b)) for a,b in zip(low,high,strict=True))
+        centers=tuple(rn_binary64(k/2) for k in keys)
+        leaves.append(((low,high,index),keys,centers))
+    if not leaves:
+        raise ValueError("portable sweep tree requires certified leaves")
+
+    def split(rows):
+        if len(rows)==1:
+            return rows[0][0]
+        def extent(axis):
+            values=[row[2][axis] for row in rows]
+            return rn_binary64(max(values)-min(values))
+        # Python max keeps the first axis on a tie, and the original authored
+        # IDs explicitly settle coincident rounded sort keys.
+        axis=max(range(3),key=extent)
+        order=sorted(rows,key=lambda row:(row[1][axis],row[0][2]))
+        mid=len(rows)//2
+        left,right=split(order[:mid]),split(order[mid:])
+        # IEEE endpoints were directed exactly once in the leaves. Branch
+        # extrema only select their existing packed values; no further rounding.
+        low=tuple(map(min,zip(left[0],right[0],strict=True)))
+        high=tuple(map(max,zip(left[1],right[1],strict=True)))
+        return low,high,(left,right)
+
+    return split(leaves)

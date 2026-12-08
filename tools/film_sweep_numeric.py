@@ -39,6 +39,23 @@ def _dyadic(value, rounding):
     return _integer(value/step,rounding)*step
 
 
+def rn_binary64(value):
+    """Round an exact rational to finite binary64 RN-even; return it exactly.
+
+    Use this for the established BVH center, axis extent and sort key. These
+    operations could compare differently at ties if performed as exact-real
+    instead of reproducing each separate binary64 rounding.
+    """
+    value=Fraction(value)
+    if not value:
+        return value
+    step=_pow2(max(-1074,_log2_floor(abs(value))-52))
+    rounded=_integer(value/step,"nearest")*step
+    if abs(rounded)>((1<<53)-1)*_pow2(971):
+        raise ValueError("nonfinite portable binary64 result")
+    return rounded
+
+
 def f32_bits(value, rounding="nearest"):
     """Narrow exact rational directly to finite IEEE binary32 (no binary64 cast).
 
