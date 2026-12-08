@@ -10,10 +10,18 @@ job graph. Record the following in the PR before hosted qualification:
 - [ ] Collect the real portable suites against the required node inventory.
   Verify pinned tools, no-exception and /WX flags, imports/ABI, and CRLF/LF.
 - [ ] Reproduce the actual native fixture and negative control; report what
-  could not be run locally. Real Windows PowerShell 5.1 before hardware handoff.
+  could not be run locally. For an affected new native launch or platform
+  boundary, test the smallest relevant real operation before costly dependent
+  work. Real Windows PowerShell 5.1 before hardware handoff.
 - [ ] One shared build where possible; authenticate exact artifact IDs,
   source/tree/plan/role digests and receipts. Check producer failure/missing/
   cancelled/skipped and stale/foreign payloads; verdict checks causes first.
+  For affected mixed proof lanes, pair an intact peer with missing, malformed
+  or wrong-attempt evidence and a failed selected proof. Preserve separately
+  verified peers while keeping the overall failure. Exercise closed generic
+  allowlists and explicitly scoped fixture permissions. When a deadline
+  applies, include setup, extraction and cleanup; check overrun and error
+  precedence without changing typed optional no-go semantics.
 - [ ] Record measured versus expected counts, critical path, runner-minutes,
   cache outcome, CPU and peak memory where available; no arbitrary FPS/CI cap.
 - [ ] One exact hosted qualification rather than identical retry loops. A

@@ -1,0 +1,36 @@
+"""Closed entry contract for the independent Common film program replay.
+
+The expected role comes from authenticated source lowering and the actual
+scheduled dispatch, never from the sealed program's own entry name.
+"""
+import re
+
+# All three production entries use GROUP_X=GROUP_Y=8 and target cs_6_0.
+ENTRIES = frozenset(("CSMain", "FilmPrepare", "FilmRefit"))
+
+
+def entry_name(entry_point):
+    if type(entry_point) is not str or entry_point not in ENTRIES:
+        raise ValueError("solid surface replay: unsupported Common film entry")
+    return entry_point.encode("ascii")
+
+
+def validate_entry(lines, entry_point):
+    """Require the scheduled compute entry, group, and exact DXIL metadata.
+
+    This is a structural check only. Container validation and exact canonical
+    IR comparison remain the responsibility of SolidSurfaceReplay.
+    """
+    entry = entry_name(entry_point)
+    metadata = rb'![0-9]+ = !\{void \(\)\* @' + entry + rb', !"' + entry + rb'", null, ![0-9]+, ![0-9]+\}'
+    if (lines.count(b"; NumThreads=(8,8,1)") != 1
+            or lines.count(b"define void @" + entry + b"() {") != 1
+            or sum(re.fullmatch(metadata, line) is not None for line in lines) != 1):
+        label = "primary" if entry_point == "CSMain" else entry_point
+        raise ValueError(f"solid surface replay: not the scheduled Common {label} entry")
+    # The supported roles are separate compute programs, never multiple
+    # entries in one blob. Do not normalize or select one among competitors.
+    for other in ENTRIES - {entry_point}:
+        name = other.encode("ascii")
+        if b"define void @" + name + b"() {" in lines:
+            raise ValueError("solid surface replay: multiple Common film entries")

@@ -28,8 +28,9 @@ class Surface:
     bump: tuple[Field, float] | None
 
 
-def strict_production(raw):
-    """Retain pre-existing JSON behavior unless this specific option was authored."""
+def strict_production(raw, *, extra_keys=()):
+    """Retain pre-existing JSON behavior unless an explicitly selected option is authored."""
+    keys = (KEY, *extra_keys)
     duplicates = []
     patterned = False
 
@@ -37,7 +38,7 @@ def strict_production(raw):
         nonlocal patterned
         d = {}
         for key, value in items:
-            if key == KEY:
+            if key in keys:
                 patterned = True
             if key in d:
                 duplicates.append(key)
@@ -45,8 +46,10 @@ def strict_production(raw):
         return d
 
     value = json.loads(raw, object_pairs_hook=pairs)
-    if patterned and isinstance(value, dict) and KEY in value and duplicates:
-        raise ValueError(f"{KEY}: duplicate authored JSON field {duplicates[0]!r}")
+    if patterned and isinstance(value, dict) and duplicates:
+        selected = next((key for key in keys if key in value), None)
+        if selected is not None:
+            raise ValueError(f"{selected}: duplicate authored JSON field {duplicates[0]!r}")
     return value
 
 
