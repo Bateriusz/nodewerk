@@ -18,6 +18,8 @@ from typing import Any, Iterable, Mapping, Sequence
 from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 
 import nw13_geometry as geometry
+import film_surfaces
+import film_solid_surface
 import nw13_particles as particles
 import nw13_scene as scene_module
 
@@ -87,6 +89,7 @@ class Hit:
     object_id: str
     material: str
     local_point: tuple[float, float, float]
+    local_normal: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -175,6 +178,7 @@ class Renderer:
         self.objects: list[RenderObject] = []
         self.presentation_tick = 0
         self.action_tick = 0
+        self.surface_camera_position = None
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
         self.light_gain: Mapping[str, float] = {}
 
@@ -258,15 +262,24 @@ class Renderer:
             raw_local = transform_direction(obj.inverse, ray)
             scale = _length(raw_local)
             local_limit = min(limit * scale, sphere[1] * scale + 1.0)
-            march = self._march_node(obj.node, local_origin, local_direction, local_limit)
-            if march is None:
-                continue
-            local_distance, local_point = march
-            world_distance = local_distance / scale
+            surface = self.scene.film_surfaces
+            if surface is not None:
+                intersection = film_surfaces.intersect(surface, surface["objects"][obj.object_id],
+                    self.action_tick, local_origin, raw_local, origin, ray, 0., limit)
+                if intersection is None:
+                    continue
+                world_distance, local_point, normal = intersection
+            else:
+                march = self._march_node(obj.node, local_origin, local_direction, local_limit)
+                if march is None:
+                    continue
+                local_distance, local_point = march
+                world_distance = local_distance / scale
             key = (world_distance, self.object_indices[obj.object_id])
             if not world_distance < limit or key >= best_key:
                 continue
-            normal = self._local_normal(obj.node, local_point)
+            if surface is None:
+                normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
             world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
             position = (
@@ -274,7 +287,7 @@ class Renderer:
                 origin[1] + ray[1] * world_distance,
                 origin[2] + ray[2] * world_distance,
             )
-            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point)
+            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal)
             best_key = key
         return best
 
@@ -286,6 +299,8 @@ class Renderer:
         return _normalize((dx, dy, dz))
 
     def _miss(self, direction: Sequence[float]) -> tuple[float, float, float]:
+        if self.scene.film_surfaces is not None:
+            return self.miss_radiance
         # A stable directional sky component makes reflection misses measurable.
         up = max(0.0, direction[1])
         return (
@@ -310,10 +325,38 @@ class Renderer:
         hit = self.trace(origin, direction, ignore=ignore, max_distance=distance - self.epsilon * 2.0)
         return hit is not None
 
-    def _direct(self,hit,view_direction):
+    def _direct(self,hit,view_direction,*,projection=None):
         material = self.scene.materials[hit.material]
         normal = hit.normal
-        color = [0.025 + material.base_color[0] * 0.04, 0.025 + material.base_color[1] * 0.04, 0.025 + material.base_color[2] * 0.04]
+        if self.scene.film_surfaces is not None:
+            config = self.scene.film_surfaces
+            if config.get("layer_blend"):
+                import film_surface_layers
+                camera=scene_module.camera_state(self.scene,self.presentation_tick,action_tick=self.action_tick)
+                return film_surface_layers.render(self,view_direction,camera,config)
+            camera_distance = None
+            if config["fog"] is not None:
+                eye = self.surface_camera_position
+                if eye is None:
+                    eye = scene_module.camera_state(self.scene,self.presentation_tick,action_tick=self.action_tick).position
+                camera_distance=math.dist(hit.position,eye)
+            return film_surfaces.shade(config,config["objects"][hit.object_id],self.action_tick,
+                                       material.base_color,hit.position,normal,camera_distance,hit.local_point,hit.local_normal)
+        base, shading_normal = material.base_color[:3], normal
+        fields = self.scene.film_solid_surfaces
+        field = fields.get(hit.material) if fields else None
+        if field is not None:
+            inverse = self.scene.film_portable_transforms[hit.object_id]
+            p = film_solid_surface.material_point(inverse,hit.position)
+            base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
+        projected=self.scene.film_projected_surfaces
+        if projected and projection is None:
+            raise RenderError("projected_surface requires the resolved camera basis")
+        if projected and (layers:=projected.get(hit.material)):
+            from film_projected_surface import color_at
+            eye,basis,tick=projection
+            base=color_at(layers,base,eye,basis,hit.position,hit.normal,tick)
+        color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
@@ -327,13 +370,17 @@ class Renderer:
             ndotl = max(0.0, _dot(normal, direction))
             if ndotl <= 0.0:
                 continue
+            if field is not None and field.bump is not None:
+                ndotl = _dot(shading_normal,direction)
+                if ndotl <= 0.0:
+                    continue
             falloff = (1.0 - distance / light.range) ** 2
             attenuation = falloff * intensity / (1.0 + distance * distance)
             shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
             for channel in range(3):
-                color[channel] += material.base_color[channel] * light.color[channel] * ndotl * attenuation * shadow
+                color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
-            specular = max(0.0, _dot(normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
+            specular = max(0.0, _dot(shading_normal, half_vector)) ** max(2.0, 64.0 * (1.0 - material.roughness))
             specular_strength = material.specular * (0.25 + material.metallic)
             for channel in range(3):
                 color[channel] += specular * specular_strength * light.color[channel] * attenuation * shadow
@@ -341,12 +388,13 @@ class Renderer:
             color[channel] += material.emission[channel]
         return color
 
-    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0) -> tuple[float,float,float]:
+    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0, *, projection=None) -> tuple[float,float,float]:
         # Preserve the historical blend order while avoiding recursion for
         # legitimate high-bounce materials.
         layers=[]
         while True:
-            color=self._direct(hit,view_direction)
+            color=(self._direct(hit,view_direction) if projection is None else
+                   self._direct(hit,view_direction,projection=projection))
             material=self.scene.materials[hit.material]
             if bounce>=self.reflection_bounces or material.metallic<=.2:break
             normal=hit.normal
@@ -381,6 +429,7 @@ class Renderer:
         action_tick: int | None = None,
         camera_tick: float | None = None,
         light_gain: Mapping[str, float] | None = None,
+        media_work=None,
     ) -> tuple[list[float], list[float]]:
         """Render a compact crop at this renderer's full-raster pixel centers."""
         x0, y0, x1, y1 = region
@@ -392,9 +441,18 @@ class Renderer:
         self.action_tick = tick if action_tick is None else action_tick
         self.light_gain = light_gain or {}
         camera = scene_module.camera_state(self.scene, tick if camera_tick is None else camera_tick, action_tick=self.action_tick)
+        self.surface_camera_position=camera.position
+        medium = self.scene.film_media
+        if medium:
+            import film_media
         forward = _normalize(camera.forward)
         right = _normalize(_cross(forward, camera.up))
         up = _normalize(_cross(right, forward))
+        projection=None
+        if self.scene.film_projected_surfaces:
+            if type(tick) is not int or not 0<=tick<=self.scene.duration_ticks:
+                raise RenderError("projected_surface requires an in-range integer presentation tick")
+            projection=(camera.position,(right,up,forward),tick)
         tangent = math.tan(math.radians(camera.fov_degrees) * 0.5)
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
@@ -402,6 +460,8 @@ class Renderer:
             for column, x in enumerate(range(x0, x1)):
                 local_pixel=row*region_width+column
                 pixel=local_pixel*4
+                if medium:
+                    total=film_media.RADIANCE_ZERO
                 for sample in range(self.samples):
                     sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
                     ny=(1.0-2.0*(y+sy)/height)*tangent
@@ -419,9 +479,18 @@ class Renderer:
                     if hit is None:
                         color = self._miss(direction)
                     else:
-                        color = self.shade(hit, direction)
+                        color = (self.shade(hit,direction) if projection is None else
+                                 self.shade(hit,direction,projection=projection))
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
-                    for c in range(3): image[pixel+c]+=color[c]/self.samples
+                    if medium:
+                        end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)
+                        value=film_media.composite(medium, camera.position, direction, near_distance, end,
+                                                   self.action_tick / film_media.TICK_RATE, color, work=media_work)
+                        total=film_media.add_radiance(total,value)
+                    else:
+                        for c in range(3): image[pixel+c]+=color[c]/self.samples
+                if medium:
+                    image[pixel:pixel+3]=film_media.mean_radiance(total,self.samples)
                 image[pixel + 3] = 1.0
         return image, depth
 

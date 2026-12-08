@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "manifest": "nw26.song.json",
+  "frames": 10939392,
+  "nwas_sha256": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",
+  "pcm_sha256": "34ef0d0120b7d4a61a60868195bcbc96646298fba19a9c5acd6320c6e0807f02"
+}

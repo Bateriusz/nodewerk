@@ -13,7 +13,38 @@ name: Continuous Integration
     - main
   schedule:
   - cron: 17 3 * * 1
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      native_production_workers:
+        description: Offline native export worker count for matched comprehensive benchmarks
+        type: choice
+        options: ['1', '2']
+        default: '2'
+      film_build_workers:
+        description: Offline hosted film build worker count for matched comprehensive benchmarks
+        type: choice
+        options: ['1', '2']
+        default: '1'
+      native_build_jobs:
+        description: Ninja jobs per native player build (1, 2, or 4; 4 requires one worker)
+        type: choice
+        options: ['1', '2', '4']
+        default: '2'
+      film_build_jobs:
+        description: Ninja jobs per film player build (1, 2, or 4; 4 requires one worker)
+        type: choice
+        options: ['1', '2', '4']
+        default: '2'
+      film_toolchain_setup:
+        description: Opt-in matched Windows film provisioning trial (default keeps full setup)
+        type: choice
+        options: ['default', 'full', 'msvc-only']
+        default: default
+      studio_digest_helper:
+        description: Opt-in matched native Studio digest helper trial (default keeps the existing setup)
+        type: choice
+        options: ['default', 'pinned']
+        default: default
   workflow_call:
     inputs:
       source:
@@ -22,6 +53,9 @@ name: Continuous Integration
       delivery:
         type: string
         required: true
+      native_cpu_reference:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -44,7 +78,18 @@ jobs:
       env:
         SOURCE: ${{ inputs.source }}
         DELIVERY_PROFILE: ${{ inputs.delivery }}
-      if: inputs.delivery != ''
+      if: inputs.delivery != '' && !inputs.native_cpu_reference
+    - name: Require manual native reference at the selected exact revision
+      shell: bash
+      run: |
+        test "$GITHUB_EVENT_NAME" = workflow_dispatch
+        test "$DELIVERY_PROFILE" = film-native
+        test "$SOURCE" = "$GITHUB_SHA"
+        test "$(git rev-parse HEAD)" = "$SOURCE"
+      env:
+        SOURCE: ${{ inputs.source }}
+        DELIVERY_PROFILE: ${{ inputs.delivery }}
+      if: inputs.native_cpu_reference
     - uses: actions/checkout@v4
       if: inputs.delivery != ''
       with:
@@ -187,6 +232,25 @@ jobs:
         git clone --filter=blob:none --no-checkout https://github.com/farbrausch/fr_public.git "$reference"
         git -C "$reference" -c core.autocrlf=false checkout --detach 8c8f82c2ae01133370e649bbc05916e7aceecadd
         python tools/operator_catalog.py check --reference-root "$reference"
+    - uses: actions/setup-node@v4
+      if: fromJSON(needs.plan.outputs.plan).nw20_reference
+      with:
+        node-version: '24'
+    - name: Verify NW-20 reference evidence against the pinned source
+      if: fromJSON(needs.plan.outputs.plan).nw20_reference
+      shell: bash
+      run: |
+        set -euo pipefail
+        reference="$RUNNER_TEMP/fr-public-nw13"
+        submodule=references/farbrausch/fr_public
+        pin=$(git rev-parse "HEAD:$submodule")
+        test "$pin" = "$(git -C "$reference" rev-parse HEAD)"
+        source_dir=altona_wz4/demos/the_cube
+        mkdir -p "$submodule/$source_dir"
+        for doc in fr-062_party.wz4 fr-062_texts_kb.wz4; do
+          git -C "$reference" show "$pin:$source_dir/$doc" > "$submodule/$source_dir/$doc"
+        done
+        node --test tools/nw20/*.test.mjs
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job portable-contracts
       id: receipt
@@ -258,6 +322,12 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       canonical: ${{ steps.canonical.outputs.digest }}
       product: ${{ steps.product.outputs.digest }}
+      cube: ${{ steps.cube.outputs.digest }}
+      cube1080p: ${{ steps.cube1080p.outputs.digest }}
+      cube1440p: ${{ steps.cube1440p.outputs.digest }}
+      cube2160p: ${{ steps.cube2160p.outputs.digest }}
+      nw23_input: ${{ steps.nw23_input.outputs.digest }}
+      nw23_input_id: ${{ steps.uploaded_nw23_input.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -273,8 +343,10 @@ jobs:
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
     - name: Configure NW-07 release build
+      if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
     - name: Build canonical NW-07 release player template
+      if: fromJSON(needs.plan.outputs.plan).release_template || !fromJSON(needs.plan.outputs.plan).cube_player
       shell: pwsh
       run: |
         cmake --build --preset nw07-release --target nw_procedural_image_player --parallel 2
@@ -362,8 +434,18 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Export native production, verify independent arms
       shell: pwsh
-      run: python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
+      run: |
+        $referenceMode = @('--build-only')
+        if ($env:NATIVE_CPU_REFERENCE -eq 'true') { $referenceMode = @() }
+        python tools/ci/profile_command.py tools/ci/native_production.py native --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION @referenceMode
+        exit $LASTEXITCODE
       if: fromJSON(needs.plan.outputs.plan).groups.native
+      env:
+        NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
+        # Ordinary '1' and '2' share the pinned helper and two Ninja jobs per build.
+        # Preserve the older delivery checkout's supported serial value.
+        NW18_NATIVE_PRODUCTION_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && '1' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.native_production_workers) || '2' }}
+        NW18_NATIVE_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.native_build_jobs) || '2' }}
     - name: Prove native 1440p headless readback against independent ray controls
       shell: pwsh
       run: python tools/ci/profile_command.py tools/film_readback.py --out build/scalable-readback --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source --revision $env:CI_REVISION
@@ -374,6 +456,148 @@ jobs:
         name: scalable-readback
         path: build/scalable-readback/evidence.json
         if-no-files-found: error
+    - name: Export one editable Cube production through the ordinary compiler CLI
+      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      shell: pwsh
+      run: |
+        $assets = Join-Path $PWD 'build/cube-assets'
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export productions/nw20/the_cube.nwgraph $assets --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Link one whole-film Cube player and verify the embedded program
+      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      shell: pwsh
+      run: |
+        $assets = Join-Path $PWD 'build/cube-assets'
+        cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW_CUBE_ASSETS=$assets"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset nw07-release --target nw_cube_player --parallel 2
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $player = Join-Path $PWD 'build/nw07-release/nw_cube_player.exe'
+        & $player --verify-assets
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/ci/cube_delivery.py stage --assets $assets --player $player --out build/cube-delivery
+        exit $LASTEXITCODE
+    - name: Seal whole-film Cube payload
+      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      run: python tools/ci/payload.py seal cube-player build/cube-delivery
+      id: cube
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+      with:
+        name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/cube-delivery/
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Export three native profiles from the one editable Cube graph
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $selected = ($env:PLAN | ConvertFrom-Json).cube_target
+        foreach ($renderProfile in $selected.profiles) {
+          python tools/ci/profile_command.py tools/nodewerkc.py export $selected.graph "build/cube-assets-$renderProfile" --render-profile $renderProfile --cache-dir build/cube-profile-cache --dxc $dxc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+    - name: Link the three whole-film players with one shared build
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      shell: pwsh
+      run: |
+        $argsForAssets = @("-DNW_CUBE_ASSETS=$PWD/build/cube-assets-1080p","-DNW_CUBE_ASSETS_1440P=$PWD/build/cube-assets-1440p","-DNW_CUBE_ASSETS_2160P=$PWD/build/cube-assets-2160p")
+        $cubeTargets = @('nw_cube_player','nw_cube_player_1440p','nw_cube_player_2160p')
+        python tools/ci/profile_command.py --exec cube-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON @argsForAssets
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/ci/profile_command.py --exec cube-shared-build cmake --build --preset nw07-release --target @cubeTargets --parallel 2
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        foreach ($renderProfile in ($env:PLAN | ConvertFrom-Json).cube_target.profiles) {
+          $suffix = if ($renderProfile -eq '1080p') { '' } else { "_$renderProfile" }
+          $player = Join-Path $PWD "build/nw07-release/nw_cube_player$suffix.exe"
+          & $player --verify-assets
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/ci/cube_delivery.py stage --profile $renderProfile --assets "build/cube-assets-$renderProfile" --player $player --out "build/cube-delivery-$renderProfile" --ninja-log build/nw07-release/.ninja_log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }
+    - name: Verify linked NW-21 production players against qualified UHD and unchanged controls
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha != '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      run: python tools/ci/nw21_uhd_production_identity.py --build build --revision ${{ fromJSON(needs.plan.outputs.plan).revision }}
+    - name: Seal 1080p Cube payload
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      id: cube1080p
+      run: python tools/ci/payload.py seal cube-player-1080p build/cube-delivery-1080p
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-1080p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/cube-delivery-1080p/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Seal 1440p Cube payload
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      id: cube1440p
+      run: python tools/ci/payload.py seal cube-player-1440p build/cube-delivery-1440p
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-1440p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/cube-delivery-1440p/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Seal 2160p Cube payload
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      id: cube2160p
+      run: python tools/ci/payload.py seal cube-player-2160p build/cube-delivery-2160p
+    - uses: actions/upload-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/cube-delivery-2160p/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Build and verify the opt-in NW-21 whole-demo UHD diagnostic
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '95498289495d2ce316c89b8a9ed59e1d73c264a3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $assets = Join-Path $PWD 'build/cube-whole-uhd-assets'
+        $bundle = Join-Path $PWD 'build/cube-whole-uhd-delivery'
+        python tools/nw21_whole_uhd_batch.py prepare --assets build/cube-assets-2160p --output $assets --dxc $dxc
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW21_PROBE_2160P=$assets"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cmake --build --preset nw07-release --target nw_cube_probe_2160p --parallel 2
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/nw21_whole_uhd_batch.py seal --assets $assets --exe build/nw07-release/nw_cube_probe_2160p.exe --bundle $bundle --revision $env:CI_REVISION
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $collector = Join-Path $bundle 'run-nw21-whole-uhd.ps1'
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -SelfTest
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '95498289495d2ce316c89b8a9ed59e1d73c264a3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[1] == '1440p' && fromJSON(needs.plan.outputs.plan).cube_target.profiles[2] == '2160p'
+      with:
+        name: the-cube-nw21-whole-uhd-${{ github.event.pull_request.head.sha }}
+        path: build/cube-whole-uhd-delivery/
+        if-no-files-found: error
+        retention-days: 7
+    # Separate temporary physical-probe delivery; do not profile in hosted CI.
+    # These historical diagnostics require the immutable, unpromoted D15 baseline.
+    - name: Stage NW-21 ordinary UHD playback capture from the sealed player
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      env:
+        NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      shell: pwsh
+      run: |
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-nw21-diagnostics-${{ github.event.pull_request.head.sha }}
+        path: build/cube-probe-delivery/
+        if-no-files-found: error
+        retention-days: 7
     - name: Seal native-common payload
       run: python tools/ci/payload.py seal native-common "build/current-production"
       id: product
@@ -385,6 +609,22 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       if: fromJSON(needs.plan.outputs.plan).groups.native
+    - name: Validate and stage the one optional NW-21 six-cue native UHD batch
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      env:
+        NW21_PROBE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/nw21_probe_delivery.py --head $env:NW21_PROBE_PR_HEAD --six-cue --dxc $dxc
+        exit $LASTEXITCODE
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 70 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw21/native-cube-resolution-profiles' && github.event.pull_request.head.sha == '62e1b9e7d915bb216b54a5f587845b7b2b5496e3' && fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-nw21-six-cue-${{ github.event.pull_request.head.sha }}
+        path: build/cube-six-cue-delivery/
+        if-no-files-found: error
+        retention-days: 7
     - name: Export targeted native ray diagnostic (not a production qualification)
       shell: pwsh
       id: ray_diagnostic
@@ -482,7 +722,7 @@ jobs:
         New-Item -ItemType Directory -Force build/nw13-physical-film | Out-Null
         Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe" -OutFile build/nw13-physical-film/PresentMon.exe
         Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.0/LICENSE.txt" -OutFile build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+      if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Build and seal native-raster handoffs (no hosted renderer)
       shell: pwsh
       run: |-
@@ -490,7 +730,7 @@ jobs:
         if (-not $probe) { throw "missing verified probe" }
         $runtime = python -c "import sys; print(sys.base_prefix)"
         python tools/ci/profile_command.py tools/ci/native_production.py stage-native --probe "$probe" --python-root "$runtime" --presentmon build/nw13-physical-film/PresentMon.exe --presentmon-license build/nw13-physical-film/PresentMon-LICENSE.txt
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+      if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Upload native Full HD physical bundle
       uses: actions/upload-artifact@v4
       with:
@@ -502,7 +742,7 @@ jobs:
           build/nw13-physical-film/native-targets/**
         if-no-files-found: error
         retention-days: 14
-      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-native'
+      if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Configure NW-07 diagnostic sibling build
       run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
@@ -516,12 +756,128 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
+    - name: Stage verified ordinary NW-23 comparison inputs
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      run: python tools/nw23_dxr.py stage-proof --build build --output build/nw23-proof-input
+    - name: Bind NW-23 input to the exact production plan
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      id: nw23_input
+      run: python tools/ci/payload.py seal nw23-dxr-windows-input.v1 build/nw23-proof-input
+    - name: Publish immutable NW-23 comparison inputs
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      id: uploaded_nw23_input
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('nw23-proof-input-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.nw23_input.outputs.digest) }}
+        path: build/nw23-proof-input/
+        if-no-files-found: error
+        retention-days: 7
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-production
       id: receipt
     permissions:
       contents: read
       actions: read
+  windows-nw23-proof:
+    needs:
+    - plan
+    - windows-production
+    if: needs.plan.result == 'success' && needs.windows-production.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      comparison: ${{ steps.comparison.outputs.digest }}
+      comparison_id: ${{ steps.uploaded_comparison.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Authorize exact successful production input before downloading
+      run: python tools/ci/product_plan.py require-job --job windows-production
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-production.outputs.nw23_input_id }}
+        path: build/nw23-proof-input
+        merge-multiple: true
+    - name: Verify immutable NW-23 production input
+      shell: pwsh
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.nw23_input }}
+      run: |
+        python tools/ci/payload.py verify nw23-dxr-windows-input.v1 build/nw23-proof-input --expected $env:EXPECTED
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/nw23_dxr.py verify-input --inputs build/nw23-proof-input
+        exit $LASTEXITCODE
+    - uses: ./.github/actions/windows-build
+    - name: Compile the 19 NW-23 sidecar kernels and one bounded native smoke fixture
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $selected = ($env:PLAN | ConvertFrom-Json).cube_target
+        python tools/ci/profile_command.py tools/nw23_dxr.py prepare --graph $selected.graph --assets build/nw23-proof-input --output build/cube-nw23-dxr-assets --dxc $dxc
+        exit $LASTEXITCODE
+    - name: Link only the NW-23 comparison executable from existing UHD inputs
+      shell: pwsh
+      run: |
+        python tools/ci/profile_command.py --exec nw23-configure cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_BUILD_AUDIO=ON "-DNW23_CUBE_DXR_ASSETS=$PWD/build/cube-nw23-dxr-assets"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        python tools/ci/profile_command.py --exec nw23-link cmake --build --preset nw07-release --target nw_cube_dxr_compare_2160p --parallel 2
+        exit $LASTEXITCODE
+    - name: Require exact UHD assets and the bounded native WARP Auto fallback
+      shell: pwsh
+      run: |
+        python tools/ci/profile_command.py tools/nw23_dxr.py seal --inputs build/nw23-proof-input --assets build/cube-nw23-dxr-assets --exe build/nw07-release/nw_cube_dxr_compare_2160p.exe --bundle build/cube-nw23-dxr-delivery --failure-report build/nw23-proof-failure.txt
+        exit $LASTEXITCODE
+    - name: Require the real Windows PowerShell 5.1 collector self-test and seal
+      shell: pwsh
+      run: |
+        $collector = Join-Path $PWD 'build/cube-nw23-dxr-delivery/run-nw23-dxr.ps1'
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -SelfTest
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $collector -VerifyBundle
+        exit $LASTEXITCODE
+    - name: Bind exact four-member comparison archive content
+      id: comparison
+      run: python tools/nw23_dxr.py bundle-receipt --bundle build/cube-nw23-dxr-delivery
+    - name: Publish one qualified NW-23 paired comparison
+      uses: actions/upload-artifact@v4
+      id: uploaded_comparison
+      with:
+        name: ${{ format('the-cube-nw23-dxr-{0}-{1}', fromJSON(needs.plan.outputs.plan).nw23_comparison.head, github.run_attempt) }}
+        path: build/cube-nw23-dxr-delivery/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Upload bounded NW-23 probe failure only when available
+      if: failure() && hashFiles('build/nw23-proof-failure.txt') != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('nw23-proof-failure-{0}-{1}', fromJSON(needs.plan.outputs.plan).nw23_comparison.head, github.run_attempt) }}
+        path: build/nw23-proof-failure.txt
+        if-no-files-found: error
+        retention-days: 7
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: profile-windows-nw23-proof
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+    - name: Record exact-source completion
+      if: success()
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-nw23-proof
+    permissions:
+      contents: read
   windows-authoring:
     needs:
     - plan
@@ -592,6 +948,97 @@ jobs:
         cmake --build build/nw08-studio --target nodewerk-studio-preview --parallel 2
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.studio
+    - name: Check out pinned public Streamline headers
+      uses: actions/checkout@v4
+      with:
+        repository: NVIDIA-RTX/Streamline
+        ref: 625db07d4bca5abc67d781c42af7e7fb0761f1b6
+        path: build/ci-streamline-headers
+        sparse-checkout: include
+        persist-credentials: false
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
+    - name: Build optional NW-17 Windows reconstruction artifacts
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sdkRoot = (Resolve-Path build/ci-streamline-headers).Path
+        $sdkRevision = (git -C $sdkRoot rev-parse HEAD).Trim()
+        if ($LASTEXITCODE -ne 0 -or $sdkRevision -ne '625db07d4bca5abc67d781c42af7e7fb0761f1b6') {
+          throw "Unexpected Streamline source revision: $sdkRevision"
+        }
+        $sdkInclude = Join-Path $sdkRoot 'include'
+        $build = 'build/nw17-reconstruction'
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        $repoRoot = (Resolve-Path .).Path
+        cmake -S . -B "$build/root" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNW_BUILD_PROFILE=dev "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DNW_ENFORCE_PINNED_TOOLCHAIN=ON -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$build/root" --target nw_offline_shaders nw_offline_display_shader nw17_dlss_inputs nw17_dlss_output --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $runtimeBuild = (Resolve-Path "$build/root").Path
+        cmake -S src/studio -B "$build/studio" -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$repoRoot" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtimeBuild" -DNW_ENABLE_DLSS=ON "-DNW_STREAMLINE_INCLUDE_DIR=$sdkInclude"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build "$build/studio" --target nodewerk-studio-preview --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $preview = (Resolve-Path "$build/studio/nodewerk-studio-preview.exe").Path
+        $delivery = "$build/delivery"
+        New-Item -ItemType Directory -Force "$delivery/diagnostics" | Out-Null
+        Copy-Item $preview,tools/nw17_capture.py "$delivery/diagnostics/"
+        $optionalAudio = @{}
+        foreach ($mode in @('dlss-quality','dlaa')) {
+          $out = "$build/delivery/$mode"
+          python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $out --audio-song productions/nw15/latchkey.song.json --reconstruction $mode --streamline-include-dir $sdkInclude --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $players = @(Get-ChildItem $out -Filter '*.exe' -File)
+          if ($players.Count -ne 1) { throw "Expected one linked executable for $mode" }
+          $manifest = Get-Content "$out/link-manifest.json" -Raw | ConvertFrom-Json
+          if ($manifest.reconstruction.mode -ne $mode -or $manifest.reconstruction.guides.test_payload -ne $false) {
+            throw "Unexpected reconstruction manifest for $mode"
+          }
+          if (-not $manifest.audio -or $manifest.present_geometry.width -ne 1920 -or $manifest.present_geometry.height -ne 1080) {
+            throw "Expected scored Full HD presentation for $mode"
+          }
+          $optionalAudio[$mode] = $manifest.audio
+          if (@(Get-ChildItem $out -Filter '*.dll' -File -Recurse).Count -ne 0) {
+            throw "Optional NVIDIA runtime must not be in the CI delivery"
+          }
+          $package = @(Get-ChildItem $out -Filter '*.nwp' -File)
+          if ($package.Count -ne 1) { throw "Expected one runtime package for $mode" }
+          $stdout = "$build/$mode-missing-runtime.stdout"
+          $stderr = "$build/$mode-missing-runtime.stderr"
+          $arguments = '--package "{0}" --tick 800 --allow-software-adapter' -f $package[0].FullName
+          $negative = Start-Process -FilePath $preview -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
+          if ($negative.ExitCode -ne 24 -or (Get-Content $stderr -Raw) -notmatch 'runtime-missing-or-invalid') {
+            throw "Expected explicit missing-NVIDIA-runtime failure for $mode (exit $($negative.ExitCode))"
+          }
+        }
+        $common = "$delivery/native"
+        python tools/nodewerkc.py export productions/nw15/latchkey.nwgraph $common --audio-song productions/nw15/latchkey.song.json --player-template $env:NW08A_PLAYER_TEMPLATE --dxc $env:NW08A_DXC_EXE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $native = @(Get-ChildItem $common -Filter '*.nwp' -File)
+        if ($native.Count -ne 1) { throw "Expected one independent Native package" }
+        $commonAudio = (Get-Content "$common/link-manifest.json" -Raw | ConvertFrom-Json).audio
+        foreach ($mode in $optionalAudio.Keys) {
+          if ($optionalAudio[$mode].song_sha256 -ne $commonAudio.song_sha256 -or
+              ($optionalAudio[$mode].presentation_cues | ConvertTo-Json -Compress -Depth 20) -ne
+              ($commonAudio.presentation_cues | ConvertTo-Json -Compress -Depth 20)) {
+            throw "Optional $mode does not preserve the exact Native song and cue identity"
+          }
+        }
+        $nativeCapture = "$build/native-capture"
+        New-Item -ItemType Directory -Force $nativeCapture | Out-Null
+        & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter
+        if ($LASTEXITCODE -ne 0 -or (Get-Item "$nativeCapture/tick_800.rgba32f").Length -ne 33177600) {
+          throw "Native did not produce the expected unqualified software capture without vendor libraries"
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
+    - name: Upload optional NW-17 Windows players (hardware not run)
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw17-reconstruction-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/nw17-reconstruction/delivery/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Locate native runtime inputs
       shell: pwsh
       run: |
@@ -615,9 +1062,21 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Run Windows integration validation (real export path)
       shell: bash
+      timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 20 || 360 }}
+      env:
+        NW18_STUDIO_HELPER_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 'pinned' || 'default' }}
+        NW18_STUDIO_RELEASE_DIGEST: ${{ steps.release_ready.outputs.digest }}
       run: |
         set +e
-        python tools/nw08_windows_integration.py \
+        proof=(python)
+        if [[ -f tools/ci/profiling.py ]]; then
+          proof+=(tools/ci/profile_command.py)
+        fi
+        integration=tools/nw08_windows_integration.py
+        if [[ "$NW18_STUDIO_HELPER_TRIAL" == pinned ]]; then
+          integration=tools/ci/studio_trial.py
+        fi
+        "${proof[@]}" "$integration" \
           --dxc "$NW08_DXC_EXE" \
           --player-template "$NW08_PLAYER_TEMPLATE_EXE" \
           --preview-executable "$NW08_PREVIEW_EXE" \
@@ -1442,6 +1901,161 @@ jobs:
     permissions:
       contents: read
       actions: read
+  windows-release-samples:
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      samples: ${{ steps.sealed.outputs.digest }}
+      samples_id: ${{ steps.uploaded.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Validate selected source closures before toolchain setup
+      run: python tools/ci/release_sample_delivery.py preflight --out build/release-samples
+    - uses: ./.github/actions/windows-build
+    - name: Build each exact-head FHD player once and inspect its offline archive
+      shell: powershell
+      run: |
+        if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+          throw "Expected Windows PowerShell 5.1 for release sample delivery"
+        }
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/release_sample_delivery.py build --out build/release-samples --dxc $dxc
+        exit $LASTEXITCODE
+    - id: sealed
+      run: python tools/ci/payload.py seal editable-release-samples.v1 build/release-samples
+    - uses: actions/upload-artifact@v4
+      id: uploaded
+      with:
+        name: editable-release-samples-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/release-samples/
+        if-no-files-found: error
+        retention-days: 7
+    - id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-release-samples
+  windows-whole-film-proof:
+    needs: plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      signal: ${{ steps.signal.outputs.digest }}
+      signal_id: ${{ steps.uploaded_signal.outputs.artifact-id }}
+      rings: ${{ steps.rings.outputs.digest }}
+      rings_id: ${{ steps.uploaded_rings.outputs.artifact-id }}
+      loft: ${{ steps.loft.outputs.digest }}
+      loft_id: ${{ steps.uploaded_loft.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify exact planned source and authored inputs before setup
+      run: python tools/ci/whole_film_proof.py preflight
+    - uses: ./.github/actions/windows-build
+    - name: Export one authored Signal player with pinned DXC and Release Ninja
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/signal.nwgraph build/signal-export/signal.exe --dxc $dxc --film-build-dir build/signal-ninja
+        exit $LASTEXITCODE
+    - name: Verify PE resource and run bounded positive and negative native checks
+      shell: powershell
+      run: |
+        if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+          throw "Expected Windows PowerShell 5.1 for Signal delivery"
+        }
+        python tools/ci/whole_film_proof.py stage --player build/signal-export/signal.exe --directory build/signal-proof --build-tree build/signal-ninja
+        exit $LASTEXITCODE
+    - name: Bind verified Signal evidence to this plan and attempt
+      id: signal
+      run: python tools/ci/payload.py seal whole-film-signal.v1 build/signal-proof
+    - name: Recheck the staged artifact's inventory and evidence before upload
+      run: python tools/ci/whole_film_proof.py verify --directory build/signal-proof
+    - uses: actions/upload-artifact@v4
+      id: uploaded_signal
+      with:
+        name: ${{ format('signal-whole-film-{0}-{1}', fromJSON(needs.plan.outputs.plan).revision, github.run_attempt) }}
+        path: build/signal-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Build and verify the optional inline-ray comparison on an independent editable graph
+      shell: powershell
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        python tools/ci/profile_command.py tools/nodewerkc.py export fixtures/whole_film/rings.nwgraph build/rings/rings.exe --film-dxr-comparison --dxc $dxc --film-build-dir build/signal-ninja
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/ci/film_dxr_proof.py stage --player build/rings/rings.exe --ordinary build/signal-export/signal.exe --build-tree build/signal-ninja --directory build/rings-proof
+        exit $LASTEXITCODE
+    - name: Bind the standalone Rings ZIP inventory to this plan and attempt
+      id: rings
+      run: python tools/ci/payload.py seal whole-film-rings-inline-dxr.v1 build/rings-proof
+    - uses: actions/upload-artifact@v4
+      id: uploaded_rings
+      with:
+        name: ${{ format('rings-inline-dxr-{0}-{1}', fromJSON(needs.plan.outputs.plan).revision, github.run_attempt) }}
+        path: build/rings-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Export, edit, restore and capture the closed-section control on actual Common
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: pwsh
+      run: |
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $runtime = (Resolve-Path build/signal-ninja).Path
+        $toolchain = (Resolve-Path cmake/toolchains/msvc-x64.cmake).Path
+        cmake --build "$runtime" --target nw_offline_shaders nw_offline_display_shader --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake -S src/studio -B build/section-control-host -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DNW_BUILD_PROFILE=release "-DCMAKE_TOOLCHAIN_FILE=$toolchain" "-DNW_STUDIO_ROOT=$PWD" "-DNW_STUDIO_RUNTIME_BUILD_DIR=$runtime"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/section-control-host --target nodewerk-studio-preview --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $hostExe = (Resolve-Path build/section-control-host/nodewerk-studio-preview.exe).Path
+        python tools/section_loft_proof.py build/section-loft-proof --windows --dxc $dxc --film-build-dir build/section-loft-ninja --common-reader "$hostExe"
+        exit $LASTEXITCODE
+    - name: Bind the closed-section delivery to plan, source, run and attempt
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      id: loft
+      run: python tools/ci/payload.py seal whole-film-closed-sections.v1 build/section-loft-proof
+    - name: Publish the closed-section player and both Common readbacks
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      id: uploaded_loft
+      uses: actions/upload-artifact@v4
+      with:
+        name: section-loft-control-${{ fromJSON(needs.plan.outputs.plan).revision }}-${{ github.run_attempt }}
+        path: build/section-loft-proof/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Acknowledge exact successful Signal and Rings proofs
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job windows-whole-film-proof
   windows-film:
     needs:
     - plan
@@ -1467,6 +2081,9 @@ jobs:
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
+      env:
+        # The exact historical action ignores this runner-side setting.
+        NW18_FILM_SETUP_REQUEST: ${{ (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.film_toolchain_setup) || 'default' }}
     - name: Configure NW-07 release build
       run: cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
     - name: Locate authenticated release-template
@@ -1493,6 +2110,15 @@ jobs:
         $template = (Resolve-Path "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
         "NW08A_PLAYER_TEMPLATE=$template" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "NW08A_DXC_EXE=$((Get-Command dxc.exe -ErrorAction Stop).Source)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    # These pinned-tool checks need neither the capability nor CPU receipts.
+    - name: Validate release film shader profiles against pinned DXC
+      run: python -m pytest -q tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes
+      if: fromJSON(needs.plan.outputs.plan).groups.film
+    - name: Exercise actual Windows C++ geometry and audio contracts
+      run: python -m pytest -v tests/test_nw13_geometry_graph_cpp.py::test_public_geometry_graph_validates_evaluates_and_hashes tests/test_nw13_audio.py::test_shared_cpp_decoder_reaches_v2_instruments_filter_pan_bus_and_automation tests/test_nw13_audio.py::test_shared_cpp_contract_selects_waveforms_pan_envelope_filter_and_automation
+      env:
+        CXX: cl.exe
+      if: fromJSON(needs.plan.outputs.plan).groups.film
     - name: Locate authenticated film capability probe
       run: python tools/ci/wait_oracle.py capability-probe
       id: probe_ready
@@ -1567,6 +2193,10 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).groups.film
       env:
         NW_CI_CPU_REFERENCE: build/cpu-oracle
+        # Existing delivery and standalone/physical invocations remain serial.
+        # Both controlled worker choices keep the same pinned helper and CMake cap.
+        NW18_FILM_BUILD_WORKERS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1' }}
+        NW18_FILM_BUILD_JOBS: ${{ fromJSON(needs.plan.outputs.plan).delivery != 'none' && 'legacy' || (github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && inputs.film_build_jobs) || '2' }}
     - uses: actions/upload-artifact@v4
       with:
         name: film-warp-controls
@@ -1624,14 +2254,6 @@ jobs:
         if-no-files-found: error
         retention-days: 14
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-small'
-    - name: Validate release film shader profiles against pinned DXC
-      run: python -m pytest -q tests/test_nw13_production_render.py::test_release_film_shaders_validate_and_report_actual_bytes
-      if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Exercise actual Windows C++ geometry and audio contracts
-      run: python -m pytest -v tests/test_nw13_geometry_graph_cpp.py::test_public_geometry_graph_validates_evaluates_and_hashes tests/test_nw13_audio.py::test_shared_cpp_decoder_reaches_v2_instruments_filter_pan_bus_and_automation tests/test_nw13_audio.py::test_shared_cpp_contract_selects_waveforms_pan_envelope_filter_and_automation
-      env:
-        CXX: cl.exe
-      if: fromJSON(needs.plan.outputs.plan).groups.film
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-film
@@ -1826,43 +2448,35 @@ jobs:
     - name: Ready gpu ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_gpu.outputs.artifact-id }} ${{ steps.gpu.outputs.digest }}
       run: python tools/ci/product_plan.py check
       if: fromJSON(needs.plan.outputs.plan).groups.gpu
-    - name: Parse CleanSystem runner with Windows PowerShell 5.1
-      shell: powershell
-      run: |
-        $tokens = $null
-        $errors = $null
-        [void][System.Management.Automation.Language.Parser]::ParseFile(
-          (Resolve-Path '.\tools\nw01\run-clean-system.ps1'),
-          [ref]$tokens,
-          [ref]$errors
-        )
-        if ($errors.Count -gt 0) {
-          $errors | ForEach-Object { Write-Error $_.Message }
-          exit 1
-        }
-      if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Verify bootstrap idempotence on an already-correct host
-      shell: pwsh
-      run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-idempotence.json"
-      if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Run NW-01 Windows harness behaviour tests (required)
-      env:
-        NW_HARNESS_BEHAVIOR_TESTS: '1'
-      shell: pwsh
-      run: |-
-        $nodes = @(Get-Content ci/native-harness-nodes.txt)
-        python -m pytest -v @nodes
-      if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
-      shell: pwsh
-      run: pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
-      if: fromJSON(needs.plan.outputs.plan).groups.core
+    # Seal generated peers in their own build root before independent checks.
+    # An early handoff cannot satisfy the native-proofs receipt or final verdict.
     - name: Build current-head runtime-smoke inputs without launching
       shell: pwsh
       run: |
-        cmake --preset clang-cl-release
+        # This bridge belongs to the workflow, not the optional source profiler.
+        # Existing delivery targets can be exact reachable revisions without it.
+        $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
+        @'
+        from pathlib import Path
+        import subprocess
+        import sys
+
+        args = sys.argv[1:]
+        if Path("tools/ci/profiling.py").is_file():
+            command = [sys.executable, "tools/ci/profile_command.py", *args]
+        elif args[0] == "--exec":
+            command = args[2:]
+        else:
+            command = [sys.executable, *args]
+        # Never retry with different arguments after an instrumented proof fails.
+        sys.exit(subprocess.run(command, check=False).returncode)
+        '@ | Set-Content -LiteralPath $proofLauncher -Encoding utf8NoBOM
+
+        $generatedBuild = Join-Path $env:RUNNER_TEMP "nw01-generated-clang-release"
+        if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
+        python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build --preset clang-cl-release --target nw_procedural_image_player --parallel 2
+        python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player --parallel 2
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
@@ -1873,7 +2487,7 @@ jobs:
         $examplesDir = Join-Path $root "examples"
         New-Item -ItemType Directory -Force -Path $playerDir,$dxcDir,$nw05Dir,$nw09Dir | Out-Null
 
-        $template = (Resolve-Path "build/clang-cl-release/staging/procedural_image_player/nw_procedural_image_player.exe").Path
+        $template = (Resolve-Path (Join-Path $generatedBuild "staging/procedural_image_player/nw_procedural_image_player.exe")).Path
         $env:NW05_REAL_PLAYER_TEMPLATE = $template
         Copy-Item $template (Join-Path $playerDir "nw_procedural_image_player.exe") -Force
 
@@ -1881,15 +2495,15 @@ jobs:
         Copy-Item (Join-Path (Split-Path $dxc -Parent) "*") $dxcDir -Recurse -Force
 
         $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
-        python -m pytest tests/test_nw05_real_export.py -v
+        python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         $env:NW09_REQUIRE_REAL_PLAYER = "1"
         $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
-        python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+        python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-        python tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch
+        python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
         $manifestFiles = @()
@@ -1920,6 +2534,40 @@ jobs:
       id: uploaded_generated
     - name: Ready generated ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_generated.outputs.artifact-id }} ${{ steps.generated.outputs.digest }}
       run: python tools/ci/product_plan.py check
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Parse CleanSystem runner with Windows PowerShell 5.1
+      shell: powershell
+      run: |
+        $tokens = $null
+        $errors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile(
+          (Resolve-Path '.\tools\nw01\run-clean-system.ps1'),
+          [ref]$tokens,
+          [ref]$errors
+        )
+        if ($errors.Count -gt 0) {
+          $errors | ForEach-Object { Write-Error $_.Message }
+          exit 1
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Verify bootstrap idempotence on an already-correct host
+      shell: pwsh
+      run: pwsh ./tools/nw01/bootstrap-windows.ps1 -Ci -ProvenancePath "$env:RUNNER_TEMP\nw01-bootstrap-idempotence.json"
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Run NW-01 Windows harness behaviour tests (required)
+      env:
+        NW_HARNESS_BEHAVIOR_TESTS: '1'
+      shell: pwsh
+      run: |-
+        $nodes = @(Get-Content ci/native-harness-nodes.txt)
+        python -m pytest -v @nodes
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
+      shell: pwsh
+      run: |
+        $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
+        python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Upload NW-01 build-check evidence
       uses: actions/upload-artifact@v4
@@ -2553,6 +3201,9 @@ jobs:
     - portable-contracts
     - cpu-reference
     - windows-production
+    - windows-nw23-proof
+    - windows-whole-film-proof
+    - windows-release-samples
     - windows-authoring
     - windows-film
     - windows-native-proofs
@@ -2563,9 +3214,23 @@ jobs:
     - generated-ready
     - gpu-ready
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
     steps:
+    - name: Reject a failed planner before any plan-dependent checkout
+      shell: bash
+      env:
+        PLAN_RESULT: ${{ needs.plan.result }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [[ "$PLAN_RESULT" != 'success' ]]; then
+          printf 'Required planner failed (%s); see %s/%s/actions/runs/%s\n' "$PLAN_RESULT" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          timeout 10s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.name == "plan" or (.name | endswith(" / plan"))) | .html_url, (.steps[] | select(.conclusion == "failure") | ("First failed operation: step " + (.number | tostring)))' || true
+          exit 1
+        fi
     - uses: actions/checkout@v4
       with:
         ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -2576,6 +3241,27 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
+      shell: bash
+      run: |
+        # An authorized historical delivery runs its own exact old verifier.
+        # Omit only the newly added, truly skipped job for such an old plan.
+        if [[ "$HISTORICAL_NW23_SKIP" == 'true' ]]; then
+          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-nw23-proof")["result"]=="skipped"; print(json.dumps(value))')"
+        fi
+        if [[ "$HISTORICAL_WHOLE_FILM_SKIP" == 'true' ]]; then
+          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-whole-film-proof")["result"]=="skipped"; print(json.dumps(value))')"
+        fi
+        if [[ "$HISTORICAL_RELEASE_SAMPLES_SKIP" == 'true' ]]; then
+          export NEEDS="$(python -c 'import json,os; value=json.loads(os.environ["NEEDS"]); assert value.pop("windows-release-samples")["result"]=="skipped"; print(json.dumps(value))')"
+        fi
+        python tools/ci/product_plan.py verdict
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+        GH_TOKEN: ${{ github.token }}
+        HISTORICAL_NW23_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-nw23-proof":') && needs.windows-nw23-proof.result == 'skipped' }}
+        HISTORICAL_RELEASE_SAMPLES_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-release-samples":') && needs.windows-release-samples.result == 'skipped' }}
+        HISTORICAL_WHOLE_FILM_SKIP: ${{ inputs.source != '' && !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"windows-whole-film-proof":') && needs.windows-whole-film-proof.result == 'skipped' }}
     - uses: actions/download-artifact@v4
       with:
         name: current-production-${{ fromJSON(needs.plan.outputs.plan).revision }}
@@ -2588,11 +3274,130 @@ jobs:
         EXPECTED: ${{ needs.windows-production.outputs.product }}
       if: fromJSON(needs.plan.outputs.plan).groups.native
     - name: Verify every independently selected runnable role, input and hash
-      run: python tools/ci/native_production.py verify-set --root build/delivered
-      if: fromJSON(needs.plan.outputs.plan).groups.native
-    - name: Reject failed, cancelled, missing, unexpectedly skipped or foreign results
-      run: python tools/ci/product_plan.py verdict
+      shell: bash
+      run: |
+        mode=(--build-only)
+        if [[ "$NATIVE_CPU_REFERENCE" == "true" ]]; then mode=(); fi
+        python tools/ci/native_production.py verify-set --root build/delivered "${mode[@]}"
       env:
-        NEEDS: ${{ toJSON(needs) }}
+        NATIVE_CPU_REFERENCE: ${{ inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native' }}
+      if: fromJSON(needs.plan.outputs.plan).groups.native
+    - uses: actions/download-artifact@v4
+      with:
+        name: the-cube-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/delivered-cube
+      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+    - name: Authenticate whole-film Cube payload and independently verify its program
+      shell: bash
+      run: |
+        python tools/ci/payload.py verify cube-player build/delivered-cube --expected "$EXPECTED"
+        python tools/ci/cube_delivery.py verify --root build/delivered-cube
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.cube }}
+      if: fromJSON(needs.plan.outputs.plan).cube_player && !fromJSON(needs.plan.outputs.plan).cube_target.profiles[0]
+    - uses: actions/download-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-1080p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/delivered-profiles/1080p
+    - name: Authenticate native Cube payload 1080p
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      shell: bash
+      run: python tools/ci/payload.py verify cube-player-1080p build/delivered-profiles/1080p --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.cube1080p }}
+    - uses: actions/download-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-1440p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/delivered-profiles/1440p
+    - name: Authenticate native Cube payload 1440p
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      shell: bash
+      run: python tools/ci/payload.py verify cube-player-1440p build/delivered-profiles/1440p --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.cube1440p }}
+    - uses: actions/download-artifact@v4
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      with:
+        name: the-cube-2160p-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: build/delivered-profiles/2160p
+    - name: Authenticate native Cube payload 2160p
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      shell: bash
+      run: python tools/ci/payload.py verify cube-player-2160p build/delivered-profiles/2160p --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ needs.windows-production.outputs.cube2160p }}
+    - name: Independently decode and compare all three actual embedded native film profiles
+      if: fromJSON(needs.plan.outputs.plan).cube_player && fromJSON(needs.plan.outputs.plan).cube_target.profiles[0] == '1080p'
+      run: python tools/ci/cube_delivery.py verify-set --root build/delivered-profiles
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      with:
+        artifact-ids: ${{ needs.windows-nw23-proof.outputs.comparison_id }}
+        path: build/delivered-nw23-comparison
+        merge-multiple: true
+    - name: Independently verify the exact paired comparison and ordinary controls
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-nw23-proof']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-nw23-proof.outputs.comparison }}
+      run: python tools/nw23_dxr.py bundle-receipt --bundle build/delivered-nw23-comparison --expected "$EXPECTED" --ordinary build/delivered-profiles
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.signal_id }}
+        path: build/delivered-signal
+        merge-multiple: true
+    - name: Independently decode and authenticate the exact Signal proof
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.signal }}
+      run: |
+        python tools/ci/payload.py verify whole-film-signal.v1 build/delivered-signal --expected "$EXPECTED"
+        python tools/ci/whole_film_proof.py verify --directory build/delivered-signal
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.rings_id }}
+        path: build/delivered-rings
+        merge-multiple: true
+    - name: Authenticate immutable Rings ZIP and independently lower its editable source
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-whole-film-proof']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.rings }}
+      run: |
+        python tools/ci/payload.py verify whole-film-rings-inline-dxr.v1 build/delivered-rings --expected "$EXPECTED"
+        python tools/ci/film_dxr_proof.py verify --directory build/delivered-rings
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      with:
+        artifact-ids: ${{ needs.windows-whole-film-proof.outputs.loft_id }}
+        path: build/delivered-section-loft
+        merge-multiple: true
+    - name: Independently decode and qualify the exact closed-section player and pixels
+      if: fromJSON(needs.plan.outputs.plan).section_loft_proof
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-whole-film-proof.outputs.loft }}
+      run: |
+        python tools/ci/payload.py verify whole-film-closed-sections.v1 build/delivered-section-loft --expected "$EXPECTED"
+        python tools/section_loft_delivery.py verify build/delivered-section-loft
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      with:
+        artifact-ids: ${{ needs.windows-release-samples.outputs.samples_id }}
+        path: build/delivered-release-samples
+        merge-multiple: true
+    - name: Independently verify all selected editable sample ZIPs and native resource identities
+      if: fromJSON(needs.plan.outputs.plan).jobs['windows-release-samples']
+      shell: bash
+      env:
+        EXPECTED: ${{ needs.windows-release-samples.outputs.samples }}
+      run: |
+        python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
+        python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check

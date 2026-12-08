@@ -17,6 +17,9 @@
 #include "player_instrumentation.h"
 #include "resource_plan.h"
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+#include "whole_film_dxr.h"
+#endif
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +28,11 @@
 #include <vector>
 
 namespace nw::player {
+
+enum class PostSplitWitness {
+    None, WarpPrimaryStrip, HardwareStagePrefix,
+    WarpTapPrimary, HardwareTapPrimary, WarpTapProducer, HardwareTapProducer,
+};
 
 struct PlayerConfig {
     const char* window_title = "Nodewerk NW-04 Player";
@@ -38,6 +46,7 @@ struct PlayerConfig {
     std::uint32_t frames_in_flight = 2u;
     bool create_window = true;
     bool visible_window = true;
+    void* presentation_window = nullptr; // Optional borrowed HWND owned by a sequence host.
     bool borderless_window = false;
     bool maximized_window = false;
     bool enable_validation = false;
@@ -50,6 +59,25 @@ struct PlayerConfig {
     // adapter for native lifecycle and D3D12-validation execution.  Hardware
     // qualification never sets this flag.
     bool allow_software_adapter = false;
+#if NW_PACKAGE_AUDIO
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    // Headless WARP-only capability-fallback test, never a hardware sample.
+    bool disable_whole_film_dxr_for_testing = false;
+#endif
+    // Opt-in headless diagnostic prefix. Leave all barriers and present-resource
+    // bookkeeping in place while omitting later shader dispatches.
+    std::uint32_t diagnostic_dispatch_cutoff = UINT32_MAX;
+    bool diagnostic_software_adapter_only = false;
+    // Opt-in native UHD Cube probe: the named primary records real
+    // intersections into its existing UAVs; the spare shader shades those
+    // records in a second dispatch. UINT32_MAX leaves the schedule untouched.
+    std::uint32_t diagnostic_post_split_instruction = UINT32_MAX;
+    // WARP executes only a primary strip with original 3840x2160 coordinates;
+    // the hardware prefix always executes all native groups through its cutoff.
+    static constexpr std::uint32_t post_primary_witness_group_rows = 16u;
+    static constexpr std::uint32_t post_primary_tap_group_rows = 17u;
+    PostSplitWitness diagnostic_post_split_witness = PostSplitWitness::None;
+#endif
     // Diagnostic seam: force IDXGISwapChain3::Present to fail after the frame
     // command list has been submitted, exercising retirement-fence handling.
     bool simulate_presentation_failure = false;
@@ -137,6 +165,18 @@ struct PlayerAllocationStats {
     bool post_initialization_allocation_violation = false;
 };
 
+#if NW_PACKAGE_AUDIO
+// Measured native resources, never a copy of the requested PlayerConfig.
+// A DXGI process budget/usage sample may be unavailable even on a real device.
+struct NativePresentationSnapshot {
+    std::uint64_t output_buffer_bytes = 0, display_width = 0, backbuffer_width = 0;
+    std::uint32_t display_height = 0, backbuffer_height = 0, buffer_count = 0;
+    std::uint32_t source_width = 0, source_height = 0;
+    std::uint64_t local_usage = 0, local_budget = 0;
+    bool local_memory_queried = false, software_adapter = false;
+};
+#endif
+
 struct PlatformState;
 
 class PackagePlayer {
@@ -148,6 +188,21 @@ public:
     PackagePlayer(const PackagePlayer&) = delete;
     PackagePlayer& operator=(const PackagePlayer&) = delete;
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    // Borrowed authenticated plan. A rejected request is not silently downgraded.
+    bool SetWholeFilmDxr(const WholeFilmDxrPlan& plan) noexcept;
+    // Windows offline asset verifier: serialize the exact root without
+    // opening a graphics device, window, GPU queue or acceleration build.
+    static ExitCode VerifyWholeFilmDxrRoot(const package::Package& package);
+    // Hosted WARP only: consume the exact first-frame timeout's existing
+    // fence registration once. This never repairs that frame's exit status.
+    bool ObserveNw23TimedOutWarpFrame();
+    bool whole_film_dxr_active() const noexcept { return initialized_ && whole_dxr_ready_; }
+    std::uint32_t whole_film_dxr_last_dispatch_count() const noexcept { return whole_dxr_count_; }
+    std::span<const std::uint32_t> whole_film_dxr_last_shader_ids() const noexcept {
+        return std::span<const std::uint32_t>(whole_dxr_dispatched_).first(whole_dxr_count_);
+    }
+#endif
     // Primary NW-04 interfaces.
     ExitCode initialize(const package::Package& package);
     ExitCode initialize(const std::uint8_t* package_bytes,
@@ -156,15 +211,22 @@ public:
     ExitCode renderAtTick(std::uint64_t tick);
 #if NW_PACKAGE_AUDIO
     void* playback_window_handle() const noexcept;
+    bool queryNativePresentation(NativePresentationSnapshot& out) const noexcept;
 #endif
     // Reads back the exact resource target of frame.present.  Diagnostic/
     // qualification only; returns the bytes written by the package shader.
     ExitCode readbackPresentedOutput(std::vector<std::uint8_t>* bytes);
+#if NW_PACKAGE_AUDIO
+    ExitCode readbackDiagnosticBuffer(std::uint32_t id, std::uint64_t offset,
+                                      std::uint64_t length, std::vector<std::uint8_t>* bytes);
+#endif
     // Reads back the player-owned R8G8B8A8 display texture after the offline
     // display pass has converted the package RGBA32F buffer.  This qualifies
     // the actual buffer -> texture presentation stage without changing the
     // established frame.present resource contract.
     ExitCode readbackDisplayOutput(std::vector<std::uint8_t>* bytes);
+    // Explicit transport seeks must not inherit the previous vendor frame.
+    void resetReconstructionHistory() noexcept;
     ExitCode resize(std::uint32_t width, std::uint32_t height);
     ExitCode shutdown();
 
@@ -208,7 +270,9 @@ public:
         return present_resource_id_;
     }
     // Presentation source geometry resolved from the validated package.  The
-    // explicit flag distinguishes package-provided dimensions from the legacy
+    // optional vendor path reports the actual reconstructed image, not its
+    // lower-resolution authored input. The explicit flag distinguishes
+    // package-provided dimensions from the legacy
     // pixel-count inference used by older packages without geometry
     // parameters.
     std::uint32_t present_source_width() const noexcept {
@@ -326,7 +390,16 @@ private:
     bool BuildFrameInstructionPlan();
     ExitCode RunInitializationInstructions();
     ExitCode ExecuteFrameInstructions(std::uint64_t tick);
+    ExitCode ReadbackOutputBuffer(std::uint32_t resource_id, std::uint64_t offset,
+                                  std::uint64_t length, std::vector<std::uint8_t>* bytes);
     std::uint64_t EffectiveTimelineTick(std::uint64_t tick) const noexcept;
+    struct FrameSelection {
+        std::size_t first = 0u, count = 0u;
+        std::uint64_t tick = 0u;
+        std::uint32_t global_clock_op = UINT32_MAX;
+        bool composed = false;
+    };
+    bool SelectFrameRange(std::uint64_t tick, FrameSelection& selection);
     ExitCode OpenDeviceAndWindow();
     ExitCode CreateSwapChainAndFrames();
     ExitCode RecreateRenderTargets();
@@ -336,6 +409,13 @@ private:
     bool CheckD3D12Validation(const char* stage);
     ExitCode CheckMemoryBudget(const char* stage);
 
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+    bool BindWholeFilmDxrOps();
+    WholeFilmDxrPlan whole_dxr_plan_{};
+    bool whole_dxr_requested_=false, whole_dxr_valid_=false, whole_dxr_ready_=false;
+    std::array<std::uint32_t,2> whole_dxr_dispatched_{};
+    std::uint32_t whole_dxr_count_=0;
+#endif
     PlayerConfig config_{};
     ExitCode last_exit_ = ExitCode::Success;
     std::vector<PlayerDiagnostic> diagnostics_;
@@ -417,6 +497,9 @@ private:
         std::uint32_t descriptor_resource_count = 0u;
         std::array<bool, package::kMaxRootSignatureDwordCost>
             descriptor_resource_is_srv{};
+#if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
+        std::uint32_t dxr_cue = UINT32_MAX;
+#endif
         std::uint32_t shader_id = 0u;
         std::uint32_t history_state_id = 0u;
         std::uint32_t group_x = 1u;

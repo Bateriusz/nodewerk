@@ -27,6 +27,10 @@ identical. The shared `.nwp` AUDI validator and PackagePlayer package reader
 accept both NWAS v1 and v2; a v2 song is validated before package storage and
 again when the player decodes it.
 
+For full-mix reconstruction with continuous oscillator and stereo noise
+controls, see [The Cube B authoring guide](procedural-audio-cube-b.md).
+This page covers the separate note-sequence workflow.
+
 ## Use
 
 ```sh

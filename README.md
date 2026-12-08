@@ -18,6 +18,8 @@ The original NW-01…NW-12 decomposition also became part of the showcase experi
 
 See [`docs/README.md`](docs/README.md) for the full NW-01 Architecture Decision Records, dependency inventory, capability and toolchain manifests, size ledgers, and verification entry points.
 
+A complete Studio film and its procedural score can be [exported to one standalone Windows EXE](docs/whole-film-export.md) with the standard `nodewerkc export` command.
+
 ## NW-03 Compiler-to-Player Contract
 
 `nodewerkc` validates a typed graph, lowers reachable `ShaderExpr` DAGs to fused
@@ -251,6 +253,8 @@ separate physical evidence and `pending_unverified` until captured.
 [Product CI and artifact delivery](docs/architecture/0011-product-ci.md) documents
 the exact-source integration verdict, downloadable production player, manual
 build-only hardware packages, and separately authorized physical execution.
+Before changing CI, read the [CI design contract](docs/ci/design-contract.md) and
+complete the [contributor preflight checklist](docs/ci/preflight.md).
 
 ## NW-15 Original Procedural Films
 

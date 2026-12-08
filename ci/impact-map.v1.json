@@ -3,6 +3,8 @@
   "description": "Repository-owned dependency-aware CI routing map. Unknown paths fail safe to all scopes.",
   "docs_patterns": [
     "README.md",
+    "fixtures/whole_film/README.md",
+    "AGENTS.md",
     "docs/**/*.md",
     "docs/*.md",
     ".github/ISSUE_TEMPLATE/*.md"
@@ -12,6 +14,7 @@
     "tools/ci/**",
     "ci/**",
     "tests/test_ci_*.py",
+    "tests/test_solid_surface_shader_verify.py",
     ".github/actions/**",
     "pytest.ini"
   ],
@@ -111,6 +114,7 @@
     },
     "nw08": {
       "patterns": [
+        "fixtures/nw08/linked-film/**",
         "tools/nw08_*.py",
         "tests/test_nw08_*",
         "benchmarks/nw08/**",
@@ -187,9 +191,13 @@
         "tests/test_nw15_*.py",
         "tools/film_*.py",
         "tools/geometry_dag.py",
+        "tools/section_loft*.py",
         "tests/test_film_scene_scalability.py",
         "tests/test_geometry_dag_scale.py",
-        "fixtures/film-scale/**"
+        "fixtures/film-scale/**",
+        "productions/nw20/**",
+        "tools/nw20/**",
+        "docs/nw20/*.json"
       ],
       "propagates_to": []
     }

@@ -164,7 +164,7 @@ def decode_v2(payload, *, scalable=False):
     }
 
 def decode_song(payload):
-    """Decode NWAS v1 (canonical) or the shared NWAS v2 container."""
+    """Decode legacy scores or validate a procedural trajectory (NWAS v4)."""
     if not isinstance(payload, bytes) or len(payload) < 8 or payload[:4] != NWAS_MAGIC:
         raise ValueError("truncated NWAS payload")
     version = struct.unpack_from("<I", payload, 4)[0]
@@ -172,10 +172,15 @@ def decode_song(payload):
         return _decode_v1(payload)
     if version in (NWAS_V2_VERSION, NWAS_V3_VERSION):
         return decode_v2(payload, scalable=version == NWAS_V3_VERSION)
+    if version == 4:
+        import audio_trajectory
+        return audio_trajectory.inspect_nwas(payload)
     raise ValueError("unsupported NWAS version")
 
 def peak_voices(song):
     """Exact polyphony on the authoritative 48 kHz timeline (half-open notes)."""
+    if song["version"] == 4:
+        return song["peak_voices"]
     ends = []
     peak = 0
     for note in song["notes"]:

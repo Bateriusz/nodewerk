@@ -1,6 +1,8 @@
 #pragma once
 #include "player/clock_provider.h"
+#include "audio/trajectory_bank.h"
 #include <array>
+#include <memory>
 #include <vector>
 #include <cstddef>
 #include <cstdint>
@@ -56,19 +58,26 @@ struct Song {
     std::vector<Automation> automation;
     std::uint32_t bus_count = 2;
     std::size_t active_voice_budget = 64;
+    std::shared_ptr<const trajectory::Score> trajectory_score; // immutable decoded v4 controls
 };
 constexpr PcmFormat SongPcmFormat(const Song& song) noexcept {
     return {48'000, song.version == 1u ? 1u : 2u};
 }
 
 // One stream per consumer. The source song must remain alive and unchanged.
-// Start bounds seek work to two filter windows per active note. Render carries
-// those windows across contiguous callbacks and allocates no memory.
+// Render allocates nothing. Legacy seeks reconstruct filter windows. A v4
+// control-thread seek may preroll from zero; endpoint recovery uses a separate
+// bounded forward-only entry point, and never resets/reconstructs a full song.
 class PcmStream {
 public:
     bool Start(const Song& song, PcmFormat format, std::uint64_t first_sample) noexcept;
-    // Reuse the prepared interval index and preallocated voice pool on recovery.
     bool Seek(std::uint64_t first_sample) noexcept;
+    // Endpoint stopped and no replay: the v4 catch-up budget is 100 ms of source
+    // audio, beyond which recovery fails explicitly instead of doing a long preroll.
+    bool RecoverAt(std::uint64_t first_sample) noexcept;
+    std::uint64_t trajectory_clips() const noexcept {
+        return trajectory_ ? trajectory_->clipped : 0u;
+    }
     bool Render(std::int16_t* output, std::size_t count) noexcept;
 
 private:
@@ -80,6 +89,7 @@ private:
     };
     double Advance(Voice& voice, const Event& event, std::uint64_t sample) const noexcept;
     const Song* song_ = nullptr;
+    std::unique_ptr<trajectory::Stream> trajectory_;
     PcmFormat format_{};
     std::uint64_t cursor_ = 0, window_ = 0;
     struct Interval {
@@ -97,7 +107,7 @@ private:
                  std::uint64_t sample) noexcept;
 };
 // NWAS v1/v2 keep their historical wire policy; v3 expands score indices,
-// curves and buses. All versions are little-endian and independent of the GPU ABI.
+// curves and buses. v4 carries NWAB1 trajectory controls. All versions are little-endian and independent of the GPU ABI.
 struct AudioResources {
     // Detached inputs use the same default envelope as the NWP audio section.
     std::size_t payload_bytes = 16u * 1024u * 1024u;
@@ -116,7 +126,7 @@ bool SampleToTick(std::uint64_t sample, std::uint32_t rate,
                   std::uint64_t& tick) noexcept;
 bool TickToSample(std::uint64_t tick, std::uint32_t rate,
                   std::uint64_t& sample) noexcept;
-// Absolute-sample synthesis with bounded seek reconstruction.
+// Absolute-sample offline synthesis. A v4 origin can require procedural preroll.
 // `count` is a frame count; stereo output writes two PCM16 values per frame.
 bool RenderPcm(const Song& song, PcmFormat format, std::uint64_t first_sample,
                std::int16_t* output, std::size_t count) noexcept;

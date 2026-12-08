@@ -17,6 +17,55 @@ def duration(a,b):
         raise ValueError("negative duration")
     return n
 
+READINESS = {
+    # GPU starts only after both immutable inputs are admitted.
+    "gpu": ("gpu-runtime", {"gpu": "windows-native-proofs", "canonical": "windows-production"}),
+    "generated": ("generated-runtime", {"generated": "windows-native-proofs"}),
+}
+
+
+def readiness_timeline(executed):
+    """Report actual scheduling lag, not setup or download duration."""
+    reports = {}
+    for family, (consumer, required) in READINESS.items():
+        if consumer not in executed:
+            continue
+        target = executed[consumer]
+        roles = {}
+        for role, name in required.items():
+            producer = executed.get(name)
+            pattern = rf"Ready {role} [a-f0-9]{{64}} [1-9][0-9]* [a-f0-9]{{64}}"
+            markers = [
+                step for step in (producer or {}).get("steps", [])
+                if step["conclusion"] == "success" and re.fullmatch(pattern, step["name"])
+            ]
+            if len(markers) != 1:
+                raise ValueError(f"missing unique successful readiness marker for {role}")
+            try:
+                completed = markers[0]["completed_at"]
+                duration(producer["started_at"], completed)
+                duration(completed, producer["completed_at"])
+                roles[role] = {
+                    "producer": name,
+                    "marker_finished": completed,
+                    "producer_finished": producer["completed_at"],
+                    "marker_to_consumer_start_seconds": duration(completed, target["started_at"]),
+                    "producer_end_minus_consumer_start_seconds": (
+                        moment(producer["completed_at"]) - moment(target["started_at"])
+                    ).total_seconds(),
+                }
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid readiness timeline for {role}") from exc
+        last = max((x["marker_finished"] for x in roles.values()), key=moment)
+        reports[family] = {
+            "consumer": consumer, "consumer_started": target["started_at"],
+            "consumer_finished": target["completed_at"],
+            "last_marker_to_consumer_start_seconds": duration(last, target["started_at"]),
+            "required_roles": roles,
+        }
+    return reports
+
+
 def measure(run, listing):
     jobs=listing["jobs"]
     if (run.get("status")!="completed" or run.get("conclusion")!="success" or
@@ -50,7 +99,10 @@ def measure(run, listing):
                  if (match:=re.fullmatch(r"Qualified ([a-f0-9]{40}) tree ([a-f0-9]{40})",s["name"]))]
         if len(anchors)!=1:raise ValueError("missing unique verified tested checkout and tree from successful verdict")
         identity=dict(zip(("tested_source","tested_tree"),anchors[0]))
-    return {**identity,"run":run["html_url"],"head":run["head_sha"],"attempt":run["run_attempt"],"jobs":rows,
+    executed = {job["name"]: job for job in jobs if job["conclusion"] == "success"}
+    readiness = readiness_timeline(executed) if identity else {}
+    return {**identity,"run":run["html_url"],"run_id":run["id"],"trigger":run.get("event"),
+            "head":run["head_sha"],"attempt":run["run_attempt"],"jobs":rows,"readiness":readiness,
             "skipped_jobs":sorted(j["name"] for j in jobs if j["conclusion"]=="skipped"),
             "first_job_queue_seconds":duration(start,first),"elapsed_seconds":duration(start,end),
             "longest_job_seconds":max(j["seconds"] for j in rows),"runner_minutes":round(sum(j["seconds"] for j in rows)/60,2)}

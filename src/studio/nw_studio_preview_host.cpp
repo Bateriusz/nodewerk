@@ -56,6 +56,7 @@ struct Options {
     bool headless = true;
     bool session = false;
     bool allow_software_adapter = false;
+    bool profile_gpu_stages = false;
     std::string capture_dir;
     std::string stats_path;
     std::uint64_t memory_budget_bytes = 0u;
@@ -67,7 +68,7 @@ void Usage() {
         "usage: nodewerk-studio-preview --package <nwp> [--tick N] "
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
-        "[--allow-software-adapter] [--visible]\n");
+        "[--allow-software-adapter] [--visible] [--profile-gpu-stages]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -122,11 +123,13 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->session = true;
         } else if (arg == "--allow-software-adapter") {
             options->allow_software_adapter = true;
+        } else if (arg == "--profile-gpu-stages") {
+            options->profile_gpu_stages = true;
         } else {
             return false;
         }
     }
-    return !options->package_path.empty();
+    return !options->package_path.empty() && (!options->profile_gpu_stages || options->headless);
 }
 
 void AppendJsonEscaped(std::string* out, const std::string& value) {
@@ -417,6 +420,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         if (command == "audio-stop") {
             audio.stop();
             audio_playing = false;
+            player->resetReconstructionHistory();
             std::printf("{\"event\":\"audio-stop\",\"ok\":true}\n");
             std::fflush(stdout);
             continue;
@@ -439,6 +443,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             // Stop first, reconstruct silently, then start the new clock epoch.
             audio.stop();
             audio_playing = false;
+            player->resetReconstructionHistory();
             std::uint64_t target = 0u;
             nw::audio::Song song{};
             const auto& payload = player->package().audio_song;
@@ -567,6 +572,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
         if (command == "rewind") {
             audio.stop();
             audio_playing = false;
+            player->resetReconstructionHistory();
             // Explicit replay request from the authoring session: reset the
             // History ping-pong resources and the simulation counter together
             // before the following render replays from tick zero.
@@ -586,8 +592,9 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             continue;
         }
         std::uint64_t tick = 0u;
-        if (command.rfind("render ", 0u) == 0u) {
-            const char* tick_text = command.c_str() + 7;
+        const bool manual_seek = command.rfind("seek ", 0u) == 0u;
+        if (manual_seek || command.rfind("render ", 0u) == 0u) {
+            const char* tick_text = command.c_str() + (manual_seek ? 5 : 7);
             if (!ParseU64(tick_text, &tick)) {
                 std::printf("{\"event\":\"error\",\"message\":\"bad tick\"}\n");
                 std::fflush(stdout);
@@ -598,6 +605,7 @@ int RunSession(const Options& options, nw::player::PackagePlayer* player) {
             std::fflush(stdout);
             continue;
         }
+        if (manual_seek) player->resetReconstructionHistory();
         // Recursive History replays on backwards scrub. The sampled film
         // reconstructs its single absolute predecessor without a replay.
         if (player->requiresHistoryReplayForAuthoring()) {
@@ -687,6 +695,8 @@ int main(int argc, char** argv) {
     config.create_window = !options.headless;
     config.enable_validation = false;
     config.allow_software_adapter = options.allow_software_adapter;
+    config.profile_gpu_stages = options.profile_gpu_stages;
+    config.profile_history_reuse = options.profile_gpu_stages;
     config.memory_budget_bytes = options.memory_budget_bytes;
     config.force_non_aliased_plan = true;
     // The authoring host waits for submitted GPU work before it reports a
@@ -697,6 +707,10 @@ int main(int argc, char** argv) {
     const nw::player::ExitCode initialized =
         player.initializeFromFile(options.package_path.c_str());
     if (initialized != nw::player::ExitCode::Success) {
+        for (const auto& diagnostic : player.diagnostics()) {
+            std::fprintf(stderr, "%s: %s (%s)\n", diagnostic.code.c_str(),
+                         diagnostic.required_value.c_str(), diagnostic.message.c_str());
+        }
         if (options.session) {
             std::printf("{\"event\":\"init-failed\",\"exit_code\":%d}\n",
                         static_cast<int>(initialized));

@@ -6,7 +6,8 @@ param(
     [string]$ProvenancePath = "",
     [string]$DownloadCacheRoot = $env:NW01_DOWNLOAD_CACHE,
     [switch]$SkipLlvm,
-    [switch]$Ci
+    [switch]$Ci,
+    [switch]$ProfileTimings
 )
 
 Set-StrictMode -Version Latest
@@ -47,6 +48,38 @@ $provenance = [ordered]@{
         components = @($visualStudio.Components)
     }
     tools = [ordered]@{}
+}
+
+# Timing is diagnostic only. Local/physical bootstrap retains its existing interface.
+function Measure-CiProvision([string]$Name, [scriptblock]$Operation) {
+    if (-not $ProfileTimings -or -not $Ci -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+        & $Operation
+        return
+    }
+
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $status = "error"
+    try {
+        & $Operation
+        $status = "ok"
+    } finally {
+        $watch.Stop()
+        try {
+            $directory = Join-Path $env:RUNNER_TEMP "ci-profile"
+            [void][IO.Directory]::CreateDirectory($directory)
+            $record = [ordered]@{
+                version = 1
+                stage = $Name
+                kind = "provisioning"
+                seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 6)
+                status = $status
+            }
+            $file = Join-Path $directory "toolchain-provisioning-$PID.jsonl"
+            [IO.File]::AppendAllText($file, (($record | ConvertTo-Json -Compress) + "`n"))
+        } catch {
+            Write-Warning "[CI-PROFILE] provisioning timings unavailable"
+        }
+    }
 }
 
 function Record-Selection([string]$Name, [string]$Expected, [string]$Executable, [string]$Source) {
@@ -434,20 +467,20 @@ function Ensure-VisualStudio {
 }
 
 try {
-    Ensure-VisualStudio
+    Measure-CiProvision "toolchain.msvc-sdk" { Ensure-VisualStudio }
 
     $cmakeUri = Expand-NwTemplate -Template ([string]$sources.cmake.url_template) -Version $contract.CMakeVersion
     $cmakeRoot = Join-Path $ToolsRoot ("CMake-{0}" -f $contract.CMakeVersion)
     $cmakeRel = "cmake-$($contract.CMakeVersion)-windows-x86_64\bin\cmake.exe"
-    $cmakeBin = Ensure-ZipTool "CMake" "cmake.exe" "cmake" $contract.CMakeVersion $cmakeUri ([string]$sources.cmake.sha256) $cmakeRoot $cmakeRel "cmake-$($contract.CMakeVersion)-windows-x86_64\bin"
+    $cmakeBin = Measure-CiProvision "toolchain.cmake" { Ensure-ZipTool "CMake" "cmake.exe" "cmake" $contract.CMakeVersion $cmakeUri ([string]$sources.cmake.sha256) $cmakeRoot $cmakeRel "cmake-$($contract.CMakeVersion)-windows-x86_64\bin" }
 
     $ninjaUri = Expand-NwTemplate -Template ([string]$sources.ninja.url_template) -Version $contract.NinjaVersion
     $ninjaRoot = Join-Path $ToolsRoot ("Ninja-{0}" -f $contract.NinjaVersion)
-    $ninjaBin = Ensure-ZipTool "Ninja" "ninja.exe" "ninja" $contract.NinjaVersion $ninjaUri ([string]$sources.ninja.sha256) $ninjaRoot "ninja.exe" "."
+    $ninjaBin = Measure-CiProvision "toolchain.ninja" { Ensure-ZipTool "Ninja" "ninja.exe" "ninja" $contract.NinjaVersion $ninjaUri ([string]$sources.ninja.sha256) $ninjaRoot "ninja.exe" "." }
 
     $llvmBin = $null
     if (-not $SkipLlvm) {
-        $llvmBin = Ensure-Llvm
+        $llvmBin = Measure-CiProvision "toolchain.llvm" { Ensure-Llvm }
     } else {
         Write-Host "[NW-BOOTSTRAP] LLVM provisioning skipped for MSVC-only consumer"
         $provenance.tools["LLVM clang-cl/lld-link"] = [ordered]@{
@@ -459,7 +492,7 @@ try {
 
     $dxcUri = Expand-NwTemplate -Template ([string]$sources.dxc.url_template) -Version $contract.DxcVersion
     $dxcRoot = Join-Path $ToolsRoot ("dxc-{0}" -f $contract.DxcVersion)
-    $dxcBin = Ensure-ZipTool "DXC" "dxc.exe" "dxc" $contract.DxcVersion $dxcUri ([string]$sources.dxc.sha256) $dxcRoot "bin\x64\dxc.exe" "bin\x64"
+    $dxcBin = Measure-CiProvision "toolchain.dxc" { Ensure-ZipTool "DXC" "dxc.exe" "dxc" $contract.DxcVersion $dxcUri ([string]$sources.dxc.sha256) $dxcRoot "bin\x64\dxc.exe" "bin\x64" }
 
     foreach ($path in @($cmakeBin, $ninjaBin, $llvmBin, $dxcBin)) {
         if (-not [string]::IsNullOrWhiteSpace([string]$path)) {

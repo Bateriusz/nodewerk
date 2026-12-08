@@ -1,0 +1,448 @@
+{
+  "scope": "Source-derived geometric/ray and camera witnesses, not original player output or runtime/lighting equivalence. WZ4 float32 serialization decoded; math is continuous double precision.",
+  "model": {
+    "clock": 152917,
+    "clip": {
+      "startBeat": 48,
+      "lengthBeats": 16,
+      "time0": 0,
+      "time1": 1
+    },
+    "geometry": {
+      "size": 32.875,
+      "count": 32,
+      "spacing": 1,
+      "outer": [
+        33,
+        33,
+        33
+      ],
+      "sky": [
+        1024,
+        1024,
+        1024
+      ],
+      "groups": [
+        {
+          "source": "p06/s023",
+          "axis": 1,
+          "sign": 1
+        },
+        {
+          "source": "p06/s024",
+          "axis": 2,
+          "sign": 1
+        },
+        {
+          "source": "p06/s020",
+          "axis": 0,
+          "sign": -1
+        }
+      ]
+    },
+    "field": {
+      "strength": 1,
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "amplitude": 15.02500057220459,
+      "clipStart": 0.07999999821186066,
+      "clipWidth": 0.10500000417232513,
+      "colorWidth": 0.019999999552965164,
+      "storedColorStart": 0,
+      "storedBias": 3.4200000762939453,
+      "color": "#a40074",
+      "textureAmplitude": 1
+    },
+    "camera": {
+      "target": [
+        0,
+        0,
+        0
+      ],
+      "baseRotationTurns": [
+        0,
+        -0.12300000339746475,
+        0
+      ],
+      "zoom": 1.5,
+      "near": 0.125,
+      "far": 1024,
+      "clearColor": "0xff000000"
+    },
+    "material": {
+      "gridFlags": 19,
+      "gridFeatureFlags": 0,
+      "skyFlags": 19,
+      "flatColor": "#000000",
+      "phong": {
+        "flags": 7,
+        "specularExponent": 70.375,
+        "specularEnabled": false,
+        "transparency": 1,
+        "transparencyOrigin": "absent serialized word; declaration default"
+      },
+      "environment": {
+        "index": 0,
+        "features": 0
+      },
+      "ambient": "#042428",
+      "lights": [
+        {
+          "index": 0,
+          "mode": 2,
+          "kind": "point",
+          "shadows": false,
+          "front": {
+            "color": "#ff7412",
+            "amplitude": 1.3049999475479126
+          },
+          "middle": {
+            "color": "#9e3874",
+            "amplitude": 0.03500000014901161
+          },
+          "back": {
+            "color": "#000000",
+            "amplitude": 0
+          },
+          "position": [
+            -0.7749999761581421,
+            -0.9699999690055847,
+            -20.41499900817871
+          ],
+          "directionOfEmission": [
+            -1.3199999332427979,
+            -2.7200000286102295,
+            0
+          ],
+          "range": 84.27499389648438
+        },
+        {
+          "index": 1,
+          "mode": 1,
+          "kind": "directional",
+          "shadows": false,
+          "front": {
+            "color": "#244040",
+            "amplitude": 1
+          },
+          "middle": {
+            "color": "#260000",
+            "amplitude": 1
+          },
+          "back": {
+            "color": "#361000",
+            "amplitude": 1
+          },
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "directionOfEmission": [
+            -1,
+            -0.690000057220459,
+            -0.09000000357627869
+          ],
+          "range": 16
+        }
+      ]
+    },
+    "effects": {
+      "order": [
+        "scene",
+        "SSAO",
+        "Bloom"
+      ],
+      "ssao": {
+        "minOcclude": 0.004000000189989805,
+        "maxOcclude": 0.8019999861717224,
+        "sampleRadius": 0.21000000834465027,
+        "normalThreshold": 0.8530000448226929,
+        "output": 0,
+        "color": "#000000",
+        "quality": 1,
+        "intensity": 1,
+        "intensityOrigin": "absent serialized word; declaration default",
+        "fog": 0
+      },
+      "bloom": {
+        "maskFlags": 1,
+        "highlightColor": "0x00e0e0e0",
+        "maskColor": "0x00ff0000",
+        "maskAmplitude": 1,
+        "maskBias": 0,
+        "useAlpha": false,
+        "useDepth": false,
+        "multiplyScreenColor": false,
+        "grayMaskColor": "0xffffffff",
+        "grayMaskAmplitude": 1,
+        "grayMaskBias": 0,
+        "blurRadius": 48,
+        "blurAmplitude": 48,
+        "bloomColor": "0xffff8030",
+        "bloomAmplitude": 0.8349999785423279,
+        "screenColor": "0xffffffff",
+        "screenAmplitude": 1,
+        "composition": 1,
+        "debug": 0,
+        "preBlurMode": 0,
+        "preBlurOrigin": "absent serialized word; declaration default"
+      }
+    }
+  },
+  "surfaces": {
+    "count": 108,
+    "gridRectangles": 96,
+    "orientedGridFaces": 192,
+    "outerFaces": 6,
+    "skyFaces": 6,
+    "first": {
+      "id": "p06/s023/repeat-0",
+      "axis": 1,
+      "coordinate": -15.5,
+      "half": 16.4375,
+      "normalSign": 0,
+      "material": "sliced"
+    },
+    "last": {
+      "id": "p06/s028/2/1",
+      "axis": 2,
+      "coordinate": 512,
+      "half": 512,
+      "normalSign": -1,
+      "material": "sky"
+    }
+  },
+  "camera": {
+    "ticks": 329144,
+    "keys": 824,
+    "keySpacing": 400,
+    "worldConversion": "reflect X for source left-handed camera to Nodewerk forward-cross-up right basis",
+    "maxPositionError": 0.000054175975354117115,
+    "maxTargetError": 0.000004250333867972245,
+    "maxBasisError": 0.0000044514968816679554,
+    "maxEncodedPositionError": 0.00005421917966152952,
+    "maxEncodedTargetError": 0.0000042726198827836015,
+    "maxEncodedBasisError": 0.0000044841683646682635,
+    "encodedNote": "float32 key/end value and interpolation sensitivity estimate; not actual shader execution",
+    "startTick": 987431,
+    "endTick": 1316575,
+    "projection": {
+      "fov_degrees": 67.38013505195957,
+      "near": 0.125,
+      "far": 1024,
+      "aspect": 1.7777777777777777
+    },
+    "poseSamples": [
+      {
+        "u": 0,
+        "position": [
+          9.884484771259908,
+          -10.28624191511828,
+          -10.136083468006508
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "forward": [
+          -0.5648277012148519,
+          0.5877852522924731,
+          0.5792047696003718
+        ],
+        "up": [
+          0.41037134592809515,
+          0.8090169943749475,
+          -0.4208168975382167
+        ],
+        "right": [
+          0.7159364681181632,
+          0,
+          0.6981654342764975
+        ],
+        "distance": 17.5,
+        "zoom": 1.5,
+        "near": 0.125,
+        "far": 1024
+      },
+      {
+        "u": 0.25,
+        "position": [
+          4.695180323814596,
+          -7.1341364244785925,
+          -13.00203731690467
+        ],
+        "target": [
+          -0.5,
+          0,
+          0
+        ],
+        "forward": [
+          -0.33060238424274707,
+          0.4539904997395468,
+          0.8274023747121153
+        ],
+        "up": [
+          0.16845032843521557,
+          0.8910065241883679,
+          -0.4215825668879484
+        ],
+        "right": [
+          0.928615394220384,
+          0,
+          0.3710437300601116
+        ],
+        "distance": 15.714285714285714,
+        "zoom": 1.5,
+        "near": 0.125,
+        "far": 1024
+      },
+      {
+        "u": 0.5,
+        "position": [
+          -1.1593465841944177,
+          -4.120226591665965,
+          -12.679752335010804
+        ],
+        "target": [
+          -1,
+          0,
+          0
+        ],
+        "forward": [
+          0.011950993814581324,
+          0.3090169943749474,
+          0.9509814251258104
+        ],
+        "up": [
+          -0.003883113279915106,
+          0.9510565162951535,
+          -0.30899259577501464
+        ],
+        "right": [
+          0.9999210444720619,
+          0,
+          -0.012566018538137453
+        ],
+        "distance": 13.333333333333332,
+        "zoom": 1.5,
+        "near": 0.125,
+        "far": 1024
+      },
+      {
+        "u": 0.75,
+        "position": [
+          -5.394086765885804,
+          -1.5643446504023086,
+          -9.076833923484044
+        ],
+        "target": [
+          -1.5,
+          0,
+          0
+        ],
+        "forward": [
+          0.3894086765885804,
+          0.15643446504023087,
+          0.9076833923484043
+        ],
+        "up": [
+          -0.06167627529900067,
+          0.9876883405951378,
+          -0.1437629260889785
+        ],
+        "right": [
+          0.9189977800097083,
+          0,
+          -0.3942627047251968
+        ],
+        "distance": 10,
+        "zoom": 1.5,
+        "near": 0.125,
+        "far": 1024
+      },
+      {
+        "u": 1,
+        "position": [
+          -5.579682340590816,
+          0,
+          -3.490827171382487
+        ],
+        "target": [
+          -2,
+          0,
+          0
+        ],
+        "forward": [
+          0.7159364681181631,
+          0,
+          0.6981654342764975
+        ],
+        "up": [
+          0,
+          1,
+          0
+        ],
+        "right": [
+          0.6981654342764975,
+          0,
+          -0.7159364681181631
+        ],
+        "distance": 5,
+        "zoom": 1.5,
+        "near": 0.125,
+        "far": 1024
+      }
+    ]
+  },
+  "ray": {
+    "origin": [
+      0,
+      0,
+      0
+    ],
+    "direction": [
+      1,
+      0,
+      0
+    ],
+    "u": 0,
+    "candidateCount": 17,
+    "firstCandidate": {
+      "surface": "p06/s020/repeat-15",
+      "t": 0.5,
+      "point": [
+        0.5,
+        0,
+        0
+      ],
+      "normalSign": -1,
+      "status": "finite",
+      "value": 0.5500011444091797,
+      "visible": false,
+      "tinted": false
+    },
+    "firstVisible": {
+      "surface": "p06/s020/repeat-6",
+      "t": 9.5,
+      "point": [
+        9.5,
+        0,
+        0
+      ],
+      "normalSign": -1,
+      "status": "finite",
+      "value": 0.08157900760048342,
+      "visible": true,
+      "tinted": false
+    },
+    "rejectedBeforeFirst": 9,
+    "ties": [
+      "p06/s020/repeat-6"
+    ]
+  }
+}

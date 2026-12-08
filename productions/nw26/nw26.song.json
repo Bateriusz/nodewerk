@@ -1,0 +1,50 @@
+{
+  "format": "nw20.procedural-trajectory-score",
+  "version": 1,
+  "duration_ticks": 10939392,
+  "tick_rate_hz": 48000,
+  "bank_sha256": "53b1bb287d5ed6184801fb11e9f3fd129bb9846a9fbec68167734c1722983d02",
+  "bands": [
+    [
+      65,
+      200
+    ],
+    [
+      200,
+      520
+    ],
+    [
+      520,
+      1350
+    ],
+    [
+      1350,
+      3300
+    ],
+    [
+      3300,
+      6200
+    ],
+    [
+      6200,
+      10500
+    ],
+    [
+      10500,
+      20500
+    ]
+  ],
+  "blocks": [
+    "sopho-b-control-00.json",
+    "sopho-b-control-01.json",
+    "sopho-b-control-02.json",
+    "sopho-b-control-03.json",
+    "sopho-b-control-04.json",
+    "sopho-b-control-05.json",
+    "sopho-b-control-06.json",
+    "sopho-b-control-07.json",
+    "sopho-b-control-08.json",
+    "sopho-b-control-09.json"
+  ],
+  "attribution": "NW-26 procedural adaptation of the approved reference soundtrack."
+}

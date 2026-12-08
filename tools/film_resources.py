@@ -135,7 +135,13 @@ def frame_work(scene):
 
 def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report,box_generator):
     policy_=policy(rendering)
-    require("RGBA32F raster bytes",dispatch.width*dispatch.height*16,min(policy_["max_surface_bytes"],nwp.MAX_BUFFER_BYTES),
+    raster_bytes = dispatch.width * dispatch.height * 16
+    limit = min(policy_["max_surface_bytes"], nwp.MAX_BUFFER_BYTES)
+    if dispatch.composition_output:
+        # The private composition caller has already checked the exact
+        # raster profile. Preserve any explicit authored lower allowance.
+        limit = min(rendering.get("resource_budget", {}).get("max_surface_bytes", raster_bytes), raster_bytes)
+    require("RGBA32F raster bytes", raster_bytes, limit,
             "reduce the actual raster or select a backend/resource budget that holds the surface")
     radius=effects.get("bloom",{}).get("radius",0)
     fields={}
@@ -143,7 +149,11 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     for key,r in recipes.items():
         factor=math.prod(r["parameters"]["counts"]) if r["operator"]=="nw.geom.repeat" else 1
         if r["operator"]=="nw.geom.repeat" and r["children"][0]["operator"] in {"nw.geom.box","nw.geom.sphere"}:factor=1
-        fields[key]=(32 if r["operator"]=="nw.geom.displace" else 1)+factor*sum(fields[c["id"]] for c in r["children"])
+        weight=32 if r["operator"]=="nw.geom.displace" else 1
+        if r["operator"]=="nw.geom.section_loft":
+            import section_loft
+            weight=section_loft.profile(r["parameters"]).work
+        fields[key]=weight+factor*sum(fields[c["id"]] for c in r["children"])
     objects=list(scene.objects.values())
     boxes=list(box_generator(scene,bounds,rendering["epsilon"]))
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.
@@ -236,6 +246,26 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
+    media=scene.film_media
+    media_work={}
+    if media is not None:
+        count=len(media.volumes)
+        segments=4*count+1
+        interval_tests=count
+        density_tests=media.max_cells*count
+        boundary_tests=segments*count
+        # The dispatch counters include actual halo shading samples, every
+        # jittered primary ray and each authored volume probe, not just output pixels.
+        media_rays=report["scene_samples_per_pass"]*report["max_scene_passes"]*rendering["samples"]
+        steps+=rendering["samples"]*(interval_tests+boundary_tests+density_tests)
+        media_work={
+            "media_rays":media_rays,
+            "media_interval_tests":media_rays*interval_tests,
+            "media_boundary_tests":media_rays*boundary_tests,
+            "media_density_tests":media_rays*density_tests,
+            "media_cell_steps":media_rays*media.max_cells,
+            "media_scene_bytes":media.size,
+        }
     steps=max(steps,history_work)
     require("worst pixel traversal iterations",steps,policy_["max_pixel_iterations"],
             "partition distant geometry, reduce active ray work, or select a measured max_pixel_iterations")
@@ -248,6 +278,12 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     unique_tracks.update(t.keys for shot in scene.shots for t in (shot.position_track,shot.target_track) if t)
     extra=4*len(scene.film_resets)+BRANCH.size*max(0,2*len(scene.lights)-1)+SHOT.size*len(scene.shots)+LIGHT.size*len(scene.lights)+EMITTER.size*len(emitters)+VELOCITY.size*sum(e.count for e in emitters)+WINDOW.size*sum(len(w) for w in [*enabled.values(),*lights.values()] if w)
     size=extra+HEADER.size+OBJECT.size*len(objects)+FIELD.size*len({o.geometry for o in objects})+MATERIAL.size*len(scene.materials)+BRANCH.size*(2*len(objects)-1)+KEY.size*sum(map(len,unique_tracks))
+    from film_heightfield import scalar_map_tail_size
+    surfaces=getattr(scene,"film_surfaces",None)
+    partition=surfaces.get("partition") if surfaces else None
+    size+=scalar_map_tail_size(surfaces,directory=partition is not None)
+    if partition: size+=partition.table_bytes
+    if media is not None: size+=media.size
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices
@@ -284,4 +320,4 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
-                dispatch_shading_samples=samples,**cache)
+                dispatch_shading_samples=samples,**cache,**media_work)

@@ -1,25 +1,74 @@
-"""Profile an existing Python proof CLI, without changing product/toolchain flags or subprocess output."""
-import json
+"""Profile an existing Python CLI or external command without changing its flags."""
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import runpy
 import subprocess
 import sys
-import time
 from unittest.mock import patch
 
-def main():
-    script=Path(sys.argv[1]).resolve();sys.argv=sys.argv[1:];sys.path.insert(0,str(script.parent))
-    out=Path(os.environ["RUNNER_TEMP"])/"ci-profile";out.mkdir(exist_ok=True)
-    record=out/(script.stem+"-"+str(os.getpid())+".jsonl");original=subprocess.run
-    def traced(*args,**kwargs):
-        command=kwargs.get("args",args[0] if args else ())
-        name=Path(str(command[0])).stem.lower() if isinstance(command,(list,tuple)) and command else "external"
-        if name=="cmake":name="cmake-build-link" if "--build" in command else "cmake-configure"
-        if "--film-capture" in command:name="warp-readback"
-        start=time.monotonic()
-        try:return original(*args,**kwargs)
-        finally:
-            with record.open("a",encoding="utf-8") as f:print(json.dumps({"stage":name,"seconds":round(time.monotonic()-start,4)}),file=f)
-    with patch.object(subprocess,"run",traced):runpy.run_path(str(script),run_name="__main__")
-if __name__=="__main__":main()
+# Import the same recorder as the tools executing inside run_path.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ci.profiling import has_recorder, label, record_to, stage
+
+
+def subprocess_stage(command):
+    if not isinstance(command, (list, tuple)) or not command:
+        return "external"
+    name = PureWindowsPath(str(command[0])).stem.lower()
+    if name == "cmake":
+        return "cmake-build-link" if "--build" in command else "cmake-configure"
+    if "--film-capture" in command:
+        return "warp-readback"
+    return name if re.fullmatch(r"[a-z0-9][a-z0-9_.+-]{0,127}", name) else "external"
+
+
+def main(args):
+    out = Path(os.environ["RUNNER_TEMP"]) / "ci-profile"
+    if args and args[0] == "--exec":
+        if len(args) < 3:
+            raise ValueError("missing stage or external command to profile")
+        target = label(args[1])
+        with record_to(out / f"{target}-{os.getpid()}.jsonl"), stage(target, kind="command") as row:
+            result = subprocess.run(args[2:], check=False)
+            row["returncode"] = result.returncode
+            if result.returncode:
+                row["status"] = "nonzero"
+            return result.returncode
+
+    script = Path(args[0]).resolve()
+    target = label(script.stem)
+    sys.argv = [str(script), *args[1:]]
+    sys.path.insert(0, str(script.parent))
+    original = subprocess.run
+
+    def traced(*argv, **kwargs):
+        # Ordinary worker threads have no recorder context. The enclosing
+        # logical proof measures their time without changing child results.
+        if not has_recorder():
+            return original(*argv, **kwargs)
+        command = kwargs.get("args", argv[0] if argv else ())
+        with stage(subprocess_stage(command), kind="subprocess") as row:
+            result = original(*argv, **kwargs)
+            row["returncode"] = result.returncode
+            if result.returncode:
+                row["status"] = "nonzero"
+            return result
+
+    with record_to(out / f"{target}-{os.getpid()}.jsonl"), stage(target, kind="command") as row:
+        with patch.object(subprocess, "run", traced):
+            try:
+                runpy.run_path(str(script), run_name="__main__")
+            except SystemExit as exc:
+                # A proof may deliberately produce a qualified report with exit 2.
+                # Preserve the caller's existing policy; the profiler is not a gate.
+                row["returncode"] = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
+                if row["returncode"]:
+                    row["status"] = "nonzero"
+                raise
+            row["returncode"] = 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -84,6 +84,7 @@
         "inspection",
         "native",
         "work_graphs",
+        "reconstruction",
         "release"
       ],
       "provisioned_windows_lanes": 4,
@@ -129,6 +130,7 @@
         "inspection",
         "native",
         "work_graphs",
+        "reconstruction",
         "release"
       ],
       "provisioned_windows_lanes": 4,
@@ -142,7 +144,853 @@
       ]
     }
   },
-  "hosted_observations": [],
+  "hosted_observations": [
+    {
+      "key": "nw14a-r10-historical-reference",
+      "purpose": "Qualified historical sample with pre-NW-15–17 workload; not a matched comparison to the NW-18 baseline.",
+      "cache": "portable-download-hit-all-four-provisioned-lanes",
+      "selected_groups": "comprehensive",
+      "tested_source": "1e462645f0491acac4e726173aa00eca1c5993d0",
+      "tested_tree": "3cc307e745a8d7dad419d6fa5455668f0bfc53f5",
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46311449528",
+      "run_id": 46311449528,
+      "trigger": "pull_request",
+      "head": "bcd07f8ded8b735a3d08b26cf1bca73670def2c8",
+      "attempt": 1,
+      "readiness": {
+        "gpu": {
+          "consumer": "gpu-runtime",
+          "consumer_started": "2026-11-29T21:27:07Z",
+          "consumer_finished": "2026-11-29T21:27:46Z",
+          "last_marker_to_consumer_start_seconds": 25.0,
+          "required_roles": {
+            "gpu": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-11-29T21:26:16Z",
+              "producer_finished": "2026-11-29T21:35:28Z",
+              "marker_to_consumer_start_seconds": 51.0,
+              "producer_end_minus_consumer_start_seconds": 501.0
+            },
+            "canonical": {
+              "producer": "windows-production",
+              "marker_finished": "2026-11-29T21:26:42Z",
+              "producer_finished": "2026-11-29T21:30:29Z",
+              "marker_to_consumer_start_seconds": 25.0,
+              "producer_end_minus_consumer_start_seconds": 202.0
+            }
+          }
+        },
+        "generated": {
+          "consumer": "generated-runtime",
+          "consumer_started": "2026-11-29T21:35:35Z",
+          "consumer_finished": "2026-11-29T21:36:23Z",
+          "last_marker_to_consumer_start_seconds": 44.0,
+          "required_roles": {
+            "generated": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-11-29T21:34:51Z",
+              "producer_finished": "2026-11-29T21:35:28Z",
+              "marker_to_consumer_start_seconds": 44.0,
+              "producer_end_minus_consumer_start_seconds": -7.0
+            }
+          }
+        }
+      },
+      "skipped_jobs": [
+        "Build immutable validation bundle (${{ matrix.experiment }})",
+        "Exercise downloaded CI validation artifacts (${{ matrix.slug }})"
+      ],
+      "first_job_queue_seconds": 31.0,
+      "elapsed_seconds": 1058.0,
+      "longest_job_seconds": 982.0,
+      "runner_minutes": 87.48,
+      "created_at": "2026-11-29T21:18:58Z",
+      "first_job_started": "2026-11-29T21:19:29Z",
+      "last_job_finished": "2026-11-29T21:36:36Z",
+      "job_seconds": {
+        "plan": 7.0,
+        "cpu-reference": 40.0,
+        "windows-authoring": 829.0,
+        "windows-production": 651.0,
+        "portable-contracts": 290.0,
+        "windows-film": 982.0,
+        "generated-ready": 955.0,
+        "windows-native-proofs": 950.0,
+        "gpu-ready": 447.0,
+        "gpu-runtime": 39.0,
+        "generated-runtime": 48.0,
+        "ci-verdict": 11.0
+      },
+      "successful_step_counts": {
+        "plan": 7,
+        "cpu-reference": 15,
+        "windows-authoring": 43,
+        "windows-production": 27,
+        "portable-contracts": 27,
+        "windows-film": 27,
+        "generated-ready": 9,
+        "windows-native-proofs": 42,
+        "gpu-ready": 9,
+        "gpu-runtime": 17,
+        "generated-runtime": 13,
+        "ci-verdict": 12
+      },
+      "job_labels": {
+        "plan": [
+          "ubuntu-latest"
+        ],
+        "cpu-reference": [
+          "ubuntu-latest"
+        ],
+        "windows-authoring": [
+          "windows-2025"
+        ],
+        "windows-production": [
+          "windows-2025"
+        ],
+        "portable-contracts": [
+          "ubuntu-latest"
+        ],
+        "windows-film": [
+          "windows-2025"
+        ],
+        "generated-ready": [
+          "ubuntu-latest"
+        ],
+        "windows-native-proofs": [
+          "windows-2025"
+        ],
+        "gpu-ready": [
+          "ubuntu-latest"
+        ],
+        "gpu-runtime": [
+          "windows-2025"
+        ],
+        "generated-runtime": [
+          "windows-2025"
+        ],
+        "ci-verdict": [
+          "ubuntu-latest"
+        ]
+      }
+    },
+    {
+      "key": "nw18-pre-change-comprehensive-pr",
+      "purpose": "Exact pre-NW-18 main tree, checked by the successful synthetic merge of PR #64. PR cohort only; push/scheduled runs are reported separately.",
+      "cache": "portable-download-hit-all-four-provisioned-lanes",
+      "runner_image": "windows-2025-vs2026",
+      "image_version": "20261123.321.1",
+      "selected_groups": "comprehensive",
+      "production_targets": [
+        "nw14.hotel_corridor.native",
+        "detail.latchkey",
+        "detail.umbra",
+        "nw15.latchkey",
+        "nw15.umbra",
+        "scale.latchkey",
+        "scale.umbra"
+      ],
+      "key_stages_seconds": {
+        "windows_authoring": {
+          "provisioning": 293,
+          "reconstruction_build": 136,
+          "studio_real_integration": 370,
+          "geometry_exports": 131
+        },
+        "windows_production": {
+          "provisioning": 253,
+          "native_independent_productions": 670,
+          "native_1440p_readback": 64
+        },
+        "windows_film": {
+          "provisioning": 297,
+          "capability_receipt_wait": 151,
+          "film_warp_proof": 588
+        },
+        "windows_native_proofs": {
+          "provisioning": 326,
+          "reported_harness_behaviour": 118,
+          "concrete_build_checks": 200,
+          "generated_runtime_input_build": 331
+        },
+        "portable": {
+          "full_pytest": 476
+        }
+      },
+      "existing_profile_artifacts": {
+        "film": {
+          "id": 15479900132,
+          "wall_seconds": 588,
+          "configure_count": 36,
+          "configure_seconds": 27.58,
+          "link_count": 36,
+          "link_seconds": 447.329,
+          "dxc_count": 100,
+          "dxc_seconds": 13.984,
+          "readback_count": 49,
+          "readback_seconds": 55.421,
+          "cpp_reference_seconds": 27.828
+        },
+        "native_production": {
+          "id": 15479950369,
+          "wall_seconds": 670,
+          "configure_count": 56,
+          "configure_seconds": 38.516,
+          "link_count": 56,
+          "link_seconds": 548.046,
+          "dxc_count": 272,
+          "dxc_seconds": 23.994
+        },
+        "authoring": {
+          "id": 15479484555
+        }
+      },
+      "observed_proof_inventory": {
+        "native_targets": 7,
+        "independent_native_exports_per_target": 4,
+        "pe_links_per_export": 2,
+        "film_common_fixed_frames": 15,
+        "film_dxr_fixed_frames": 15,
+        "film_common_and_dxr_history_controls": true,
+        "windows_reconstruction": {
+          "linked_optional_modes": ["dlss-quality", "dlaa"],
+          "required_missing_vendor_runtime_negative_modes": ["dlss-quality", "dlaa"],
+          "native_song_and_presentation_cue_identity_compared": true,
+          "native_full_hd_warp_capture": true,
+          "physical_gpu_or_nvidia_inference": false
+        },
+        "work_graphs_experiment_hosted_only": true,
+        "physical_validation_selected": false
+      },
+      "tested_source": "67ad630c77e0efbab5d6161f9016e048e723b403",
+      "tested_tree": "016ee446c866d03a5a9f9fdec39fb2d1a5684650",
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46628524770",
+      "run_id": 46628524770,
+      "trigger": "pull_request",
+      "head": "626529df5302ba34c69a0f478fbd8ee814ff8817",
+      "attempt": 1,
+      "readiness": {
+        "gpu": {
+          "consumer": "gpu-runtime",
+          "consumer_started": "2026-12-01T10:46:45Z",
+          "consumer_finished": "2026-12-01T10:47:35Z",
+          "last_marker_to_consumer_start_seconds": 22.0,
+          "required_roles": {
+            "gpu": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T10:46:23Z",
+              "producer_finished": "2026-12-01T10:58:10Z",
+              "marker_to_consumer_start_seconds": 22.0,
+              "producer_end_minus_consumer_start_seconds": 685.0
+            },
+            "canonical": {
+              "producer": "windows-production",
+              "marker_finished": "2026-12-01T10:44:53Z",
+              "producer_finished": "2026-12-01T10:58:31Z",
+              "marker_to_consumer_start_seconds": 112.0,
+              "producer_end_minus_consumer_start_seconds": 706.0
+            }
+          }
+        },
+        "generated": {
+          "consumer": "generated-runtime",
+          "consumer_started": "2026-12-01T10:57:50Z",
+          "consumer_finished": "2026-12-01T10:58:29Z",
+          "last_marker_to_consumer_start_seconds": 28.0,
+          "required_roles": {
+            "generated": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T10:57:22Z",
+              "producer_finished": "2026-12-01T10:58:10Z",
+              "marker_to_consumer_start_seconds": 28.0,
+              "producer_end_minus_consumer_start_seconds": 20.0
+            }
+          }
+        }
+      },
+      "skipped_jobs": [
+        "Build immutable validation bundle (${{ matrix.experiment }})",
+        "Exercise downloaded CI validation artifacts (${{ matrix.slug }})"
+      ],
+      "first_job_queue_seconds": 31.0,
+      "elapsed_seconds": 1328.0,
+      "longest_job_seconds": 1272.0,
+      "runner_minutes": 117.47,
+      "created_at": "2026-12-01T10:38:00Z",
+      "first_job_started": "2026-12-01T10:38:31Z",
+      "last_job_finished": "2026-12-01T11:00:08Z",
+      "job_seconds": {
+        "plan": 5.0,
+        "windows-authoring": 1272.0,
+        "windows-film": 1097.0,
+        "generated-ready": 1149.0,
+        "windows-production": 1189.0,
+        "gpu-ready": 485.0,
+        "windows-native-proofs": 1172.0,
+        "portable-contracts": 539.0,
+        "cpu-reference": 35.0,
+        "gpu-runtime": 50.0,
+        "generated-runtime": 39.0,
+        "ci-verdict": 16.0
+      },
+      "successful_step_counts": {
+        "plan": 7,
+        "windows-authoring": 47,
+        "windows-film": 27,
+        "generated-ready": 9,
+        "windows-production": 30,
+        "gpu-ready": 9,
+        "windows-native-proofs": 42,
+        "portable-contracts": 27,
+        "cpu-reference": 15,
+        "gpu-runtime": 17,
+        "generated-runtime": 13,
+        "ci-verdict": 12
+      },
+      "job_labels": {
+        "plan": [
+          "ubuntu-latest"
+        ],
+        "windows-authoring": [
+          "windows-2025"
+        ],
+        "windows-film": [
+          "windows-2025"
+        ],
+        "generated-ready": [
+          "ubuntu-latest"
+        ],
+        "windows-production": [
+          "windows-2025"
+        ],
+        "gpu-ready": [
+          "ubuntu-latest"
+        ],
+        "windows-native-proofs": [
+          "windows-2025"
+        ],
+        "portable-contracts": [
+          "ubuntu-latest"
+        ],
+        "cpu-reference": [
+          "ubuntu-latest"
+        ],
+        "gpu-runtime": [
+          "windows-2025"
+        ],
+        "generated-runtime": [
+          "windows-2025"
+        ],
+        "ci-verdict": [
+          "ubuntu-latest"
+        ]
+      }
+    },
+    {
+      "key": "nw18-pre-change-comprehensive-main-push",
+      "purpose": "Qualified exact-main push baseline. Separate cohort from the same-tree synthetic PR run.",
+      "cache": "portable-download-hit-all-four-provisioned-lanes",
+      "runner_image": "windows-2025-vs2026",
+      "image_version": "20261123.321.1",
+      "selected_groups": "comprehensive",
+      "production_targets": [
+        "nw14.hotel_corridor.native",
+        "detail.latchkey",
+        "detail.umbra",
+        "nw15.latchkey",
+        "nw15.umbra",
+        "scale.latchkey",
+        "scale.umbra"
+      ],
+      "key_stages_seconds": {
+        "windows_authoring": {
+          "provisioning": 284,
+          "reconstruction_build": 100,
+          "studio_real_integration": 315,
+          "geometry_exports": 106
+        },
+        "windows_production": {
+          "provisioning": 284,
+          "native_independent_productions": 804
+        },
+        "windows_film": {
+          "provisioning": 297,
+          "film_warp_proof": 744
+        },
+        "windows_native_proofs": {
+          "provisioning": 267,
+          "concrete_build_checks": 160,
+          "generated_runtime_input_build": 241
+        },
+        "portable": {
+          "full_pytest": 372
+        }
+      },
+      "tested_source": "35f051e9834ad62c67a01ba289131bb1e113bb6d",
+      "tested_tree": "016ee446c866d03a5a9f9fdec39fb2d1a5684650",
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46632284896",
+      "run_id": 46632284896,
+      "trigger": "push",
+      "head": "35f051e9834ad62c67a01ba289131bb1e113bb6d",
+      "attempt": 1,
+      "readiness": {
+        "gpu": {
+          "consumer": "gpu-runtime",
+          "consumer_started": "2026-12-01T11:08:36Z",
+          "consumer_finished": "2026-12-01T11:09:26Z",
+          "last_marker_to_consumer_start_seconds": 31.0,
+          "required_roles": {
+            "gpu": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T11:07:29Z",
+              "producer_finished": "2026-12-01T11:16:06Z",
+              "marker_to_consumer_start_seconds": 67.0,
+              "producer_end_minus_consumer_start_seconds": 450.0
+            },
+            "canonical": {
+              "producer": "windows-production",
+              "marker_finished": "2026-12-01T11:08:05Z",
+              "producer_finished": "2026-12-01T11:24:20Z",
+              "marker_to_consumer_start_seconds": 31.0,
+              "producer_end_minus_consumer_start_seconds": 944.0
+            }
+          }
+        },
+        "generated": {
+          "consumer": "generated-runtime",
+          "consumer_started": "2026-12-01T11:16:30Z",
+          "consumer_finished": "2026-12-01T11:17:15Z",
+          "last_marker_to_consumer_start_seconds": 59.0,
+          "required_roles": {
+            "generated": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T11:15:31Z",
+              "producer_finished": "2026-12-01T11:16:06Z",
+              "marker_to_consumer_start_seconds": 59.0,
+              "producer_end_minus_consumer_start_seconds": -24.0
+            }
+          }
+        }
+      },
+      "skipped_jobs": [
+        "Build immutable validation bundle (${{ matrix.experiment }})",
+        "Exercise downloaded CI validation artifacts (${{ matrix.slug }})"
+      ],
+      "first_job_queue_seconds": 2.0,
+      "elapsed_seconds": 1416.0,
+      "longest_job_seconds": 1393.0,
+      "runner_minutes": 109.0,
+      "created_at": "2026-12-01T11:00:54Z",
+      "first_job_started": "2026-12-01T11:00:56Z",
+      "last_job_finished": "2026-12-01T11:24:30Z",
+      "job_seconds": {
+        "plan": 9.0,
+        "portable-contracts": 421.0,
+        "windows-authoring": 1131.0,
+        "windows-production": 1393.0,
+        "windows-film": 1178.0,
+        "windows-native-proofs": 899.0,
+        "cpu-reference": 40.0,
+        "gpu-ready": 446.0,
+        "generated-ready": 920.0,
+        "gpu-runtime": 50.0,
+        "generated-runtime": 45.0,
+        "ci-verdict": 8.0
+      },
+      "successful_step_counts": {
+        "plan": 7,
+        "portable-contracts": 27,
+        "windows-authoring": 47,
+        "windows-production": 29,
+        "windows-film": 27,
+        "windows-native-proofs": 42,
+        "cpu-reference": 15,
+        "gpu-ready": 9,
+        "generated-ready": 9,
+        "gpu-runtime": 17,
+        "generated-runtime": 13,
+        "ci-verdict": 12
+      },
+      "job_labels": {
+        "plan": [
+          "ubuntu-latest"
+        ],
+        "portable-contracts": [
+          "ubuntu-latest"
+        ],
+        "windows-authoring": [
+          "windows-2025"
+        ],
+        "windows-production": [
+          "windows-2025"
+        ],
+        "windows-film": [
+          "windows-2025"
+        ],
+        "windows-native-proofs": [
+          "windows-2025"
+        ],
+        "cpu-reference": [
+          "ubuntu-latest"
+        ],
+        "gpu-ready": [
+          "ubuntu-latest"
+        ],
+        "generated-ready": [
+          "ubuntu-latest"
+        ],
+        "gpu-runtime": [
+          "windows-2025"
+        ],
+        "generated-runtime": [
+          "windows-2025"
+        ],
+        "ci-verdict": [
+          "ubuntu-latest"
+        ]
+      }
+    },
+    {
+      "key": "nw18-r7-matched-manual-workers-1",
+      "purpose": "Exact R7 comprehensive manual comparison, 1 outer worker in both native production and film; one paired observation, not an isolated single-lane experiment or a final qualification.",
+      "comparison": "nw18-r7-matched-hosted-export-worker-pair",
+      "cache": "four-verified-warm-portable-downloads-in-each-of-film-and-production",
+      "runner_image": "windows-2025-vs2026",
+      "image_version": "20261123.321.1",
+      "runner_image_verified_lanes": [
+        "windows-film",
+        "windows-production"
+      ],
+      "selected_groups": "comprehensive",
+      "production_targets": 7,
+      "plan_id": "51a31991aeb6e2bea3c34e47b246dda76e18301a565bcc3802006f836c35fa21",
+      "inputs": {
+        "native_production_workers": "1",
+        "film_build_workers": "1"
+      },
+      "measured_proofs": {
+        "native": {
+          "root_elapsed_seconds": 1096.984,
+          "proof_links": 56,
+          "pinned_helper_links": 1,
+          "dxc_processes": 272,
+          "warp_readbacks": 0
+        },
+        "film": {
+          "root_elapsed_seconds": 597.547,
+          "proof_links": 36,
+          "pinned_helper_links": 1,
+          "dxc_processes": 100,
+          "warp_readbacks": 49
+        }
+      },
+      "artifact_zip_sha256": {
+        "native-evidence": "883747b8ec23a5fa8aee092c06f8b59bc0a3a5a82bf0388efcea871a0c24649a",
+        "native-profile": "b37437c2c544793556bba15d03b4d3edbb5b0c8f17ecfa03ba3544ce18e1af2c",
+        "film-offline-evidence": "08f0b18e1239a8538a95b8d0f03fefac401f93cec9f103cc7eba786c97615fa2",
+        "film-profile": "cc323c3a2ecbc6327b11a0f6f1df403469710d8586e27c2e787cb021f89719c5",
+        "film-warp": "66ae5fcc4fa10a87b8a818d100724509ffb20edeb54f48301ecc9d2b5b72af45"
+      },
+      "tested_source": "41402cb91ff309ff0fb88a5af071121d5eadcba6",
+      "tested_tree": "9252fa7b0e72bbe262c90a3443f60c25190afad0",
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46651675478",
+      "run_id": 46651675478,
+      "trigger": "workflow_dispatch",
+      "head": "41402cb91ff309ff0fb88a5af071121d5eadcba6",
+      "attempt": 1,
+      "readiness": {
+        "gpu": {
+          "consumer": "gpu-runtime",
+          "consumer_started": "2026-12-01T13:07:57Z",
+          "consumer_finished": "2026-12-01T13:08:51Z",
+          "last_marker_to_consumer_start_seconds": 27.0,
+          "required_roles": {
+            "gpu": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T13:06:22Z",
+              "producer_finished": "2026-12-01T13:15:24Z",
+              "marker_to_consumer_start_seconds": 95.0,
+              "producer_end_minus_consumer_start_seconds": 447.0
+            },
+            "canonical": {
+              "producer": "windows-production",
+              "marker_finished": "2026-12-01T13:07:30Z",
+              "producer_finished": "2026-12-01T13:29:32Z",
+              "marker_to_consumer_start_seconds": 27.0,
+              "producer_end_minus_consumer_start_seconds": 1295.0
+            }
+          }
+        },
+        "generated": {
+          "consumer": "generated-runtime",
+          "consumer_started": "2026-12-01T13:11:51Z",
+          "consumer_finished": "2026-12-01T13:12:34Z",
+          "last_marker_to_consumer_start_seconds": 56.0,
+          "required_roles": {
+            "generated": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T13:10:55Z",
+              "producer_finished": "2026-12-01T13:15:24Z",
+              "marker_to_consumer_start_seconds": 56.0,
+              "producer_end_minus_consumer_start_seconds": 213.0
+            }
+          }
+        }
+      },
+      "skipped_jobs": [
+        "Build immutable validation bundle (${{ matrix.experiment }})",
+        "Exercise downloaded CI validation artifacts (${{ matrix.slug }})"
+      ],
+      "first_job_queue_seconds": 4.0,
+      "elapsed_seconds": 1819.0,
+      "longest_job_seconds": 1791.0,
+      "runner_minutes": 117.82,
+      "runner_seconds": 7069,
+      "created_at": "2026-12-01T12:59:28Z",
+      "first_job_started": "2026-12-01T12:59:32Z",
+      "last_job_finished": "2026-12-01T13:29:47Z",
+      "job_seconds": {
+        "plan": 7.0,
+        "gpu-ready": 493.0,
+        "windows-authoring": 1334.0,
+        "windows-film": 1052.0,
+        "windows-production": 1791.0,
+        "windows-native-proofs": 943.0,
+        "portable-contracts": 571.0,
+        "cpu-reference": 43.0,
+        "generated-ready": 726.0,
+        "gpu-runtime": 54.0,
+        "generated-runtime": 43.0,
+        "ci-verdict": 12.0
+      },
+      "successful_step_counts": {
+        "plan": 7,
+        "gpu-ready": 9,
+        "windows-authoring": 47,
+        "windows-film": 27,
+        "windows-production": 29,
+        "windows-native-proofs": 42,
+        "portable-contracts": 27,
+        "cpu-reference": 15,
+        "generated-ready": 9,
+        "gpu-runtime": 17,
+        "generated-runtime": 13,
+        "ci-verdict": 12
+      },
+      "job_labels": {
+        "plan": [
+          "ubuntu-latest"
+        ],
+        "gpu-ready": [
+          "ubuntu-latest"
+        ],
+        "windows-authoring": [
+          "windows-2025"
+        ],
+        "windows-film": [
+          "windows-2025"
+        ],
+        "windows-production": [
+          "windows-2025"
+        ],
+        "windows-native-proofs": [
+          "windows-2025"
+        ],
+        "portable-contracts": [
+          "ubuntu-latest"
+        ],
+        "cpu-reference": [
+          "ubuntu-latest"
+        ],
+        "generated-ready": [
+          "ubuntu-latest"
+        ],
+        "gpu-runtime": [
+          "windows-2025"
+        ],
+        "generated-runtime": [
+          "windows-2025"
+        ],
+        "ci-verdict": [
+          "ubuntu-latest"
+        ]
+      },
+      "hosted_film_warp_artifact_id": 15490383822
+    },
+    {
+      "key": "nw18-r7-matched-manual-workers-2",
+      "purpose": "Measured NW-18 comprehensive reference: exact R7 with two outer workers in both native production and film. One paired observation, not an isolated single-lane experiment, numeric acceptance limit, or qualification of another configuration.",
+      "comparison": "nw18-r7-matched-hosted-export-worker-pair",
+      "cache": "four-verified-warm-portable-downloads-in-each-of-film-and-production",
+      "runner_image": "windows-2025-vs2026",
+      "image_version": "20261123.321.1",
+      "runner_image_verified_lanes": [
+        "windows-film",
+        "windows-production"
+      ],
+      "selected_groups": "comprehensive",
+      "production_targets": 7,
+      "plan_id": "51a31991aeb6e2bea3c34e47b246dda76e18301a565bcc3802006f836c35fa21",
+      "inputs": {
+        "native_production_workers": "2",
+        "film_build_workers": "2"
+      },
+      "measured_proofs": {
+        "native": {
+          "root_elapsed_seconds": 646.734,
+          "proof_links": 56,
+          "pinned_helper_links": 1,
+          "dxc_processes": 272,
+          "warp_readbacks": 0
+        },
+        "film": {
+          "root_elapsed_seconds": 710.421,
+          "proof_links": 36,
+          "pinned_helper_links": 1,
+          "dxc_processes": 100,
+          "warp_readbacks": 49
+        }
+      },
+      "artifact_zip_sha256": {
+        "native-evidence": "aaece763396907425053dacb7eb092e044bf250ad5b6cd87a18a0515856ea70f",
+        "native-profile": "5566c06d5566807a98a680131a07383d1297122c8587da7d4ce2ae4b1795f78e",
+        "film-offline-evidence": "6a9ecd75f6ea95f0744f5ac6160e97f717ad66eab54c0efcdf58ebc618d51ca4",
+        "film-profile": "b6bdcbb6480e067ca4ca8e28f458c8ca96001c3890c7c638027d1c3993c01a21",
+        "film-warp": "580ccc66289f897702671c8b97eb1b962911bdbcfe1ed767b563db536db0ca9f"
+      },
+      "tested_source": "41402cb91ff309ff0fb88a5af071121d5eadcba6",
+      "tested_tree": "9252fa7b0e72bbe262c90a3443f60c25190afad0",
+      "run": "https://github.com/Bateriusz/nodewerk/actions/runs/46651681181",
+      "run_id": 46651681181,
+      "trigger": "workflow_dispatch",
+      "head": "41402cb91ff309ff0fb88a5af071121d5eadcba6",
+      "attempt": 1,
+      "readiness": {
+        "gpu": {
+          "consumer": "gpu-runtime",
+          "consumer_started": "2026-12-01T13:06:40Z",
+          "consumer_finished": "2026-12-01T13:07:27Z",
+          "last_marker_to_consumer_start_seconds": 24.0,
+          "required_roles": {
+            "gpu": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T13:06:16Z",
+              "producer_finished": "2026-12-01T13:14:58Z",
+              "marker_to_consumer_start_seconds": 24.0,
+              "producer_end_minus_consumer_start_seconds": 498.0
+            },
+            "canonical": {
+              "producer": "windows-production",
+              "marker_finished": "2026-12-01T13:05:45Z",
+              "producer_finished": "2026-12-01T13:19:02Z",
+              "marker_to_consumer_start_seconds": 55.0,
+              "producer_end_minus_consumer_start_seconds": 742.0
+            }
+          }
+        },
+        "generated": {
+          "consumer": "generated-runtime",
+          "consumer_started": "2026-12-01T13:10:49Z",
+          "consumer_finished": "2026-12-01T13:11:29Z",
+          "last_marker_to_consumer_start_seconds": 12.0,
+          "required_roles": {
+            "generated": {
+              "producer": "windows-native-proofs",
+              "marker_finished": "2026-12-01T13:10:37Z",
+              "producer_finished": "2026-12-01T13:14:58Z",
+              "marker_to_consumer_start_seconds": 12.0,
+              "producer_end_minus_consumer_start_seconds": 249.0
+            }
+          }
+        }
+      },
+      "skipped_jobs": [
+        "Build immutable validation bundle (${{ matrix.experiment }})",
+        "Exercise downloaded CI validation artifacts (${{ matrix.slug }})"
+      ],
+      "first_job_queue_seconds": 4.0,
+      "elapsed_seconds": 1196.0,
+      "longest_job_seconds": 1158.0,
+      "runner_minutes": 98.27,
+      "runner_seconds": 5896,
+      "created_at": "2026-12-01T12:59:30Z",
+      "first_job_started": "2026-12-01T12:59:34Z",
+      "last_job_finished": "2026-12-01T13:19:26Z",
+      "job_seconds": {
+        "plan": 7.0,
+        "portable-contracts": 350.0,
+        "windows-native-proofs": 914.0,
+        "gpu-ready": 414.0,
+        "cpu-reference": 45.0,
+        "windows-film": 1130.0,
+        "windows-authoring": 1108.0,
+        "windows-production": 1158.0,
+        "generated-ready": 662.0,
+        "gpu-runtime": 47.0,
+        "generated-runtime": 40.0,
+        "ci-verdict": 21.0
+      },
+      "successful_step_counts": {
+        "plan": 7,
+        "portable-contracts": 27,
+        "windows-native-proofs": 42,
+        "gpu-ready": 9,
+        "cpu-reference": 15,
+        "windows-film": 27,
+        "windows-authoring": 47,
+        "windows-production": 29,
+        "generated-ready": 9,
+        "gpu-runtime": 17,
+        "generated-runtime": 13,
+        "ci-verdict": 12
+      },
+      "job_labels": {
+        "plan": [
+          "ubuntu-latest"
+        ],
+        "portable-contracts": [
+          "ubuntu-latest"
+        ],
+        "windows-native-proofs": [
+          "windows-2025"
+        ],
+        "gpu-ready": [
+          "ubuntu-latest"
+        ],
+        "cpu-reference": [
+          "ubuntu-latest"
+        ],
+        "windows-film": [
+          "windows-2025"
+        ],
+        "windows-authoring": [
+          "windows-2025"
+        ],
+        "windows-production": [
+          "windows-2025"
+        ],
+        "generated-ready": [
+          "ubuntu-latest"
+        ],
+        "gpu-runtime": [
+          "windows-2025"
+        ],
+        "generated-runtime": [
+          "windows-2025"
+        ],
+        "ci-verdict": [
+          "ubuntu-latest"
+        ]
+      },
+      "hosted_film_warp_artifact_id": 15492187061
+    }
+  ],
+  "nw18_measured_reference": {
+    "observation_key": "nw18-r7-matched-manual-workers-2",
+    "run_id": 46651681181,
+    "attempt": 1,
+    "policy": "Measured reference only. The previous 15-minute wall and 70-runner-minute planning goals are retired as acceptance limits. Evaluate justified improvements on like-for-like hosted runs with equivalent proof coverage."
+  },
   "warning": "Planned setup counts and arithmetic estimates are not hosted observations. Compare successfully qualified like-for-like runs, preserve exact source/attempt and record cache and queue state.",
   "historical_incomplete_experiments": [
     {

@@ -1,5 +1,6 @@
 #include "package_loader.h"
 #include "package_player.h"
+#include "nw13/inline_ray_prebuild.h"
 #include "nw13/inline_ray_root.h"
 
 #include <algorithm>
@@ -17,8 +18,35 @@ struct RootRecorder {
     }
 };
 
+struct TopInputs {
+    std::uint64_t InstanceDescs = 0u;
+    unsigned NumDescs = 1u;
+};
+
+struct PrebuildInfo {
+    std::uint64_t ResultDataMaxSizeInBytes = 0u;
+};
+
+struct PrebuildRecorder {
+    const TopInputs* queried = nullptr;
+    void GetRaytracingAccelerationStructurePrebuildInfo(const TopInputs* inputs, PrebuildInfo* out) {
+        queried = inputs;
+        // Model the permitted distinction without dereferencing a GPU address.
+        out->ResultDataMaxSizeInBytes = inputs->InstanceDescs == 0u ? 1024u : 2048u;
+    }
+};
+
 int main(int argc, char** argv) {
     if (argc != 2) return 1;
+    TopInputs build_inputs;
+    PrebuildInfo sizes;
+    PrebuildRecorder recorder;
+    if (nw::film::QueryTopLevelPrebuildInfo(&recorder, build_inputs, 0u, &sizes) ||
+        recorder.queried != nullptr || sizes.ResultDataMaxSizeInBytes != 0u) return 14;
+    constexpr std::uint64_t instance_address = 0x1234500000ULL;
+    if (!nw::film::QueryTopLevelPrebuildInfo(&recorder, build_inputs, instance_address, &sizes) ||
+        recorder.queried != &build_inputs || build_inputs.InstanceDescs != instance_address ||
+        build_inputs.NumDescs != 1u || sizes.ResultDataMaxSizeInBytes != 2048u) return 15;
     using Cache = nw::player::SampledHistoryCache;
     using Reuse = Cache::Reuse;
     Cache cache;

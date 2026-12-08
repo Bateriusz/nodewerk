@@ -21,6 +21,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -151,6 +153,8 @@ class ExportSettings:
     packaged_checkpoint_ticks: tuple[int, ...] = ()
     audio_song_path: str = ""
     film_inline_ray_payload_dir: str = ""
+    reconstruction_mode: str = "native"
+    streamline_include_dir: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -179,6 +183,8 @@ class ExportSettings:
             payload["packaged_checkpoint_ticks"] = list(
                 self.packaged_checkpoint_ticks
             )
+        if self.reconstruction_mode != "native":
+            payload["reconstruction_mode"] = self.reconstruction_mode
         if self.audio_song_path:
             payload["audio_enabled"] = True
         return payload
@@ -1751,6 +1757,22 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
     return values
 
 
+CI_NATIVE_BUILD_JOBS = 2
+_CI_BUILD_PARALLELISM = ContextVar("ci-native-export-build-parallelism", default=None)
+
+
+@contextmanager
+def bounded_ci_native_build(jobs=CI_NATIVE_BUILD_JOBS):
+    """Apply the validated per-build Ninja cap only inside a controlled CI proof."""
+    if type(jobs) is not int or jobs not in (1, 2, 4):
+        raise ValueError("controlled CMake jobs must be 1, 2, or 4")
+    token = _CI_BUILD_PARALLELISM.set(jobs)
+    try:
+        yield
+    finally:
+        _CI_BUILD_PARALLELISM.reset(token)
+
+
 def _build_specialized_player(
     template_path: Path,
     source_text: str,
@@ -1761,6 +1783,7 @@ def _build_specialized_player(
     frozen_embedded_specialization: bool = False,
     audio_measure_synthesis_only: bool = False,
     film_inline_ray_payload_dir: str = "",
+    streamline_include_dir: str = "",
 ) -> bytes:
     if audio_measure_synthesis_only and not manifest.get("audio"):
         raise ExportError("synthesis-only measurement requires audio manifest")
@@ -1775,6 +1798,9 @@ def _build_specialized_player(
         if build_root_override is not None
         else template_root
     )
+    parallelism = _CI_BUILD_PARALLELISM.get()
+    if parallelism is not None and (build_root_override is None or build_root.resolve() == template_root.resolve()):
+        raise ExportError("bounded native export requires a private specialized build root")
     build_root.mkdir(parents=True, exist_ok=True)
     inherited = (
         _template_build_configuration(template_path)
@@ -1835,10 +1861,15 @@ def _build_specialized_player(
     )
     if film_inline_ray_payload_dir:
         configure.append(f"-DNW13_INLINE_RAY_PAYLOAD_DIR:PATH={film_inline_ray_payload_dir}")
-    for command in (
-        configure,
-        ["cmake", "--build", str(build_root), "--target", "nw05_generated_player"],
-    ):
+    # The inherited build directory may previously have linked an optional
+    # variant. Always reset this option for an ordinary Common export.
+    configure.append("-DNW_ENABLE_DLSS:BOOL=" + ("ON" if streamline_include_dir else "OFF"))
+    if streamline_include_dir:
+        configure.append(f"-DNW_STREAMLINE_INCLUDE_DIR:PATH={Path(streamline_include_dir).resolve()}")
+    build = ["cmake", "--build", str(build_root), "--target", "nw05_generated_player"]
+    if parallelism is not None:
+        build.extend(("--parallel", str(parallelism)))
+    for command in (configure, build):
         completed = subprocess.run(
             command,
             cwd=str(REPO_ROOT),
@@ -2798,6 +2829,12 @@ def _build_graph_derived_package(
             dependency_path=["graph", "shader"],
         )
 
+    screen_entries={s.shader_id:s.entry_point for s in shader_records if s.entry_point.startswith("FilmSurface")}
+    screen_grids={}
+    if screen_entries:
+        from film_surface_screen import entry_groups
+        screen_grids={shader_id:entry_groups(entry,width,height) for shader_id,entry in screen_entries.items()}
+
     last_dispatch_output_id: int | None = None
     prepared_done=False
     for render_node_id, spec in dispatch_passes:
@@ -2854,8 +2891,14 @@ def _build_graph_derived_package(
                                                       particle_groups=particle_grid))
             prepared_done=True
         for execution in executions:
-            if int(execution["shader_id"]) in (prepare_id,refit_id,particle_id):
+            shader_id=int(execution["shader_id"])
+            if shader_id in (prepare_id,refit_id,particle_id):
                 continue
+            # The output remains full sized; each post kernel nevertheless
+            # has its own admitted raster launch (full, half, or quarter).
+            groups=screen_grids.get(shader_id,dispatch_groups)
+            if shader_id in screen_grids:
+                frame.append(nwp.Instruction("frame.barrier",(nwp.InstructionOperand("u32",4),nwp.InstructionOperand("resource_ref",7))))
             frame.extend(
                 [
                     nwp.Instruction(
@@ -2868,12 +2911,8 @@ def _build_graph_derived_package(
                     nwp.Instruction(
                         "frame.dispatch",
                         (
-                            nwp.InstructionOperand("u32", dispatch_groups[0]),
-                            nwp.InstructionOperand("u32", dispatch_groups[1]),
-                            nwp.InstructionOperand("u32", dispatch_groups[2]),
-                            nwp.InstructionOperand(
-                                "shader_ref", int(execution["shader_id"])
-                            ),
+                            *(nwp.InstructionOperand("u32", group) for group in groups),
+                            nwp.InstructionOperand("shader_ref", shader_id),
                         ),
                     ),
                 ]
@@ -2978,9 +3017,10 @@ def _compile_profile_package(
     allow_unpinned_dxc: bool,
     allow_test_payloads: bool,
     generated_shaders_override: Sequence[nw03.GeneratedShader] | None = None,
+    film_reconstruction: bool = False,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
     if nw06_export.uses_nw06(optimized):
-        if generated_shaders_override is not None:
+        if generated_shaders_override is not None or film_reconstruction:
             raise ExportError(
                 "explicit shader override is not supported by the NW-06 specialized path",
                 dependency_path=["specialized_shader", "nw06"],
@@ -3097,6 +3137,7 @@ def _compile_profile_package(
         image_width=width,
         image_height=height,
         generated_shaders_override=generated_override,
+        film_reconstruction=film_reconstruction,
     )
     package_bytes = destination.read_bytes()
     package = nwp.decode_package(
@@ -3418,6 +3459,33 @@ def profile_memory_budget(document, *, default=DEFAULT_MEMORY_BUDGET, retained_i
     return default
 
 
+def export_film_composition(
+    document: nw03.GraphDocument,
+    output_directory: str | os.PathLike[str],
+    *, settings: ExportSettings, report_path=None, dxc_executable=None, optimization="O2",
+    cache_dir=None, allow_unpinned_dxc=False, allow_test_payloads=False, observe_source=None,
+    render_profile=None, generic_assets=False,
+) -> ExportResult:
+    """Export a complete editable film to its single native package."""
+    from nw20_whole_film import export as export_whole_film
+    supported = replace(ExportSettings(), byte_ceiling=settings.byte_ceiling,
+                        requirements_digest=settings.requirements_digest)
+    if (settings != supported or settings.requirements_digest not in ("", nwp.COMMON_REQUIREMENTS_DIGEST)
+            or allow_test_payloads):
+        raise ExportError("whole-film export supports native Common settings and an optional byte ceiling; export to a .exe on Windows for a standalone player")
+    try:
+        report = export_whole_film(document, output_directory, dxc=dxc_executable,
+                     optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,
+                     byte_ceiling=settings.byte_ceiling, observe_source=observe_source,
+                     render_profile="1080p" if render_profile is None else render_profile,
+                     generic_assets=generic_assets)
+    except (KeyError, ValueError, TypeError, OSError, nw03.CompilerError) as exc:
+        raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["composition"]) from exc
+    if report_path is not None:
+        _write_bytes(Path(report_path), (json.dumps(report, indent=2, sort_keys=True)+"\n").encode())
+    return ExportResult(str(output_directory), settings, {}, report, report["package_sha256"])
+
+
 def export_graph(
     graph_path: str | os.PathLike[str],
     output_directory: str | os.PathLike[str],
@@ -3437,6 +3505,8 @@ def export_graph(
     generated_shaders_override: Sequence[nw03.GeneratedShader] | None = None,
     audio_song_payload: bytes | None = None,
     film_optional_provenance: Mapping[str, Any] | None = None,
+    composition_render_profile: str | None = None,
+    composition_generic_assets: bool = False,
 ) -> ExportResult:
     """Export one artifact per capability profile with transactional publication."""
     settings = settings or ExportSettings()
@@ -3450,6 +3520,48 @@ def export_graph(
     graph_path = Path(graph_path)
     output_directory = Path(output_directory)
     document = nw03.load_graph(graph_path)
+    import nw20_composition
+    if nw20_composition.is_composition(document):
+        if any(arg is not None for arg in (allocation_query, prepare_staging, generated_shaders_override,
+                                           audio_song_payload, film_optional_provenance)):
+            raise ExportError("composition cannot use single-package export overrides")
+        return export_film_composition(document, output_directory, settings=settings, report_path=report_path,
+                    dxc_executable=dxc_executable, optimization=optimization, cache_dir=cache_dir,
+                    allow_unpinned_dxc=allow_unpinned_dxc, allow_test_payloads=allow_test_payloads,
+                    render_profile=composition_render_profile, generic_assets=composition_generic_assets)
+    if composition_render_profile is not None or composition_generic_assets:
+        raise ExportError("film export settings are supported only for a whole-film composition")
+    reconstruction = None
+    if settings.reconstruction_mode != "native":
+        import nw17_reconstruction
+
+        if (settings.frozen_embedded_specialization or settings.optional_profiles or settings.allow_optional_profiles
+                or settings.target_profile != nwp.COMMON_PROFILE_ID or film_optional_provenance
+                or generated_shaders_override is not None or settings.packaged_checkpoint_ticks
+                or allow_unpinned_dxc and not allow_test_payloads):
+            raise ExportError("DLSS/DLAA requires a separate non-frozen, pinned production film export")
+        if not allow_test_payloads and not settings.streamline_include_dir:
+            raise ExportError("DLSS/DLAA export needs pinned Streamline headers; select Native for independent Common")
+        try:
+            document, reconstruction = nw17_reconstruction.prepare(document, settings.reconstruction_mode)
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            raise ExportError(str(exc), dependency_path=["reconstruction"]) from exc
+    elif settings.streamline_include_dir:
+        # A supplied authoring SDK path is not a request for vendor code in Common.
+        settings = replace(settings, streamline_include_dir="")
+
+    def attach_reconstruction(package):
+        if reconstruction is None:
+            return package, None
+        try:
+            package, guide = nw17_reconstruction.attach(
+                package, document, reconstruction, dxc_executable=dxc_executable,
+                optimization=optimization, allow_unpinned_dxc=allow_unpinned_dxc,
+                allow_test_payloads=allow_test_payloads)
+            return package, {**reconstruction.metadata(), "guides": guide}
+        except (ValueError, KeyError, TypeError, OSError, nw03.CompilerError) as exc:
+            raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["reconstruction", "guides"]) from exc
+
     film_operator_ids = {"nw.shader.film", "nw.feedback.scene_image", "nw.render.film_frame"}
     active_film_operators = set()
     if any(node.operator_id in film_operator_ids for node in document.nodes.values()):
@@ -3543,6 +3655,8 @@ def export_graph(
     recursive_history = any(node.operator_id not in {"nw.feedback.scene_image"} and
                             (node.history is not None or node.frequency == "history")
                             for node in document.nodes.values())
+    if reconstruction is not None and recursive_history:
+        raise ExportError("DLSS/DLAA supports film sampled History, not unrelated recursive History")
     if sampled_history or recursive_history:
         if optional_profiles:
             raise ExportError(
@@ -3583,7 +3697,7 @@ def export_graph(
             builder = nw13_history.build_stateful_package if sampled_history else nw09_export.build_stateful_package
             package, stateful_report = builder(
                 document,
-                **({"optimized": optimized} if sampled_history else {}),
+                **({"optimized": optimized, "reconstruction": reconstruction is not None} if sampled_history else {}),
                 allow_test_payloads=allow_test_payloads,
                 frames_in_flight=settings.frames_in_flight,
                 packaged_checkpoint_ticks=settings.packaged_checkpoint_ticks,
@@ -3592,6 +3706,7 @@ def export_graph(
                 allow_unpinned_dxc=allow_unpinned_dxc,
                 cache_dir=str(cache_dir) if cache_dir is not None else None,
             )
+            package, reconstruction_metadata = attach_reconstruction(package)
             # The stateful extension is orthogonal to the optional audio
             # extension. Inject the compiled song before encoding so the
             # embedded package (minor 2 with HIST/CKPT/AUDI) matches the
@@ -3733,6 +3848,11 @@ def export_graph(
         if film_optional_provenance:
             manifest["optional_artifact"] = True
             manifest["film_lowering"] = dict(film_optional_provenance)
+        if reconstruction is not None:
+            manifest["optional_artifact"] = True
+            manifest["reconstruction"] = reconstruction_metadata
+            render_width, render_height = reconstruction.output_extent
+            stateful_report["reconstruction"] = reconstruction_metadata
         manifest["artifact_profile_id"] = nwp.COMMON_PROFILE_ID
         manifest["artifact_requirements_digest"] = nwp.COMMON_REQUIREMENTS_DIGEST
         manifest["artifact_identity"] = artifact_key(
@@ -3741,7 +3861,10 @@ def export_graph(
             emitted_requirements(package),
         )
         manifest["fixed_step"] = stateful_report["fixed_step"]
-        manifest["present_geometry"] = stateful_report["present_geometry"]
+        manifest["present_geometry"] = (
+            {"width": render_width, "height": render_height}
+            if reconstruction is not None else stateful_report["present_geometry"]
+        )
         manifest["timeline"] = {
             "ticks_per_second": 48_000,
             "frame_step_numerator": 1,
@@ -3812,6 +3935,7 @@ def export_graph(
                 ),
                 frozen_embedded_specialization=settings.frozen_embedded_specialization,
                 film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
+                streamline_include_dir=settings.streamline_include_dir,
             )
             actual_dependencies = _pe_runtime_dependencies(preliminary_player)
             manifest["retained"]["dependencies"] = actual_dependencies
@@ -3839,6 +3963,7 @@ def export_graph(
                 ),
                 frozen_embedded_specialization=settings.frozen_embedded_specialization,
                 film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
+                streamline_include_dir=settings.streamline_include_dir,
             )
             final_dependencies = _pe_runtime_dependencies(specialized_player_bytes)
             if final_dependencies != actual_dependencies:
@@ -4078,6 +4203,7 @@ def export_graph(
                     allow_unpinned_dxc=allow_unpinned_dxc,
                     allow_test_payloads=allow_test_payloads,
                     generated_shaders_override=generated_shaders_override,
+                    film_reconstruction=reconstruction is not None,
                 )
             except nw03.CompilerError:
                 raise
@@ -4088,8 +4214,10 @@ def export_graph(
                     "NFS1 film scene tables require the full package player",
                     dependency_path=["film_scene_v1", "frozen_embedded_specialization"],
                 )
+            package, reconstruction_metadata = attach_reconstruction(package)
             if audio_payload:
                 package = replace(package, audio_song=audio_payload, flags=package.flags | nwp.AUDIO_EXTENSION_FLAG)
+            if audio_payload or reconstruction is not None:
                 package_bytes = nwp.encode_package(package)
                 package_path.write_bytes(package_bytes)
             compile_reports[profile_id] = compile_report
@@ -4210,6 +4338,12 @@ def export_graph(
                 manifest["present_geometry"] = {"width": render_width, "height": render_height}
             if film_optional_provenance:
                 manifest["film_lowering"] = dict(film_optional_provenance)
+            player_width, player_height = render_width, render_height
+            if reconstruction is not None:
+                manifest["optional_artifact"] = True
+                manifest["reconstruction"] = reconstruction_metadata
+                player_width, player_height = reconstruction.output_extent
+                manifest["present_geometry"] = {"width": player_width, "height": player_height}
             _attach_audio_manifest(manifest, audio_payload, presentation_cues)
             manifest["manifest_sha256"] = "sha256:v1:" + hashlib.sha256(
                 nwp.canonical_json_bytes(
@@ -4228,8 +4362,8 @@ def export_graph(
                     manifest_sha256=manifest["manifest_sha256"],
                     manifest=manifest,
                     memory_budget_bytes=settings.memory_budget,
-                    width=render_width,
-                    height=render_height,
+                    width=player_width,
+                    height=player_height,
                     present_sync_interval=settings.present_sync_interval,
                 )
                 preliminary_player = _build_specialized_player(
@@ -4244,6 +4378,7 @@ def export_graph(
                     ),
                     frozen_embedded_specialization=settings.frozen_embedded_specialization,
                     film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
+                    streamline_include_dir=settings.streamline_include_dir,
                 )
                 actual_dependencies = _pe_runtime_dependencies(preliminary_player)
                 manifest["retained"]["dependencies"] = actual_dependencies
@@ -4256,8 +4391,8 @@ def export_graph(
                     manifest_sha256=manifest["manifest_sha256"],
                     manifest=manifest,
                     memory_budget_bytes=settings.memory_budget,
-                    width=render_width,
-                    height=render_height,
+                    width=player_width,
+                    height=player_height,
                     present_sync_interval=settings.present_sync_interval,
                 )
                 specialized_player_bytes = _build_specialized_player(
@@ -4272,6 +4407,7 @@ def export_graph(
                     ),
                     frozen_embedded_specialization=settings.frozen_embedded_specialization,
                     film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
+                    streamline_include_dir=settings.streamline_include_dir,
                 )
                 final_dependencies = _pe_runtime_dependencies(specialized_player_bytes)
                 if final_dependencies != actual_dependencies:
@@ -4322,8 +4458,8 @@ def export_graph(
                 manifest_sha256=manifest["manifest_sha256"],
                 manifest=manifest,
                 memory_budget_bytes=settings.memory_budget,
-                width=render_width,
-                height=render_height,
+                width=player_width,
+                height=player_height,
                 present_sync_interval=settings.present_sync_interval,
             ).encode("utf-8")
             aux_files = {
@@ -4438,6 +4574,9 @@ def export_graph(
                         artifact.size_report, indent=2, sort_keys=True
                     ).encode("utf-8"),
                 )
+            present_width, present_height = (
+                reconstruction.output_extent if reconstruction is not None else (render_width, render_height)
+            )
             if artifact.executable_bytes is not None:
                 _write_bytes(
                     staging / artifact.executable_name,
@@ -4448,8 +4587,8 @@ def export_graph(
                     manifest_sha256=artifact.manifest["manifest_sha256"],
                     manifest=artifact.manifest,
                     memory_budget_bytes=settings.memory_budget,
-                    width=render_width,
-                    height=render_height,
+                    width=present_width,
+                    height=present_height,
                     present_sync_interval=settings.present_sync_interval,
                 )
                 _write_bytes(staging / f"{stem}.player.cpp", source.encode("utf-8"))
@@ -4459,8 +4598,8 @@ def export_graph(
                     manifest_sha256=artifact.manifest["manifest_sha256"],
                     manifest=artifact.manifest,
                     memory_budget_bytes=settings.memory_budget,
-                    width=render_width,
-                    height=render_height,
+                    width=present_width,
+                    height=present_height,
                     present_sync_interval=settings.present_sync_interval,
                 )
                 _write_bytes(staging / f"{stem}.player.cpp", source.encode("utf-8"))

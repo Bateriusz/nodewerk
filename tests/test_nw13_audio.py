@@ -485,3 +485,139 @@ def test_extended_nwas_clips_curves_and_native_playback(tmp_path):
     d["duration_ticks"]=16000000000
     with pytest.raises(audio.AudioError,match="memory overflow"):
         audio.compile_to_nwas(d)
+
+
+def test_nw20_opt_in_trajectory_synthesis(tmp_path):
+    """Audio controls, native CLI, and malformed envelopes; no original recording."""
+    import wave
+    duration=12000
+    tones=(duration+959)//960+1
+    noise=(duration+239)//240+1
+    raw=bytearray(struct.pack("<4s9I",b"NWAB",1,48000,duration,960,240,48,1,tones,noise))
+    raw.extend(struct.pack("<HH",3300,6500))
+    for i in range(tones):
+        raw.extend(struct.pack("<BBIHHh",1,0,440000,12000+i*180,5000,3072))
+    for i in range(noise):
+        raw.extend(struct.pack("<HHh",0,1000 if 14<=i<=18 else 20,30000))
+    raw=bytes(raw)
+    bank=tmp_path/"B.nwab"
+    bank.write_bytes(raw)
+    exe=_compile_native(tmp_path,"fixtures/audio/offline.cpp","offline_AB")
+    wav=tmp_path/"render.wav"
+    plan=tmp_path/"plan.csv"
+    proc=subprocess.run([exe,"--trajectory",bank,wav,plan],check=True,capture_output=True,text=True)
+    assert "CLIPPED_SAMPLES=0" in proc.stdout
+    with wave.open(str(wav)) as reader:
+        assert (reader.getframerate(),reader.getnchannels(),reader.getnframes())==(48000,2,duration)
+        pcm=struct.unpack("<"+"h"*(duration*2),reader.readframes(duration))
+    assert max(map(abs,pcm[::2]))>1500 and pcm[::2]!=pcm[1::2]
+    first=wav.read_bytes()
+    subprocess.run([exe,"--trajectory",bank,wav,plan],check=True)
+    assert wav.read_bytes()==first
+    # NWAB never masquerades as production NWAS and rejects invalid wire clocks,
+    # truncation, noncanonical extra data, and a damaged marker.
+    assert subprocess.run([exe,bank,wav,plan]).returncode==70
+    for damaged in (raw[:-1],raw+b"x",b"XXXX"+raw[4:],raw[:8]+struct.pack("<I",44100)+raw[12:]):
+        bank.write_bytes(damaged)
+        assert subprocess.run([exe,"--trajectory",bank,wav,plan]).returncode==70
+    # Production prefix wraps precisely the same procedural input, not a PCM capture.
+    production=struct.pack("<4sIQ",b"NWAS",4,duration)+raw
+    bank.write_bytes(production)
+    result=subprocess.run([exe,bank,wav,plan],check=True,capture_output=True,text=True)
+    assert "NWAS_V4_CLIPPED_SAMPLES=0" in result.stdout and wav.read_bytes()==first
+    assert audio_song.decode_song(production)=={"version":4,"duration_ticks":duration,
+          "oscillator_peak":1,"noise_bands":1,"peak_voices":3}
+    for damaged in (production[:-1],production+b"x",
+                    production[:8]+struct.pack("<Q",duration+1)+production[16:],
+                    production[:18]+b"AS"+production[20:]):
+        with pytest.raises(ValueError):
+            audio_song.decode_song(damaged)
+        bank.write_bytes(damaged)
+        assert subprocess.run([exe,bank,wav,plan]).returncode==70
+
+
+def test_package_bound_rejects_repeated_score_before_materialization(monkeypatch):
+    from nwp_package import MAX_SECTION_BYTES
+    def repeated(count):
+        document = _sequence([_instrument("lead", "sine")], [], duration=count)
+        document["patterns"] = [{"id": "p", "length_ticks": 1,
+                                 "notes": [_note("n", "lead", duration=1)]}]
+        document["tracks"][0]["clips"] = [{"pattern": "p", "start_tick": 0, "repeat": count}]
+        document["budget"] = {"max_memory_bytes": 256 * 1024 * 1024}
+        return document
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unrepresentable repeated notes were materialized")
+
+    # The real 16 MiB boundary, including the scalable header and instrument.
+    fixed = audio_song.NWAS_V3_HEADER.size + audio_song.NWAS_V2_INSTRUMENT.size
+    row = audio_song.NWAS_V3_NOTE.size
+    fitting = (MAX_SECTION_BYTES - fixed) // row
+    assert fitting == 599183
+    with monkeypatch.context() as patch:
+        patch.setattr(audio, "_materialize_tracks", forbidden)
+        for count in (1_000_000, fitting + 1, 599185):
+            with pytest.raises(audio.AudioError, match="audio package section overflow") as error:
+                audio.compile_to_nwas(repeated(count), max_encoded_bytes=MAX_SECTION_BYTES)
+            assert error.value.diagnostics[0]["bytes"] == fixed + count * row
+        document = repeated(fitting)
+        document["automation"] = [{"bus": "music", "keys": [
+            {"tick": 0, "value": 1.0}, {"tick": fitting, "value": 0.5}]}]
+        with pytest.raises(audio.AudioError, match="audio package section overflow") as error:
+            audio.compile_to_nwas(document, max_encoded_bytes=MAX_SECTION_BYTES)
+        assert error.value.diagnostics[0]["bytes"] == (fixed + fitting * row
+            + audio_song.NWAS_V3_CURVE.size + 2 * audio_song.NWAS_V3_KEY.size)
+        with pytest.raises(audio.AudioError, match="audio package section overflow"):
+            audio.expanded_tracks(repeated(599185), max_encoded_bytes=MAX_SECTION_BYTES)
+        with pytest.raises(audio.AudioError, match="uint32"):
+            audio.compile_to_nwas(repeated(2**32), max_encoded_bytes=MAX_SECTION_BYTES)
+        document = repeated(1000)
+        document["budget"]["max_memory_bytes"] = 4096
+        with pytest.raises(audio.AudioError, match="audio memory overflow"):
+            audio.compile_to_nwas(document, max_encoded_bytes=MAX_SECTION_BYTES)
+
+        # A fitting boundary must not be spuriously rejected. Stop at the
+        # materialization boundary instead of allocating 599183 dictionaries.
+        class ExpansionReached(Exception):
+            pass
+        def reached(plans):
+            raise ExpansionReached
+        patch.setattr(audio, "_materialize_tracks", reached)
+        with pytest.raises(ExpansionReached):
+            audio.compile_to_nwas(repeated(fitting), max_encoded_bytes=MAX_SECTION_BYTES)
+    # A smaller fitting repeated score actually traverses the encoder/decoder.
+    document = repeated(65)
+    document["automation"] = [{"bus": "music", "keys": [
+        {"tick": 0, "value": 1.0}, {"tick": 65, "value": 0.5}]}]
+    original = audio.compile_to_nwas(document)
+    assert audio.decode_nwas(original)["duration_ticks"] == 65
+    assert audio.compile_to_nwas(document, max_encoded_bytes=len(original)) == original
+    with pytest.raises(audio.AudioError, match="audio package section overflow"):
+        audio.compile_to_nwas(document, max_encoded_bytes=len(original)-1)
+
+
+@pytest.mark.parametrize("scalable", ["notes", "bus", "automation", "duration", "instruments", "envelope", "legacy"])
+def test_package_bound_exact_layout_and_standalone_bytes(scalable):
+    from nwp_package import MAX_SECTION_BYTES
+    count = 65 if scalable == "notes" else 1
+    duration = audio_song.MAX_SONG_TICKS + 1 if scalable == "duration" else 1000
+    document = _sequence([_instrument("lead", "sine")],
+                         [_note(str(i), "lead", tick=i, duration=1) for i in range(count)],
+                         duration=duration)
+    if scalable == "bus":
+        document["tracks"][0]["bus"] = "additional"
+    if scalable == "automation":
+        document["automation"] = [{"bus": "music", "keys": [
+            {"tick": i, "value": 0.5} for i in range(65)]}]
+    if scalable == "instruments":
+        document["instruments"].extend(_instrument(f"i{i}", "sine") for i in range(64))
+    if scalable == "envelope":
+        document["instruments"][0]["envelope"]["attack_ticks"] = audio_song.MAX_SONG_TICKS + 1
+    original = audio.compile_to_nwas(document)
+    assert audio.decode_nwas(original)["duration_ticks"] == duration
+    assert int.from_bytes(original[4:8], "little") == (2 if scalable == "legacy" else 3)
+    assert audio.compile_to_nwas(document, max_encoded_bytes=MAX_SECTION_BYTES) == original
+    assert audio.compile_to_nwas(document, max_encoded_bytes=len(original)) == original
+    for value in (document, audio.compile_sequence(document)):
+        with pytest.raises(audio.AudioError, match="audio package section overflow"):
+            audio.compile_to_nwas(value, max_encoded_bytes=len(original)-1)

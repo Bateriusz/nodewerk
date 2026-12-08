@@ -72,6 +72,17 @@ experiments. Their existence does not establish general SDF authoring,
 heterogeneous scene composition or material-aware reflection. The capability
 map records the specific implementation sources and limits.
 
+## NW-16 authoring-only coverage note
+
+The approved [NW-16 slice](../../docs/nw08-studio-authoring-editor.md#retime-existing-film-keys-nw-16)
+uses the existing `rigid_transforms` and `timeline_curves` families: typed
+position/rotation tracks and action ticks were already engine semantics in the
+NW-15 productions. Studio now applies one atomic offset to selected existing
+keys. This does not implement, replace or promote a Werkkzeug animation
+command/operator, and it does not change the pinned catalog's equivalence or
+reachability assessment. Skeletal/IK, retiming presentation/camera/cues and
+other production gaps remain distinct work.
+
 ## Regeneration and checks
 
 Use Python 3.10 or newer and the repository's existing reference submodule.

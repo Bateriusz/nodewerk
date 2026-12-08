@@ -385,6 +385,8 @@ def run(root,template,dxc,revision):
               "executable_sha256":evidence.sha(root/"export"/a.executable_name),"package_sha256":hashlib.sha256(a.package_bytes).hexdigest()}
     verified["history_sample_reuse"]=run_history_cache(root/"history-cache",template,dxc)
     verified["stable_hit_order"]=run_hit_order(root/"hit-order",template,dxc)
+    from film_media_proof import native as native_media
+    verified["bounded_media"]=native_media(root/"bounded-media",template,dxc)
     (root/"evidence.json").write_text(json.dumps(verified,indent=2)+"\n",encoding="utf-8")
 
 

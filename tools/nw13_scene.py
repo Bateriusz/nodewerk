@@ -18,7 +18,7 @@ from bisect import bisect_left,bisect_right
 from functools import cached_property
 from operator import attrgetter
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping, Sequence
 
 
@@ -272,6 +272,12 @@ class Scene:
     film_emitter_schedule: tuple = ((), ())
     film_tree: tuple | None = None
     film_light_tree: tuple | None = None
+    film_surfaces: dict | None = None
+    film_portable_transforms: dict | None = None
+    film_media: Any | None = None
+    film_solid_surfaces: dict | None = None
+    film_projected_surfaces: dict | None = None
+    film_screen_layers: tuple = ()
 
     @cached_property
     def contiguous_shots(self):
@@ -783,6 +789,11 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
     ``action_tick`` is deliberately independent: a camera may move around
     frozen action, and the returned camera state never rewrites animation time.
     """
+    def resolved(state):
+        if scene.film_surfaces is not None and scene.film_surfaces.get("camera_reference")=="right":
+            return replace(state,up=_normalize(_cross(state.up,state.forward)))
+        return state
+
     if tick < 0:
         tick = 0.0
     if scene.contiguous_shots:
@@ -806,7 +817,7 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
             blended_position = tuple(_lerp(before.position[i], current.position[i], alpha) for i in range(3))
             blended_target = tuple(_lerp(before.target[i], current.target[i], alpha) for i in range(3))
             forward = _normalize(_sub(blended_target, blended_position))  # type: ignore[arg-type]
-            return CameraState(
+            return resolved(CameraState(
                 position=blended_position,  # type: ignore[arg-type]
                 target=blended_target,  # type: ignore[arg-type]
                 up=current.up,
@@ -818,12 +829,12 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
                 shot_id=current.shot_id,
                 transition_weight=alpha,
                 cut=False,
-            )
+            ))
     if action_tick is not None:
         # Validate that the requested action tick is finite without coupling it
         # to camera motion.
         _finite(action_tick, "action_tick")
-    return current
+    return resolved(current)
 
 
 @dataclass

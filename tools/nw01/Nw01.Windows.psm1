@@ -872,7 +872,7 @@ function Enter-NwBuildEnvironment {
 
 function Get-NwDoctorResults {
     [CmdletBinding()]
-    param([string]$RepoRoot = "")
+    param([string]$RepoRoot = "", [switch]$SkipLlvm)
     $contract = Get-NwToolchainContract -RepoRoot $RepoRoot
     $paths = Get-NwStandaloneToolPaths -RepoRoot $RepoRoot
     $specs = @(
@@ -885,6 +885,7 @@ function Get-NwDoctorResults {
         @{ Name = "MSVC link"; Tool = "link"; Expected = $contract.MsvcLinkerVersion; Command = "link.exe"; Candidate = "" }
     )
     $results = foreach ($spec in $specs) {
+        if ($SkipLlvm -and $spec.Tool -in @("clang-cl", "lld-link")) { continue }
         # Doctor must inspect the executable the activated environment actually
         # selects. Scanning every PATH candidate could pass because an unrelated
         # installation exposes an exact version while a wrong one is active.

@@ -36,6 +36,7 @@ INSPECTION_INPUT = "inspection-build.v1.json"
 INSPECTION_PROFILE = "inspection-v1"
 NATIVE_PROFILE = "production-v1"
 CROPS = "native_grouped_graph_cpu_crops_and_physical_full_frames"
+BUILD_ONLY = "native_independent_builds_no_cpu_reference"
 ORACLE = "hosted_cpu_oracle_checked_readback"
 PEER = "matched_physical_common_only"
 PROBE = "bin/nw11_capability_probe.exe"
@@ -44,7 +45,8 @@ PRESENTMON_HASH = timing.PRESENTMON_260_SHA256
 PLAYER = "nw_common_d3d12_fl12_0_sm6_0_v1.exe"
 ARMS = {"common": "independent-a", "fallback": "fallback", "dxr": "inline-ray/independent-a"}
 HELPERS = (
-    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py", "film_wire_numeric.py", "film_affine_wire.py",
+    "audio_capture_media.py", "audio_physical_validation.py", "audio_presentation_cues.py", "audio_song.py", "film_scene_table.py", "film_wire_numeric.py", "film_affine_wire.py", "film_media_wire.py",
+    "film_surface_screen.py",
     "hardware_evidence_devices.py", "hardware_evidence_host.py", "nw11_contract.py",
     "nw11_pe_dependencies.py", "nw11_production_binding.py", "nw13_evidence.py",
     "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py",
@@ -357,6 +359,8 @@ def stage(*, repo: Path, emitted: Path, probe: Path, python_root: Path, output: 
     sources = hosted["measured_sources"]
     song_sha = hash_value(sources["song"]["nwas_sha256"])
     if inspection:
+        if hosted.get("image_reference") == BUILD_ONLY:
+            raise HandoffError("build-only production lacks manual native CPU reference crops")
         if (hosted.get("format") != "nw13.inspection-build" or hosted.get("tree") != tree
                 or hosted.get("hosted_execution") != "not_run" or hosted.get("image_reference") not in (PEER, CROPS)):
             raise HandoffError("inspection must be an exact build-only CI input")

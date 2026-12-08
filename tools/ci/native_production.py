@@ -1,5 +1,6 @@
 """Export selected actual production, including independent builds and native oracle crops."""
 import argparse
+from functools import partial
 import json
 import hashlib
 import os
@@ -7,20 +8,30 @@ from pathlib import Path
 import shutil
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from ci.profiling import stage
 import nw13_physical_film as handoff
 import nw13_physical_inspection as inspection
 import nw13_evidence as evidence
+from ci import native_budget, native_build
 import subprocess
 
-def qualify(repo, revision, source, out, dest, *, derived_graph=False):
+def require_no_reference(root):
+    refs = root / "reference"
+    if refs.exists() or refs.is_symlink():
+        raise ValueError("build-only production must not contain CPU references")
+
+
+def qualify(repo, revision, source, out, dest, *, derived_graph=False, build_only=False):
     """Admit only the native profile, never a small peer/inspection stand-in."""
     record=handoff.json_object((out/handoff.INSPECTION_INPUT).read_bytes())
     tree=subprocess.check_output(["git","rev-parse",revision+"^{tree}"],cwd=repo,text=True).strip()
     if (record!=evidence.seal_bundle(record) or record.get("format")!="nw13.inspection-build"
             or record.get("revision")!=revision or record.get("tree")!=tree
             or record.get("hosted_execution")!="not_run" or record.get("render_size")!=[1920,1080]
-            or record.get("image_reference")!=handoff.CROPS or set(record["arms"])!=set(handoff.ARMS)):
+            or record.get("image_reference")!=(handoff.BUILD_ONLY if build_only else handoff.CROPS)
+            or set(record["arms"])!=set(handoff.ARMS)):
         raise ValueError("not a complete independent native Full HD build")
+    if build_only:require_no_reference(out)
     sources=record["measured_sources"]
     if set(sources)!={"production","graph","song"} or sources["production"]["path"]!=source:
         raise ValueError("unexpected native authored source")
@@ -68,7 +79,7 @@ def qualify(repo, revision, source, out, dest, *, derived_graph=False):
         handoff.arm_bytes(dest,arm,desc,song,[1920,1080],revision,
                           sampled_history=handoff.sampled_history_declared(definition))
         if handoff.pe.forbidden(handoff.pe.imports(dest/desc["executable"])):raise ValueError("non-inbox native dependency")
-    for t in ticks:
+    for t in () if build_only else ticks:
         for i,(x0,y0,x1,y1) in enumerate(handoff.crop_layout([1920,1080])):
             item=handoff.crop_name(t,i); file=handoff.member(out,item)
             handoff.read_frame(file,[x1-x0,y1-y0])
@@ -112,13 +123,15 @@ def verify_authorship(root,t):
     elif t["graph_authority"]!="authored-graph-with-reference-only-scene-and-geometry":
         raise ValueError("unregistered graph authority")
 
-def verify_role(role,t,plan):
+def verify_role(role,t,plan,*,build_only=False):
     report=handoff.json_object((role/"build.json").read_bytes())
     if (report!=evidence.seal_bundle(report) or report["revision"]!=plan["revision"] or report["tree"]!=plan["tree"]
-            or report.get("image_reference")!=handoff.CROPS or report.get("render_size")!=[1920,1080]
+            or report.get("image_reference")!=(handoff.BUILD_ONLY if build_only else handoff.CROPS)
+            or report.get("render_size")!=[1920,1080]
             or report["measured_sources"]["production"]["path"]!=t["manifest"]
             or set(report["arms"])!=set(handoff.ARMS)):
         raise ValueError("wrong selected native role provenance")
+    if build_only:require_no_reference(role)
     for path,oid in t["inputs"].items():
         if blob_id(handoff.member(role,"source/"+path).read_bytes())!=oid:raise ValueError("missing/wrong registered native dependency")
     verify_authorship(role,t)
@@ -153,11 +166,11 @@ def verify_role(role,t,plan):
                           sampled_history=handoff.sampled_history_declared(doc))
     if handoff.sha(role/"nodewerk-player.exe")!=handoff.hash_value(report["arms"]["common"]["executable_sha256"]):
         raise ValueError("wrong native runnable executable")
-    for tick in report["ticks"]:
+    for tick in () if build_only else report["ticks"]:
         for i,(x0,y0,x1,y1) in enumerate(handoff.crop_layout([1920,1080])):
             handoff.read_frame(handoff.member(role,handoff.crop_name(tick,i)),[x1-x0,y1-y0])
 
-def verify_set(plan,root):
+def verify_set(plan,root,*,build_only=False):
     from payload import inventory
     from product_plan import digest
     def ordinary_directory(path):
@@ -180,10 +193,74 @@ def verify_set(plan,root):
         if r["directory"]!=name:raise ValueError("unexpected native artifact role path")
         role=ordinary_directory(root/name)
         if r["inventory"]!=digest(inventory(role)):raise ValueError("wrong per-role file hash")
-        verify_role(role,t,plan)
+        if build_only:verify_role(role,t,plan,build_only=True)
+        else:verify_role(role,t,plan)
     for item in ("nodewerk-player.exe","build.json"):
         if handoff.sha(handoff.member(root,item))!=handoff.sha(handoff.member(root,roles[0]["directory"]+"/"+item)):
             raise ValueError("invalid default runnable role")
+
+def build_native_target(repo, root, target, template, dxc, revision, *, build_only=False):
+    path = target["manifest"]
+    out = repo / "build/film-native" / target["id"]
+    derived = target["graph_authority"] == "derived-from-tracked-json"
+    with stage(f"production.target.{target['id']}"):
+        mode = {"build_only": True} if build_only else {}
+        inspection.build(repo, Path(path), out, template, dxc, revision, derived_graph=derived, **mode)
+        with stage("production.qualify-and-attach"):
+            role = root / "targets" / target["id"]
+            qualify(repo, revision, path, out, role, derived_graph=derived, **mode)
+            attach_inputs(repo, revision, target, role)
+
+
+def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=None, requested_jobs=None, build_only=False):
+    if requested_workers not in (None, "1", "2"):
+        raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1 or 2")
+    targets = plan["targets"]
+    ids = {item["id"].casefold() for item in targets}
+    if not targets or len(ids) != len(targets):
+        raise ValueError("invalid or duplicate native production targets")
+    # Explicit delivery receives the original serial value understood by
+    # historical source, with no controlled build cap or host instrumentation.
+    controlled = requested_workers is not None and plan["delivery"] == "none"
+    if requested_jobs is not None and requested_jobs not in ("legacy", "1", "2", "4"):
+        raise ValueError("NW18_NATIVE_BUILD_JOBS must be legacy, 1, 2, or 4")
+    if not controlled and requested_jobs not in (None, "legacy"):
+        raise ValueError("NW18_NATIVE_BUILD_JOBS requires a controlled ordinary native build")
+    if controlled and requested_jobs == "legacy":
+        raise ValueError("controlled ordinary native build cannot use legacy CMake jobs")
+    policy = (native_budget.select(int(requested_workers), int(requested_jobs) if requested_jobs else None,
+                                   independent_tasks=len(targets)) if controlled else None)
+
+    root = repo / "build/current-production"
+    (root / "targets").mkdir(parents=True)
+
+    def build_one(target):
+        if build_only:build_native_target(repo, root, target, template, dxc, revision, build_only=True)
+        else:build_native_target(repo, root, target, template, dxc, revision)
+
+    workers = policy.workers if policy else 1
+    summary = (f"controlled, CMake --parallel {policy.jobs}; {policy.summary()}"
+               if policy else "legacy, CMake defaults")
+    print(f"[NW18] offline native production: {workers} worker(s), {len(targets)} planned target(s); {summary}",
+          flush=True)
+    if policy:
+        with native_budget.observe(policy, name="production.build-policy"):
+            with native_build.controlled_exports(repo, template, dxc, "production.verify-shared-digest-helper",
+                                                  build_jobs=policy.jobs):
+                with stage("production.controlled-workers"):
+                    native_build.bounded_exports((partial(build_one, target) for target in targets), workers=workers)
+    else:
+        with stage("production.legacy-serial"):
+            for target in targets:
+                build_one(target)
+
+    # The published registry and payload are assembled in plan order, not
+    # completion order, only after every selected target finished and qualified.
+    with stage("production.assemble-and-verify"):
+        assemble(plan, root)
+        if build_only:verify_set(plan, root, build_only=True)
+        else:verify_set(plan, root)
+
 
 def main():
     import product_plan
@@ -191,9 +268,12 @@ def main():
     p.add_argument("--template",type=Path);p.add_argument("--dxc",type=Path);p.add_argument("--revision")
     p.add_argument("--root",type=Path);p.add_argument("--probe",type=Path);p.add_argument("--python-root",type=Path)
     p.add_argument("--presentmon",type=Path);p.add_argument("--presentmon-license",type=Path)
+    p.add_argument("--build-only",action="store_true",help="verify native builds without CPU reference crops")
     args=p.parse_args();repo=Path.cwd()
     plan=json.loads(os.environ["PLAN"]);product_plan.check(plan)
-    if args.profile=="verify-set":verify_set(plan,args.root);return
+    mode={"build_only":True} if args.build_only else {}
+    if args.profile=="verify-set":verify_set(plan,args.root,**mode);return
+    if args.build_only and args.profile!="native":p.error("--build-only is only for native builds and verification")
     if args.profile=="stage-native":
         destination=repo/"build/nw13-physical-film"
         for i,t in enumerate(plan["targets"]):
@@ -207,12 +287,8 @@ def main():
     if args.profile=="inspection":
         inspection.build(repo,Path("fixtures/nw13/hotel_corridor.inspection.production.json"),repo/"build/film-inspection",args.template,args.dxc,args.revision)
         return
-    root=repo/"build/current-production";(root/"targets").mkdir(parents=True)
-    for t in plan["targets"]:
-        path=t["manifest"];out=repo/"build/film-native"/t["id"]
-        derived=t["graph_authority"]=="derived-from-tracked-json"
-        inspection.build(repo,Path(path),out,args.template,args.dxc,args.revision,derived_graph=derived)
-        role=root/"targets"/t["id"];qualify(repo,args.revision,path,out,role,derived_graph=derived)
-        attach_inputs(repo,args.revision,t,role)
-    assemble(plan,root);verify_set(plan,root)
+    build_native_set(repo, plan, args.template, args.dxc, args.revision,
+                     requested_workers=os.environ.get("NW18_NATIVE_PRODUCTION_WORKERS"),
+                     requested_jobs=os.environ.get("NW18_NATIVE_BUILD_JOBS"),**mode)
+
 if __name__=="__main__":main()

@@ -139,6 +139,8 @@ through this catalog.
    depth, motion, camera and material data, including history invalidation at
    cuts, resets and time discontinuities. Frame generation is presentation;
    it does not advance the authored simulation or audio clock.
+   [NW-17](nw17-reconstruction.md) limits its optional backend to DLSS Super
+   Resolution and DLAA; neither is an authored graph operator.
 5. **Targeted optimization.** Evaluate optional geometry/scheduling/ray-tracing
    optimizations on those useful workloads under the existing validation policy.
 

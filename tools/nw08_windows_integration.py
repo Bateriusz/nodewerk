@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -34,6 +35,7 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from ci.profiling import call as profile_call  # noqa: E402
 import nw08_cache as cache  # noqa: E402
 import nw08_editor as editor  # noqa: E402
 import nw08_gui as gui  # noqa: E402
@@ -71,6 +73,7 @@ def _export_equivalence(
     dxc: str,
     *,
     allow_test_payloads: bool = False,
+    launch_cli=None,
 ) -> dict[str, Any]:
     session = editor.GraphEditorSession.create_nw07_proof()
     session.set_parameter("camera", "fov_degrees", "55")
@@ -102,7 +105,7 @@ def _export_equivalence(
     ]
     if allow_test_payloads:
         cli_command.append("--allow-test-payloads")
-    cli = subprocess.run(
+    cli = (launch_cli or subprocess.run)(
         cli_command,
         capture_output=True,
         text=True,
@@ -871,6 +874,66 @@ def _runtime_fence_safe_cache(
         backend.close()
 
 
+def _film_retime_window(parent: Any, work: Path) -> dict[str, Any]:
+    """Exercise the film retime dialog and real widgets, without a GPU or audio."""
+    import tkinter as tk
+    import nw13_scene
+
+    source = REPO_ROOT / "productions/nw15/latchkey.nwgraph"
+    scratch = work / "latchkey-retime-source.nwgraph"
+    scratch.write_bytes(source.read_bytes())
+    application = studio.StudioApplication.create(scratch)
+    screen = tk.Toplevel(parent)
+    window = gui.StudioWindow(screen, application)
+    before_text = application.session.source_text
+    before_scene = nw13_scene.compile_scene(json.loads(application.session.parameter("film", "scene")[0]))
+    names = ("protagonist_left_boot", "protagonist_right_boot")
+    try:
+        dialog = window.retime_film_keys()
+        if dialog is None:
+            raise RuntimeError("could not open Latchkey Retime Film Keys")
+        rows = [iid for iid in dialog.keys.get_children() if
+                tuple(map(str, dialog.keys.item(iid, "values"))) in
+                [("986400", name, "transform.rotation") for name in names]]
+        if len(rows) != len(names):
+            raise RuntimeError("missing exact boot rotation key rows")
+        dialog.keys.selection_set(*rows)
+        dialog.offset.insert(0, "+2000")
+        dialog.apply_button.invoke()
+        if dialog.window.winfo_exists():
+            raise RuntimeError(f"retime dialog rejected the edit: {dialog.error.cget('text')}")
+        after_scene = nw13_scene.compile_scene(json.loads(application.session.parameter("film", "scene")[0]))
+        cues = [cue["tick"] for cue in after_scene.cues if cue["id"] == "heel-contact"]
+        original = [before_scene.objects[name].tracks["transform.rotation"].value_at(996960) for name in names]
+        retimed = [after_scene.objects[name].tracks["transform.rotation"].value_at(996960) for name in names]
+        if cues != [996960] or original == retimed or not all(
+                any(key.tick == 988400 for key in after_scene.objects[name].tracks["transform.rotation"].keys)
+                for name in names):
+            raise RuntimeError("retime did not produce the expected independent cue and boot poses")
+        window.undo()
+        if application.session.source_text != before_text or application.session.can_undo:
+            raise RuntimeError("one Undo did not restore both boot rotations")
+        stale = window.retime_film_keys()
+        if stale is None:
+            raise RuntimeError("could not reopen Retime Film Keys")
+        stale.keys.selection_set(*rows)
+        stale.offset.insert(0, "+2000")
+        window.new_proof()
+        stale.apply_button.invoke()
+        if (not stale.window.winfo_exists() or "stale" not in str(stale.error.cget("text"))
+                or application.session.source_text != before_text or window.application.session.can_undo):
+            raise RuntimeError("a film key dialog survived New Proof without rejecting its stale edit")
+        return {"keys": list(names), "old_tick": 986400, "new_tick": 988400,
+                "heel_contact_cue_tick": cues[0], "before_cue_rotations": original,
+                "after_cue_rotations": retimed, "one_undo_restored": True,
+                "stale_dialog_rejected_after_new_proof": True}
+    finally:
+        window.dispatcher.cancel()
+        window.actions.close()
+        window.application.close()
+        screen.destroy()
+
+
 def _gui_window_interaction(
     work: Path,
     *,
@@ -880,6 +943,7 @@ def _gui_window_interaction(
     execution_kind: str,
     allow_test_payloads: bool = False,
     allow_software_adapter: bool = False,
+    hosted_workers: bool = False,
 ) -> dict[str, Any]:
     """Build the real Tk window and drive export/preview through it."""
     try:
@@ -909,6 +973,9 @@ def _gui_window_interaction(
             {"reason": f"Tk root unavailable: {exc}"},
         )
     window: Any = None
+    workers = ExitStack()
+    if hosted_workers:
+        workers.enter_context(gui._joined_hosted_preview_workers())
     try:
         window = gui.StudioWindow(root, application)
         window.select_node_if_present("texture")
@@ -989,6 +1056,7 @@ def _gui_window_interaction(
                         "decode_error": getattr(window, "_preview_decode_error", ""),
                     },
                 )
+        details["film_retime"] = _film_retime_window(root, work)
         return _check("gui_window_interaction", "passed", details)
     except Exception as exc:
         return _check(
@@ -1003,7 +1071,10 @@ def _gui_window_interaction(
             root.destroy()
         except Exception:
             pass
-        application.close()
+        try:
+            workers.close()
+        finally:
+            application.close()
 
 
 def _nw01_provisioning_contract() -> dict[str, Any]:
@@ -1034,7 +1105,7 @@ def _nw01_provisioning_contract() -> dict[str, Any]:
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, hosted_scope=None, hosted_work_root=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player-template")
     parser.add_argument("--dxc")
@@ -1110,16 +1181,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         return _write_report(report, Path(args.report), 1)
 
-    checks.append(_nw01_provisioning_contract())
-    with tempfile.TemporaryDirectory(prefix="nw08-integration-") as raw:
-        work = Path(raw)
+    checks.append(profile_call("studio.provisioning-contract", _nw01_provisioning_contract))
+    with ExitStack() as stack:
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory(
+            prefix="nw08-integration-", dir=hosted_work_root,
+        )))
+        launch_cli = stack.enter_context(hosted_scope(args, work) if hosted_scope else nullcontext())
         if args.player_template and args.dxc:
             checks.append(
-                _export_equivalence(
+                profile_call("studio.gui-cli-export-equivalence", _export_equivalence,
                     work,
                     args.player_template,
                     args.dxc,
-                    allow_test_payloads=args.allow_test_payloads,
+                    allow_test_payloads=args.allow_test_payloads, launch_cli=launch_cli,
                 )
             )
         else:
@@ -1130,11 +1204,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     {"reason": "player template and pinned DXC are required"},
                 )
             )
-        checks.append(_shader_recovery(work))
-        checks.append(_device_recreation())
-        checks.append(_fence_safe_cache())
+        checks.append(profile_call("studio.shader-recovery", _shader_recovery, work))
+        checks.append(profile_call("studio.device-recreation", _device_recreation))
+        checks.append(profile_call("studio.fence-safe-cache", _fence_safe_cache))
         checks.append(
-            _gui_window_interaction(
+            profile_call("studio.gui-window-interaction", _gui_window_interaction,
                 work,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
@@ -1142,10 +1216,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 execution_kind=args.execution_kind,
                 allow_test_payloads=args.allow_test_payloads,
                 allow_software_adapter=args.allow_software_adapter,
+                hosted_workers=hosted_scope is not None,
             )
         )
         checks.append(
-            _runtime_shader_recovery(
+            profile_call("studio.runtime-shader-recovery", _runtime_shader_recovery,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
                 dxc=args.dxc,
@@ -1155,7 +1230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _runtime_device_recreation(
+            profile_call("studio.runtime-device-recreation", _runtime_device_recreation,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
                 dxc=args.dxc,
@@ -1165,7 +1240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _runtime_fence_safe_cache(
+            profile_call("studio.runtime-fence-safe-cache", _runtime_fence_safe_cache,
                 player_executable=args.preview_executable,
                 player_template=args.player_template,
                 dxc=args.dxc,
@@ -1176,7 +1251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         ticks = args.capture_tick or [0, 240_000, 480_000, 720_000, 959_999]
         checks.append(
-            _real_preview(
+            profile_call("studio.real-preview", _real_preview,
                 args.preview_executable,
                 execution_kind=args.execution_kind,
                 capture_controls=args.capture_controls,
@@ -1189,7 +1264,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         checks.append(
-            _embedded_preview_compatibility(
+            profile_call("studio.embedded-preview-compatibility", _embedded_preview_compatibility,
                 player_template=args.player_template,
                 dxc=args.dxc,
                 cache_dir=args.cache_dir,

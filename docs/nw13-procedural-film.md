@@ -460,3 +460,92 @@ recorded only as observed.
 | Mesh shader, SER, OMM and Micro-Mesh | adoption status recorded per technique and workload |
 | real display/audio alignment | pending; use the NW-12 physical validation path |
 
+
+
+## Optional color and bump for ordinary solids
+
+In the film node's `production` JSON, the versioned `solid_surface`
+option binds source controls to an existing solid material ID. Edit the
+child in Studio, save it, reopen the parent and export the ordinary linked
+film. For example, with a solid material named `plaster`:
+
+```json
+{
+  "solid_surface": {
+    "version": 1,
+    "materials": {
+      "plaster": {
+        "color": {
+          "axes": [[1, 0, 0], [0, 1, 0]],
+          "phase": [0.5, 0.5],
+          "low": [0.25, 0.24, 0.21],
+          "high": [0.85, 0.39, 0.2]
+        },
+        "bump": {
+          "axes": [[1.25, 0, 0], [0, 1.5, 0]],
+          "phase": [0.625, 0.5],
+          "height": -0.12
+        }
+      }
+    }
+  }
+}
+```
+
+Include color, bump, or both. Each projection maps the local solid point
+to two phases in periods; changing a row's scale changes spacing. The
+periodic cell has a smooth boundary; color interpolates linear RGB
+endpoints, and signed bump height perturbs only the shading normal.
+The material point is reconstructed only for shading, from the accepted
+binary32 world-space hit and canonical prepared inverse. CPU preview and
+Common use ordered binary32 products/additions for that mapping and the
+field projection, not the CPU marcher's double-precision local point.
+Height is a world-distance scalar; the same world-to-local inverse maps
+the field derivative back to the world tangent plane. A zero bump
+height has no shading effect. Neither channel changes opacity, hit,
+depth, silhouette, geometry, occlusion rays, reflection direction, cut
+or audio. Nonuniform and reflected static ancestry are supported when
+a canonical prepared inverse and safe binary32 phase/gradient bounds
+are available.
+
+The compiler requires less than 1/256-period phase error per active row,
+relative to finite operands of the same selected hit. It includes the rounded
+ray product and sum, the packed affine and projection, and circular wrapping.
+The CPU reference accounts for its near-advanced origin without extending
+the ray budget; native Common starts at the packed eye and can use different
+reflection reach at the metallic cutoff. The check is not backend geometry
+parity or screen-space antialiasing. A fine pattern that cannot be certified
+on a long ray or at a large offset fails with a material/instance and path
+diagnostic. Rebase or reorient the scene, reduce effective frequency, or
+shorten an unneeded ray segment; no fixed world-distance/frequency cap is
+imposed. A disabled bump does not activate this check.
+
+An active bump additionally requires every executed derivative intermediate
+to be finite, including the weighted local axis **before** inverse and
+signed height. The compiler propagates the phase and arithmetic errors
+through the tangent and normalization, requiring a numerical chord error
+below 1/256 on the unit shading normal for the same valid selected hit.
+This is not a limit on the authored tilt. Only the shading copy of the
+geometric normal is safely conditioned; the geometric ray, hit, depth,
+shadow and reflection decisions still use the original normal. An invalid
+legacy geometric direction keeps the unperturbed result instead of claiming
+a certified bump. For a fixed unit light direction the chord bounds
+diffuse-cosine error; for a non-unit vector scale by its length and add
+dot rounding. It does not claim exact gate parity at grazing, or exact
+specular/final color.
+
+Native Common isolates the ordered bump-normal math in one internal scalar
+call per shaded bump hit. The input is a bitwise copy of the geometric
+normal; its original computation and geometric facing gate remain free to
+use the stock arithmetic. The returned normal is private to shading. The
+boundary adds no render resource or wire data and does not specify which
+permitted geometric contraction a particular driver uses.
+
+Supported for stateless ordinary linked-film Common solids. It is not
+a texture operator, a portable material graph interface, an animation
+of the transform, or a displacement. Unsupported profiles, tracked
+ancestors and optional patterned DXR/DLSS builds fail explicitly.
+Existing objects without these controls and existing optional paths
+do not enable new rendering behavior. See the [editable qualification
+fixture](../fixtures/release-samples/solid-surface/) and [independent
+archive verification](ci/editable-release-samples.md).

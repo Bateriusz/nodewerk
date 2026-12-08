@@ -75,7 +75,7 @@ is integrated, adopted, required or available on every target profile.
 | `ddgi` | `allowed` | `none` | `not_integrated` |
 | `sharc` | `allowed` | `none` | `not_integrated` |
 | `nrd` | `allowed` | `none` | `not_integrated` |
-| `dlss_sr_dlaa` | `allowed` | `vendor_pretrained` | `not_integrated` |
+| `dlss_sr_dlaa` | `allowed` | `vendor_pretrained` | `optional_nw17_ada_qualification_deferred` |
 | `dlss_ray_reconstruction` | `allowed` | `vendor_pretrained` | `not_integrated` |
 | `dlss_frame_generation` | `allowed` | `vendor_pretrained` | `not_integrated` |
 | `neural_radiance_cache` | `excluded` | `runtime_scene_training` | `not_integrated` |
