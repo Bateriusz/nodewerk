@@ -6,9 +6,13 @@ does not execute a downloaded reader or infer unsampled GPU output.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import re
+import stat
 import struct
 import subprocess
 import sys
@@ -38,6 +42,9 @@ SESSIONS = ((SEQUENCE,120), (FRESH,60))*2
 CAPTURE_ARMS = ("ordinary-sequence","ordinary-fresh","twin-sequence","twin-fresh")
 _NS = 1_000_000_000
 _CAPTURE_CAP = 360*_NS
+_OBSERVED_EXIT = 51
+_OBSERVATION_LIMIT = 8192
+_IDENTITY_CHUNK = 65536
 OPAQUE, MISS = 0x3f800000, 0x60ad78ec
 PRIMARY_RGB = ((2.35734,2.26934,2.07330), (1.76828,1.53347,1.15810),
                (1.52217,1.53347,1.15810))
@@ -307,21 +314,210 @@ def _remaining(deadline):
     return remaining/_NS
 
 
-def _capture(reader, raw, reader_sha, directory, ticks, deadline):
+def _bounded_identity(path, size, digest, limit, deadline):
+    """Match the known file by bounded same-handle SHA and stable file identity."""
+    need(stock._integer(size,1,limit),"invalid known layered input extent")
+
+    def snapshot(st):
+        need(stat.S_ISREG(st.st_mode) and not
+             getattr(st,"st_file_attributes",0)&stat.FILE_ATTRIBUTE_REPARSE_POINT and
+             st.st_ino>0 and st.st_size==size,"linked, replaced or wrong-sized layered input")
+        return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns
+
+    _remaining(deadline)
+    marker=snapshot(path.lstat())
+    checksum=hashlib.sha256()
+    with path.open("rb",buffering=0) as f:
+        need(snapshot(os.fstat(f.fileno()))==marker,"layered capture input changed on open")
+        for start in range(0,size,_IDENTITY_CHUNK):
+            _remaining(deadline)
+            expected=min(_IDENTITY_CHUNK,size-start)
+            data=f.read(expected)
+            need(len(data)==expected,"layered capture input shortened")
+            checksum.update(data)
+            _remaining(deadline)
+        need(not f.read(1) and snapshot(os.fstat(f.fileno()))==marker,
+             "layered capture input grew or changed")
+    need(snapshot(path.lstat())==marker and checksum.hexdigest()==digest,
+         "layered capture input changed")
+    _remaining(deadline)
+    return marker
+
+
+def _blank_observation(package_sha,status):
+    return {"version":1,"package_sha256":package_sha,"reader_sha256":None,"status":status,
+            "phase":"unknown","ready_observed":False,"adapter":None,"attempts":[],
+            "failing_tick":None,"session_renders":None}
+
+
+def _driver_tuple(value):
+    return (type(value) is str and re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){3}",value) is not None
+            and all(int(v)<=65535 for v in value.split(".")))
+
+
+def _adapter_fields(adapter, *, receipt):
+    return (type(adapter) is dict and set(adapter)==set(stock.ADAPTER) and
+            type(adapter["adapter_is_software"]) is bool and
+            stock._integer(adapter["windows_build_number"],1,0xffffffff) and
+            stock._integer(adapter["adapter_luid_high"],-2**31,2**31-1) and
+            all(stock._integer(adapter[k],0,0xffffffff) for k in stock.ADAPTER[:4]) and
+            (_driver_tuple(adapter["driver_version"]) or adapter["driver_version"] is None if receipt
+             else type(adapter["driver_version"]) is str))
+
+
+def _int_as(value,wanted):
+    return type(value) is int and value==wanted
+
+
+def _checked_observation(value,package_sha):
+    blank=_blank_observation(package_sha,"unavailable")
+    need(type(value) is dict and set(value)==set(blank) and _int_as(value["version"],1) and
+         value["package_sha256"]==package_sha,"invalid layered failure observation")
+    status=value["status"]
+    if status in ("invalid","unavailable"):
+        need(_dump(value)==_dump(_blank_observation(package_sha,status)),
+             "unexpected facts in empty layered failure observation")
+        return value
+    need(stock._sha(value["reader_sha256"]) and type(value["ready_observed"]) is bool and
+         type(value["attempts"]) is list and len(value["attempts"])<=len(SEQUENCE),
+         "invalid layered failure observation provenance")
+    phase=value["phase"]
+    adapter=value["adapter"]
+    wanted_exit=[]
+    for tick,row in zip(SEQUENCE,value["attempts"]):
+        need(type(row) is dict and _int_as(row.get("tick"),tick),"invalid layered observed tick order")
+        if row.get("event")=="rendered":
+            need(set(row)=={"event","tick","capture","stats"} and
+                 all(type(row[k]) is bool for k in ("capture","stats")),"invalid layered observed capture flags")
+        else:
+            need(row.get("event")=="render-failed" and set(row)=={"event","tick","exit_code"} and
+                 stock._integer(row["exit_code"],1,2**31-1),"invalid layered observed render failure")
+            if row["exit_code"]==_OBSERVED_EXIT:
+                wanted_exit.append(tick)
+    ready=value["ready_observed"]
+    attempts=value["attempts"]
+    if phase=="init":
+        need(status=="complete" and not ready and adapter is None and not attempts,
+             "invalid layered init observation")
+    else:
+        need(ready and (adapter is None or _adapter_fields(adapter,receipt=True)),
+             "invalid layered observed adapter")
+    if phase=="render":
+        need(status=="complete" and len(wanted_exit)==1 and
+             _int_as(attempts[-1]["tick"],wanted_exit[0]) and _int_as(value["failing_tick"],wanted_exit[0]),
+             "invalid layered terminal render observation")
+    else:
+        need(not wanted_exit and value["failing_tick"] is None,"unexpected layered observed failure tick")
+    if phase=="quit":
+        need(status=="complete" and len(attempts)==len(SEQUENCE) and
+             _int_as(value["session_renders"],len(SEQUENCE)),"invalid layered quit attempt count")
+    else:
+        need(phase in ("init","render","unknown") and value["session_renders"] is None and
+             (phase!="unknown" or status=="incomplete"),"invalid layered failure observation phase")
+    return value
+
+
+def _project_failure(stdout, package_sha, reader_sha):
+    unavailable=_blank_observation(package_sha,"unavailable")
+    invalid=_blank_observation(package_sha,"invalid")
+    if type(stdout) is not bytes or len(stdout)>_OBSERVATION_LIMIT:
+        return invalid
+    if not stdout:
+        return unavailable
+    try:
+        # Never pass along either raw stream. Each permitted JSON record is
+        # closed below, and no free-form driver string escapes projection.
+        lines=[l for l in stdout.decode("utf-8").split("\n") if l.strip()]
+        need(0<len(lines)<=len(SEQUENCE)+2,"invalid layered stdout record count")
+        events=[rs.load(line) for line in lines]
+        need(all(type(e) is dict for e in events),"invalid layered stdout record")
+        out={**unavailable,"status":"incomplete","reader_sha256":reader_sha}
+        first,*tail=events
+        if _dump(first)==_dump({"event":"init-failed","exit_code":_OBSERVED_EXIT}):
+            need(not tail,"layered init event is not terminal")
+            out.update(status="complete",phase="init")
+        else:
+            need(set(first)=={"event","package_sha256","adapter_identity_queried",*stock.ADAPTER} and
+                 first["event"]=="ready" and first["package_sha256"]==package_sha and
+                 type(first["adapter_identity_queried"]) is bool,"invalid layered ready observation")
+            adapter={k:first[k] for k in stock.ADAPTER}
+            need(_adapter_fields(adapter,receipt=False),"invalid layered raw adapter")
+            if not _driver_tuple(adapter["driver_version"]):
+                adapter["driver_version"]=None
+            out.update(ready_observed=True,adapter=adapter if first["adapter_identity_queried"] else None)
+            for i,event in enumerate(tail):
+                label=event.get("event")
+                if label=="shutdown":
+                    need(i==len(tail)-1 and _dump(event)==_dump({"event":"shutdown","ok":False,
+                         "fence_retired":False,"session_renders":len(SEQUENCE)}),"invalid layered stock shutdown")
+                    out.update(status="complete",phase="quit",session_renders=len(SEQUENCE))
+                    break
+                need(i<len(SEQUENCE) and _int_as(event.get("tick"),SEQUENCE[i]),"invalid layered stdout tick")
+                if label=="rendered":
+                    need(set(event)=={"event","ok","tick","capture","stats","exit_code"} and
+                         all(type(event[k]) is bool for k in ("ok","capture","stats")) and
+                         event["ok"]==(event["capture"] and event["stats"]) and _int_as(event["exit_code"],0),
+                         "invalid layered stock capture event")
+                    row={k:event[k] for k in ("event","tick","capture","stats")}
+                else:
+                    need(label=="render-failed" and
+                         set(event)=={"event","ok","tick","exit_code","device_removed"} and
+                         event["ok"] is False and stock._integer(event["exit_code"],1,2**31-1) and
+                         event["device_removed"] is (event["exit_code"]==_OBSERVED_EXIT),
+                         "invalid layered stock render error")
+                    row={k:event[k] for k in ("event","tick","exit_code")}
+                    if event["exit_code"]==_OBSERVED_EXIT:
+                        need(i==len(tail)-1,"layered render removal is not terminal")
+                        out.update(status="complete",phase="render",failing_tick=event["tick"])
+                out["attempts"].append(row)
+        return _checked_observation(out,package_sha)
+    except (ValueError,TypeError,RecursionError):
+        return invalid
+
+
+def _observe_failed_capture(stdout, reader, path, specs, markers, deadline):
+    package_sha=specs[1][1]
+    try:
+        _remaining(deadline)
+        for actual,(size,digest,limit),marker in zip((reader,path),specs,markers,strict=True):
+            need(_bounded_identity(actual,size,digest,limit,deadline)==marker,"layered input identity changed")
+        result=_project_failure(stdout,package_sha,specs[0][1])
+        _remaining(deadline)
+        return result
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        return _blank_observation(package_sha,"unavailable")
+
+
+def _capture(reader, raw, reader_sha, directory, ticks, deadline, *, reader_size=None):
     path=directory/"input.nwp"
     stats_path=directory/"stats.json"
     path.write_bytes(raw)
-    need(sha(reader.read_bytes())==reader_sha and path.read_bytes()==raw,"layered capture input changed")
-    run=subprocess.run([str(reader),"--package",str(path),"--session","--width",str(EXTENT[0]),
-                        "--height",str(EXTENT[1]),"--stats-json",str(stats_path),
-                        "--capture-dir",str(directory)],cwd=reader.parent,
-                       input="".join(f"render {t}\n" for t in ticks)+"quit\n",
-                       text=True,capture_output=True,timeout=_remaining(deadline),check=True)
+    argv=[str(reader),"--package",str(path),"--session","--width",str(EXTENT[0]),
+          "--height",str(EXTENT[1]),"--stats-json",str(stats_path),"--capture-dir",str(directory)]
+    commands="".join(f"render {t}\n" for t in ticks)+"quit\n"
+    if reader_size is not None:  # exactly the first, ordinary-sequence arm
+        from whole_film_proof import EXE_LIMIT
+
+        need(ticks==SEQUENCE,"layered transcript invoked for the wrong arm")
+        specs=((reader_size,reader_sha,EXE_LIMIT),(len(raw),sha(raw),TWIN_LIMIT))
+        markers=tuple(_bounded_identity(f,*spec,deadline) for f,spec in zip((reader,path),specs,strict=True))
+        run=subprocess.run(argv,cwd=reader.parent,input=commands.replace("\n","\r\n").encode("ascii"),
+                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=_remaining(deadline),check=False)
+        if run.returncode:
+            observation=(_observe_failed_capture(run.stdout,reader,path,specs,markers,deadline)
+                         if run.returncode==_OBSERVED_EXIT else None)
+            raise CaptureProcessError(CAPTURE_ARMS[0],run.returncode,observation) from None
+        stdout=run.stdout.decode("utf-8")  # stock success JSON, no grammar change
+    else:
+        need(sha(reader.read_bytes())==reader_sha and path.read_bytes()==raw,"layered capture input changed")
+        run=subprocess.run(argv,cwd=reader.parent,input=commands,text=True,capture_output=True,
+                           timeout=_remaining(deadline),check=True)
+        stdout=run.stdout
     _remaining(deadline)
     stats=rs.load(stats_path.read_bytes())
     keys=(*stock.ADAPTER,"adapter_identity_queried","fence_retired","package_sha256","session_renders","width","height")
     need(type(stats) is dict and set(keys)<=set(stats),"missing layered capture stats")
-    events=[rs.load(line) for line in run.stdout.splitlines() if line.strip()]
+    events=[rs.load(line) for line in stdout.splitlines() if line.strip()]
     body={"events":events,"stats":{k:stats[k] for k in keys}}
     sample=bytearray()
     allowed={"input.nwp","stats.json",*(f"tick_{t}.rgba32f" for t in ticks)}
@@ -350,12 +546,17 @@ def _checked_process_failure(fields):
 class CaptureProcessError(ValueError):
     """Fixed diagnostic only; never retain the child command or its output."""
 
-    def __init__(self, arm, exit_code):
+    def __init__(self, arm, exit_code, observation=None):
         self.fields=_checked_process_failure({"arm":arm,"exit_code":exit_code})
+        self.observation=observation
         super().__init__("layered stock reader exited unsuccessfully")
 
 
-def _capture_sessions(reader, raw, twin, reader_sha, private, check_reader):
+def _observed_process(process):
+    return process=={"arm":CAPTURE_ARMS[0],"exit_code":_OBSERVED_EXIT}
+
+
+def _capture_sessions(reader, raw, twin, reader_sha, private, check_reader, *, reader_size):
     started=time.monotonic_ns()
     deadline=started+_CAPTURE_CAP
     sessions,parts=[],[]
@@ -364,12 +565,26 @@ def _capture_sessions(reader, raw, twin, reader_sha, private, check_reader):
         arm_end=min(deadline,arm_start+timeout*_NS)
         _remaining(arm_end)
         chosen=raw if i<2 else twin
-        with tempfile.TemporaryDirectory(prefix="case-",dir=private) as case:
-            try:
-                session,sample=_capture(reader,chosen,reader_sha,Path(case),ticks,arm_end)
-            except subprocess.CalledProcessError as exc:
-                raise CaptureProcessError(arm_id,exc.returncode) from None
-            _session_adapter(session["events"],session["stats"],ticks,sha(chosen))
+        child_error=None
+        try:
+            with tempfile.TemporaryDirectory(prefix="case-",dir=private) as case:
+                try:
+                    session,sample=_capture(reader,chosen,reader_sha,Path(case),ticks,arm_end,
+                                            reader_size=reader_size if i==0 else None)
+                except CaptureProcessError as exc:
+                    child_error=exc
+                    raise
+                except subprocess.CalledProcessError as exc:
+                    raise CaptureProcessError(arm_id,exc.returncode) from None
+                _session_adapter(session["events"],session["stats"],ticks,sha(chosen))
+        except (CaptureProcessError,OSError) as exc:
+            # Capture scratch is retired before an observation can survive.
+            # The separate SDK checkout context still owns release precedence.
+            if child_error is not None and child_error.observation is not None and (
+                    exc is not child_error or time.monotonic_ns()>=arm_end):
+                raise CaptureProcessError(arm_id,_OBSERVED_EXIT,
+                                          _blank_observation(sha(chosen),"unavailable")) from None
+            raise
         # Include input work, sample extraction, session validation and
         # temporary raw-frame cleanup in the measured interval.
         finished=time.monotonic_ns()
@@ -487,6 +702,8 @@ def _failure_body(ident,stage,frozen,exc):
     if type(exc) is CaptureProcessError:
         need(stage==STAGES[3],"capture process failure outside stock capture")
         failure.update(failure="CalledProcessError",process=exc.fields)
+        if _observed_process(exc.fields):
+            failure["observation"]=_checked_observation(exc.observation,frozen["package_sha256"])
     elif type(exc) is ReaderSdkCleanupError:
         failure.update(stage=SDK_RELEASE,failure="CalledProcessError")
     elif stage==STAGES[3] and type(exc) is subprocess.CalledProcessError:
@@ -537,8 +754,9 @@ def produce(root,sdk,ident,cfg,dest,work,archive,freeze,*,dxc):
                 def check_reader():
                     need(all(path.read_bytes()==files[name] for name,path in stock.reader_files(runtime,build).items()),
                          "layered reader build output changed after capture")
+                reader_record=record["outputs"][stock.READER]
                 sessions,samples,capture_elapsed_ns=_capture_sessions(
-                    reader,raw,twin,record["outputs"][stock.READER]["sha256"],private,check_reader)
+                    reader,raw,twin,reader_record["sha256"],private,check_reader,reader_size=reader_record["bytes"])
             stage=STAGES[4]
             adapter=sessions_proof(sessions,sha(raw),sha(twin),capture_elapsed_ns)
             check_samples(samples)
@@ -578,17 +796,29 @@ def verify(root,ident,cfg,archive,verified,source,work,replay):
         keys=set(expected)|{"outcome","stage","ordinary","failure"}
         stage,failure=body.get("stage"),body.get("failure")
         process_failure=(stage,failure)==(STAGES[3],"CalledProcessError")
+        need(not process_failure or "process" in body,"malformed layered diagnostic failure")
+        process=_checked_process_failure(body["process"]) if process_failure else None
+        observes=process_failure and _observed_process(process)
+        if process_failure:
+            keys.add("process")
+        if observes:
+            keys.add("observation")
         known_failure=(type(stage) is str and type(failure) is str and
                        (stage in STAGES and failure in FAILURES or
                         (stage,failure) in ((SDK_RELEASE,"CalledProcessError"),(STAGES[3],NON_READER_FAILURE))))
         # A current source/run cannot pass a historical failed envelope whose
         # arm and exit were unknown. Other stages and error types stay closed.
-        need(set(body)==keys|({"process"} if process_failure else set()) and not files and known_failure and
+        need(set(body)==keys and not files and known_failure and
              (_dump(body["ordinary"])==_dump(frozen) if body["stage"]!=STAGES[0] else body["ordinary"] is None),
              "malformed layered diagnostic failure")
         result={"outcome":"no-go","stage":body["stage"],"failure":body["failure"]}
         if process_failure:
-            result["process"]=_checked_process_failure(body["process"])
+            result["process"]=process
+        if observes:
+            need(ident["source_tree"]==ident["qualified_tree"],"layered observed failure requires equal trees")
+            need(not nwp.decode_package(raw,allow_dev=False,max_total_bytes=TWIN_LIMIT).history,
+                 "layered observed failure requires authenticated no-History ordinary input")
+            result["observation"]=_checked_observation(body["observation"],sha(raw))
         return result
     need(ident["source_tree"]==ident["qualified_tree"] and
          set(body)==set(expected)|{"outcome","ordinary","twin_sha256","reader","sessions","adapter","capture_elapsed_ns"} and
