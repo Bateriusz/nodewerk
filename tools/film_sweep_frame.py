@@ -4,17 +4,18 @@ Reconstructs the actual track selection, rounded kernel and child-to-parent
 composition without authored pose re-evaluation. Callers must certify scene
 and camera reach and both slabs before using a frame to publish any bound.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
-from math import factorial
 from functools import lru_cache
+import hashlib
+from math import factorial, isfinite
 
-from film_scene_table import KEY, NONE, OBJECT, SHOT, _track_segment
+from film_scene_table import HEADER, KEY, NONE, OBJECT, SHOT, _track_segment
 from film_sweep_affine import certify_preimage
 from film_sweep_numeric import Interval, f32_bits, f32_rational
 from film_sweep_ray import (NORMAL, ONE, U, ZERO, RayProofIncomplete,
-                            _ensure_finite, _product_error, _upper, _with_error,
-                            enclosed_division, enclosed_dot)
+                            _ensure_finite, _ftz_loss, _op_error, _product_error, _upper,
+                            _with_error, enclosed_division, enclosed_dot)
 
 
 NEGONE=Interval.point(-1)
@@ -92,13 +93,7 @@ def _channel(segment,a,b):
                  for p,q in zip(left,right,strict=True))
 
 
-def packed_primary_origin(shots,keys,begin,end):
-    """Certify actual cameraAt eye input on one packed transition/key span.
-
-    This covers eye translation only (including the previous camera's track
-    during blends). The normalized primary direction, projection-derived
-    begin/limit and reflective normal reach still need separate proof.
-    """
+def _camera_records(shots,keys,begin,end):
     if not shots or len(shots)%SHOT.size or len(keys)%KEY.size or not 0<=begin<=end:
         raise ValueError("invalid admitted packed camera input")
     count=len(shots)//SHOT.size
@@ -106,6 +101,48 @@ def packed_primary_origin(shots,keys,begin,end):
         return SHOT.unpack_from(shots,i*SHOT.size)
     def key(i):
         return KEY.unpack_from(keys,i*KEY.size)
+    if begin<shot(0)[0] or end>shot(count-1)[1]:
+        raise ValueError("packed camera interval outside admitted presentation clock")
+    return count,shot,key
+
+
+def packed_camera_spans(shots,keys,begin,end):
+    """Split a closed presentation interval at actual packed camera cuts.
+
+    Include both tracked channels and any prior shot still read by a blend.
+    Keys and key+1 are independent boundaries: at an interior key a step
+    channel still uses its predecessor. Work is proportional to packed
+    records, not duration or pixel count. No action-time mapping here.
+    """
+    count,shot,key=_camera_records(shots,keys,begin,end)
+
+    def cut_track(cuts,row,a,b):
+        for start,size in (row[17:19],row[19:21]):
+            for i in range(start,start+size):
+                tick=key(i)[0]
+                cuts.update(t for t in (tick,tick+1) if a<t<b)
+
+    cuts={begin,end+1}
+    for i in range(count):
+        row=shot(i)
+        a=max(begin,row[0])
+        b=min(end+1,shot(i+1)[0]) if i+1<count else end+1
+        if a>=b:
+            continue
+        cuts.update((a,b))
+        cut_track(cuts,row,a,b)
+        if i and row[3]:
+            # The previous shot's own end does not clamp its track read.
+            blend=min(b,row[0]+row[2])
+            if a<blend:
+                cuts.add(blend)
+                cut_track(cuts,shot(i-1),a,blend)
+    ordered=sorted(cuts)
+    return tuple((a,b-1) for a,b in zip(ordered,ordered[1:]))
+
+
+def _camera_span(shots,keys,begin,end):
+    count,shot,key=_camera_records(shots,keys,begin,end)
     lo,hi=0,count-1
     while lo<hi:
         mid=(lo+hi+1)//2
@@ -119,17 +156,290 @@ def packed_primary_origin(shots,keys,begin,end):
     blend=bool(lo and row[3] and begin-row[0]<row[2])
     if blend and end-row[0]>=row[2]:
         raise RayProofIncomplete("packed camera blend boundary inside candidate span")
-    def eye(record):
-        segment,stop=_track_segment(record[4:7],record[17],record[18],begin,key)
+    prev,weight=(shot(lo-1),_alpha(row[0],row[0]+row[2],begin,end,row[3]==2)) if blend else (None,None)
+    return row,prev,weight,key
+
+
+def _camera_component(row,previous,weight,key,base,start,begin,end):
+    def value(record):
+        segment,stop=_track_segment(record[base:base+3],record[start],record[start+1],begin,key)
         if end>stop:
             raise RayProofIncomplete("packed camera key boundary inside candidate span")
         return _channel(segment,begin,end)
-    current=eye(row)
-    if not blend:
+    current=value(row)
+    if previous is None:
         return current
-    previous=eye(shot(lo-1))
-    w=_alpha(row[0],row[0]+row[2],begin,end,row[3]==2)
-    return tuple(_lerp(a,b,w) for a,b in zip(previous,current,strict=True))
+    return tuple(_lerp(a,b,weight) for a,b in zip(value(previous),current,strict=True))
+
+
+def packed_primary_origin(shots,keys,begin,end):
+    """Certify actual cameraAt eye input on one packed transition/key span."""
+    row,previous,weight,key=_camera_span(shots,keys,begin,end)
+    return _camera_component(row,previous,weight,key,4,17,begin,end)
+
+
+@dataclass(frozen=True)
+class BasisVector:
+    components: tuple
+    length: Interval
+    squared_dot: Interval
+    reciprocal: Interval
+    multiply_error: Fraction
+
+
+@dataclass(frozen=True)
+class CameraBasis:
+    eye: tuple
+    target: tuple
+    authored_up: tuple
+    forward: BasisVector
+    right: BasisVector
+    up: BasisVector
+    forward_right_dot: Fraction
+    forward_up_dot: Fraction
+
+
+def _l2_upper(values):
+    return Interval.point(sum(x*x for x in values)).sqrt().high
+
+
+def _cross(a,b):
+    pairs=((1,2),(2,0),(0,1))
+    return tuple(enclosed_dot((a[j],_neg(a[k])),(b[k],b[j])) for j,k in pairs)
+
+
+def _normalize_components(vector,*,length_lower=0):
+    """Enclose the observed Dot3/Rsqrt, then mul normalization.
+
+    Positive squared length and normal reciprocal are proved, not assumed.
+    Retain the common scale across components for the output norm (an
+    independent component box alone would include zero). The rsq bound is
+    the Direct3D functional spec's 2^-21 relative bound for positive normal
+    operands. No statement about normalize(0) or adversarial NaNs.
+    """
+    v2=Interval(max(Fraction(length_lower)**2,sum(_cmin(v)**2 for v in vector)),
+                sum(v.magnitude()**2 for v in vector))
+    # Take the operation envelope, but intersect the ideal dot with its
+    # actual sum-of-squares range instead of treating v_j*v_j independently.
+    error=enclosed_dot(vector,vector).error
+    dot=Interval(v2.low-error,v2.high+error)
+    if dot.low<NORMAL:
+        raise RayProofIncomplete("packed basis dot does not prove a positive normal squared length")
+    _ensure_finite(dot.high)
+    rsq_error=4*U
+    rsq=Interval(1-rsq_error,1+rsq_error)/dot.sqrt()
+    _ensure_finite(rsq.high)
+    if rsq.low<NORMAL:
+        raise RayProofIncomplete("packed basis reciprocal square root may not stay normal")
+    # For any same actual v and y=Dot3(v,v), y/v^2 lies within
+    # [1-rho,1+rho]. This bounds ||v*rsqrt(y)|| prior to mul rounding.
+    rho=error/v2.low
+    ideal_length=Interval(1-rsq_error,1+rsq_error)/Interval(1-rho,1+rho).sqrt()
+    components=[]
+    errors=[]
+    for v in vector:
+        ideal=v*rsq
+        ideal=Interval(max(ideal.low,-ideal_length.high),min(ideal.high,ideal_length.high))
+        e=_upper(_ftz_loss(v)*rsq.high+_op_error(ideal.magnitude()))
+        components.append(_with_error(ideal,e).actual)
+        errors.append(e)
+    radius=_l2_upper(errors)
+    length=Interval(ideal_length.low-radius,ideal_length.high+radius)
+    if length.low<NORMAL:
+        raise RayProofIncomplete("packed basis normalization loses its positive length")
+    return BasisVector(tuple(components),length,dot,rsq,radius)
+
+
+def _normalized_cross(a,b,*,length_lower=0):
+    actual=_cross(a,b)
+    radius=_l2_upper(row.error for row in actual)
+    basis=_normalize_components(tuple(row.actual for row in actual),
+                                 length_lower=max(0,Fraction(length_lower)-radius))
+    # The unrounded cross is orthogonal to both original inputs. Only the
+    # cross arithmetic and final normalize mul contribute to their dot.
+    return basis,_upper(basis.reciprocal.high*radius+basis.multiply_error)
+
+
+def packed_primary_basis(shots,keys,begin,end):
+    """Certify cameraAt followed by ordinary Common forward/right/up only.
+
+    This does NOT enclose Tan, lens projection, primary/secondary ray
+    direction, or candidate reach. It supplies no leaf-writer eligibility.
+    """
+    row,previous,weight,key=_camera_span(shots,keys,begin,end)
+    eye=_camera_component(row,previous,weight,key,4,17,begin,end)
+    target=_camera_component(row,previous,weight,key,7,19,begin,end)
+    up=tuple(map(Interval.point,row[10:13]))  # Current up: the shader doesn't blend it.
+    delta=tuple(enclosed_dot((NEGONE,),(a,),b).actual for a,b in zip(eye,target,strict=True))
+    forward=_normalize_components(delta)
+    right,right_error=_normalized_cross(forward.components,up)
+    forward_right=_upper(forward.length.high*right_error)
+    # Independent component intervals for the second cross may include
+    # zero throughout, even though the same actual axes are nearly
+    # orthogonal. Apply Lagrange's identity using their correlated norm/dot.
+    length2=(forward.length.low*right.length.low)**2-forward_right**2
+    normal_lower=Interval.point(max(0,length2)).sqrt().low
+    vertical,up_error=_normalized_cross(right.components,forward.components,length_lower=normal_lower)
+    forward_up=_upper(forward.length.high*up_error)
+    return CameraBasis(eye,target,up,forward,right,vertical,forward_right,forward_up)
+
+
+@dataclass(frozen=True)
+class PrimaryProjectionIdentity:
+    """Exact packed authority and externally identified scheduled primary."""
+    scene_sha256: str
+    primary_dxil_sha256: str
+    extent: tuple[int, int]
+    ray_samples: int
+    trace_limit: Fraction
+
+
+@dataclass(frozen=True)
+class StockPrimaryProjectionSource:
+    """Bind the ordinary split-op, one-center-sample proof inputs once.
+
+    The caller must independently verify that the scheduled Common program
+    uses the modeled operations, extent, sample count and TRACE_LIMIT. Byte
+    identity binds that authority; this type does not disassemble a program,
+    independently admit an NFS1 scene, or certify Tan. It cannot authorize
+    the use of newly swept bounds by the writer or runtime.
+    """
+    scene: bytes = field(repr=False, compare=False)
+    primary_dxil: bytes = field(repr=False, compare=False)
+    extent: tuple[int, int]
+    ray_samples: int
+    trace_limit: Fraction
+    identity: PrimaryProjectionIdentity = field(init=False)
+    shots: bytes = field(init=False, repr=False, compare=False)
+    keys: bytes = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # The largest exact (integer + 1/2) for binary32 is 2**23 - 1/2.
+        # This is a proof premise, not a new engine extent restriction.
+        if (type(self.extent) is not tuple or len(self.extent)!=2 or
+                any(type(v) is not int or not 1<=v<=1<<23 for v in self.extent) or
+                type(self.ray_samples) is not int or self.ray_samples!=1):
+            raise RayProofIncomplete("unknown extent or unsupported stock primary sample contract")
+        if type(self.trace_limit) not in (int,Fraction):
+            raise RayProofIncomplete("expected exact finite TRACE_LIMIT evidence")
+        limit=Fraction(self.trace_limit)
+        if limit<NORMAL:
+            raise RayProofIncomplete("expected positive normal TRACE_LIMIT")
+        _ensure_finite(limit)
+        if limit!=f32_rational(f32_bits(limit)):
+            raise RayProofIncomplete("TRACE_LIMIT does not identify an exact packed float")
+        if type(self.primary_dxil) is not bytes or not self.primary_dxil.startswith(b"DXBC"):
+            raise RayProofIncomplete("expected exact scheduled primary DXIL bytes")
+        data=self.scene
+        if type(data) is not bytes or len(data)<HEADER.size:
+            raise RayProofIncomplete("expected exact packed NFS1 scene bytes")
+        h=HEADER.unpack_from(data)
+        key_start,key_end=h[11],h[12]
+        shot_start,shot_count,shot_end=h[20:23]
+        if (data[:4]!=b"NFS1" or h[1]!=1 or not shot_count or
+                not HEADER.size<=key_start<=key_end<=shot_start<shot_end<=len(data) or
+                key_end-key_start!=h[6]*KEY.size or shot_end-shot_start!=shot_count*SHOT.size):
+            raise RayProofIncomplete("invalid packed NFS1 camera table shape")
+        object.__setattr__(self,"trace_limit",limit)
+        object.__setattr__(self,"shots",data[shot_start:shot_end])
+        object.__setattr__(self,"keys",data[key_start:key_end])
+        object.__setattr__(self,"identity",PrimaryProjectionIdentity(
+            hashlib.sha256(data).hexdigest(),hashlib.sha256(self.primary_dxil).hexdigest(),
+            self.extent,self.ray_samples,limit))
+
+
+@dataclass(frozen=True)
+class PrimaryTangentBound:
+    """Caller-supplied interval on the actual scheduled Tan result.
+
+    This is an explicit assumption of this conditional proof. Authored FOV,
+    nominal CPU tan(), or a bank-specific helper does not establish it.
+    """
+    source: PrimaryProjectionIdentity
+    ticks: tuple[int, int]
+    actual: Interval
+
+
+@dataclass(frozen=True)
+class PrimaryProjectionEnclosure:
+    """Conditional ordinary Common primary; no slab or native claim."""
+    origin: tuple
+    ray: BasisVector
+    projection: Interval
+    begin: Interval
+    end: Interval
+    clip_gap_lower: Fraction
+
+
+def _raster_plane(low,high,extent):
+    # The integer conversion and center addition are exact on this domain.
+    pixel=Interval(Fraction(2*low+1,2),Fraction(2*high+1,2))
+    uv=enclosed_division(pixel,Interval.point(extent)).actual
+    return enclosed_dot((Interval.point(2),),(uv,),NEGONE).actual
+
+
+def packed_primary_projection(source,tangent,begin,end,*,pixels=None):
+    """Enclose split ordinary Common primary operations on a packed key span.
+
+    The optional raster rectangle is inclusive (left, top, right, bottom).
+    A positive F dot C, with correlated nearly orthogonal basis vectors,
+    proves a positive normalization input without independent ray-component
+    signs. This does not classify zero/subnormal axes for downstream slabs.
+    """
+    if (type(source) is not StockPrimaryProjectionSource or
+            type(tangent) is not PrimaryTangentBound or
+            type(tangent.source) is not PrimaryProjectionIdentity or tangent.source!=source.identity or
+            type(begin) is not int or type(end) is not int or type(tangent.ticks) is not tuple or
+            any(type(v) is not int for v in tangent.ticks) or tangent.ticks!=(begin,end) or
+            type(tangent.actual) is not Interval):
+        raise RayProofIncomplete("missing or mismatched exact-source tangent interval")
+    t=tangent.actual
+    _ensure_finite(t.magnitude())
+    width,height=source.extent
+    if pixels is None:
+        pixels=(0,0,width-1,height-1)
+    if type(pixels) is not tuple or len(pixels)!=4 or any(type(v) is not int for v in pixels):
+        raise RayProofIncomplete("unknown projection raster rectangle")
+    x0,y0,x1,y1=pixels
+    if not (0<=x0<=x1<width and 0<=y0<=y1<height):
+        raise RayProofIncomplete("projection rectangle outside exact extent")
+    row,_,_,_=_camera_span(source.shots,source.keys,begin,end)
+    fov,aspect,near,far=row[13:17]
+    if not (all(map(isfinite,(fov,aspect,near,far))) and
+            0<fov<180 and aspect>0 and 0<near<far):
+        raise RayProofIncomplete("invalid packed primary lens")
+    basis=packed_primary_basis(source.shots,source.keys,begin,end)
+    qx=_rounded_product(_rounded_product(_raster_plane(x0,x1,width),t),Interval.point(aspect))
+    # The scheduled subtract-from-negative-zero also permits an FTZ
+    # loss, separate from the preceding multiply on this lane.
+    qy=_rounded_product(NEGONE,_rounded_product(_raster_plane(y0,y1,height),t))
+    raw=tuple(enclosed_dot((qx,qy),(r,u),f) for f,r,u in zip(
+        basis.forward.components,basis.right.components,basis.up.components,strict=True))
+    f_lo,f_hi=basis.forward.length.low,basis.forward.length.high
+    forward_dot=(f_lo**2-qx.magnitude()*basis.forward_right_dot-
+                 qy.magnitude()*basis.forward_up_dot-f_hi*_l2_upper(v.error for v in raw))
+    if forward_dot<=0:
+        raise RayProofIncomplete("supplied Tan range cannot prove forward ray reach")
+    ray=_normalize_components(tuple(v.actual for v in raw),
+                              length_lower=Interval.point(forward_dot/f_hi).low)
+    dot_error=enclosed_dot(ray.components,basis.forward.components).error
+    p=Interval(ray.reciprocal.low*forward_dot-f_hi*ray.multiply_error-dot_error,
+               ray.length.high*f_hi+dot_error)
+    if p.low<NORMAL:
+        raise RayProofIncomplete("stock primary projection is not proved positive normal")
+    clip_begin=enclosed_division(Interval.point(near),p)
+    clip_far=enclosed_division(Interval.point(far),p)
+    # The two divides share one actual positive projection: a whole interval
+    # for the high near at one pixel must not be compared to the low far at
+    # another. The hard trace cap is independent and still bounds every ray.
+    gap=Interval.point(min((Fraction(far)-Fraction(near))/p.high-
+                           clip_begin.error-clip_far.error,
+                           source.trace_limit-clip_begin.actual.high)).low
+    if clip_begin.actual.low<0 or gap<=0:
+        raise RayProofIncomplete("stock primary cannot prove a positive nonempty trace segment")
+    stop=Interval(min(clip_far.actual.low,source.trace_limit),
+                  min(clip_far.actual.high,source.trace_limit))
+    return PrimaryProjectionEnclosure(basis.eye,ray,p,clip_begin.actual,stop,gap)
 
 
 @lru_cache(maxsize=4096)

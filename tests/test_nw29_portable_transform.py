@@ -1197,3 +1197,197 @@ def test_packed_camera_eye_encloses_tracks_and_active_blend(tmp_path,portable_dx
             else:
                 x=new
             assert eye[0].low<=x<=eye[0].high
+
+def test_packed_camera_basis_uses_current_up_and_prior_key_during_blend(tmp_path,portable_dxc):
+    def edit(doc,_):
+        a=doc["cameras"][0]["shots"][0]
+        a.update(end_tick=4000,position_track=dict(keys=[dict(tick=0,value=[0,0,-4]),
+                 dict(tick=6000,value=[.5,0,-4])]),
+                 target_track=dict(keys=[dict(tick=0,value=[0,0,0]),
+                    dict(tick=5200,value=[.125,0,0],interpolation="step"),
+                    dict(tick=12000,value=[.125,0,0])]))
+        b=dict(a,id="second",start_tick=4000,end_tick=12000,up=[0,1,.125],
+             transition="smoothstep",transition_ticks=2000,
+             position_track=dict(keys=[dict(tick=0,value=[-1,0,-4]),
+                                       dict(tick=12000,value=[-2,0,-4])]),
+             target_track=dict(keys=[dict(tick=0,value=[-.25,0,0]),
+                 dict(tick=4600,value=[.5,0,0],interpolation="step"),
+                 dict(tick=12000,value=[.5,0,0])]))
+        doc["cameras"][0]["shots"]=[a,b]
+    source,target=_edited_scene(tmp_path,edit)
+    _scene_archive(tmp_path,source,target)
+    data=_embedded_scene(tmp_path/"stock-export/film.nwp")
+    h=table.HEADER.unpack_from(data)
+    shots=data[h[20]:h[20]+h[21]*table.SHOT.size]
+    keys=data[h[11]:h[12]]
+    spans=sweep_frame.packed_camera_spans(shots,keys,1,12000)
+    assert spans==((1,3999),(4000,4599),(4600,4600),(4601,5199),
+                   (5200,5200),(5201,5999),(6000,11999),(12000,12000))
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="camera key boundary"):
+        sweep_frame.packed_primary_basis(shots,keys,5199,5201)
+
+    # Representative permitted split binary32 arithmetic. Test both sides
+    # of real packed key/blend boundaries instead of just interval centers.
+    f=wire.fp32
+    I=sweep.Interval
+    def dot(a,b):
+        x,y,z=(f(u*v) for u,v in zip(a,b,strict=True))
+        return f(f(x+y)+z)
+    def cross(a,b):
+        return tuple(f(f(a[j]*b[k])-f(a[k]*b[j])) for j,k in ((1,2),(2,0),(0,1)))
+    def normalize(v):
+        r=f(1/math.sqrt(dot(v,v)))
+        return tuple(f(x*r) for x in v)
+    def rational_dot(a,b):
+        return sum(Fraction(x)*Fraction(y) for x,y in zip(a,b,strict=True))
+    for a,b in spans:
+        out=sweep_frame.packed_primary_basis(shots,keys,a,b)
+        assert out.eye==sweep_frame.packed_primary_origin(shots,keys,a,b)
+        up=(0,1,0) if a<4000 else (0,1,.125)
+        assert out.authored_up==tuple(map(I.point,up))
+        for t in (a,(a+b)//2,b):
+            old=f(.5*f(f(t)/6000)) if t<=6000 else .5
+            new=f(-1+f(-f(f(t)/12000)))
+            old_target=0 if t<=5200 else .125
+            new_target=-.25 if t<=4600 else .5
+            if t<4000:
+                x,y=old,old_target
+            elif t<6000:
+                w=f(f(t-4000)/2000)
+                eased=f(f(w*w)*f(3-f(2*w)))
+                x=f(old+f(f(new-old)*eased))
+                y=f(old_target+f(f(new_target-old_target)*eased))
+            else:
+                x,y=new,new_target
+            assert out.eye[0].low<=x<=out.eye[0].high
+            assert out.target[0].low<=y<=out.target[0].high
+            forward=normalize((f(y-x),0,4))
+            right=normalize(cross(forward,up))
+            vertical=normalize(cross(right,forward))
+            for arm,actual in zip((out.forward,out.right,out.up),(forward,right,vertical),strict=True):
+                assert all(i.low<=x<=i.high for i,x in zip(arm.components,actual,strict=True))
+                assert arm.length.low**2 <= rational_dot(actual,actual) <= arm.length.high**2
+                assert Fraction(99,100)<arm.length.low<=arm.length.high<Fraction(101,100)
+            assert abs(rational_dot(forward,right))<=out.forward_right_dot
+            assert abs(rational_dot(forward,vertical))<=out.forward_up_dot
+
+
+def test_packed_camera_basis_work_is_record_sized_and_not_a_lens_claim():
+    last=(1<<32)-1
+    def shot(fov):
+        return table.SHOT.pack(0,last,0,0,0,0,0,0,0,1,0,1,0,fov,1,.05,12,0,0,0,0)
+    # This function deliberately does not consume packed FOV. A finite,
+    # nonzero basis does not first prove a bounded tangent or a valid ray.
+    a=shot(45.)
+    b=shot(wire.fp32(179.99999))
+    assert sweep_frame.packed_camera_spans(a,b"",0,last)==((0,last),)
+    assert sweep_frame.packed_primary_basis(a,b"",0,last)==sweep_frame.packed_primary_basis(b,b"",0,last)
+
+
+@pytest.mark.parametrize("target,up",[
+    ((0,0,0),(0,1,0)),           # Coincident eye/target.
+    ((0,0,1),(0,0,1)),           # Parallel authored up.
+    ((0,0,2**-65),(0,1,0)),     # Nonzero, but the square can flush.
+    ((0,0,2**64),(0,1,0)),      # The squared norm is not finite binary32.
+])
+def test_packed_camera_basis_refuses_unproved_norms(target,up):
+    # Synthetic proof negatives, not newly admitted source configurations.
+    shot=table.SHOT.pack(0,12000,0,0,0,0,0,*target,*up,45,1,.05,12,0,0,0,0)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="positive normal squared length|finite binary32"):
+        sweep_frame.packed_primary_basis(shot,b"",0,12000)
+
+
+def test_stock_primary_projection_is_conditional_on_the_exact_bound(tmp_path,portable_dxc):
+    def edit(doc,_):
+        a=doc["cameras"][0]["shots"][0]
+        a.update(position=[0,0,-1],target=[0,0,0],up=[0,1,0],end_tick=4000,
+                 projection=dict(a["projection"],near=.25,far=12))
+        # A narrow valid clip range. For a varying denominator the independent
+        # whole near/far intervals overlap, even though each ray is ordered.
+        b=dict(a,id="projection-second",start_tick=4000,end_tick=12000,
+               projection=dict(a["projection"],near=1,far=1.0625))
+        doc["cameras"][0]["shots"]=[a,b]
+
+    directory,target=_edited_scene(tmp_path,edit)
+    _scene_archive(tmp_path,directory,target)
+    package=nwp_package.decode_package((tmp_path/"stock-export/film.nwp").read_bytes())
+    data,=[p.value for p in package.parameters if p.type=="film_scene_v1"]
+    dispatch_ids={a.value for op in package.frame for a in op.operands if a.type=="shader_ref"}
+    primary,=[s for s in package.shaders if s.entry_point=="CSMain" and s.shader_id in dispatch_ids]
+    I=sweep.Interval
+    # The fixture has actual packed NFS1 plus the portable synthetic DXIL
+    # container. Hypothetical T values below are arithmetic controls, not
+    # observed device tangent or a bound on the stock instruction.
+    source=sweep_frame.StockPrimaryProjectionSource(data,primary.blob,(1920,1080),1,Fraction(16))
+    stored=table.SHOT.unpack_from(source.shots)
+    assert stored[4:13]==(0,0,-1,0,0,0,0,1,0)
+    assert stored[15:17]==(.25,12)
+    tangent=sweep_frame.PrimaryTangentBound(source.identity,(0,3999),I(Fraction(-1,2),Fraction(1,2)))
+    whole=sweep_frame.packed_primary_projection(source,tangent,0,3999)
+    assert whole.origin==tuple(map(I.point,(0,0,-1)))
+    assert Fraction(99,100)<whole.ray.length.low<=1<=whole.ray.length.high<Fraction(101,100)
+    assert whole.projection.low>0 and whole.clip_gap_lower>0
+    assert whole.end.high==16
+    f=wire.fp32
+    # On this aligned camera F=(0,0,1), R=(-1,0,0), U=(0,1,0).
+    # Independent analytical split binary32 corner/center-neighbor oracle.
+    for x,y in ((0,0),(1919,0),(0,1079),(1919,1079),(959,539),(960,540)):
+        point=sweep_frame.packed_primary_projection(source,tangent,0,3999,pixels=(x,y,x,y))
+        for t in (-.5,0,.5):
+            qx=f(f(f(f(f(x+.5)/1920)*2)-1)*t)
+            qx=f(qx*stored[14])
+            qy=-f(f(f(f(f(y+.5)/1080)*2)-1)*t)
+            s=f(f(f(qx*qx)+f(qy*qy))+1)
+            nz=f(1/math.sqrt(s))
+            direction=(f(-qx*nz),f(qy*nz),nz)
+            clip=(f(.25/nz),min(f(12/nz),16))
+            for got in (whole,point):
+                assert all(i.low<=v<=i.high for i,v in zip(got.ray.components,direction,strict=True))
+                assert got.projection.low<=nz<=got.projection.high
+                assert got.begin.low<=clip[0]<=got.begin.high
+                assert got.end.low<=clip[1]<=got.end.high
+    close=replace(tangent,ticks=(4000,11999))
+    result=sweep_frame.packed_primary_projection(source,close,4000,11999)
+    assert result.end.low<result.begin.high and result.clip_gap_lower>0
+    at_cut=replace(tangent,ticks=(3999,4000))
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="shot boundary"):
+        sweep_frame.packed_primary_projection(source,at_cut,3999,4000)
+
+    # Rebinding bytes, sample/extent constants, or span does not carry the
+    # first input's tangent assumption into another production/schedule.
+    for changed in (
+        replace(source,scene=data[:-1]+bytes([data[-1]^1])),
+        replace(source,primary_dxil=primary.blob+b"other"),
+        replace(source,extent=(2560,1440)),
+        replace(source,trace_limit=32),
+    ):
+        with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
+            sweep_frame.packed_primary_projection(changed,tangent,0,3999)
+    for wrong in (None,replace(tangent,ticks=(0,4000)),
+                  replace(tangent,actual=float("nan")),replace(tangent,actual=float("inf"))):
+        with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
+            sweep_frame.packed_primary_projection(source,wrong,0,3999)
+    # Finite endpoint type by itself is insufficient if later operations may
+    # overflow; conversely a range over an exact zero is not excluded.
+    large=replace(tangent,actual=I(-sweep_ray.MAXIMUM,sweep_ray.MAXIMUM))
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="finite binary32"):
+        sweep_frame.packed_primary_projection(source,large,0,3999)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="outside exact extent"):
+        sweep_frame.packed_primary_projection(source,tangent,0,3999,pixels=(0,0,1920,1079))
+    short=replace(source,trace_limit=Fraction(1,8))
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="nonempty trace segment"):
+        sweep_frame.packed_primary_projection(short,replace(tangent,source=short.identity),0,3999)
+    for changes in (dict(extent=None),dict(extent=(1920,False)),dict(extent=(0,1080)),
+                    dict(ray_samples=2),dict(trace_limit=float("inf")),
+                    dict(trace_limit=Fraction(1,3)),dict(primary_dxil=b"unknown")):
+        with pytest.raises(sweep_ray.RayProofIncomplete):
+            replace(source,**changes)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="NFS1"):
+        replace(source,scene=data[:table.HEADER.size])
+    # This synthetic exact-source operand can have very small components.
+    # Projection containment must not unlock an unrelated preserved slab.
+    tiny=replace(tangent,actual=I(-sweep_ray.SUBNORMAL,sweep_ray.SUBNORMAL))
+    valid=sweep_frame.packed_primary_projection(source,tiny,0,3999)
+    assert valid.projection.low>0 and all(i.low<=0<=i.high for i in valid.ray.components[:2])
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="preserved slab-divide"):
+        sweep_slab.world_slab_margin(valid.origin[0],valid.ray.components[0],16,0)
