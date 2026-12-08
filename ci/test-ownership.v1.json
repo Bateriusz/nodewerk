@@ -131,6 +131,7 @@
       "name": "nw13",
       "patterns": [
         "tests/test_nw13_*.py",
+        "tools/nw13/nw144_slice_spike/test_nw144_slice_spike.py",
         "tests/test_nw14_*.py",
         "tests/test_nw15_*.py",
         "tests/test_nw17_*.py",
