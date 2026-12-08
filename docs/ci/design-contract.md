@@ -7,6 +7,56 @@ workflow. Follow the [preflight checklist](preflight.md), the
 [ADR 0011](../architecture/0011-product-ci.md). A green software or WARP result
 is not physical evidence. Do not use CI as an unbounded diagnostic loop.
 
+## Hosted and physical verification policy
+
+These rules apply to every product, renderer and output size. Assign each
+claim to the environment that can prove it. Keep three kinds of evidence
+separate:
+
+1. **Production export.** Hosted production CI must build the complete,
+   unchanged authored packages and executables for every product the plan
+   selects. Independently validate the delivered bytes against the exact
+   source, plan and toolchain, including the applicable semantic, capability,
+   fallback and negative controls. A smaller execution fixture is not the
+   production artifact.
+2. **Hosted functional execution.** Use a bounded, deterministic witness on
+   the actual supported hosted path (including software rendering where
+   applicable). Exercise the contract in question: run the relevant operations
+   and lifecycle, check output or readback against an independent expectation,
+   and show that the relevant failure control is rejected. An unrelated small
+   dispatch, successful compile or zero exit alone is not a witness. Mandatory
+   hosted execution must not normally render a full production scene at its
+   delivery resolution. Keep supported headless, offscreen, geometry,
+   presentation-contract and audio-data checks; do not require a physical
+   display, scanout, audio device or unavailable hardware feature to pass them.
+3. **Physical qualification.** Full native product image/parity, actual
+   driver-dependent RTX/DXR/DLSS behavior, physical presentation and audible
+   playback, and rendering performance require evidence from the appropriate
+   physical role **when those claims are made**. Bind the exact artifact,
+   adapter, driver, environment and measurement to the claim as specified in
+   the [physical validation playbook](../physical-validation-playbook.md).
+   Preserve RTX 40xx/50xx compatibility and existing owner acceptance gates.
+   A hosted pass does not satisfy an outstanding hardware gate; do not create
+   a hardware gate for unrelated changes.
+
+A mandatory production-scale hosted execution is an exception. Before adopting
+one, the author must identify the claim that a smaller representative witness
+cannot prove, its evidence owner and checked output. Demonstrate the workload,
+functional deadline and failure/stop condition on the intended hosted
+environment. Obtain independent design review and record the coordinator's
+scoped decision under the [engineering process](../engineering-process.md).
+A shared-runner timing is not a production performance target. Do not extend
+shipping fence timeouts, reduce production quality, remove coverage or retry
+an unchanged failure to force a pass.
+
+These rules govern future designs and changes; they do not reclassify an
+existing gate or turn a previous failure green. A transfer of verification
+responsibility needs its own reviewed change that names the replacement proof
+and preserves acceptance obligations. When a CI limitation recurs, the
+coordinator and reviewers must consider analogous affected consumers and
+prior evidence under the [recurrence rules](../engineering-process.md#stop-narrow-or-escalate);
+a similar symptom alone does not establish a shared cause.
+
 ## Verification responsibilities
 
 | Owner | Required evidence | Explicitly not claimed |
