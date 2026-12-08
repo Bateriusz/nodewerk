@@ -1,6 +1,7 @@
 """Portable-only controls for the later fixed-frame failure capsule."""
 import copy
 import io
+import json
 import random
 import struct
 import sys
@@ -12,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from nw13 import fixed_frame_failure_capsule as c
+import nw13_artifact_measure as producer
 from nw13_artifact_measure import _compare_pixels as stock
 
 N=48*27
@@ -29,11 +31,11 @@ def ext(a,b):
                 plan=s('plan'),toolchain=s('toolchain'),graph=s('graph'),run=1,attempt=1,job=8,step=23,
                 cue=0,tick=148800,local_tick=4800,extent=[48,27],cause=c.CAUSE,exit=1,arms=arms)
 def stock_row(a, b):
-    # Raw row as assembled by _native_frame_set after the unmodified stock metric.
+    # Small synthetic row. The end-to-end control below consumes an unchanged stock row.
     stats = stock(c.words(b), c.words(a), {'max_abs_channel_error': .02, 'rmse': .01})
     return dict(tick=148800, action_tick=4800, direction=1, frozen=False, generation=0,
                 reference='matched_common_gpu', file='tick-148800.rgba32f',
-                sha256=c.sha(b), shot='rings', **stats)
+                sha256=producer._sha256(b), shot='rings', **stats)
 
 
 def rejects(label,fn,*args):
@@ -151,3 +153,38 @@ def test_stock_numeric_runtime_and_inclusive_boundaries(monkeypatch):
     rejects('unsupported producer', c.seal, A, B, other, R)
     monkeypatch.setattr(c, '_runtime_supported', lambda: False)
     rejects('unsupported local replay', c.verify, raw, E, R)
+
+def test_accept_unmodified_stock_report_row_and_only_its_hash_form(tmp_path, monkeypatch):
+    """Only native process invocation is faked; the stock report writer is not."""
+    if not c._runtime_supported():
+        pytest.skip('stock comparator replay is defined for CPython 3.12')
+    repo = Path(__file__).resolve().parents[1]
+    fixture = json.loads((repo / 'fixtures/nw13/hotel_corridor.production.json').read_text())
+    graph = producer.nw03_compiler.load_graph(repo / fixture['graph'])
+    common, specialized = tmp_path / 'common', tmp_path / 'specialized'
+    common.mkdir()
+
+    def fixture_process(_exe, argv, **_kwargs):
+        tick = int(argv[argv.index('--tick') + 1])
+        capture = Path(argv[argv.index('--film-capture') + 1])
+        (common / capture.name).write_bytes(A)
+        capture.write_bytes(B if tick == E['tick'] else A)
+        return {'status': 'pass'}
+
+    monkeypatch.setattr(producer.evidence, 'smoke_observation', fixture_process)
+    with pytest.raises(producer.evidence.EvidenceError, match=r'matched_common_gpu tolerance failed for native film ticks \[148800\]'):
+        producer._native_frame_set(fixture, graph, tmp_path, specialized, None, common_frames=common)
+
+    report = json.loads((specialized / 'native-frames.json').read_text())
+    row, = [r for r in report['frames'] if not r['image_within_tolerance']]
+    assert row['tick'] == E['tick'] and row['sha256'] == producer._sha256(B)
+    archive = c.seal(A, B, E, row)
+    assert c.verify(archive, E, row) == c.metric(A, B)
+    assert json.loads(c.open_members(archive)[2])['original_row'] == row
+    for invalid in [E['arms'][1]['frame'], producer._sha256(A), 'sha256:' + row['sha256']]:
+        with pytest.raises(ValueError, match='wrong original comparison row'):
+            c.seal(A, B, E, {**row, 'sha256': invalid})
+    external = copy.deepcopy(E)
+    external['arms'][1]['frame'] = row['sha256']
+    with pytest.raises(ValueError, match='wrong arm identity'):
+        c.seal(A, B, external, row)

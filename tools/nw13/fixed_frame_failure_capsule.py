@@ -125,7 +125,8 @@ def _validate_original_row(row, external, observed):
     require(integer(row['tick']) and row['tick'] == external['tick']
             and row['reference'] == 'matched_common_gpu'
             and row['file'] == f"tick-{external['tick']:06d}.rgba32f"
-            and row['sha256'] == external['arms'][1]['frame'], 'wrong original comparison row')
+            # Stock _capture writes a typed digest; the external arm schema uses bare hex.
+            and row['sha256'] == 'sha256:' + external['arms'][1]['frame'], 'wrong original comparison row')
     require(integer(row['action_tick']) and type(row['direction']) is int
             and row['direction'] in (-1, 0, 1) and type(row['frozen']) is bool
             and integer(row['generation']) and row['generation'] == 0,
