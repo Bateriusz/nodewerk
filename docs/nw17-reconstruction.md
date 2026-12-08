@@ -21,9 +21,14 @@ For Studio, build the root shader targets `nw17_dlss_inputs` and `nw17_dlss_outp
 ## Hosted Common witness and the full-size physical gate
 
 The Windows authoring job keeps the complete 1920 x 1080 Native, Quality and
-DLAA deliveries, independently decodes all three packages, checks the exact
-score and presentation cues, and requires both real optional missing-runtime
-exit-24 controls. It does not publish vendor libraries. After those controls,
+DLAA deliveries. Before publication it binds all three actual standalone PEs'
+embedded NWP and complete link manifest to the corresponding exterior
+files and the exported file digests. The release reader checks the actual
+Common/optional mode, internal raster and schedule, exact authored score and
+presentation cues. Native has neither reconstruction parameters nor a guide;
+the optional guide is player-owned and not an extra authored dispatch. The
+job also keeps both real optional missing-runtime exit-24 controls. It does
+not publish vendor libraries. After those controls,
 the same newly built Studio host runs the separate 48 x 27 `production-v1`
 Common witness at tick 800 without vendor libraries. Only the fixture's two
 extent pairs differ from its pinned source; the packed scene and ordinary

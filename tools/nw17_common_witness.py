@@ -15,10 +15,15 @@ import subprocess
 import sys
 import tempfile
 
+import audio_presentation_cues as audio_cues
+import dependency_check
 import nw03_compiler as compiler
+import nw05_export as export
 import nw08_editor as editor
 import nw13_film as film
+import nw17_reconstruction as reconstruction
 import nwp_package as nwp
+from offline_shader_pack import validate_dxil_container
 
 ROOT = Path(__file__).resolve().parents[1]
 RECIPE = "fixtures/nw17/common-headless-witness.v1.json"
@@ -65,15 +70,16 @@ def _keys(value, keys):
     return isinstance(value, dict) and set(value) == set(keys.split())
 
 
-def _file(path: Path, maximum: int, reason: str, *, exact: int | None = None) -> bytes:
+def _file(path: Path, maximum: int | None, reason: str, *, exact: int | None = None) -> bytes:
     try:
         mode = path.lstat().st_mode
         require(stat.S_ISREG(mode), reason)
         with path.open("rb") as handle:
-            raw = handle.read(maximum + 1)
+            raw = handle.read() if maximum is None else handle.read(maximum + 1)
     except OSError:
         raise WitnessError(reason) from None
-    require(0 < len(raw) <= maximum and (exact is None or len(raw) == exact), reason)
+    require(bool(raw) and (maximum is None or len(raw) <= maximum)
+            and (exact is None or len(raw) == exact), reason)
     return raw
 
 
@@ -174,7 +180,7 @@ def derive(repo: Path = ROOT) -> Inputs:
                   scene, text, candidate, limits["max_abs"], limits["rmse"], witness["process_timeout_seconds"])
 
 
-def _expected_frame():
+def _expected_frame(primary_grid=GRIDS[0], *, exported=False):
     prefix = (
         ("frame.set_timeline", (("u32", 1), ("u64", 0))),
         ("frame.set_root_signature", (("root_signature_ref", 1),)),
@@ -185,10 +191,16 @@ def _expected_frame():
     )
     schedule = []
     for shader in (2, 3, 4, 1):
-        schedule.extend((
-            ("frame.barrier", (("u32", 4), ("resource_ref", 7))),
-            ("frame.dispatch", tuple(("u32", n) for n in GRIDS[shader - 1]) + (("shader_ref", shader),)),
-        ))
+        schedule.append(("frame.barrier", (("u32", 4), ("resource_ref", 7))))
+        # The stock release export performs two additional output UAV
+        # barriers; the bounded compiler-only preview does not.
+        output_barrier = ("frame.barrier", (("u32", 4), ("resource_ref", 2)))
+        if exported and shader == 1:
+            schedule.append(output_barrier)
+        schedule.append(("frame.dispatch", tuple(("u32", n) for n in (primary_grid, *GRIDS[1:])[shader - 1])
+                         + (("shader_ref", shader),)))
+        if exported and shader == 1:
+            schedule.append(output_barrier)
     return prefix + tuple(schedule) + (("frame.present", (("resource_ref", 2),)),)
 
 
@@ -238,6 +250,144 @@ def package_proof(raw: bytes, report: dict, inputs: Inputs, *, portable_dev=Fals
     frame = tuple((ins.opcode, tuple((op.type, op.value) for op in ins.operands)) for ins in pkg.frame)
     require(frame == _expected_frame(), "package-schedule")
     return PackageProof(digest(raw), tuple(ins[0] for ins in frame))
+
+
+def _delivery_bytes(out: Path, mode: str):
+    directory = out / mode
+    require(directory.is_dir() and not directory.is_symlink(), "delivery-directory")
+    members = tuple(directory.iterdir())
+    files = [p for p in members if p.suffix.lower() == ".nwp"]
+    executables = [p for p in members if p.suffix.lower() == ".exe"]
+    require(len(files) == len(executables) == 1
+            and not any(p.suffix.lower() == ".dll" for p in directory.rglob("*")), "delivery-inventory")
+    raw = _file(files[0], nwp.MAX_PACKAGE_BYTES, "delivery-nwp")
+    # NWP has a reader limit; do not extend it to the full standalone or
+    # impose a size budget on production artifacts or their metadata.
+    exe = _file(executables[0], None, "delivery-exe")
+    manifest = _file(directory / "link-manifest.json", None, "delivery-manifest")
+    report = _file(directory / "size-report.json", None, "delivery-size-report")
+    return raw, exe, manifest, report
+
+
+def _release_delivery(raw: bytes, exe: bytes, manifest_raw: bytes, report_raw: bytes, mode: str,
+                      document, scene: bytes, song: bytes, cues: dict) -> dict:
+    try:
+        # NW-17 never uses the digest-only frozen manifest form. Compare the
+        # actual standalone's full extracted payloads, not its sibling's report.
+        embedded, embedded_manifest = export.extract_embedded_package(exe)
+        image = exe[:len(exe) - len(embedded) - len(embedded_manifest) - export.EMBED_FOOTER_SIZE]
+        pe = dependency_check.parse_pe64_sections_and_imports(image)
+    except (export.ExportError, ValueError, struct.error):
+        raise WitnessError("delivery-pe-format") from None
+    require(embedded == raw and embedded_manifest == manifest_raw, "delivery-pe-identity")
+    require(pe["machine"] == 0x8664 and bool(pe["imports"])
+            and not any(dll.lower().startswith(("sl.", "nvngx", "_nvngx"))
+                        for dll in (*pe["imports"], *pe["delay_imports"])), "delivery-pe-imports")
+
+    manifest = _json(manifest_raw)
+    require(manifest["retained"]["dependencies"] == sorted({dll.lower().removesuffix(".dll") for dll in pe["imports"]}),
+            "delivery-pe-closure")
+    binding = {"package_sha256": digest(raw), "manifest_file_sha256": digest(manifest_raw),
+               "executable_sha256": digest(exe)}
+    require(_json(report_raw)["export_file_binding"] == binding, "delivery-export-file-binding")
+    require(manifest["manifest_sha256"] == "sha256:v1:" + digest(nwp.canonical_json_bytes(
+        {key: value for key, value in manifest.items() if key != "manifest_sha256"}))
+        and manifest["package_sha256"] == digest(raw), "delivery-manifest-hash")
+    try:
+        pkg = nwp.decode_package(embedded, allow_dev=False)
+    except nwp.PackageValidationError:
+        raise WitnessError("delivery-release-package") from None
+    caps = pkg.capability
+    require(pkg.flags == (1 | nwp.AUDIO_EXTENSION_FLAG) and pkg.dev_metadata is None and not pkg.stateful,
+            "delivery-release-package")
+    require((caps.profile_id, caps.requirements_digest, caps.optional_profile_id,
+                 caps.optional_requirements_digest) == (nwp.COMMON_PROFILE_ID, nwp.COMMON_REQUIREMENTS_DIGEST, "", "")
+            and (manifest["profile_id"], manifest["requirements_digest"], manifest["optional_profile_id"])
+            == (caps.profile_id, caps.requirements_digest, caps.optional_profile_id)
+            and not caps.runtime_dxc_dependency and not caps.runtime_slang_dependency,
+            "delivery-common-profile")
+    require(pkg.audio_song == song and manifest["audio"]["song_sha256"] == digest(song)
+            and manifest["audio"]["song_bytes"] == len(song)
+            and manifest["audio"]["presentation_cues"] == cues, "delivery-audio-identity")
+
+    selected, spec = reconstruction.prepare(document, mode)
+    root = _root(selected)
+    extent = SOURCE_EXTENT if spec is None else spec.input_extent
+    grid = ((extent[0] + 7) // 8, (extent[1] + 7) // 8, 1)
+    actual_frame = tuple((ins.opcode, tuple((op.type, op.value) for op in ins.operands)) for ins in pkg.frame)
+    require(actual_frame == _expected_frame(grid, exported=True)
+            and manifest["present_geometry"] == dict(zip(("width", "height"), SOURCE_EXTENT, strict=True))
+            and [r.size_bytes for r in pkg.resources if (r.resource_id, r.name) == (2, "output")]
+            == [math.prod(extent) * 16], "delivery-raster-schedule")
+    for key, value in zip(("width", "height"), extent, strict=True):
+        require([p.value for p in pkg.parameters if p.name == f"nw05.present.{key}" and p.type == "uint"]
+                == [struct.pack("<I", value)], "delivery-raster-parameters")
+    require([p.value for p in pkg.parameters if p.type == "film_scene_v1"] == [scene], "delivery-scene-binding")
+
+    mode_prefixes = (reconstruction.PREFIX, "nw17.transport_reset.")
+    base_ids = [p.parameter_id for p in pkg.parameters if not p.name.startswith(mode_prefixes)]
+    mode_params = [p for p in pkg.parameters if p.name.startswith(mode_prefixes)]
+    roles = ROLES if spec is None else (*ROLES, reconstruction.GUIDE)
+    require(tuple(s.entry_point for s in pkg.shaders) == roles
+            and all((s.shader_id, s.target, s.root_signature_id, s.thread_group_x, s.thread_group_y, s.thread_group_z)
+                    == (i, "cs_6_0", 1, 8, 8, 1) for i, s in enumerate(pkg.shaders, 1)),
+            "delivery-shader-roles")
+    if spec is None:
+        require("reconstruction" not in manifest and manifest["optional_artifact"] is False
+                and not mode_params, "delivery-native-role")
+    else:
+        expected = spec.parameters(max(base_ids) + 1)
+        _, _, _, source_scene, settings, _ = film.read_film(selected, root)
+        timing, _ = film.film_timing(source_scene, settings)
+        resets = sorted({row["presentation_tick"] for row in timing.events
+                         if row["kind"] in {"freeze", "reverse", "resume"}})
+        expected += tuple(nwp.ParameterRecord(max(base_ids) + 1 + len(expected) + i,
+                          f"nw17.transport_reset.{i:04x}", "uint", "initialization", 1, struct.pack("<I", tick))
+                          for i, tick in enumerate(resets))
+        meta = manifest["reconstruction"]
+        guide = meta["guides"]
+        metadata = {k: v for k, v in meta.items() if k != "guides"}
+        require(manifest["optional_artifact"] is True and mode_params == list(expected)
+                and metadata == spec.metadata() and guide["entry_point"] == reconstruction.GUIDE
+                and guide["shader_model"] == pkg.shaders[-1].target and guide["test_payload"] is False
+                and guide["blob_sha256"] == digest(pkg.shaders[-1].blob)
+                and guide["hlsl_sha256"] == digest(film.emit_guides(selected, root).encode())
+                and guide["transport_resets"] == resets, "delivery-optional-role")
+    # Bind scheduled blobs and source-derived HLSL roles. The player-owned
+    # optional guide is deliberately not in the authored dispatch sequence.
+    emit = film.emit if spec is None else film.emit_reconstruction
+    source_hash = digest(emit(selected, root, entry_point="CSMain").encode())
+    ordinary = manifest["shaders"]
+    require(len(ordinary) == len(ROLES)
+            and [(r["specialization_id"], r["target"], r["hlsl_sha256"], r["blob_sha256"])
+                 for r in ordinary]
+            == [(role, s.target, source_hash, digest(s.blob)) for role, s in
+                zip(("film", "film.prepare", "film.refit", "film.sprites"), pkg.shaders[:len(ROLES)], strict=True)],
+            "delivery-shader-binding")
+    try:
+        for shader in pkg.shaders:
+            validate_dxil_container(shader.blob, allow_test_container=False, reject_debug_reflection=True)
+    except ValueError:
+        raise WitnessError("delivery-release-dxil") from None
+    return {**binding, "input_extent": list(extent), "output_extent": list(SOURCE_EXTENT)}
+
+
+
+def verify_delivery(out: Path) -> dict:
+    inputs = derive()
+    source_path = ROOT / SOURCE
+    source = _file(source_path, 512 * 1024, "production-source-file")
+    require(digest(source) == inputs.source_sha256, "production-source-hash")
+    document = _parse(source.decode("utf-8"))
+    song = export.read_audio_song(str(source_path.with_suffix(".song.json")), film_document=document)
+    cues = audio_cues.from_film(document, song)
+    require(bool(cues), "delivery-source-cues")
+    receipts = {}
+    for mode in reconstruction.MODE_NAMES:
+        receipts[mode] = _release_delivery(*_delivery_bytes(out, mode), mode, document, inputs.scene, song, cues)
+    require(len({receipt["package_sha256"] for receipt in receipts.values()}) == len(receipts),
+            "delivery-mode-alias")
+    return {"source_graph_sha256": inputs.source_sha256, "song_sha256": digest(song), "modes": receipts}
 
 
 def reference(inputs: Inputs, tick: int) -> tuple[float, ...]:
@@ -338,18 +488,24 @@ def run(preview: Path, dxc: Path) -> dict:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--preview", type=Path, required=True)
-    parser.add_argument("--dxc", type=Path, required=True)
+    parser.add_argument("--preview", type=Path)
+    parser.add_argument("--dxc", type=Path)
+    parser.add_argument("--verify-delivery", type=Path)
     args = parser.parse_args(argv)
+    delivery = args.verify_delivery is not None
+    if delivery and (args.preview is not None or args.dxc is not None) or (
+            not delivery and (args.preview is None or args.dxc is None)):
+        parser.error("specify --verify-delivery alone or both --preview and --dxc")
+    kind = "NW17_EXPORT_BINDING" if delivery else "NW17_COMMON_WITNESS"
     try:
-        receipt = run(args.preview, args.dxc)
+        receipt = verify_delivery(args.verify_delivery) if delivery else run(args.preview, args.dxc)
     except WitnessError as error:
-        print("NW17_COMMON_WITNESS_FAILURE=" + json.dumps({"reason": str(error), "preview_exit": error.exit_code}, separators=(",", ":")), file=sys.stderr)
+        print(kind + "_FAILURE=" + json.dumps({"reason": str(error), "preview_exit": error.exit_code}, separators=(",", ":")), file=sys.stderr)
         return 1
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-        print('NW17_COMMON_WITNESS_FAILURE={"reason":"source-compile-or-receipt-invalid","preview_exit":null}', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, struct.error):
+        print(kind + '_FAILURE={"reason":"source-compile-or-receipt-invalid","preview_exit":null}', file=sys.stderr)
         return 1
-    print("NW17_COMMON_WITNESS=" + json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False))
+    print(kind + "=" + json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False))
     return 0
 
 

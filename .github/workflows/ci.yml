@@ -1048,28 +1048,10 @@ jobs:
             throw "Optional $mode does not preserve the exact Native song and cue identity"
           }
         }
-        # Check each complete exported package without rendering the delivered raster on the hosted runner.
-        foreach ($mode in @('native','dlss-quality','dlaa')) {
-          $out = "$delivery/$mode"
-          $files = @(Get-ChildItem $out -Filter '*.nwp' -File)
-          $executables = @(Get-ChildItem $out -Filter '*.exe' -File)
-          if ($files.Count -ne 1 -or $executables.Count -ne 1 -or
-              @(Get-ChildItem $out -Filter '*.dll' -File -Recurse).Count -ne 0) {
-            throw "Unexpected NW-17 delivery inventory for $mode"
-          }
-          $manifest = Get-Content "$out/link-manifest.json" -Raw | ConvertFrom-Json
-          if (-not $manifest.audio -or $manifest.present_geometry.width -ne 1920 -or
-              $manifest.present_geometry.height -ne 1080 -or ($mode -eq 'native' -and $manifest.reconstruction)) {
-            throw "Unexpected NW-17 full-size export identity for $mode"
-          }
-          $packageHash = (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          if (-not [string]::Equals($packageHash, $manifest.package_sha256, [System.StringComparison]::Ordinal)) {
-            throw "NW-17 release package does not match the manifest for $mode"
-          }
-          $global:LASTEXITCODE = $null
-          python tools/nodewerkc.py inspect $files[0].FullName --json *> $null
-          if ($global:LASTEXITCODE -ne 0) { throw "NW-17 release package decode failed for $mode" }
-        }
+        # Bind the full-size standalone PE, exact exterior files and decoded mode without rendering it.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --verify-delivery $delivery
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
         # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
         # The helper stages its package/readback in a fresh temporary directory outside the delivery.
         $global:LASTEXITCODE = $null

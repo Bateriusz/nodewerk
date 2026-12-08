@@ -167,3 +167,137 @@ def test_native_shape_is_explicit_not_inferred_from_returned_pixels():
     assert [a[1] for n, a in seq if n == "frame.dispatch"] == [("u32", 1), ("u32", 1), ("u32", 1), ("u32", 4)]
     assert seq[-1] == ("frame.present", (("resource_ref", 2),))
     assert [i for i, (n, _) in enumerate(seq) if n == "frame.barrier"] == [6, 8, 10, 12]
+
+
+@pytest.fixture(scope="module")
+def deliveries(inputs, tmp_path_factory):
+    from copy import deepcopy
+    from nw08_test_toolchain import create_toolchain
+    from test_dependency_closure_and_accounting import build_synthetic_pe64
+
+    work = tmp_path_factory.mktemp("nw17-delivery-contract")
+    dxc = create_toolchain(work / "dxc")["dxc"]
+    graph = witness.ROOT / witness.SOURCE
+    song_path = graph.with_suffix(".song.json")
+    doc = witness.compiler.load_graph(graph)
+    song = witness.export.read_audio_song(str(song_path), film_document=doc)
+    cues = witness.audio_cues.from_film(doc, song)
+    modes = {}
+    for i, mode in enumerate(witness.reconstruction.MODE_NAMES):
+        actual = witness.export.export_graph(
+            graph, work / mode, settings=witness.export.ExportSettings(
+                reconstruction_mode=mode, audio_song_path=str(song_path), byte_ceiling=None),
+            dxc_executable=dxc, allow_test_payloads=True,
+        ).artifacts[witness.nwp.COMMON_PROFILE_ID]
+        # Real stock package/manifest generation with an explicitly synthetic
+        # Win64 PE and offline test shader payloads. Never publish or run them.
+        image = build_synthetic_pe64(["kernel32.dll"], time_date_stamp=i)
+        metadata = deepcopy(actual.manifest)
+        metadata["retained"]["dependencies"] = ["kernel32"]
+        if mode != "native":
+            metadata["reconstruction"]["guides"]["test_payload"] = False
+        modes[mode] = (image, actual.package_bytes, metadata)
+    return modes, (doc, inputs.scene, song, cues)
+
+
+def _delivery_members(image, raw, metadata):
+    metadata = {k: v for k, v in metadata.items() if k != "manifest_sha256"}
+    metadata["package_sha256"] = witness.digest(raw)
+    metadata["manifest_sha256"] = "sha256:v1:" + witness.digest(witness.nwp.canonical_json_bytes(metadata))
+    manifest = json.dumps(metadata, sort_keys=True).encode()
+    exe = witness.export.embed_package(image, raw, manifest)
+    report = json.dumps({"export_file_binding": {
+        "package_sha256": witness.digest(raw), "manifest_file_sha256": witness.digest(manifest),
+        "executable_sha256": witness.digest(exe),
+    }}).encode()
+    return raw, exe, manifest, report
+
+
+def test_three_actual_package_models_and_pe_overlay_bindings(deliveries, tmp_path, monkeypatch):
+    modes, _ = deliveries
+    # Positive *structural* control, isolate only final retail-DXIL admission.
+    # A separate negative below uses the real production admission unchanged.
+    checked = []
+
+    def fixture_dxc(blob, **contract):
+        assert contract == {"allow_test_container": False, "reject_debug_reflection": True}
+        checked.append(witness.nwp.validate_dxil_container(blob)["is_test_container"])
+
+    monkeypatch.setattr(witness, "validate_dxil_container", fixture_dxc)
+    for mode, payload in modes.items():
+        out = tmp_path / mode
+        out.mkdir()
+        for filename, data in zip(("common.nwp", "player.exe", "link-manifest.json", "size-report.json"),
+                                  _delivery_members(*payload), strict=True):
+            (out / filename).write_bytes(data)
+    report = witness.verify_delivery(tmp_path)
+    assert checked == [True] * 14
+    assert tuple(report["modes"]) == ("native", "dlss-quality", "dlaa")
+    assert [row["input_extent"] for row in report["modes"].values()] == [[1920, 1080], [1280, 720], [1920, 1080]]
+    assert all(row["output_extent"] == [1920, 1080] for row in report["modes"].values())
+    assert len({row["executable_sha256"] for row in report["modes"].values()}) == 3
+
+
+@pytest.mark.parametrize("target,foreign", [("native", "dlaa"), ("dlss-quality", "dlaa"), ("dlaa", "native")])
+def test_crossed_standalone_is_rejected_with_valid_exterior(deliveries, target, foreign):
+    modes, expectation = deliveries
+    raw, _, manifest, report = _delivery_members(*modes[target])
+    _, crossed, _, _ = _delivery_members(*modes[foreign])
+    assert witness.nwp.decode_package(raw, allow_dev=False).audio_song == expectation[2]
+    with pytest.raises(witness.WitnessError, match="delivery-pe-identity"):
+        witness._release_delivery(raw, crossed, manifest, report, target, *expectation)
+
+
+def test_wrong_pe_body_even_when_embedded_payloads_are_right(deliveries):
+    modes, expected = deliveries
+    raw, _, manifest, report = _delivery_members(*modes["native"])
+    rewrapped = witness.export.embed_package(modes["dlaa"][0], raw, manifest)
+    with pytest.raises(witness.WitnessError, match="delivery-export-file-binding"):
+        witness._release_delivery(raw, rewrapped, manifest, report, "native", *expected)
+
+
+@pytest.mark.parametrize("target,foreign,reason", [
+    ("native", "dlaa", "delivery-shader-roles"),
+    ("dlaa", "native", "delivery-shader-roles"),
+    ("dlss-quality", "dlaa", "delivery-raster-schedule"),
+])
+def test_coherent_but_wrong_export_role_is_rejected(deliveries, target, foreign, reason):
+    modes, expectation = deliveries
+    members = _delivery_members(*modes[foreign])
+    assert witness.export.extract_embedded_package(members[1]) == (members[0], members[2])
+    with pytest.raises(witness.WitnessError, match=reason):
+        witness._release_delivery(*members, target, *expectation)
+
+
+def test_optional_wrong_typed_mode_is_rejected_with_right_manifest(deliveries):
+    modes, expected = deliveries
+    image, raw, manifest = modes["dlaa"]
+    decoded = witness.nwp.decode_package(raw)
+    params = [replace(p, value=struct.pack("<I", 1)) if p.name == "nw17.reconstruction.mode" else p
+              for p in decoded.parameters]
+    foreign = witness.nwp.encode_package(replace(decoded, parameters=params))
+    assert witness.nwp.decode_package(foreign, allow_dev=False).audio_song == expected[2]
+    with pytest.raises(witness.WitnessError, match="delivery-optional-role"):
+        witness._release_delivery(*_delivery_members(image, foreign, manifest), "dlaa", *expected)
+
+
+def test_dev_package_and_test_shader_are_not_release_delivery(deliveries):
+    modes, expected = deliveries
+    image, raw, manifest = modes["native"]
+    decoded = witness.nwp.decode_package(raw)
+    development = witness.nwp.encode_package(replace(decoded, flags=decoded.flags & ~1))
+    assert witness.nwp.decode_package(development, allow_dev=True).audio_song == expected[2]
+    with pytest.raises(witness.WitnessError, match="delivery-release-package"):
+        witness._release_delivery(*_delivery_members(image, development, manifest), "native", *expected)
+    with pytest.raises(witness.WitnessError, match="delivery-release-dxil"):
+        witness._release_delivery(*_delivery_members(image, raw, manifest), "native", *expected)
+
+
+def test_unchanged_audio_data_does_not_excuse_foreign_cue_table(deliveries):
+    from copy import deepcopy
+    modes, expected = deliveries
+    image, raw, manifest = modes["native"]
+    foreign = deepcopy(manifest)
+    foreign["audio"]["presentation_cues"]["cues"][0]["effect_note_index"] = -1
+    with pytest.raises(witness.WitnessError, match="delivery-audio-identity"):
+        witness._release_delivery(*_delivery_members(image, raw, foreign), "native", *expected)
