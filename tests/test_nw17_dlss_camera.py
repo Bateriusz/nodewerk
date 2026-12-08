@@ -135,7 +135,9 @@ def test_camera_blend_matches_actual_shader_basis_without_false_cut(native_camer
     data = json.loads(node.params["scene"][0])
     shots = data["cameras"][0]["shots"]
     boundary = shots[1]["start_tick"]
-    shots[0].update(position=[0, 2, 8], target=[0, 1, 0])
+    # Keep the synthetic blend witness independent of the authored opening lens.
+    shots[0].update(position=[0, 2, 8], target=[0, 1, 0],
+                    projection={"fov_degrees": 45, "near": 0.05, "far": 105, "aspect": 16 / 9})
     shots[1].update(position=[4, 3, 10], target=[0, 1, 0], up=[0.1, 1, 0],
                     transition="linear" if transition == "zero-width" else transition,
                     transition_ticks=0 if transition == "zero-width" else 4000)

@@ -1048,12 +1048,15 @@ jobs:
             throw "Optional $mode does not preserve the exact Native song and cue identity"
           }
         }
-        $nativeCapture = "$build/native-capture"
-        New-Item -ItemType Directory -Force $nativeCapture | Out-Null
-        & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter
-        if ($LASTEXITCODE -ne 0 -or (Get-Item "$nativeCapture/tick_800.rgba32f").Length -ne 33177600) {
-          throw "Native did not produce the expected unqualified software capture without vendor libraries"
-        }
+        # Bind the full-size standalone PE, exact exterior files and decoded mode without rendering it.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --verify-delivery $delivery
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
+        # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
+        # The helper stages its package/readback in a fresh temporary directory outside the delivery.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
       uses: actions/upload-artifact@v4
