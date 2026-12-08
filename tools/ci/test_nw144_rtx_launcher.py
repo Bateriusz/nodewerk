@@ -67,6 +67,32 @@ def self_test():
     else:
         raise AssertionError("ambiguous device accepted")
 
+    other = {**ADAPTER, "low": ADAPTER["low"] + 1}
+    expected = (ADAPTER["high"], ADAPTER["low"], ADAPTER["subsystem"])
+    assert collector.pinned_adapter([other, ADAPTER], expected) == ADAPTER
+    assert collector.pinned_adapter([ADAPTER, other], expected) == ADAPTER
+    assert collector.pci_bus_id("00000000:01:0A.0") == "0000:01:0a.0"
+    assert collector.pci_bus_id("0000:01:00.0") == "0000:01:00.0"
+    for rows, identity in (
+        ([other, ADAPTER], (expected[0], expected[1] + 2, expected[2])),
+        ([other, ADAPTER], (expected[0], expected[1], 0)),
+        ([ADAPTER, {**ADAPTER, "device": 0}], expected),
+        ([{**ADAPTER, "flags": 2}, other], expected),
+    ):
+        try:
+            collector.pinned_adapter(rows, identity)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("ambiguous or unqualified CUDA/DXGI binding accepted")
+    for bus in ("00010000:01:00.0", "0000:01:20.0", "0000:01:00.8", None):
+        try:
+            collector.pci_bus_id(bus)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid NVIDIA PCI address accepted")
+
     initial = os.environ.get("NODEWERK_ADAPTER_LUID")
     for mode in ("good", "software", "fence", "nan", "exit", "trailing", "hang"):
         with tempfile.TemporaryDirectory(prefix="nw144-selftest-") as directory:

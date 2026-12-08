@@ -93,10 +93,14 @@ def adapters():
         release(factory)
 
 
-def pinned_adapter(rows):
+def pinned_adapter(rows, cuda_identity=None):
     matches = [row for row in rows if (row["vendor"], row["device"]) == PCI]
+    if cuda_identity is not None:
+        matches = [row for row in matches
+                   if (row["high"], row["low"], row["subsystem"]) == cuda_identity]
     if len(matches) != 1:
-        raise ValueError("expected exactly one DXGI RTX 5070 Ti")
+        raise ValueError("expected exactly one DXGI RTX 5070 Ti"
+                         if cuda_identity is None else "CUDA LUID did not uniquely match the DXGI RTX 5070 Ti")
     row = matches[0]
     if (row["flags"] & 3 or not row["subsystem"] or not (row["high"] or row["low"])
             or sum((x["high"], x["low"]) == (row["high"], row["low"]) for x in rows) != 1):
@@ -104,7 +108,52 @@ def pinned_adapter(rows):
     return row
 
 
-def physical_host(adapter, raw):
+def pci_bus_id(text):
+    if not isinstance(text, str):
+        raise ValueError("missing NVIDIA PCI bus identity")
+    match = re.fullmatch(r"([0-9a-f]{4}|[0-9a-f]{8}):([0-9a-f]{2}):([01][0-9a-f])\.([0-7])",
+                         text.strip(), re.IGNORECASE)
+    if not match or int(match[1], 16) > 0xFFFF:
+        raise ValueError("invalid NVIDIA PCI bus identity")
+    return f"{int(match[1], 16):04x}:{match[2].lower()}:{match[3].lower()}.{match[4]}"
+
+
+def cuda_adapter(bus):
+    """Join NVIDIA telemetry's PCI address to the same-boot DXGI LUID."""
+    cuda = c.WinDLL("nvcuda.dll", winmode=0x800)
+
+    def call(name, types, *args):
+        function = getattr(cuda, name, None)
+        if function is None:
+            raise ValueError(f"NVIDIA driver missing {name}")
+        function.argtypes = types
+        function.restype = c.c_int
+        result = function(*args)
+        if result:
+            raise ValueError(f"{name} failed with CUDA status {result}")
+
+    device = c.c_int()
+    observed_bus = c.create_string_buffer(32)
+    luid = Luid()
+    mask = c.c_uint()
+    call("cuInit", (c.c_uint,), 0)
+    call("cuDeviceGetByPCIBusId", (c.POINTER(c.c_int), c.c_char_p),
+         c.byref(device), bus.encode("ascii"))
+    call("cuDeviceGetPCIBusId", (c.c_void_p, c.c_int, c.c_int),
+         observed_bus, len(observed_bus), device)
+    call("cuDeviceGetLuid", (c.c_void_p, c.POINTER(c.c_uint), c.c_int),
+         c.byref(luid), c.byref(mask), device)
+    if pci_bus_id(observed_bus.value.decode("ascii")) != bus or mask.value != 1:
+        raise ValueError("CUDA PCI address or single-node identity did not qualify")
+    return {"high": luid.high & 0xFFFFFFFF, "low": luid.low, "node_mask": mask.value, "pci_bus": bus}
+
+
+def physical_host(rows, raw):
+    dxgi_matches = [row for row in rows if (row["vendor"], row["device"]) == PCI]
+    if len(dxgi_matches) <= 1:
+        adapter = pinned_adapter(rows)
+    else:
+        adapter = None
     virtualization = windows_virtualization_probe()
     raw["virtualization"] = virtualization
     if not evaluate_physical_virtualization_probe(virtualization)["valid"]:
@@ -120,14 +169,24 @@ def physical_host(adapter, raw):
         raise ValueError("NVIDIA driver telemetry exceeded limits")
     raw["nvidia_smi_xml"] = nvidia
     root = ET.fromstring(nvidia)
-    device_id = adapter["device"] << 16 | adapter["vendor"]
+    device_id = PCI[1] << 16 | PCI[0]
     matches = [gpu for gpu in root.findall("./gpu")
-               if parse_pci_hex(gpu.findtext("pci/pci_device_id")) == device_id
-               and parse_pci_hex(gpu.findtext("pci/pci_sub_system_id")) == adapter["subsystem"]]
+               if parse_pci_hex(gpu.findtext("pci/pci_device_id")) == device_id]
     if len(matches) != 1:
         raise ValueError("NVIDIA physical PCI identity did not qualify")
-    if not matches[0].findtext("gpu_virtualization_mode/virtualization_mode", "").strip().casefold() == "none":
+    gpu = matches[0]
+    subsystem = parse_pci_hex(gpu.findtext("pci/pci_sub_system_id"))
+    if not subsystem or not any(row["subsystem"] == subsystem for row in dxgi_matches):
+        raise ValueError("NVIDIA PCI subsystem did not match DXGI")
+    if gpu.findtext("gpu_virtualization_mode/virtualization_mode", "").strip().casefold() != "none":
         raise ValueError("NVIDIA GPU virtualization mode did not qualify")
+    selection = "unique_dxgi"
+    if adapter is None:
+        bus = pci_bus_id(gpu.findtext("pci/pci_bus_id"))
+        evidence = cuda_adapter(bus)
+        raw["cuda"] = evidence
+        adapter = pinned_adapter(rows, (evidence["high"], evidence["low"], subsystem))
+        selection = "cuda_pci_luid"
     with tempfile.TemporaryDirectory(prefix="nw144-dxdiag-") as directory:
         path = Path(directory) / "display.xml"
         run_windows_text([windows / "System32/dxdiag.exe", "/whql:off", "/x", path],
@@ -160,8 +219,9 @@ def physical_host(adapter, raw):
     release = (branch % 10) * 10000 + build
     if build >= 10000 or f"{release // 100}.{release % 100:02d}" != nvidia_driver:
         raise ValueError("Windows and NVIDIA driver versions differ")
-    return {"nvidia_driver_version": nvidia_driver, "driver_version": windows_driver,
-            "wddm": wddm, "windows_build": sys.getwindowsversion().build}
+    return adapter, {"nvidia_driver_version": nvidia_driver, "driver_version": windows_driver,
+                     "wddm": wddm, "windows_build": sys.getwindowsversion().build,
+                     "adapter_selection": selection}
 
 
 def pinned_file(path, digest):
@@ -334,9 +394,8 @@ def sample(bundle, private, outcome):
     outcome["stage"] = "hardware_identity"
     rows = adapters()
     private["dxgi"] = rows
-    adapter = pinned_adapter(rows)
     physical = private.setdefault("physical", {})
-    host = physical_host(adapter, physical)
+    adapter, host = physical_host(rows, physical)
     outcome["stage"] = "capture"
     with tempfile.TemporaryDirectory(prefix="nw144-rtx-") as directory:
         work = Path(directory).resolve()
