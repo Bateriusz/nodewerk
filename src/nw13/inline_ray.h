@@ -9,6 +9,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <cstring>
+#include <cstdio>
 #include <cstdint>
 #include <iterator>
 
@@ -35,7 +36,11 @@ inline HRESULT Root(ID3D12Device* device, ID3D12RootSignature** root) {
     D3D12_DESCRIPTOR_RANGE range{};
     range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     range.NumDescriptors = 1;
-    D3D12_ROOT_PARAMETER parameters[kSampleTlasRootParameter+1]{};
+    D3D12_ROOT_PARAMETER parameters[kSampleTlasRootParameter+1
+#if defined(NW156_TRACE)
+        +1
+#endif
+    ]{};
     parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     parameters[0].Constants.Num32BitValues = 4;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -51,6 +56,11 @@ inline HRESULT Root(ID3D12Device* device, ID3D12RootSignature** root) {
     prepared.NumDescriptors=1;prepared.BaseShaderRegister=1;
     parameters[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     parameters[3].DescriptorTable={1,&prepared};
+#endif
+#if defined(NW156_TRACE)
+    static_assert(kSampleTlasRootParameter == 2u);
+    parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    parameters[3].Descriptor.ShaderRegister = 1u;
 #endif
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = static_cast<UINT>(std::size(parameters));
@@ -147,6 +157,22 @@ struct Acceleration {
 
         D3D12_RESOURCE_BARRIER barrier{};
         barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        // NW156 branch: report actual ordered uploaded AABB words and AS build descriptors, not opaque driver memory.
+        std::fprintf(stderr, "NW156_AS=%u,%u,%u,%llu,%llu,%llu,%llu,%llu\n",
+                     kBoxCount, static_cast<unsigned>(geometry.Flags),
+                     static_cast<unsigned>(build_bottom.Inputs.Flags),
+                     static_cast<unsigned long long>(bottom_sizes.ResultDataMaxSizeInBytes),
+                     static_cast<unsigned long long>(bottom_sizes.ScratchDataSizeInBytes),
+                     static_cast<unsigned long long>(top_sizes.ResultDataMaxSizeInBytes),
+                     static_cast<unsigned long long>(top_sizes.ScratchDataSizeInBytes),
+                     static_cast<unsigned long long>(scratch_size));
+        for (UINT i=0; i<kBoxCount; ++i) {
+            std::uint32_t words[6]{};
+            static_assert(sizeof(words)==sizeof(D3D12_RAYTRACING_AABB));
+            std::memcpy(words, &kFilmRayBounds[i], sizeof(words));
+            std::fprintf(stderr, "NW156_AABB=%u,%08x,%08x,%08x,%08x,%08x,%08x\n",
+                         i, words[0], words[1], words[2], words[3], words[4], words[5]);
+        }
         command->BuildRaytracingAccelerationStructure(&build_bottom, 0, nullptr);
         command->ResourceBarrier(1, &barrier);
         command->BuildRaytracingAccelerationStructure(&build_top, 0, nullptr);

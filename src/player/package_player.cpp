@@ -128,6 +128,9 @@
 #endif
 #if defined(NW13_INLINE_RAY)
 #include "nw13/inline_ray.h"
+#if defined(NW156_TRACE)
+#include "nw13/nw156_trace.h"
+#endif
 #endif
 #if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT
 #include "nw11_production_extension.h"
@@ -778,6 +781,9 @@ struct PlatformState {
 #if defined(_WIN32)
 #if defined(NW13_INLINE_RAY)
     film::Acceleration film_ray;
+#if defined(NW156_TRACE)
+    film::Trace156 nw156_trace;
+#endif
 #endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     whole_dxr::Native whole_ray;
@@ -3070,7 +3076,13 @@ ExitCode PackagePlayer::OpenDeviceAndWindow() {
         }
         device = created;
         platform_->adapter = candidate;
-        if (luid_length != 0) {
+        {
+            // NW156 experiment: record the actual selection even without a requested LUID.
+            std::fprintf(stderr, "NW156_ADAPTER=%08lX,%08lX,%08lX,%08lX\n",
+                         static_cast<unsigned long>(adapter_desc.VendorId),
+                         static_cast<unsigned long>(adapter_desc.DeviceId),
+                         static_cast<unsigned long>(adapter_desc.SubSysId),
+                         static_cast<unsigned long>(adapter_desc.Flags));
             // Emit the actual DXGI selection, not the requested string.
             std::fprintf(stderr, "NODEWERK_SELECTED_ADAPTER_LUID=%08lX:%08lX\n",
                          static_cast<unsigned long>(adapter_desc.AdapterLuid.HighPart),
@@ -4455,7 +4467,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     whole_dxr::ReportStartupCall(whole_dxr::StartupApi("root","create",root_hr,root_id),
                         static_cast<int>(ExitCode::RootSignatureCreationFailed),state->device);
 #elif defined(NW13_INLINE_RAY)
-            const HRESULT root_hr = root_id == film::kSampleRootId
+            const HRESULT root_hr =
+#if defined(NW156_TRACE)
+                root_id == 2u ? film::Trace156::FeedbackRoot(state->device, &root_slot.root_signature) :
+#endif
+                root_id == film::kSampleRootId
                 ? (record->family == "compute.math_noise" ? film::Root(state->device, &root_slot.root_signature) : E_INVALIDARG)
                 : (record->blob.empty() ? E_INVALIDARG : state->device->CreateRootSignature(
                        0u, record->blob.data(), record->blob.size(), IID_PPV_ARGS(&root_slot.root_signature)));
@@ -4544,6 +4560,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #endif
 #if defined(NW13_INLINE_RAY)
             if (shader_id == film::kSampleShaderId) pso_desc.CS = film::kShader;
+#if defined(NW156_TRACE)
+            if (shader_id == 2u) pso_desc.CS = {kNw156FeedbackDxil, sizeof(kNw156FeedbackDxil)};
+#endif
 #endif
             PlatformState::PipelineSlot pipeline{};
             pipeline.shader_id = shader_id;
@@ -5521,6 +5540,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
         }
         const auto wait = WaitForAllFrames("nw13_acceleration_build");
         if (wait != ExitCode::Success) return wait;
+#if defined(NW156_TRACE)
+        if (!state->nw156_trace.Init(state->device))
+            return Fail(ExitCode::ResourceAllocationFailed, "nw156", "trace_init_failed", "trace", "allocated", "failed", "initialization_complete", "NW156 private trace allocation failed");
+#endif
         NoteEngineAllocation(state->film_ray.bytes, state->film_ray.upload, false, false, false);
         std::printf("NW13_AS_COMMITTED_BYTES=%llu\n",
                     static_cast<unsigned long long>(state->film_ray.bytes + state->film_ray.upload));
@@ -5757,6 +5780,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     "ID3D12CommandAllocator/List reset failed");
     }
     ID3D12GraphicsCommandList* list = frame.command_list;
+#if defined(NW156_TRACE)
+    if (!config_.headless || tick != 148800u || frames_rendered_ != 0u ||
+        !state->nw156_trace.Begin(list))
+        return Fail(ExitCode::InvalidArguments, "nw156", "trace_scope_invalid", "capture", "one headless tick 148800", "invalid", "renderAtTick", "NW156 requires a fresh headless capture and trace output path");
+#endif
     ID3D12DescriptorHeap* heaps[2]{};
     UINT heap_count = 0u;
     if (state->cbv_srv_uav_heap != nullptr) {
@@ -5815,6 +5843,9 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
     std::uint32_t package_root_id = 0u;
     auto bind_sample_tlas = [&]() {
         film::BindSampleRootTlas(list, package_root_id, state->film_ray.top->GetGPUVirtualAddress());
+#if defined(NW156_TRACE)
+        state->nw156_trace.Bind(list, package_root_id);
+#endif
     };
 #endif
     bool package_has_constants = false;
@@ -6148,7 +6179,17 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                     : history->initial_state.size();
                 const auto history_copy_query = stage_profile.Begin(list, "history_copy",
                     step->instruction_index, 0u, predecessor_tick);
+#if defined(NW156_TRACE)
+                if (reuse != Reuse::Rebuild || predecessor_tick != 148400u || current->resource_id != 2u ||
+                    previous->resource_id != 3u || history_bytes != film::Trace156::kFrame ||
+                    !state->nw156_trace.Snapshot(list, current->resource, current->state, 0u))
+                    return Fail(ExitCode::ComputeVerificationFailed, "nw156", "trace_predecessor_epoch", "history", "fresh predecessor", "wrong", "renderAtTick", "NW156 predecessor epoch mismatch");
+#endif
                 list->CopyBufferRegion(previous->resource, 0u, current->resource, 0u, history_bytes);
+#if defined(NW156_TRACE)
+                if (!state->nw156_trace.Snapshot(list, previous->resource, previous->state, 1u))
+                    return Fail(ExitCode::ComputeVerificationFailed, "nw156", "trace_predecessor_copy", "history", "copied", "failed", "renderAtTick", "NW156 predecessor copy capture failed");
+#endif
                 stage_profile.End(list, history_copy_query);
                 if (!transition(previous,
                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) ||
@@ -6902,8 +6943,18 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 const auto copy_query = stage_profile.Begin(list, "copy_buffer",
                     op.instruction_index, 0u, composed ? tick : frame_tick);
 #endif
+#if defined(NW156_TRACE)
+                if (source->resource_id != 2u || destination->resource_id != 4u ||
+                    op.byte_count != film::Trace156::kFrame ||
+                    !state->nw156_trace.Snapshot(list, source->resource, source->state, 2u))
+                    return Fail(ExitCode::ComputeVerificationFailed, "nw156", "trace_current_epoch", "sample", "resource 2 to 4", "wrong", "renderAtTick", "NW156 current epoch mismatch");
+#endif
                 list->CopyBufferRegion(destination->resource, 0u,
                                        source->resource, 0u, op.byte_count);
+#if defined(NW156_TRACE)
+                if (!state->nw156_trace.Snapshot(list, destination->resource, destination->state, 3u))
+                    return Fail(ExitCode::ComputeVerificationFailed, "nw156", "trace_current_copy", "sample", "copied", "failed", "renderAtTick", "NW156 current copy capture failed");
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 stage_profile.End(list, copy_query);
 #endif
@@ -7201,6 +7252,15 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                             "frame operation is unavailable in this build");
         }
     }
+#if defined(NW156_TRACE)
+    bool nw156_final = false;
+    for (auto& resource : state->resources) {
+        if (resource.resource_id == 5u)
+            nw156_final = state->nw156_trace.Snapshot(list, resource.resource, resource.state, 4u);
+    }
+    if (!nw156_final || !state->nw156_trace.End(list))
+        return Fail(ExitCode::ComputeVerificationFailed, "nw156", "trace_final_epoch", "trace", "five epochs", "incomplete", "renderAtTick", "NW156 final trace capture failed");
+#endif
     if (present_requested && state->swapchain != nullptr) {
         const UINT index = state->swapchain->GetCurrentBackBufferIndex();
         if (index < state->backbuffer_states.size() &&
@@ -7398,7 +7458,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #endif
     const std::uint64_t fence_value = frame.fence_value;
 
-    if (config_.wait_for_gpu_each_frame || config_.profile_gpu_stages) {
+    if (config_.wait_for_gpu_each_frame || config_.profile_gpu_stages
+#if defined(NW156_TRACE)
+        || true
+#endif
+    ) {
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         if (config_.profile_gpu_stages && config_.headless) {
             std::fprintf(stderr,"NW_GPU_STAGE_TRACE=retire_begin\n");
@@ -7465,6 +7529,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         }
 #endif
     }
+#if defined(NW156_TRACE)
+    if (!state->nw156_trace.Write())
+        return Fail(ExitCode::ComputeVerificationFailed, "nw156", "trace_write_failed", "trace", "complete retired bytes", "failed", "renderAtTick", "NW156 private trace readback/write failed");
+#endif
     if (CheckD3D12Validation("renderAtTick_present")) {
         return last_exit_;
     }
@@ -8989,6 +9057,9 @@ void PackagePlayer::ReleasePlatform() noexcept {
     if (state->fence != nullptr) state->fence->Release();
     if (state->queue != nullptr) state->queue->Release();
 #if defined(NW13_INLINE_RAY)
+#if defined(NW156_TRACE)
+    state->nw156_trace = {};
+#endif
     state->film_ray = {};
 #endif
     if (state->device != nullptr) state->device->Release();
