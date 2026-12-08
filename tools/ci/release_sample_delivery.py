@@ -584,7 +584,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
 def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
-    joint_digest=filehash(archive) if slug==rs.JOINT_FIXTURE else None
+    proof_digest=filehash(archive) if slug in (rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE) else None
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
         need(len(members)==len(paths(slug,target)) and {i.filename for i in members}==paths(slug,target)
@@ -604,9 +604,9 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         replay_fixtures={rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE,rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE}
         if replay is not None and (slug in replay_fixtures or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug,film)
-    if joint_digest is not None:
-        need(filehash(archive)==joint_digest,"ordinary joint ZIP changed during independent readback")
-        return image,fields,joint_digest
+    if proof_digest is not None:
+        need(filehash(archive)==proof_digest,"ordinary evidence ZIP changed during independent readback")
+        return image,fields,proof_digest
 
 def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
     """Bind the literal ordinary archive before starting the capture reader."""
@@ -672,6 +672,14 @@ def run(command,plan,root,output,dxc=None):
                     joint.produce(root,sdk,ident,cfg,output,work,
                                   lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
                                   dxc=dxc)
+                if rs.POSTLIGHT_FIXTURE in targets:
+                    import layered_material_native as layered
+                    slug=rs.POSTLIGHT_FIXTURE
+                    archive=output/(slug+"-fhd.zip")
+                    def freeze_layered(p):
+                        p.mkdir()
+                        return verify_one(root,slug,targets[slug],ident,archive,p,cfg)
+                    layered.produce(root,sdk,ident,cfg,output,work,archive,freeze_layered,dxc=dxc)
             finally:
                 if sdk!=root:rs.git(root,"worktree","remove","--force",str(sdk))
     if command in ("build","verify"):
@@ -682,6 +690,11 @@ def run(command,plan,root,output,dxc=None):
             # must still complete ordinary verification before failing joint.
             proof_name=rs.JOINT_FIXTURE+"-native.zip"
             if (output/proof_name).exists():inventory.add(proof_name)
+        if rs.POSTLIGHT_FIXTURE in targets:
+            import layered_material_native as layered
+            # A typed diagnostic no-go is distinct from ordinary release
+            # verification; even a missing envelope is checked after peers.
+            if (output/layered.PROOF_FILE).exists():inventory.add(layered.PROOF_FILE)
         need(output.is_dir() and {p.name for p in output.iterdir()}==inventory and
              all(p.is_file() and not p.is_symlink() for p in output.iterdir()),"wrong selected sample artifact inventory")
         from contextlib import nullcontext
@@ -690,7 +703,7 @@ def run(command,plan,root,output,dxc=None):
             check_shaders=SolidSurfaceReplay()
         else:
             check_shaders=nullcontext(None)
-        joint_input=None
+        joint_input=layered_input=None
         with check_shaders as replay:
             for slug,target in sorted(targets.items()):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
@@ -698,6 +711,17 @@ def run(command,plan,root,output,dxc=None):
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
+                    if slug==rs.POSTLIGHT_FIXTURE and command=="verify":
+                        layered_input=verified
+            if layered_input is not None:
+                slug=rs.POSTLIGHT_FIXTURE
+                print("All ordinary selected sample ZIPs independently verified; checking separate layered proof.",flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw32-layered-verify-") as temp:
+                    p=Path(temp)
+                    stage_sources(root,targets[slug],p/"editable")
+                    result=layered.verify(root,ident,cfg,output/layered.PROOF_FILE,layered_input,
+                                          p/"editable"/(slug+".nwgraph"),p,replay)
+                    print("Layered Windows Common readback:",json.dumps(result,sort_keys=True),flush=True)
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
         if joint_input is not None:
@@ -713,6 +737,9 @@ def run(command,plan,root,output,dxc=None):
         if rs.JOINT_FIXTURE in targets:
             import joint_material_native as joint
             joint.require_trusted_helper(root,ident["source"])
+        if rs.POSTLIGHT_FIXTURE in targets:
+            import layered_material_native as layered
+            layered.trust(root,ident["source"])
         for slug,target in sorted(targets.items()):
             with tempfile.TemporaryDirectory(prefix="nw32-preflight-") as temp:
                 p=Path(temp)/"editable";stage_sources(root,target,p);preflight_sources(p,slug,target)

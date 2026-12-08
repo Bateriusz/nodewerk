@@ -4,6 +4,7 @@ from hashlib import sha256
 from math import dist
 import copy
 import json
+import math
 from pathlib import Path
 import struct
 import sys
@@ -294,3 +295,62 @@ def test_v2_source_demands_all_roles_for_each_cue_and_rejects_marker_loss(tmp_pa
         mutant[role.slot-1]=replace(old,hlsl=old.hlsl.replace(surface.POSTLIGHT_MARKER,"// no v2 marker"))
         with pytest.raises(ValueError,match="role .*wrong feature markers"):
             resolve(frame,mutant,cues,known_markers=known)
+    _check_fixed_native_evidence_contract()
+
+
+def _check_fixed_native_evidence_contract():
+    """Portable controls validate the receipt/oracle, not a GPU execution."""
+    import layered_material_native as native
+
+    results={}
+    for arm,name in enumerate(("stock","v2","stale-factor")):
+        d=compiler.load_graph(ENROLLED/(name+".nwgraph"))
+        oracle=film.FrameOracle(d,d.nodes["film"])
+        for t in (800,1200):
+            results[arm,t]=tuple(oracle.sample(t,(x,y,x+1,y+1))[:2] for x,y in native.POINTS)
+    samples=bytearray()
+    for twin in (False,True):
+        for tick in (*native.SEQUENCE,*native.FRESH):
+            local=tick%2400
+            for index,(rgb,depth) in enumerate(results[native.arm(tick),local]):
+                assert (math.isinf(depth[0]) if index==3 else math.isfinite(depth[0]))
+                fourth=1.0 if not twin else 1e20 if index==3 else depth[0]
+                samples.extend(struct.pack("<4f",*rgb[:3],fourth))
+    assert native.check_samples(bytes(samples))["sample_bytes"]==896
+    mutate=lambda pos,bits:bytes(samples[:pos])+struct.pack("<I",bits)+bytes(samples[pos+4:])
+    twin_first=(len(native.SEQUENCE)+1)*len(native.POINTS)*16
+    with pytest.raises(ValueError,match="finite hit depth"):
+        native.check_samples(mutate(twin_first+12,native.OPAQUE))
+    with pytest.raises(ValueError,match="nonfinite"):
+        native.check_samples(mutate(0,0x7fc00000))
+    with pytest.raises(ValueError,match="wrong layered miss"):
+        native.check_samples(mutate(twin_first+3*16+12,native.OPAQUE))
+    at=(len(native.SEQUENCE))*len(native.POINTS)*16
+    before=struct.unpack_from("<I",samples,at)[0]
+    with pytest.raises(ValueError,match="same-tick fresh"):
+        native.check_samples(mutate(at,before^1))
+
+    identity={key:0 for key in native.stock.ADAPTER}
+    identity.update(adapter_is_software=False,driver_version="test",windows_build_number=1)
+    digests=("a"*64,"a"*64,"b"*64,"b"*64)
+    def session(ticks,digest):
+        info={**identity,"adapter_identity_queried":True,"package_sha256":digest}
+        stats={**info,"fence_retired":True,"session_renders":len(ticks),
+               "width":native.EXTENT[0],"height":native.EXTENT[1]}
+        rendered=[{"event":"rendered","ok":True,"tick":t,"capture":True,"stats":True,"exit_code":0} for t in ticks]
+        return {"elapsed_ms":1,"events":[{"event":"ready",**info},*rendered,
+                {"event":"shutdown","ok":True,"fence_retired":True,"session_renders":len(ticks)}],"stats":stats}
+    sessions=[session(ticks,d) for (ticks,_),d in zip(native.SESSIONS,digests,strict=True)]
+    assert native.sessions_proof(sessions,*digests[1:3])==identity
+    altered=copy.deepcopy(sessions)
+    altered[2]["stats"]["adapter_luid_low"]=altered[2]["events"][0]["adapter_luid_low"]=1
+    with pytest.raises(ValueError,match="adapter changed"):
+        native.sessions_proof(altered,*digests[1:3])
+    altered=copy.deepcopy(sessions)
+    altered[-1]["events"][-1]["fence_retired"]=False
+    with pytest.raises(ValueError,match="retirement"):
+        native.sessions_proof(altered,*digests[1:3])
+    altered=copy.deepcopy(sessions)
+    altered[2]["events"][1]["tick"]+=1
+    with pytest.raises(ValueError,match="render/readback"):
+        native.sessions_proof(altered,*digests[1:3])

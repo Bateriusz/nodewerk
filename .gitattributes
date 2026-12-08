@@ -222,6 +222,7 @@ benchmarks/toolchain-manifest.v1.json text eol=lf
 
 # The joint headless verifier authenticates these checked-out bytes against Git.
 tools/ci/joint_material_native.py text eol=lf
+tools/ci/layered_material_native.py text eol=lf
 tools/ci/release_sample_delivery.py text eol=lf
 tools/ci/release_samples.py text eol=lf
 tools/nw08_authoring_runtime_overlay.py text eol=lf

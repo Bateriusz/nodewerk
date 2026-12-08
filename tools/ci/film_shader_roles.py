@@ -5,8 +5,9 @@ scheduled dispatch, never from the sealed program's own entry name.
 """
 import re
 
-# All three production entries use GROUP_X=GROUP_Y=8 and target cs_6_0.
-ENTRIES = frozenset(("CSMain", "FilmPrepare", "FilmRefit"))
+# The fixed title pass is admitted only by an explicit fixture replay call.
+# All admitted entries use (8,8,1) and target cs_6_0.
+ENTRIES = frozenset(("CSMain", "FilmPrepare", "FilmRefit", "FilmCompose"))
 
 
 def entry_name(entry_point):
