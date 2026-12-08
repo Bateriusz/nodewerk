@@ -120,12 +120,14 @@ class Module:
     store_line: int
     store_args: tuple[str, ...]
     store_suffix: str
+    canonical_entry_numbers: bool
 
 
 def module(text):
     require(isinstance(text, str) and '\x00' not in text, "not textual LLVM DXIL")
     lines, entry = [], []
     fn, ids, entries = None, {}, 0
+    canonical_entry_numbers = False
     store_line, store_args, store_suffix = None, None, None
     for raw in text.splitlines():
         label = OLD_LABEL.fullmatch(raw) or NEW_LABEL.fullmatch(raw)
@@ -173,6 +175,11 @@ def module(text):
         lines.append(line)
         if line == '}':
             require(fn is not None, "unexpected function close")
+            if fn == 'CSMain':
+                # local_normalize preserves spelling in its per-function map.
+                # %017 aliases %17 in LLVM; the terminal-use proof cannot
+                # distinguish them after normalization into different IDs.
+                canonical_entry_numbers = all(n == '0' or not n.startswith('0') for n in ids)
             fn = None
     require(fn is None and entries == 1 and store_line is not None,
             "missing closed CSMain or single final Store4")
@@ -187,7 +194,7 @@ def module(text):
     actual_stores = [line for line in lines if STORE + '(' in line
                      and not line.startswith('declare ')]
     require(len(actual_stores) == 1, "additional/unsupported i32 buffer store")
-    return Module(tuple(lines), tuple(entry), store_line, store_args, store_suffix)
+    return Module(tuple(lines), tuple(entry), store_line, store_args, store_suffix, canonical_entry_numbers)
 
 
 def body_without_payload(m):
@@ -203,10 +210,13 @@ def body_without_payload(m):
 # a contiguous triplet of independent float->i32 bitcasts, each consumed
 # exactly once by the RGB store. No arithmetic, load, branch, address,
 # alpha, helper, metadata, or other instruction may move or disappear.
-BITCAST_RGB = re.compile(rf'^({LOCAL}) = bitcast float ({LOCAL}) to i32$')
+# The calibrated DXC endpoint uses numbered definitions and operands only.
+# These are local_normalize's reserved IDs, not user-spellable LLVM names.
+BITCAST_RGB = re.compile(r'^(%#[0-9]+) = bitcast float (%#[0-9]+) to i32$')
 
 
 def terminal_rgb_bitcasts(m):
+    require(m.canonical_entry_numbers, 'unsupported numeric local alias in terminal RGB calibration')
     rgb = m.store_args[4:7]
     require(len(set(rgb)) == 3 and all(w.startswith('i32 %') for w in rgb),
             'RGB terminal bitcasts require three distinct SSA words')
@@ -232,9 +242,16 @@ def terminal_rgb_bitcasts(m):
     # alpha, or control flow. Quoted LLVM text remains literal.
     for k, line in enumerate(m.entry_lines):
         i = start + k
+        # A '%' immediately before a quoted token introduces a quoted LLVM
+        # local (or type). Its spelling is not handled by this use counter;
+        # refuse the calibration rather than silently excluding a use. A '%'
+        # inside ordinary quoted metadata or a mangled global is not a local.
+        unquoted = [piece for quoted, piece in quoted_segments(line) if not quoted]
+        require(not any(piece.endswith('%') for piece in unquoted),
+                'quoted local is unsupported in terminal RGB calibration')
         if i in indices or i == m.store_line:
             continue
-        refs = {n for q, piece in quoted_segments(line) if not q for n in REF.findall(piece)}
+        refs = {n for piece in unquoted for n in REF.findall(piece)}
         require(not (refs & targets), 'terminal bitcast result has a non-RGB use')
     other = (*m.store_args[:4], *m.store_args[7:], m.store_suffix)
     require(not any(targets.intersection(REF.findall(w)) for w in other),

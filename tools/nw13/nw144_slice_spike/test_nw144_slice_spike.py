@@ -111,6 +111,45 @@ class StrictSliceTest(unittest.TestCase):
             return x.replace('  call void @dx.op.bufferStore', '  %20 = add i32 %17, 1\n  call void @dx.op.bufferStore')
         self.assertEqual(compare(extra(s), extra(o), (2,1,0,3), allow_terminal_rgb_bitcasts=True).status, 'MISMATCH')
 
+    def test_terminal_rgb_bitcasts_reject_named_and_quoted_alpha_alias(self):
+        # %red and %"red" refer to the same named LLVM local. A reordered
+        # bitcast would also change this independent, unpermuted alpha word.
+        s, o = self.terminal_pair()
+        def with_alpha(x, operand):
+            return (x.replace('%17', '%red')
+                    .replace('  call void @dx.op.bufferStore',
+                             f'  %alpha = add i32 {operand}, 1\n  call void @dx.op.bufferStore')
+                    .replace('i32 1065353216, i8 15)', 'i32 %alpha, i8 15)'))
+        for operand in ('%red', '%"red"', r'%"r\65d"'):
+            with self.subTest(operand=operand):
+                v = compare(with_alpha(s, operand), with_alpha(o, operand), (2,1,0,3),
+                            allow_terminal_rgb_bitcasts=True)
+                self.assertEqual(v.status, 'MISMATCH', v.reason)
+
+    def test_terminal_rgb_bitcasts_reject_zero_padded_extra_alpha_use(self):
+        # LLVM accepts %017 as slot %17. A spelling-specific use counter
+        # would miss this extra consumer without the pre-normalization check.
+        s, o = self.terminal_pair()
+        def with_alpha(x):
+            return (x.replace('  call void @dx.op.bufferStore',
+                              '  %alpha = add i32 %017, 1\n  call void @dx.op.bufferStore')
+                    .replace('i32 1065353216, i8 15)', 'i32 %alpha, i8 15)'))
+        v = compare(with_alpha(s), with_alpha(o), (2,1,0,3), allow_terminal_rgb_bitcasts=True)
+        self.assertEqual(v.status, 'MISMATCH', v.reason)
+
+    def test_terminal_rgb_bitcasts_require_numbered_calibration(self):
+        s, o = self.terminal_pair()
+        # Even with no extra consumer, a named bitcast input/output is not
+        # the calibrated stock endpoint. Unknown quoted locals in CSMain
+        # also preclude the opt-in rule; ordinary exact comparison survives.
+        for old, new in (('%17', '%red'), ('%14', '%shade'),
+                         ('%10', '%"address"')):
+            with self.subTest(new=new):
+                a, b = s.replace(old, new), o.replace(old, new)
+                self.assertEqual(compare(a, a).status, 'STRUCTURAL_MATCH')
+                self.assertEqual(compare(a, b, (2,1,0,3),
+                                         allow_terminal_rgb_bitcasts=True).status, 'MISMATCH')
+
     def test_terminal_rgb_bitcasts_preserve_arithmetic_and_control(self):
         s, o = self.terminal_pair()
         for a,b in (('fmul fast float','fmul float'), ('icmp slt i32 %2, %3','icmp sle i32 %2, %3'),
