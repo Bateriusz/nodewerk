@@ -269,3 +269,157 @@ def test_edit_saved_stock_effects_roundtrips_and_uses_actual_halo(tmp_path):
             assert result[3] == 1.0 and actual_depth == depth
             assert abs(result[0] - rgb[0]) > .05
     assert source.read_bytes() == stock_bytes
+
+# R3: two finite stock emitters, not a directional light. The frozen authored
+# positions are from the neutral inside-exit control, not the Candytron scene.
+_R3_DIRECTION = (.0009268713765777647, .0009259251528419554, .9999991655349731)
+
+
+def _saved_r3_control(tmp_path, mode):
+    import hashlib
+    from nw08_editor import GraphEditorSession
+    from nw13_film import import_graph
+
+    geometry = {"format": "nw13.geometry", "schema_version": 1,
+                "root": {"id": "receiver", "operator": "nw.geom.box", "version": "1.0.0",
+                         "parameters": {"half_extents": [2, 2, .8]}},
+                "budget": {"max_depth": 8, "max_evaluation_steps": 65536,
+                           "max_generated_primitives": 16, "max_memory_bytes": 1048576,
+                           "max_nodes": 32, "max_repetition_instances": 16}}
+    scene = {
+        "format": "nw13.scene", "version": 1, "tick_rate_hz": 48000, "duration_ticks": 4800,
+        "bounds": {"minimum": [-30] * 3, "maximum": [30] * 3},
+        "materials": [{"id": "sample", "base_color": [1] * 4, "emission": [0] * 3,
+                       "metallic": 0, "roughness": 1, "specular": 1}],
+        "lights": [
+            {"id": "witness_point", "type": "point", "range": 16., "intensity": 12.,
+             "color": [1., .75, .5], "position": [.004939119350046969, .004935334455103748, 5.330161213374751]},
+            {"id": "role_proxy", "type": "point", "range": 32., "intensity": 400.,
+             "color": [.5, .75, 1.], "position": [.019769061375291205, .019750136900575036, 21.33014786193432]}],
+        "objects": [{"id": "receiver", "geometry": "receiver", "material": "sample", "parent": None,
+                     "transform": {"position": [0] * 3, "rotation": [0, 53.13010235415598, 0],
+                                   "scale": [1] * 3}}],
+        "cameras": [{"id": "main", "shots": [{"id": "inside", "start_tick": 0, "end_tick": 4800,
+                     "position": [0, 0, 0], "target": [0, 0, 1], "up": [0, 1, 0],
+                     "projection": {"aspect": 16 / 9, "fov_degrees": 90, "near": .01, "far": 8}}]}],
+        "cuts": [], "cues": [{"id": name, "tick": tick}
+                             for name, tick in (("point_only", 0), ("role_only", 1200), ("mixed", 2400))],
+    }
+    effects = {"bloom": {"radius": 0, "threshold": 1., "intensity": 0.}} if mode == "raw" else {
+        "bloom": {"radius": {"r0": 0, "r1": 1}[mode], "threshold": .25, "intensity": .25},
+        "tonemap": {"operator": "reinhard", "exposure": 1., "gamma": 2.}}
+    production = {
+        "rendering": {"work_profile": "production-v1", "width": 1920, "height": 1080,
+                      "max_steps": 192, "max_distance": 8., "epsilon": .001, "samples": 1,
+                      "shadows": False, "reflection_bounces": 0, "miss_radiance": [.01] * 3},
+        "effects": effects, "flashes": [
+            {"cue": cue, "light": light, "duration_ticks": 1200}
+            for cue, light in (("point_only", "witness_point"), ("role_only", "role_proxy"),
+                               ("mixed", "witness_point"), ("mixed", "role_proxy"))],
+    }
+    source = tmp_path / f"{mode}.nwgraph"
+    source.write_text(import_graph(geometry, scene, production, source_name=str(source)),
+                      encoding="utf-8", newline="\n")
+    saved = tmp_path / f"saved-{mode}.nwgraph"
+    GraphEditorSession.open(source).save(saved)
+    # Bind the actual R3 inputs, including the separately clipped bloom graph;
+    # rendering a hand-written approximation that merely looks similar is not sufficient.
+    digest = {"raw": "e2ff76f91a320d878b8364d9b34978070879bf9097bc45d05bac5b575833cad2",
+              "r0": "b2d4d689abd7240702dd42dc1e4ae92db3b9e42d3ca3cd6a43c0b729079b6dd6",
+              "r1": "272093cb66227080f9473895ced3ea850272ed01ae233404262af1303b243dd3"}
+    roundtrip = tmp_path / f"reopened-{mode}.nwgraph"
+    GraphEditorSession.open(saved).save(roundtrip)
+    assert saved.read_bytes() == roundtrip.read_bytes()
+    assert hashlib.sha256(saved.read_bytes()).hexdigest() == digest[mode]
+    return saved
+
+
+def test_reopened_r3_stock_points_windows_effects_and_reentry(tmp_path):
+    import pytest
+    from nw08_editor import GraphEditorSession
+
+    # Center red under two active lights and the independently clipped top-edge pixel.
+    for mode, mixed_red, edge_red in (("raw", .42031120, .30747874), ("r0", .55004665, .48645329),
+                                      ("r1", .54762432, .48645606)):
+        saved = _saved_r3_control(tmp_path, mode)
+        player = _oracle(GraphEditorSession.open(saved).document)
+        assert [light.type for light in player.scene.lights.values()] == ["point", "point"]
+        expected = {}
+        for tick in (0, 1199, 1200, 2399, 2400, 3599, 3600, 4799, 2400, 0):
+            rgb, depth, _ = player.sample(tick, (959, 539, 960, 540))
+            assert rgb[3] == (2. if mode == "raw" else 1.)
+            assert depth == pytest.approx([1.33016455], abs=2e-8, rel=0.)
+            key = tick // 1200
+            if key in expected:
+                assert (tuple(rgb), tuple(depth)) == expected[key]
+            else:
+                expected[key] = (tuple(rgb), tuple(depth))
+        assert len({record[0][:3] for record in expected.values()}) == 4
+        if mode == "raw":
+            # Make the role labels observable (distinct spectra and attenuation),
+            # not just four unequal values that could have their labels swapped.
+            for window, red in enumerate((.36697060, .11834060, .42031120, .065)):
+                assert expected[window][0][0] == pytest.approx(red, abs=1e-8, rel=0.)
+        assert expected[2][0][0] == pytest.approx(mixed_red, abs=1e-8, rel=0.)
+        edge, _, _ = player.sample(2400, (960, 0, 961, 1))
+        assert edge[0] == pytest.approx(edge_red, abs=1e-8, rel=0.)
+        for tick in (2400, 0):
+            fresh = _oracle(GraphEditorSession.open(saved).document)
+            rgb, depth, _ = fresh.sample(tick, (959, 539, 960, 540))
+            assert (tuple(rgb), tuple(depth)) == expected[tick // 1200]
+
+
+def _reduced_r3_exit():
+    # One interior ray, unit-scale rigid Y rotation. The local +Z plane is
+    # the nearest box face throughout this march. This reduced scalar control
+    # is not an invocation of the compiled Common shader.
+    f = _f32
+    ray = _reduced_common_ray(*CENTER, 1920, 1080)
+    local_dir = (f(f(f(.6) * ray[0]) - f(f(.8) * ray[2])), ray[1],
+                 f(f(f(.8) * ray[0]) + f(f(.6) * ray[2])))
+    t = f(.01)  # near plane; bounds contain the eye
+    for _ in range(192):
+        local = tuple(f(d * t) for d in local_dir)
+        margins = tuple(f(f(extent) - abs(x)) for x, extent in zip(local, (2., 2., .8), strict=True))
+        assert 0. <= margins[2] == min(margins)
+        if margins[2] <= f(.001):
+            return ray, tuple(f(d * t) for d in ray)
+        t = f(t + f(f(.95) * margins[2]))
+    raise AssertionError("independent inside-exit box march did not converge")
+
+
+def test_r3_independent_point_and_direction_straddle_old_cutoff(tmp_path):
+    import pytest
+    from nw08_editor import GraphEditorSession
+
+    player = _oracle(GraphEditorSession.open(_saved_r3_control(tmp_path, "raw")).document)
+    _, _, hit, cpu_ray = _observe(player, 2400, CENTER)
+    reduced_ray, reduced_hit = _reduced_r3_exit()
+    assert hit.object_id == "receiver" and hit.normal == pytest.approx(FACE_NORMAL, abs=1e-10)
+    assert reduced_hit == pytest.approx((.001231615082, .001231597387, 1.330164551735), rel=0., abs=5e-11)
+    assert reduced_hit != hit.position
+    point = player.scene.lights["witness_point"]
+
+    def terms(toward, ray):
+        to, view = tuple(map(_f32, toward)), tuple(map(_f32, ray))
+        diff = tuple(_f32(a - b) for a, b in zip(to, view, strict=True))
+        q = max(map(abs, diff))
+        assert _dot(FACE_NORMAL, to) > .6007
+        old = .25 * max(0., _dot(FACE_NORMAL, _unit(diff)))**2 if q > LEGACY_FLOOR else 0.
+        smooth = .25 * max(0., _dot(FACE_NORMAL, regularized_half_vector(to, view)))**2
+        return q, old, smooth
+
+    records = []
+    for ray, position in ((cpu_ray, hit.position), (reduced_ray, reduced_hit)):
+        # Only the authored light position is shared. Reconstruct the displacement,
+        # valid point range and normalized point direction from this arm's own hit.
+        delta = tuple(a - b for a, b in zip(point.position, position, strict=True))
+        distance = math.hypot(*delta)
+        assert .001 < distance < point.range and abs(distance - 4.000000095) < 2e-9
+        records.append((terms(_unit(delta), ray), terms(_R3_DIRECTION, ray)))
+    for (cpu, reduced), target in zip(zip(*records, strict=True),
+                                      (1.56223e-7, 1.54719e-7), strict=True):
+        assert cpu[0] < LEGACY_FLOOR < reduced[0]
+        assert cpu[1] == 0. and reduced[1] > .15
+        assert cpu[2] == pytest.approx(1.50213e-7, rel=3e-5, abs=0.)
+        assert reduced[2] == pytest.approx(target, rel=3e-5, abs=0.)
