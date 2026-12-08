@@ -151,6 +151,34 @@ def cuda_adapter(bus, evidence):
         raise ValueError("CUDA PCI address or single-node identity did not qualify")
 
 
+def corroborate_windows_driver(rows, subsystem, nvidia_driver):
+    """Match the physical NVIDIA release before checking DXDiag uniqueness."""
+    if not re.fullmatch(r"[0-9]{1,6}\.[0-9]{2}", nvidia_driver):
+        raise ValueError("invalid NVIDIA driver release")
+    candidates = set()
+    for row in rows:
+        try:
+            pci = tuple(parse_pci_hex(row[key]) for key in ("VendorID", "DeviceID", "SubSysID"))
+        except ValueError:
+            continue
+        version = row["DriverVersion"]
+        if pci != (*PCI, subsystem) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){3}", version):
+            continue
+        # Windows encodes the public NVIDIA version in the final five digits.
+        _, _, branch, build = map(int, version.split("."))
+        release = (branch % 10) * 10000 + build
+        if build < 10000 and f"{release // 100}.{release % 100:02d}" == nvidia_driver:
+            candidates.add((version, row["DriverModel"]))
+    if not candidates:
+        raise ValueError("no Windows PCI/driver record matched the NVIDIA release")
+    if len(candidates) != 1:
+        raise ValueError("conflicting Windows PCI/driver records matched the NVIDIA release")
+    version, model = next(iter(candidates))
+    if not re.fullmatch(r"WDDM [0-9]+\.[0-9]+", model):
+        raise ValueError("matching Windows driver has no valid WDDM model")
+    return version, model
+
+
 def physical_host(rows, raw):
     dxgi_matches = [row for row in rows if (row["vendor"], row["device"]) == PCI]
     if len(dxgi_matches) <= 1:
@@ -200,28 +228,8 @@ def physical_host(rows, raw):
     fields = ("VendorID", "DeviceID", "SubSysID", "DriverVersion", "DriverModel")
     raw["display"] = [{key: (row.findtext(key) or "").strip() for key in fields}
                       for row in display.findall("./DisplayDevices/DisplayDevice")]
-    windows_rows = []
-    for row in raw["display"]:
-        try:
-            values = tuple(parse_pci_hex(row[key]) for key in fields[:3])
-        except ValueError:
-            continue
-        if values == (*PCI, adapter["subsystem"]):
-            windows_rows.append(row)
-    driver_ids = {(row["DriverVersion"], row["DriverModel"]) for row in windows_rows}
-    if len(driver_ids) != 1:
-        raise ValueError("Windows PCI/driver identity did not qualify")
-    windows_driver, wddm = next(iter(driver_ids))
     nvidia_driver = (root.findtext("driver_version") or "").strip()
-    if (not re.fullmatch(r"WDDM [0-9]+\.[0-9]+", wddm)
-            or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){3}", windows_driver)
-            or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{2}", nvidia_driver)):
-        raise ValueError("Windows/NVIDIA driver evidence did not qualify")
-    # Windows encodes the public NVIDIA version in the final five digits.
-    _, _, branch, build = map(int, windows_driver.split("."))
-    release = (branch % 10) * 10000 + build
-    if build >= 10000 or f"{release // 100}.{release % 100:02d}" != nvidia_driver:
-        raise ValueError("Windows and NVIDIA driver versions differ")
+    windows_driver, wddm = corroborate_windows_driver(raw["display"], adapter["subsystem"], nvidia_driver)
     return adapter, {"nvidia_driver_version": nvidia_driver, "driver_version": windows_driver,
                      "wddm": wddm, "windows_build": sys.getwindowsversion().build,
                      "adapter_selection": selection}

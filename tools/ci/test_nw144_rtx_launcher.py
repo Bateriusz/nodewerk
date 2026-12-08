@@ -102,7 +102,27 @@ def cuda_evidence_test():
             ("cuInit", "cuDeviceGetByPCIBusId", "cuDeviceGetPCIBusId", "cuDeviceGetLuid"), 0)
 
 
+def windows_driver_test():
+    actual = {"VendorID": "0x10DE", "DeviceID": "0x2C05", "SubSysID": "0x89F61043",
+              "DriverVersion": "32.0.16.1088", "DriverModel": "WDDM 3.2"}
+    other = {**actual, "DriverVersion": "11.1.45.729"}
+    other_pci = {**actual, "SubSysID": "0x00000000"}
+    for rows in ([actual, other, other_pci], [other, actual, actual]):
+        assert collector.corroborate_windows_driver(rows, 0x89F61043, "610.88") == (
+            "32.0.16.1088", "WDDM 3.2")
+    for rows in ([other, other_pci], [actual, {**actual, "DriverVersion": "11.1.16.1088"}],
+                 [actual, {**actual, "DriverModel": "WDDM 3.1"}],
+                 [{**actual, "DriverModel": "Unknown"}]):
+        try:
+            collector.corroborate_windows_driver(rows, 0x89F61043, "610.88")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("missing, conflicting or invalid Windows driver accepted")
+
+
 def self_test():
+    windows_driver_test()
     cuda_evidence_test()
     assert collector.pinned_adapter([ADAPTER]) == ADAPTER
     try:
