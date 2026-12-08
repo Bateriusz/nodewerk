@@ -589,7 +589,8 @@ def _check_projected_material_programs(tmp_path, dxc):
 
 
 @pytest.mark.parametrize("profile", ["nw13/hotel_corridor", "nw13/hotel_corridor.inspection",
-                                     "nw14/hotel_corridor", "neutral/projected-material"])
+                                     "nw14/hotel_corridor", "neutral/projected-material",
+                                     "neutral/joint-material-layers"])
 def test_release_film_shaders_validate_and_report_actual_bytes(tmp_path, profile):
     import os
     import shutil
@@ -602,6 +603,10 @@ def test_release_film_shaders_validate_and_report_actual_bytes(tmp_path, profile
     dxc = shutil.which("dxc")
     if dxc is None:
         pytest.skip("real DXC is unavailable")
+    if profile == "neutral/joint-material-layers":
+        from test_nw13_joint_material_layers import check_studio_edits_restore_ordinary_joint_export
+        check_studio_edits_restore_ordinary_joint_export(tmp_path, dxc)
+        return
     if profile == "neutral/projected-material":
         _check_projected_material_programs(tmp_path, dxc)
         return

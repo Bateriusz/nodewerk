@@ -261,6 +261,8 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         fixture_projected_negatives(model,candidates,replay)
     if slug==rs.SCREEN_LAYERS_FIXTURE:
         fixture_screen_layer_negatives(model,candidates,replay,source)
+    if slug==rs.JOINT_FIXTURE:
+        fixture_joint_negatives(root,ident["source"],model,candidates,replay,film)
     print("Independently matched patterned material slots",slug,[row["slot"] for row in candidates],
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
@@ -413,6 +415,48 @@ def fixture_screen_layer_negatives(model,candidates,replay,source):
           "wrong entry, matched patterned-off; ordinary/matched producers agreed",flush=True)
 
 
+def fixture_joint_negatives(root,source_revision,model,candidates,replay,film):
+    import joint_material_native as proof
+
+    proof.require_trusted_helper(root,source_revision)
+    proof.check_sources(film)
+    rows,_=proof.bindings(model)
+    by_role={(c["cue"],c["entry"]):c for c in candidates}
+    expected={(i,s.entry_point):s.shader_id for i in
+              (proof.PROJECTED,proof.BOTH,proof.RETURN) for s in rows[i][:3]}
+    expected[proof.LAYERS,"CSMain"]=rows[proof.LAYERS][2].shader_id
+    need({k:v["slot"] for k,v in by_role.items()}==expected and len(by_role)==len(candidates),
+         "joint fixture exact source replay did not cover all demanded roles")
+    anchor=proof.common_anchor(model)
+    for label,mutant in proof.wrong_packages(model):
+        if label=="prepare-both-stock-arms":
+            s,l=(rows[i][0].shader_id for i in (proof.STOCK,proof.LAYERS))
+            need(mutant.shaders[s-1].blob==mutant.shaders[l-1].blob,"invalid shared Prepare negative")
+            try:
+                proof.common_anchor(mutant)
+            except ValueError as exc:
+                need(str(exc)=="sealed FilmPrepare differs from common matched anchor",
+                     f"wrong source-anchor negative failure: {exc}")
+            else:
+                raise ValueError("common preparation anchor accepted the same wrong S/L Prepare")
+            expected_role=by_role[proof.PROJECTED,"FilmPrepare"]
+            wrong_blob=mutant.shaders[s-1].blob
+            reason="sealed FilmPrepare differs from independently compiled program"
+        else:
+            expected_role=by_role[proof.BOTH,"CSMain"]
+            wrong_blob=mutant.shaders[expected_role["slot"]-1].blob
+            reason="sealed primary differs from independently compiled program"
+        try:
+            replay.verify(hlsl=expected_role["hlsl"],slot=expected_role["ordinal"],
+                          actual_dxil=wrong_blob,entry_point=expected_role["entry"])
+        except ValueError as exc:
+            need(reason in str(exc),f"wrong joint fixture negative failure ({label}): {exc}")
+        else:
+            raise ValueError(f"joint fixture replay accepted {label}")
+    print("Independent joint fixture source and prepared anchors:",
+          json.dumps(anchor,sort_keys=True),"; wrong S/L Prepare and P-/L-only CSMain rejected",flush=True)
+
+
 def markers(fields):
     end=fields["score_end"]; n=fields["clip_count"]
     common=[f'NW_FILM_ASSETS=verified cues:{n} titles:{fields["title_count"]} score_end:{end} presentation_end:{end}',
@@ -455,6 +499,7 @@ def package_one(root,sdk,slug,target,ident,dest,work,dxc):
         for entry in target["inputs"].values():z.write(source/entry["name"],"editable/"+entry["name"])
 def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
     folder=work/"editable"; folder.mkdir()
+    joint_digest=filehash(archive) if slug==rs.JOINT_FIXTURE else None
     with zipfile.ZipFile(archive) as z:
         members=z.infolist()
         need(len(members)==len(paths(slug,target)) and {i.filename for i in members}==paths(slug,target)
@@ -471,8 +516,40 @@ def verify_one(root,slug,target,ident,archive,work,config,*,replay=None):
         fields=describe(slug,target,film,image,rs.load(z.read("composition.json")))
         need(same(rs.load(z.read("receipt.json")),receipt(slug,target,ident,fields,config,windows_imports(player))),
              "release archive identity/embedded evidence mismatch")
-        if replay is not None and (slug in {rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE} or declares_pattern(film)):
+        replay_fixtures={rs.SOLID_SURFACE_FIXTURE,rs.SCREEN_LAYERS_FIXTURE,rs.PROJECTED_FIXTURE,rs.JOINT_FIXTURE}
+        if replay is not None and (slug in replay_fixtures or declares_pattern(film)):
             replay_patterns(root,ident,folder/(slug+".nwgraph"),player,work,replay,slug,film)
+    if joint_digest is not None:
+        need(filehash(archive)==joint_digest,"ordinary joint ZIP changed during independent readback")
+        return image,fields,joint_digest
+
+def freeze_joint(root,target,ident,archive,work,cfg,*,verified=None,sdk=None):
+    """Bind the literal ordinary archive before starting the capture reader."""
+    import joint_material_native as joint
+
+    if verified is None:
+        work.mkdir()
+        verified=verify_one(root,rs.JOINT_FIXTURE,target,ident,archive,work,cfg)
+    image,fields,digest=verified
+    if sdk is not None:
+        # Before any submitted Windows readback, independently lower the
+        # exact authenticated linked source using the shipping SDK itself.
+        # This checks all parameter/resource/root/schedule bytes and expected
+        # feature roles, not Windows pixels or signed program equality.
+        source=work/"editable"/(rs.JOINT_FIXTURE+".nwgraph")
+        player=work/(rs.JOINT_FIXTURE+".exe")
+        env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+        env["PYTHONDONTWRITEBYTECODE"]="1"
+        probe=subprocess.run([sys.executable,"-B",str(sdk/"tools/ci/release_sample_delivery.py"),
+                 "_pattern-program","--source",str(source),"--image",str(player)],
+                cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+        actual={(r["cue"],r["entry"],r["slot"]) for r in rs.load(probe.stdout)}
+        need(actual==set(joint.EXPECTED_DEMANDS),"wrong prelaunch shipping source role closure")
+        need(filehash(player)==fields["executable_sha256"],"frozen ordinary player changed during shipping readback preflight")
+    result=joint.ordinary_identity(digest,image,fields)
+    need(filehash(archive)==digest,"ordinary joint ZIP changed during verification")
+    return result
+
 def toolchain(root,revision):
     from whole_film_proof import CONFIG,TOOLCHAIN
     # Setup ran on the qualified merge, export will run in the event head.
@@ -487,6 +564,151 @@ def toolchain(root,revision):
     need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
             "setup_inputs":setup,"windows_powershell":"5.1"}
+_NW144_REPO="Bateriusz/nodewerk"
+_NW144_BASE="c6d9020c04bb3f3d7eb95c4f8557652ae379adda"
+_NW144_STAGE1_BASE="0f0d829452f624f198c784b1baec45e78a7c2e6b"
+_NW144_BEFORE="3758945489e8a33e81bb4e101d520ba14bb55527"
+_NW144_HELPER="tools/ci/nw144_stock_warp.py"
+_NW144_SELECTOR="tools/ci/nw144_stock_warp_adapter.cpp"
+_NW144_CALLER="tools/ci/release_sample_delivery.py"
+_NW144_TRANSITION=frozenset({_NW144_CALLER,_NW144_HELPER,_NW144_SELECTOR,
+                              "tests/test_nw13_stock_warp_feasibility.py"})
+_NW144_STAGE1_PATHS=frozenset({"tools/film_static_chart.py","tests/test_nw13_static_chart.py"})
+_NW144_PLAN_PATHS=_NW144_TRANSITION|_NW144_STAGE1_PATHS
+
+def _nw144_stock_selected(plan,ident,event):
+    """Only the old Stage 1 -> single diagnostic PR head transition."""
+    obj=lambda x:x if type(x) is dict else {}
+    pr=obj(event.get("pull_request")) if type(event) is dict else {}
+    head,base=obj(pr.get("head")),obj(pr.get("base"))
+    if not all(type(v) is dict for v in (plan,ident,event)):
+        return False
+    paths,source=plan.get("paths"),ident.get("source")
+    return (plan.get("event")=="pull_request" and plan.get("delivery")=="none"
+            and plan.get("routing_error") is None
+            and plan.get("base")==ident.get("event_base")==ident.get("effective_base")==base.get("sha")==_NW144_BASE
+            and type(source) is str and re.fullmatch(r"[a-f0-9]{40}",source) is not None
+            and source!=_NW144_BEFORE and plan.get("revision")==ident.get("qualified_merge")
+            and ident.get("attempt")=="1"
+            and obj(event.get("repository")).get("full_name")==_NW144_REPO
+            and all(type(n) is int and n==145 for n in (event.get("number"),pr.get("number")))
+            and event.get("action")=="synchronize" and event.get("before")==_NW144_BEFORE
+            and event.get("after")==source==head.get("sha")
+            and head.get("ref")=="nw144/canonical-static-chart" and base.get("ref")=="main"
+            and obj(head.get("repo")).get("full_name")==obj(base.get("repo")).get("full_name")==_NW144_REPO
+            and obj(plan.get("jobs")).get("windows-release-samples") is True
+            and type(obj(plan.get("release_samples")).get("chromatic-transit")) is dict
+            and type(paths) is list and len(paths)==len(_NW144_PLAN_PATHS)
+            and all(type(p) is str for p in paths) and set(paths)==_NW144_PLAN_PATHS)
+
+def _nw144_stock_blob(tree,revision,name):
+    entry=rs.git(tree,"ls-tree","-z",revision,"--",name)
+    m=re.fullmatch(rb"100644 blob ([0-9a-f]{40})\t"+re.escape(name.encode("ascii"))+rb"\0",entry)
+    need(m is not None,"invalid stock diagnostic source entry")
+    oid=m[1].decode("ascii")
+    b=gitbytes(tree,{"blob":oid})
+    need(0<len(b)<=131072 and b"\r" not in b and b"\0" not in b and not b.startswith(b"\xef\xbb\xbf"),
+         "stock diagnostic source must be bounded UTF-8/LF Git bytes")
+    b.decode("utf-8")
+    return oid,b
+
+def _nw144_stock_diff(tree,old,new,paths=()):
+    fields=rs.git(tree,"diff","--name-status","--no-renames","-z",old,new,"--",*sorted(paths))
+    tokens=fields.decode("ascii").split("\0")
+    need(tokens[-1]=="" and len(tokens)%2==1,"invalid stock diagnostic diff")
+    rows=list(zip(tokens[1::2],tokens[:-1:2]))
+    need(len(dict(rows))==len(rows),"duplicate stock diagnostic paths")
+    return dict(rows)
+
+def _nw144_stock_source(root,sdk,ident,executed_caller):
+    source,merge=ident["source"],ident["qualified_merge"]
+    for tree,rev,tree_id in ((root,merge,ident["qualified_tree"]),(sdk,source,ident["source_tree"])):
+        need(rs.git(tree,"rev-parse","--verify","HEAD").decode("ascii").strip()==rev
+             and rs.git(tree,"rev-parse","--verify","HEAD^{tree}").decode("ascii").strip()==tree_id,
+             "wrong stock proof checkout identity")
+    need(rs.git(root,"rev-list","--parents","-n","1",merge).decode("ascii").split()
+         ==[merge,_NW144_BASE,source],"unexpected stock proof tested merge")
+    need(rs.git(sdk,"rev-list","--parents","-n","1",source).decode("ascii").split()
+         ==[source,_NW144_BEFORE,_NW144_BASE],"unexpected stock proof integration transition")
+    need(rs.git(sdk,"rev-list","--parents","-n","1",_NW144_BEFORE).decode("ascii").split()
+         ==[_NW144_BEFORE,_NW144_STAGE1_BASE] and
+         rs.git(sdk,"merge-base","--all",_NW144_BEFORE,_NW144_BASE).decode("ascii").split()
+         ==[_NW144_STAGE1_BASE],"unexpected stock proof Stage 1 ancestry")
+    stage1=dict.fromkeys(_NW144_STAGE1_PATHS,"A")
+    need(_nw144_stock_diff(sdk,_NW144_STAGE1_BASE,_NW144_BEFORE)==stage1 and
+         not _nw144_stock_diff(sdk,_NW144_STAGE1_BASE,_NW144_BASE,_NW144_STAGE1_PATHS),
+         "stock proof Stage 1 files are not disjoint additions")
+    transition=dict.fromkeys(_NW144_TRANSITION,"A")
+    transition[_NW144_CALLER]="M"
+    expected={**stage1,**transition}
+    # With checked disjoint Stage 1 additions, current base plus the exact
+    # Stage 1 blobs is the clean merge tree without changing the object store.
+    need(_nw144_stock_diff(sdk,_NW144_BASE,source)==expected and
+         _nw144_stock_diff(root,_NW144_BASE,merge)==expected,
+         "unexpected stock proof changed paths")
+    for name in sorted(_NW144_STAGE1_PATHS):
+        proof=_nw144_stock_blob(sdk,_NW144_BEFORE,name)
+        need(proof==_nw144_stock_blob(sdk,source,name)==_nw144_stock_blob(root,merge,name),
+             "stock diagnostic Stage 1 Git blob changed")
+    data={}
+    for name in sorted(_NW144_TRANSITION):
+        proof=_nw144_stock_blob(sdk,source,name)
+        need(proof==_nw144_stock_blob(root,merge,name),
+             "stock diagnostic Git blob differs in tested merge")
+        data[name]=proof[1]
+    # The existing caller, unlike the optional sources, is already executing
+    # from the runner worktree. Accept only the literal canonical LF blob or
+    # its exact Git-for-Windows CRLF checkout (not arbitrary normalization).
+    expected=root/_NW144_CALLER
+    b=data[_NW144_CALLER]
+    crlf=b.replace(b"\n",b"\r\n")
+    need(executed_caller.absolute()==expected and expected.is_file()
+         and not expected.is_symlink() and expected.resolve()==expected
+         and expected.stat().st_size in (len(b),len(crlf))
+         and expected.read_bytes() in (b,crlf),
+         "executed stock diagnostic caller differs from its Git blob")
+    return data
+
+def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc):
+    # This boundary must not interfere with ordinary archive sealing or verification.
+    # An independently expected selected probe without one receipt is failed.
+    selected=False
+    try:
+        if type(plan) is not dict or plan.get("event")!="pull_request":
+            return
+        selected=_nw144_stock_selected(plan,ident,runner_event())
+        if not selected:
+            return
+        from types import ModuleType
+        inputs=_nw144_stock_source(root,sdk,ident,Path(__file__))
+        with tempfile.TemporaryDirectory(prefix="nw144-stock-",dir=work) as directory:
+            private=Path(directory).resolve()
+            helper_file=private/Path(_NW144_HELPER).name
+            selector_file=private/Path(_NW144_SELECTOR).name
+            write_new(helper_file,inputs[_NW144_HELPER])
+            write_new(selector_file,inputs[_NW144_SELECTOR])
+            checked=helper_file.read_bytes()
+            need(checked==inputs[_NW144_HELPER] and
+                 selector_file.read_bytes()==inputs[_NW144_SELECTOR],"stock diagnostic materialization differs")
+            helper=ModuleType("nw144_stock_warp")
+            helper.__file__=str(helper_file)
+            # Compile the exact checked private Git materialization; no import
+            # resolution via checkout, sys.path, or a stale bytecode file.
+            exec(compile(checked,helper.__file__,"exec"),helper.__dict__)
+            result=helper.produce(sdk,ident,output/"chromatic-transit-fhd.zip",
+                                  work/"shared-pinned-ninja",private,selector_file,dxc.resolve())
+            line=helper.wire(result)
+            need(type(line) is bytes and 0<len(line)<=12288 and b"\n" not in line and b"\r" not in line,
+                 "invalid stock diagnostic receipt")
+        # No positive is emitted until the private proof context has retired.
+        print("NW144_STOCK_V1_PROBE="+line.decode("ascii"),flush=True)
+    except Exception:
+        if selected:
+            try:
+                print("NW144_STOCK_V1_PROBE_COLLECTION_UNAVAILABLE",flush=True)
+            except OSError:
+                pass
+
 def run(command,plan,root,output,dxc=None):
     need(not output.is_symlink(),"linked release output")
     ident=identity(plan,root); targets=plan["release_samples"]; rev=ident["source"]
@@ -503,11 +725,24 @@ def run(command,plan,root,output,dxc=None):
             try:
                 need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==rev,"wrong shipping checkout")
                 for slug,target in sorted(targets.items()):package_one(root,sdk,slug,target,ident,output,work,dxc)
+                if rs.JOINT_FIXTURE in targets:
+                    import joint_material_native as joint
+                    slug=rs.JOINT_FIXTURE
+                    archive=output/(slug+"-fhd.zip")
+                    joint.produce(root,sdk,ident,cfg,output,work,
+                                  lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
+                                  dxc=dxc)
+                _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc)
             finally:
                 if sdk!=root:rs.git(root,"worktree","remove","--force",str(sdk))
     if command in ("build","verify"):
         inventory={slug+"-fhd.zip" for slug in targets}
         if command=="verify":inventory.add("ci-payload.json")
+        if rs.JOINT_FIXTURE in targets:
+            # An intact outer artifact with a missing or failed joint proof
+            # must still complete ordinary verification before failing joint.
+            proof_name=rs.JOINT_FIXTURE+"-native.zip"
+            if (output/proof_name).exists():inventory.add(proof_name)
         need(output.is_dir() and {p.name for p in output.iterdir()}==inventory and
              all(p.is_file() and not p.is_symlink() for p in output.iterdir()),"wrong selected sample artifact inventory")
         from contextlib import nullcontext
@@ -516,13 +751,29 @@ def run(command,plan,root,output,dxc=None):
             check_shaders=SolidSurfaceReplay()
         else:
             check_shaders=nullcontext(None)
+        joint_input=None
         with check_shaders as replay:
             for slug,target in sorted(targets.items()):
                 with tempfile.TemporaryDirectory(prefix="nw32-verify-") as temp:
-                    verify_one(root,slug,target,ident,output/(slug+"-fhd.zip"),Path(temp),cfg,replay=replay)
+                    archive=output/(slug+"-fhd.zip")
+                    verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
+                    if slug==rs.JOINT_FIXTURE and command=="verify":
+                        joint_input=(archive,verified)
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
+        if joint_input is not None:
+            import joint_material_native as joint
+            print("All ordinary selected sample ZIPs independently verified; checking separate joint proof.",flush=True)
+            with tempfile.TemporaryDirectory(prefix="nw32-joint-verify-") as temp:
+                p=Path(temp)
+                archive,verified=joint_input
+                frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
+                result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
+                print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
     else:
+        if rs.JOINT_FIXTURE in targets:
+            import joint_material_native as joint
+            joint.require_trusted_helper(root,ident["source"])
         for slug,target in sorted(targets.items()):
             with tempfile.TemporaryDirectory(prefix="nw32-preflight-") as temp:
                 p=Path(temp)/"editable";stage_sources(root,target,p);preflight_sources(p,slug,target)
