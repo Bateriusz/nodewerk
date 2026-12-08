@@ -16,11 +16,21 @@ from dataclasses import dataclass
 
 # Content pins for the graph and the source inputs of the D1.1 reference.
 # These are Git LF contents, not hashes of Windows working-tree text.
+# The stock NW06 exporter supplies slots 1..7 (camera and light share one
+# source): generated geometry/noise, instances, material, scene data, VS, PS.
+# Mesh keeps canonical PS while Ray keeps canonical VS. Optional payloads
+# below are role-specific; post-processing and the Asteroid Tunnel showcase
+# are unrelated to these pre-bloom samples. These hashes are not PE bindings.
 SOURCE_DIGESTS = {
+    "tools/nw06_export.py": "51224c05dc3e93983104704759773ae6a3b61e18ea34c76d28085058a6e506f9",
+    "tools/nw06_procedural.py": "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4",
+    "shaders/nw06/nw06_generate_cs.hlsl": "f18bea56adf0da908ba6fc4bf6687e584b0f67b7e098ea5c7c9e5854a9a7be71",
+    "shaders/nw06/nw06_instances_cs.hlsl": "6ee7723792039a45945a4a13a8cd37ef78ed5333d855da4b6348eb9feda76eb4",
+    "shaders/nw06/nw06_material_cs.hlsl": "164af56bc506bd00cc8ea8869ab59a62348a455897d7691ab9cf38d253e4b155",
+    "shaders/nw06/nw06_scene_data_cs.hlsl": "13d9bfeb247408adb2d9aaeecfb43fc8914a938762e9fa0265681e5cb8acaee4",
+    "shaders/nw06/nw06_scene_vs.hlsl": "f0d909b5a20817508f885d7f8754f628dd95dfa3b6898066bff9a5f7e8af4300",
+    "shaders/nw06/nw06_scene_ps.hlsl": "f263d0dee0ff7ebc89beeeb604b3ae9f495ef50d3d503b92f3888395089d1e91",
     "fixtures/nw07/production_loop.nwgraph": "093b8429d4e592e643dc2eb307ea751a0c78d6544961beb580ea56a9361b7091",
-    "shaders/nw07_test_demo/nw07_test_demo_instances_cs.hlsl": "98fd140fec1a3c50fb79e739ed145652fba38b5b2db0c97cfa644aeb6a4268f0",
-    "shaders/nw07_test_demo/nw07_test_demo_scene_ps.hlsl": "4abbbd01f1328513f4631d96dfbf0fe6b3514e6c6c01562efc8e5e24ef9403ee",
-    "shaders/nw07_test_demo/nw07_test_demo_scene_vs.hlsl": "bf6eeb448565a54ba09c59a7baee75ba82f5bc594267fc0672d09a1884187651",
     "shaders/nw11/mesh/nw11_torus_amplification.as.hlsl": "e3c35d77982bc459b95f421ad52d58e56d05a70e9f8f274900e0aed20f597b90",
     "shaders/nw11/mesh/nw11_torus_meshlet.ms.hlsl": "76d2abbb9a8212a87ff96328d8375741df194bd1ee110ff2fd9ee625daea2f2e",
     "shaders/nw11/reflection/nw11_deform_cs.hlsl": "d9a5f8560a76e840896915ea5744466e50fc629c87397f01cec47976dede1648",

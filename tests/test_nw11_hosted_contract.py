@@ -3,9 +3,13 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
 import unittest
 
-from tools.nw11_hosted_contract import (
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+
+from nw11_hosted_contract import (
     GRAPH, SOURCE_DIGESTS, Origin, UpstreamArm, inspect_portable, verify_model_sources,
 )
 
@@ -15,8 +19,7 @@ def digest(s):
 
 
 def source_bytes():
-    root = Path(__file__).resolve().parents[1]
-    return {path: (root / path).read_bytes() for path in SOURCE_DIGESTS}
+    return {path: (ROOT / path).read_bytes() for path in SOURCE_DIGESTS}
 
 
 def synthetic_identity(role, names):
@@ -66,6 +69,26 @@ class TestPortableTaps(unittest.TestCase):
         del bad[GRAPH]
         with self.assertRaisesRegex(ValueError, "missing"):
             verify_model_sources(bad)
+
+    def test_actual_exported_inputs_and_retained_stages(self):
+        from nw06_export import FIXED_SHADERS
+
+        canonical = json.loads((ROOT / "benchmarks/nw07/canonical-production.v1.json").read_bytes())
+        self.assertEqual(canonical["graph"], GRAPH)
+        self.assertEqual(canonical["graph_sha256"], SOURCE_DIGESTS[GRAPH])
+        prep = [s for s in FIXED_SHADERS if s.shader_id in range(1, 8)]
+        self.assertEqual([s.entry_point for s in prep],
+                         ["GenerateGeometryCS", "GenerateInstancesCS", "MaterialCS", "CameraDataCS",
+                          "LightDataCS", "SceneVS", "ScenePS"])
+        consumed = {"shaders/nw06/" + s.source for s in prep}
+        self.assertTrue(consumed.issubset(canonical["pinned_inputs"]))
+        self.assertEqual(consumed, {p for p in SOURCE_DIGESTS if p.startswith("shaders/nw06/")})
+        self.assertFalse(any(p.startswith("shaders/nw07_test_demo/") for p in SOURCE_DIGESTS))
+        for path in sorted(consumed):
+            stale = dict(self.sources)
+            stale[path] += b"// changed stock input\n"
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "stale"):
+                verify_model_sources(stale)
 
     def test_missing_duplicate_unexpected_evidence(self):
         original = self.doc["arms"][:]
