@@ -17,8 +17,8 @@ import time
 import zipfile
 
 ROLE = "nw144.stock-v1-warp-feasibility.v1"
-PREFIX = "NW144_STOCK_R5_PROBE="
-VERSION = 3
+PREFIX = "NW144_STOCK_R6_PROBE="
+VERSION = 4
 FIXTURE = "chromatic-transit"
 WIDTH, HEIGHT = 1920, 1080
 PIXELS = WIDTH * HEIGHT
@@ -68,7 +68,8 @@ STAGES.update({
     }.items()},
     **{"toolchain/absolute/"+k:{"missing","relative","canonical","digest","not_regular",
                                 *(() if k=="toolchain" else ("basename",))}
-       for k in ("ninja","dxc","toolchain")},
+       for k in ("ninja","dxc")},
+    "toolchain/recipe":{"source","path","not_regular","literal"},
     "toolchain/absolute/sdk":{"mismatch"},
     "toolchain/absolute/environment":{"mismatch"},
 })
@@ -80,12 +81,15 @@ STAGES.update({
 
 # These causes describe an originated row, not a guessed alias mechanism.
 IMAGE_CHECKS={"missing","shape","scope","reparse","not_regular","unavailable",
-              "path","identity","digest","close"}
+              "path","identity","digest","close","volume","ntfs"}
 STAGES.update({
     **{"toolchain/image/"+origin:set(IMAGE_CHECKS) for origin in (
         "generated-compiler","cache-compiler","linker-anchor","generated-linker",
         "cache-linker","observed-linker")},
     **{"preflight/image/"+origin:set(IMAGE_CHECKS) for origin in ("loaded-python","runner-python")},
+    **{"launch/image/"+origin:set(IMAGE_CHECKS) for origin in ("powershell","selector","reader")},
+    "namespace":{"setup","delete_share","write_share","release"},
+    "launch":{"create"},
 })
 
 
@@ -321,7 +325,7 @@ def stock_exit21(proc, stdout, stderr, until):
     raise Failure(stage, "stock_init_ambiguous")
 
 
-def session(reader, package, directory, warp, *, custody, env, ticks=TICKS):
+def session(reader, package, directory, warp, *, custody, env, application, ticks=TICKS):
     need(ticks == TICKS, "frame", "protocol")
     binary_sha, pkg_sha = file_sha(reader), file_sha(package)
     need(pkg_sha == WIN_PACKAGE_SHA, "input", "not_exact_v1")
@@ -336,7 +340,7 @@ def session(reader, package, directory, warp, *, custody, env, ticks=TICKS):
         proc = custody.spawn([reader,"--package",str(package),"--session","--allow-software-adapter",
                               "--width",str(WIDTH),"--height",str(HEIGHT),
                               "--capture-dir",str(frames),"--stats-json",str(stats)],
-                             directory,env,capture=True)
+                             directory,env,capture=True,application=application)
         out=PipeReader(proc.stdout,MAX_EVENT)
         err=PipeReader(proc.stderr,MAX_EVENT)
 
@@ -431,7 +435,6 @@ BUILD_TOOLS = {
     "CMAKE_CXX_COMPILER": "fd1eb3b6314b2b1baf0664fc916b5c9c078fb3f1e97ca39daefafab14e25baa0",
     "CMAKE_LINKER": "ab1eed2aaef50c6e53c05d41a83d8815245d1bbe2a3af4a59b8cb8083a99b69c",
     "CMAKE_MAKE_PROGRAM": "68865c3276d449d746cea5065fdec2baf755d7813e161ab04205b0907b2629b8",
-    "CMAKE_TOOLCHAIN_FILE": "7235f0713638d0e919c1a3e45a2023e46ab744d41c27bb0d5d4a7962c3b81b98",
 }
 SELECTED_KEYS = {"high","low","vendor","device","subsystem","software","queried",
                  "driver","windows_build","package"}
@@ -449,6 +452,10 @@ def project_identity(ident):
 
 CMAKE_VERSION="3.30.2"
 TOOLCHAIN_SOURCE="cmake/toolchains/msvc-x64.cmake"
+# Unlike the separately sealed release-template CRLF tool signature, this
+# source is read from the exact LF shipping SDK used by the ordinary preview.
+RECIPE={"path":TOOLCHAIN_SOURCE,"mode":"100644","blob":"415c9c97880e8ad715c62822176ae4056f521547",
+        "sha256":"943804d43707864a0a91dcab029196bfbb04664da9a83f6b5b24f8d01086a14a","bytes":310}
 PROBE_PATHS=("tools/ci/release_sample_delivery.py","tools/ci/nw144_stock_warp.py",
              "tools/ci/nw144_stock_warp_adapter.cpp")
 CMAKE_NAMES={"CMAKE_CXX_COMPILER":"compiler","CMAKE_LINKER":"linker",
@@ -525,6 +532,28 @@ def _local_image_name(s,stage):
     return s,tokens
 
 
+
+_VOLUME_PATH=re.compile(r"^(\\\\\?\\Volume\{[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}\}\\)(.*)$")
+
+
+def _volume_name(path,stage):
+    m=_VOLUME_PATH.fullmatch(path) if type(path) is str else None
+    need(m is not None,stage,"volume")
+    root,relative=m.groups()
+    if relative:
+        _local_image_name("C:\\"+relative,stage)
+    return root.lower(),relative
+
+
+def _volume_parent(path,stage):
+    root,relative=_volume_name(path,stage)
+    return root,ntpath.dirname(relative)
+
+
+def _kernel_path(opened,expected,stage):
+    need(_volume_name(opened,stage)==_volume_name(expected,stage),stage,"path")
+
+
 class ImageApi:
     """Open non-reparse ancestors and executables without write/delete sharing."""
     def __init__(self):
@@ -543,6 +572,9 @@ class ImageApi:
             ("GetDriveTypeW",w.UINT,(w.LPCWSTR,)),
             ("GetFileType",w.DWORD,(w.HANDLE,)),
             ("GetModuleFileNameW",w.DWORD,(w.HMODULE,w.LPWSTR,w.DWORD)),
+            ("GetSystemDirectoryW",w.UINT,(w.LPWSTR,w.UINT)),
+            ("GetVolumeInformationByHandleW",w.BOOL,(w.HANDLE,w.LPWSTR,w.DWORD,w.LPVOID,w.LPVOID,
+                                                       w.LPVOID,w.LPWSTR,w.DWORD)),
             ("GetFinalPathNameByHandleW",w.DWORD,(w.HANDLE,w.LPWSTR,w.DWORD,w.DWORD)),
             ("GetFileInformationByHandleEx",w.BOOL,(w.HANDLE,c.c_int,w.LPVOID,w.DWORD)),
             ("GetFileSizeEx",w.BOOL,(w.HANDLE,c.POINTER(c.c_longlong))),
@@ -563,14 +595,35 @@ class ImageApi:
         need(0<n<len(b),"preflight/image/loaded-python","unavailable")
         return b.value
 
+
+    def system_directory(self):
+        b=self.c.create_unicode_buffer(32768)
+        n=self.GetSystemDirectoryW(b,len(b))
+        need(0<n<len(b),"launch/image/powershell","unavailable")
+        return Path(b.value)
+
+    def verify_ntfs(self,h,stage):
+        fs=self.c.create_unicode_buffer(64)
+        need(self.GetVolumeInformationByHandleW(h,None,0,None,None,None,fs,len(fs))
+             and fs.value=="NTFS",stage,"ntfs")
+
+    def _open(self,path,access,share,directory):
+        # OPEN_EXISTING; non-inheritable; inspect the opened final element.
+        handle=self.CreateFileW(path,access,share,None,3,
+                                0x02200000 if directory else 0x00200000,None)
+        return (None,self.c.get_last_error()) if not handle or handle==self.invalid else (handle,0)
+
     def open(self,path,directory,stage):
-        # FILE_READ_ATTRIBUTES for directories, GENERIC_READ for the image;
-        # FILE_SHARE_READ only, no inheritance, OPEN_EXISTING, OPEN_REPARSE_POINT.
-        h=self.CreateFileW(path,0x80 if directory else 0x80000000,1,None,3,
-                           0x02200000 if directory else 0x00200000,None)
-        if not h or h==self.invalid:
-            raise Failure(stage,"missing" if self.c.get_last_error() in (2,3) else "unavailable")
+        # FILE_LIST_DIRECTORY is the share-participating read bit. Attributes
+        # alone (R5) do not impose delete/share exclusion.
+        h,error=self._open(path,0x81 if directory else 0x80000000,1,directory)
+        if h is None:
+            raise Failure(stage,"missing" if error in (2,3) else "unavailable")
         return h
+
+    def competing_directory_open(self,path,access):
+        # Open-only, never change the directory or issue a write/delete command.
+        return self._open(path,access,7,True)
 
     def close(self,h):
         return bool(self.CloseHandle(h))
@@ -581,10 +634,14 @@ class ImageApi:
              h,9,self.c.byref(data),self.c.sizeof(data)),stage,"not_regular")
         return data[0]
 
-    def final(self,h,stage):
+
+    def final(self,h,stage,*,volume=False):
         b=self.c.create_unicode_buffer(32768)
-        n=self.GetFinalPathNameByHandleW(h,b,len(b),0)  # FILE_NAME_NORMALIZED | VOLUME_NAME_DOS
-        need(0<n<len(b) and b.value.startswith("\\\\?\\"),stage,"path")
+        n=self.GetFinalPathNameByHandleW(h,b,len(b),1 if volume else 0)
+        need(0<n<len(b) and b.value.startswith("\\\\?\\"),stage,"volume" if volume else "path")
+        if volume:
+            _volume_name(b.value,stage)
+            return b.value
         return b.value[4:]
 
     def identity(self,h,stage):
@@ -641,56 +698,137 @@ class ImageLease:
             self.owner.unsafe=True
             raise Failure(stage,"close") from e
 
-    def _open(self,raw,stage):
+
+    def _component(self,path,directory,stage):
+        h=self.api.open(path,directory,stage)
+        self.stack.callback(self._close,h,stage)
+        attr=self.api.attributes(h,stage)
+        need(not attr&0x400,stage,"reparse")
+        need(bool(attr&0x10)==directory and not attr&0x40,stage,"not_regular")
+        return h
+
+    def _chain(self,raw,stage,*,directory=False):
         need(not self.closed,stage,"unavailable")
         spelling,parts=_local_image_name(raw,stage)
-        root=spelling[:3]
-        need(self.api.local(root),stage,"scope")
-        # Inspect while each ancestor is open. Do not follow a junction/symlink
-        # and then rely on the resulting spelling to infer what was traversed.
-        current=root
-        for i,part in enumerate(["",*parts]):
-            current=ntpath.join(current,part) if part else root
-            directory=i<len(parts)
-            h=self.api.open(current,directory,stage)
-            self.stack.callback(self._close,h,stage)
-            attrib=self.api.attributes(h,stage)
-            need(not attrib&0x400,stage,"reparse")
-            need(bool(attrib&0x10)==directory and not attrib&0x40,stage,"not_regular")
-        final=self.api.final(h,stage)
-        normalized,_=_local_image_name(final,stage)
-        need(self.api.equivalent(root,normalized[:3]),stage,"scope")
-        return h,normalized,self.api.identity(h,stage),stage
+        drive=spelling[:3]
+        need(self.api.local(drive),stage,"scope")
+        h=self._component(drive,True,stage)
+        self.api.verify_ntfs(h,stage)
+        volume_path=self.api.final(h,stage,volume=True)
+        volume_root,root_child=_volume_name(volume_path,stage)
+        need(not root_child,stage,"volume")
+        ident=self.api.identity(h,stage)
+        lease=[(h,volume_path,ident,True)]
+        # Only the first open uses a DOS drive root. Subsequent handle walks
+        # and the actual application name start from the opened volume name.
+        for i,part in enumerate(parts):
+            is_directory=directory or i!=len(parts)-1
+            old=volume_path
+            h=self._component(ntpath.join(old,part),is_directory,stage)
+            volume_path=self.api.final(h,stage,volume=True)
+            need(_volume_parent(volume_path,stage)==_volume_name(old,stage),stage,"path")
+            ident=self.api.identity(h,stage)
+            need(ident[0]==lease[0][2][0] and _volume_name(volume_path,stage)[0]==volume_root,
+                 stage,"volume")
+            lease.append((h,volume_path,ident,is_directory))
+        normal,_=_local_image_name(self.api.final(h,stage),stage)
+        need(self.api.equivalent(drive,normal[:3]),stage,"scope")
+        image=(h,normal,ident,stage,tuple(lease),volume_path)
+        self._check_chain(image)
+        return image
+
+    def _check_chain(self,image):
+        _,_,_,stage,chain,_=image
+        need(not self.closed,stage,"unavailable")
+        self.api.verify_ntfs(chain[0][0],stage)
+        for h,name,identity,directory in chain:
+            attrs=self.api.attributes(h,stage)
+            need(not attrs&0x400,stage,"reparse")
+            need(bool(attrs&0x10)==directory,stage,"not_regular")
+            need(self.api.identity(h,stage)==identity,stage,"identity")
+            _kernel_path(self.api.final(h,stage,volume=True),name,stage)
 
     def anchor(self,raw,stage,*,basename,pin=None):
-        image=self._open(raw,stage)
+        image=self._chain(raw,stage)
         path=image[1]
         need(ntpath.basename(path).lower()==basename,stage,"path")
-        # Also bind the *canonical name used by CreateProcess*, not only
-        # a lexical metadata spelling capable of resolving to that name.
-        canonical=self._open(path,stage)
+        # A canonical application is separately acquired under held parent
+        # identities. Alternate generated spelling is not executable authority.
+        canonical=self._chain(path,stage)
         self._match(canonical,image)
         got=self.api.digest(canonical[0],stage)
         need(pin is None or got==pin,stage,"digest")
         return canonical,got
 
     def _match(self,opened,anchor):
-        _,final,ident,stage=opened
+        _,final,ident,stage,_,stable=opened
         need(self.api.equivalent(final,anchor[1]),stage,"path")
+        _kernel_path(stable,anchor[5],stage)
         need(ident==anchor[2],stage,"identity")
 
     def same(self,raw,stage,anchor):
-        self._match(self._open(raw,stage),anchor)
+        self._match(self._chain(raw,stage),anchor)
 
     def recheck(self,anchor,digest):
-        h,path,identity,stage=anchor
-        need(not self.closed and self.api.identity(h,stage)==identity,stage,"identity")
+        h,path,_,stage,_,stable=anchor
+        self._check_chain(anchor)
         normalized,_=_local_image_name(self.api.final(h,stage),stage)
         need(self.api.equivalent(normalized,path),stage,"path")
         need(self.api.digest(h,stage)==digest,stage,"digest")
+        return stable
 
 
-def selector_tools(runtime,sdk,dxc,lease):
+NAMESPACE_FACTS={"directory_delete_refused":True,"directory_write_refused":True,
+                 "opens_after_release":True,"known_suspended_application_retired":True}
+
+
+def namespace_share_control(owner):
+    directory=owner.directory/"namespace-control"
+    directory.mkdir()
+    with (directory/"ordinary-marker").open("xb") as f:
+        f.write(b"owned nonempty control")
+    stage="namespace"
+    origin="preflight/image/loaded-python"
+    checks=((0x10080,"delete_share"),(0x82,"write_share"))  # DELETE vs FILE_ADD_FILE, plus read attributes
+    with ImageLease(owner) as lease:
+        directory_image=lease._chain(str(directory),origin,directory=True)
+        stable=directory_image[5]
+        for access,code in checks:
+            h,error=lease.api.competing_directory_open(stable,access)
+            if h is not None:
+                lease._close(h,origin)
+            need(h is None and error==32,stage,code)
+        lease._check_chain(directory_image)
+    # Retain exact identity but no restricting directory lease here.
+    # An ACL/permission refusal above cannot stand in for share exclusion.
+    for access,_ in checks:
+        h,error=lease.api.competing_directory_open(stable,access)
+        need(h is not None and error==0,stage,"release")
+        try:
+            need(lease.api.identity(h,origin)==directory_image[2] and
+                 not lease.api.attributes(h,origin)&0x400,stage,"release")
+        finally:
+            lease._close(h,origin)
+
+
+def shipping_recipe(path,sdk,raw):
+    path=Path(path or "")
+    bound=sdk/TOOLCHAIN_SOURCE
+    stage="toolchain/recipe"
+    need(type(raw) is bytes and len(raw)==RECIPE["bytes"] and b"\r" not in raw
+         and sha(raw)==RECIPE["sha256"],stage,"source")
+    try:
+        need(path.is_absolute() and path==bound and path.resolve(strict=True)==bound,stage,"path")
+        need(path.is_file() and not _reparse(path) and
+             all(not _reparse(parent) for parent in (bound.parent,bound.parent.parent,sdk)),
+             stage,"not_regular")
+        need(path.stat().st_size==len(raw) and path.read_bytes()==raw,stage,"literal")
+    except OSError as e:
+        raise Failure(stage,"not_regular") from e
+    return bound
+
+
+def selector_tools(runtime,sdk,dxc,lease,recipe):
     # The previously successful ordinary build is inspected read-only. This
     # authority never discovers or executes CMake or searches for executables.
     cache={}
@@ -760,7 +898,8 @@ def selector_tools(runtime,sdk,dxc,lease):
     if observed:  # Both unset and the CMake template's literal empty observation.
         lease.same(observed,"toolchain/image/observed-linker",link_image)
     selected[link]=Path(link_image[1])
-    for k in ("CMAKE_MAKE_PROGRAM","NW_DXC_EXECUTABLE","CMAKE_TOOLCHAIN_FILE"):
+    selected["CMAKE_TOOLCHAIN_FILE"]=shipping_recipe(cache.get("CMAKE_TOOLCHAIN_FILE"),sdk,recipe)
+    for k in ("CMAKE_MAKE_PROGRAM","NW_DXC_EXECUTABLE"):
         selected[k]=_tool(cache.get(k),k)
     if dxc.resolve()!=selected["NW_DXC_EXECUTABLE"]:
         fault("runtime-cache","dxc","conflict")
@@ -821,10 +960,12 @@ def _selector(custody,work,source,tools,env,hashes,lease,images):
             lease.recheck(images[key],BUILD_TOOLS[key])
     bind()
     run_tool(custody,[cc,"/nologo","/std:c++20","/W4","/WX","/EHsc","/MT","/c","/Fo"+str(obj),source],
-             work,env,"selector","compile",20)
+             work,env,"selector","compile",20,
+             application=lambda:lease.recheck(images["CMAKE_CXX_COMPILER"],BUILD_TOOLS["CMAKE_CXX_COMPILER"]))
     bind()
     run_tool(custody,[link,"/NOLOGO","/INCREMENTAL:NO","/MACHINE:X64","/OUT:"+str(exe),obj,"dxgi.lib"],
-             work,env,"selector","link",15)
+             work,env,"selector","link",15,
+             application=lambda:lease.recheck(images["CMAKE_LINKER"],BUILD_TOOLS["CMAKE_LINKER"]))
     bind()
     regular(exe,EXE_LIMIT,"selector","link")
     return exe
@@ -1043,9 +1184,10 @@ class Containment:
         self.api=None
         self.unsafe=False
 
-    def spawn(self,argv,directory,env,*,capture=False,deny=False):
+    def spawn(self,argv,directory,env,*,application,capture=False,deny=False):
         need(not self.unsafe and Path(argv[0]).is_absolute() and directory.is_relative_to(self.directory)
-             and Path(env["TEMP"])==self.directory and Path(env["TMP"])==self.directory,
+             and Path(env["TEMP"])==self.directory and Path(env["TMP"])==self.directory
+             and callable(application),
              "containment","setup")
         if self.api is None:
             self.api=WinApi()
@@ -1073,7 +1215,13 @@ class Containment:
             for fd,_ in opened:
                 os.set_inheritable(fd,True)
                 inherit.append(api.msvcrt.get_osfhandle(fd))
-            process,thread=api.suspended(argv,directory,env,inherit)
+            stable_name=application()
+            _,relative=_volume_name(stable_name,"preflight/image/loaded-python")
+            need(relative.lower().endswith(".exe"),"preflight/image/loaded-python","path")
+            try:
+                process,thread=api.suspended([stable_name,*argv[1:]],directory,env,inherit)
+            except OSError as e:
+                raise Failure("launch","create") from e
             need(not deny and api.assign(process,job),"containment","assignment")
             assigned=True
             for i,(child,parent) in enumerate(opened):
@@ -1127,10 +1275,13 @@ class Containment:
                     self.unsafe=True
                     raise Failure("containment","cleanup") from failure
 
-    def preflight(self,env,lease):
+    def preflight(self,env,lease,namespace_ready):
         image,pyhash=lease.anchor(lease.api.loaded(),"preflight/image/loaded-python",basename="python.exe")
         lease.same(sys.executable,"preflight/image/runner-python",image)
         python=Path(image[1])
+        def application():
+            return lease.recheck(image,pyhash)
+        stable=application()
         private=self.directory/"containment-control"
         private.mkdir()
         def trial(script):
@@ -1139,7 +1290,7 @@ class Containment:
         # non-execution; this injected refusal is not a claim that nesting fails.
         control=trial("from pathlib import Path; Path('refused-ran').touch()")
         try:
-            unexpected=self.spawn(control,private,env,deny=True)
+            unexpected=self.spawn(control,private,env,application=application,deny=True)
         except Failure as f:
             if (f.stage,f.code)!=("containment","assignment"):
                 raise
@@ -1147,12 +1298,13 @@ class Containment:
             unexpected.finish(force=True)
             raise Failure("containment","preflight")
         need(not (private/"refused-ran").exists(),"containment","preflight")
-        normal=self.spawn(trial("pass"),private,env)
+        normal=self.spawn(trial("pass"),private,env,application=application)
         try:
             need(normal.wait(timeout=5)==0 and normal.await_zero(time.monotonic()+DRAIN_SECONDS),
                  "containment","preflight")
         finally:
             normal.finish()
+        namespace_ready()
         grandchild=r"""
 import ctypes as c,time
 from ctypes import wintypes as w
@@ -1168,9 +1320,10 @@ time.sleep(120)
 """
         def launch_child(script,*,wait):
             return ("import sys, subprocess; p=subprocess.Popen(["
-                    +repr(str(python))+",'-I','-S','-c',"+repr(script)+"],close_fds=True);"
+                    +repr(stable)+",'-I','-S','-c',"+repr(script)+"],executable="+repr(stable)+",close_fds=True);"
                     +("sys.exit(p.wait())" if wait else "sys.exit(0)"))
-        ctrl=self.spawn(trial(launch_child(launch_child(grandchild,wait=True),wait=False)),private,env)
+        ctrl=self.spawn(trial(launch_child(launch_child(grandchild,wait=True),wait=False)),private,env,
+                        application=application)
         forced=False
         try:
             need(ctrl.wait(timeout=5)==0,"containment","preflight")
@@ -1203,11 +1356,11 @@ time.sleep(120)
         return {"facts":dict(PREFLIGHT_FACTS),"python_sha":pyhash}
 
 
-def run_tool(custody,argv,work,env,stage,code,limit,*,output=False):
+def run_tool(custody,argv,work,env,stage,code,limit,*,application,output=False):
     proc=reader=None
     started=time.monotonic()
     try:
-        proc=custody.spawn(argv,work,env,capture=output)
+        proc=custody.spawn(argv,work,env,capture=output,application=application)
         if output:
             reader=PipeReader(proc.stdout,MAX_EVENT)
         total=proc.wait(timeout=max(.001,started+limit-time.monotonic()))
@@ -1248,32 +1401,46 @@ def produce(ident,work,source,custody,prepare,tools_for,hashes):
     out={"version":VERSION,"role":ROLE,"identity":project_identity(ident),"fixture":FIXTURE,
          "expected_extent":[WIDTH,HEIGHT],"budget":TOTAL_BYTES,"proof_sources":hashes}
     phase,checkpoint="input","reader"
+    namespace={"status":"not_run"}
     preflight={"status":"not_run"}
     bound={}
+    def launched():
+        nonlocal namespace
+        namespace={"status":"passed","facts":dict(NAMESPACE_FACTS)}
     def blocked(f):
-        nonlocal preflight
+        nonlocal namespace,preflight
         fail={"stage":f.stage,"code":f.code}
+        if phase=="namespace":
+            namespace={"status":"blocked","directory":False}
         if phase=="preflight":
             preflight={"status":"blocked"}
         return {**out,**bound,"outcome":"blocked","phase":phase,"failure":fail,
-                "job_preflight":preflight}
+                "namespace_preflight":namespace,"job_preflight":preflight}
     try:
         raw,inputs,reader_bytes,reuse=prepare()
         pkg,reader=work/"stock-v1.nwp",work/"nodewerk-studio-preview.exe"
         snapshot=_binding(raw,inputs,reader_bytes,reuse,pkg,reader)
         bound={"inputs":inputs,"reuse":reuse}
-        phase,checkpoint="preflight","containment"
+        phase,checkpoint="namespace","namespace"
         control_env=_win_env(work)
+        namespace_share_control(custody)
+        namespace={"status":"blocked","directory":True}
+        phase,checkpoint="preflight","containment"
         with ImageLease(custody) as lease:
-            checked=custody.preflight(control_env,lease)
-            need(_preflight_record(checked) and not custody.unsafe,"containment","preflight")
+            checked=custody.preflight(control_env,lease,launched)
+            need(_preflight_record(checked) and not custody.unsafe and namespace["status"]=="passed",
+                 "containment","preflight")
         preflight={"status":"passed",**checked}
         phase,checkpoint="after","containment"
         system=Path(control_env["SystemRoot"])
         ps=system/"System32/WindowsPowerShell/v1.0/powershell.exe"
-        shell=run_tool(custody,[ps,"-NoLogo","-NoProfile","-NonInteractive","-Command",
-                               "[Console]::WriteLine(('{0}.{1}' -f $PSVersionTable.PSVersion.Major,$PSVersionTable.PSVersion.Minor))"],
-                       work,control_env,"environment","powershell_51_required",10,output=True)
+        with ImageLease(custody) as lease:
+            need(lease.api.system_directory()==system/"System32","launch/image/powershell","scope")
+            ps_image,ps_pin=lease.anchor(str(ps),"launch/image/powershell",basename="powershell.exe")
+            shell=run_tool(custody,[ps,"-NoLogo","-NoProfile","-NonInteractive","-Command",
+                                   "[Console]::WriteLine(('{0}.{1}' -f $PSVersionTable.PSVersion.Major,$PSVersionTable.PSVersion.Minor))"],
+                           work,control_env,"environment","powershell_51_required",10,
+                           application=lambda:lease.recheck(ps_image,ps_pin),output=True)
         need(shell in (b"5.1\n",b"5.1\r\n"),"environment","powershell_51_required")
         checkpoint="selector"
         with ImageLease(custody) as lease:
@@ -1281,22 +1448,30 @@ def produce(ident,work,source,custody,prepare,tools_for,hashes):
             selector=_selector(custody,work,source,tools,env,hashes,lease,images)
         digest,selector_bytes=file_sha(selector),selector.stat().st_size
         checkpoint="selection"
-        adapter_json=bounded_json(run_tool(custody,[selector],work,env,"selection","enum",10,output=True),MAX_EVENT)
+        with ImageLease(custody) as lease:
+            enum_image,_=lease.anchor(str(selector),"launch/image/selector",basename=selector.name,pin=digest)
+            adapter_json=bounded_json(run_tool(custody,[selector],work,env,"selection","enum",10,
+                          application=lambda:lease.recheck(enum_image,digest),output=True),MAX_EVENT)
         selected=enumeration(adapter_json)
         snapshot()
-        capture=session(reader,pkg,work,selected,custody=custody,env=env)
+        with ImageLease(custody) as lease:
+            reader_image,_=lease.anchor(str(reader),"launch/image/reader",basename=reader.name,pin=reuse["reader_sha"])
+            capture=session(reader,pkg,work,selected,custody=custody,env=env,
+                            application=lambda:lease.recheck(reader_image,reuse["reader_sha"]))
         snapshot()
         need(capture["preview_sha"]==reuse["reader_sha"] and file_sha(selector)==digest
              and selector.stat().st_size==selector_bytes and not custody.unsafe,"retire","identity")
         result={**out,**bound,"outcome":"observed",
-                "selector":{"sha":digest,"bytes":selector_bytes,"tools":BUILD_TOOLS},
-                "job_preflight":preflight,"powershell":"5.1","enumeration":adapter_json,"capture":capture}
+                "selector":{"sha":digest,"bytes":selector_bytes,"tools":BUILD_TOOLS,"recipe":RECIPE},
+                "namespace_preflight":namespace,"job_preflight":preflight,"powershell":"5.1",
+                "enumeration":adapter_json,"capture":capture}
         need(len(wire(result))<=MAX_RECEIPT_BYTES,"collector","unavailable")
         return result
     except Failure as f:
         return blocked(f)
-    except (ValueError,OSError,RuntimeError,sp.SubprocessError,UnicodeError,RecursionError) as e:
-        cause={"reader":"identity","containment":"setup","selector":"compile","selection":"enum"}[checkpoint]
+    except (ValueError,OSError,RuntimeError,sp.SubprocessError,UnicodeError,RecursionError,AttributeError) as e:
+        cause={"reader":"identity","namespace":"setup","containment":"setup",
+               "selector":"compile","selection":"enum"}[checkpoint]
         return blocked(Failure(checkpoint,cause))
 
 
@@ -1340,13 +1515,17 @@ def verify(doc, expected_identity, expected_inputs, expected_reuse, expected_sou
             "proof_sources":expected_sources}
     if not (type(doc) is dict and all(k in doc and wire(doc[k]) == wire(v) for k,v in base.items())):
         raise ValueError("stock feasibility source/run/attempt/fixture mismatch")
+
     preflight=doc.get("job_preflight")
+    namespace=doc.get("namespace_preflight")
+    namespace_passed=(exact_keys(namespace,{"status","facts"}) and namespace["status"]=="passed"
+                      and wire(namespace["facts"])==wire(NAMESPACE_FACTS))
     passed=(exact_keys(preflight,{"status","facts","python_sha"}) and preflight["status"]=="passed"
             and _preflight_record({k:preflight[k] for k in ("facts","python_sha")}))
     if doc.get("outcome") == "blocked":
         failure = doc.get("failure")
         phase=doc.get("phase")
-        fields={"outcome","failure","phase","job_preflight"} | ({"inputs","reuse"} if phase!="input" else set())
+        fields={"outcome","failure","phase","namespace_preflight","job_preflight"} | ({"inputs","reuse"} if phase!="input" else set())
         if not (exact_keys(doc,base.keys() | fields)
                 and exact_keys(failure,{"stage","code"})
                 and type(failure["stage"]) is str and type(failure["code"]) is str
@@ -1354,12 +1533,19 @@ def verify(doc, expected_identity, expected_inputs, expected_reuse, expected_sou
             raise ValueError("invalid stock feasibility negative")
         stage=failure["stage"]
         if phase=="input":
-            valid=preflight=={"status":"not_run"} and stage in {"input","reader"}
+            valid=(preflight==namespace=={"status":"not_run"} and stage in {"input","reader"})
+        elif phase=="namespace":
+            valid=(namespace=={"status":"blocked","directory":False} and preflight=={"status":"not_run"}
+                   and (stage in {"namespace","containment"} or stage.startswith("preflight/image/"))
+                   and _verified_binding(doc,expected_inputs,expected_reuse))
         elif phase=="preflight":
-            valid=(preflight=={"status":"blocked"} and (stage=="containment" or stage.startswith("preflight/image/"))
+            valid=(preflight=={"status":"blocked"}
+                   and (namespace_passed or namespace=={"status":"blocked","directory":True})
+                   and (stage in {"containment","launch"} or stage.startswith("preflight/image/"))
                    and _verified_binding(doc,expected_inputs,expected_reuse))
         elif phase=="after":
-            valid=(passed and stage!="input" and not stage.startswith("preflight/image/")
+            valid=(namespace_passed and passed and stage not in {"input","namespace"}
+                   and not stage.startswith("preflight/image/")
                    and _verified_binding(doc,expected_inputs,expected_reuse))
         else:
             valid=False
@@ -1367,19 +1553,20 @@ def verify(doc, expected_identity, expected_inputs, expected_reuse, expected_sou
             raise ValueError("invalid stock feasibility phase and containment provenance")
         failure=Failure(stage,failure["code"])
         # Preserve evidence without turning the optional diagnostic into a pass.
+        failure.namespace_preflight=namespace
         failure.job_preflight=preflight
         raise failure
-    if not (exact_keys(doc,base.keys() | {"outcome","inputs","reuse","selector","job_preflight",
-                                            "powershell","enumeration","capture"})
+    if not (exact_keys(doc,base.keys() | {"outcome","inputs","reuse","selector","namespace_preflight",
+                                            "job_preflight","powershell","enumeration","capture"})
             and doc["outcome"]=="observed" and doc["powershell"]=="5.1"
             and _verified_binding(doc,expected_inputs,expected_reuse)):
         raise ValueError("invalid stock feasibility inputs or same-attempt reuse")
     reuse=doc["reuse"]
     selector=doc["selector"]
-    if not (exact_keys(selector,{"sha","bytes","tools"})
-            and wire(selector["tools"])==wire(BUILD_TOOLS)
+    if not (exact_keys(selector,{"sha","bytes","tools","recipe"})
+            and wire(selector["tools"])==wire(BUILD_TOOLS) and wire(selector["recipe"])==wire(RECIPE)
             and valid_sha(selector["sha"]) and uint(selector["bytes"],EXE_LIMIT) and selector["bytes"]>0
-            and passed):
+            and namespace_passed and passed):
         raise ValueError("invalid selector provenance, containment or preview reuse")
     w = enumeration(doc["enumeration"])
     c = doc["capture"]
@@ -1422,5 +1609,14 @@ def verify_official(log,stock_archive_path,sdk,ident,*,finish,verified_reuse):
     """Use only the authenticated official job/attempt and independent artifact facts."""
     if finish!="success":
         raise ValueError("the independently selected Windows producer did not finish")
+    path=RECIPE["path"]
+    expected=f'{RECIPE["mode"]} blob {RECIPE["blob"]}\t{path}\0'.encode("ascii")
+    for revision in (ident["effective_base"],ident["source"],ident["qualified_merge"]):
+        row=sp.check_output(["git","ls-tree","-z",revision,"--",path],cwd=sdk)
+        if row!=expected:
+            raise ValueError("wrong exact shipping recipe source")
+    content=sp.check_output(["git","cat-file","blob",RECIPE["blob"]],cwd=sdk)
+    if len(content)!=RECIPE["bytes"] or sha(content)!=RECIPE["sha256"]:
+        raise ValueError("wrong exact shipping recipe bytes")
     _,inputs=stock_archive(stock_archive_path)
     return verify(from_job_log(log),ident,inputs,verified_reuse,probe_sources(sdk,ident["source"]))

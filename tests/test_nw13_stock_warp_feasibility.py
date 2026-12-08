@@ -21,6 +21,11 @@ ID={**{k:"b"*40 for k in f.IDENT_KEYS-{"plan","run","attempt"}},
 INPUT={"sample_zip":"c"*64,"sample_exe":"d"*64,"package":f.WIN_PACKAGE_SHA,
        "package_bytes":42522,"scene_version":1}
 SOURCES={k:"4"*64 for k in f.PROBE_PATHS}
+VOL=r"\\?\Volume{12345678-9abc-4def-8abc-123456789abc}"+"\\"
+VETTED=VOL+"known.exe"
+def recipe_bytes():
+    import subprocess
+    return subprocess.check_output(["git","show","HEAD:"+f.TOOLCHAIN_SOURCE],cwd=HERE.parent)
 REUSE={"joint_zip":"e"*64,"joint_ordinary_zip":"2"*64,"joint_receipt":"3"*64,
        "source_closure":{"files":158,"sha256":"4"*64},"reader_bytes":88,"reader_sha":"1"*64}
 
@@ -29,7 +34,8 @@ def positive():
     return deepcopy({"version":f.VERSION,"role":f.ROLE,"identity":ID,"fixture":f.FIXTURE,
             "expected_extent":[f.WIDTH,f.HEIGHT],"budget":f.TOTAL_BYTES,
             "outcome":"observed","inputs":INPUT,"reuse":REUSE,
-            "selector":{"bytes":42,"sha":"0"*64,"tools":f.BUILD_TOOLS},"proof_sources":SOURCES,
+            "selector":{"bytes":42,"sha":"0"*64,"tools":f.BUILD_TOOLS,"recipe":f.RECIPE},"proof_sources":SOURCES,
+            "namespace_preflight":{"status":"passed","facts":f.NAMESPACE_FACTS},
             "job_preflight":{"status":"passed","facts":f.PREFLIGHT_FACTS,"python_sha":"8"*64},"powershell":"5.1","enumeration":ENUM,
             "capture":{"requested_luid":f.luid(A),"selected_luid":f.luid(A),
              "selected":{"high":A["high"],"low":A["low"],"vendor":A["vendor"],"device":A["device"],
@@ -92,8 +98,8 @@ def test_bad_proof_never_passes_even_with_exact_reference_package(mutate):
 @pytest.mark.parametrize("raw",[
     b"No checkpoint.", log(positive())+log(positive()),
     b"echo "+log(positive()),
-    b"NW144_STOCK_R5_PROBE={\"a\":1,\"a\":2}\n",
-    b"NW144_STOCK_R5_PROBE="+b"x"*12289+b"\n", b"NW144_STOCK_V1_PROBE={}",
+    b"NW144_STOCK_R6_PROBE={\"a\":1,\"a\":2}\n",
+    b"NW144_STOCK_R6_PROBE="+b"x"*12289+b"\n", b"NW144_STOCK_V1_PROBE={}",
 ])
 def test_missing_duplicate_unbounded_and_unsourced_prefix_are_not_a_proof(raw):
     with pytest.raises(ValueError):
@@ -214,7 +220,7 @@ def test_probe_call_boundary_keeps_ordinary_router_and_zip_inventory(tmp_path,mo
     monkeypatch.setattr(delivery,"package_one",create)
     monkeypatch.setattr(delivery,"verify_one",independent)
     touched=[]
-    fake=b'class Containment:\n def __init__(self,*a): self.unsafe=False\nPREFIX="NW144_STOCK_R5_PROBE="\n'
+    fake=b'class Containment:\n def __init__(self,*a): self.unsafe=False\nPREFIX="NW144_STOCK_R6_PROBE="\n'
     fake+=b"def sha(raw): return '0'*64\n"
     helper_source={
         "syntax":b'def # bad import\n',
@@ -258,14 +264,14 @@ def test_probe_call_boundary_keeps_ordinary_router_and_zip_inventory(tmp_path,mo
     staging.mkdir()
     original_tmp=delivery.tempfile.mkdtemp
     def mkdir(*a,**kw):
-        if str(kw.get("prefix","")).startswith("nw144-stock-r5-"):
+        if str(kw.get("prefix","")).startswith("nw144-stock-r6-"):
             kw["dir"]=staging
         return original_tmp(*a,**kw)
     monkeypatch.setattr(delivery.tempfile,"mkdtemp",mkdir)
     if arm=="cleanup":
         original=shutil.rmtree
         def fail_private(path,*args,**kwargs):
-            if Path(path).name.startswith("nw144-stock-r5-"):
+            if Path(path).name.startswith("nw144-stock-r6-"):
                 raise OSError("private diagnostic cleanup")
             return original(path,*args,**kwargs)
         monkeypatch.setattr(shutil,"rmtree",fail_private)
@@ -281,9 +287,9 @@ def test_probe_call_boundary_keeps_ordinary_router_and_zip_inventory(tmp_path,mo
     assert bool(touched) is chosen
     assert order==(["joint first","stock second"] if chosen else ["joint first"])
     if not chosen:
-        assert "NW144_STOCK_R5" not in result
+        assert "NW144_STOCK_R6" not in result
     elif arm in {"source","materialize","syntax","raise","cleanup"}:
-        assert "NW144_STOCK_R5_PROBE_COLLECTION_UNAVAILABLE" in result
+        assert "NW144_STOCK_R6_PROBE_COLLECTION_UNAVAILABLE" in result
         assert f.PREFIX not in result and "private" not in result
     else:
         with pytest.raises(ValueError):
@@ -379,7 +385,7 @@ def test_real_fake_subprocess_parser_and_retirement_not_windows_evidence(tmp_pat
     exe.write_text(FAKE)
     real_popen=f.sp.Popen
     class PortableControlOnly:
-        def spawn(self,argv,directory,env,*,capture):
+        def spawn(self,argv,directory,env,*,capture,application):
             proc=real_popen([sys.executable,*argv],cwd=directory,env=env,
                             stdin=f.sp.PIPE,stdout=f.sp.PIPE,stderr=f.sp.PIPE)
             def finish(*,force,readers=()):
@@ -407,11 +413,11 @@ def test_real_fake_subprocess_parser_and_retirement_not_windows_evidence(tmp_pat
     selected=f.enumeration(ENUM)
     if cause:
         with pytest.raises(f.Failure,match=cause) as outcome:
-            f.session(exe,pkg,tmp_path,selected,custody=custody,env={})
+            f.session(exe,pkg,tmp_path,selected,custody=custody,env={},application=lambda:VETTED)
         assert outcome.value.code!="not_stock_visible"
         assert "secret host" not in str(outcome.value)
     else:
-        d=f.session(exe,pkg,tmp_path,A,custody=custody,env={})
+        d=f.session(exe,pkg,tmp_path,A,custody=custody,env={},application=lambda:VETTED)
         assert [x["tick"] for x in d["reads"]]==list(f.TICKS)
         assert d["retirement"]["fence_retired"] is True
         assert list((tmp_path/"frames").iterdir())==[]
@@ -428,8 +434,8 @@ def windows_shape(tmp_path,monkeypatch):
     vals["CMAKE_TOOLCHAIN_FILE"]=sdk/f.TOOLCHAIN_SOURCE
     vals["CMAKE_TOOLCHAIN_FILE"].parent.mkdir(parents=True)
     for k,path in vals.items():
-        path.write_bytes(k.encode())
-    pins={k:f.file_sha(p) for k,p in vals.items()}
+        path.write_bytes(recipe_bytes() if k=="CMAKE_TOOLCHAIN_FILE" else k.encode())
+    pins={k:f.file_sha(p) for k,p in vals.items() if k!="CMAKE_TOOLCHAIN_FILE"}
     monkeypatch.setattr(f,"BUILD_TOOLS",pins)
     cache_file=b/"CMakeCache.txt"
     cache={**f.ROOT_CONFIG,"CMAKE_MAKE_PROGRAM":vals["CMAKE_MAKE_PROGRAM"],
@@ -476,6 +482,7 @@ def local_lease(monkeypatch,work):
             p=Path(image[1])
             f.need(p.stat().st_ino==image[2],image[3],"identity")
             f.need(f.file_sha(p)==digest,image[3],"digest")
+            return VETTED
 
     monkeypatch.setattr(f,"_win_env",lambda *args:{})
     return Lease()
@@ -485,7 +492,7 @@ def test_effective_generated_compiler_and_linker_need_not_be_in_cache(tmp_path,m
     for k in ("CMAKE_CXX_COMPILER","CMAKE_LINKER"):
         assert k not in cache.read_text()
         assert k in body.read_text()
-    actual,_,_=f.selector_tools(b,sdk,vals["NW_DXC_EXECUTABLE"],local_lease(monkeypatch,b))
+    actual,_,_=f.selector_tools(b,sdk,vals["NW_DXC_EXECUTABLE"],local_lease(monkeypatch,b),recipe_bytes())
     assert actual==vals
     assert actual["CMAKE_CXX_COMPILER"].is_absolute() and actual["CMAKE_LINKER"].is_absolute()
 
@@ -543,11 +550,11 @@ def test_generated_cache_and_tool_mismatches_fail_closed(tmp_path,monkeypatch,ar
     if arm=="missing_linker":
         body.write_text("".join(l+"\n" for l in body.read_text().splitlines() if not l.startswith("set(CMAKE_LINKER")))
     with pytest.raises(f.Failure,match="toolchain/"+reason+"$"):
-        f.selector_tools(b,sdk,dxc,local_lease(monkeypatch,b))
+        f.selector_tools(b,sdk,dxc,local_lease(monkeypatch,b),recipe_bytes())
 
 
 SYNTHETIC_PROOF_HELPER=b"""from pathlib import Path
-PREFIX="NW144_STOCK_R5_PROBE="
+PREFIX="NW144_STOCK_R6_PROBE="
 class Containment:
     def __init__(self, path): self.unsafe=False
 def sha(raw):
@@ -612,10 +619,14 @@ def test_exact_transition_binds_real_git_crlf_checkout_and_private_blob_executio
     for name in delivery._NW144_SUCCESSOR_PATHS:
         (repo/name).write_bytes(data[name]+b"# R4\n")
     git(repo,"commit","-qam","single synthetic R4 successor")
+    monkeypatch.setattr(delivery,"_NW144_R4",git(repo,"rev-parse","HEAD"))
+    for name in delivery._NW144_SUCCESSOR_PATHS:
+        (repo/name).write_bytes(data[name]+b"# R5\n")
+    git(repo,"commit","-qam","single synthetic R5 successor")
     monkeypatch.setattr(delivery,"_NW144_BEFORE",git(repo,"rev-parse","HEAD"))
     for name in delivery._NW144_SUCCESSOR_PATHS:
         (repo/name).write_bytes(data[name])
-    git(repo,"commit","-qam","single synthetic R5 successor")
+    git(repo,"commit","-qam","single synthetic R6 successor")
     revision=git(repo,"rev-parse","HEAD")
     git(repo,"switch","--detach",base)
     git(repo,"merge","--no-ff","-m","synthetic Actions tested merge",revision)
@@ -733,7 +744,8 @@ def test_split_selector_is_absolute_private_and_binds_exact_files(tmp_path,monke
     if arm=="modified_helper":
         helper.write_bytes(b"wrong helper")
     monkeypatch.setattr(f,"__file__",str(helper))
-    def command(custody,args,directory,env,stage,reason,limit):
+    def command(custody,args,directory,env,stage,reason,limit,*,application):
+        assert application()==VETTED
         assert directory==work and args[0].is_absolute()
         assert stage=="selector"
         calls.append((args,reason))
@@ -844,7 +856,7 @@ def test_suspended_assignment_must_precede_resume_and_only_child_pipes_are_inher
         def new_job(self): return 44
         def suspended(self,argv,directory,env,inherit):
             assert len(set(inherit))==3 and all(os.get_inheritable(x) for x in inherit)
-            assert Path(argv[0]).is_absolute() and directory==tmp_path
+            assert argv[0]==VETTED and directory==tmp_path
             actions.append("suspended")
             return 33,55
         def assign(self,process,job):
@@ -860,13 +872,13 @@ def test_suspended_assignment_must_precede_resume_and_only_child_pipes_are_inher
     monkeypatch.setattr(f,"WinApi",lambda:Mock())
     env={"TEMP":str(tmp_path),"TMP":str(tmp_path)}
     if allow:
-        proc=custody.spawn([tmp_path/"literal.exe"],tmp_path,env,capture=True)
+        proc=custody.spawn([tmp_path/"literal.exe"],tmp_path,env,capture=True,application=lambda:VETTED)
         assert not any(os.get_inheritable(x.fileno()) for x in (proc.stdin,proc.stdout,proc.stderr))
         proc.finish()
         assert actions[:3]==["suspended","assign-and-check","resume"]
     else:
         with pytest.raises(f.Failure,match="containment/assignment"):
-            custody.spawn([tmp_path/"literal.exe"],tmp_path,env,capture=True)
+            custody.spawn([tmp_path/"literal.exe"],tmp_path,env,capture=True,application=lambda:VETTED)
         assert actions[:3]==["suspended","assign-and-check","kill-suspended"]
         assert "resume" not in actions
         assert not custody.unsafe
@@ -879,11 +891,12 @@ def test_unqualified_preflight_stops_before_selector_or_preview(tmp_path,monkeyp
     reader=b"previously verified reader"
     class NoWindowsClaim:
         unsafe=False
-        def preflight(self,env,lease):
+        def preflight(self,env,lease,namespace_ready):
             raise f.Failure("containment","assignment")
         def spawn(self,*a,**b):
             pytest.fail("executed native tool without verified Windows preflight")
     monkeypatch.setattr(f,"_win_env",lambda *a:{})
+    monkeypatch.setattr(f,"namespace_share_control",lambda *a:None)
     from contextlib import nullcontext
     monkeypatch.setattr(f,"WIN_PACKAGE_SHA",f.sha(raw))
     monkeypatch.setattr(f,"ImageLease",lambda *a:nullcontext())
@@ -990,7 +1003,7 @@ def test_cancellation_releases_saturated_reader_queue_without_unbounded_put():
 
 @pytest.mark.parametrize("arm,reason",[
     ("alias",None),("foreign-same-bytes","path"),("foreign-hardlink","path"),
-    ("case-sensitive-hardlink","path"),("different-id","identity"),("other-volume","identity"),
+    ("case-sensitive-hardlink","path"),("different-id","identity"),("other-volume","volume"),
     ("ancestor-reparse","reparse"),("file-reparse","reparse"),
     ("missing","missing"),("cache-empty","missing"),("relative","shape"),
     ("unc","shape"),("alternate-data","shape"),("non-regular","not_regular"),
@@ -1010,9 +1023,10 @@ def test_opened_windows_linker_equivalence_and_custody_is_not_path_or_digest_alo
     class OpenKernel:
         equivalent=f.ImageApi.equivalent
         def local(self,root): return root.lower()=="c:\\"
+        def verify_ntfs(self,h,stage): return None
         def open(self,path,directory,stage):
             paths.append(path)
-            if path==alias and arm=="missing":
+            if path.endswith("LINK.EXE") and arm=="missing":
                 raise f.Failure(stage,"missing")
             h=len(paths)
             handles[h]=(path,directory)
@@ -1025,25 +1039,28 @@ def test_opened_windows_linker_equivalence_and_custody_is_not_path_or_digest_alo
         def attributes(self,h,stage):
             path,directory=handles[h]
             if ((arm=="ancestor-reparse" and path.lower().endswith("msvcto~1"))
-                    or (arm=="file-reparse" and path==alias)):
+                    or (arm=="file-reparse" and path.endswith("LINK.EXE"))):
                 return 0x400 | (0x10 if directory else 0)
-            if arm=="non-regular" and path==alias:
+            if arm=="non-regular" and path.endswith("LINK.EXE"):
                 return 0x10
             return 0x10 if directory else 0
-        def final(self,h,stage):
+
+        def final(self,h,stage,*,volume=False):
             original=handles[h][0]
-            if arm=="case-sensitive-hardlink" and original==alias:
-                return canonical.replace("link.exe","LINK.EXE")
-            return canonical if original==alias else original
+            suffix=original[len(VOL):] if original.startswith(VOL) else ""
+            suffix=suffix.replace("MSVCTO~1","MSVC Tooling").replace("BIN","bin")
+            if arm!="case-sensitive-hardlink":
+                suffix=suffix.replace("LINK.EXE","link.exe")
+            return (VOL if volume else "C:\\")+suffix
         def identity(self,h,stage):
             raw=handles[h][0]
-            if (arm=="different-id" and raw==alias) or (arm=="object-change" and ran):
+            if (arm=="different-id" and raw.endswith("LINK.EXE")) or (arm=="object-change" and ran):
                 return (3,b"y"*16)
-            if arm=="other-volume" and raw==alias:
+            if arm=="other-volume" and raw.endswith("LINK.EXE"):
                 return (4,b"x"*16)
             return (3,b"x"*16)
         def digest(self,h,stage):
-            assert handles[h][0]==canonical
+            assert handles[h][0]==VOL+canonical[3:]
             return ("2"*64) if arm=="changed-bytes" and ran else pinned
     ran=[]
     raw={"foreign-same-bytes":foreign,"foreign-hardlink":foreign,"cache-empty":"",
@@ -1059,6 +1076,7 @@ def test_opened_windows_linker_equivalence_and_custody_is_not_path_or_digest_alo
             # handles are still open, and no raw alias is executable authority.
             assert len(paths)>=12 and closed==[]
             assert trusted[1]==canonical and ntpath.basename(trusted[1])=="link.exe"
+            assert trusted[5]==VOL+canonical[3:] and lease.recheck(trusted,pinned)==trusted[5]
             ran.append(trusted[1])
             lease.recheck(trusted,pinned)
     if reason is None:
@@ -1090,7 +1108,7 @@ def test_each_cmake_linker_row_is_checked_in_its_own_scope(tmp_path,monkeypatch,
         body.write_text(body.read_text()+'set(CMAKE_CXX_COMPILER_LINKER "'+
                         ("" if arm.endswith("empty") else alt.as_posix())+'")\n')
     def tools():
-        return f.selector_tools(b,sdk,vals["NW_DXC_EXECUTABLE"],local_lease(monkeypatch,b))
+        return f.selector_tools(b,sdk,vals["NW_DXC_EXECUTABLE"],local_lease(monkeypatch,b),recipe_bytes())
     if reason:
         with pytest.raises(f.Failure,match="toolchain/image/"+stage+"/"+reason+"$"):
             tools()
@@ -1099,7 +1117,8 @@ def test_each_cmake_linker_row_is_checked_in_its_own_scope(tmp_path,monkeypatch,
         assert result==vals
 
 
-@pytest.mark.parametrize("arm",["invalid-input","input-error","preflight-error","linker-error"])
+@pytest.mark.parametrize("arm",["invalid-input","input-error","namespace-error","preflight-error",
+                                "descendant-error","linker-error"])
 def test_probe_reads_and_binds_prior_evidence_then_keeps_preflight_if_linker_blocks(tmp_path,monkeypatch,arm):
     from contextlib import nullcontext
     raw,image=b"known package",b"known immutable reader"
@@ -1115,30 +1134,45 @@ def test_probe_reads_and_binds_prior_evidence_then_keeps_preflight_if_linker_blo
     preflight={"facts":f.PREFLIGHT_FACTS,"python_sha":"f"*64}
     class Owner:
         unsafe=False
-        def preflight(self,env,lease):
+        def preflight(self,env,lease,namespace_ready):
             log_order.append("job")
             assert env == {"SystemRoot":str(tmp_path)}
             assert (tmp_path/"stock-v1.nwp").read_bytes()==raw
             assert (tmp_path/"nodewerk-studio-preview.exe").read_bytes()==image
             if arm=="preflight-error":
                 raise f.Failure("containment","assignment")
+            namespace_ready()
+            if arm=="descendant-error":
+                raise f.Failure("containment","retire")
             return preflight
-    def shell(custody,argv,work,env,stage,code,limit,*,output=False):
+    def shell(custody,argv,work,env,stage,code,limit,*,application,output=False):
         assert stage=="environment" and code=="powershell_51_required" and output
+        assert application()==VETTED
         log_order.append("ps51")
         return b"5.1\r\n"
     def tools(lease):
         log_order.append("linker")
         raise f.Failure("toolchain/image/cache-linker","path")
     monkeypatch.setattr(f,"_win_env",lambda *a:{"SystemRoot":str(tmp_path)})
-    monkeypatch.setattr(f,"ImageLease",lambda *a:nullcontext())
+    from types import SimpleNamespace
+    mocked=SimpleNamespace(api=SimpleNamespace(system_directory=lambda:tmp_path/"System32"),
+                           anchor=lambda *a,**k:("held", "pin"),
+                           recheck=lambda *a:VETTED)
+    monkeypatch.setattr(f,"ImageLease",lambda *a:nullcontext(mocked))
+    def namespace(owner):
+        log_order.append("directory")
+        if arm=="namespace-error":
+            raise f.Failure("namespace","delete_share")
+    monkeypatch.setattr(f,"namespace_share_control",namespace)
     monkeypatch.setattr(f,"run_tool",shell)
     result=f.produce(ID,tmp_path,tmp_path/"unused.cpp",Owner(),snapshot,tools,SOURCES)
     expected={
         "invalid-input":(["ordinary"],"input","not_run"),
         "input-error":(["ordinary"],"input","not_run"),
-        "preflight-error":(["ordinary","job"],"preflight","blocked"),
-        "linker-error":(["ordinary","job","ps51","linker"],"after","passed"),
+        "namespace-error":(["ordinary","directory"],"namespace","not_run"),
+        "preflight-error":(["ordinary","directory","job"],"preflight","blocked"),
+        "descendant-error":(["ordinary","directory","job"],"preflight","blocked"),
+        "linker-error":(["ordinary","directory","job","ps51","linker"],"after","passed"),
     }
     order,phase,status=expected[arm]
     assert log_order==order and result["phase"]==phase
@@ -1146,6 +1180,11 @@ def test_probe_reads_and_binds_prior_evidence_then_keeps_preflight_if_linker_blo
     with pytest.raises(f.Failure) as raised:
         f.verify(f.from_job_log(log(result)),ID,inputs,reuse,SOURCES)
     assert raised.value.job_preflight==result["job_preflight"]
+    assert raised.value.namespace_preflight==result["namespace_preflight"]
+    if arm in {"descendant-error","linker-error"}:
+        assert result["namespace_preflight"]=={"status":"passed","facts":f.NAMESPACE_FACTS}
+    if arm in {"namespace-error","preflight-error"}:
+        assert result["namespace_preflight"]=={"status":"blocked","directory":arm=="preflight-error"}
     if status=="passed":
         assert result["job_preflight"]=={"status":"passed",**preflight}
 
@@ -1254,7 +1293,7 @@ def test_partial_spawn_keeps_kernel_backstop_independent_of_stream_closers(tmp_p
     env={"TEMP":str(tmp_path),"TMP":str(tmp_path)}
     try:
         with pytest.raises(f.Failure,match="containment/cleanup"):
-            owner.spawn([tmp_path/"host.exe"],tmp_path,env,capture=True)
+            owner.spawn([tmp_path/"host.exe"],tmp_path,env,capture=True,application=lambda:VETTED)
         assert owner.unsafe and actions.count(("close",44))==1
         if arm!="creation":
             assert actions.index(("close",44))<actions.index(("close",33))
@@ -1263,7 +1302,179 @@ def test_partial_spawn_keeps_kernel_backstop_independent_of_stream_closers(tmp_p
         if close=="blocks":
             assert not done.is_set()
         with pytest.raises(f.Failure,match="containment/setup"):
-            owner.spawn([tmp_path/"host.exe"],tmp_path,env)
+            owner.spawn([tmp_path/"host.exe"],tmp_path,env,application=lambda:VETTED)
     finally:
         unblock.set()
         assert done.wait(timeout=1)
+
+
+def test_shipping_recipe_separates_exact_raw_git_from_legitimate_template_crlf(tmp_path):
+    import subprocess
+    repo=tmp_path/"repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git","-C",str(repo),"-c","user.name=Nodewerk test",
+          "-c","user.email=nodewerk-test@users.noreply.github.com",*args],stderr=subprocess.DEVNULL).decode().strip()
+    git("init","-q")
+    git("config","core.autocrlf","false")
+    source=repo/f.TOOLCHAIN_SOURCE
+    source.parent.mkdir(parents=True)
+    raw=recipe_bytes()
+    source.write_bytes(raw)
+    git("add",f.TOOLCHAIN_SOURCE)
+    git("commit","-qm","shipping recipe")
+    shipping=git("rev-parse","HEAD")
+    assert git("rev-parse","HEAD:"+f.TOOLCHAIN_SOURCE)==f.RECIPE["blob"]
+    checkout=tmp_path/"template"
+    git("clone","--no-checkout","-c","core.autocrlf=true",str(repo),str(checkout))
+    subprocess.check_call(["git","-C",str(checkout),"checkout","--detach",shipping],stderr=subprocess.DEVNULL)
+    template=(checkout/f.TOOLCHAIN_SOURCE).read_bytes()
+    assert len(template)==317 and f.sha(template)=="7235f0713638d0e919c1a3e45a2023e46ab744d41c27bb0d5d4a7962c3b81b98"
+    assert f.shipping_recipe(str(source),repo,raw)==source
+    with pytest.raises(f.Failure,match="toolchain/recipe/path"):
+        f.shipping_recipe(str(checkout/f.TOOLCHAIN_SOURCE),repo,raw)
+    for wrong in (template,raw.replace(b"\n",b"\r\n",1),b"\xef\xbb\xbf"+raw,
+                  raw[:-1]+b"!",raw+b" "):
+        source.write_bytes(wrong)
+        with pytest.raises(f.Failure,match="toolchain/recipe/literal"):
+            f.shipping_recipe(str(source),repo,raw)
+    with pytest.raises(f.Failure,match="toolchain/recipe/source"):
+        f.shipping_recipe(str(source),repo,template)
+
+
+@pytest.mark.parametrize("arm",["actual","foreign-git","wrong-mode","absent"])
+def test_recipe_git_gate_checks_all_three_exact_trees(tmp_path,monkeypatch,arm):
+    import subprocess
+    root=tmp_path/"repo"
+    root.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git","-C",str(root),"-c","user.name=Nodewerk test",
+          "-c","user.email=nodewerk-test@users.noreply.github.com",*args],stderr=subprocess.DEVNULL).decode().strip()
+    git("init","-q")
+    git("config","core.autocrlf","false")
+    p=root/f.TOOLCHAIN_SOURCE
+    p.parent.mkdir(parents=True)
+    raw=recipe_bytes()
+    p.write_bytes(raw)
+    git("add",".")
+    git("commit","-qm","approved actual recipe")
+    base=git("rev-parse","HEAD")
+    monkeypatch.setattr(delivery,"_NW144_BASE",base)
+    if arm=="foreign-git":
+        p.write_bytes(raw.replace(b"msvc-ltcg",b"msvc-evil"))
+        git("add",f.TOOLCHAIN_SOURCE)
+    elif arm=="wrong-mode":
+        git("update-index","--chmod=+x",f.TOOLCHAIN_SOURCE)
+    elif arm=="absent":
+        git("rm",f.TOOLCHAIN_SOURCE)
+    git("commit","--allow-empty","-qm","tested checkout")
+    tested=git("rev-parse","HEAD")
+    args=(root,root,{"source":base,"qualified_merge":tested},f)
+    if arm=="actual":
+        assert delivery._nw144_shipping_recipe(*args)==raw
+    else:
+        with pytest.raises(f.Failure,match="toolchain/recipe/source"):
+            delivery._nw144_shipping_recipe(*args)
+
+
+def test_native_open_api_uses_share_participating_read_for_every_directory():
+    api=object.__new__(f.ImageApi)
+    seen=[]
+    def opened(path,access,share,directory):
+        seen.append((path,access,share,directory))
+        return 42,0
+    api._open=opened
+    assert api.open(VOL+"directory",True,"preflight/image/loaded-python")==42
+    assert api.open(VETTED,False,"preflight/image/loaded-python")==42
+    assert api.competing_directory_open(VOL+"directory",0x10080)==(42,0)
+    assert seen==[(VOL+"directory",0x81,1,True),(VETTED,0x80000000,1,False),
+                  (VOL+"directory",0x10080,7,True)]
+
+
+@pytest.mark.parametrize("arm,reason",[
+    ("genuine",None),("acl-only","delete_share"),("delete-permitted","delete_share"),
+    ("write-permitted","write_share"),("still-rejected-after","release"),("wrong-identity-after","release"),
+])
+def test_namespace_control_distinguishes_sharing_from_permissions_and_does_not_mutate_names(
+        tmp_path,monkeypatch,arm,reason):
+    from types import SimpleNamespace
+    owner=SimpleNamespace(directory=tmp_path,unsafe=False)
+    held=[False]
+    calls=[]
+    closed=[]
+    access_mask=[0x10080,0x82]
+    def competing(p,access):
+        assert p==VOL+"private"
+        calls.append((held[0],access))
+        if held[0]:
+            if arm=="acl-only":
+                return None,5
+            if (arm=="delete-permitted" and access==access_mask[0]
+                    or arm=="write-permitted" and access==access_mask[1]):
+                return 42,0
+            return None,32
+        if arm=="still-rejected-after":
+            return None,32
+        return 43+int(access==access_mask[1]),0
+    class Lease:
+        api=SimpleNamespace(competing_directory_open=competing,
+              identity=lambda h,stage:99 if arm=="wrong-identity-after" else 7,
+              attributes=lambda *a:0x10)
+        def __enter__(self):
+            held[0]=True
+            return self
+        def __exit__(self,*args):
+            held[0]=False
+        def _chain(self,path,stage,*,directory=False):
+            assert held[0] and directory and Path(path)==tmp_path/"namespace-control"
+            assert (Path(path)/"ordinary-marker").read_bytes()==b"owned nonempty control"
+            return None,None,7,None,None,VOL+"private"
+        def _check_chain(self,image):
+            assert held[0] and len(calls)==2
+        def _close(self,h,stage):
+            closed.append(h)
+    monkeypatch.setattr(f,"ImageLease",lambda *a:Lease())
+    if reason:
+        with pytest.raises(f.Failure,match="namespace/"+reason):
+            f.namespace_share_control(owner)
+    else:
+        f.namespace_share_control(owner)
+        assert calls==[(True,access_mask[0]),(True,access_mask[1]),
+                       (False,access_mask[0]),(False,access_mask[1])]
+        assert closed==[43,44]
+    assert not held[0]
+    assert list((tmp_path/"namespace-control").iterdir())==[tmp_path/"namespace-control/ordinary-marker"]
+
+
+@pytest.mark.parametrize("app,reason",[
+    (r"C:\Ordinary\stock.exe","volume"), (r"\\server\ordinary.exe","volume"),
+    (VOL+"../stock.exe","shape"),(VOL+"stock.exe:other","shape"),
+])
+def test_no_unvetted_application_spelling_is_passed_to_kernel(tmp_path,monkeypatch,app,reason):
+    from types import SimpleNamespace
+    actions=[]
+    class Mock:
+        msvcrt=SimpleNamespace(get_osfhandle=lambda fd:fd)
+        win=SimpleNamespace(CloseHandle=lambda h:actions.append(("close",h)))
+        def new_job(self): return 44
+        def suspended(self,*a):
+            pytest.fail("unqualified application spelling reached CreateProcess")
+    owner=f.Containment(tmp_path)
+    monkeypatch.setattr(f,"WinApi",Mock)
+    with pytest.raises(f.Failure,match="/"+reason+"$"):
+        owner.spawn([tmp_path/"ordinary.exe"],tmp_path,{"TEMP":str(tmp_path),"TMP":str(tmp_path)},
+                    application=lambda:app)
+    assert actions==[("close",44)] and not owner.unsafe
+
+
+@pytest.mark.parametrize("change",[
+    lambda doc:doc.pop("namespace_preflight"),
+    lambda doc:doc.update(namespace_preflight={"status":"not_run"}),
+    lambda doc:doc["namespace_preflight"]["facts"].update(known_suspended_application_retired=False),
+    lambda doc:doc["selector"]["recipe"].update(sha256="7235f0713638d0e919c1a3e45a2023e46ab744d41c27bb0d5d4a7962c3b81b98"),
+])
+def test_namespace_pass_and_literal_recipe_are_independently_required(change):
+    d=positive()
+    change(d)
+    with pytest.raises(ValueError):
+        f.verify(f.from_job_log(log(d)),ID,INPUT,REUSE,SOURCES)
