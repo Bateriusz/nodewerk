@@ -39,6 +39,11 @@ def main():
     matrix=evidence.optional_lowering_matrix()["dxr_inline_ray_query"]
     selection={k:matrix[k] for k in ("profile_id","requirements_digest","lowering","shader_model","fallback_artifact_id")}
     selection.update(feature="dxr_inline_ray_query",capabilities={"status":"not-queried-build-only"})
+    timeline, onsets = nw13_film.film_timing(scene, settings)
+    qualification_ticks = sorted({*doc["fixed_ticks"], *(event["presentation_tick"] for event in timeline.events
+                                  if event["kind"] in {"cut", "freeze", "reverse", "resume"}), *onsets})
+    if not 1 <= len(qualification_ticks) <= 32 or 148800 not in qualification_ticks:
+        raise ValueError("NW156 invalid native proof tick set")
     manifests={}
     for role in ("common","dxr-a","dxr-b","trace"):
         print("NW156_BUILD",role,flush=True)
@@ -95,6 +100,7 @@ def main():
           "tree":git("rev-parse","HEAD^{tree}"),"run":os.environ.get("GITHUB_RUN_ID"),
           "attempt":os.environ.get("GITHUB_RUN_ATTEMPT"),"graph_sha256":sha(graph),
           "dxc_sha256":sha(dxc),"roles":manifests,
+          "qualification_ticks":qualification_ticks,
           "files":{f.relative_to(out).as_posix():sha(f) for f in sorted(out.rglob("*")) if f.is_file()}}
     (out/"bundle.json").write_text(json.dumps(info,indent=2)+"\n",encoding="utf-8")
     print("NW156_BUILD_COMPLETE",json.dumps(info["roles"]),flush=True)

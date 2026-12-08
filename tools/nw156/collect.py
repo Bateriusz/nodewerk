@@ -115,6 +115,10 @@ def main():
     require(meta["format"]=="nw156-diagnostic-bundle-v1","bundle format")
     for name,digest in meta["files"].items():
         path=ROOT/name;require(path.is_file() and sha(path.read_bytes())==digest,"bundle mismatch: "+name)
+    ticks=meta["qualification_ticks"]
+    require(isinstance(ticks,list) and all(type(t) is int and t>=0 for t in ticks)
+            and ticks==sorted(set(ticks)) and 1<=len(ticks)<=32 and TICK in ticks,
+            "invalid qualification tick set")
     out=ROOT/("NW156-"+datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ"))
     out.mkdir()
     report={"bundle":meta,"observations":[],"comparisons":{},"status":"INCOMPLETE"}
@@ -127,14 +131,16 @@ def main():
                 capture_output=True,text=True,timeout=10)
             report["nvidia_smi"]=r.stdout.strip() if r.returncode==0 else "unavailable"
         except (OSError,subprocess.TimeoutExpired):report["nvidia_smi"]="unavailable"
-        def capture(role,name):
+        def capture(role,name,tick=TICK):
             nonlocal adapter
             dest=out/name;dest.mkdir(); image=dest/"final.rgba32f"; trace=dest/"trace.bin"
             env=os.environ.copy();env.pop("NODEWERK_NW156_TRACE",None);env.pop("NODEWERK_ADAPTER_LUID",None)
             if adapter:env["NODEWERK_ADAPTER_LUID"]=adapter
-            if role=="trace":env["NODEWERK_NW156_TRACE"]=str(trace)
-            cmd=[str(ROOT/role/"player.exe"),"--tick",str(TICK),"--headless","--film-capture",str(image)]
-            obs={"role":role,"name":name,"exe":meta["roles"][role]["exe"],"nwp":meta["roles"][role]["nwp"]}
+            if role=="trace":
+                require(tick==TICK,"trace is specialized to the original tick")
+                env["NODEWERK_NW156_TRACE"]=str(trace)
+            cmd=[str(ROOT/role/"player.exe"),"--tick",str(tick),"--headless","--film-capture",str(image)]
+            obs={"role":role,"name":name,"tick":tick,"exe":meta["roles"][role]["exe"],"nwp":meta["roles"][role]["nwp"]}
             report["observations"].append(obs)
             print("Capture",name,flush=True)
             t=time.perf_counter()
@@ -194,6 +200,29 @@ def main():
         else:
             report["status"]="INCONCLUSIVE_NO_MATCHED_TRACE_PAIR"
         report["stock_distinct_hashes"]=sorted({sha(r) for _,r in stocks})
+        # Keep the original incident classification independent of the sweep.
+        report["incident_status"]=report["status"]
+        sweep={"expected_ticks":ticks,"rows":[],"status":"INCOMPLETE"}
+        report["qualification_sweep"]=sweep
+        for tick in ticks:
+            if tick==TICK:
+                c,x,y=common,a,b
+            else:
+                prefix=f"qualification-{tick:06d}"
+                c,_,_=capture("common",prefix+"-common",tick)
+                x,_,_=capture("dxr-a",prefix+"-dxr-a",tick)
+                y,_,_=capture("dxr-b",prefix+"-dxr-b",tick)
+            row={"tick":tick,"common_sha256":sha(c),"dxr_a_sha256":sha(x),"dxr_b_sha256":sha(y),
+                 "first_A_B":metrics(x,y),"Common_A":metrics(c,x),"Common_B":metrics(c,y),
+                 "A_B_byte_identical":x==y}
+            row["pass"]=row["A_B_byte_identical"] and row["Common_A"]["pass"] and row["Common_B"]["pass"]
+            sweep["rows"].append(row)
+            # Save the first observations before any subsequent tick; never substitute repeats.
+            (out/f"qualification-{tick:06d}.json").write_text(json.dumps(row,indent=2)+"\n")
+        sweep["failed_ticks"]=[row["tick"] for row in sweep["rows"] if not row["pass"]]
+        sweep["status"]="DIVERGENCE_OBSERVED" if sweep["failed_ticks"] else "NO_DIVERGENCE_OBSERVED"
+        if sweep["failed_ticks"] and report["status"]=="INCONCLUSIVE_NOT_REPRODUCED":
+            report["status"]="INCONCLUSIVE_SWEEP_DIVERGENCE"
     except (OSError,ValueError,RuntimeError,struct.error) as exc:
         report["error"]=str(exc)
         report["status"]="INCOMPLETE_CAPTURE"
