@@ -586,11 +586,13 @@ placements 9116 and 9129 sum to (−36, −11, −14) in source units.
 Node IDs and parameters refer to the [pinned author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k).
 At normalized cue progress `u`, local event time is `t = .125 + .625u`.
 Scene 9107 loads that time, multiplies by 2 and adds .25 before storing it
-as the child clock. In 9097's local coordinates the launch direction is −Z
-from (0,0,8), with vector (0,0,−8), front radius 4 and distance factor .125.
-For a point on the grid, let `q = abs(x)`. The release time is
-`(8−z)/8 − sqrt(16−q²)/8` inside the radius (`q < 4`), or
-`(8−z)/8 + .125(q−4)` outside. With
+as the child clock. In 9097 the serialized `towards` field is a **point**
+(0,0,−8), not a vector. [The initializer subtracts the center](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3604-L3610)
+(0,0,8), yielding vector (0,0,−16) with squared length 256. For a point on
+the grid, let `q = abs(x)`. With front radius 4, the release time is
+`(8−z)/16 − sqrt(16−q²)/16` inside the radius (`q < 4`), or
+`(8−z)/16 + .125(q−4)` outside. The .125 outer distance coefficient is a
+separate source parameter and is not rescaled. With
 `tau = max(0, 2t + .25 − release)`, the flipped normal and gravity
 give `dy = −4tau + 16tau²`; compare the [directional delay and kinetic
 initializer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877).
@@ -608,13 +610,18 @@ engine behavior.
 
 **Local evidence on the authored study:** across 129 instants per plate
 (2,322 comparisons), maximum vertical residual against the represented
-trajectory was 0.00214 Nodewerk units. Substituting unremapped cue time, a
-radial front or no motion each failed. At eight instants, 64 wordmark and
+trajectory was 0.00214 Nodewerk units. The checking calculation reads both
+serialized points, projects each plate onto their 3D difference vector, and
+computes its perpendicular distance. Feeding it the former divisor-8 tracks
+fails (maximum error 4.69987 units). At x=2, z=6 and child clock .5, the
+correct scaled vertical displacement is 1.13122, not 1.65622; the authored
+world Y after static placement is 0.62829. Unremapped cue time, a radial
+front and no motion also fail independently. At eight instants, 64 wordmark and
 40 radial-wall FHD CPU color/depth samples selected on the unchanged study
 were identical after the edit. Near the end of the shot, candidate rays also
 first hit the rising plates. These are point witnesses, not a full-frame
 comparison. The cue's modeled admission work changes from 133,181 to
-142,865 (+7.27%); that is not a GPU time or FPS measurement.
+143,005 (+7.38%); that is not a GPU time or FPS measurement.
 
 The 16-cue development export retains the same program order, role count
 and audio. One-based shader slots 46 (main) and 47 (prepare) change; slot
