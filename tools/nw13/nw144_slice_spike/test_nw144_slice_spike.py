@@ -137,6 +137,31 @@ class StrictSliceTest(unittest.TestCase):
         v = compare(with_alpha(s), with_alpha(o), (2,1,0,3), allow_terminal_rgb_bitcasts=True)
         self.assertEqual(v.status, 'MISMATCH', v.reason)
 
+    def test_terminal_rgb_bitcasts_reject_adjacent_numeric_use_feeding_alpha(self):
+        # LLVM accepts type and operand without a space. The raw SSA ID must
+        # not evade use counting merely because normalization did not see it.
+        s, o = self.terminal_pair()
+        def with_alpha(x, operand):
+            return (x.replace('  call void @dx.op.bufferStore',
+                              f'  %alpha = add {operand}, 1\n  call void @dx.op.bufferStore')
+                    .replace('i32 1065353216, i8 15)', 'i32 %alpha, i8 15)'))
+        for operand in ('i32%17', 'i32%19', 'i32%017'):
+            with self.subTest(operand=operand):
+                a, b = with_alpha(s, operand), with_alpha(o, operand)
+                self.assertEqual(compare(a, a).status, 'STRUCTURAL_MATCH')
+                self.assertEqual(compare(a, b, (2,1,0,3),
+                                         allow_terminal_rgb_bitcasts=True).status, 'MISMATCH')
+
+    def test_terminal_rgb_bitcasts_ignore_digits_inside_literal_names(self):
+        # The residual-token guard must inspect LLVM syntax, not the quoted
+        # bytes of global symbols or comments inside the entry function.
+        s, o = self.terminal_pair()
+        def literal(x):
+            return x.replace('@winner(', '@"winner%17"(').replace(
+                '  ret void', '  ret void ; i32%17')
+        self.assertEqual(compare(literal(s), literal(o), (2,1,0,3),
+                                 allow_terminal_rgb_bitcasts=True).status, 'STRUCTURAL_MATCH')
+
     def test_terminal_rgb_bitcasts_require_numbered_calibration(self):
         s, o = self.terminal_pair()
         # Even with no extra consumer, a named bitcast input/output is not

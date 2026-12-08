@@ -249,6 +249,12 @@ def terminal_rgb_bitcasts(m):
         unquoted = [piece for quoted, piece in quoted_segments(line) if not quoted]
         require(not any(piece.endswith('%') for piece in unquoted),
                 'quoted local is unsupported in terminal RGB calibration')
+        # Every supported numeric occurrence is already a reserved %#N ID.
+        # LLVM also accepts e.g. i32%17; the strict normalizer deliberately
+        # leaves such unfamiliar boundaries literal. Check every unquoted
+        # byte range for a residual %digit, not just tokens matched by REF.
+        require(not any(re.search(r'%[0-9]', piece) for piece in unquoted),
+                'unnormalized numeric local in terminal RGB calibration')
         if i in indices or i == m.store_line:
             continue
         refs = {n for piece in unquoted for n in REF.findall(piece)}
