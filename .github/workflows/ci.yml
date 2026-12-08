@@ -7,6 +7,7 @@ name: Continuous Integration
     - opened
     - reopened
     - synchronize
+    - ready_for_review
     - labeled
   push:
     branches:
@@ -62,6 +63,17 @@ concurrency:
   group: ${{ format('nodewerk-{0}-{1}', inputs.delivery || (github.event.action == 'labeled' && github.event.label.name) || github.event_name, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  nw50-experiment-scope:
+    name: NW-50 experiment scope (product CI not run)
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' && github.event.action != 'labeled' && inputs.delivery == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+    - name: Record experiment-only scope
+      shell: bash
+      run: |
+        echo 'NW-50 draft experiment only. Product CI and qualification were intentionally NOT RUN.' >> "$GITHUB_STEP_SUMMARY"
+        echo 'See the separate replay workflow. Remove the temporary restriction and run applicable full CI before integration.' >> "$GITHUB_STEP_SUMMARY"
   plan:
     # TEMP NW-50 / PR #165 only: isolated experiment; remove before integration.
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' && github.event.action != 'labeled' && inputs.delivery == '') }}
@@ -3501,7 +3513,8 @@ jobs:
     timeout-minutes: 48
   ci-verdict:
     name: ci-verdict
-    if: always()
+    # TEMP NW-50: skipped is not a product qualification receipt.
+    if: ${{ always() && !(github.event_name == 'pull_request' && github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' && github.event.action != 'labeled' && inputs.delivery == '') }}
     needs:
     - plan
     - portable-contracts
@@ -3526,12 +3539,6 @@ jobs:
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
     steps:
-    - name: NW-50 experiment only — full product qualification intentionally withheld
-      if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' && github.event.action != 'labeled' && inputs.delivery == '' }}
-      shell: bash
-      run: |
-        echo 'NW-50 draft-only experiment: product CI is intentionally not qualified. See the separate replay workflow. Remove this temporary restriction before integration.'
-        exit 1
     - name: Reject a failed planner before any plan-dependent checkout
       shell: bash
       env:
