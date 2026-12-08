@@ -1,0 +1,102 @@
+"""Portable protocol regression launched by the exact Windows handoff entry point."""
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess as sp
+import sys
+import tempfile
+
+import nw144_rtx as collector
+
+ADAPTER = {"vendor": 0x10DE, "device": 0x2C05, "subsystem": 0x123410DE,
+           "high": 0xFFFFFFFF, "low": 10, "flags": 0}
+IDENTITY = {"adapter_vendor_id": ADAPTER["vendor"], "adapter_device_id": ADAPTER["device"],
+            "adapter_subsystem_id": ADAPTER["subsystem"], "adapter_luid_high": -1,
+            "adapter_luid_low": ADAPTER["low"], "adapter_identity_queried": True,
+            "adapter_is_software": False, "package_sha256": collector.stock.WIN_PACKAGE_SHA,
+            "driver_version": "32.0.15.9999", "windows_build_number": 26100}
+
+
+def fixture(mode):
+    args = sys.argv
+    assert "--allow-software-adapter" not in args
+    assert os.environ["NODEWERK_ADAPTER_LUID"] == "FFFFFFFF:0000000A"
+    assert args[args.index("--width") + 1] == "1920"
+    assert args[args.index("--height") + 1] == "1080"
+    capture = Path(args[args.index("--capture-dir") + 1])
+    stats = Path(args[args.index("--stats-json") + 1])
+
+    def send(event, **fields):
+        print(json.dumps({"event": event, **fields}), flush=True)
+
+    if mode == "hang":
+        sys.stdin.read()
+        return
+    print(f"NODEWERK_SELECTED_ADAPTER_LUID={os.environ['NODEWERK_ADAPTER_LUID']}",
+          file=sys.stderr, flush=True)
+    send("ready", **{**IDENTITY, "adapter_is_software": mode == "software"})
+    for index, tick in enumerate(collector.stock.TICKS, 1):
+        assert input() == f"render {tick}"
+        pixel = struct.pack("<ffff", 0.125 if mode != "nan" else float("nan"), 0.5, 0.75, 1)
+        with (capture / f"tick_{tick}.rgba32f").open("xb") as frame:
+            for _ in range(1080):
+                frame.write(pixel * 1920)
+        stats.write_text(json.dumps({**IDENTITY, "width": 1920, "height": 1080,
+                                     "fence_retired": mode != "fence", "session_renders": index,
+                                     "frames_rendered": index}), encoding="utf-8")
+        send("rendered", capture=True, stats=True, ok=True, exit_code=0, tick=tick)
+    assert input() == "quit"
+    send("shutdown", ok=True, fence_retired=True, session_renders=2)
+    if mode == "exit":
+        sys.exit(7)
+
+
+def self_test():
+    assert collector.pinned_adapter([ADAPTER]) == ADAPTER
+    try:
+        collector.pinned_adapter([ADAPTER, ADAPTER])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ambiguous device accepted")
+
+    initial = os.environ.get("NODEWERK_ADAPTER_LUID")
+    for mode in ("good", "software", "fence", "nan", "exit", "hang"):
+        with tempfile.TemporaryDirectory(prefix="nw144-selftest-") as directory:
+            work = Path(directory)
+            try:
+                result = collector.session(
+                    [sys.executable, "-B", str(Path(__file__).resolve()), "--fixture", mode],
+                    work, ADAPTER, **({"deadline": {**collector.stock.OPERATION, "startup": 0.5}}
+                                     if mode == "hang" else {}))
+            except (ValueError, collector.stock.Failure, sp.TimeoutExpired):
+                if mode == "good":
+                    raise
+            else:
+                assert mode == "good", f"{mode}: unexpectedly accepted"
+                assert [frame["tick"] for frame in result["frames"]] == [0, 1200]
+                assert sum(frame["bytes"] for frame in result["frames"]) == 66_355_200
+                assert not list((work / "frames").iterdir()) and not (work / "stats.json").exists()
+    assert os.environ.get("NODEWERK_ADAPTER_LUID") == initial
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "tampered.nwp"
+        path.write_bytes(b"tamper")
+        try:
+            collector.pinned_file(path, collector.stock.WIN_PACKAGE_SHA)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("tampered package accepted")
+    if os.name == "nt":
+        rows = collector.adapters()
+        assert rows, "Windows DXGI enumeration produced no adapter"
+        assert len({(row["high"], row["low"]) for row in rows}) == len(rows)
+    print("NW144_RTX_SELFTEST=PASS")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--fixture":
+        fixture(sys.argv[2])
+    else:
+        self_test()

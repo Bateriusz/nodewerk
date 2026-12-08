@@ -1946,6 +1946,12 @@ jobs:
         path: build/release-samples/
         if-no-files-found: error
         retention-days: 7
+    - name: Run stock RTX collector SelfTest on Windows PowerShell 5.1
+      if: github.event_name == 'pull_request' && github.event.pull_request.number == 145 && github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'nw144/canonical-static-chart'
+      shell: powershell
+      run: |
+        & .\tools\ci\run-nw144-rtx.ps1 -SelfTest
+        exit $LASTEXITCODE
     - id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-release-samples
   windows-whole-film-proof:
