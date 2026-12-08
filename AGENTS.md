@@ -12,6 +12,11 @@ See [product CI routing](docs/ci-routing.md) for executable ownership and the
 
 ## Engineering process
 
+Write all public comments in English. Do not publish team members' personal
+data in public comments or version-controlled repository files. Attribute
+decisions and evidence by role where appropriate; follow the
+[public evidence guidance](docs/engineering-process.md#evidence-means-what-it-says).
+
 All Nodewerk coordinators, authors and reviewers must follow the applicable
 requirements of the [engineering process](docs/engineering-process.md) and
 its authoritative technical contracts. Use the
