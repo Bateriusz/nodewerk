@@ -118,8 +118,9 @@ def pci_bus_id(text):
     return f"{int(match[1], 16):04x}:{match[2].lower()}:{match[3].lower()}.{match[4]}"
 
 
-def cuda_adapter(bus):
+def cuda_adapter(bus, evidence):
     """Join NVIDIA telemetry's PCI address to the same-boot DXGI LUID."""
+    evidence.update(requested_pci_bus=bus, api_status={})
     cuda = c.WinDLL("nvcuda.dll", winmode=0x800)
 
     def call(name, types, *args):
@@ -129,6 +130,7 @@ def cuda_adapter(bus):
         function.argtypes = types
         function.restype = c.c_int
         result = function(*args)
+        evidence["api_status"][name] = result
         if result:
             raise ValueError(f"{name} failed with CUDA status {result}")
 
@@ -141,11 +143,12 @@ def cuda_adapter(bus):
          c.byref(device), bus.encode("ascii"))
     call("cuDeviceGetPCIBusId", (c.c_void_p, c.c_int, c.c_int),
          observed_bus, len(observed_bus), device)
+    evidence["observed_pci_bus"] = observed_bus.value.decode("ascii", errors="replace")
     call("cuDeviceGetLuid", (c.c_void_p, c.POINTER(c.c_uint), c.c_int),
          c.byref(luid), c.byref(mask), device)
-    if pci_bus_id(observed_bus.value.decode("ascii")) != bus or mask.value != 1:
+    evidence.update(high=luid.high & 0xFFFFFFFF, low=luid.low, node_mask=mask.value)
+    if pci_bus_id(evidence["observed_pci_bus"]) != bus or mask.value != 1:
         raise ValueError("CUDA PCI address or single-node identity did not qualify")
-    return {"high": luid.high & 0xFFFFFFFF, "low": luid.low, "node_mask": mask.value, "pci_bus": bus}
 
 
 def physical_host(rows, raw):
@@ -183,8 +186,8 @@ def physical_host(rows, raw):
     selection = "unique_dxgi"
     if adapter is None:
         bus = pci_bus_id(gpu.findtext("pci/pci_bus_id"))
-        evidence = cuda_adapter(bus)
-        raw["cuda"] = evidence
+        evidence = raw.setdefault("cuda", {})
+        cuda_adapter(bus, evidence)
         adapter = pinned_adapter(rows, (evidence["high"], evidence["low"], subsystem))
         selection = "cuda_pci_luid"
     with tempfile.TemporaryDirectory(prefix="nw144-dxdiag-") as directory:

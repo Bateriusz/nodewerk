@@ -58,7 +58,52 @@ def fixture(mode):
         print("unexpected output", flush=True)
 
 
+def cuda_evidence_test():
+    c = collector.c
+    bus = "0000:01:00.0"
+    for returned_bus, node_mask in ((bus, 1), ("0000:02:00.0", 1), (bus, 2)):
+        class Driver:
+            cuInit = staticmethod(lambda _flags: 0)
+
+            @staticmethod
+            def cuDeviceGetByPCIBusId(out, address):
+                assert address == bus.encode("ascii")
+                out._obj.value = 7
+                return 0
+
+            @staticmethod
+            def cuDeviceGetPCIBusId(buffer, size, device):
+                assert device.value == 7 and size == len(buffer)
+                buffer.value = returned_bus.encode("ascii")
+                return 0
+
+            @staticmethod
+            def cuDeviceGetLuid(out, mask, device):
+                assert device.value == 7
+                out._obj.high = -1
+                out._obj.low = 10
+                mask._obj.value = node_mask
+                return 0
+
+        raw = {}
+        with patch.object(c, "WinDLL", return_value=Driver(), create=True):
+            if returned_bus == bus and node_mask == 1:
+                collector.cuda_adapter(bus, raw)
+            else:
+                try:
+                    collector.cuda_adapter(bus, raw)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("CUDA PCI or node mismatch accepted")
+        assert raw["requested_pci_bus"] == bus and raw["observed_pci_bus"] == returned_bus
+        assert (raw["high"], raw["low"], raw["node_mask"]) == (0xFFFFFFFF, 10, node_mask)
+        assert raw["api_status"] == dict.fromkeys(
+            ("cuInit", "cuDeviceGetByPCIBusId", "cuDeviceGetPCIBusId", "cuDeviceGetLuid"), 0)
+
+
 def self_test():
+    cuda_evidence_test()
     assert collector.pinned_adapter([ADAPTER]) == ADAPTER
     try:
         collector.pinned_adapter([ADAPTER, ADAPTER])
