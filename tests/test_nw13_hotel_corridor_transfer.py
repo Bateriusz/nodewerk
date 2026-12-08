@@ -52,7 +52,7 @@ def test_plan_independently_expanded_from_the_stock_film():
         variants.extend([("original" if phase == "fixed" else "zero-weight" if (phase, tick) in history
                           else phase)] * 2)
     golden = "a178e377fa4c3c303708c33fb28970f648e22b2c2d6eebe23346d29ff4801bb2"
-    assert digest(json.dumps(triples, separators=(",", ":"))) == tx.PLAN_SHA256 == golden
+    assert digest(json.dumps(triples, separators=(",", ":"))) == tx.MATRIX_SHA256 == golden
     assert len(triples) == 44 and len({*variants}) == 6
     expected = []
     for i, ((phase, arm, tick), variant) in enumerate(zip(triples, variants, strict=True)):
@@ -68,7 +68,8 @@ def samples():
     h = lambda s: digest("synthetic-control/" + s)
     git = lambda s: h(s)[:40]
     e = tx.Envelope(11, 12, git("head"), git("base"), git("merge"), (git("base"), git("head")),
-                    git("tree"), tx.SOURCE_BLOBS, tx.PLAN_SHA256, 21, 1, 23, 24, h("archive"))
+                    git("tree"), tx.SOURCE_BLOBS, tx.MATRIX_SHA256, h("ci-plan"),
+                    21, 1, 23, 24, h("archive"))
     builds = {}
     groups = []
     raw = struct.pack("<ffff", 0.125, 0.0, 0.375, 1.0) * (48 * 27)
@@ -144,7 +145,7 @@ def test_late_pixel_is_checked_even_on_an_authenticated_first_difference(channel
 @pytest.mark.parametrize("field,bad", [
     ("repository_id", 9), ("pr", 23), ("head", "c"*40), ("base", "a"*40), ("tested_merge", "2"*40),
     ("parents", ("f"*40, "e"*40)), ("tested_tree", "5"*40), ("source_blobs", tuple(reversed(tx.SOURCE_BLOBS))),
-    ("plan_sha256", "0"*64), ("run", 22), ("attempt", 2), ("producer_job", 111),
+    ("fixture_matrix_sha256", "0"*64), ("run", 22), ("attempt", 2), ("producer_job", 111),
     ("artifact_id", 12), ("artifact_sha256", "f"*64),
 ])
 def test_foreign_context_cannot_masquerade_as_original_pair(field, bad):
@@ -154,7 +155,9 @@ def test_foreign_context_cannot_masquerade_as_original_pair(field, bad):
 
 @pytest.mark.parametrize("field,bad", [("artifact_id", True), ("attempt", -1), ("run", 1 << 64),
                                           ("producer_job", 0), ("tested_tree", "A"*40),
-                                          ("artifact_sha256", "f"*63), ("plan_sha256", "e"*64),
+                                          ("artifact_sha256", "f"*63), ("fixture_matrix_sha256", "e"*64),
+                                          ("ci_plan_sha256", tx.MATRIX_SHA256), ("ci_plan_sha256", "A"*64),
+                                          ("ci_plan_sha256", "0"*63),
                                           ("source_blobs", ("f"*40,)*5), ("parents", [])])
 def test_even_consistent_noncanonical_context_is_invalid(field, bad):
     e, _, *rest = samples()
@@ -219,3 +222,28 @@ def test_tail_authentication_covers_raw_bytes_and_all_typed_source_semantics():
     assert tx.admit(e, c, f, s, t, u._replace(frames=change(u.frames, idx, bytes(tx.FRAME_BYTES)))).status is tx.Status.INVALID_TAIL
     # Malformed NamedTuple produced outside its normal constructor must fail closed, not index past it.
     assert tx.admit(e, tuple.__new__(tx.Envelope, ()), f, s).status is tx.Status.INVALID_FIRST
+
+def test_distinct_stock_ci_plan_binding_precedes_any_first_mismatch_or_tail(monkeypatch):
+    # Exercise genuine planner IDs, not second copies of the fixture-matrix digest.
+    # These use synthetic source identities and are not claimed as hosted runs.
+    monkeypatch.syspath_prepend(str(ROOT / "tools/ci"))
+    import product_plan
+    e, _, first, submitted, tail, rest = samples()
+    path = "tools/nw13/hotel_corridor_transfer.py"
+    def plan(paths):
+        return product_plan.make("pull_request", paths, e.tested_merge, e.tested_tree, e.base)["id"]
+    ci, other = plan([path]), plan([path, "src/core/example.cpp"])
+    assert len({ci, other, tx.MATRIX_SHA256}) == 3
+    e = e._replace(ci_plan_sha256=ci)
+    foreign = e._replace(ci_plan_sha256=other)
+    assert tx.admit(e, e, first, submitted, tail, rest).status is tx.Status.INPUTS_ADMITTED
+    assert tx.admit(e, e, first, submitted).status is tx.Status.INCOMPLETE_TAIL
+    assert tx.admit(e, foreign, first, submitted, tail, rest).status is tx.Status.INVALID_FIRST
+    # Same fixture, changed selection; an otherwise authentic original difference
+    # cannot count against a foreign (or matrix-substituted) CI plan.
+    old = submitted.frames[1]
+    raw = struct.pack("<I", struct.unpack_from("<I", old)[0] + 1) + old[4:]
+    _, _, f, s = first_raw((e, e, first, submitted), raw)
+    for claim, status in ((e, tx.Status.FIRST_AB_MISMATCH), (foreign, tx.Status.INVALID_FIRST),
+                          (e._replace(ci_plan_sha256=tx.MATRIX_SHA256), tx.Status.INVALID_FIRST)):
+        assert tx.admit(e, claim, f, s, Unreadable(), Unreadable()).status is status

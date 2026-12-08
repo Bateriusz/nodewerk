@@ -21,7 +21,7 @@ SOURCE_BLOBS = (
     "e0105066a789c0562c994abc18d24d77bcefd4f6",
     "8147cd56258db33d5e3ca534e0744c1a572b185a",
 )
-PLAN_SHA256 = "a178e377fa4c3c303708c33fb28970f648e22b2c2d6eebe23346d29ff4801bb2"
+MATRIX_SHA256 = "a178e377fa4c3c303708c33fb28970f648e22b2c2d6eebe23346d29ff4801bb2"
 FRAME_BYTES = 48 * 27 * 16
 _HEX = frozenset("0123456789abcdef")
 _FIXED = (0, 96000, 120000, 123200, 124800, 144000, 148800, 150400, 191600,
@@ -75,7 +75,8 @@ class Envelope(NamedTuple):
     parents: tuple[str, str]  # ordered base, head
     tested_tree: str
     source_blobs: tuple[str, ...]
-    plan_sha256: str
+    fixture_matrix_sha256: str  # digest of the 44 pinned capture triples
+    ci_plan_sha256: str  # independently authenticated hosted product plan ID
     run: int
     attempt: int
     producer_job: int
@@ -157,7 +158,9 @@ def _envelope(e):
             and e.parents == (e.base, e.head)
             and _tuple(e.source_blobs, len(SOURCE_BLOBS))
             and all(_literal(x, y) for x, y in zip(e.source_blobs, SOURCE_BLOBS))
-            and _literal(e.plan_sha256, PLAN_SHA256) and _hex(e.artifact_sha256, 64))
+            and _literal(e.fixture_matrix_sha256, MATRIX_SHA256)
+            and _hex(e.ci_plan_sha256, 64) and e.ci_plan_sha256 != MATRIX_SHA256
+            and _hex(e.artifact_sha256, 64))
 
 
 def _build(b, slot):
