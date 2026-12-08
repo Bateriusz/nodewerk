@@ -1184,6 +1184,11 @@ class Containment:
         self.api=None
         self.unsafe=False
 
+    def launch_image(self, path):
+        _, relative = _volume_name(path, "preflight/image/loaded-python")
+        need(relative.lower().endswith(".exe"), "preflight/image/loaded-python", "path")
+        return path
+
     def spawn(self,argv,directory,env,*,application,capture=False,deny=False):
         need(not self.unsafe and Path(argv[0]).is_absolute() and directory.is_relative_to(self.directory)
              and Path(env["TEMP"])==self.directory and Path(env["TMP"])==self.directory
@@ -1215,9 +1220,7 @@ class Containment:
             for fd,_ in opened:
                 os.set_inheritable(fd,True)
                 inherit.append(api.msvcrt.get_osfhandle(fd))
-            stable_name=application()
-            _,relative=_volume_name(stable_name,"preflight/image/loaded-python")
-            need(relative.lower().endswith(".exe"),"preflight/image/loaded-python","path")
+            stable_name=self.launch_image(application())
             try:
                 process,thread=api.suspended([stable_name,*argv[1:]],directory,env,inherit)
             except OSError as e:

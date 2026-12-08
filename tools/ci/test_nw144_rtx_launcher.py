@@ -6,6 +6,7 @@ import struct
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 import nw144_rtx as collector
 
@@ -31,6 +32,8 @@ def fixture(mode):
         print(json.dumps({"event": event, **fields}), flush=True)
 
     if mode == "hang":
+        sp.Popen([sys.executable, "-c", "import time; time.sleep(20)"], stdin=sp.DEVNULL)
+        Path("descendant-started").touch()
         sys.stdin.read()
         return
     print(f"NODEWERK_SELECTED_ADAPTER_LUID={os.environ['NODEWERK_ADAPTER_LUID']}",
@@ -65,14 +68,18 @@ def self_test():
     for mode in ("good", "software", "fence", "nan", "exit", "hang"):
         with tempfile.TemporaryDirectory(prefix="nw144-selftest-") as directory:
             work = Path(directory)
+            started = time.monotonic()
             try:
                 result = collector.session(
                     [sys.executable, "-B", str(Path(__file__).resolve()), "--fixture", mode],
-                    work, ADAPTER, **({"deadline": {**collector.stock.OPERATION, "startup": 0.5}}
+                    work, ADAPTER, **({"deadline": {**collector.stock.OPERATION, "startup": 2}}
                                      if mode == "hang" else {}))
             except (ValueError, collector.stock.Failure, sp.TimeoutExpired):
                 if mode == "good":
                     raise
+                if mode == "hang":
+                    assert (work / "descendant-started").is_file()
+                    assert time.monotonic() - started < 12, "child retained the capture pipe"
             else:
                 assert mode == "good", f"{mode}: unexpectedly accepted"
                 assert [frame["tick"] for frame in result["frames"]] == [0, 1200]
@@ -88,6 +95,23 @@ def self_test():
             pass
         else:
             raise AssertionError("tampered package accepted")
+    with tempfile.TemporaryDirectory() as directory:
+        bundle = Path(directory)
+        hashes = {}
+        for name in sorted(collector.BUNDLE_FILES):
+            path = bundle / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture")
+            hashes[name] = collector.stock.file_sha(path)
+        manifest = bundle / "manifest.json"
+        manifest.write_text(json.dumps({"commit": "a" * 40, "files": hashes}), encoding="utf-8")
+        assert collector.verify_bundle(bundle) == ("a" * 40, collector.stock.file_sha(manifest))
+        (bundle / "stock-v1.nwp").write_bytes(b"changed")
+        receipt = bundle / "receipt.json"
+        assert not collector.run(bundle, receipt)
+        failure = json.loads(receipt.read_text(encoding="utf-8"))
+        assert failure["status"] == "failed" and failure["stage"] == "bundle"
+        assert (bundle / "receipt.private.json").is_file()
     if os.name == "nt":
         rows = collector.adapters()
         assert rows, "Windows DXGI enumeration produced no adapter"

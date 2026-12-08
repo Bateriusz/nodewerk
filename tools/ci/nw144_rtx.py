@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess as sp
 import sys
@@ -24,8 +25,11 @@ from hardware_evidence_host import (evaluate_physical_virtualization_probe,
                                     parse_pci_hex, run_windows_text,
                                     windows_virtualization_probe)
 
+from hardware_evidence_devices import PHYSICAL_DEVICE_TIERS
+
 PREVIEW = "0597113727259ad9b0cc2c76a997c2f4cba24fb7d336ab54c27f50c71880f524"
-PCI = (0x10DE, 0x2C05)
+DEVICE = PHYSICAL_DEVICE_TIERS["desktop_blackwell_representative"]
+PCI = (DEVICE["vendor_id"], DEVICE["device_id"])
 FORMAT = "nw144-stock-v1-rtx-feasibility-v1"
 
 
@@ -101,7 +105,8 @@ def pinned_adapter(rows):
 
 
 def physical_host(adapter):
-    if not evaluate_physical_virtualization_probe(windows_virtualization_probe())["valid"]:
+    virtualization = windows_virtualization_probe()
+    if not evaluate_physical_virtualization_probe(virtualization)["valid"]:
         raise ValueError("physical Windows host identity did not qualify")
     windows = Path(os.environ["SystemRoot"])
     candidates = [windows / "System32/nvidia-smi.exe",
@@ -117,18 +122,43 @@ def physical_host(adapter):
     matches = [gpu for gpu in root.findall("./gpu")
                if parse_pci_hex(gpu.findtext("pci/pci_device_id")) == device_id
                and parse_pci_hex(gpu.findtext("pci/pci_sub_system_id")) == adapter["subsystem"]]
-    if len(matches) != 1 or matches[0].findtext("gpu_virtualization_mode/virtualization_mode") != "None":
+    if len(matches) != 1:
         raise ValueError("NVIDIA physical PCI identity did not qualify")
-    ps = windows / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    controllers = run_windows_text([ps, "-NoProfile", "-NonInteractive", "-Command",
-        "Get-CimInstance Win32_VideoController | ForEach-Object {$_.PNPDeviceID}"], check=True).stdout
-    expected = re.compile(r"PCI\\VEN_10DE&DEV_2C05&SUBSYS_%08X(?:&|\\)" % adapter["subsystem"], re.I)
-    if sum(expected.match(line.strip()) is not None for line in controllers.splitlines()) != 1:
-        raise ValueError("Windows PCI identity did not qualify")
-    driver = root.findtext("driver_version") or ""
-    if not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}", driver):
-        raise ValueError("NVIDIA driver version did not qualify")
-    return {"nvidia_driver_version": driver, "windows_build": sys.getwindowsversion().build}
+    if not matches[0].findtext("gpu_virtualization_mode/virtualization_mode", "").strip().casefold() == "none":
+        raise ValueError("NVIDIA GPU virtualization mode did not qualify")
+    with tempfile.TemporaryDirectory(prefix="nw144-dxdiag-") as directory:
+        path = Path(directory) / "display.xml"
+        run_windows_text([windows / "System32/dxdiag.exe", "/whql:off", "/x", path],
+                         timeout=60, check=True)
+        if path.stat().st_size > 8_000_000:
+            raise ValueError("Windows display telemetry exceeded limits")
+        display = ET.parse(path)
+    fields = ("VendorID", "DeviceID", "SubSysID", "DriverVersion", "DriverModel")
+    windows_rows = []
+    for row in display.findall("./DisplayDevices/DisplayDevice"):
+        try:
+            values = tuple(parse_pci_hex(row.findtext(key)) for key in fields[:3])
+        except ValueError:
+            continue
+        if values == (*PCI, adapter["subsystem"]):
+            windows_rows.append({key: (row.findtext(key) or "").strip() for key in fields})
+    driver_ids = {(row["DriverVersion"], row["DriverModel"]) for row in windows_rows}
+    if len(driver_ids) != 1:
+        raise ValueError("Windows PCI/driver identity did not qualify")
+    windows_driver, wddm = next(iter(driver_ids))
+    nvidia_driver = (root.findtext("driver_version") or "").strip()
+    if (not re.fullmatch(r"WDDM [0-9]+\.[0-9]+", wddm)
+            or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){3}", windows_driver)
+            or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{2}", nvidia_driver)):
+        raise ValueError("Windows/NVIDIA driver evidence did not qualify")
+    # Windows encodes the public NVIDIA version in the final five digits.
+    _, _, branch, build = map(int, windows_driver.split("."))
+    release = (branch % 10) * 10000 + build
+    if build >= 10000 or f"{release // 100}.{release % 100:02d}" != nvidia_driver:
+        raise ValueError("Windows and NVIDIA driver versions differ")
+    return ({"nvidia_driver_version": nvidia_driver, "driver_version": windows_driver,
+             "wddm": wddm, "windows_build": sys.getwindowsversion().build},
+            {"virtualization": virtualization, "nvidia_smi_xml": nvidia, "display": windows_rows})
 
 
 def pinned_file(path, digest):
@@ -155,18 +185,33 @@ def observed_identity(row, adapter):
     return {"driver_version": driver, "windows_build": build}
 
 
-def session(command, work, adapter, *, deadline=stock.OPERATION):
+class LocalContainment(stock.Containment):
+    """The owner route launches an explicit path from private local staging."""
+    def launch_image(self, path):
+        image = Path(path)
+        if not image.is_absolute() or image.suffix.lower() != ".exe" or image.is_symlink():
+            raise ValueError("invalid private executable path")
+        return str(image)
+
+
+def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
     capture = work / "frames"
     capture.mkdir()
     stats = work / "stats.json"
     luid = stock.luid(adapter)
     env = {**os.environ, "NODEWERK_ADAPTER_LUID": luid}
     args = [*command, "--session", "--width", str(stock.WIDTH), "--height", str(stock.HEIGHT),
-            "--capture-dir", str(capture), "--stats-json", str(stats)]
+            "--capture-dir", capture.name, "--stats-json", stats.name]
     start = time.monotonic()
-    proc = sp.Popen(args, cwd=work, env=env, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
-                    creationflags=getattr(sp, "CREATE_NO_WINDOW", 0))
+    windows = os.name == "nt"
+    if windows:
+        env.update(TEMP=str(work), TMP=str(work))
+        proc = LocalContainment(work).spawn(args, work, env, application=lambda: args[0], capture=True)
+    else:
+        proc = sp.Popen(args, cwd=work, env=env, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                        start_new_session=True)
     out = err = None
+    qualified = False
     try:
         out = stock.PipeReader(proc.stdout, stock.MAX_EVENT)
         err = stock.PipeReader(proc.stderr, stock.MAX_EVENT)
@@ -176,6 +221,8 @@ def session(command, work, adapter, *, deadline=stock.OPERATION):
         if time.monotonic() > end or ready.get("event") != "ready" or not mark or mark[1].decode().upper() != luid:
             raise ValueError("preview startup or selected LUID did not qualify")
         identity = observed_identity(ready, adapter)
+        if private is not None:
+            private.update(marker=mark[0].decode("ascii").strip(), ready=ready, renders=[])
         reads = []
 
         def send(message):
@@ -202,6 +249,8 @@ def session(command, work, adapter, *, deadline=stock.OPERATION):
             if set(capture.iterdir()) != {frame}:
                 raise ValueError("unexpected preview frame inventory")
             reads.append({"tick": tick, "fence_retired": True, **stock.scan_frame(frame)})
+            if private is not None:
+                private["renders"].append({"ack": report, "stats": row})
             frame.unlink()
             stats.unlink()
             if time.monotonic() > end:
@@ -219,42 +268,97 @@ def session(command, work, adapter, *, deadline=stock.OPERATION):
                 or err.line("retire", end - time.monotonic()) != b""
                 or time.monotonic() > end):
             raise ValueError("preview did not retire cleanly")
+        if private is not None:
+            private["shutdown"] = quit_ack
+        qualified = True
         return {"adapter": {**adapter, **identity, "software": False}, "frames": reads,
                 "retirement": {"fence_retired": True, "exit_code": 0}}
     finally:
-        for reader in (out, err):
-            if reader is not None:
-                reader.cancel()
-        if proc.poll() is None:
-            proc.kill()
+        if windows:
+            proc.finish(force=not qualified, readers=(out, err))
+        else:
+            if not qualified:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             proc.wait(timeout=5)
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            pipe.close()
+            if not stock._close_streams((out, err), (proc.stdin, proc.stdout, proc.stderr)):
+                raise ValueError("preview pipe cleanup did not complete")
+
+BUNDLE_FILES = frozenset({
+    "stock-v1.nwp", "nodewerk-studio-preview.exe", "tools/ci/nw144_rtx.py",
+    "tools/ci/nw144_stock_warp.py", "tools/ci/run-nw144-rtx.ps1",
+    "tools/hardware_evidence_host.py", "tools/hardware_evidence_devices.py",
+})
 
 
-def run(bundle, receipt):
+def verify_bundle(bundle):
+    path = bundle / "manifest.json"
+    if not path.is_file() or path.is_symlink() or path.stat().st_size > stock.MAX_EVENT:
+        raise ValueError("invalid bundle manifest")
+    raw = path.read_bytes()
+    manifest = stock.bounded_json(raw, stock.MAX_EVENT)
+    if (not isinstance(manifest, dict) or set(manifest) != {"commit", "files"}
+            or not re.fullmatch(r"[a-f0-9]{40}", str(manifest["commit"]))
+            or not isinstance(manifest["files"], dict) or manifest["files"].keys() != BUNDLE_FILES):
+        raise ValueError("invalid bundle manifest inventory")
+    for name, digest in manifest["files"].items():
+        if not stock.valid_sha(digest):
+            raise ValueError("invalid bundle manifest hash")
+        pinned_file(bundle / name, digest)
+    return manifest["commit"], stock.sha(raw)
+
+
+def sample(bundle, private, outcome):
+    commit, manifest = verify_bundle(bundle)
+    outcome.update(collector_commit=commit, manifest_sha256=manifest)
     executable, package = bundle / "nodewerk-studio-preview.exe", bundle / "stock-v1.nwp"
     pinned_file(executable, PREVIEW)
     pinned_file(package, stock.WIN_PACKAGE_SHA)
+    outcome["stage"] = "hardware_identity"
     adapter = pinned_adapter(adapters())
-    host = physical_host(adapter)
+    host, physical = physical_host(adapter)
+    private["physical"] = physical
+    outcome["stage"] = "capture"
     with tempfile.TemporaryDirectory(prefix="nw144-rtx-") as directory:
-        work = Path(directory)
+        work = Path(directory).resolve()
         preview, payload = work / executable.name, work / package.name
         shutil.copyfile(executable, preview)
         shutil.copyfile(package, payload)
         pinned_file(preview, PREVIEW)
         pinned_file(payload, stock.WIN_PACKAGE_SHA)
-        observation = session([str(preview), "--package", str(payload)], work, adapter)
+        observation = session([str(preview), "--package", payload.name], work, adapter, private=private)
         pinned_file(preview, PREVIEW)
         pinned_file(payload, stock.WIN_PACKAGE_SHA)
-    if observation["adapter"]["windows_build"] != host["windows_build"]:
-        raise ValueError("preview and host Windows builds differ")
+    if any(observation["adapter"][key] != host[key] for key in ("windows_build", "driver_version")):
+        raise ValueError("preview and host Windows/driver identities differ")
+    outcome.update(stage="complete", status="passed", host=host, **observation)
+
+
+def run(bundle, receipt):
+    private_path = receipt.with_name(receipt.stem + ".private.json")
+    if receipt.exists() or private_path.exists():
+        raise ValueError("receipt or private evidence already exists")
+    private = {}
+    outcome = {"format": FORMAT, "artifact_id": 16127509010, "preview_sha256": PREVIEW,
+               "package_sha256": stock.WIN_PACKAGE_SHA, "stage": "bundle", "status": "failed"}
     with receipt.open("x", encoding="utf-8") as output:
-        json.dump({"format": FORMAT, "artifact_id": 16127509010, "preview_sha256": PREVIEW,
-                   "package_sha256": stock.WIN_PACKAGE_SHA, "host": host, **observation},
-                  output, indent=2)
-        output.write("\n")
+        try:
+            with private_path.open("x", encoding="utf-8") as raw:
+                try:
+                    sample(bundle, private, outcome)
+                except (ValueError, KeyError, OSError, sp.SubprocessError,
+                        stock.Failure, ET.ParseError) as error:
+                    private["error"] = str(error)
+                    outcome["reason"] = (f"{error.stage}/{error.code}"
+                                         if isinstance(error, stock.Failure) else type(error).__name__)
+                json.dump(private, raw, indent=2)
+                raw.write("\n")
+        finally:
+            json.dump(outcome, output, indent=2)
+            output.write("\n")
+    return outcome["status"] == "passed"
 
 
 if __name__ == "__main__":
@@ -263,6 +367,7 @@ if __name__ == "__main__":
     parser.add_argument("--receipt", type=Path, required=True)
     args = parser.parse_args()
     try:
-        run(args.bundle.resolve(strict=True), args.receipt)
-    except (ValueError, OSError, sp.SubprocessError, stock.Failure, ET.ParseError) as error:
+        if not run(args.bundle.resolve(strict=True), args.receipt):
+            sys.exit("NW-144 capture failed. See the sanitized receipt for the failing stage.")
+    except (ValueError, OSError) as error:
         sys.exit(f"NW-144 capture failed: {error}")
