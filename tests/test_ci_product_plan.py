@@ -1048,7 +1048,8 @@ def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
     assert "wait_oracle.py canonical" in authoring
     for name, lane in (("windows-authoring",authoring),("windows-film",film)):
         assert "wait_oracle.py release-template" in lane and "release_inputs.py install" in lane
-        assert lane.split("runs-on:")[0].count("    - ")==1
+        deps=("plan","cpu-reference") if name=="windows-film" else ("plan",)
+        assert tuple(re.findall(r"(?m)^    - ([a-z-]+)$",lane.split("runs-on:")[0]))==deps
         assert "    - "+name in block("ci-verdict")
         assert "receipt --job "+name in lane
     full=plan(["tools/ci/product_plan.py"])
@@ -1137,3 +1138,193 @@ def test_derived_target_rejects_tracked_graph_shadow(tmp_path):
     git("add",".");git("commit","-qm","shadow derived graph")
     with pytest.raises(ValueError,match="derived graph"):
         select([],tmp_path)
+
+
+def _cpu_transfer_workflow_step(job, name):
+    """Execute the actual workflow implementation, not a second verifier."""
+    import textwrap
+    text=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    block=text.split("\n  "+job+":\n",1)[1]
+    step=block.split("\n    - name: "+name+"\n",1)[1].split("\n    - ",1)[0]
+    return compile(textwrap.dedent(step.split("python - <<'PY'\n",1)[1].split("        PY",1)[0]),
+                   f"<{job}:{name}>","exec")
+
+
+def _cpu_transfer_fixture(tmp_path,monkeypatch,trigger="pull_request"):
+    import hashlib
+    import io
+    import struct
+    import zipfile
+    import cpu_reference
+    source,tree="a"*40,"b"*40
+    controller="c"*40 if trigger=="workflow_dispatch" else source
+    head_sha="d"*40 if trigger=="pull_request" else controller
+    head_repo=84 if trigger=="pull_request" else 42
+    p=pp.make(trigger,[".github/workflows/ci.yml"] if trigger=="pull_request" else [],
+              source,tree,"e"*40 if trigger=="pull_request" else None,
+              "film-small" if trigger=="workflow_dispatch" else "none")
+    event={"repository":{"id":42}}
+    if trigger=="pull_request":
+        event["pull_request"]={"head":{"sha":head_sha,"repo":{"id":head_repo}}}
+    else:
+        event["inputs"]={"source":source,"profile":"film-small"}
+    run_id=9007199254740993
+    artifact_id=9007199254740995  # Deliberately above a JSON/JS safe integer.
+    monkeypatch.chdir(tmp_path)
+    event_path=tmp_path/"event.json"; event_path.write_text(json.dumps(event))
+    fixture=Path("fixtures/nw13/hotel_corridor.production.json")
+    fixture.parent.mkdir(parents=True)
+    fixture.write_text(json.dumps({"rendering":{"width":1,"height":1},"fixed_ticks":[7]}))
+    staging=Path("producer"); staging.mkdir()
+    pixels=struct.pack("<4d",.125,.25,.5,1.0)
+    monkeypatch.setattr(cpu_reference.nw08_editor,"emit_graph_text",lambda graph:graph)
+    graph="fixed test graph"
+    row={"file":"frame-7.f64le","sha256":hashlib.sha256(pixels).hexdigest(),
+         "tick":7,"size":[1,1],"graph":cpu_reference.key(graph,7,(1,1))[0]}
+    (staging/row["file"]).write_bytes(pixels)
+    (staging/"oracle.json").write_text(json.dumps({"revision":source,"frames":[row],"format":"graph-cpu-f64le-v1"}))
+    record=payload.bind(staging,p,"cpu-oracle")
+    seal=pp.digest(record)
+    (staging/"ci-payload.json").write_text(json.dumps(record))
+    def archive(extra=None, replace=None):
+        output=io.BytesIO()
+        with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED) as z:
+            for file in sorted(staging.iterdir()):
+                data=file.read_bytes() if replace is None or replace[0]!=file.name else replace[1]
+                z.writestr(file.name,data)
+            if extra is not None:z.writestr(extra,b"not a selected frame")
+        return output.getvalue()
+    raw=archive()
+    sha=hashlib.sha256(raw).hexdigest()
+    outputs=tmp_path/"step-output"
+    env={"PLAN":json.dumps(p),"ORACLE_ID":str(artifact_id),"ORACLE_SEAL":seal,"ARCHIVE_SHA":sha,
+         "GITHUB_OUTPUT":str(outputs),"GITHUB_RUN_ID":str(run_id),"GITHUB_RUN_ATTEMPT":"1",
+         "GITHUB_EVENT_PATH":str(event_path),"GITHUB_EVENT_NAME":trigger,"GITHUB_SHA":controller,
+         "GITHUB_REPOSITORY":"owner/project","GITHUB_REPOSITORY_ID":"42","GH_TOKEN":"fixture-read-token",
+         "CPU_RESULT":"success"}
+    with monkeypatch.context() as m:
+        for k,v in env.items():m.setenv(k,v)
+        exec(_cpu_transfer_workflow_step("cpu-reference","Record typed CPU oracle transfer"),{})
+    env["CPU_TRANSFER"]=outputs.read_text().split("=",1)[1].strip()
+    transfer=json.loads(env["CPU_TRANSFER"])
+    assert transfer["run"]==str(run_id) and transfer["artifact"]==str(artifact_id)
+    assert transfer["source"]==source and all(type(v) is str for v in transfer.values())
+    metadata={"id":artifact_id,"expired":False,"name":f"cpu-oracle-1-{p['id']}-{seal}",
+              "digest":"sha256:"+sha,"size_in_bytes":len(raw),
+              "workflow_run":{"id":run_id,"head_repository_id":head_repo,"repository_id":42,
+                              "head_sha":head_sha}}
+    consumer={}
+    exec(_cpu_transfer_workflow_step("windows-film","Authenticate exact same-attempt CPU oracle archive by ID"),consumer)
+    def opener(meta,body):
+        class Service:
+            calls=[]
+            def open(self,req,timeout):
+                assert req.unredirected_hdrs.get("Authorization")=="Bearer fixture-read-token"
+                assert not req.headers.get("Authorization")
+                assert 0<timeout<=20
+                self.calls.append(req.full_url)
+                if req.full_url.endswith("/zip"):return io.BytesIO(body)
+                return io.BytesIO(json.dumps(meta).encode())
+        return Service()
+    return consumer,env,transfer,metadata,raw,archive,opener,p,record,graph
+
+
+@pytest.mark.parametrize("event",("pull_request","workflow_dispatch"))
+def test_cpu_transfer_actual_blocks_preserve_exact_head_and_historical_source(tmp_path,monkeypatch,event):
+    from urllib.request import Request
+    import cpu_reference
+    f,env,transfer,meta,raw,_,opener,p,record,graph=_cpu_transfer_fixture(tmp_path,monkeypatch,event)
+    # None of this consumes a display name or a jobs listing. Both live
+    # representations can accompany the same exact typed output.
+    captured_literal="Ready cpu-oracle ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_oracle.outputs.artifact-id }} ${{ steps.oracle.outputs.digest }}"
+    captured_expanded=f"Ready cpu-oracle {transfer['plan']} {transfer['artifact']} {transfer['seal']}"
+    for marker in (captured_literal,captured_expanded):
+        assert f["verify_transfer"]({**env,"DIAGNOSTIC_MARKER":marker})[0]==transfer
+    assert meta["workflow_run"]["head_sha"]!=transfer["source"]
+    service=opener(meta,raw)
+    assert f["fetch"](env,service)==transfer
+    assert service.calls==[f"https://api.github.com/repos/owner/project/actions/artifacts/{transfer['artifact']}",
+                           f"https://api.github.com/repos/owner/project/actions/artifacts/{transfer['artifact']}/zip"]
+    path=Path("build/cpu-oracle")
+    assert payload.bind(path,p,"cpu-oracle")==record
+    assert json.loads((path/"ci-payload.json").read_bytes())==record
+    assert [list(frame) for frame in cpu_reference.load(path,graph,[7],[1,1],p["revision"]).values()]==[[.125,.25,.5,1.0]]
+    (path/"frame-7.f64le").write_bytes(b"changed")
+    assert pp.digest(payload.bind(path,p,"cpu-oracle"))!=transfer["seal"]
+    with pytest.raises(ValueError,match="CPU pixels corrupt"):
+        cpu_reference.load(path,graph,[7],[1,1],p["revision"])
+    with pytest.raises(ValueError,match="destination is not fresh"):f["fetch"](env,opener(meta,raw))
+    redirect=f["HTTPSArchiveRedirect"]()
+    req=Request(service.calls[-1]);req.add_unredirected_header("Authorization","Bearer fixture-read-token")
+    redirected=redirect.redirect_request(req,None,302,"",{},"https://store.example.invalid/exact")
+    assert not redirected.has_header("Authorization")
+    with pytest.raises(ValueError,match="redirect"):
+        redirect.redirect_request(req,None,302,"",{},"http://store.example.invalid/exact")
+
+
+def test_cpu_transfer_rejects_stale_failed_and_ambiguous_producers_before_io(tmp_path,monkeypatch):
+    f,env,transfer,meta,raw,_,opener,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    service=opener(meta,raw)
+    for result in ("failure","cancelled","skipped",""):
+        with pytest.raises(ValueError,match="successful CPU producer"):
+            f["fetch"]({**env,"CPU_RESULT":result},service)
+    for key,value in (("role","gpu"),("version","2"),("plan","1"*64),("source","2"*40),
+                      ("tree","2"*40),("run","2"),("attempt","2"),("artifact","05"),
+                      ("artifact",1),("seal","X"*64),("archive_sha256","lost")):
+        with pytest.raises(ValueError):f["fetch"]({**env,"CPU_TRANSFER":json.dumps({**transfer,key:value})},service)
+    with pytest.raises(ValueError,match="failed-only retry"):
+        f["fetch"]({**env,"GITHUB_RUN_ATTEMPT":"2"},service)
+    with pytest.raises(ValueError,match="ambiguous"):
+        f["fetch"]({**env,"CPU_TRANSFER":env["CPU_TRANSFER"][:-1]+',"attempt":"2"}'},service)
+    with pytest.raises((ValueError,TypeError)):
+        f["fetch"]({**env,"CPU_TRANSFER":""},service)
+    assert not service.calls and not Path("build").exists()
+
+
+def test_cpu_transfer_rejects_invalid_service_identity_and_corrupt_or_unconfined_zip(tmp_path,monkeypatch):
+    import hashlib
+    f,env,transfer,meta,raw,archive,opener,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    for field,value in (("id",1),("expired",True),("name","unrelated"),("digest","sha256:"+"b"*64)):
+        service=opener({**meta,field:value},raw)
+        with pytest.raises(ValueError,match="service identity"):f["fetch"](env,service)
+        assert len(service.calls)==1
+    for field,value in (("id",1),("repository_id",3),("head_repository_id",42),("head_sha",transfer["source"])):
+        service=opener({**meta,"workflow_run":{**meta["workflow_run"],field:value}},raw)
+        with pytest.raises(ValueError,match="service identity"):f["fetch"](env,service)
+        assert len(service.calls)==1
+    for bad,match in ((raw[:-1],"truncated"),(raw+b"a","excess"),(bytes([raw[0]^1])+raw[1:],"ZIP digest")):
+        with pytest.raises(ValueError,match=match):f["fetch"](env,opener(meta,bad))
+    for bad in (archive(extra="../outside.json"),archive(extra="frame-8.f64le"),
+                archive(replace=("frame-7.f64le",b"not one RGBA sample"))):
+        sha=hashlib.sha256(bad).hexdigest()
+        changed={**env,"CPU_TRANSFER":json.dumps({**transfer,"archive_sha256":sha})}
+        service=opener({**meta,"digest":"sha256:"+sha,"size_in_bytes":len(bad)},bad)
+        with pytest.raises(ValueError,match="unexpected CPU oracle archive members"):
+            f["fetch"](changed,service)
+    assert not Path("build/cpu-oracle").exists() and not Path("outside.json").exists()
+
+
+def test_cpu_transfer_adds_only_the_existing_film_dependency_and_keeps_verdict():
+    text=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    def block(job):
+        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",text.split("\n  "+job+":\n",1)[1],maxsplit=1)[0]
+    assert block("windows-film").split("if:",1)[0]=="    needs:\n    - plan\n    - cpu-reference\n    "
+    assert "needs.cpu-reference.result == 'success'" in block("windows-film")
+    film=block("windows-film")
+    assert film.index("Authenticate exact same-attempt CPU oracle archive by ID")<film.index("./.github/actions/windows-build")
+    assert "payload.py verify cpu-oracle" in film and "NW_CI_CPU_REFERENCE: build/cpu-oracle" in film
+    assert "wait_oracle.py\n" not in film and "wait_oracle.py local-capability-probe" in film
+    assert "if: always()" in block("ci-verdict") and "    - cpu-reference\n" in block("ci-verdict")
+    for p in (plan([".github/workflows/ci.yml"]),plan([],event="schedule"),
+              plan([],event="workflow_dispatch",profile="film-small"),
+              plan(["docs/architecture/contract.md"]),
+              plan(["fixtures/nw14/hotel_corridor.production.json"]),
+              plan([],event="workflow_dispatch",profile="film-inspection"),
+              plan(["src/player/package_player.cpp","fixtures/nw14/hotel_corridor.production.json"])):
+        assert p["jobs"]["cpu-reference"]==p["jobs"]["windows-film"]
+        if p["jobs"]["cpu-reference"]:
+            needs=states(p)
+            needs["cpu-reference"]["result"]="failure"
+            needs["windows-film"]["result"]="skipped"
+            with pytest.raises(ValueError,match="cpu-reference: required=True, actual=failure"):
+                pp.verdict(p,needs)
