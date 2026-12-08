@@ -558,9 +558,9 @@ strokes, not the legacy Font3D outline or font file. Its source instance
 passes from 9106 through the animated 9115 and **outer** translation
 9129, giving the source anchor `(-32, -11.125, -40t)` at local source
 time `t`. Surrounding street/facade volumes and point lighting use
-stock proxies for separate roles under 9050. Other breaking pieces,
-including the separately reachable directional branches under 9966
-and 9097 near the wordmark, are not represented. The parent executes a
+stock proxies for separate roles under 9050. The independent 9097 ground
+lift is described below; the other directional branch under 9966 is still
+absent. The parent executes a
 separate post event 10524 → 10523 → 10522 (Color Correction 10521 and
 Glare 10518). No substitute grade, glare, native shake, procedural source
 texture, original asset or new engine/CI behavior is added by this cue.
@@ -571,6 +571,58 @@ duration. This is source/operator and stock authoring evidence, not
 matched original frames, native playback, sound or visual acceptance.
 The following enabled source shot is 9991 [1136,1184) with a different
 render-to-target path; the parallel camera 11446 is disabled.
+
+### Directional ground lift in the same 9056 shot
+
+The local ground uses a different clock and geometry from both the wordmark
+and the radial wall. From 9056 the enabled input route is 9054 → 9050 →
+9044 (load) → 9138 (store) → 9137 → 9129 → 9120 (load) → 9133
+(store) → 9124 → 9116 → 9107 → 9100 → **Explode 9097**. The input is Grid
+9087 (one retained side, 40×16 subdivisions), Transform 9088 (24×48
+footprint, half turn about X, Z offset +8), TransformEx 9090 (UV0 to UV0,
+not another position transform), and mesh converter 9092. The two outer
+placements 9116 and 9129 sum to (−36, −11, −14) in source units.
+
+Node IDs and parameters refer to the [pinned author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k).
+At normalized cue progress `u`, local event time is `t = .125 + .625u`.
+Scene 9107 loads that time, multiplies by 2 and adds .25 before storing it
+as the child clock. In 9097's local coordinates the launch direction is −Z
+from (0,0,8), with vector (0,0,−8), front radius 4 and distance factor .125.
+For a point on the grid, let `q = abs(x)`. The release time is
+`(8−z)/8 − sqrt(16−q²)/8` inside the radius (`q < 4`), or
+`(8−z)/8 + .125(q−4)` outside. With
+`tau = max(0, 2t + .25 − release)`, the flipped normal and gravity
+give `dy = −4tau + 16tau²`; compare the [directional delay and kinetic
+initializer](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genminmesh.cpp#L3802-L3877).
+This is not 11158's radial delay.
+
+The neutral stock study covers **one quadrant**: x from 0 to 12 and z from
+−16 to 8. Three columns and six rows of shallow, slightly separated concrete
+plates sample that whole quadrant; they are not 18 original faces. Each
+`directional9097_r*_c*` has its own editable position track. A held key at
+release and linear keys through the flight approximate the quadratic path.
+The other quadrants, source per-face random velocity/rotation and original
+material are not reproduced. The wordmark, the radial wall, the camera and
+the existing timing are unchanged. This adds neither an extra cue nor new
+engine behavior.
+
+**Local evidence on the authored study:** across 129 instants per plate
+(2,322 comparisons), maximum vertical residual against the represented
+trajectory was 0.00214 Nodewerk units. Substituting unremapped cue time, a
+radial front or no motion each failed. At eight instants, 64 wordmark and
+40 radial-wall FHD CPU color/depth samples selected on the unchanged study
+were identical after the edit. Near the end of the shot, candidate rays also
+first hit the rising plates. These are point witnesses, not a full-frame
+comparison. The cue's modeled admission work changes from 133,181 to
+142,865 (+7.27%); that is not a GPU time or FPS measurement.
+
+The 16-cue development export retains the same program order, role count
+and audio. One-based shader slots 46 (main) and 47 (prepare) change; slot
+48 (refit), the first fifteen cue programs, and the final composer do not.
+All 17 graphs saved and reopened with the same Studio semantic digests.
+Studio and the CLI exported identical NWP bytes from those same resaved
+files. These checks do **not** establish native execution, original-image
+fidelity, a physical RTX result, or completion of the full remake.
 
 ## Remaining source groups and a production route
 
@@ -590,7 +642,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout: base lens, intact translating wordmark and stock directional slab motion. Legacy texture, light, grade, glare and capture proof open. |
-| [1088,1136) | Source-remapped base camera and reachable radial wall study added; original texture, companion explosion paths, post and capture proof open. |
+| [1088,1136) | Source-remapped base camera, radial wall study and one quadrant of directional ground lift; the other plates/branches, original texture, post and capture proof remain open. |
 | [1136,1248) | Render-to-target roses, bridge and tumble. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
