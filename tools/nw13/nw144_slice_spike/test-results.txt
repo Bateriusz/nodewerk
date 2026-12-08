@@ -1,0 +1,49 @@
+test_100_random_renumberings_and_semantic_mutations (test_nw144_slice_spike.StrictSliceTest.test_100_random_renumberings_and_semantic_mutations) ... ok
+test_absent_required_metadata (test_nw144_slice_spike.StrictSliceTest.test_absent_required_metadata) ... ok
+test_all_rgb_permutations (test_nw144_slice_spike.StrictSliceTest.test_all_rgb_permutations) ... ok
+test_bad_legacy_label_is_not_ignored (test_nw144_slice_spike.StrictSliceTest.test_bad_legacy_label_is_not_ignored) ... ok
+test_branch_reachability (test_nw144_slice_spike.StrictSliceTest.test_branch_reachability) ... ok
+test_call_argument (test_nw144_slice_spike.StrictSliceTest.test_call_argument) ... ok
+test_clip (test_nw144_slice_spike.StrictSliceTest.test_clip) ... ok
+test_clip_operand (test_nw144_slice_spike.StrictSliceTest.test_clip_operand) ... ok
+test_diag_cannot_repeat_color (test_nw144_slice_spike.StrictSliceTest.test_diag_cannot_repeat_color) ... ok
+test_diagnostic_only_value (test_nw144_slice_spike.StrictSliceTest.test_diagnostic_only_value) ... ok
+test_endpoint_swizzle (test_nw144_slice_spike.StrictSliceTest.test_endpoint_swizzle) ... ok
+test_exact_anchor (test_nw144_slice_spike.StrictSliceTest.test_exact_anchor) ... ok
+test_explicit_block_spelling (test_nw144_slice_spike.StrictSliceTest.test_explicit_block_spelling) ... ok
+test_fp_constant (test_nw144_slice_spike.StrictSliceTest.test_fp_constant) ... ok
+test_fp_flag (test_nw144_slice_spike.StrictSliceTest.test_fp_flag) ... ok
+test_hit_coordinate (test_nw144_slice_spike.StrictSliceTest.test_hit_coordinate) ... ok
+test_literal_git_bytes_not_normalized (test_nw144_slice_spike.StrictSliceTest.test_literal_git_bytes_not_normalized) ... ok
+test_live_chart_index (test_nw144_slice_spike.StrictSliceTest.test_live_chart_index) ... ok
+test_loaded_byte_address (test_nw144_slice_spike.StrictSliceTest.test_loaded_byte_address) ... ok
+test_map_cannot_drop_rgb (test_nw144_slice_spike.StrictSliceTest.test_map_cannot_drop_rgb) ... ok
+test_missing_expected_witness (test_nw144_slice_spike.StrictSliceTest.test_missing_expected_witness) ... ok
+test_noop_observer (test_nw144_slice_spike.StrictSliceTest.test_noop_observer) ... ok
+test_numbered_renaming_including_forward_edges (test_nw144_slice_spike.StrictSliceTest.test_numbered_renaming_including_forward_edges) ... ok
+test_phi_edge (test_nw144_slice_spike.StrictSliceTest.test_phi_edge) ... ok
+test_quoted_mangled_helper (test_nw144_slice_spike.StrictSliceTest.test_quoted_mangled_helper) ... ok
+test_quoted_text_is_not_renamed_or_stripped (test_nw144_slice_spike.StrictSliceTest.test_quoted_text_is_not_renamed_or_stripped) ... ok
+test_reserved_canonical_marker (test_nw144_slice_spike.StrictSliceTest.test_reserved_canonical_marker) ... ok
+test_resource_binding (test_nw144_slice_spike.StrictSliceTest.test_resource_binding) ... ok
+test_resource_metadata (test_nw144_slice_spike.StrictSliceTest.test_resource_metadata) ... ok
+test_second_sink (test_nw144_slice_spike.StrictSliceTest.test_second_sink) ... ok
+test_self (test_nw144_slice_spike.StrictSliceTest.test_self) ... ok
+test_store_address (test_nw144_slice_spike.StrictSliceTest.test_store_address) ... ok
+test_tap_index (test_nw144_slice_spike.StrictSliceTest.test_tap_index) ... ok
+test_terminal_rgb_bitcasts_not_general_reordering (test_nw144_slice_spike.StrictSliceTest.test_terminal_rgb_bitcasts_not_general_reordering) ... ok
+test_terminal_rgb_bitcasts_opt_in (test_nw144_slice_spike.StrictSliceTest.test_terminal_rgb_bitcasts_opt_in) ... ok
+test_terminal_rgb_bitcasts_preserve_arithmetic_and_control (test_nw144_slice_spike.StrictSliceTest.test_terminal_rgb_bitcasts_preserve_arithmetic_and_control) ... ok
+test_terminal_rgb_bitcasts_reject_non_rgb_use (test_nw144_slice_spike.StrictSliceTest.test_terminal_rgb_bitcasts_reject_non_rgb_use) ... ok
+test_terminal_rgb_bitcasts_reject_wrong_input (test_nw144_slice_spike.StrictSliceTest.test_terminal_rgb_bitcasts_reject_wrong_input) ... ok
+test_terminal_rgb_bitcasts_reject_wrong_map (test_nw144_slice_spike.StrictSliceTest.test_terminal_rgb_bitcasts_reject_wrong_map) ... ok
+test_tone_operation (test_nw144_slice_spike.StrictSliceTest.test_tone_operation) ... ok
+test_unknown_sink (test_nw144_slice_spike.StrictSliceTest.test_unknown_sink) ... ok
+test_unsupported_store_mask (test_nw144_slice_spike.StrictSliceTest.test_unsupported_store_mask) ... ok
+test_winner_helper (test_nw144_slice_spike.StrictSliceTest.test_winner_helper) ... ok
+test_wrong_expected_witness (test_nw144_slice_spike.StrictSliceTest.test_wrong_expected_witness) ... ok
+
+----------------------------------------------------------------------
+Ran 44 tests in 0.467s
+
+OK

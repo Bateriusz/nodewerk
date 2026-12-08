@@ -1,0 +1,82 @@
+{
+  "benchmarks/nw13/nw144-slice-calibration/NW144-results-95a871a0cfee.zip": {
+    "blob": "7af383c81eddeb3c817e1df0fbf72628f22e3b10",
+    "sha256": "75edc9eb4bde67463524f9f167ed769774973f86e10f5d4e189294406e8b65d9",
+    "size": 4897
+  },
+  "benchmarks/nw13/nw144-slice-calibration/NW144-results.zip": {
+    "blob": "900459548fb0c2ccf02b3336e23d058e81c1b175",
+    "sha256": "3d9b906dec50395016bc41fa048aec9d287f8528db909493164341cef2b169b7",
+    "size": 133777
+  },
+  "benchmarks/nw13/nw144-slice-calibration/NW144_DXIL_slice_spike.zip": {
+    "blob": "ed054cd98a1991accddcad95b55c5755c33a9394",
+    "sha256": "d54231e0e3cdf0a4e788e10e862d243477c7eb913f2c55738793774869d7f632",
+    "size": 19253
+  },
+  "benchmarks/nw13/nw144-slice-calibration/author-replay.json": {
+    "blob": "4ae68097444ffa96eedd0e95ea35a625b7a848be",
+    "sha256": "6f6f958a276202daa0db6c528080b4db0f4dd060a16ca7712ab2c3c0e446c09d",
+    "size": 3222
+  },
+  "benchmarks/nw13/nw144-slice-calibration/original-receipt.json": {
+    "blob": "0a413fb12691398747c29c18ac46f617847ff55a",
+    "sha256": "c5e9ac959088ee48f51f14c6e5419b512cafe4a99e8e75478ad6061e6feee249",
+    "size": 3605
+  },
+  "benchmarks/nw13/nw144-slice-calibration/owner-replay.json": {
+    "blob": "42a034d00a72c56c852bb2884d440b3ba95e62c6",
+    "sha256": "5340b659c9175395d260816fb07a2124619f5d746a81827927ee5385300bdc45",
+    "size": 3296
+  },
+  "tools/nw13/nw144_slice_spike/NW144_DXIL_slice_spike_v2.zip": {
+    "blob": "8b1ad06e9fcdaf1338600d77c6f1e9234a535a16",
+    "sha256": "17bad6103f27f9f65bd3fb62c5c2d85be02e1cfa09bfa5e92176d4fd34e366ef",
+    "size": 23918
+  },
+  "tools/nw13/nw144_slice_spike/README.md": {
+    "blob": "f86a0f4a95537561e87d71d439742a74da98d70d",
+    "sha256": "cb239b4e1dbcfe216dc0e5fd400957ab43ace170971a06fe8e00ff2d97bac290",
+    "size": 10133
+  },
+  "tools/nw13/nw144_slice_spike/mini/negative_tap.hlsl": {
+    "blob": "cb24fe03cb1c809f01d8b34ab5b8592ecdea370d",
+    "sha256": "bb089539595c8dd25dec35dc1f100f4a39dbc1f938f0c019a24364ffc8ef1a32",
+    "size": 1529
+  },
+  "tools/nw13/nw144_slice_spike/mini/observer.hlsl": {
+    "blob": "486fbae5a434b7fa40c436093e8a97d864b05aaf",
+    "sha256": "6ff1c68381dc5ca7ae0b614193aeacd1f84b0a8120d344df1bc47ce5b2a58ed5",
+    "size": 1522
+  },
+  "tools/nw13/nw144_slice_spike/mini/shipping.hlsl": {
+    "blob": "40c98d564c3877abfaaacb13052309a0837fa40e",
+    "sha256": "2d174faa3ac30f4c47c3fe8b10ae9e1bbb3525fbca27669e0ad6e82ca9c6d128",
+    "size": 1529
+  },
+  "tools/nw13/nw144_slice_spike/nw144_slice_spike.py": {
+    "blob": "d5f3cdf8bce883880195c3446bf542565aae7aa7",
+    "sha256": "9b610e7363cb7e6abfaa2060e4a1eb62aa11d24c2ebfc6848ca37a8b08da5258",
+    "size": 28436
+  },
+  "tools/nw13/nw144_slice_spike/replay_nw144.py": {
+    "blob": "05aee5e0fbf2c4f554541f6c8157bf77cb5834f2",
+    "sha256": "d154413f118855ecf5a0280898decb56c387a7f2f203236e72fa949050072a17",
+    "size": 4402
+  },
+  "tools/nw13/nw144_slice_spike/run-nw144-slice-v4.ps1": {
+    "blob": "4890d6ff4b4332c67f0a5d6aec0cf040df8a2d66",
+    "sha256": "6ae9c80c6d00a535cacaefb932f5538f393d14468c77fc7fe5c12819b1cdc363",
+    "size": 15703
+  },
+  "tools/nw13/nw144_slice_spike/test-results.txt": {
+    "blob": "52a95c5e2ad4151f13a14f3704ada858c4ed214c",
+    "sha256": "f5c71478b2b42330894016d67bd50f388b4253d25fdc8f25ce3d24a9efe65489",
+    "size": 4637
+  },
+  "tools/nw13/nw144_slice_spike/test_nw144_slice_spike.py": {
+    "blob": "13a2036340ac90c034b7882de51c2a3b174b9c94",
+    "sha256": "cc03aaf71a9ded7b152562911184dc57568ed9271d9384a239c84841a5e76a55",
+    "size": 14760
+  }
+}

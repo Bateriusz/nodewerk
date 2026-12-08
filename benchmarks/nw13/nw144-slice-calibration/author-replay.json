@@ -1,0 +1,74 @@
+{
+  "scope": "read-only comparison of owner-supplied stock listing evidence; no new compilation, GPU, chart or Stage 2 proof",
+  "source_archive_sha256": "3d9b906dec50395016bc41fa048aec9d287f8528db909493164341cef2b169b7",
+  "original_receipt_sha256": "c5e9ac959088ee48f51f14c6e5419b512cafe4a99e8e75478ad6061e6feee249",
+  "original_outcome": "BLOCKED",
+  "original_tests": {
+    "self": {
+      "status": "INCONCLUSIVE",
+      "reason": "unsupported function header",
+      "witness_path": []
+    },
+    "endpoint": {
+      "status": "INCONCLUSIVE",
+      "reason": "unsupported function header",
+      "witness_path": []
+    },
+    "clip_negative": {
+      "status": "INCONCLUSIVE",
+      "reason": "unsupported function header",
+      "witness_path": []
+    }
+  },
+  "head": "8c23abf7d12f873b665cdf6a4e2ad3f12429bdf1",
+  "tree": "1e4c70c7c7ea5467174890ef50000a1a11f65302",
+  "recorded_pr_base": "c6d9020c04bb3f3d7eb95c4f8557652ae379adda",
+  "compiler_sha256": "a0ea17e77bca8eaf8d5da7758c9821db478c066d5ebcc6cdc5ca20f838200b5a",
+  "compiler_version": "1.8.2407.7",
+  "comparator_sha256": "9b610e7363cb7e6abfaa2060e4a1eb62aa11d24c2ebfc6848ca37a8b08da5258",
+  "flags": [
+    "-T",
+    "cs_6_0",
+    "-E",
+    "CSMain",
+    "-HV",
+    "2021",
+    "-O2",
+    "-Qstrip_reflect",
+    "-Qstrip_debug"
+  ],
+  "verified_against_original_receipt": {
+    "shipping/shader.hlsl": "d3aaaf7f177b024736a69c9d1b25b0bdb290385d91db1511b4b6b46d69b3b4b6",
+    "shipping/shader.dxil": "92a1f5046c8690ff35c4e80ca70dda6955c91fa335bdc580e8f8c42f3c9996bb",
+    "shipping/shader.ll": "1856533577989e8a18477d093d453fe62a955d205cdb05a17da3ed6fa5723337",
+    "observer/shader.hlsl": "94db0926599b37add9a38904ae58f3404f58a24800608f143eca804e2960e048",
+    "observer/shader.dxil": "3021973fca98e5ba9b0503c1aa305c5213ec6386a6e85e91d6bcf878c9bdf44d",
+    "observer/shader.ll": "c484040012ec55fe3d8a0fe7853a112a956b46bff8e27a877e516039e2a11c91",
+    "negative_clip/shader.hlsl": "2aa9e5a425f01670bd55e50387a15cda7f7b48a7dc866361ff4d2019ac1b103a",
+    "negative_clip/shader.dxil": "566b31299da8fe2cae2ec667709e7a0f2226683593778da18efeaa6da0295108",
+    "negative_clip/shader.ll": "855c0b8fbf8fa57caee110fc81894418584b7a7f5335d317f674d3ee32826853"
+  },
+  "tests": {
+    "self": {
+      "status": "STRUCTURAL_MATCH",
+      "reason": "entire textual DXIL module matches modulo numbered locals/blocks and explicit store words; not Stage 2 proof",
+      "witness_path": []
+    },
+    "strict_endpoint_without_opt_in": {
+      "status": "MISMATCH",
+      "reason": "canonical line 1855: shipping='%#1599 = bitcast float %#1590 to i32'; observer='%#1599 = bitcast float %#1598 to i32'",
+      "witness_path": []
+    },
+    "endpoint_explicit_terminal_bitcasts": {
+      "status": "STRUCTURAL_MATCH",
+      "reason": "whole textual DXIL matches with explicit single-use terminal RGB bitcast mapping; stock calibration only",
+      "witness_path": []
+    },
+    "clip_negative": {
+      "status": "MISMATCH",
+      "reason": "canonical line 488: shipping='%#391 = call float @dx.op.unary.f32(i32 6, float %#275), !dx.precise !18'; observer='%#391 = fmul float %#387, 5.000000e-01'",
+      "witness_path": []
+    }
+  },
+  "outcome": "STOCK_CALIBRATION_REPLAY_ONLY"
+}

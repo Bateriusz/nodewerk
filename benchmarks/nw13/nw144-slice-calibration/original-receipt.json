@@ -1,0 +1,90 @@
+{
+  "scope": "stock v1 offline structural calibration only; no chart, package or GPU evidence",
+  "head": "8c23abf7d12f873b665cdf6a4e2ad3f12429bdf1",
+  "tree": "1e4c70c7c7ea5467174890ef50000a1a11f65302",
+  "recorded_pr_base": "c6d9020c04bb3f3d7eb95c4f8557652ae379adda",
+  "fixture": "fixtures/release-samples/joint-material-layers/stock.nwgraph",
+  "graph_sha256": "a43b5fc2779a6ac8b05bda5d8117322708c7403d5aa25dbdbb34e5b99a6b6e74",
+  "literal_source_identities": {
+    "fixtures/release-samples/joint-material-layers/stock.nwgraph": {
+      "blob": "262107d6eca521bb5135b557e283c9f73d82f55b",
+      "sha256": "a43b5fc2779a6ac8b05bda5d8117322708c7403d5aa25dbdbb34e5b99a6b6e74"
+    },
+    "tools/nw03_compiler.py": {
+      "blob": "02e837a06b1231b587e41157a9c53eb3612841c5",
+      "sha256": "f12e4a5802d28be8ba180f4cbeccaac8eca02399d579d5a6ccb8c121ea63a59e"
+    },
+    "tools/offline_shader_pack.py": {
+      "blob": "80958f5caf392708ae3e03355c99da63112c802b",
+      "sha256": "526dda085da9ee08ba0c8d3c6e72c24c7bf3e911783b3ece6852c9207a1f6fee"
+    },
+    "tools/nw13_film.py": {
+      "blob": "1a7885a923ba9336ceed73c84111ebaef52d205d",
+      "sha256": "5b40daa118d876c85dca8bbd53d80d21fd4282457c48fa6330adad708de33a97"
+    },
+    "shaders/nw13/film.hlsl": {
+      "blob": "768bcaa95bc49907acbbb69d345d4ae416a79c4b",
+      "sha256": "561561f91d4342abc948ec607af613630e968038d4fa593dc3c9203cf337a84d"
+    },
+    "shaders/nw13/film_prepare.hlsl": {
+      "blob": "62ffd08565518a0207244995e09545fe4b2e8dc4",
+      "sha256": "a75ea8cf18f6ee4bcec212da5f374a06984babaaef4486647d73da284e45b470"
+    },
+    "benchmarks/toolchain-manifest.v1.json": {
+      "blob": "95c2fe37ab936ebc2d1ab98891049608b6dfa6ff",
+      "sha256": "db69fcc46d6c2ac4003cfff52c37e7c9b6fdbbe7762c0615d2b69dcfa4e449e3"
+    }
+  },
+  "dxc_binary_sha256": "a0ea17e77bca8eaf8d5da7758c9821db478c066d5ebcc6cdc5ca20f838200b5a",
+  "dxc_version": "1.8.2407.7",
+  "flags": [
+    "-T",
+    "cs_6_0",
+    "-E",
+    "CSMain",
+    "-HV",
+    "2021",
+    "-O2",
+    "-Qstrip_reflect",
+    "-Qstrip_debug"
+  ],
+  "arms": {
+    "shipping": {
+      "hlsl_file_sha256": "d3aaaf7f177b024736a69c9d1b25b0bdb290385d91db1511b4b6b46d69b3b4b6",
+      "dxil_sha256": "92a1f5046c8690ff35c4e80ca70dda6955c91fa335bdc580e8f8c42f3c9996bb",
+      "listing_sha256": "1856533577989e8a18477d093d453fe62a955d205cdb05a17da3ed6fa5723337",
+      "dxil_bytes": 16236
+    },
+    "observer": {
+      "hlsl_file_sha256": "94db0926599b37add9a38904ae58f3404f58a24800608f143eca804e2960e048",
+      "dxil_sha256": "3021973fca98e5ba9b0503c1aa305c5213ec6386a6e85e91d6bcf878c9bdf44d",
+      "listing_sha256": "c484040012ec55fe3d8a0fe7853a112a956b46bff8e27a877e516039e2a11c91",
+      "dxil_bytes": 16236
+    },
+    "negative_clip": {
+      "hlsl_file_sha256": "2aa9e5a425f01670bd55e50387a15cda7f7b48a7dc866361ff4d2019ac1b103a",
+      "dxil_sha256": "566b31299da8fe2cae2ec667709e7a0f2226683593778da18efeaa6da0295108",
+      "listing_sha256": "855c0b8fbf8fa57caee110fc81894418584b7a7f5335d317f674d3ee32826853",
+      "dxil_bytes": 16248
+    }
+  },
+  "tests": {
+    "self": {
+      "status": "INCONCLUSIVE",
+      "reason": "unsupported function header",
+      "witness_path": []
+    },
+    "endpoint": {
+      "status": "INCONCLUSIVE",
+      "reason": "unsupported function header",
+      "witness_path": []
+    },
+    "clip_negative": {
+      "status": "INCONCLUSIVE",
+      "reason": "unsupported function header",
+      "witness_path": []
+    }
+  },
+  "outcome": "BLOCKED",
+  "elapsed_seconds": 1.117
+}
