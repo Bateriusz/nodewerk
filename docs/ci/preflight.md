@@ -5,6 +5,17 @@ job graph. Record the following in the PR before hosted qualification:
 
 - [ ] Responsibility matrix, exact event/plan/paths and selected jobs, true
   dependencies, deadlines/workloads and clear fail/skip semantics.
+- [ ] Apply the [hosted and physical verification policy](design-contract.md#hosted-and-physical-verification-policy).
+  Name the selected complete production artifacts and their independent
+  verification. For each hosted execution claim, name the bounded real
+  operation, checked output, lifecycle and failure control. For claims that
+  need a physical device, name the separate evidence owner, exact artifact
+  and remaining acceptance gate; do not report an unrun claim as passed.
+- [ ] For an exceptional mandatory production-scale hosted workload, link
+  the smaller-witness insufficiency, demonstrated bound/deadline and stop
+  condition, independent design reviews and scoped coordinator decision.
+  On recurrence, link the prior evidence and record what the coordinator and
+  reviewers found applicable to analogous consumers before changing a gate.
 - [ ] Clean checkout, actionlint/YAML, synthetic pull-request merge event,
   negative/fork/unknown and mixed paths, historical delivery and exact owners.
 - [ ] Collect the real portable suites against the required node inventory.
