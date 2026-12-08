@@ -335,3 +335,116 @@ def certify_camera_windows(scene, tracks, extent, *, tangent_ranges, visit_budge
     if next_tick != last_tick+1:
         raise bank.CameraBankError("camera bank windows do not cover the actual selected clock")
     return CertifiedTrack(visits,count,maximum)
+
+
+@dataclass(frozen=True)
+class BankCueObservation:
+    """Independent candidate identity; scene_bytes is the *bound* diagnostic v5."""
+    child_sha256: str
+    clock: tuple[int, int, int]
+    extent: tuple[int, int]
+    scene_resource: int
+    scene_bytes: bytes
+
+
+def certify_linked_bank_windows(parent, ordinal, raw_bank, observed, *, observe_window=None):
+    """CPU proof for one ordinary linked saved child at its authored extent.
+
+    Replay the stock parent selection, not the candidate's camera or metadata.
+    Compare the isolated v5 bytes to that v1 core + its authored canonical tail.
+    The tangent belongs only to the proposed Bank primary, NOT stock DXIL Tan.
+    Nothing here authenticates a sealed program, schedules v5, or enables it.
+    """
+    import json
+    from dataclasses import replace
+    import film_camera_bank_source as source
+    import film_camera_bank_tangent as tangent
+    import film_camera_bank_wire as wire
+    import film_scene_table as table
+    import nw03_compiler as compiler
+    import nw13_film as film
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+
+    def require(ok, message):
+        if not ok:
+            raise bank.CameraBankError("camera bank proof: " + message)
+
+    authored = composition.read(parent)
+    require(not whole.uses_reference_lowering(parent) and authored.credit is None,
+            "requires ordinary linked source without reference promotion or coda")
+    require(type(ordinal) is int and 0 <= ordinal < len(authored.clips), "invalid cue")
+    clip = authored.clips[ordinal]
+    require(set(clip.sources) == {"graph"} and observed.child_sha256 == clip.sources["graph"],
+            "wrong saved source graph")
+    extent = (authored.width, authored.height)
+    clock = (clip.start, clip.end, clip.local_start)
+    def exact_ints(value, expected):
+        return type(value) is tuple and all(type(x) is int for x in value) and value == expected
+
+    require(exact_ints(observed.clock, clock), "wrong selected presentation/local clock")
+    require(exact_ints(observed.extent, extent), "wrong authored raster")
+    child, errors = compiler.parse_graph_text(clip.graph, source_name=clip.target)
+    require(child is not None and not errors, "invalid saved film")
+    root, = compiler._reachable_shader_roots(child)  # composition.read checked the Present chain
+    (args, dispatch, _) = film.admit_film(child, root, portable_scene=True)
+    _, _, _, scene, settings, emitter = args
+    require(dispatch.profile == "production-v1" and dispatch.extent == extent and emitter is None
+            and not film.history.read_feedback(child)
+            and not any((scene.film_surfaces, scene.film_media, scene.film_solid_surfaces,
+                         scene.film_projected_surfaces, scene.film_screen_layers)),
+            "requires the ordinary particle-free prepared camera")
+
+    declared = source.read(raw_bank)
+    require(bool(declared.banks), "requires opt-in source")
+    plain = declared.document
+    plain["version"] = 1
+    for camera in plain["cameras"]:
+        for shot in camera["shots"]:
+            shot.pop("bank_track", None)
+    canonical = lambda obj: json.dumps(obj, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    require(canonical(plain) == canonical(json.loads(root.params["scene"][0])),
+            "bank declaration does not match the selected stock scene")
+    tracks = declared.bind(replace(scene, source=declared.document))
+
+    # Obtain the actual selected scene SRV/clock/entries from ordinary lowering
+    # (including earlier clips with different numbers of passes). Never infer
+    # a camera row, shader slot, or table from the candidate's claimed ordinal.
+    _, params, _, frame, _, shaders, _ = whole.lower_program(
+        parent, authored, whole.overlay_atlas(authored, extent), extent)
+    selects = [i for i, op in enumerate(frame) if op.opcode == "frame.select_cue"]
+    block = frame[selects[ordinal]:selects[ordinal+1] if ordinal+1 < len(selects) else len(frame)]
+    values = lambda op: tuple(arg.value for arg in op.operands)
+    require(values(block[0]) == clock, "scheduled clock does not match saved source")
+    block = block[:next(i for i, op in enumerate(block) if op.opcode == "frame.global_clock")]
+    roles = tuple(shaders[values(op)[-1]-1].entry_point for op in block if op.opcode == "frame.dispatch")
+    require(roles == ("FilmPrepare", "FilmRefit", "CSMain"), "not the stock prepared draw")
+    bindings = [values(o)[2] for o in block
+                if o.opcode == "frame.set_descriptor_table" and values(o)[:2] == (2, "cbv_srv_uav")]
+    require(type(observed.scene_resource) is int and bindings == [observed.scene_resource], "wrong selected scene binding")
+    core, = (p.value for p in params if p.parameter_id == bindings[0] and p.type == "film_scene_v1")
+    require(table.validate(core), "invalid selected stock scene table")
+    tail = wire.encode_tail(core, tracks)
+    require(type(observed.scene_bytes) is bytes and
+            observed.scene_bytes == core[:4] + struct.pack("<I", wire.BANK_VERSION) + core[8:] + tail,
+            "wrong selected stock core or canonical bank tail")
+    _, start, count = wire._core(memoryview(core), wire.NFS_CORE_VERSION)
+    require(count == len(scene.shots), "wrong packed shot count")
+    tangent_ranges = {}
+    first = clip.local_start
+    last = first + clip.end - clip.start - 1
+    for i, shot in enumerate(scene.shots):
+        if shot.start_tick > last or shot.end_tick <= first:
+            continue  # unreachable shot, not a bound for this cue
+        row = table.SHOT.unpack_from(core, start + i*table.SHOT.size)
+        packed_lens = row[13:17]
+        require(packed_lens == tuple(map(fp32,(shot.fov_degrees,shot.aspect,shot.near,shot.far))),
+                "packed lens differs from selected shot")
+        aspect = _stock_aspect(shot.fov_degrees,shot.aspect,shot.near,shot.far)
+        tangent_ranges[i] = tangent.certify_bank_tangent(packed_lens[0], aspect).tangent_range
+    rendering = settings["rendering"]
+    visits = max(1,min(film.film_resources.policy(rendering)["max_scene_bytes"],
+                       film.nwp.MAX_BLOB_BYTES)//table.KEY.size)
+    return certify_camera_windows(scene, tracks, extent, tangent_ranges=tangent_ranges,
+                                  visit_budget=visits, first_tick=first, last_tick=last,
+                                  observe_window=observe_window)

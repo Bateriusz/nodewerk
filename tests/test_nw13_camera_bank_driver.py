@@ -226,3 +226,173 @@ def test_actual_sm60_stock_lens_arithmetic_when_dxc_available(tmp_path):
     match = re.search(r'fmul(?: fast)? float %\d+, 0x([0-9A-Fa-f]{16})',ir)
     assert match
     assert struct.unpack(">d",bytes.fromhex(match.group(1)))[0] == driver._TAN_CONVERTER
+
+# Representative source knot controls, not captured frames or a spline remake.
+# Farbrausch fr_public@8c8f82c2ae01133370e649bbc05916e7aceecadd,
+# genthree/data/candytron_final_064.csl: Viewport 15/33, Spline 34/35 and
+# 79/80. Included facts are signed 16.16 words. Keep source-specific values
+# in the test, not the proof driver. The neutral FHD lens is not FR's aspect.
+_BANK_PASSAGES = (
+    ("rotate_josie_fx",3316289,3914912,(0x27200,0x54b00,0x21500),(0xd118,0x299500,0),
+     (0xfffcb2ff,0xfff91aff,0xffefb1ff),(0xffff8a00,0,0),
+     ((0,(0,0,0)),(0x6200,(0xffffec00,0xfffff600,0x2600)),
+      (0xbf00,(0xffffb100,0x3500,0)),(65536,(0,0,0)))),
+    ("zusammenbruch2",5410787,5541693,(0xffff5e84,0xffff4ba1,0x5e900),(0x4049,0x35400,0),
+     (0xfffe53ff,0xffff7b00,0xfffd25ff),(0xfffe64ff,0xfffefdff,0xfffc04ff),
+     ((0,(0xffff2500,0xffff5600,0x5000)),(0x86f6,(0xffff7700,0xffff7500,0xffff6700)),
+      (65536,(0,0,0)))),
+)
+
+
+def _source_camera_clip(folder, spec):
+    from math import atan2, cos, degrees, sin
+    from test_nw13_camera_bank_route import PROJECTED
+    name, begin, end, pos, rotation, pos0, pos1, keys = spec
+    child = (PROJECTED/"moving-stock.nwgraph").read_text(encoding="utf-8")
+    match = re.search(r"^  param scene (.+)$",child,re.M)
+    doc = json.loads(json.loads(match[1]))
+    shot = doc["cameras"][0]["shots"][0]
+    duration = end-begin
+    doc["duration_ticks"] = max(duration,2400)
+    shot.update(id="camera",start_tick=0,end_tick=duration,up=[0,1,0])
+    shot["projection"]["fov_degrees"] = 45.123456  # deliberately not exact binary32
+    def fixed(word):
+        return (word-(1<<32) if word >= 1<<31 else word)/65536
+    eyes,targets,banks = [],[],[]
+    for k,delta in keys:
+        frac = k/65536
+        tick = round(duration*frac)
+        # Exact source endpoint translations; the interior uses an explicitly
+        # reduced linear rail. The rotation values are original spline knots.
+        eye = [fixed(p)+(1-frac)*fixed(a)+frac*fixed(b) for p,a,b in zip(pos,pos0,pos1,strict=True)]
+        x,y,z = [fixed(r)+fixed(d) for r,d in zip(rotation,delta,strict=True)]
+        sx,sy,sz,cx,cy,cz = sin(x),sin(y),sin(z),cos(x),cos(y),cos(z)
+        # genthree/_types.cpp::InitEulerPI2 rows k (forward) and j (up),
+        # as selected by genfx.cpp::RH_BeginViewport in rotate mode.
+        forward = (sx*sz+cx*sy*cz,-sx*cz+cx*sy*sz,cx*cy)
+        source_up = (-cx*sz+sx*sy*cz,cx*cz+sx*sy*sz,sx*cy)
+        h = sqrt(forward[0]**2+forward[2]**2)
+        right = (-forward[2]/h,0,forward[0]/h)
+        up = (-forward[0]*forward[1]/h,h,-forward[2]*forward[1]/h)
+        banks.append({"tick":tick,"degrees":degrees(atan2(sum(a*b for a,b in zip(right,source_up)),
+                                                          sum(a*b for a,b in zip(up,source_up))))})
+        eyes.append((tick,eye,"linear"))
+        # The source defines an Euler direction, not a 1-unit focus depth.
+        # A longer collinear target avoids needless binary32 eye/target
+        # cancellation; it changes neither knot orientation nor the error gate.
+        targets.append((tick,[p+8*f for p,f in zip(eye,forward,strict=True)],"linear"))
+    for _, point, _ in eyes + targets:
+        for axis, value in enumerate(point):
+            for k, op in (("minimum", min), ("maximum", max)):
+                doc["bounds"][k][axis] = op(doc["bounds"][k][axis], value)
+    shot.update(position_track=_camera_keys(*eyes),target_track=_camera_keys(*targets))
+    def graph(scene):
+        return child[:match.start(1)] + json.dumps(json.dumps(scene)) + child[match.end(1):]
+    (folder/(name+".nwgraph")).write_text(graph(doc),encoding="utf-8")
+    doc["version"]=2
+    shot["bank_track"]={"keys":banks}
+    return json.dumps(doc)
+
+
+def _two_passage_parent(tmp_path):
+    from hashlib import sha256
+    import nw13_audio
+    from test_nw13_camera_bank_route import PROJECTED
+    # The gaps preserve both original cue positions on the single 48 kHz
+    # presentation clock. Farbrausch's 132 BPM gives 20045 whole source
+    # samples/beat at 44.1 kHz, mapped to the first included output tick.
+    from math import ceil
+    assert [ceil(Fraction(b)*20045*160/147) for b in (152,Fraction(2871,16),248,254)] == [
+        _BANK_PASSAGES[0][1],_BANK_PASSAGES[0][2],_BANK_PASSAGES[1][1],_BANK_PASSAGES[1][2]]
+    declarations = [_source_camera_clip(tmp_path,s) for s in _BANK_PASSAGES]
+    filler = (PROJECTED/"moving-stock.nwgraph").read_text(encoding="utf-8")
+    match = re.search(r"^  param scene (.+)$",filler,re.M)
+    d = json.loads(json.loads(match[1]))
+    d["duration_ticks"] = d["cameras"][0]["shots"][0]["end_tick"] = _BANK_PASSAGES[0][1]
+    (tmp_path/"gap.nwgraph").write_text(filler[:match.start(1)]+json.dumps(json.dumps(d))+
+                                         filler[match.end(1):],encoding="utf-8")
+    a,b = _BANK_PASSAGES
+    # Replay an inner nonzero-offset window after the second cut.
+    schedule = [("gap",0,a[1]),(a[0],0,a[2]-a[1]),("gap",0,b[1]-a[2]),
+                (b[0],0,b[2]-b[1]),(a[0],73,513)]
+    song = json.loads((PROJECTED/"step.song.json").read_text())
+    song["duration_ticks"] = sum(duration for _,_,duration in schedule)
+    (tmp_path/"step.song.json").write_text(json.dumps(song),encoding="utf-8")
+    digest = sha256(nw13_audio.compile_to_nwas(song)).hexdigest()
+    template = (PROJECTED/"projected-material.nwgraph").read_text()
+    prefix, end = template.split("node cue0 ",1)[0],template[template.index("node titles "):]
+    end = re.sub(r'param sha256 "[0-9a-f]+"',f'param sha256 "{digest}"',end).replace("cue5.out","cue4.out")
+    rows = [prefix]
+    for i,(name,offset,duration) in enumerate(schedule):
+        rows.append(f'node c{i} nw.film.clip@1.0.0 frequency=initialization residency=logical\n'
+                    f'  param production "{name}.nwgraph"\n  param label "cue {i}"\n'
+                    f'  param local_start {offset}\n  param duration {duration}\n'
+                    f'  input previous {("c"+str(i-1)) if i else "clips"}.out\n')
+    path=tmp_path/"neutral.nwgraph"
+    path.write_text("".join(rows)+end.replace("cue4.out","c4.out"),encoding="utf-8")
+    return path, declarations
+
+
+def test_prepared_bank_windows_bind_two_source_passages_cuts_offset_and_reentry(tmp_path, monkeypatch):
+    import film_camera_bank_source as source
+    import film_camera_bank_wire as wire
+    from test_nw13_camera_bank_route import lower
+    path, declarations = _two_passage_parent(tmp_path)
+    parent, film_source, ordinary = lower(path)
+    params = ordinary[1]
+    import film_camera_bank_tangent as tangent
+    packed_fovs = []
+    original = tangent.certify_bank_tangent
+
+    def checked(fov, aspect):
+        packed_fovs.append(fov)
+        return original(fov, aspect)
+
+    monkeypatch.setattr(tangent, "certify_bank_tangent", checked)
+    monkeypatch.setattr(driver, "reference_tangent_bounds", lambda *_: pytest.fail("not a stock Tan proof"))
+    samples = {}
+    for i, index in ((1,0),(3,1),(4,0)):
+        raw = declarations[index]
+        # Independent actual lowerer's core (no invented blob strides); bank
+        # track for the single source shot is constructed from authored keys.
+        clip=film_source.clips[i]
+        core, = (p.value for p in params if p.parameter_id==16+i and p.type=="film_scene_v1")
+        tail = wire.encode_tail(core,{0:source.read(raw).banks[0].track})
+        clock=(clip.start,clip.end,clip.local_start)
+        observed=driver.BankCueObservation(clip.sources["graph"],clock,(1920,1080),16+i,
+                    core[:4]+struct.pack("<I",5)+core[8:]+tail)
+        windows=[]
+        receipt=driver.certify_linked_bank_windows(parent,i,raw,observed,observe_window=windows.append)
+        assert receipt.window_count == len(windows) and receipt.worst_orientation_error_sq_1080p <= Fraction(2,25)**2
+        _assert_cover(SimpleNamespace(windows=windows,visits=receipt.visits),
+                      clip.local_start,clip.local_start+clip.end-clip.start-1)
+        samples[i]=observed
+    assert packed_fovs == [numeric.fp32(45.123456)]*3
+    assert samples[1].scene_bytes == samples[4].scene_bytes
+    assert samples[1].child_sha256 == samples[4].child_sha256
+    assert samples[1].clock == (3316289,3914912,0)
+    assert samples[3].clock == (5410787,5541693,0)
+    assert samples[4].clock == (5541693,5542206,73)
+    with pytest.raises(bank.CameraBankError,match="wrong selected presentation/local clock"):
+        driver.certify_linked_bank_windows(parent,4,declarations[0],samples[1])
+    wrong_core = bytearray(samples[1].scene_bytes)
+    _, shot_table, _ = wire._core(memoryview(wrong_core), wire.BANK_VERSION)
+    struct.pack_into("<f", wrong_core, shot_table+13*4, 46.)  # same layout, valid different lens
+    for change, reason in (({"extent":(3840,2160)},"raster"),
+                           ({"scene_bytes":bytes(wrong_core)},"core or canonical"),
+                           ({"child_sha256":samples[3].child_sha256},"source graph"),
+                           ({"scene_resource":samples[3].scene_resource},"scene binding"),
+                           ({"scene_bytes":samples[3].scene_bytes},"core or canonical"),
+                           ({"scene_bytes":samples[1].scene_bytes[:-1]+bytes([samples[1].scene_bytes[-1]^1])},
+                            "core or canonical")):
+        with pytest.raises(bank.CameraBankError,match=reason):
+            driver.certify_linked_bank_windows(parent,1,declarations[0],replace(samples[1],**change))
+    stale=json.loads(declarations[0])
+    stale["cameras"][0]["shots"][0]["projection"]["fov_degrees"] += .25
+    with pytest.raises(bank.CameraBankError,match="declaration does not match"):
+        driver.certify_linked_bank_windows(parent,1,json.dumps(stale),samples[1])
+    # Original immutable v1 lowering did not change; the stock path still
+    # refuses these v5 tables. No scheduled Bank shader/native proof here.
+    import film_scene_table
+    assert all(not film_scene_table.validate(o.scene_bytes) for o in samples.values())
+    assert lower(path)[2] == ordinary
