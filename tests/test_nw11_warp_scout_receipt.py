@@ -40,6 +40,14 @@ class ScoutReceiptTests(unittest.TestCase):
         self.doc["outcomes"].update(mesh=ABSENT, ray=CAPABLE)
         self.assertEqual(self.read(), dict(mesh=ABSENT, ray=CAPABLE))
 
+    def test_documented_above_floor_ray_tier_is_capable(self):
+        self.doc["queries"]["ray_tier"]["value"] = 12
+        self.doc["outcomes"]["ray"] = CAPABLE
+        self.assertEqual(self.read(), dict(mesh=CAPABLE, ray=CAPABLE))
+        self.doc["queries"]["ray_tier"]["value"] = 13
+        with self.assertRaisesRegex(ValueError, "known value"):
+            self.read()
+
     def test_successful_below_floor_shader_model(self):
         self.doc["queries"]["shader_model"]["value"] = 0x64
         self.doc["outcomes"].update(mesh=ABSENT, ray=ABSENT)

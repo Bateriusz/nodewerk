@@ -132,7 +132,7 @@ def inspect_receipt(receipt: bytes, *, expected: ExpectedScout) -> dict[str, str
     # Exact request is SM 6.5; tiers are the closed scout protocol's D3D12 enum values.
     sm = _query(queries["shader_model"], (0x51, *range(0x60, 0x66)))
     mesh = _query(queries["mesh_tier"], (0, 10))
-    ray = _query(queries["ray_tier"], (0, 10, 11))
+    ray = _query(queries["ray_tier"], (0, 10, 11, 12))
 
     def classify(tier, floor):
         if sm is None or tier is None:
