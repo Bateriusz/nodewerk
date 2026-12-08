@@ -7,6 +7,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 import nw144_rtx as collector
 
@@ -69,14 +70,18 @@ def self_test():
         with tempfile.TemporaryDirectory(prefix="nw144-selftest-") as directory:
             work = Path(directory)
             started = time.monotonic()
+            private = {}
             try:
                 result = collector.session(
                     [sys.executable, "-B", str(Path(__file__).resolve()), "--fixture", mode],
-                    work, ADAPTER, **({"deadline": {**collector.stock.OPERATION, "startup": 2}}
+                    work, ADAPTER, private=private, **({"deadline": {**collector.stock.OPERATION, "startup": 2}}
                                      if mode == "hang" else {}))
             except (ValueError, collector.stock.Failure, sp.TimeoutExpired):
                 if mode == "good":
                     raise
+                for fixture, key in {"software": "ready", "fence": "stats_0", "exit": "shutdown"}.items():
+                    if fixture == mode:
+                        assert private.get(key), f"missing rejected raw evidence: {key}"
                 if mode == "hang":
                     assert (work / "descendant-started").is_file()
                     assert time.monotonic() - started < 12, "child retained the capture pipe"
@@ -112,6 +117,30 @@ def self_test():
         failure = json.loads(receipt.read_text(encoding="utf-8"))
         assert failure["status"] == "failed" and failure["stage"] == "bundle"
         assert (bundle / "receipt.private.json").is_file()
+
+        class FailedOnClose:
+            def __enter__(self):
+                return self
+
+            def write(self, text):
+                return len(text)
+
+            def __exit__(self, *exc):
+                raise OSError("private close failed")
+
+        original = Path.open
+        def file_open(path, *args, **kwargs):
+            if path.name == "write-failure.private.json":
+                return FailedOnClose()
+            return original(path, *args, **kwargs)
+
+        def sample_passed(_bundle, _private, outcome):
+            outcome["stage"] = "evidence"
+
+        path = bundle / "write-failure.json"
+        with patch.object(Path, "open", file_open), patch.object(collector, "sample", sample_passed):
+            assert not collector.run(bundle, path)
+        assert json.loads(path.read_text(encoding="utf-8"))["reason"] == "private_evidence_write"
     if os.name == "nt":
         rows = collector.adapters()
         assert rows, "Windows DXGI enumeration produced no adapter"

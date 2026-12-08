@@ -104,8 +104,9 @@ def pinned_adapter(rows):
     return row
 
 
-def physical_host(adapter):
+def physical_host(adapter, raw):
     virtualization = windows_virtualization_probe()
+    raw["virtualization"] = virtualization
     if not evaluate_physical_virtualization_probe(virtualization)["valid"]:
         raise ValueError("physical Windows host identity did not qualify")
     windows = Path(os.environ["SystemRoot"])
@@ -117,6 +118,7 @@ def physical_host(adapter):
     nvidia = run_windows_text([tool, "-q", "-x"], check=True).stdout
     if len(nvidia) > 2_000_000 or "<!ENTITY" in nvidia:
         raise ValueError("NVIDIA driver telemetry exceeded limits")
+    raw["nvidia_smi_xml"] = nvidia
     root = ET.fromstring(nvidia)
     device_id = adapter["device"] << 16 | adapter["vendor"]
     matches = [gpu for gpu in root.findall("./gpu")
@@ -134,14 +136,16 @@ def physical_host(adapter):
             raise ValueError("Windows display telemetry exceeded limits")
         display = ET.parse(path)
     fields = ("VendorID", "DeviceID", "SubSysID", "DriverVersion", "DriverModel")
+    raw["display"] = [{key: (row.findtext(key) or "").strip() for key in fields}
+                      for row in display.findall("./DisplayDevices/DisplayDevice")]
     windows_rows = []
-    for row in display.findall("./DisplayDevices/DisplayDevice"):
+    for row in raw["display"]:
         try:
-            values = tuple(parse_pci_hex(row.findtext(key)) for key in fields[:3])
+            values = tuple(parse_pci_hex(row[key]) for key in fields[:3])
         except ValueError:
             continue
         if values == (*PCI, adapter["subsystem"]):
-            windows_rows.append({key: (row.findtext(key) or "").strip() for key in fields})
+            windows_rows.append(row)
     driver_ids = {(row["DriverVersion"], row["DriverModel"]) for row in windows_rows}
     if len(driver_ids) != 1:
         raise ValueError("Windows PCI/driver identity did not qualify")
@@ -156,9 +160,8 @@ def physical_host(adapter):
     release = (branch % 10) * 10000 + build
     if build >= 10000 or f"{release // 100}.{release % 100:02d}" != nvidia_driver:
         raise ValueError("Windows and NVIDIA driver versions differ")
-    return ({"nvidia_driver_version": nvidia_driver, "driver_version": windows_driver,
-             "wddm": wddm, "windows_build": sys.getwindowsversion().build},
-            {"virtualization": virtualization, "nvidia_smi_xml": nvidia, "display": windows_rows})
+    return {"nvidia_driver_version": nvidia_driver, "driver_version": windows_driver,
+            "wddm": wddm, "windows_build": sys.getwindowsversion().build}
 
 
 def pinned_file(path, digest):
@@ -215,14 +218,21 @@ def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
     try:
         out = stock.PipeReader(proc.stdout, stock.MAX_EVENT)
         err = stock.PipeReader(proc.stderr, stock.MAX_EVENT)
+        evidence = private if private is not None else {}
+
+        def read_event(stage, end, key):
+            data = out.line(stage, end - time.monotonic())
+            evidence[key] = (data or b"").decode("utf-8", errors="replace")
+            return stock.bounded_json(data or b"", stock.MAX_EVENT)
+
         end = start + deadline["startup"]
-        ready = stock.event(out, "startup", end)
-        mark = stock.LUID_LINE.fullmatch(err.line("startup", end - time.monotonic()) or b"")
-        if time.monotonic() > end or ready.get("event") != "ready" or not mark or mark[1].decode().upper() != luid:
+        ready = read_event("startup", end, "ready")
+        marker = err.line("startup", end - time.monotonic()) or b""
+        evidence["marker"] = marker.decode("utf-8", errors="replace")
+        mark = stock.LUID_LINE.fullmatch(marker)
+        if time.monotonic() > end or not isinstance(ready, dict) or ready.get("event") != "ready" or not mark or mark[1].decode().upper() != luid:
             raise ValueError("preview startup or selected LUID did not qualify")
         identity = observed_identity(ready, adapter)
-        if private is not None:
-            private.update(marker=mark[0].decode("ascii").strip(), ready=ready, renders=[])
         reads = []
 
         def send(message):
@@ -232,14 +242,17 @@ def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
         for count, tick in enumerate(stock.TICKS, 1):
             end = time.monotonic() + deadline["frame"]
             send(f"render {tick}\n".encode("ascii"))
-            report = stock.event(out, "frame", end)
+            report = read_event("frame", end, f"render_{tick}")
             expected = {"event": "rendered", "ok": True, "capture": True, "stats": True,
                         "exit_code": 0, "tick": tick}
-            if any(type(report.get(k)) is not type(v) or report[k] != v for k, v in expected.items()):
+            if (not isinstance(report, dict)
+                    or any(type(report.get(k)) is not type(v) or report[k] != v for k, v in expected.items())):
                 raise ValueError("preview did not acknowledge a complete frame")
             if not stats.is_file() or stats.is_symlink() or stats.stat().st_size > stock.MAX_EVENT:
                 raise ValueError("missing or oversized preview stats")
-            row = stock.bounded_json(stats.read_bytes(), stock.MAX_EVENT)
+            data = stats.read_bytes()
+            evidence[f"stats_{tick}"] = data.decode("utf-8", errors="replace")
+            row = stock.bounded_json(data, stock.MAX_EVENT)
             expected = {"width": stock.WIDTH, "height": stock.HEIGHT, "fence_retired": True,
                         "session_renders": count, "frames_rendered": count}
             if (not isinstance(row, dict) or observed_identity(row, adapter) != identity
@@ -249,8 +262,6 @@ def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
             if set(capture.iterdir()) != {frame}:
                 raise ValueError("unexpected preview frame inventory")
             reads.append({"tick": tick, "fence_retired": True, **stock.scan_frame(frame)})
-            if private is not None:
-                private["renders"].append({"ack": report, "stats": row})
             frame.unlink()
             stats.unlink()
             if time.monotonic() > end:
@@ -258,7 +269,7 @@ def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
 
         end = time.monotonic() + deadline["retire"]
         send(b"quit\n")
-        quit_ack = stock.event(out, "retire", end)
+        quit_ack = read_event("retire", end, "shutdown")
         if (quit_ack != {"event": "shutdown", "ok": True, "fence_retired": True,
                         "session_renders": len(stock.TICKS)}
                 or type(quit_ack.get("session_renders")) is not int
@@ -268,8 +279,6 @@ def session(command, work, adapter, *, deadline=stock.OPERATION, private=None):
                 or err.line("retire", end - time.monotonic()) != b""
                 or time.monotonic() > end):
             raise ValueError("preview did not retire cleanly")
-        if private is not None:
-            private["shutdown"] = quit_ack
         qualified = True
         return {"adapter": {**adapter, **identity, "software": False}, "frames": reads,
                 "retirement": {"fence_retired": True, "exit_code": 0}}
@@ -317,9 +326,11 @@ def sample(bundle, private, outcome):
     pinned_file(executable, PREVIEW)
     pinned_file(package, stock.WIN_PACKAGE_SHA)
     outcome["stage"] = "hardware_identity"
-    adapter = pinned_adapter(adapters())
-    host, physical = physical_host(adapter)
-    private["physical"] = physical
+    rows = adapters()
+    private["dxgi"] = rows
+    adapter = pinned_adapter(rows)
+    physical = private.setdefault("physical", {})
+    host = physical_host(adapter, physical)
     outcome["stage"] = "capture"
     with tempfile.TemporaryDirectory(prefix="nw144-rtx-") as directory:
         work = Path(directory).resolve()
@@ -333,7 +344,7 @@ def sample(bundle, private, outcome):
         pinned_file(payload, stock.WIN_PACKAGE_SHA)
     if any(observation["adapter"][key] != host[key] for key in ("windows_build", "driver_version")):
         raise ValueError("preview and host Windows/driver identities differ")
-    outcome.update(stage="complete", status="passed", host=host, **observation)
+    outcome.update(stage="evidence", host=host, **observation)
 
 
 def run(bundle, receipt):
@@ -355,6 +366,10 @@ def run(bundle, receipt):
                                          if isinstance(error, stock.Failure) else type(error).__name__)
                 json.dump(private, raw, indent=2)
                 raw.write("\n")
+            if outcome["stage"] == "evidence" and "reason" not in outcome:
+                outcome.update(stage="complete", status="passed")
+        except OSError:
+            outcome.update(stage="evidence", status="failed", reason="private_evidence_write")
         finally:
             json.dump(outcome, output, indent=2)
             output.write("\n")

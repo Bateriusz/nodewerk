@@ -10,7 +10,10 @@ if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -n
     throw 'Windows PowerShell 5.1 is required.'
 }
 
-$PythonExe = (Get-Command $Python -CommandType Application -ErrorAction Stop).Source
+$PythonExe = (Get-Command $Python -CommandType Application -ErrorAction Stop |
+    Select-Object -First 1).Source
+& $PythonExe -I -B -c "import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) and sys.maxsize > 2**32 else 1)"
+if ($LASTEXITCODE -ne 0) { throw '64-bit Python 3.12 is required.' }
 if ($SelfTest) {
     & $PythonExe -I -B -c "import runpy,sys; p=sys.argv.pop(1); sys.path.insert(0,p); runpy.run_path(p+'/test_nw144_rtx_launcher.py',run_name='__main__')" $PSScriptRoot
 } else {
