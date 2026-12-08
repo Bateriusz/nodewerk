@@ -1,7 +1,7 @@
 # Reversible NW-50 design spike. No cross-job transfer or cache publication.
 # Deliberately leave the stock VS installation and product build untouched.
 [CmdletBinding()]
-param()
+param([switch]$StockOnly)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not $env:RUNNER_TEMP) { throw 'Hosted Windows required' }
@@ -55,6 +55,20 @@ try {
     Write-Host "NW50 runner=$env:ImageOS image_version=$env:ImageVersion source=$env:GITHUB_SHA"
     Write-Host "NW50 compiler=$($contract.MsvcCompilerVersion) linker=$($contract.MsvcLinkerVersion) sdk=$env:WindowsSDKVersion"
     Measure-Step baseline { Invoke-Probe $cl $link 'baseline' }
+    if ($StockOnly) {
+        $provenance = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'nw01-bootstrap-provenance.json') | ConvertFrom-Json
+        $selection = $provenance.tools.'MSVC/Windows SDK'
+        $routes = @('preinstalled-exact', 'modified-existing-vs-instance', 'installed-vs-buildtools-components', 'runner-preinstalled-after-transient-download-failure')
+        if ($provenance.source_commit -cne $env:GITHUB_SHA -or $selection.source -cnotin $routes -or
+            $selection.expected_version -cne "$($contract.MsvcCompilerVersion) / $($contract.WindowsSdkVersion)" -or
+            (Resolve-Path -LiteralPath $selection.executable).Path -ne $cl -or
+            $env:WindowsSDKVersion.TrimEnd('\') -cne $contract.WindowsSdkVersion) {
+            throw 'Stock provisioning provenance does not match the activated candidate'
+        }
+        Write-Host "NW50 stock_msvc_route=$($selection.source) cl_sha256=$clHash link_sha256=$linkHash"
+        Write-Host 'NW50 PASS stock compile/link/run only; no replay, product export, or cross-run cache claim'
+        return
+    }
     Measure-Step stage {
         New-Item -ItemType Directory -Path $stage | Out-Null
         foreach ($part in @('bin','include','lib')) {

@@ -34,3 +34,37 @@ jobs:
         shell: pwsh
         run: |
           ./tools/ci/nw50-toolchain-replay.ps1
+  stock-candidate:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin source and start the stock provisioning measurement
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/nw50-toolchain-replay.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+          $revision = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $revision -cne $env:GITHUB_SHA) { throw 'Unexpected probe revision' }
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -cnotmatch '^[0-9a-f]{40}$') { throw 'Cannot resolve probe tree' }
+          if (-not $env:ImageOS -or -not $env:ImageVersion) { throw 'Missing hosted image identity' }
+          Write-Host "NW50 arm=stock-candidate label=windows-2022 runner=$env:ImageOS image_version=$env:ImageVersion source=$revision tree=$tree run=$env:GITHUB_RUN_ID attempt=$env:GITHUB_RUN_ATTEMPT"
+          "NW50_SETUP_START_MS=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/windows-build
+      - name: Record exact stock selection and run the existing smoke without replay
+        shell: pwsh
+        run: |
+          if ($env:NW50_SETUP_START_MS -cnotmatch '^[0-9]{13}$') { throw 'Missing provisioning start time' }
+          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$env:NW50_SETUP_START_MS
+          if ($elapsed -lt 0) { throw 'Invalid provisioning interval' }
+          Write-Host "NW50 stock_action_wall_ms=$elapsed"
+          ./tools/ci/nw50-toolchain-replay.ps1 -StockOnly
