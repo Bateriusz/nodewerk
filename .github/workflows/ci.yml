@@ -265,6 +265,7 @@ jobs:
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       oracle: ${{ steps.oracle.outputs.digest }}
+      oracle_transfer: ${{ steps.oracle_transfer.outputs.transfer }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -288,8 +289,31 @@ jobs:
         if-no-files-found: error
         retention-days: 7
       id: uploaded_oracle
-    - name: Ready cpu-oracle ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_oracle.outputs.artifact-id }} ${{ steps.oracle.outputs.digest }}
-      run: python tools/ci/product_plan.py check
+    - name: Record typed CPU oracle transfer
+      id: oracle_transfer
+      env:
+        ORACLE_ID: ${{ steps.uploaded_oracle.outputs.artifact-id }}
+        ORACLE_SEAL: ${{ steps.oracle.outputs.digest }}
+        ARCHIVE_SHA: ${{ steps.uploaded_oracle.outputs.artifact-digest }}
+      run: |
+        python tools/ci/product_plan.py check
+        python - <<'PY'
+        import json, os, re
+        plan = json.loads(os.environ["PLAN"])
+        transfer = dict(version="1", role="cpu-oracle", plan=plan["id"],
+                        source=plan["revision"], tree=plan["tree"],
+                        run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                        artifact=os.environ["ORACLE_ID"], seal=os.environ["ORACLE_SEAL"],
+                        archive_sha256=os.environ["ARCHIVE_SHA"])
+        for key in ("run", "attempt", "artifact"):
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", transfer[key]):
+                raise SystemExit("invalid CPU oracle upload identity")
+        for key in ("seal", "archive_sha256"):
+            if not re.fullmatch(r"[0-9a-f]{64}", transfer[key]):
+                raise SystemExit("invalid CPU oracle upload digests")
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("transfer=" + json.dumps(transfer, separators=(",", ":")), file=output)
+        PY
     - name: Export independent common/optional/fallback artifacts and matched ledger
       run: env PYTHONPATH=tools python tools/ci/profile_command.py tools/nw13_artifact_measure.py --revision "$CI_REVISION" --output-dir build/nw13-evidence
     - name: Upload NW-13 evidence bundle
@@ -2080,7 +2104,8 @@ jobs:
   windows-film:
     needs:
     - plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
+    - cpu-reference
+    if: needs.plan.result == 'success' && needs.cpu-reference.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-film']
     runs-on: windows-2025
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -2099,6 +2124,299 @@ jobs:
         python-version: '3.12'
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
+    # Keep this verifier in the workflow implementation: an authorized
+    # historical checkout still provides its own source-specific payload.py.
+    - name: Authenticate exact same-attempt CPU oracle archive by ID
+      id: cpu_oracle
+      # Outer watchdog includes redirects, reads, local extraction and cleanup,
+      # which a socket's per-operation timeout cannot bound.
+      timeout-minutes: 10
+      shell: bash
+      env:
+        CPU_RESULT: ${{ needs.cpu-reference.result }}
+        CPU_TRANSFER: ${{ needs.cpu-reference.outputs.oracle_transfer }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python - <<'PY'
+        from email.utils import parsedate_to_datetime
+        import hashlib
+        from http.client import IncompleteRead
+        import json
+        import os
+        from pathlib import Path
+        import re
+        import shutil
+        import socket
+        import stat
+        import tempfile
+        import time
+        from urllib.error import HTTPError, URLError
+        from urllib.parse import urlsplit
+        from urllib.request import HTTPRedirectHandler, Request, build_opener
+        import zipfile
+
+        MAX_METADATA_BYTES = 64 * 1024
+        MAX_DELIVERY_TRIES = 7
+
+        class TransferRefused(ValueError):
+            pass
+
+        def require(condition, message):
+            if not condition:
+                raise TransferRefused(message)
+
+        def unique_object(pairs):
+            obj = dict(pairs)
+            require(len(obj) == len(pairs), "ambiguous CPU oracle JSON")
+            return obj
+
+        def read_json(data):
+            return json.loads(data, object_pairs_hook=unique_object)
+
+        class HTTPSArchiveRedirect(HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                url = urlsplit(newurl)
+                require(url.scheme == "https" and url.hostname and url.username is None,
+                        "invalid CPU oracle archive redirect")
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        def verify_transfer(env):
+            plan = read_json(env["PLAN"])
+            transfer = read_json(env["CPU_TRANSFER"])
+            require(env["CPU_RESULT"] == "success" and
+                    all(plan["jobs"][job] is True for job in ("cpu-reference", "windows-film")),
+                    "missing required successful CPU producer")
+            expected = dict(version="1", role="cpu-oracle", plan=plan["id"],
+                            source=plan["revision"], tree=plan["tree"],
+                            run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"])
+            require(type(transfer) is dict and
+                    set(transfer) == {*expected, "artifact", "seal", "archive_sha256"} and
+                    all(type(v) is str for v in transfer.values()), "invalid typed CPU oracle receipt")
+            require(all(transfer[k] == v for k,v in expected.items()),
+                    "foreign or stale CPU oracle receipt; a failed-only retry cannot reuse the producer")
+            for key,pattern in (("run", r"[1-9][0-9]{0,19}"), ("attempt", r"[1-9][0-9]{0,19}"),
+                                ("artifact", r"[1-9][0-9]{0,19}"), ("plan", r"[0-9a-f]{64}"),
+                                ("source", r"[0-9a-f]{40}"), ("tree", r"[0-9a-f]{40}"),
+                                ("seal", r"[0-9a-f]{64}"), ("archive_sha256", r"[0-9a-f]{64}")):
+                require(re.fullmatch(pattern, transfer[key]), "noncanonical CPU oracle receipt field")
+            event = read_json(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+            repo_id = env["GITHUB_REPOSITORY_ID"]
+            trigger_sha = env["GITHUB_SHA"]
+            event_name = env["GITHUB_EVENT_NAME"]
+            require(re.fullmatch(r"[1-9][0-9]{0,19}", repo_id) and
+                    type(event["repository"]["id"]) is int and str(event["repository"]["id"]) == repo_id and
+                    re.fullmatch(r"[0-9a-f]{40}", trigger_sha) and plan["event"] == event_name,
+                    "invalid CPU oracle trigger identity")
+            # Actions identifies the PR head, not the tested synthetic merge.
+            # For reusable delivery it identifies the caller, not its selected source.
+            run_head_id, run_head_sha = repo_id, trigger_sha
+            tested_sha = trigger_sha
+            if event_name == "pull_request":
+                head = event["pull_request"]["head"]
+                require(type(head["repo"]["id"]) is int and head["repo"]["id"] > 0 and
+                        re.fullmatch(r"[0-9a-f]{40}", head["sha"]),
+                        "invalid CPU oracle pull-request head")
+                run_head_id, run_head_sha = str(head["repo"]["id"]), head["sha"]
+            elif event_name == "workflow_dispatch":
+                tested_sha = (event.get("inputs") or {}).get("source") or trigger_sha
+            else:
+                require(event_name in ("push", "schedule"), "invalid CPU oracle trigger")
+            require(transfer["source"] == tested_sha, "wrong CPU oracle tested source")
+            return transfer, repo_id, run_head_id, run_head_sha
+
+        def verify_members(infos, archive_size):
+            # Bound expansion from the exact selected source's existing
+            # fixed-tick CPU oracle, not the archive's declared frame sizes.
+            doc = read_json(Path("fixtures/nw13/hotel_corridor.production.json").read_bytes())
+            width, height = (doc["rendering"][key] for key in ("width", "height"))
+            ticks = doc.get("fixed_ticks", [0, 96000, 144000, 192000, 288000])
+            require(all(type(v) is int and v > 0 for v in (width, height)) and
+                    type(ticks) is list and bool(ticks) and all(type(t) is int and t >= 0 for t in ticks),
+                    "invalid exact CPU fixture raster or ticks")
+            frames = {f"frame-{tick}.f64le" for tick in ticks}
+            manifests = {"ci-payload.json", "oracle.json"}
+            names = [entry.filename for entry in infos]
+            require(len(names) == len(set(names)) and set(names) == frames | manifests and
+                    all(entry.orig_filename == entry.filename and not entry.is_dir() and
+                        not entry.flag_bits & 1 and entry.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) and
+                        stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG) and
+                        (entry.file_size == width * height * 32 if entry.filename in frames
+                         else 0 < entry.file_size <= archive_size)
+                        for entry in infos),
+                    "unsafe or unexpected CPU oracle archive members")
+
+        def rate_delay(headers):
+            wait = None
+            value = headers.get("Retry-After")
+            if value is not None:
+                if re.fullmatch(r"[0-9]{1,10}", value):
+                    wait = int(value)
+                else:
+                    try:
+                        date = parsedate_to_datetime(value)
+                        if date.utcoffset() is not None:
+                            wait = max(0, date.timestamp() - time.time())
+                    except (OverflowError, TypeError, ValueError):
+                        pass
+            if headers.get("X-RateLimit-Remaining") == "0":
+                reset = headers.get("X-RateLimit-Reset", "")
+                reset_wait = max(0, int(reset) - time.time() + 1) if re.fullmatch(r"[0-9]{1,12}", reset) else 60
+                wait = max(wait or 0, reset_wait)
+            return wait
+
+        def is_transient_transport(error):
+            if isinstance(error, URLError):
+                error = error.reason
+            return (isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError,
+                                       BrokenPipeError, IncompleteRead)) or
+                    isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+
+        def fetch(env, opener, *, budget=600):
+            # One deadline from receipt setup through cleanup. Actions also
+            # enforces the outer timeout even while Python is blocked.
+            deadline = time.monotonic() + budget
+
+            def check_deadline():
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "CPU oracle transfer deadline reached")
+                return remaining
+
+            token = env["GH_TOKEN"]
+            require(bool(token) and
+                    re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", env["GITHUB_REPOSITORY"]),
+                    "invalid CPU oracle API context")
+            transfer, repo_id, run_head_id, run_head_sha = verify_transfer(env)
+            url = ("https://api.github.com/repos/" + env["GITHUB_REPOSITORY"] +
+                   "/actions/artifacts/" + transfer["artifact"])
+
+            def request(suffix):
+                r = Request(url + suffix, headers={"Accept": "application/vnd.github+json",
+                                                   "User-Agent": "nodewerk-ci-cpu-oracle"})
+                # The signed storage redirect never receives the GitHub token.
+                r.add_unredirected_header("Authorization", "Bearer " + token)
+                return opener.open(r, timeout=min(20, check_deadline()))
+
+            def read(response, count):
+                check_deadline()
+                chunk = response.read1(count)
+                check_deadline()
+                require(len(chunk) <= count, "CPU oracle response exceeded its read bound")
+                return chunk
+
+            def deliver(operation, *, metadata=False):
+                for i in range(MAX_DELIVERY_TRIES):
+                    try:
+                        return operation()
+                    except HTTPError as exc:
+                        with exc:
+                            code = exc.code
+                            throttle = rate_delay(exc.headers or {})
+                            retry = ((metadata and code == 404) or code in (408, 429, 500, 502, 503, 504)
+                                     or code == 403 and throttle is not None)
+                            require(retry, f"CPU oracle delivery refused (HTTP {code})")
+                            delay = min(60, 2 ** i)
+                            if throttle is not None or code == 429:
+                                delay = max(delay, 60 if throttle is None else throttle)
+                    except (URLError, OSError, IncompleteRead) as exc:
+                        if not is_transient_transport(exc):
+                            raise
+                        delay = min(60, 2 ** i)
+                    require(i + 1 < MAX_DELIVERY_TRIES, "CPU oracle exact delivery retries exhausted")
+                    require(delay < check_deadline(), "CPU oracle retry exceeds the transfer deadline")
+                    time.sleep(delay)
+
+            def metadata_body():
+                data = bytearray()
+                with request("") as response:
+                    while True:
+                        chunk = read(response, min(8192, MAX_METADATA_BYTES + 1 - len(data)))
+                        if not chunk:
+                            return data
+                        data.extend(chunk)
+                        require(len(data) <= MAX_METADATA_BYTES, "CPU oracle metadata exceeds its byte bound")
+
+            metadata = read_json(deliver(metadata_body, metadata=True))
+            name = "cpu-oracle-{attempt}-{plan}-{seal}".format(**transfer)
+            proof = metadata["workflow_run"]
+            require(type(metadata["id"]) is int and str(metadata["id"]) == transfer["artifact"] and
+                    metadata["name"] == name and metadata["expired"] is False and
+                    metadata["digest"] == "sha256:" + transfer["archive_sha256"] and
+                    type(proof["id"]) is int and str(proof["id"]) == transfer["run"] and
+                    type(proof["repository_id"]) is int and str(proof["repository_id"]) == repo_id and
+                    type(proof["head_repository_id"]) is int and str(proof["head_repository_id"]) == run_head_id and
+                    proof["head_sha"] == run_head_sha,
+                    "CPU oracle archive service identity mismatch")
+            size = metadata["size_in_bytes"]
+            require(type(size) is int and size > 0, "missing CPU oracle archive size")
+            root = Path("build")
+            root.mkdir(exist_ok=True)
+            out = root / "cpu-oracle"
+            require(not root.is_symlink() and not root.is_junction() and
+                    not out.exists() and not out.is_symlink() and not out.is_junction(),
+                    "CPU oracle archive destination is not fresh")
+            promoted = False
+            try:
+                with tempfile.TemporaryDirectory(prefix="cpu-oracle-", dir=root) as scratch:
+                    scratch = Path(scratch)
+                    archive = scratch / "oracle.zip"
+
+                    def archive_body():
+                        digest = hashlib.sha256()
+                        remaining = size
+                        # Restart only this same authenticated ID on a transient
+                        # delivery interruption, never trusting partial bytes.
+                        with request("/zip") as response, archive.open("wb") as file:
+                            while remaining:
+                                chunk = read(response, min(remaining, 1024 * 1024))
+                                require(bool(chunk), "truncated CPU oracle archive")
+                                digest.update(chunk)
+                                file.write(chunk)
+                                remaining -= len(chunk)
+                            require(not read(response, 1), "excess CPU oracle archive bytes")
+                        require(digest.hexdigest() == transfer["archive_sha256"], "CPU oracle ZIP digest mismatch")
+
+                    deliver(archive_body)
+                    payload = scratch / "payload"
+                    payload.mkdir()
+                    with zipfile.ZipFile(archive) as zipped:
+                        entries = zipped.infolist()
+                        verify_members(entries, size)
+                        for entry in entries:
+                            check_deadline()
+                            with zipped.open(entry) as src, (payload / entry.filename).open("xb") as dst:
+                                while chunk := read(src, 64 * 1024):
+                                    dst.write(chunk)
+                    check_deadline()
+                    payload.rename(out)
+                    promoted = True
+                check_deadline()
+            except (OSError, TransferRefused) as failure:
+                if promoted:
+                    try:
+                        shutil.rmtree(out)
+                    except OSError:
+                        failure.add_note("temporary CPU oracle output cleanup failed")
+                raise
+            return transfer
+
+        if __name__ == "__main__":
+            try:
+                transfer = fetch(os.environ, build_opener(HTTPSArchiveRedirect()))
+            except TransferRefused as exc:
+                raise SystemExit(f"CPU oracle transfer rejected: {exc}") from None
+            except (KeyError, TypeError, ValueError, OSError, zipfile.BadZipFile) as exc:
+                # Signed storage URLs and untrusted ZIP names must not reach logs.
+                raise SystemExit(f"CPU oracle transfer could not be verified ({type(exc).__name__})") from None
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("seal=" + transfer["seal"], file=output)
+            print("Authenticated exact CPU oracle artifact {artifact} archive SHA-256 {archive_sha256}"
+                  .format(**transfer))
+        PY
+    - name: Verify independent CPU payload before Windows film setup
+      shell: bash
+      run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
+      env:
+        EXPECTED: ${{ steps.cpu_oracle.outputs.seal }}
     - name: Install test runner
       run: python -m pip install pytest
     - uses: ./.github/actions/windows-build
@@ -2178,23 +2496,6 @@ jobs:
       env:
         EXPECTED: ${{ steps.local_probe_ready.outputs.digest }}
       if: fromJSON(needs.plan.outputs.plan).groups.gpu == false
-    - name: Locate exact same-attempt CPU source receipt
-      run: python tools/ci/wait_oracle.py
-      id: cpu_ready
-      env:
-        GH_TOKEN: ${{ github.token }}
-      if: fromJSON(needs.plan.outputs.plan).groups.film
-    - uses: actions/download-artifact@v4
-      with:
-        name: ${{ steps.cpu_ready.outputs.name }}
-        path: build/cpu-oracle
-      if: fromJSON(needs.plan.outputs.plan).groups.film
-    - name: Verify independent CPU payload before comparing pixels
-      shell: bash
-      run: python tools/ci/payload.py verify cpu-oracle build/cpu-oracle --expected "$EXPECTED"
-      env:
-        EXPECTED: ${{ steps.cpu_ready.outputs.digest }}
-      if: fromJSON(needs.plan.outputs.plan).groups.film
     - name: Independently export, smoke-test and measure common/optional artifacts
       shell: pwsh
       run: |
