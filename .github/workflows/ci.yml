@@ -2107,6 +2107,9 @@ jobs:
     # historical checkout still provides its own source-specific payload.py.
     - name: Authenticate exact same-attempt CPU oracle archive by ID
       id: cpu_oracle
+      # Outer watchdog includes redirects, reads, local extraction and cleanup,
+      # which a socket's per-operation timeout cannot bound.
+      timeout-minutes: 10
       shell: bash
       env:
         CPU_RESULT: ${{ needs.cpu-reference.result }}
@@ -2114,18 +2117,25 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         python - <<'PY'
+        from email.utils import parsedate_to_datetime
         import hashlib
+        from http.client import IncompleteRead
         import json
         import os
         from pathlib import Path
         import re
         import shutil
+        import socket
         import stat
         import tempfile
         import time
+        from urllib.error import HTTPError, URLError
         from urllib.parse import urlsplit
         from urllib.request import HTTPRedirectHandler, Request, build_opener
         import zipfile
+
+        MAX_METADATA_BYTES = 64 * 1024
+        MAX_DELIVERY_TRIES = 7
 
         class TransferRefused(ValueError):
             pass
@@ -2214,7 +2224,42 @@ jobs:
                         for entry in infos),
                     "unsafe or unexpected CPU oracle archive members")
 
-        def fetch(env, opener):
+        def rate_delay(headers):
+            wait = None
+            value = headers.get("Retry-After")
+            if value is not None:
+                if re.fullmatch(r"[0-9]{1,10}", value):
+                    wait = int(value)
+                else:
+                    try:
+                        date = parsedate_to_datetime(value)
+                        if date.utcoffset() is not None:
+                            wait = max(0, date.timestamp() - time.time())
+                    except (OverflowError, TypeError, ValueError):
+                        pass
+            if headers.get("X-RateLimit-Remaining") == "0":
+                reset = headers.get("X-RateLimit-Reset", "")
+                reset_wait = max(0, int(reset) - time.time() + 1) if re.fullmatch(r"[0-9]{1,12}", reset) else 60
+                wait = max(wait or 0, reset_wait)
+            return wait
+
+        def is_transient_transport(error):
+            if isinstance(error, URLError):
+                error = error.reason
+            return (isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError,
+                                       BrokenPipeError, IncompleteRead)) or
+                    isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN)
+
+        def fetch(env, opener, *, budget=600):
+            # One deadline from receipt setup through cleanup. Actions also
+            # enforces the outer timeout even while Python is blocked.
+            deadline = time.monotonic() + budget
+
+            def check_deadline():
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "CPU oracle transfer deadline reached")
+                return remaining
+
             token = env["GH_TOKEN"]
             require(bool(token) and
                     re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", env["GITHUB_REPOSITORY"]),
@@ -2223,13 +2268,6 @@ jobs:
             url = ("https://api.github.com/repos/" + env["GITHUB_REPOSITORY"] +
                    "/actions/artifacts/" + transfer["artifact"])
 
-            deadline = time.monotonic() + 600  # existing CPU readiness budget
-
-            def check_deadline():
-                remaining = deadline - time.monotonic()
-                require(remaining > 0, "CPU oracle transfer deadline reached")
-                return remaining
-
             def request(suffix):
                 r = Request(url + suffix, headers={"Accept": "application/vnd.github+json",
                                                    "User-Agent": "nodewerk-ci-cpu-oracle"})
@@ -2237,8 +2275,46 @@ jobs:
                 r.add_unredirected_header("Authorization", "Bearer " + token)
                 return opener.open(r, timeout=min(20, check_deadline()))
 
-            with request("") as response:
-                metadata = read_json(response.read())
+            def read(response, count):
+                check_deadline()
+                chunk = response.read1(count)
+                check_deadline()
+                require(len(chunk) <= count, "CPU oracle response exceeded its read bound")
+                return chunk
+
+            def deliver(operation, *, metadata=False):
+                for i in range(MAX_DELIVERY_TRIES):
+                    try:
+                        return operation()
+                    except HTTPError as exc:
+                        with exc:
+                            code = exc.code
+                            throttle = rate_delay(exc.headers or {})
+                            retry = ((metadata and code == 404) or code in (408, 429, 500, 502, 503, 504)
+                                     or code == 403 and throttle is not None)
+                            require(retry, f"CPU oracle delivery refused (HTTP {code})")
+                            delay = min(60, 2 ** i)
+                            if throttle is not None or code == 429:
+                                delay = max(delay, 60 if throttle is None else throttle)
+                    except (URLError, OSError, IncompleteRead) as exc:
+                        if not is_transient_transport(exc):
+                            raise
+                        delay = min(60, 2 ** i)
+                    require(i + 1 < MAX_DELIVERY_TRIES, "CPU oracle exact delivery retries exhausted")
+                    require(delay < check_deadline(), "CPU oracle retry exceeds the transfer deadline")
+                    time.sleep(delay)
+
+            def metadata_body():
+                data = bytearray()
+                with request("") as response:
+                    while True:
+                        chunk = read(response, min(8192, MAX_METADATA_BYTES + 1 - len(data)))
+                        if not chunk:
+                            return data
+                        data.extend(chunk)
+                        require(len(data) <= MAX_METADATA_BYTES, "CPU oracle metadata exceeds its byte bound")
+
+            metadata = read_json(deliver(metadata_body, metadata=True))
             name = "cpu-oracle-{attempt}-{plan}-{seal}".format(**transfer)
             proof = metadata["workflow_run"]
             require(type(metadata["id"]) is int and str(metadata["id"]) == transfer["artifact"] and
@@ -2257,32 +2333,49 @@ jobs:
             require(not root.is_symlink() and not root.is_junction() and
                     not out.exists() and not out.is_symlink() and not out.is_junction(),
                     "CPU oracle archive destination is not fresh")
-            with tempfile.TemporaryDirectory(prefix="cpu-oracle-", dir=root) as scratch:
-                scratch = Path(scratch)
-                archive = scratch / "oracle.zip"
-                digest = hashlib.sha256()
-                remaining = size
-                with request("/zip") as response, archive.open("xb") as file:
-                    while remaining:
-                        check_deadline()
-                        chunk = response.read(min(remaining, 1024 * 1024))
-                        require(bool(chunk), "truncated CPU oracle archive")
-                        digest.update(chunk)
-                        file.write(chunk)
-                        remaining -= len(chunk)
-                    require(not response.read(1), "excess CPU oracle archive bytes")
-                require(digest.hexdigest() == transfer["archive_sha256"], "CPU oracle ZIP digest mismatch")
-                payload = scratch / "payload"
-                payload.mkdir()
-                with zipfile.ZipFile(archive) as zipped:
-                    entries = zipped.infolist()
-                    verify_members(entries, size)
-                    for entry in entries:
-                        check_deadline()
-                        with zipped.open(entry) as src, (payload / entry.filename).open("xb") as dst:
-                            shutil.copyfileobj(src, dst)
+            promoted = False
+            try:
+                with tempfile.TemporaryDirectory(prefix="cpu-oracle-", dir=root) as scratch:
+                    scratch = Path(scratch)
+                    archive = scratch / "oracle.zip"
+
+                    def archive_body():
+                        digest = hashlib.sha256()
+                        remaining = size
+                        # Restart only this same authenticated ID on a transient
+                        # delivery interruption, never trusting partial bytes.
+                        with request("/zip") as response, archive.open("wb") as file:
+                            while remaining:
+                                chunk = read(response, min(remaining, 1024 * 1024))
+                                require(bool(chunk), "truncated CPU oracle archive")
+                                digest.update(chunk)
+                                file.write(chunk)
+                                remaining -= len(chunk)
+                            require(not read(response, 1), "excess CPU oracle archive bytes")
+                        require(digest.hexdigest() == transfer["archive_sha256"], "CPU oracle ZIP digest mismatch")
+
+                    deliver(archive_body)
+                    payload = scratch / "payload"
+                    payload.mkdir()
+                    with zipfile.ZipFile(archive) as zipped:
+                        entries = zipped.infolist()
+                        verify_members(entries, size)
+                        for entry in entries:
+                            check_deadline()
+                            with zipped.open(entry) as src, (payload / entry.filename).open("xb") as dst:
+                                while chunk := read(src, 64 * 1024):
+                                    dst.write(chunk)
+                    check_deadline()
+                    payload.rename(out)
+                    promoted = True
                 check_deadline()
-                payload.rename(out)
+            except (OSError, TransferRefused) as failure:
+                if promoted:
+                    try:
+                        shutil.rmtree(out)
+                    except OSError:
+                        failure.add_note("temporary CPU oracle output cleanup failed")
+                raise
             return transfer
 
         if __name__ == "__main__":

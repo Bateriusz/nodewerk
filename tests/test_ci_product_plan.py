@@ -1312,6 +1312,8 @@ def test_cpu_transfer_adds_only_the_existing_film_dependency_and_keeps_verdict()
     assert "needs.cpu-reference.result == 'success'" in block("windows-film")
     film=block("windows-film")
     assert film.index("Authenticate exact same-attempt CPU oracle archive by ID")<film.index("./.github/actions/windows-build")
+    transport=film.split("Authenticate exact same-attempt CPU oracle archive by ID",1)[1].split("\n    - name:",1)[0]
+    assert "timeout-minutes: 10" in transport  # Actions kills even a blocked read, redirect, or cleanup.
     assert "payload.py verify cpu-oracle" in film and "NW_CI_CPU_REFERENCE: build/cpu-oracle" in film
     assert "wait_oracle.py\n" not in film and "wait_oracle.py local-capability-probe" in film
     assert "if: always()" in block("ci-verdict") and "    - cpu-reference\n" in block("ci-verdict")
@@ -1328,3 +1330,141 @@ def test_cpu_transfer_adds_only_the_existing_film_dependency_and_keeps_verdict()
             needs["windows-film"]["result"]="skipped"
             with pytest.raises(ValueError,match="cpu-reference: required=True, actual=failure"):
                 pp.verdict(p,needs)
+
+
+def _cpu_transfer_clock():
+    class Clock:
+        elapsed=0
+        delays=[]
+        def monotonic(self):
+            return self.elapsed
+        def time(self):
+            return 1760000000+self.elapsed
+        def sleep(self,delay):
+            self.delays.append(delay)
+            self.elapsed+=delay
+    return Clock()
+
+
+def _cpu_scripted_service(metadata,archive):
+    import io
+    from urllib.error import HTTPError
+    class Service:
+        def __init__(self):
+            self.calls=[]
+        def open(self,req,timeout):
+            assert 0<timeout<=20
+            assert req.unredirected_hdrs.get("Authorization")=="Bearer fixture-read-token"
+            assert "Authorization" not in req.headers
+            url=req.full_url
+            self.calls.append(url)
+            item=(archive if url.endswith("/zip") else metadata).pop(0)
+            if isinstance(item,tuple):
+                code,headers=item
+                raise HTTPError(url,code,"fixture HTTP error",headers,io.BytesIO(b""))
+            if isinstance(item,bytes):return io.BytesIO(item)
+            return item
+    return Service()
+
+
+def test_cpu_transfer_retries_only_the_same_typed_artifact_after_transient_delivery(tmp_path,monkeypatch):
+    import io
+    from http.client import RemoteDisconnected
+    f,env,transfer,meta,raw,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    clock=_cpu_transfer_clock()
+    f["time"]=clock
+    class DisconnectAfterPartial(io.BytesIO):
+        def read1(self,count):
+            if self.tell():raise RemoteDisconnected("fixture transport interrupted")
+            return super().read1(min(count,11))
+    service=_cpu_scripted_service([(404,{}),(503,{"Retry-After":"4"}),json.dumps(meta).encode()],
+                                  [(429,{"Retry-After":"3"}),DisconnectAfterPartial(raw),raw])
+    assert f["fetch"](env,service,budget=30)==transfer
+    url=f"https://api.github.com/repos/owner/project/actions/artifacts/{transfer['artifact']}"
+    assert service.calls==[url]*3+[url+"/zip"]*3
+    assert clock.delays==[1,4,3,2]
+    assert (Path("build/cpu-oracle")/"frame-7.f64le").stat().st_size==32
+
+
+def test_cpu_transfer_never_retries_access_integrity_or_expired_identity(tmp_path,monkeypatch):
+    f,env,transfer,meta,raw,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    clock=_cpu_transfer_clock()
+    f["time"]=clock
+    visible_peer=Path("build/ci-release-template/peer")
+    visible_peer.parent.mkdir(parents=True)
+    visible_peer.write_bytes(b"independent exact peer")
+    trusted=json.dumps(meta).encode()
+    for failure in ((401,{}),(403,{}),(410,{})):
+        service=_cpu_scripted_service([failure,trusted],[raw])
+        with pytest.raises(ValueError,match=f"HTTP {failure[0]}"):
+            f["fetch"](env,service)
+        assert len(service.calls)==1
+    for metadata,archive,match,total in (
+        ([trusted],[(404,{}),raw],"HTTP 404",2),  # Storage miss is not registry publication lag.
+        ([json.dumps({**meta,"id":2}).encode(),trusted],[raw],"service identity",1),
+        ([trusted],[bytes([raw[0]^1])+raw[1:],raw],"ZIP digest",2),
+        ([b"x"*(f["MAX_METADATA_BYTES"]+1),trusted],[raw],"metadata exceeds",1),
+        ([trusted],[raw[:-1],raw],"truncated",2),
+    ):
+        service=_cpu_scripted_service(metadata,archive)
+        with pytest.raises(ValueError,match=match):
+            f["fetch"](env,service)
+        assert len(service.calls)==total
+    service=_cpu_scripted_service([(404,{})]*f["MAX_DELIVERY_TRIES"],[])
+    with pytest.raises(ValueError,match="retries exhausted"):f["fetch"](env,service)
+    assert len(service.calls)==f["MAX_DELIVERY_TRIES"]
+    assert clock.delays==[1,2,4,8,16,32]
+    assert visible_peer.read_bytes()==b"independent exact peer"
+    assert not Path("build/cpu-oracle").exists()
+
+
+def test_cpu_transfer_slow_metadata_and_cleanup_cannot_emit_a_successful_receipt(tmp_path,monkeypatch):
+    import io
+    import tempfile
+    import time
+    from types import SimpleNamespace
+    f,env,transfer,meta,raw,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    trusted=json.dumps(meta).encode()
+    class SlowRead(io.BytesIO):
+        def read1(self,count):
+            time.sleep(.04)
+            return super().read1(count)
+    service=_cpu_scripted_service([SlowRead(trusted)],[raw])
+    with pytest.raises(ValueError,match="transfer deadline"):
+        f["fetch"](env,service,budget=.02)
+    assert len(service.calls)==1 and not Path("build").exists()
+
+    clock=_cpu_transfer_clock()
+    f["time"]=clock
+    class LateZipEOF(io.BytesIO):
+        def read1(self,count):
+            result=super().read1(count)
+            if not result:clock.elapsed+=601
+            return result
+    service=_cpu_scripted_service([trusted],[LateZipEOF(raw)])
+    with pytest.raises(ValueError,match="transfer deadline"):
+        f["fetch"](env,service)
+    assert len(service.calls)==2
+    assert not Path("build/cpu-oracle").exists() and list(Path("build").iterdir())==[]
+
+    class LateCleanup:
+        def __init__(self,*args,**kwargs):
+            self.temp=tempfile.TemporaryDirectory(*args,**kwargs)
+        def __enter__(self):
+            return self.temp.__enter__()
+        def __exit__(self,*args):
+            result=self.temp.__exit__(*args)
+            clock.elapsed+=601
+            return result
+    f["tempfile"]=SimpleNamespace(TemporaryDirectory=LateCleanup)
+    service=_cpu_scripted_service([trusted],[raw])
+    with pytest.raises(ValueError,match="transfer deadline"):f["fetch"](env,service)
+    assert len(service.calls)==2
+    assert not Path("build/cpu-oracle").exists() and list(Path("build").iterdir())==[]
+
+    # Honor an explicit transient rate limit, but do not sleep beyond the
+    # single overall budget or make any other immutable-ID request.
+    service=_cpu_scripted_service([(403,{"Retry-After":"601"}),trusted],[raw])
+    with pytest.raises(ValueError,match="retry exceeds the transfer deadline"):
+        f["fetch"](env,service)
+    assert len(service.calls)==1 and clock.delays==[]
