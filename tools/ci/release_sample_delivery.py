@@ -713,6 +713,17 @@ def run(command,plan,root,output,dxc=None):
                         joint_input=(archive,verified)
                     if slug==rs.POSTLIGHT_FIXTURE and command=="verify":
                         layered_input=verified
+            # A malformed or unqualified new proof cannot suppress the
+            # existing mandatory joint verdict after ordinary ZIP verification.
+            if joint_input is not None:
+                import joint_material_native as joint
+                print("All ordinary selected sample ZIPs independently verified; checking separate joint proof.",flush=True)
+                with tempfile.TemporaryDirectory(prefix="nw32-joint-verify-") as temp:
+                    p=Path(temp)
+                    archive,verified=joint_input
+                    frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
+                    result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
+                    print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
             if layered_input is not None:
                 slug=rs.POSTLIGHT_FIXTURE
                 print("All ordinary selected sample ZIPs independently verified; checking separate layered proof.",flush=True)
@@ -724,15 +735,6 @@ def run(command,plan,root,output,dxc=None):
                     print("Layered Windows Common readback:",json.dumps(result,sort_keys=True),flush=True)
             if replay is not None and replay.compile_count:
                 print("Patterned primary verifier:",json.dumps(replay.metrics(),sort_keys=True),flush=True)
-        if joint_input is not None:
-            import joint_material_native as joint
-            print("All ordinary selected sample ZIPs independently verified; checking separate joint proof.",flush=True)
-            with tempfile.TemporaryDirectory(prefix="nw32-joint-verify-") as temp:
-                p=Path(temp)
-                archive,verified=joint_input
-                frozen,raw,anchor=freeze_joint(root,targets[rs.JOINT_FIXTURE],ident,archive,p,cfg,verified=verified)
-                result=joint.verify(root,ident,cfg,output/joint.PROOF_FILE,frozen,raw,anchor,p)
-                print("Joint Windows headless RGBA:",json.dumps(result,sort_keys=True),flush=True)
     else:
         if rs.JOINT_FIXTURE in targets:
             import joint_material_native as joint

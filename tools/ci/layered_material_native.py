@@ -34,6 +34,9 @@ FRESH = (10800,)
 CAPTURE_BYTES = EXTENT[0]*EXTENT[1]*16
 SAMPLE_BYTES = 2*(len(SEQUENCE)+len(FRESH))*len(POINTS)*16
 SESSIONS = ((SEQUENCE,120), (FRESH,60))*2
+CAPTURE_ARMS = ("ordinary-sequence","ordinary-fresh","twin-sequence","twin-fresh")
+_NS = 1_000_000_000
+_CAPTURE_CAP = 360*_NS
 OPAQUE, MISS = 0x3f800000, 0x60ad78ec
 PRIMARY_RGB = ((2.35734,2.26934,2.07330), (1.76828,1.53347,1.15810),
                (1.52217,1.53347,1.15810))
@@ -70,7 +73,7 @@ def trust(root, revision):
     """Check the loaded fixture tool and authority import against exact Git."""
     paths=(rs.POSTLIGHT_NATIVE_HELPER,)
     if sys.platform=="linux":
-        paths+=("tools/ci/film_shader_roles.py",)
+        paths+=("tools/ci/film_shader_roles.py","tools/ci/solid_surface_shader_verify.py")
     need(Path(__file__).resolve()==(root/paths[0]).resolve(),"unexpected loaded layered proof helper")
     # Python source parsed by the already trusted release checkout. Require its
     # exact bytes, not a normalization of bundled or downloaded source.
@@ -187,8 +190,8 @@ def require_twin(origin, raw):
 
 
 def check_overlay(origin, replay):
-    return replay.verify(hlsl=origin.overlay.hlsl,slot=origin.compose,entry_point="FilmCompose",
-                         actual_dxil=origin.model.shaders[origin.compose-1].blob)
+    return replay.verify_layered_compositor(hlsl=origin.overlay.hlsl,slot=origin.compose,
+                                            actual_dxil=origin.model.shaders[origin.compose-1].blob)
 
 
 def rejected(action, reason):
@@ -207,8 +210,8 @@ def replay_twin(origin, twin, alpha, replay):
              for i,s in origin.primary]
     # The control is compiled by the same real Windows compiler, not a corrupt
     # DXIL blob. Only its deliberately added alpha store differs in HLSL.
-    replay.verify(hlsl=alpha_source(origin.overlay).hlsl,slot=origin.compose,
-                  entry_point="FilmCompose",actual_dxil=alpha)
+    replay.verify_layered_compositor(hlsl=alpha_source(origin.overlay).hlsl,slot=origin.compose,
+                                     actual_dxil=alpha)
     m=nwp.decode_package(twin,allow_dev=False,max_total_bytes=TWIN_LIMIT)
     rejected(lambda:require_twin(origin,nwp.encode_package(swap_blob(m,origin.compose,alpha))),
              "layered depth twin changed unapproved bytes")
@@ -294,23 +297,29 @@ def _dump(body):
     return json.dumps(body,sort_keys=True,separators=(",",":"),allow_nan=False)
 
 
-def _capture(reader, raw, reader_sha, directory, ticks, timeout):
+def _remaining(deadline):
+    remaining=deadline-time.monotonic_ns()
+    if remaining<=0:
+        raise subprocess.TimeoutExpired("layered stock capture",_CAPTURE_CAP//_NS)
+    return remaining/_NS
+
+
+def _capture(reader, raw, reader_sha, directory, ticks, deadline):
     path=directory/"input.nwp"
     stats_path=directory/"stats.json"
     path.write_bytes(raw)
     need(sha(reader.read_bytes())==reader_sha and path.read_bytes()==raw,"layered capture input changed")
-    started=time.monotonic_ns()
     run=subprocess.run([str(reader),"--package",str(path),"--session","--width",str(EXTENT[0]),
                         "--height",str(EXTENT[1]),"--stats-json",str(stats_path),
                         "--capture-dir",str(directory)],cwd=reader.parent,
                        input="".join(f"render {t}\n" for t in ticks)+"quit\n",
-                       text=True,capture_output=True,timeout=timeout,check=True)
+                       text=True,capture_output=True,timeout=_remaining(deadline),check=True)
+    _remaining(deadline)
     stats=rs.load(stats_path.read_bytes())
     keys=(*stock.ADAPTER,"adapter_identity_queried","fence_retired","package_sha256","session_renders","width","height")
     need(type(stats) is dict and set(keys)<=set(stats),"missing layered capture stats")
     events=[rs.load(line) for line in run.stdout.splitlines() if line.strip()]
-    body={"elapsed_ms":(time.monotonic_ns()-started)//1_000_000,"events":events,"stats":{k:stats[k] for k in keys}}
-    _checked_session(body,ticks,sha(raw),timeout)
+    body={"events":events,"stats":{k:stats[k] for k in keys}}
     sample=bytearray()
     allowed={"input.nwp","stats.json",*(f"tick_{t}.rgba32f" for t in ticks)}
     need({p.name for p in directory.iterdir()}==allowed,"unexpected layered scratch inventory")
@@ -327,19 +336,72 @@ def _capture(reader, raw, reader_sha, directory, ticks, timeout):
     return body,bytes(sample)
 
 
+def _checked_process_failure(fields):
+    need(type(fields) is dict and set(fields)=={"arm","exit_code"} and
+         type(fields["arm"]) is str and fields["arm"] in CAPTURE_ARMS and
+         type(fields["exit_code"]) is int and 0<fields["exit_code"]<=0xffffffff,
+         "invalid layered capture arm or Windows process exit")
+    return fields
+
+
+class CaptureProcessError(ValueError):
+    """Fixed diagnostic only; never retain the child command or its output."""
+
+    def __init__(self, arm, exit_code):
+        self.fields=_checked_process_failure({"arm":arm,"exit_code":exit_code})
+        super().__init__("layered stock reader exited unsuccessfully")
+
+
+def _capture_sessions(reader, raw, twin, reader_sha, private, check_reader):
+    started=time.monotonic_ns()
+    deadline=started+_CAPTURE_CAP
+    sessions,parts=[],[]
+    for i,(arm_id,(ticks,timeout)) in enumerate(zip(CAPTURE_ARMS,SESSIONS,strict=True)):
+        arm_start=time.monotonic_ns()
+        arm_end=min(deadline,arm_start+timeout*_NS)
+        _remaining(arm_end)
+        chosen=raw if i<2 else twin
+        with tempfile.TemporaryDirectory(prefix="case-",dir=private) as case:
+            try:
+                session,sample=_capture(reader,chosen,reader_sha,Path(case),ticks,arm_end)
+            except subprocess.CalledProcessError as exc:
+                raise CaptureProcessError(arm_id,exc.returncode) from None
+            _session_adapter(session["events"],session["stats"],ticks,sha(chosen))
+        # Include input work, sample extraction, session validation and
+        # temporary raw-frame cleanup in the measured interval.
+        finished=time.monotonic_ns()
+        if not arm_start<=finished<=arm_end:
+            raise subprocess.TimeoutExpired("layered stock capture",timeout)
+        sessions.append({**session,"elapsed_ms":(finished-arm_start)//1_000_000})
+        parts.append(sample)
+    check_reader()
+    samples=b"".join(parts)
+    elapsed=time.monotonic_ns()-started
+    if not 0<=elapsed<=_CAPTURE_CAP:
+        raise subprocess.TimeoutExpired("layered stock capture",_CAPTURE_CAP//_NS)
+    return sessions,samples,elapsed
+
+
 def _checked_session(body,ticks,digest,timeout):
     need(type(body) is dict and set(body)=={"elapsed_ms","events","stats"} and
          type(body["elapsed_ms"]) is int and 0<=body["elapsed_ms"]<=timeout*1000,
          "wrong layered capture session schema or time")
-    adapter=stock._events(body["events"],body["stats"],ticks,digest)
+    return _session_adapter(body["events"],body["stats"],ticks,digest)
+
+
+def _session_adapter(events,stats,ticks,digest):
+    adapter=stock._events(events,stats,ticks,digest)
     need(adapter["adapter_is_software"] is False,"layered proof does not authorize software adapter fallback")
     return adapter
 
 
-def sessions_proof(sessions, ordinary_sha, twin_sha):
+def sessions_proof(sessions, ordinary_sha, twin_sha, capture_elapsed_ns):
     need(type(sessions) is list and len(sessions)==len(SESSIONS),"incorrect layered capture session count")
     adapters=[_checked_session(v,ticks,ordinary_sha if i<2 else twin_sha,timeout)
               for i,(v,(ticks,timeout)) in enumerate(zip(sessions,SESSIONS,strict=True))]
+    need(type(capture_elapsed_ns) is int and
+         sum(v["elapsed_ms"] for v in sessions)*1_000_000<=capture_elapsed_ns<=_CAPTURE_CAP,
+         "wrong layered end-to-end capture time")
     need(all(_dump(a)==_dump(adapters[0]) for a in adapters),"layered capture adapter changed across sessions")
     return adapters[0]
 
@@ -392,6 +454,17 @@ def compile_controls(origin, dxc, directory):
     return encode_twin(origin,replacements),compile_one(alpha_source(origin.overlay),"alpha-control")
 
 
+def _failure_body(ident,stage,frozen,exc):
+    failure={"outcome":"failed","stage":stage,"ordinary":frozen}
+    if type(exc) is CaptureProcessError:
+        need(stage==STAGES[3],"capture process failure outside stock capture")
+        failure.update(failure="CalledProcessError",process=exc.fields)
+    else:
+        kind=type(exc).__name__
+        failure["failure"]=kind if kind in FAILURES else "ValueError"
+    return {**_base(ident),**failure}
+
+
 def produce(root,sdk,ident,cfg,dest,work,archive,freeze,*,dxc):
     """Use only the existing stock reader and the existing Windows producer."""
     from whole_film_proof import windows_imports
@@ -429,33 +502,25 @@ def produce(root,sdk,ident,cfg,dest,work,archive,freeze,*,dxc):
                 reader=build/stock.READER
                 record=stock._reader_record(files,closure,cfg,elapsed,windows_imports(reader))
                 stage=STAGES[3]
-                parts=[]
-                sessions=[]
-                for i,(ticks,timeout) in enumerate(SESSIONS):
-                    with tempfile.TemporaryDirectory(prefix="case-",dir=private) as case:
-                        session,sample=_capture(reader,raw if i<2 else twin,record["outputs"][stock.READER]["sha256"],
-                                                Path(case),ticks,timeout)
-                    sessions.append(session)
-                    parts.append(sample)
-                need(all(path.read_bytes()==files[name] for name,path in stock.reader_files(runtime,build).items()),
-                     "layered reader build output changed after capture")
+                def check_reader():
+                    need(all(path.read_bytes()==files[name] for name,path in stock.reader_files(runtime,build).items()),
+                         "layered reader build output changed after capture")
+                sessions,samples,capture_elapsed_ns=_capture_sessions(
+                    reader,raw,twin,record["outputs"][stock.READER]["sha256"],private,check_reader)
             stage=STAGES[4]
-            samples=b"".join(parts)
-            adapter=sessions_proof(sessions,sha(raw),sha(twin))
+            adapter=sessions_proof(sessions,sha(raw),sha(twin),capture_elapsed_ns)
             check_samples(samples)
             with archive.open("rb") as f:
                 import hashlib
                 need(hashlib.file_digest(f,"sha256").hexdigest()==frozen["zip_sha256"],
                      "layered ordinary ZIP changed")
             body={**_base(ident),"outcome":"passed","ordinary":frozen,"reader":record,
-                  "twin_sha256":sha(twin),"sessions":sessions,"adapter":adapter}
+                  "twin_sha256":sha(twin),"sessions":sessions,"adapter":adapter,"capture_elapsed_ns":capture_elapsed_ns}
             _write(out,body,{**files,TWIN:twin,ALPHA:alpha,SAMPLES:samples})
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError,subprocess.TimeoutExpired,
                 zipfile.BadZipFile) as exc:
-            kind=type(exc).__name__
             out.unlink(missing_ok=True)
-            _write(out,{**_base(ident),"outcome":"failed","stage":stage,"ordinary":frozen,
-                        "failure":kind if kind in FAILURES else "ValueError"},{})
+            _write(out,_failure_body(ident,stage,frozen,exc),{})
         # The release helper seals the immutable top-level payload. Never
         # modify the ordinary artifact or publish private capture material.
         target=dest/PROOF_FILE
@@ -478,28 +543,36 @@ def verify(root,ident,cfg,archive,verified,source,work,replay):
     need(type(body) is dict and all(k in body and _dump(body[k])==_dump(v) for k,v in expected.items()),
          "layered proof run, attempt, source, plan or tree differs")
     if body.get("outcome")=="failed":
-        need(set(body)==set(expected)|{"outcome","stage","ordinary","failure"} and not files and
+        keys=set(expected)|{"outcome","stage","ordinary","failure"}
+        process_failure=(body.get("stage"),body.get("failure"))==(STAGES[3],"CalledProcessError")
+        # A current source/run cannot pass a historical failed envelope whose
+        # arm and exit were unknown. Other stages and error types stay closed.
+        need(set(body)==keys|({"process"} if process_failure else set()) and not files and
              body["stage"] in STAGES and body["failure"] in FAILURES and
              (_dump(body["ordinary"])==_dump(frozen) if body["stage"]!=STAGES[0] else body["ordinary"] is None),
              "malformed layered diagnostic failure")
-        return {"outcome":"no-go","stage":body["stage"],"failure":body["failure"]}
+        result={"outcome":"no-go","stage":body["stage"],"failure":body["failure"]}
+        if process_failure:
+            result["process"]=_checked_process_failure(body["process"])
+        return result
     need(ident["source_tree"]==ident["qualified_tree"] and
-         set(body)==set(expected)|{"outcome","ordinary","twin_sha256","reader","sessions","adapter"} and
+         set(body)==set(expected)|{"outcome","ordinary","twin_sha256","reader","sessions","adapter","capture_elapsed_ns"} and
          body.get("outcome")=="passed" and _dump(body["ordinary"])==_dump(frozen) and
          set(files)=={stock.READER,*stock.DERIVED,TWIN,ALPHA,SAMPLES} and sha(files[TWIN])==body["twin_sha256"],
          "layered proof is not bound to exact ordinary and diagnostic inputs")
+    elapsed=body["capture_elapsed_ns"]
+    adapter=sessions_proof(body["sessions"],sha(raw),sha(files[TWIN]),elapsed)
+    need(_dump(adapter)==_dump(body["adapter"]),"layered adapter identity differs from sessions")
     authority=subject(source,raw)
     programs=replay_twin(authority,files[TWIN],files[ALPHA],replay)
     reader=work/stock.READER
     reader.write_bytes(files[stock.READER])
     stock._verify_fixed_headers(root,ident["source"],files)
     stock._verify_overlay(root,ident["source"],files,work/"expected-overlay")
-    elapsed=body["reader"].get("build_elapsed_ms") if type(body["reader"]) is dict else None
-    need(type(elapsed) is int and 0<=elapsed<=2**32-1,"invalid layered reader build receipt")
+    build_ms=body["reader"].get("build_elapsed_ms") if type(body["reader"]) is dict else None
+    need(type(build_ms) is int and 0<=build_ms<=2**32-1,"invalid layered reader build receipt")
     reader_files={name:files[name] for name in (stock.READER,*stock.DERIVED)}
-    receipt=stock._reader_record(reader_files,stock.reader_sources(root,ident["source"]),cfg,elapsed,windows_imports(reader))
+    receipt=stock._reader_record(reader_files,stock.reader_sources(root,ident["source"]),cfg,build_ms,windows_imports(reader))
     need(_dump(receipt)==_dump(body["reader"]),"layered reader identity or source closure differs")
-    adapter=sessions_proof(body["sessions"],sha(raw),sha(files[TWIN]))
-    need(_dump(adapter)==_dump(body["adapter"]),"layered adapter identity differs from sessions")
     return {"outcome":"passed","ordinary":frozen,"twin_sha256":sha(files[TWIN]),"adapter":adapter,
-            **check_samples(files[SAMPLES]),**programs}
+            "capture_elapsed_ns":elapsed,**check_samples(files[SAMPLES]),**programs}

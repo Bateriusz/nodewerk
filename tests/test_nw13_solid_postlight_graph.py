@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -262,7 +263,7 @@ def mixed(tmp_path):
     return path
 
 
-def test_v2_source_demands_all_roles_for_each_cue_and_rejects_marker_loss(tmp_path):
+def test_v2_source_demands_all_roles_for_each_cue_and_rejects_marker_loss(tmp_path,monkeypatch,capsys):
     reference=mixed(tmp_path)
     source=ENROLLED/"layered-solid-material.nwgraph"
     assert reference.read_bytes()==source.read_bytes()
@@ -296,6 +297,20 @@ def test_v2_source_demands_all_roles_for_each_cue_and_rejects_marker_loss(tmp_pa
         with pytest.raises(ValueError,match="role .*wrong feature markers"):
             resolve(frame,mutant,cues,known_markers=known)
     _check_fixed_native_evidence_contract()
+    _check_layered_compositor_opt_in(monkeypatch)
+    _check_required_joint_precedes_layered(tmp_path,monkeypatch,capsys)
+    _check_shared_capture_deadline(tmp_path,monkeypatch)
+
+
+def _native_session(native,ticks,digest):
+    identity={key:0 for key in native.stock.ADAPTER}
+    identity.update(adapter_is_software=False,driver_version="test",windows_build_number=1)
+    info={**identity,"adapter_identity_queried":True,"package_sha256":digest}
+    stats={**info,"fence_retired":True,"session_renders":len(ticks),
+           "width":native.EXTENT[0],"height":native.EXTENT[1]}
+    rendered=[{"event":"rendered","ok":True,"tick":t,"capture":True,"stats":True,"exit_code":0} for t in ticks]
+    return {"events":[{"event":"ready",**info},*rendered,
+            {"event":"shutdown","ok":True,"fence_retired":True,"session_renders":len(ticks)}],"stats":stats},identity
 
 
 def _check_fixed_native_evidence_contract():
@@ -330,27 +345,260 @@ def _check_fixed_native_evidence_contract():
     with pytest.raises(ValueError,match="same-tick fresh"):
         native.check_samples(mutate(at,before^1))
 
-    identity={key:0 for key in native.stock.ADAPTER}
-    identity.update(adapter_is_software=False,driver_version="test",windows_build_number=1)
     digests=("a"*64,"a"*64,"b"*64,"b"*64)
-    def session(ticks,digest):
-        info={**identity,"adapter_identity_queried":True,"package_sha256":digest}
-        stats={**info,"fence_retired":True,"session_renders":len(ticks),
-               "width":native.EXTENT[0],"height":native.EXTENT[1]}
-        rendered=[{"event":"rendered","ok":True,"tick":t,"capture":True,"stats":True,"exit_code":0} for t in ticks]
-        return {"elapsed_ms":1,"events":[{"event":"ready",**info},*rendered,
-                {"event":"shutdown","ok":True,"fence_retired":True,"session_renders":len(ticks)}],"stats":stats}
-    sessions=[session(ticks,d) for (ticks,_),d in zip(native.SESSIONS,digests,strict=True)]
-    assert native.sessions_proof(sessions,*digests[1:3])==identity
+    sessions=[{**_native_session(native,ticks,d)[0],"elapsed_ms":1}
+              for (ticks,_),d in zip(native.SESSIONS,digests,strict=True)]
+    _,identity=_native_session(native,native.FRESH,digests[0])
+    elapsed=4_000_001
+    assert native.sessions_proof(sessions,*digests[1:3],elapsed)==identity
+    for invalid in (3_999_999,360_000_000_001,True,360_000.0):
+        with pytest.raises(ValueError,match="wrong layered end-to-end capture time"):
+            native.sessions_proof(sessions,*digests[1:3],invalid)
     altered=copy.deepcopy(sessions)
     altered[2]["stats"]["adapter_luid_low"]=altered[2]["events"][0]["adapter_luid_low"]=1
     with pytest.raises(ValueError,match="adapter changed"):
-        native.sessions_proof(altered,*digests[1:3])
+        native.sessions_proof(altered,*digests[1:3],elapsed)
     altered=copy.deepcopy(sessions)
     altered[-1]["events"][-1]["fence_retired"]=False
     with pytest.raises(ValueError,match="retirement"):
-        native.sessions_proof(altered,*digests[1:3])
+        native.sessions_proof(altered,*digests[1:3],elapsed)
     altered=copy.deepcopy(sessions)
     altered[2]["events"][1]["tick"]+=1
     with pytest.raises(ValueError,match="render/readback"):
-        native.sessions_proof(altered,*digests[1:3])
+        native.sessions_proof(altered,*digests[1:3],elapsed)
+
+
+def _check_layered_compositor_opt_in(monkeypatch):
+    import film_shader_roles as roles
+    import layered_material_native as native
+    import solid_surface_shader_verify as strict
+
+    replay=strict.SolidSurfaceReplay()
+    assert roles.ENTRIES==frozenset(("CSMain","FilmPrepare","FilmRefit"))
+    with pytest.raises(ValueError,match="unsupported Common film entry"):
+        replay.verify(hlsl="fixture HLSL",slot=16,actual_dxil=b"",entry_point="FilmCompose")
+    assert not replay.tool_ready and replay.compile_count==0
+    with pytest.raises(ValueError,match="unexpected part count"):
+        replay.verify_layered_compositor(hlsl="fixture HLSL",slot=16,actual_dxil=b"")
+    assert not replay.tool_ready
+    lines=[b"; NumThreads=(8,8,1)",b"define void @FilmCompose() {",
+           b'!1 = !{void ()* @FilmCompose, !"FilmCompose", null, !2, !3}']
+    roles.validate_entry(lines,"FilmCompose",layered_compositor=True)
+    with pytest.raises(ValueError,match="multiple Common film entries"):
+        roles.validate_entry([*lines,b"define void @CSMain() {"],"FilmCompose",layered_compositor=True)
+
+    def verify_fixed(**kw):
+        assert kw=={"hlsl":"derived HLSL","slot":16,"actual_dxil":b"sealed compositor"}
+        return "fixed"
+    with monkeypatch.context() as m:
+        m.setattr(replay,"verify_layered_compositor",verify_fixed)
+        m.setattr(replay,"verify",lambda **kw:pytest.fail("layered proof opened generic replay authority"))
+        origin=SimpleNamespace(overlay=SimpleNamespace(hlsl="derived HLSL"),compose=16,
+                               model=SimpleNamespace(shaders=[None]*15+[SimpleNamespace(blob=b"sealed compositor")]))
+        assert native.check_overlay(origin,replay)=="fixed"
+
+
+def _check_required_joint_precedes_layered(tmp_path,monkeypatch,capsys):
+    from zipfile import BadZipFile
+    import layered_material_native as native
+    import release_sample_delivery as delivery
+    import solid_surface_shader_verify as strict
+    rs=native.rs
+    slugs=(rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE,rs.SCREEN_LAYERS_FIXTURE)
+    out=tmp_path/"mixed-release";out.mkdir()
+    for slug in slugs:
+        (out/(slug+"-fhd.zip")).write_bytes(b"ordinary")
+    (out/"ci-payload.json").write_text("{}")
+    archive=out/native.PROOF_FILE
+    ident=dict(source="1"*40,qualified_merge="2"*40,attempt=1,source_tree="3"*40,qualified_tree="3"*40)
+    frozen={"zip_sha256":"a"*64,"exe_sha256":"b"*64,"package_sha256":"c"*64}
+    twin=b"diagnostic twin"
+    files={name:b"fixed member" for name in (native.stock.READER,*native.stock.DERIVED,native.ALPHA,native.SAMPLES)}
+    files[native.TWIN]=twin
+    raw=b"ordinary NWP"
+    sessions=[{**_native_session(native,ticks,native.sha(raw if i<2 else twin))[0],"elapsed_ms":1}
+              for i,(ticks,_) in enumerate(native.SESSIONS)]
+    _,adapter=_native_session(native,native.FRESH,native.sha(raw))
+    result={**native._base(ident),"outcome":"passed","ordinary":frozen,"reader":{},
+            "twin_sha256":native.sha(twin),"adapter":adapter,"sessions":sessions,"capture_elapsed_ns":4_000_000}
+    seen=[]
+    def individual(_root,slug,_target,*args,**kwargs):
+        seen.append(slug)
+        return ("ordinary",slug)
+    def joint_check(*a):
+        seen.append("joint native")
+        return {"outcome":"passed"}
+    def replay_fail(*a):
+        seen.append("layered replay")
+        raise ValueError("sealed FilmCompose differs")
+    plan={"release_samples":{slug:{} for slug in slugs}}
+    with monkeypatch.context() as m:
+        m.setattr(delivery,"identity",lambda *a:ident)
+        m.setattr(delivery,"toolchain",lambda *a:{})
+        m.setattr(strict,"SolidSurfaceReplay",lambda:__import__("contextlib").nullcontext(None))
+        m.setattr(delivery,"verify_one",individual)
+        m.setattr(delivery,"stage_sources",lambda *a:None)
+        m.setattr(delivery,"freeze_joint",lambda *a,**kw:(frozen,raw,{}))
+        m.setattr(native.stock,"verify",joint_check)
+        m.setattr(native,"trust",lambda *a:None)
+        m.setattr(native,"ordinary",lambda *a:(frozen,raw))
+        m.setattr(native,"subject",lambda *a:"narrow source")
+        m.setattr(native,"replay_twin",replay_fail)
+        cases=(("missing",ValueError,"missing selected layered proof"),
+               ("malformed",BadZipFile,"File is not a zip file"),
+               ("wrong attempt",ValueError,"run, attempt, source"),
+               ("strict replay failure",ValueError,"sealed FilmCompose differs"),
+               ("typed no-go",None,None),
+               ("typed stock exit",None,None),
+               ("unknown stock exit",ValueError,"malformed layered diagnostic failure"),
+               ("foreign stage stock exit",ValueError,"malformed layered diagnostic failure"),
+               ("malformed stock exit",ValueError,"invalid layered capture arm or Windows process exit"))
+        for case,error,reason in cases:
+            archive.unlink(missing_ok=True)
+            seen.clear()
+            if case=="malformed":
+                archive.write_bytes(b"not an archive")
+            if case=="wrong attempt":
+                native._write(archive,{**result,"identity":{**ident,"attempt":2}},files)
+            if case=="strict replay failure":
+                native._write(archive,result,files)
+            if case=="typed no-go":
+                native._write(archive,{**native._base(ident),"outcome":"failed","stage":native.STAGES[3],
+                                       "ordinary":frozen,"failure":"TimeoutExpired"},{})
+            if case in {"typed stock exit","unknown stock exit","foreign stage stock exit","malformed stock exit"}:
+                body={**native._base(ident),"outcome":"failed","stage":native.STAGES[3],
+                      "ordinary":frozen,"failure":"CalledProcessError"}
+                if case!="unknown stock exit":
+                    body["process"]={"arm":"twin-sequence","exit_code":42}
+                if case=="foreign stage stock exit":
+                    body["stage"]=native.STAGES[2]
+                if case=="malformed stock exit":
+                    body["process"]["exit_code"]=True
+                native._write(archive,body,{})
+            if error is None:
+                delivery.run("verify",plan,ROOT,out)
+            else:
+                with pytest.raises(error,match=reason):
+                    delivery.run("verify",plan,ROOT,out)
+            order=[*sorted(slugs),"joint native"]
+            if case=="strict replay failure":
+                order+=["layered replay"]
+            assert seen==order
+            stdout=capsys.readouterr().out
+            assert 'Joint Windows headless RGBA: {"outcome": "passed"}' in stdout
+            assert ('"outcome": "no-go"' in stdout)==(case in {"typed no-go","typed stock exit"})
+            if case=="typed stock exit":
+                assert '"process": {"arm": "twin-sequence", "exit_code": 42}' in stdout
+
+
+def _check_shared_capture_deadline(tmp_path,monkeypatch):
+    import subprocess
+    import tempfile
+    from contextlib import contextmanager
+    import layered_material_native as native
+
+    private=tmp_path/"clock-probe";private.mkdir()
+    reader=private/"reader.exe";reader.write_bytes(b"stock")
+    ordinary,twin=b"ordinary NWP",b"diagnostic NWP"
+    reader_sha=native.sha(reader.read_bytes())
+    original_dir=tempfile.TemporaryDirectory
+    clock=SimpleNamespace(tick=0,monotonic_ns=lambda:clock.tick)
+    sec=1_000_000_000
+    spans=[]
+    cap=10
+    init=3
+    cleanup=1
+    reader_check=2
+    failure_at=None
+
+    @contextmanager
+    def scratch(**kwargs):
+        clock.tick+=init*sec
+        with original_dir(**kwargs) as folder:
+            yield folder
+        clock.tick+=cleanup*sec
+
+    def stock_process(argv,*,timeout,**kwargs):
+        spans.append(timeout)
+        if len(spans)==failure_at:
+            raise subprocess.CalledProcessError(0xc0000005,["private-command"],"private-stdout","private-stderr")
+        folder=Path(argv[argv.index("--capture-dir")+1])
+        ticks=tuple(int(line.split()[1]) for line in kwargs["input"].splitlines() if line.startswith("render "))
+        actual=(folder/"input.nwp").read_bytes()
+        body,_=_native_session(native,ticks,native.sha(actual))
+        (folder/"stats.json").write_text(json.dumps(body["stats"]))
+        for tick in ticks:
+            with (folder/f"tick_{tick}.rgba32f").open("xb") as f:
+                f.truncate(native.CAPTURE_BYTES)  # sparse local test transport
+        clock.tick+=cap*sec
+        return SimpleNamespace(stdout="\n".join(map(json.dumps,body["events"])))
+
+    def check_reader():
+        assert sorted(p.name for p in private.iterdir())==[reader.name]
+        clock.tick+=reader_check*sec
+
+    with monkeypatch.context() as m:
+        m.setattr(native,"time",clock)
+        m.setattr(native.tempfile,"TemporaryDirectory",scratch)
+        m.setattr(native.subprocess,"run",stock_process)
+        args=(reader,ordinary,twin,reader_sha,private,check_reader)
+        sessions,data,elapsed=native._capture_sessions(*args)
+        assert [s["elapsed_ms"] for s in sessions]==[14_000]*4
+        assert elapsed==58*sec and len(data)==native.SAMPLE_BYTES
+        assert spans==[117,57,117,57]
+
+        # A stall before launching consumes the live remaining budget.
+        clock.tick=0
+        spans.clear()
+        init=120
+        with pytest.raises(subprocess.TimeoutExpired):
+            native._capture_sessions(*args)
+        assert spans==[]
+
+        # Even with a successful child, case teardown can exhaust the deadline.
+        clock.tick=0
+        init,cap,cleanup=3,115,3
+        with pytest.raises(subprocess.TimeoutExpired):
+            native._capture_sessions(*args)
+        assert spans==[117] and sorted(p.name for p in private.iterdir())==[reader.name]
+
+        # Fast process exits do not certify the complete operation; all four
+        # can finish within their own caps yet remaining overhead exceed 360 s.
+        clock.tick=0
+        spans.clear()
+        init,cap,cleanup,reader_check=3,54,1,129
+        with pytest.raises(subprocess.TimeoutExpired):
+            native._capture_sessions(*args)
+        assert spans==[117,57,117,57] and sorted(p.name for p in private.iterdir())==[reader.name]
+
+        # Compress the total clock to exercise the min(total, per-arm) branch:
+        # only 9 s remain by the third launch, rather than its 117 s local cap.
+        m.setattr(native,"_CAPTURE_CAP",40*sec)
+        clock.tick=0
+        spans.clear()
+        init,cap,cleanup,reader_check=3,10,1,2
+        with pytest.raises(subprocess.TimeoutExpired):
+            native._capture_sessions(*args)
+        assert spans==[37,23,9] and sorted(p.name for p in private.iterdir())==[reader.name]
+
+        # A nonzero child is not a pass and records only the frozen arm and
+        # Win32 code, without leaking a private command or its output.
+        m.setattr(native,"_CAPTURE_CAP",360*sec)
+        clock.tick=0
+        spans.clear()
+        failure_at=3
+        with pytest.raises(native.CaptureProcessError) as stopped:
+            native._capture_sessions(*args)
+        assert spans==[117,57,117] and sorted(p.name for p in private.iterdir())==[reader.name]
+        assert stopped.value.__suppress_context__
+        evidence=native._failure_body({},native.STAGES[3],None,stopped.value)
+        assert evidence["failure"]=="CalledProcessError"
+        assert evidence["process"]=={"arm":"twin-sequence","exit_code":0xc0000005}
+        assert "private-" not in native._dump(evidence)
+        for malformed in ({"arm":"private-name","exit_code":42},
+                          {"arm":"ordinary-fresh","exit_code":0},
+                          {"arm":"ordinary-sequence","exit_code":-1},
+                          {"arm":"twin-fresh","exit_code":0x100000000},
+                          {"arm":"twin-sequence","exit_code":21,"path":"private-name"}):
+            with pytest.raises(ValueError,match="invalid layered capture arm or Windows process exit"):
+                native._checked_process_failure(malformed)
