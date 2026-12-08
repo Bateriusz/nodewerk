@@ -162,23 +162,47 @@ def _track_points(light, consumer):
                  for row in zip(*values,strict=True))
 
 
-def _prove_unselected(scene, assignments, bounds, lights, world_peak, eps, consumer):
+def _prove_unselected(scene, assignments, bounds, packed, lights, world_peak, eps, authored_eps, consumer):
     """Use a strict separating axis before an unselected normal is inspected.
 
     The initial proof recognises light exclusion, not arbitrary gradient
     conditioning. It refuses overlaps instead of changing legacy diffuse,
     half-vector, shadow or bump behavior on other material slots.
     """
-    inverses = film_wire_transform.cached(scene)
+    if not lights:
+        return
+    from nw13_render import invert_matrix
+    from nw13_scene import world_matrix
+
+    static = film_wire_transform.cached(scene)
     u = _ROUND[consumer]
-    for obj, (low,high) in zip(scene.objects.values(),bounds,strict=True):
-        if assignments.get(obj.material) is not None and assignments[obj.material].postlight:
+    for obj in scene.objects.values():
+        assignment = assignments.get(obj.material)
+        if assignment is not None and assignment.postlight:
             continue
-        if not lights:
-            continue
-        inverse = inverses.get(obj.id)
-        if inverse is None:
+        if obj.id not in static:
             raise ValueError(f"{consumer}: nonconsumer normal not certified for animated receiver {obj.id!r}")
+        # A canonical portable inverse only proves isolation, not which
+        # transform either renderer actually uses to trace. Common uses
+        # the validated NFS1 row (portable whole-film or legacy standalone);
+        # CPU computes the inverse of its legacy libm world matrix.
+        inverse = packed[obj.id] if consumer=="Common" else invert_matrix(world_matrix(scene,obj.id,0))
+        # Common reads the same expanded local field endpoints as the
+        # scene-table writer, quantized to f32; CPU reads the authored
+        # double bounds. Include possible native flush-to-zero in the
+        # outward local interval rather than relying on a transformed
+        # broad-phase leaf (which can use a third representation).
+        local = bounds[obj.geometry].expanded(4*authored_eps)
+        lower,upper = local.minimum,local.maximum
+        if consumer=="Common":
+            def outward_end(value,combine):
+                packed_end=fp32(value)
+                if 0 < abs(packed_end) < 2.0**-126:
+                    return combine(value,packed_end,0.)
+                return combine(value,packed_end)
+            lower=tuple(outward_end(v,min) for v in lower)
+            upper=tuple(outward_end(v,max) for v in upper)
+        low,high = film_wire_transform.static_bounds((lower,upper),inverse)
         forward = film_wire_transform._exact_forward(inverse)
         inverse_norm=max(sum(abs(Q(x)) for x in row[:3]) for row in inverse[:3])
         forward_norm=max(sum(abs(x) for x in row[:3]) for row in forward)
@@ -259,7 +283,7 @@ def _direct_bound(scene, assignments, lights, world, rendering, consumer):
 
 
 def certify(scene,settings,dispatch,bounds,packed):
-    from nw13_film import _literal as emitted, _swept_candidate_bounds
+    from nw13_film import _literal as emitted
     rendering=settings["rendering"]
     effects=settings.get("effects",{})
     eps=float(rendering["epsilon"])
@@ -270,7 +294,6 @@ def certify(scene,settings,dispatch,bounds,packed):
     slots=tuple((obj,assignments[obj.material].postlight)
                 for obj in scene.objects.values()
                 if obj.material in assignments and assignments[obj.material].postlight is not None)
-    boxes=tuple(_swept_candidate_bounds(scene,bounds,eps))
     try:
         for consumer,_,world,error in precision._ray_domains(scene,(0,0),(Q(native_limit),Q(limit)),
                                                              (Q(native_eps),Q(eps))):
@@ -285,8 +308,8 @@ def certify(scene,settings,dispatch,bounds,packed):
                          for light in scene.lights.values() if _packed(consumer,light.intensity)!=0)
             if any(radius<=0 or (consumer=="Common" and radius<Q(2)**-126) for _,_,radius in lights):
                 raise ValueError(f"{consumer}: unsafe packed point-light range")
-            _prove_unselected(scene,assignments,boxes,lights,max(abs(x) for row in outward for x in row),
-                              Q(native_eps if consumer=="Common" else eps),consumer)
+            _prove_unselected(scene,assignments,bounds,packed,lights,max(abs(x) for row in outward for x in row),
+                              Q(native_eps if consumer=="Common" else eps),eps,consumer)
             upper=_direct_bound(scene,assignments,lights,outward,rendering,consumer)
             prove_effects(consumer,upper,samples=rendering["samples"],width=dispatch.width,height=dispatch.height,
                           bloom=effects.get("bloom"),tone=effects.get("tonemap"))

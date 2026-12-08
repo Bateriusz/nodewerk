@@ -1,9 +1,11 @@
 """End-to-end source controls for the selected Common v2 material option."""
 from dataclasses import replace
 from hashlib import sha256
+from math import dist
 import copy
 import json
 from pathlib import Path
+import struct
 import sys
 
 import pytest
@@ -15,6 +17,9 @@ import nw03_compiler as compiler
 import nw13_film as film
 import nw20_composition as composition
 import nw20_whole_film as whole
+from film_scene_table import HEADER, OBJECT
+from film_wire_transform import static_bounds
+from nw13_scene import euler_degrees_to_matrix, transform_point
 from film_role_demand import authored_cues,known_material_markers,resolve
 from release_sample_delivery import check_pattern_inventory
 
@@ -130,6 +135,62 @@ def test_v2_nonconsumer_moving_light_and_hdr_fail_before_common_lowering(tmp_pat
     with pytest.raises(ValueError,match=r"Common: cannot certify bloom tap"):
         admit(child(tmp_path,"hdr-overflow",original,hot,p2))
 
+    # A full-turn decimal canonicalizes to the identity, but the standalone
+    # table and CPU renderer still trace against their legacy libm inverse.
+    original,s,p=controls(mirror=False)
+    original=original.replace("param half_extents 1 1 0.25","param half_extents 0.1 0.5 3")
+    # The legacy sine/cosine values are host quantities. Start with the
+    # reported witness, but derive the face from actual legacy rotation
+    # rather than hard-coding the sign or its glibc last bits.
+    turns=next((360*2**k for k in (51,52,53,54,55)
+                if abs(euler_degrees_to_matrix((0,360*2**k,0))[0][2])>.45),None)
+    assert turns is not None, "no divergent full-turn witness on this host"
+    s["objects"]=[
+        {"id":"legacy_wide","geometry":"panel","material":"trim",
+         "transform":{"rotation":[0,turns,0]}},
+        {"id":"selected","geometry":"panel","material":"layered","transform":{"position":[-5,0,0]}},
+    ]
+    del p["solid_surface"]["materials"]["plaster"]
+    dark=child(tmp_path,"legacy-dark",original,dict(s,lights=[]),p)
+    unlit=film.FrameOracle(dark,dark.nodes["film"]).renderer
+    legacy=unlit._objects_at(0)[0]
+    face=transform_point(legacy.world,(.1,0,2.5))
+    normal=tuple(row[0] for row in legacy.world[:3])
+    pos=tuple(x+.05*n for x,n in zip(face,normal,strict=True))
+    origin=tuple(x+.2*n for x,n in zip(face,normal,strict=True))
+    ray=tuple(-x for x in normal)
+    s["lights"]=[dict(s["lights"][0],position=list(pos),range=.1)]
+    lit=child(tmp_path,"legacy-lit",original,s,p)
+    renderer=film.FrameOracle(lit,lit.nodes["film"]).renderer
+    hit=renderer.trace(origin,ray)
+    assert hit is not None and hit.object_id=="legacy_wide" and dist(hit.position,pos)<.1
+    assert renderer.shade(hit,ray)!=unlit.shade(hit,ray)
+    for portable in (False,True):
+        generated,errors=compiler.lower_to_fused_hlsl(lit,portable_scene=portable)
+        assert len(generated)==1 and not errors
+        (_,recipes,bounds,sc,opts,_),_,_=film.admit_film(lit,lit.nodes["film"],portable_scene=portable)
+        blob=film.packed_scene(sc,recipes,bounds,opts["rendering"]["epsilon"],portable_scene=portable)
+        flat=OBJECT.unpack_from(blob,HEADER.unpack_from(blob)[7])[-16:]
+        inv=tuple(flat[i:i+4] for i in range(0,16,4))
+        lo,hi=static_bounds((bounds["panel"].minimum,bounds["panel"].maximum),inv)
+        if portable:
+            assert max(lo[0]-pos[0],pos[0]-hi[0])>.75
+        else:
+            assert all(a<=v<=b for a,v,b in zip(lo,pos,hi,strict=True))
+    opt=child(tmp_path,"legacy-unsafe-v2",original,s,enable(p))
+    with pytest.raises(ValueError,match=r"Common: nonconsumer normal not certified.*legacy_wide"):
+        film.FrameOracle(opt,opt.nodes["film"])
+    for portable,consumer in ((False,"Common"),(True,"CPU")):
+        generated,errors=compiler.lower_to_fused_hlsl(opt,portable_scene=portable)
+        assert not generated and f"{consumer}: nonconsumer normal not certified" in errors[0]["message"]
+        assert "legacy_wide" in errors[0]["message"]
+    away=copy.deepcopy(s)
+    away["lights"][0]["position"]=[8,0,0]
+    safe=child(tmp_path,"legacy-safe-v2",original,away,enable(p))
+    for portable in (False,True):
+        generated,errors=compiler.lower_to_fused_hlsl(safe,portable_scene=portable)
+        assert len(generated)==1 and not errors
+
 
 def test_v2_rejects_bad_authored_numbers_and_unreviewed_routes(tmp_path):
     original,s,p=controls()
@@ -139,6 +200,39 @@ def test_v2_rejects_bad_authored_numbers_and_unreviewed_routes(tmp_path):
     for malformed in ("1e-500", "1.0000000000000000000001", "1e9999"):
         with pytest.raises(ValueError):
             film.parse_production(raw.replace('ground":[0.5','ground":['+malformed))
+    # Both JSON spellings of these rational integers describe one value.
+    # The binary64 shortcut hits the midpoint for midpoint + 1 and picks
+    # the even lower float; the direct decimal-to-binary32 policy must not.
+    midpoint=18014399583223808
+    for value,word in ((midpoint-1,0x5a800000),(midpoint,0x5a800000),
+                       (midpoint+1,0x5a800001),(-midpoint-1,0xda800001)):
+        for token in (str(value),f"{value}.0",f"{value}e0"):
+            changed=raw.replace('"phase":[0.125,0.375]',f'"phase":[{token},0.375]')
+            changed=changed.replace('"axes":[[-0.88,0,0]',f'"axes":[[{token},0,0]')
+            parsed=film.parse_production(changed)
+            typed=surface.postlight_bindings(parsed["solid_surface"],("layered","plaster"),{"layered","plaster"})
+            field=typed["layered"].course
+            assert tuple(struct.unpack("<I",struct.pack("<f",x))[0] for x in (field.phase[0],field.axes[0][0]))==(word,word)
+    for token in ("2","2.0","2e0","1.0000000000000000001"):
+        with pytest.raises(ValueError,match=r"linear RGB in"):
+            film.parse_production(raw.replace('ground":[0.5',f'ground":[{token}'))
+
+    for document,marker in ((child(tmp_path,"stock-target",original,s,p),surface.MARKER),
+                            (d,surface.POSTLIGHT_MARKER)):
+        for entry in ("CSMain","FilmPrepare","FilmRefit"):
+            options=dict(entry_point=entry,portable_scene=True)
+            generated,diagnostics=compiler.lower_to_fused_hlsl(document,target="cs_6_0",**options)
+            assert not diagnostics and len(generated)==1 and marker in generated[0].hlsl
+            assert generated[0].hlsl==film.emit(document,document.nodes["film"],**options)
+            generated,diagnostics=compiler.lower_to_fused_hlsl(document,target="cs_6_5",**options)
+            assert not generated and [(x["code"],x["message"]) for x in diagnostics]==[
+                ("invalid_film","solid-surface fields require the Common cs_6_0 film target")]
+    inline=tmp_path/"must-not-be-created"
+    with pytest.raises(ValueError,match=r"not inline DXR"):
+        film.compile_inline_ray_payload(d,inline,tmp_path/"nonexistent.dxc")
+    assert not inline.exists()
+    with pytest.raises(ValueError,match=r"not DLSS/DLAA reconstruction"):
+        film.emit_reconstruction(d,d.nodes["film"],entry_point="CSMain",portable_scene=True)
     reflected=copy.deepcopy(p2);reflected["rendering"]["reflection_bounces"]=1
     with pytest.raises(ValueError,match="requires ordinary Common"):
         admit(child(tmp_path,"reflection",original,s,reflected))

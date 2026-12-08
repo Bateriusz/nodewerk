@@ -59,7 +59,7 @@ def strict_production(raw, *, extra_keys=()):
         # uses this policy; existing v1 fields retain their parser unchanged.
         from decimal import Decimal
         from film_projected_surface import _RawNumber, _authored_float
-        original=json.loads(raw,parse_float=_RawNumber).get(KEY,{})
+        original=json.loads(raw,parse_float=_RawNumber,parse_int=_RawNumber).get(KEY,{})
         rows=original.get("materials")
         if isinstance(rows,dict):
             def exact(node,path,rgb=None):

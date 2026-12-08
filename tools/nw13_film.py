@@ -331,14 +331,21 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         patterned=(tuple(obj.id for obj in scene.objects.values()
                           if obj.material in scene.film_solid_surfaces)
                    if scene.film_solid_surfaces else ())
+        layered=any(f.postlight for f in (scene.film_solid_surfaces or {}).values())
+        # The v2 light exclusion needs the real Common scene-table rows
+        # for stock receivers as well as the opted-in material slots.
+        proof_instances=patterned
+        if layered and any(light.intensity!=0 for light in scene.lights.values()):
+            proof_instances=tuple(scene.film_portable_transforms)
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
-                                                         material_instances=patterned)
+                                                         material_instances=proof_instances)
         if patterned:
             import film_solid_precision
-            film_solid_precision.certify(scene,rendering,packed,scene.film_portable_transforms,
+            film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
+                scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
-        if any(f.postlight for f in (scene.film_solid_surfaces or {}).values()):
+        if layered:
             import film_solid_postlight_proof
             film_solid_postlight_proof.certify(scene,settings,dispatch,bounds,packed)
     elif workload["work_units"] > workload["work_limit"]:
