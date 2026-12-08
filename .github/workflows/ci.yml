@@ -1030,6 +1030,8 @@ jobs:
         $captureBytes = $null
         $frameStatus = 'not-checked'
         $failure = 'capture-directory'
+        $phaseMarkerCount = 0
+        $phaseCandidate = 'unknown'
         $captureClock = [System.Diagnostics.Stopwatch]::new()
         $nativeErrorPreference = $PSNativeCommandUseErrorActionPreference
         try {
@@ -1039,7 +1041,17 @@ jobs:
           $captureClock.Start()
           $global:LASTEXITCODE = $null
           $PSNativeCommandUseErrorActionPreference = $false
-          & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter *> $null
+          & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter 2>&1 | ForEach-Object {
+            $line = [string]$_
+            if ($line.StartsWith('NW_STUDIO_CAPTURE_FENCE_TIMEOUT', [System.StringComparison]::OrdinalIgnoreCase)) {
+              # Saturate at two. Never keep a raw line, even from a malformed marker.
+              if ($phaseMarkerCount -lt 2) { $phaseMarkerCount++ }
+              if ($phaseMarkerCount -eq 1) {
+                if ($line -ceq 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize') { $phaseCandidate = 'initialize' }
+                elseif ($line -ceq 'NW_STUDIO_CAPTURE_FENCE_TIMEOUT=render') { $phaseCandidate = 'render' }
+              }
+            }
+          }
           $nativeExit = $global:LASTEXITCODE
         } catch {
           # Keep the bounded setup/launch reason, not the exception or its paths.
@@ -1068,6 +1080,7 @@ jobs:
           $captureFailure = [ordered]@{
             reason = $failure
             preview_exit = $nativeExit
+            phase = if ($nativeExit -eq 50 -and $phaseMarkerCount -eq 1) { $phaseCandidate } else { 'unknown' }
             frame = $frameStatus
             bytes = $captureBytes
             expected_bytes = $expectedCaptureBytes
