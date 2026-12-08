@@ -23,12 +23,12 @@ class NeverInspect:
         raise AssertionError("untrusted equality invoked")
 
 
-def fixture(*, mismatch=False):
+def fixture(*, mismatch=False, claimed_tree=None):
     a, b = h("base")[:40], h("head")[:40]
-    env = e1.Envelope(11, 12, b, a, h("merge")[:40], (a, b), h("tree")[:40],
+    env = e1.Envelope(11, 12, b, a, h("merge")[:40], (a, b), claimed_tree or h("tree")[:40],
                       e1.SOURCE_BLOBS, e1.MATRIX_SHA256, h("selected-plan"), 21, 1, 23, 24, h("archive"))
     selected = e2.Selection(env, 41, h("inventory-seal"))
-    producer = e2.Producer(11, 41, 23, 21, 1, env.tested_merge, "completed", "success")
+    producer = e2.Producer(11, 41, 23, 21, 1, env.tested_merge, h("tree")[:40], "completed", "success")
     marker = e2.Marker(23, 21, 1, "hotel-corridor-dxr-handoff.v1", env.ci_plan_sha256, 24,
                        selected.seal, "success")
     artifact = e2.Artifact(11, 21, 24, False, env.artifact_sha256, env.artifact_sha256)
@@ -102,6 +102,12 @@ class TestHotelCorridorCustody(unittest.TestCase):
         self.assertEqual(reads, [])
         self.assert_status(trusted, e1.Status.FIRST_AB_MISMATCH)
 
+    def test_actual_producer_tree_is_joined_before_frame_lookup(self):
+        trusted, _snapshots, reads = fixture(mismatch=True, claimed_tree=h("wrong-tree")[:40])
+        self.assertNotEqual(trusted.selection.envelope.tested_tree, trusted.producers[0].tested_tree)
+        self.assert_status(trusted, e1.Status.INVALID_FIRST)
+        self.assertEqual(reads, [])
+
     def test_marker_artifact_and_plan_join_independently(self):
         trusted, _snapshots, reads = fixture(mismatch=True)
         marker, artifact = trusted.marker, trusted.artifact
@@ -145,16 +151,50 @@ class TestHotelCorridorCustody(unittest.TestCase):
         self.assert_status(trusted._replace(read_part=replace_on_tail), e1.Status.INPUTS_ADMITTED)
         self.assertEqual(reads, [91, 92])
 
-    def test_negative_with_missing_anchor_is_not_attributed(self):
+    def test_missing_role_anchor_cannot_resolve_foreign_part(self):
         trusted, _snapshots, reads = fixture(mismatch=True)
-        self.assert_status(trusted._replace(anchors={}), e1.Status.INCOMPLETE_FIRST)
+        only_tail = {key: value for key, value in trusted.anchors.items() if key[-1] == "remaining"}
+        for handle in (91, 92):
+            self.assert_status(trusted._replace(anchors=only_tail), e1.Status.INCOMPLETE_FIRST,
+                               e2.Handles(handle))
+        self.assertEqual(reads, [])
+
+        trusted, _snapshots, reads = fixture()
+        only_first = {key: value for key, value in trusted.anchors.items() if key[-1] == "original-first"}
+        self.assert_status(trusted._replace(anchors=only_first), e1.Status.INCOMPLETE_TAIL,
+                           e2.Handles(91, 91))
         self.assertEqual(reads, [91])
 
+    def test_provider_failures_are_typed_in_each_phase(self):
+        for part, error, outcome, expected_reads in (
+            (91, FileNotFoundError, e1.Status.INCOMPLETE_FIRST, [91]),
+            (91, e2.MalformedPart, e1.Status.INVALID_FIRST, [91]),
+            (92, OSError, e1.Status.INCOMPLETE_TAIL, [91, 92]),
+            (92, e2.MalformedPart, e1.Status.INVALID_TAIL, [91, 92]),
+        ):
+            with self.subTest(part=part, error=error):
+                trusted, snapshots, reads = fixture()
+
+                def resolve(handle):
+                    reads.append(handle)
+                    if handle == part:
+                        raise error("controlled provider result")
+                    return snapshots.get(handle)
+
+                result = self.assert_status(trusted._replace(read_part=resolve), outcome)
+                self.assertEqual(reads, expected_reads)
+                expected_hashes = (tuple(sha256(raw).hexdigest() for raw in snapshots[91].submitted.frames)
+                                   if part == 92 else None)
+                self.assertEqual(result.first_raw_sha256, expected_hashes)
+
     def test_foreign_return_device_part_and_rehash_do_not_authenticate(self):
-        trusted, snapshots, _reads = fixture(mismatch=True)
+        trusted, snapshots, reads = fixture(mismatch=True)
         self.assert_status(trusted._replace(returned=trusted.returned._replace(device=h("foreign-device"))),
-                           e1.Status.INVALID_FIRST)
+                           e1.Status.INCOMPLETE_FIRST)
+        self.assertEqual(reads, [])
         original = snapshots[91]
+        snapshots[91] = original._replace(receipt=original.receipt._replace(session=h("foreign-return")))
+        self.assert_status(trusted, e1.Status.INVALID_FIRST)
         snapshots[91] = original._replace(receipt=original.receipt._replace(role="remaining"))
         self.assert_status(trusted, e1.Status.INVALID_FIRST)
         forged = original.submitted.frames[0]
@@ -165,31 +205,37 @@ class TestHotelCorridorCustody(unittest.TestCase):
             submitted=original.submitted._replace(launches=new_launches, frames=(forged, forged)))
         self.assert_status(trusted, e1.Status.INVALID_FIRST)
 
-    def test_oversize_or_noncanonical_beats_missing_anchor_in_current_phase(self):
+    def test_oversize_or_noncanonical_on_anchored_parts(self):
         trusted, snapshots, reads = fixture()
         first, tail = snapshots[91], snapshots[92]
         raw = first.submitted.frames[0]
         snapshots[91] = first._replace(submitted=first.submitted._replace(frames=(raw + b"x", raw)))
-        self.assert_status(trusted._replace(anchors={}), e1.Status.INVALID_FIRST)
+        self.assert_status(trusted, e1.Status.INVALID_FIRST)
         self.assertEqual(reads, [91])
         reads.clear()
         snapshots[91] = first
         snapshots[92] = tail._replace(submitted=tail.submitted._replace(frames=(NeverInspect(),) * 42))
-        anchors = {key: value for key, value in trusted.anchors.items() if key[-1] == "original-first"}
-        self.assert_status(trusted._replace(anchors=anchors), e1.Status.INVALID_TAIL)
+        self.assert_status(trusted, e1.Status.INVALID_TAIL)
         self.assertEqual(reads, [91, 92])
         snapshots[92] = tail._replace(receipt=tail.receipt._replace(part=93))
         self.assert_status(trusted, e1.Status.INVALID_TAIL)
 
-    def test_structural_first_failure_beats_missing_other_evidence(self):
+    def test_structural_first_failure_beats_missing_frame_shape(self):
         trusted, snapshots, _reads = fixture()
         first = snapshots[91]
         origin = first.receipt.expected
         duplicate = origin.launches[1]._replace(child_id=origin.launches[0].child_id)
         calls = (origin.launches[0], duplicate)
         snapshots[91] = first._replace(receipt=first.receipt._replace(expected=origin._replace(launches=calls)),
-                                       submitted=first.submitted._replace(launches=calls))
-        self.assert_status(trusted._replace(anchors={}), e1.Status.INVALID_FIRST)
+                                       submitted=first.submitted._replace(launches=calls, frames=None))
+        self.assert_status(trusted, e1.Status.INVALID_FIRST)
+
+    def test_malformed_available_anchor_beats_absent_handle(self):
+        trusted, _snapshots, reads = fixture()
+        anchors = {key: None if key[-1] == "original-first" else value
+                   for key, value in trusted.anchors.items()}
+        self.assert_status(trusted._replace(anchors=anchors), e1.Status.INVALID_FIRST, e2.Handles(None))
+        self.assertEqual(reads, [])
 
     def test_invalid_first_handle_is_inert_even_if_producer_is_missing(self):
         trusted, _snapshots, reads = fixture()

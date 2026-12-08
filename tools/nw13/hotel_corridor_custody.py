@@ -32,6 +32,7 @@ class Producer(NamedTuple):
     run: int
     attempt: int
     revision: str
+    tested_tree: str
     state: str
     conclusion: str | None
 
@@ -76,6 +77,10 @@ class Snapshot(NamedTuple):
     submitted: e1.Submitted
 
 
+class MalformedPart(ValueError):
+    """The verifier-owned reader observed a malformed part."""
+
+
 class Trusted(NamedTuple):
     selection: Selection
     producers: tuple[Producer, ...] | None
@@ -83,13 +88,16 @@ class Trusted(NamedTuple):
     artifact: Artifact | None
     returned: ReturnRoot | None
     anchors: dict[tuple[str, str, str], tuple[int, str]]
-    read_part: object  # verifier-owned callable(handle) -> immutable Snapshot | None
+    # Verifier-owned reader: returns an immutable Snapshot or None, raises
+    # OSError for unavailable evidence or MalformedPart for invalid data.
+    read_part: object
 
 
 _ROLE = "hotel-corridor-dxr-handoff.v1"
 _FIRST = "original-first"
 _TAIL = "remaining"
 _FIRST_SLOTS = ("original/dxr-a", "original/dxr-b")
+_MISSING = object()
 
 
 def _digest(value):
@@ -137,8 +145,8 @@ def _producer_gate(trusted):
         if type(producers) is not tuple or len(producers) != 1 or type(producers[0]) is not Producer:
             return e1.Status.INVALID_FIRST
         row = producers[0]
-        if (not _match(row[:6], tuple, (v.repository_id, selection.workflow, v.producer_job, v.run,
-                                       v.attempt, v.tested_merge))
+        if (not _match(row[:7], tuple, (v.repository_id, selection.workflow, v.producer_job, v.run,
+                                       v.attempt, v.tested_merge, v.tested_tree))
                 or type(row.state) is not str):
             return e1.Status.INVALID_FIRST
         if row.state in ("queued", "in_progress") and row.conclusion is None:
@@ -198,17 +206,24 @@ def _part(trusted, root, handle, role, original=None):
     incomplete = e1.Status.INCOMPLETE_FIRST if is_first else e1.Status.INCOMPLETE_TAIL
     if handle is not None and not _id(handle):
         return invalid, None
-    anchor = None
-    if root is not None:
-        anchor = trusted.anchors.get((root.handoff, return_digest(root), role))
-    if anchor is not None:
-        if not (type(anchor) is tuple and len(anchor) == 2 and _id(anchor[0]) and _hex(anchor[1])):
-            return invalid, None
-        if handle is not None and handle != anchor[0]:
-            return invalid, None
+    if root is None:
+        return incomplete, None
+    anchor = trusted.anchors.get((root.handoff, return_digest(root), role), _MISSING)
+    if anchor is _MISSING:
+        return incomplete, None
+    if not (type(anchor) is tuple and len(anchor) == 2 and _id(anchor[0]) and _hex(anchor[1])):
+        return invalid, None
     if handle is None:
         return incomplete, None
-    snapshot = trusted.read_part(handle)  # one lookup; the same returned value goes to E1.1
+    if handle != anchor[0]:
+        return invalid, None
+    try:
+        # Resolve only the prior independently anchored role, at most once.
+        snapshot = trusted.read_part(anchor[0])
+    except OSError:
+        return incomplete, None
+    except MalformedPart:
+        return invalid, None
     if snapshot is None:
         return incomplete, None
     if (type(snapshot) is not Snapshot or not e1._envelope(snapshot.envelope)
@@ -224,12 +239,10 @@ def _part(trusted, root, handle, role, original=None):
             or not _shape(receipt.expected, role, original) or not _shape(submitted, role, original)
             or receipt.expected.builds != submitted.builds or receipt.expected.launches != submitted.launches):
         return invalid, None
-    if anchor is not None and receipt_digest(receipt) != anchor[1]:
+    if receipt_digest(receipt) != anchor[1]:
         return invalid, None
     if not _frames(submitted, 2 if is_first else len(e1.PLAN) - 2):
         return invalid, None
-    if anchor is None:
-        return incomplete, None
     return None, snapshot
 
 
