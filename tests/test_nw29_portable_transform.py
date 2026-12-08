@@ -615,6 +615,55 @@ def test_live_segments_match_jump_and_only_narrow_after_contraction(monkeypatch)
             assert wire.portable_live_segments(object_map(reversed(objects))) == baseline
 
 
+
+@pytest.mark.parametrize(("yaw", "lane02"), (
+    (0.0, "00000000"), (2**-50, "35fa8ea3"), (-2**-50, "35fa8e23"),
+), ids=("authored-zero", "positive-yaw", "negative-yaw"))
+def test_tripod_edges_stop_at_the_tracked_tetrahedron(yaw, lane02):
+    # #119 4a15814ba98d67e45b83f4a6fdcb137251272d17
+    # samples/theta/tripod_array.nwgraph blob 50abff5958e5b1b177579b48ece271b7f14db822.
+    # Only the three rotation-tracked parents and their two implicated edges.
+    parents = (
+        ("tetra_0", (0, .24, .3), 1.24, (15, 103, 175), "gold"),
+        ("tetra_1", (-1.55, .24, 1.25), .75, (49, 137, 209), "edge"),
+        ("tetra_2", (1.6, .24, 1.48), .78, (83, 171, 243), "edge"),
+    )
+    # Independent stock Linux NFS1 (SHA256 7b06d600791ef4b63dc621a3947ff134
+    # 9dd86375650fb46c20e2c712c89fa07f), rows 1/8/15 and 2/9/16, bytes
+    # 76:140 of each row. Windows differed only at word 21 in these rows.
+    edges = (
+        ("01", .285, -147.93805631718644,
+         "1af458bfdbe407bf00000000a012a33efa7a003f281e4dbf91cca63e116eb2bd"
+         "fa1531bea65b8d3ebc08723f2ea129be0000000000000000000000000000803f"),
+        ("02", -.285, 147.93805631718644,
+         "1af458bfdbe4073f00000000a012a3befa7a00bf281e4dbf91cca63e116eb2bd"
+         "fa15313ea65b8d3ebc08723f2ea129be0000000000000000000000000000803f"),
+    )
+    objects, expected = {}, {}
+    for i, (parent, position, scale, angles, material) in enumerate(parents):
+        rotation = scene.TypedTrack("transform.rotation", "vec3", (
+            scene.TrackKey(0, (-5, angles[0], 0), "smoothstep"),
+            scene.TrackKey(333913, (12, angles[1], 8), "smoothstep"),
+            scene.TrackKey(667826, (10, angles[2], -3), "smoothstep"),
+        ))
+        objects[parent] = scene.SceneObject(parent, "tetra_anchor", "gold", None,
+            position=position, scale=(scale,)*3, tracks={rotation.channel: rotation})
+        for suffix, x, roll, hex_matrix in edges:
+            name = f"edge_{i}_{suffix}"
+            objects[name] = scene.SceneObject(name, name + "_rod", material, parent,
+                position=(x, .145, .185), rotation=(19.01280518072315, yaw, roll))
+            # For these unit-scale children inverse[0,2] = -sin(yaw).
+            # Both signed controls are smaller than the historical residue.
+            stock = bytes.fromhex(hex_matrix)
+            expected[name] = parent, stock[:8] + bytes.fromhex(lane02) + stock[12:]
+
+    actual = wire.portable_live_segments(SimpleNamespace(objects=objects))
+    assert actual.keys() == expected.keys()  # No directly tracked row is a segment.
+    for name, (jump, matrix) in actual.items():
+        assert jump == expected[name][0], name
+        assert struct.pack("<16f", *(x for row in matrix for x in row)) == expected[name][1], name
+
+
 def test_sweep_binary32_narrows_rational_without_binary64_midpoint_alias():
     mid = 1+Fraction(1,1<<24)
     above = mid+Fraction(1,1<<80)
