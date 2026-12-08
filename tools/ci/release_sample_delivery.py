@@ -587,19 +587,20 @@ def toolchain(root,revision):
 _NW144_REPO="Bateriusz/nodewerk"
 _NW144_BASE="c6d9020c04bb3f3d7eb95c4f8557652ae379adda"
 _NW144_STAGE1_BASE="0f0d829452f624f198c784b1baec45e78a7c2e6b"
-_NW144_BEFORE="6e388fb48792c77f41dd3f8c1fed2caddc64c46a"
+_NW144_BEFORE="dfd17288194d4af27c7b699f483a673f8f499b4f"
+_NW144_R3="6e388fb48792c77f41dd3f8c1fed2caddc64c46a"
 _NW144_STAGE1="3758945489e8a33e81bb4e101d520ba14bb55527"
 _NW144_HELPER="tools/ci/nw144_stock_warp.py"
 _NW144_SELECTOR="tools/ci/nw144_stock_warp_adapter.cpp"
 _NW144_CALLER="tools/ci/release_sample_delivery.py"
 _NW144_TRANSITION=frozenset({_NW144_CALLER,_NW144_HELPER,_NW144_SELECTOR,
                               "tests/test_nw13_stock_warp_feasibility.py"})
-_NW144_R4_PATHS=_NW144_TRANSITION-{_NW144_SELECTOR}
+_NW144_SUCCESSOR_PATHS=_NW144_TRANSITION-{_NW144_SELECTOR}
 _NW144_STAGE1_PATHS=frozenset({"tools/film_static_chart.py","tests/test_nw13_static_chart.py"})
 _NW144_PLAN_PATHS=_NW144_TRANSITION|_NW144_STAGE1_PATHS
 
 def _nw144_stock_selected(plan,ident,event):
-    """Only the authorized first attempt of the exact R4 successor."""
+    """Only the authorized first attempt of the exact R5 successor."""
     obj=lambda x:x if type(x) is dict else {}
     pr=obj(event.get("pull_request")) if type(event) is dict else {}
     head,base=obj(pr.get("head")),obj(pr.get("base"))
@@ -610,7 +611,7 @@ def _nw144_stock_selected(plan,ident,event):
             and plan.get("routing_error") is None
             and plan.get("base")==ident.get("event_base")==ident.get("effective_base")==base.get("sha")==_NW144_BASE
             and type(source) is str and re.fullmatch(r"[a-f0-9]{40}",source) is not None
-            and source!=_NW144_BEFORE and plan.get("revision")==ident.get("qualified_merge")
+            and source not in (_NW144_BEFORE,_NW144_R3,_NW144_STAGE1) and plan.get("revision")==ident.get("qualified_merge")
             and ident.get("attempt")=="1"
             and obj(event.get("repository")).get("full_name")==_NW144_REPO
             and all(type(n) is int and n==145 for n in (event.get("number"),pr.get("number")))
@@ -654,10 +655,13 @@ def _nw144_stock_source(root,sdk,ident,executed_caller):
     need(rs.git(sdk,"rev-list","--parents","-n","1",source).decode("ascii").split()
          ==[source,_NW144_BEFORE] and
          rs.git(sdk,"rev-list","--parents","-n","1",_NW144_BEFORE).decode("ascii").split()
-         ==[_NW144_BEFORE,_NW144_STAGE1,_NW144_BASE],
+         ==[_NW144_BEFORE,_NW144_R3] and
+         rs.git(sdk,"rev-list","--parents","-n","1",_NW144_R3).decode("ascii").split()
+         ==[_NW144_R3,_NW144_STAGE1,_NW144_BASE],
          "unexpected stock proof integration transition")
-    need(_nw144_stock_diff(sdk,_NW144_BEFORE,source)==dict.fromkeys(_NW144_R4_PATHS,"M"),
-         "unexpected R4 proof changed paths")
+    need(_nw144_stock_diff(sdk,_NW144_BEFORE,source)==dict.fromkeys(_NW144_SUCCESSOR_PATHS,"M") and
+         _nw144_stock_diff(sdk,_NW144_R3,_NW144_BEFORE)==dict.fromkeys(_NW144_SUCCESSOR_PATHS,"M"),
+         "unexpected stock proof successor changed paths")
     need(rs.git(sdk,"rev-list","--parents","-n","1",_NW144_STAGE1).decode("ascii").split()
          ==[_NW144_STAGE1,_NW144_STAGE1_BASE] and
          rs.git(sdk,"merge-base","--all",_NW144_STAGE1,_NW144_BASE).decode("ascii").split()
@@ -676,7 +680,8 @@ def _nw144_stock_source(root,sdk,ident,executed_caller):
          "unexpected stock proof changed paths")
     for name in sorted(_NW144_STAGE1_PATHS):
         proof=_nw144_stock_blob(sdk,_NW144_STAGE1,name)
-        need(proof==_nw144_stock_blob(sdk,_NW144_BEFORE,name)==_nw144_stock_blob(sdk,source,name)
+        need(proof==_nw144_stock_blob(sdk,_NW144_R3,name)==_nw144_stock_blob(sdk,_NW144_BEFORE,name)
+             ==_nw144_stock_blob(sdk,source,name)
              ==_nw144_stock_blob(root,merge,name),
              "stock diagnostic Stage 1 Git blob changed")
     data={}
@@ -685,7 +690,8 @@ def _nw144_stock_source(root,sdk,ident,executed_caller):
         need(proof==_nw144_stock_blob(root,merge,name),
              "stock diagnostic Git blob differs in tested merge")
         if name==_NW144_SELECTOR:
-            need(proof==_nw144_stock_blob(sdk,_NW144_BEFORE,name),"R4 selector source changed")
+            need(proof==_nw144_stock_blob(sdk,_NW144_BEFORE,name)==_nw144_stock_blob(sdk,_NW144_R3,name),
+                 "stock selector source changed")
         data[name]=proof[1]
     # The existing caller, unlike the optional sources, is already executing
     # from the runner worktree. Accept only the literal canonical LF blob or
@@ -775,7 +781,7 @@ def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc,cfg,bound):
         from types import ModuleType
         import shutil
         inputs=_nw144_stock_source(root,sdk,ident,Path(__file__))
-        private=Path(tempfile.mkdtemp(prefix="nw144-stock-r4-")).resolve()
+        private=Path(tempfile.mkdtemp(prefix="nw144-stock-r5-")).resolve()
         need(not private.is_relative_to(work) and not private.is_relative_to(root),
              "unexpected diagnostic scratch parent")
         helper_file=private/Path(_NW144_HELPER).name
@@ -794,11 +800,12 @@ def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc,cfg,bound):
             proof=_nw144_existing_inputs(root,ident,output,cfg,bound,plan["release_samples"],
                                           private/"parent-verification",helper)
             shutil.rmtree(private/"parent-verification")
-            tools=helper.selector_tools(work/"shared-pinned-ninja",sdk,dxc.resolve())
-            hashes={k:helper.sha(inputs[k]) for k in (_NW144_CALLER,_NW144_HELPER,_NW144_SELECTOR)}
-            return proof,tools,hashes
+            return proof
+        hashes={k:helper.sha(inputs[k]) for k in (_NW144_CALLER,_NW144_HELPER,_NW144_SELECTOR)}
         custody=helper.Containment(private)
-        result=helper.produce(ident,private,selector_file,custody,prepare)
+        result=helper.produce(ident,private,selector_file,custody,prepare,
+                              lambda lease:helper.selector_tools(work/"shared-pinned-ninja",sdk,dxc,lease),
+                              hashes)
         line=helper.wire(result)
         need(type(line) is bytes and 0<len(line)<=12288 and b"\n" not in line and b"\r" not in line,
              "invalid stock diagnostic receipt")
@@ -817,7 +824,7 @@ def _nw144_stock_probe(plan,ident,root,sdk,output,work,dxc,cfg,bound):
             except OSError:
                 pass
             try:
-                print("NW144_STOCK_R4_PROBE_COLLECTION_UNAVAILABLE",flush=True)
+                print("NW144_STOCK_R5_PROBE_COLLECTION_UNAVAILABLE",flush=True)
             except OSError:
                 pass
 
