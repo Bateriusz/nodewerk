@@ -5,6 +5,7 @@ import json
 from itertools import product
 import math
 from fractions import Fraction
+import hashlib
 from pathlib import Path
 import struct
 import sys
@@ -1310,20 +1311,22 @@ def test_stock_primary_projection_is_conditional_on_the_exact_bound(tmp_path,por
 
     directory,target=_edited_scene(tmp_path,edit)
     _scene_archive(tmp_path,directory,target)
-    package=nwp_package.decode_package((tmp_path/"stock-export/film.nwp").read_bytes())
+    raw=(tmp_path/"stock-export/film.nwp").read_bytes()
+    package=nwp_package.decode_package(raw)
     data,=[p.value for p in package.parameters if p.type=="film_scene_v1"]
-    dispatch_ids={a.value for op in package.frame for a in op.operands if a.type=="shader_ref"}
-    primary,=[s for s in package.shaders if s.entry_point=="CSMain" and s.shader_id in dispatch_ids]
     I=sweep.Interval
     # The fixture has actual packed NFS1 plus the portable synthetic DXIL
     # container. Hypothetical T values below are arithmetic controls, not
     # observed device tangent or a bound on the stock instruction.
-    source=sweep_frame.StockPrimaryProjectionSource(data,primary.blob,(1920,1080),1,Fraction(16))
+    source=sweep_frame.StockPrimaryProjectionSource(raw,0,(1920,1080),1,Fraction(16))
+    qualified=sweep_frame.PreparedCameraQualification(source.identity)
+    def project(s,b,*args,proof=qualified,**kwargs):
+        return sweep_frame.packed_primary_projection(s,b,*args,prepared=proof,**kwargs)
     stored=table.SHOT.unpack_from(source.shots)
     assert stored[4:13]==(0,0,-1,0,0,0,0,1,0)
     assert stored[15:17]==(.25,12)
     tangent=sweep_frame.PrimaryTangentBound(source.identity,(0,3999),I(Fraction(-1,2),Fraction(1,2)))
-    whole=sweep_frame.packed_primary_projection(source,tangent,0,3999)
+    whole=project(source,tangent,0,3999)
     assert whole.origin==tuple(map(I.point,(0,0,-1)))
     assert Fraction(99,100)<whole.ray.length.low<=1<=whole.ray.length.high<Fraction(101,100)
     assert whole.projection.low>0 and whole.clip_gap_lower>0
@@ -1332,7 +1335,7 @@ def test_stock_primary_projection_is_conditional_on_the_exact_bound(tmp_path,por
     # On this aligned camera F=(0,0,1), R=(-1,0,0), U=(0,1,0).
     # Independent analytical split binary32 corner/center-neighbor oracle.
     for x,y in ((0,0),(1919,0),(0,1079),(1919,1079),(959,539),(960,540)):
-        point=sweep_frame.packed_primary_projection(source,tangent,0,3999,pixels=(x,y,x,y))
+        point=project(source,tangent,0,3999,pixels=(x,y,x,y))
         for t in (-.5,0,.5):
             qx=f(f(f(f(f(x+.5)/1920)*2)-1)*t)
             qx=f(qx*stored[14])
@@ -1346,48 +1349,147 @@ def test_stock_primary_projection_is_conditional_on_the_exact_bound(tmp_path,por
                 assert got.projection.low<=nz<=got.projection.high
                 assert got.begin.low<=clip[0]<=got.begin.high
                 assert got.end.low<=clip[1]<=got.end.high
-    close=replace(tangent,ticks=(4000,11999))
-    result=sweep_frame.packed_primary_projection(source,close,4000,11999)
+    close=replace(tangent,presentation_ticks=(4000,11999))
+    result=project(source,close,4000,11999)
     assert result.end.low<result.begin.high and result.clip_gap_lower>0
-    at_cut=replace(tangent,ticks=(3999,4000))
+    at_cut=replace(tangent,presentation_ticks=(3999,4000))
     with pytest.raises(sweep_ray.RayProofIncomplete,match="shot boundary"):
-        sweep_frame.packed_primary_projection(source,at_cut,3999,4000)
+        project(source,at_cut,3999,4000)
 
     # Rebinding bytes, sample/extent constants, or span does not carry the
     # first input's tangent assumption into another production/schedule.
+    assert source.identity.scene_sha256==hashlib.sha256(data).hexdigest()
     for changed in (
-        replace(source,scene=data[:-1]+bytes([data[-1]^1])),
-        replace(source,primary_dxil=primary.blob+b"other"),
-        replace(source,extent=(2560,1440)),
+        replace(source,package=_with_other_synthetic_shader(package,1)),
         replace(source,trace_limit=32),
     ):
         with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
-            sweep_frame.packed_primary_projection(changed,tangent,0,3999)
-    for wrong in (None,replace(tangent,ticks=(0,4000)),
+            project(changed,tangent,0,3999)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="declared exact render extent"):
+        replace(source,extent=(2560,1440))
+    for wrong in (None,replace(tangent,presentation_ticks=(0,4000)),
                   replace(tangent,actual=float("nan")),replace(tangent,actual=float("inf"))):
         with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
-            sweep_frame.packed_primary_projection(source,wrong,0,3999)
+            project(source,wrong,0,3999)
     # Finite endpoint type by itself is insufficient if later operations may
     # overflow; conversely a range over an exact zero is not excluded.
     large=replace(tangent,actual=I(-sweep_ray.MAXIMUM,sweep_ray.MAXIMUM))
     with pytest.raises(sweep_ray.RayProofIncomplete,match="finite binary32"):
-        sweep_frame.packed_primary_projection(source,large,0,3999)
+        project(source,large,0,3999)
     with pytest.raises(sweep_ray.RayProofIncomplete,match="outside exact extent"):
-        sweep_frame.packed_primary_projection(source,tangent,0,3999,pixels=(0,0,1920,1079))
+        project(source,tangent,0,3999,pixels=(0,0,1920,1079))
     short=replace(source,trace_limit=Fraction(1,8))
     with pytest.raises(sweep_ray.RayProofIncomplete,match="nonempty trace segment"):
-        sweep_frame.packed_primary_projection(short,replace(tangent,source=short.identity),0,3999)
+        project(short,replace(tangent,source=short.identity),0,3999,proof=sweep_frame.PreparedCameraQualification(short.identity))
     for changes in (dict(extent=None),dict(extent=(1920,False)),dict(extent=(0,1080)),
                     dict(ray_samples=2),dict(trace_limit=float("inf")),
-                    dict(trace_limit=Fraction(1,3)),dict(primary_dxil=b"unknown")):
+                    dict(trace_limit=Fraction(1,3)),dict(package=b"unknown"),dict(occurrence=True),
+                    dict(occurrence=1)):
         with pytest.raises(sweep_ray.RayProofIncomplete):
             replace(source,**changes)
-    with pytest.raises(sweep_ray.RayProofIncomplete,match="NFS1"):
-        replace(source,scene=data[:table.HEADER.size])
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="NWP prepared-camera handoff"):
+        replace(source,package=raw[:-16])
     # This synthetic exact-source operand can have very small components.
     # Projection containment must not unlock an unrelated preserved slab.
     tiny=replace(tangent,actual=I(-sweep_ray.SUBNORMAL,sweep_ray.SUBNORMAL))
-    valid=sweep_frame.packed_primary_projection(source,tiny,0,3999)
+    valid=project(source,tiny,0,3999)
     assert valid.projection.low>0 and all(i.low<=0<=i.high for i in valid.ray.components[:2])
     with pytest.raises(sweep_ray.RayProofIncomplete,match="preserved slab-divide"):
         sweep_slab.world_slab_margin(valid.origin[0],valid.ray.components[0],16,0)
+
+
+def _with_other_synthetic_shader(package,shader_id):
+    # Produce another ordinary fixture container with the same model/shape;
+    # neither its synthetic signature nor these tests assert native semantics.
+    original=next(s for s in package.shaders if s.shader_id==shader_id)
+    blob=bytearray(original.blob)
+    count=struct.unpack_from("<I",blob,28)[0]
+    chunk=struct.unpack_from("<I",blob,32)[0]
+    assert chunk==32+count*4
+    blob[-1]^=1
+    blob[4:20]=hashlib.blake2s(b"dxc-retail-sig:"+blob[chunk:],digest_size=16).digest()
+    changed=[replace(s,blob=bytes(blob)) if s.shader_id==shader_id else s for s in package.shaders]
+    return nwp_package.encode_package(replace(package,shaders=changed))
+
+
+def test_prepared_camera_proof_binds_actual_producer_resource_and_cue_clock(tmp_path,portable_dxc):
+    import shutil
+    project=tmp_path/"source"
+    shutil.copytree(ROOT/"fixtures/whole_film",project)
+    graph=project/"signal.nwgraph"
+    text=graph.read_text(encoding="utf-8")
+    graph.write_text(text.replace("param local_start 4800","param local_start 800"),encoding="utf-8",newline="\n")
+    output=tmp_path/"out/film.nwp"
+    assert nodewerkc.main(["export",str(graph),str(output),"--allow-unpinned-dxc"])==0
+    raw=output.read_bytes()
+    package=nwp_package.decode_package(raw)
+    source=sweep_frame.StockPrimaryProjectionSource(raw,1,(1920,1080),1,Fraction(16))
+    route=source.identity.prepared
+    assert (route.occurrence,route.presentation_begin,route.presentation_stop,route.local_start)==(1,4800,9600,800)
+    assert (route.timeline_parameter_id,route.scene_resource_id,route.prepared_resource_id,
+            route.prepared_table_index,route.state_base,route.camera_record_bytes)==(1,17,7,3,0,64)
+    assert route.local_ticks(4800,4899)==(800,899)
+    assert route.prepare_dispatch<route.refit_dispatch<route.primary_dispatch
+    p_id=package.frame[route.prepare_dispatch].operands[3].value
+    p_blob=next(s.blob for s in package.shaders if s.shader_id==p_id)
+    assert route.prepare_dxil_sha256==hashlib.sha256(p_blob).hexdigest()
+    q=sweep_frame.PreparedCameraQualification(source.identity)
+    t=sweep_frame.PrimaryTangentBound(source.identity,(4800,4899),sweep.Interval(-1,1))
+    proof=sweep_frame.packed_primary_projection(source,t,4800,4899,prepared=q)
+    assert proof.origin==sweep_frame.packed_primary_basis(source.shots,source.keys,800,899).eye
+
+    # Authenticated model admission by itself does not attest shader semantics.
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="independent prepared-camera qualification"):
+        sweep_frame.packed_primary_projection(source,t,4800,4899)
+    # Same CSMain, scene and external T, but actual scheduled Prepare changed.
+    foreign=replace(source,package=_with_other_synthetic_shader(package,p_id))
+    assert foreign.identity.scene_sha256==source.identity.scene_sha256
+    assert foreign.identity.primary_dxil_sha256==source.identity.primary_dxil_sha256
+    assert foreign.identity.prepared.prepare_dxil_sha256!=route.prepare_dxil_sha256
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
+        sweep_frame.packed_primary_projection(foreign,t,4800,4899,prepared=q)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="independent prepared-camera qualification"):
+        sweep_frame.packed_primary_projection(foreign,replace(t,source=foreign.identity),4800,4899,prepared=q)
+
+    # The same scene bytes/program occur twice with different exact clocks.
+    first=replace(source,occurrence=0)
+    assert first.identity.scene_sha256==source.identity.scene_sha256
+    assert first.identity.primary_dxil_sha256==source.identity.primary_dxil_sha256
+    for span in ((800,899),(9599,9600)):
+        with pytest.raises(sweep_ray.RayProofIncomplete,match="outside the selected prepared-camera occurrence"):
+            sweep_frame.packed_primary_projection(source,replace(t,presentation_ticks=span),*span,prepared=q)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
+        sweep_frame.packed_primary_projection(first,t,4800,4899,prepared=q)
+    cue_op=next(i for i,op in enumerate(package.frame) if op.opcode=="frame.select_cue"
+                and op.operands[0].value==4800)
+    frame=list(package.frame)
+    selected=frame[cue_op]
+    frame[cue_op]=replace(selected,operands=(*selected.operands[:2],replace(selected.operands[2],value=801)))
+    shifted=replace(source,package=nwp_package.encode_package(replace(package,frame=frame)))
+    assert shifted.identity.scene_sha256==source.identity.scene_sha256
+    assert shifted.identity.primary_dxil_sha256==source.identity.primary_dxil_sha256
+    assert shifted.identity.prepared.prepare_dxil_sha256==route.prepare_dxil_sha256
+    assert shifted.identity.prepared.local_ticks(4800,4899)==(801,900)
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
+        sweep_frame.packed_primary_projection(shifted,t,4800,4899,prepared=q)
+
+    # Swap the two immutable *same-byte* scene resources in the admitted
+    # package. The actual producer/consumer schedule is otherwise unchanged.
+    frame=[]
+    for op in package.frame:
+        if (op.opcode=="frame.set_descriptor_table" and op.operands[0].value==2
+                and op.operands[2].value in (16,17)):
+            op=replace(op,operands=(*op.operands[:2],replace(op.operands[2],value=33-op.operands[2].value)))
+        frame.append(op)
+    rebound=replace(source,package=nwp_package.encode_package(replace(package,frame=frame)))
+    assert rebound.identity.scene_sha256==source.identity.scene_sha256
+    assert rebound.identity.primary_dxil_sha256==source.identity.primary_dxil_sha256
+    assert rebound.identity.prepared.prepare_dxil_sha256==route.prepare_dxil_sha256
+    assert rebound.identity.prepared.scene_resource_id==16
+    with pytest.raises(sweep_ray.RayProofIncomplete,match="mismatched exact-source"):
+        sweep_frame.packed_primary_projection(rebound,t,4800,4899,prepared=q)
+    for changed in (replace(route,prepared_resource_id=2),replace(route,state_base=64),
+                    replace(route,local_start=0)):
+        with pytest.raises(sweep_ray.RayProofIncomplete,match="independent prepared-camera qualification"):
+            sweep_frame.packed_primary_projection(source,t,4800,4899,
+                prepared=replace(q,source=replace(source.identity,prepared=changed)))

@@ -285,27 +285,128 @@ def packed_primary_basis(shots,keys,begin,end):
 
 
 @dataclass(frozen=True)
+class PreparedCameraIdentity:
+    """Occurrence and exact ordinary Common producer/consumer handoff."""
+    package_sha256: str
+    prepare_dxil_sha256: str
+    refit_dxil_sha256: str
+    occurrence: int
+    presentation_begin: int
+    presentation_stop: int
+    local_start: int
+    timeline_parameter_id: int
+    prepare_dispatch: int
+    refit_dispatch: int
+    primary_dispatch: int
+    scene_resource_id: int
+    prepared_resource_id: int
+    prepared_table_index: int
+    state_base: int
+    camera_record_bytes: int
+
+    def local_ticks(self,begin,end):
+        if not self.presentation_begin<=begin<=end<self.presentation_stop:
+            raise RayProofIncomplete("presentation span is outside the selected prepared-camera occurrence")
+        return (self.local_start+begin-self.presentation_begin,
+                self.local_start+end-self.presentation_begin)
+
+
+def _prepared_camera_handoff(raw,occurrence,extent):
+    # Reuse the shipped strict NWP reader, then select the precise pre-global
+    # camera handoff. Its structural validation does not qualify shader code.
+    from nwp_package import COMMON_PROFILE_ID, PackageValidationError, decode_package
+    if type(raw) is not bytes or type(occurrence) is not int or occurrence<0:
+        raise RayProofIncomplete("expected exact NWP bytes and a prepared-camera occurrence")
+    try:
+        package=decode_package(raw)
+    except PackageValidationError as exc:
+        raise RayProofIncomplete("invalid NWP prepared-camera handoff") from exc
+    if (package.capability.profile_id!=COMMON_PROFILE_ID or package.capability.optional_profile_id
+            or package.history or package.release_checkpoints):
+        raise RayProofIncomplete("prepared-camera proof requires an ordinary stateless Common cue")
+    frame=package.frame
+    cuts=[i for i,o in enumerate(frame) if o.opcode=="frame.select_cue"]
+    if occurrence>=len(cuts):
+        raise RayProofIncomplete("unknown prepared-camera occurrence")
+    start=cuts[occurrence]
+    stop=cuts[occurrence+1] if occurrence+1<len(cuts) else len(frame)
+    begin,end,local=(a.value for a in frame[start].operands)
+    body=frame[start+1:stop]
+    pre=[i for i,o in enumerate(body) if o.opcode=="frame.global_clock"]
+    if len(pre)!=1:
+        raise RayProofIncomplete("prepared-camera occurrence has no exact local clock boundary")
+    body=body[:pre[0]]
+    def values(op):return tuple((a.type,a.value) for a in op.operands)
+    def is_op(index,opcode,*args):
+        return index<len(body) and body[index].opcode==opcode and values(body[index])==args
+    tables={p.name:p for p in package.parameters}
+    resources={r.resource_id:r for r in package.resources}
+    shaders={s.shader_id:s for s in package.shaders}
+    def dimension(name,wanted):
+        p=tables.get("nw05.present."+name)
+        return p is not None and p.type=="uint" and p.value==wanted.to_bytes(4,"little")
+    if not (dimension("width",extent[0]) and dimension("height",extent[1])):
+        raise RayProofIncomplete("prepared-camera occurrence does not have the declared exact render extent")
+    binding=body[4] if len(body)>4 else None
+    if (binding is None or binding.opcode!="frame.set_descriptor_table"
+            or values(binding)[:2]!=(("u32",2),("string","cbv_srv_uav"))
+            or len(binding.operands)!=3 or binding.operands[2].type!="resource_ref"):
+        raise RayProofIncomplete("missing exact selected scene resource")
+    scene_id=binding.operands[2].value
+    scene=tables.get(f"nw.buffer.init.{scene_id}")
+    prepared=resources.get(7)
+    if (scene is None or scene.type!="film_scene_v1" or prepared is None or
+            (prepared.name,prepared.kind,prepared.usage,prepared.binding_slot,prepared.binding_space)!=
+            ("film_prepared","buffer","uav",1,0) or prepared.size_bytes<64
+            or not is_op(0,"frame.set_timeline",("u32",1),("u64",0))
+            or not is_op(1,"frame.set_root_signature",("root_signature_ref",1))
+            or not is_op(2,"frame.set_root_constants",("u32",0),("resource_ref",1),("u32",4))
+            or not is_op(5,"frame.set_descriptor_table",("u32",3),("string","cbv_srv_uav"),("resource_ref",7))
+            or any(not is_op(i,"frame.barrier",("u32",4),("resource_ref",7)) for i in (6,8,10))):
+        raise RayProofIncomplete("unproved prepared-camera clock/resource handoff")
+    def scheduled(index,entry):
+        if index>=len(body) or body[index].opcode!="frame.dispatch":
+            raise RayProofIncomplete("missing exact prepared-camera dispatch")
+        args=body[index].operands
+        s=shaders.get(args[3].value) if len(args)==4 and args[3].type=="shader_ref" else None
+        if s is None or s.entry_point!=entry or s.target!="cs_6_0" or s.root_signature_id!=1:
+            raise RayProofIncomplete("unsupported exact prepared-camera dispatch order")
+        return s.blob
+    prepare=scheduled(7,"FilmPrepare")
+    refit=scheduled(9,"FilmRefit")
+    primary=scheduled(11,"CSMain")
+    def digest(b):return hashlib.sha256(b).hexdigest()
+    # Ordinary FilmPrepare stores the 64-byte header at base zero and
+    # ordinary CSMain uses base zero. The separate semantic qualification
+    # must attest those facts for these actual DXIL bytes (including Refit).
+    identity=PreparedCameraIdentity(digest(raw),digest(prepare),digest(refit),
+        occurrence,begin,end,local,1,start+8,start+10,start+12,scene_id,7,3,0,64)
+    return scene.value,primary,identity
+
+
+@dataclass(frozen=True)
 class PrimaryProjectionIdentity:
-    """Exact packed authority and externally identified scheduled primary."""
+    """Exact packed authority and scheduled primary plus prepared input."""
     scene_sha256: str
     primary_dxil_sha256: str
     extent: tuple[int, int]
     ray_samples: int
     trace_limit: Fraction
+    prepared: PreparedCameraIdentity
 
 
 @dataclass(frozen=True)
 class StockPrimaryProjectionSource:
     """Bind the ordinary split-op, one-center-sample proof inputs once.
 
-    The caller must independently verify that the scheduled Common program
-    uses the modeled operations, extent, sample count and TRACE_LIMIT. Byte
-    identity binds that authority; this type does not disassemble a program,
-    independently admit an NFS1 scene, or certify Tan. It cannot authorize
-    the use of newly swept bounds by the writer or runtime.
+    Decode immutable NWP bytes and bind one exact cue, rather than accepting
+    unrelated scene and primary blobs as a prepared-camera producer proof.
+    A separate qualification must establish the shader semantics for this
+    exact identity. Neither class disassembles DXIL, certifies Tan, or grants
+    newly swept bound writer/runtime eligibility.
     """
-    scene: bytes = field(repr=False, compare=False)
-    primary_dxil: bytes = field(repr=False, compare=False)
+    package: bytes = field(repr=False, compare=False)
+    occurrence: int
     extent: tuple[int, int]
     ray_samples: int
     trace_limit: Fraction
@@ -328,11 +429,7 @@ class StockPrimaryProjectionSource:
         _ensure_finite(limit)
         if limit!=f32_rational(f32_bits(limit)):
             raise RayProofIncomplete("TRACE_LIMIT does not identify an exact packed float")
-        if type(self.primary_dxil) is not bytes or not self.primary_dxil.startswith(b"DXBC"):
-            raise RayProofIncomplete("expected exact scheduled primary DXIL bytes")
-        data=self.scene
-        if type(data) is not bytes or len(data)<HEADER.size:
-            raise RayProofIncomplete("expected exact packed NFS1 scene bytes")
+        data,primary,prepared=_prepared_camera_handoff(self.package,self.occurrence,self.extent)
         h=HEADER.unpack_from(data)
         key_start,key_end=h[11],h[12]
         shot_start,shot_count,shot_end=h[20:23]
@@ -344,19 +441,34 @@ class StockPrimaryProjectionSource:
         object.__setattr__(self,"shots",data[shot_start:shot_end])
         object.__setattr__(self,"keys",data[key_start:key_end])
         object.__setattr__(self,"identity",PrimaryProjectionIdentity(
-            hashlib.sha256(data).hexdigest(),hashlib.sha256(self.primary_dxil).hexdigest(),
-            self.extent,self.ray_samples,limit))
+            hashlib.sha256(data).hexdigest(),hashlib.sha256(primary).hexdigest(),
+            self.extent,self.ray_samples,limit,prepared))
+
+
+@dataclass(frozen=True)
+class PreparedCameraQualification:
+    """Independent semantic premise, not evidence from the NWP parser.
+
+    For this exact occurrence and program pair, FilmPrepare must write the
+    current cue-local packed camera/clip record at state base zero; FilmRefit
+    must preserve it; CSMain must read the same record for the same tick
+    before switching to global time. It must use the modeled split primary
+    arithmetic and the identified extent, samples, and TRACE_LIMIT.
+    Shape/byte admission alone is not permission to assert this premise.
+    """
+    source: PrimaryProjectionIdentity
 
 
 @dataclass(frozen=True)
 class PrimaryTangentBound:
     """Caller-supplied interval on the actual scheduled Tan result.
 
-    This is an explicit assumption of this conditional proof. Authored FOV,
-    nominal CPU tan(), or a bank-specific helper does not establish it.
+    Presentation ticks identify the occurrence before its local clock mapping.
+    Authored FOV, nominal CPU tan(), or a bank-specific helper does not
+    establish this assumption.
     """
     source: PrimaryProjectionIdentity
-    ticks: tuple[int, int]
+    presentation_ticks: tuple[int, int]
     actual: Interval
 
 
@@ -378,10 +490,12 @@ def _raster_plane(low,high,extent):
     return enclosed_dot((Interval.point(2),),(uv,),NEGONE).actual
 
 
-def packed_primary_projection(source,tangent,begin,end,*,pixels=None):
+def packed_primary_projection(source,tangent,begin,end,*,prepared=None,pixels=None):
     """Enclose split ordinary Common primary operations on a packed key span.
 
-    The optional raster rectangle is inclusive (left, top, right, bottom).
+    Ticks are global presentation ticks; select/marshal the same local tick
+    used by both shaders before the separate overlay global clock. The
+    optional raster rectangle is inclusive (left, top, right, bottom).
     A positive F dot C, with correlated nearly orthogonal basis vectors,
     proves a positive normalization input without independent ray-component
     signs. This does not classify zero/subnormal axes for downstream slabs.
@@ -389,10 +503,14 @@ def packed_primary_projection(source,tangent,begin,end,*,pixels=None):
     if (type(source) is not StockPrimaryProjectionSource or
             type(tangent) is not PrimaryTangentBound or
             type(tangent.source) is not PrimaryProjectionIdentity or tangent.source!=source.identity or
-            type(begin) is not int or type(end) is not int or type(tangent.ticks) is not tuple or
-            any(type(v) is not int for v in tangent.ticks) or tangent.ticks!=(begin,end) or
+            type(begin) is not int or type(end) is not int or type(tangent.presentation_ticks) is not tuple or
+            any(type(v) is not int for v in tangent.presentation_ticks) or tangent.presentation_ticks!=(begin,end) or
             type(tangent.actual) is not Interval):
         raise RayProofIncomplete("missing or mismatched exact-source tangent interval")
+    if (type(prepared) is not PreparedCameraQualification or
+            type(prepared.source) is not PrimaryProjectionIdentity or prepared.source!=source.identity):
+        raise RayProofIncomplete("missing or mismatched independent prepared-camera qualification")
+    begin,end=source.identity.prepared.local_ticks(begin,end)
     t=tangent.actual
     _ensure_finite(t.magnitude())
     width,height=source.extent
