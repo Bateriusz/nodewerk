@@ -1,0 +1,36 @@
+name: NW-50 isolated toolchain replay
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/nw50-toolchain-replay.yml'
+      - 'tools/ci/nw50-toolchain-replay.ps1'
+permissions:
+  contents: read
+concurrency:
+  group: nw50-replay-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse isolated probe before provisioning
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/nw50-toolchain-replay.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - uses: ./.github/actions/windows-build
+      - name: Measure local toolset replay without publishing Microsoft payloads
+        shell: pwsh
+        run: |
+          ./tools/ci/nw50-toolchain-replay.ps1
