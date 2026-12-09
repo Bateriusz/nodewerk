@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools/nw01"))
 
 import nw51_bundle as bundle
 import nw51_collect as collect
+import nw51_host as host
 from evidence_checks import (
     assert_repro_binding, measured_release_components, release_identity,
     source_llvm_member_hashes, source_manifest,
@@ -80,6 +81,8 @@ def test_nw51_real_git_snapshot_and_foreign_tree_rejection(tmp_path, monkeypatch
     put(src / "original.txt", b"current\n")
     for rel in bundle.MEASUREMENTS:
         put(src / rel, rel.encode())
+    comparator = {"elements_u32": [1], "output_sha256": "a" * 64}
+    bundle.write(src / bundle.COMPUTE_EXPECTATION, comparator)
     for name in ("run-nw51.ps1", "nw51_bundle.py"):
         put(src / "tools/nw01" / name, name.encode())
     # Real external Git link: retain tree identity but do not transfer the
@@ -128,6 +131,13 @@ def test_nw51_real_git_snapshot_and_foreign_tree_rejection(tmp_path, monkeypatch
         bundle.restore_source(staged, tmp_path / "foreign-tree", {**candidate, "tree": "0" * 40})
     with pytest.raises(ValueError, match="merge parents"):
         bundle.restore_source(staged, tmp_path / "foreign-parents", {**candidate, "head": "0" * 40})
+    # Re-sealing both changed comparator values must not supersede Git.
+    bundle.write(staged / "measurements" / bundle.COMPUTE_EXPECTATION,
+                 {"elements_u32": [2], "output_sha256": "b" * 64})
+    with pytest.raises(ValueError, match="Compute comparator differs"):
+        bundle.restore_source(staged, tmp_path / "foreign-comparator", candidate)
+    bundle.write(staged / "measurements" / bundle.COMPUTE_EXPECTATION, comparator)
+    assert (restored / bundle.COMPUTE_EXPECTATION).read_bytes() == (src / bundle.COMPUTE_EXPECTATION).read_bytes()
     put(staged / "run-nw51.ps1", b"foreign script")
     with pytest.raises(ValueError, match="differ from Git source"):
         bundle.restore_source(staged, tmp_path / "foreign-script", candidate)
@@ -193,12 +203,111 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
     with pytest.raises(ValueError, match="hash/size"):
         collect.load_stage(work, "stage1", campaign)
     put(attempt / "validation.json")
+    # Internally consistent hashes are not semantic evidence. Exercise the
+    # production reconciliation helpers under the same existing test node.
+    deploy = tmp_path / "bundle"
+    toolchain = "clang-cl-lld"
+    runs, recorded = [], {}
+    for fixture, exe in bundle.FIXTURES.items():
+        path = deploy / "arms" / toolchain / "a" / exe
+        put(path, exe.encode())
+        metrics = {"gpu_time_ms": 1.25}
+        runs.append({"fixture_id": fixture, "metrics": metrics})
+        stem = {"empty_player": "empty-player", "clear_present": "clear-present",
+                "compute_shader": "compute-fixture"}[fixture]
+        name = f"{stem}-clang-cl-release.json"
+        actual = bundle.file_id(path)
+        recorded[fixture] = {"ledger": name, "sha256": actual["sha256"],
+                             "total_distributed_bytes": actual["bytes"]}
+        bundle.write(tmp_path / "benchmarks/ledgers" / name,
+                     {"fixture_id": fixture, "toolchain_id": toolchain,
+                      "total_distributed_bytes": actual["bytes"],
+                      "runtime_metrics": collect.extract_runtime_metrics_by_fixture({"fixture_runs": runs})[fixture]})
+    validation = {"fixture_runs": runs}
+    recording = {"recorded_fixtures": recorded}
+    collect.reconcile_recorded_ledgers(tmp_path, deploy, toolchain, recording, validation)
+    runs[1]["metrics"]["gpu_time_ms"] = 2.5
+    with pytest.raises(ValueError, match="ledger differs from raw"):
+        collect.reconcile_recorded_ledgers(tmp_path, deploy, toolchain, recording, validation)
+    # Re-derive benchmark projection using the shared production code, with
+    # only provenance supplied at the already-tested source/ledger boundary.
+    import verify_nw01
+    from unittest.mock import patch
+    manifest = json.loads((ROOT / "benchmarks/toolchain-manifest.v1.json").read_text())
+    bundle.write(tmp_path / "benchmarks/toolchain-manifest.v1.json", manifest)
+    selected = manifest["selected_toolchain"]["toolchain_id"]
+    binary_dir = deploy / "arms" / selected / "a"
+    for exe in bundle.FIXTURES.values():
+        put(binary_dir / exe, exe.encode())
+    provenance = {"toolchain_id": selected, "source": "recorded_ledger_artifact_hash",
+                  "artifact_sha256": {f: bundle.file_id(binary_dir / n)["sha256"]
+                                      for f, n in bundle.FIXTURES.items()}}
+    identity = {"gpu_model": host.GPU["representative_model"], "cpu_model": "Intel(R) Core(TM) i7-13700K",
+                "os_build": "10.0.26100.1234", "nvidia_driver_version": "610.88",
+                "wddm_driver_version": "32.0.16.1088", "refresh_hz": 60}
+    meta = {**identity, "gpu_architecture": host.GPU["architecture"],
+            "windows_power_plan": "observed scheme", "nvidia_power_management_mode": "Adaptive",
+            "pci_express_link_state_power_management": "AC=Off"}
+    drs = {exe: {"power": {"value": 0}, "shader_disk_cache": {"value": 1}}
+           for exe in bundle.FIXTURES.values()}
+    bundle.write(attempt / "benchmark-environment-after.json", {"metadata": meta, "nvidia_drs": drs})
+    meta = {**meta, "driver_shader_cache_state": "warm_primed", "os_file_cache_state": "warm"}
+    bundle.write(attempt / "benchmark-environment.json", {"metadata": meta, "nvidia_drs": drs})
+    # This focused witness need not claim a complete physical benchmark.
+    observed = {"fixture_runs": [
+        {"fixture_id": f, "stdout": "", "metrics": {"gpu_time_ms": 1.25},
+         "execution_status": "passed", "exit_code": 0, "d3d12_validation_clean": True}
+        for f in bundle.FIXTURES]}
+    with patch.object(verify_nw01, "resolve_artifact_provenance", return_value=provenance):
+        record = verify_nw01.derive_benchmark_result(tmp_path, binary_dir, observed,
+                    hardware_tier="rtx_50_series_desktop", system_environment=meta)
+        collect.reconcile_benchmark_record(tmp_path, binary_dir, attempt, record, observed, identity)
+        record["fixture_results"][0]["gpu_time_ms"] = 9.0
+        with pytest.raises(ValueError, match="Benchmark record differs"):
+            collect.reconcile_benchmark_record(tmp_path, binary_dir, attempt, record, observed, identity)
+    modules = ["C:/Windows/System32/D3D12Core.dll"]
+    evidence = {"observed_loaded_modules": modules, **collect.classify_loaded_module_evidence(modules)}
+    record = {"offline_shader_execution_evidence": evidence}
+    # Use the actual emitted-line grammar (not a fabricated classification).
+    raw = [{"stdout": "NW_LOADED_MODULE=" + modules[0] + "\n"}]
+    collect.reconcile_clean_modules(record, raw)
+    raw[0]["stdout"] += "NW_LOADED_MODULE=C:/foreign/dxcompiler.dll\n"
+    with pytest.raises(ValueError, match="raw module classification mismatch"):
+        collect.reconcile_clean_modules(record, raw)
+    evidence.update(observed_loaded_modules=modules + ["C:/foreign/dxcompiler.dll"],
+                    runtime_dxcompiler_loaded=True)
+    with pytest.raises(ValueError, match="raw module classification mismatch"):
+        collect.reconcile_clean_modules(record, raw)
     put(attempt / "failure.json")
     with pytest.raises(ValueError, match="inventory"):
         collect.load_stage(work, "stage1", campaign)
 
 
 def test_nw51_missing_debug_layer_must_be_actual_typed_negative():
+    gpu = host.GPU
+    xml = f"""<nvidia_smi_log><driver_version>610.88</driver_version><gpu>
+      <product_name>{gpu['representative_model']}</product_name>
+      <uuid>GPU-01234567-1234-1234-1234-123456789abc</uuid>
+      <pci><pci_bus_id>00000000:01:00.0</pci_bus_id>
+      <pci_device_id>0x{gpu['device_id']:04X}{gpu['vendor_id']:04X}</pci_device_id>
+      <pci_sub_system_id>0x123410DE</pci_sub_system_id></pci>
+      <gpu_virtualization_mode><virtualization_mode>None</virtualization_mode></gpu_virtualization_mode>
+      </gpu></nvidia_smi_log>"""
+    video = {"Name": gpu["representative_model"],
+             "PNPDeviceID": f"PCI\\VEN_{gpu['vendor_id']:04X}&DEV_{gpu['device_id']:04X}&SUBSYS_123410DE&REV_A1",
+             "DriverVersion": "32.0.16.1088", "CurrentRefreshRate": 60}
+    adapter, _ = host.reconcile_nvidia_identity(xml, [video])
+    assert adapter["subsystem_id"] == 0x123410DE and adapter["gpu_virtualization_mode"] == "None"
+    for altered in (xml.replace(">None<", ">Passthrough<"),
+                    xml.replace("<virtualization_mode>None</virtualization_mode>", "")):
+        with pytest.raises(ValueError, match="virtualization"):
+            host.reconcile_nvidia_identity(altered, [video])
+    for changed in ({**video, "DriverVersion": "32.0.15.9999"},
+                    {**video, "PNPDeviceID": video["PNPDeviceID"].replace("123410DE", "432110DE")}):
+        with pytest.raises(ValueError, match="Display controller"):
+            host.reconcile_nvidia_identity(xml, [changed])
+    with pytest.raises(ValueError, match="Ambiguous"):
+        host.reconcile_nvidia_identity(xml, [video, video])
     runs = [
         {"fixture_id": "empty_player", "exit_code": 0, "stdout": "", "stderr": ""},
         *({"fixture_id": fixture, "exit_code": 26, "stdout": "",

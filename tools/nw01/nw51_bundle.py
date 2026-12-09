@@ -29,12 +29,13 @@ LEDGERS = tuple(
     for fixture in ("empty-player", "clear-present", "compute-fixture")
     for suffix in ("clang-cl", "msvc-ltcg")
 )
+COMPUTE_EXPECTATION = "fixtures/compute_shader/expected_output.json"
 MEASUREMENTS = (
     "benchmarks/toolchain-manifest.v1.json",
     *LEDGERS,
     *("benchmarks/reproducibility/" + name for name in REPRO.values()),
     "shaders/manifest.json",
-    "fixtures/compute_shader/expected_output.json",
+    COMPUTE_EXPECTATION,
 )
 HOSTED = ("nw01-build-checks.json", "nw01-bootstrap-provenance.json",
           "nw01-bootstrap-idempotence.json")
@@ -145,10 +146,19 @@ def restore_source(bundle, root, identity):
     for name in ("run-nw51.ps1", "nw51_bundle.py"):
         require((bundle / name).read_bytes() == git(root, "show", revision + ":tools/nw01/" + name),
                 "Launcher/verifier bytes differ from Git source: " + name)
-    # Copy only the explicit measured evidence paths. The original copies
-    # under the sealed bundle remain untouched.
+    # Keep the committed comparator authoritative; the generated copy is
+    # retained only as a checked measurement, never installed over source.
+    assert_compute_expectation(root, bundle, revision)
     for rel in MEASUREMENTS:
-        shutil.copyfile(bundle / "measurements" / rel, root / rel)
+        if rel != COMPUTE_EXPECTATION:
+            shutil.copyfile(bundle / "measurements" / rel, root / rel)
+
+
+def assert_compute_expectation(root, bundle, revision):
+    committed = json.loads(git(root, "show", revision + ":" + COMPUTE_EXPECTATION))
+    measured = read(bundle / "measurements" / COMPUTE_EXPECTATION)
+    require(measured == committed and read(root / COMPUTE_EXPECTATION) == committed,
+            "Compute comparator differs from the committed deterministic reference")
 
 
 def identity_from_ci(root):
@@ -226,6 +236,7 @@ def source_imports(root):
 
 
 def verify_measurements(root, bundle, identity):
+    assert_compute_expectation(root, bundle, identity["source"])
     source_imports(root)
     from evidence_checks import assert_source_pins, measured_release_components, read_ledgers
     from dependency_check import parse_pe64_sections_and_imports, verify_closure

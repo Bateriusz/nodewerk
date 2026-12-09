@@ -26,7 +26,9 @@ function Write-Json([string]$Path, $Value) {
     $tmp = "$Path.tmp"
     $json = ConvertTo-Json -InputObject $Value -Depth 20
     [IO.File]::WriteAllText($tmp, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
+    # A crash while replacing a transition must leave the preceding conservative record.
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value) }
+    else { [IO.File]::Move($tmp, $Path) }
 }
 
 function Invoke-CheckedChild([string]$Program, [string[]]$Arguments, [string]$Log, [switch]$RequireJson) {
@@ -101,9 +103,9 @@ function Graphics-Capability {
     return $items[0]
 }
 
-function Record-Transition([string]$Action, [string]$Before, [string]$After, [bool]$Restart, [string]$Outcome) {
-    $name = "transition-" + [Guid]::NewGuid().ToString() + ".json"
-    Write-Json (Join-Path $script:work $name) @{
+function Record-Transition([string]$Action, [string]$Before, [string]$After, [bool]$Restart, [string]$Outcome, [string]$Path = "") {
+    if (-not $Path) { $Path = Join-Path $script:work ("transition-" + [Guid]::NewGuid().ToString() + ".json") }
+    Write-Json $Path @{
         action=$Action; before=$Before; after=$After; restart_needed=$Restart;
         outcome=$Outcome; utc=[DateTime]::UtcNow.ToString("o");
         campaign_id=$script:campaignId; archive_sha256=$script:archiveSha; boot_id=$script:bootId
@@ -115,22 +117,44 @@ function Needs-Restart($Records, [string]$CampaignId, [string]$ArchiveSha, [stri
     foreach ($row in $Records) {
         Require ($row.campaign_id -ceq $CampaignId -and $row.archive_sha256 -ceq $ArchiveSha) "Foreign transition record."
         Require (-not [string]::IsNullOrWhiteSpace($row.boot_id)) "Missing transition boot identity."
+        Require ($row.restart_needed -is [bool]) "Missing or invalid transition restart requirement."
         if ($row.restart_needed -eq $true -and $row.boot_id -ceq $BootId) { $pending = $true }
     }
     return $pending
 }
 
-function Invoke-FeatureTransition([string]$Action, $Before) {
+function Invoke-FeatureTransition(
+    [string]$Action, $Before,
+    [scriptblock]$Operation = {
+        param($kind, $capability)
+        if ($kind -eq "install") { Add-WindowsCapability -Online -Name $capability.Name }
+        else { Remove-WindowsCapability -Online -Name $capability.Name }
+    },
+    [scriptblock]$Probe = { Graphics-Capability }
+) {
+    Require ($Action -in @("install", "remove")) "Unknown Graphics Tools transition."
+    $path = Join-Path $script:work ("transition-" + [Guid]::NewGuid().ToString() + ".json")
+    # Unknown command outcome is conservatively restart-pending on this boot.
+    # Record before touching the feature, even if the process is interrupted.
+    Record-Transition $Action ([string]$Before.State) "unknown" $true "command_pending" $path
     try {
-        $result = if ($Action -eq "install") { Add-WindowsCapability -Online -Name $Before.Name }
-                  else { Remove-WindowsCapability -Online -Name $Before.Name }
-        $after = Graphics-Capability
-        Record-Transition $Action ([string]$Before.State) ([string]$after.State) ([bool]$result.RestartNeeded) "command_completed"
-        return @{after=$after; restart=[bool]$result.RestartNeeded}
+        $result = & $Operation $Action $Before
+        Require ($null -ne $result -and $result.RestartNeeded -is [bool]) "Missing optional-feature restart result."
     } catch {
-        Record-Transition $Action ([string]$Before.State) "unknown" $false ("failed: " + $_.Exception.Message)
+        Record-Transition $Action ([string]$Before.State) "unknown" $true ("command_failed_or_unknown: " + $_.Exception.Message) $path
         throw
     }
+    $restart = [bool]$result.RestartNeeded
+    # Persist the actual command result before the independently fallible probe.
+    Record-Transition $Action ([string]$Before.State) "unknown" $restart "command_completed_probe_pending" $path
+    try {
+        $after = & $Probe
+    } catch {
+        Record-Transition $Action ([string]$Before.State) "unknown" $restart ("post_probe_failed: " + $_.Exception.Message) $path
+        throw
+    }
+    Record-Transition $Action ([string]$Before.State) ([string]$after.State) $restart "command_completed" $path
+    return @{after=$after; restart=$restart}
 }
 
 function Confirm-Transition([string]$Message) {
@@ -208,6 +232,33 @@ try {
         try { Needs-Restart @($transition) "foreign" "a" "boot1" | Out-Null }
         catch { $caught = $_.Exception.Message.Contains("Foreign transition") }
         Require $caught "Foreign transition was not rejected."
+        $script:work = Join-Path $temp "transitions"
+        New-Item -ItemType Directory -Path $script:work | Out-Null
+        $script:campaignId = "c"; $script:archiveSha = "a"; $script:bootId = "boot1"
+        foreach ($kind in @("install", "remove")) {
+            $before = [pscustomobject]@{Name="synthetic";State="Installed"}
+            $caught = $false
+            try {
+                Invoke-FeatureTransition $kind $before { [pscustomobject]@{RestartNeeded=$true} } { throw "synthetic probe failure" } | Out-Null
+            } catch { $caught = $_.Exception.Message.Contains("synthetic probe failure") }
+            Require $caught "Post-command probe failure was not retained."
+            $rows = @(Get-ChildItem -LiteralPath $script:work -Filter "transition-*.json" | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+            Require ($rows.Count -eq 1 -and $rows[0].outcome -like "post_probe_failed:*" -and $rows[0].restart_needed -eq $true) "Lost returned restart requirement."
+            Require (Needs-Restart $rows "c" "a" "boot1") "Probe failure bypassed same-boot restart."
+            Require (-not (Needs-Restart $rows "c" "a" "boot2")) "Probe failure blocked legitimate new boot."
+            Remove-Item -LiteralPath (Get-ChildItem -LiteralPath $script:work -Filter "transition-*.json").FullName
+        }
+        $caught = $false
+        try { Invoke-FeatureTransition "remove" $before { throw "unknown command outcome" } | Out-Null }
+        catch { $caught = $_.Exception.Message.Contains("unknown command outcome") }
+        Require $caught "Failed transition was not rejected."
+        $rows = @(Get-ChildItem -LiteralPath $script:work -Filter "transition-*.json" | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+        Require ($rows[0].outcome -like "command_failed_or_unknown:*" -and (Needs-Restart $rows "c" "a" "boot1")) "Unknown transition outcome was not blocked."
+        Remove-Item -LiteralPath (Get-ChildItem -LiteralPath $script:work -Filter "transition-*.json").FullName
+        Record-Transition "remove" "Installed" "Installed" $false "declined"
+        $change = Invoke-FeatureTransition "remove" $before { [pscustomobject]@{RestartNeeded=$false} } { [pscustomobject]@{State="NotPresent"} }
+        $rows = @(Get-ChildItem -LiteralPath $script:work -Filter "transition-*.json" | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json })
+        Require ($rows.Count -eq 2 -and -not $change.restart -and $change.after.State -eq "NotPresent" -and -not (Needs-Restart $rows "c" "a" "boot1")) "Declined/no-restart path incorrect."
         Add-Type -AssemblyName System.IO.Compression
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $badZip = Join-Path $temp "bad.zip"

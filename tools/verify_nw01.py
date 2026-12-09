@@ -2196,6 +2196,34 @@ def capture_benchmark_result(
     )
     if validation_output_path is not None:
         validation_output_path.write_text(json.dumps(validation, indent=2) + "\n", encoding="utf-8")
+    result = derive_benchmark_result(
+        repo_root, binary_dir, validation, hardware_tier=hardware_tier,
+        system_environment=system_environment, evidence_dir=evidence_dir,
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(result, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    schema_path = repo_root / "schemas" / "benchmark-result.schema.json"
+    if schema_path.exists():
+        validate_file_against_schema(output, schema_path)
+    return result
+
+
+def derive_benchmark_result(
+    repo_root: Path,
+    binary_dir: Path,
+    validation: dict[str, Any],
+    *,
+    hardware_tier: str,
+    system_environment: dict[str, str] | None = None,
+    evidence_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Project already observed execution and environment; do not launch or write."""
+    if hardware_tier not in BENCHMARK_CAPTURE_FILES:
+        raise ValueError(f"Unknown hardware tier '{hardware_tier}'")
     runs_by_fixture = {run["fixture_id"]: run for run in validation["fixture_runs"]}
 
     adapter_evidence = reconcile_fixture_adapter_descriptions(
@@ -2578,15 +2606,6 @@ def capture_benchmark_result(
             if unavailable
             else "Hardware coverage or fixture execution could not be verified."
         )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        json.dumps(result, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    schema_path = repo_root / "schemas" / "benchmark-result.schema.json"
-    if schema_path.exists():
-        validate_file_against_schema(output, schema_path)
     return result
 
 

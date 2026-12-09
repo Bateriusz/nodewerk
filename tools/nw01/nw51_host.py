@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shutil
 import uuid
+import xml.etree.ElementTree as ET
 
 from hardware_evidence_devices import PHYSICAL_DEVICE_TIERS
 from hardware_evidence_host import (
@@ -17,6 +18,7 @@ from hardware_evidence_host import (
     windows_virtualization_probe,
 )
 from nw51_bundle import require
+from verify_nw01 import _format_nvidia_driver_version
 
 GPU = PHYSICAL_DEVICE_TIERS["desktop_blackwell_representative"]
 U32 = C.c_uint32
@@ -29,6 +31,51 @@ def ps_json(script):
     result = run_windows_text(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
                               timeout=45, check=True)
     return json.loads(result.stdout)
+
+
+def reconcile_nvidia_identity(xml, videos):
+    """Admit one nonvirtualized local NVIDIA device, cross-checked with CIM."""
+    document = ET.fromstring(xml)
+    gpus = document.findall("gpu")
+    require(len(gpus) == 1, "Ambiguous NVIDIA adapter enumeration")
+    gpu = gpus[0]
+    name = gpu.findtext("product_name", "").strip()
+    driver = document.findtext("driver_version", "").strip()
+    pci = gpu.findtext("pci/pci_bus_id", "").strip()
+    packed_id = gpu.findtext("pci/pci_device_id", "").strip()
+    subsystem = parse_pci_hex(gpu.findtext("pci/pci_sub_system_id", ""))
+    gpu_uuid = gpu.findtext("uuid", "").strip()
+    modes = [node.text.strip().casefold() for path in
+             ("gpu_virtualization_mode/virtualization_mode", "virtualization_mode")
+             for node in gpu.findall(path) if node.text and node.text.strip()]
+    require(modes and all(mode == "none" for mode in modes),
+            "NVIDIA GPU virtualization mode is missing or not None")
+    require(name.casefold() == GPU["representative_model"].casefold()
+            and parse_pci_hex(packed_id) == (GPU["device_id"] << 16 | GPU["vendor_id"])
+            and 0 < subsystem <= 0xFFFFFFFF
+            and re.fullmatch(r"[0-9]{3}\.[0-9]{2}", driver)
+            and re.fullmatch(r"[0-9a-fA-F]{4,8}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]", pci)
+            and re.fullmatch(r"GPU-[0-9a-fA-F-]{36}", gpu_uuid)
+            and uuid.UUID(gpu_uuid[4:]).int not in (0, (1 << 128) - 1),
+            "Unexpected RTX 5070 Ti identity or driver")
+    require(isinstance(videos, list) and len(videos) == 1, "Ambiguous NVIDIA display controller")
+    video = videos[0]
+    pnp = video["PNPDeviceID"]
+    match = re.search(r"VEN_([0-9a-f]{4})&DEV_([0-9a-f]{4})&SUBSYS_([0-9a-f]{8})(?:&|\\|$)", pnp, flags=re.I)
+    require(video["Name"].casefold() == name.casefold() and match is not None
+            and int(match.group(1), 16) == GPU["vendor_id"] and int(match.group(2), 16) == GPU["device_id"]
+            and parse_pci_hex(match.group(3)) == subsystem
+            and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", video["DriverVersion"])
+            and _format_nvidia_driver_version(video["DriverVersion"]) == driver
+            and type(video["CurrentRefreshRate"]) is int and video["CurrentRefreshRate"] >= 30,
+            "Display controller cannot be bound to the measured NVIDIA device/subsystem/driver/refresh")
+    return {
+        "gpu_uuid": gpu_uuid, "pci_bus_id": pci.casefold(),
+        "vendor_id": GPU["vendor_id"], "device_id": GPU["device_id"],
+        "subsystem_id": subsystem, "gpu_virtualization_mode": "None",
+        "gpu_model": name, "nvidia_driver_version": driver,
+        "wddm_driver_version": video["DriverVersion"], "refresh_hz": video["CurrentRefreshRate"],
+    }, video
 
 
 def physical_host():
@@ -56,35 +103,14 @@ def physical_host():
         installed = Path(os.environ["SystemRoot"]) / "System32/nvidia-smi.exe"
         smi = str(installed) if installed.is_file() else None
     require(smi is not None, "NVIDIA driver nvidia-smi is unavailable")
-    result = run_windows_text([smi, "--query-gpu=name,driver_version,pci.bus_id,pci.device_id,uuid",
-                               "--format=csv,noheader,nounits"], timeout=20, check=True)
-    rows = [line.split(",") for line in result.stdout.splitlines() if line.strip()]
-    require(len(rows) == 1 and len(rows[0]) == 5, "Ambiguous NVIDIA adapter enumeration")
-    name, driver, pci, packed_id, gpu_uuid = (part.strip() for part in rows[0])
-    require(name.casefold() == GPU["representative_model"].casefold()
-            and parse_pci_hex(packed_id) == (GPU["device_id"] << 16 | GPU["vendor_id"])
-            and re.fullmatch(r"[0-9]{3}\.[0-9]{2}", driver)
-            and re.fullmatch(r"[0-9a-fA-F]{4,8}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]", pci)
-            and re.fullmatch(r"GPU-[0-9a-fA-F-]{36}", gpu_uuid), "Unexpected RTX 5070 Ti identity or driver")
-    videos = data["video"]
-    require(isinstance(videos, list) and len(videos) == 1, "Ambiguous NVIDIA display controller")
-    video = videos[0]
-    pnp = video["PNPDeviceID"]
-    match = re.search(r"VEN_([0-9a-f]{4})&DEV_([0-9a-f]{4})", pnp, flags=re.I)
-    require(video["Name"].casefold() == name.casefold() and match is not None
-            and int(match.group(1), 16) == GPU["vendor_id"] and int(match.group(2), 16) == GPU["device_id"]
-            and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", video["DriverVersion"])
-            and type(video["CurrentRefreshRate"]) is int and video["CurrentRefreshRate"] >= 30,
-            "Display controller cannot be bound to the measured NVIDIA adapter/refresh")
+    result = run_windows_text([smi, "-q", "-x"], timeout=20, check=True)
+    adapter, video = reconcile_nvidia_identity(result.stdout, data["video"])
     require(re.fullmatch(r"10\.0\.(22[0-9]{3}|26[0-9]{3})\.[0-9]+", data["os_build"]),
             "Unsupported or missing Windows build")
     return {
         "identity": {
             "host_uuid_sha256": hashlib.sha256(host_uuid.bytes).hexdigest(),
-            "model": model, "gpu_uuid": gpu_uuid, "pci_bus_id": pci.casefold(),
-            "vendor_id": GPU["vendor_id"], "device_id": GPU["device_id"],
-            "gpu_model": name, "nvidia_driver_version": driver,
-            "wddm_driver_version": video["DriverVersion"], "os_build": data["os_build"],
+            "model": model, **adapter, "os_build": data["os_build"],
             "cpu_model": data["cpu"][0].strip(), "refresh_hz": video["CurrentRefreshRate"],
         },
         "virtualization": virtualization, "physical_verdict": verdict,

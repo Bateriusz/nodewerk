@@ -18,7 +18,8 @@ from evidence_checks import assert_evidence_tree, assert_source_pins, source_hea
 from size_ledger import generate_size_comparison_report, record_release_ledgers
 from schema_validator import validate_file_against_schema
 from verify_nw01 import (
-    capture_benchmark_result, execute_release_fixture_validation,
+    capture_benchmark_result, derive_benchmark_result, classify_loaded_module_evidence,
+    execute_release_fixture_validation,
     extract_runtime_metrics_by_fixture, load_compute_expected_output,
     parse_fixture_metrics, parse_loaded_modules, parse_observed_compute_readback,
     parse_validation_evidence, probe_sdk_absence,
@@ -184,6 +185,52 @@ def run_physical(root, bundle, selected, host, out):
         shutil.copyfile(root / rel, target)
 
 
+def reconcile_recorded_ledgers(root, bundle, toolchain, recording, validation):
+    metrics = extract_runtime_metrics_by_fixture(validation)
+    for fixture, exe in FIXTURES.items():
+        row = recording["recorded_fixtures"][fixture]
+        suffix = {"clang-cl-lld": "clang-cl", "msvc-ltcg": "msvc-ltcg"}[toolchain]
+        stem = {"empty_player": "empty-player", "clear_present": "clear-present",
+                "compute_shader": "compute-fixture"}[fixture]
+        name = f"{stem}-{suffix}-release.json"
+        ledger = read(root / "benchmarks/ledgers" / name)
+        actual = file_id(bundle / "arms" / toolchain / "a" / exe)
+        require(row["ledger"] == name and row["sha256"] == actual["sha256"]
+                and row["total_distributed_bytes"] == actual["bytes"]
+                and ledger["fixture_id"] == fixture and ledger["toolchain_id"] == toolchain
+                and ledger["runtime_metrics"] == metrics[fixture]
+                and ledger["total_distributed_bytes"] == actual["bytes"],
+                "Stage 1 ledger differs from raw execution: " + fixture)
+
+
+def reconcile_benchmark_record(root, deploy, out, record, execution, host):
+    before = read(out / "benchmark-environment.json")
+    after = read(out / "benchmark-environment-after.json")
+    metadata = before["metadata"]
+    expected = {key: host[key] for key in ("gpu_model", "cpu_model", "os_build",
+                "nvidia_driver_version", "wddm_driver_version", "refresh_hz")}
+    expected["gpu_architecture"] = GPU["architecture"]
+    require(all(metadata.get(key) == value for key, value in expected.items())
+            and metadata.get("driver_shader_cache_state") == "warm_primed"
+            and metadata.get("os_file_cache_state") == "warm"
+            and set(after["metadata"]) == set(metadata) - {"driver_shader_cache_state", "os_file_cache_state"}
+            and all(metadata[key] == value for key, value in after["metadata"].items())
+            and before["nvidia_drs"] == after["nvidia_drs"]
+            and set(before["nvidia_drs"]) == set(FIXTURES.values()),
+            "Benchmark before/after environment or cache evidence mismatch")
+    powers = {row["power"]["value"] for row in before["nvidia_drs"].values()}
+    names = {0: "Adaptive", 1: "Prefer maximum performance", 2: "Driver controlled",
+             3: "Prefer consistent performance", 4: "Prefer minimum", 5: "Optimal power"}
+    require(len(powers) == 1 and names.get(next(iter(powers))) == metadata["nvidia_power_management_mode"]
+            and all(row["shader_disk_cache"]["value"] == 1 for row in before["nvidia_drs"].values()),
+            "Benchmark raw driver power/cache observations disagree")
+    derived = derive_benchmark_result(
+        root, deploy, execution, hardware_tier="rtx_50_series_desktop",
+        system_environment=metadata,
+    )
+    require(record == derived, "Benchmark record differs from raw execution and environment")
+
+
 def restore_physical(root, bundle, selected, out, host):
     """Revalidate measured stage data and source-owned identities before resume."""
     for rel in DERIVED:
@@ -191,7 +238,8 @@ def restore_physical(root, bundle, selected, out, host):
     source = assert_source_pins(root, read(root / "benchmarks/toolchain-manifest.v1.json"))
     require(source["selected_toolchain"]["toolchain_id"] == selected, "Selected toolchain changed")
     for toolchain in BUILDS:
-        validate_execution(root, read(out / (toolchain + "-validation.json")), host)
+        validation = read(out / (toolchain + "-validation.json"))
+        validate_execution(root, validation, host)
         recording = read(out / (toolchain + "-recording.json"))
         require(recording["toolchain_id"] == toolchain and recording["verification_status"] == "verified"
                 and set(recording["recorded_fixtures"]) == set(FIXTURES)
@@ -200,11 +248,15 @@ def restore_physical(root, bundle, selected, out, host):
                         and recording["recorded_fixtures"][fixture]["verification_status"] == "verified"
                         for fixture, exe in FIXTURES.items()),
                 "Recorded Stage 1 fixture bytes mismatch")
+        reconcile_recorded_ledgers(root, bundle, toolchain, recording, validation)
     validate_execution(root, read(out / "selected-warm-prime.json"), host)
-    validate_execution(root, read(out / "selected-benchmark-execution.json"), host)
+    execution = read(out / "selected-benchmark-execution.json")
+    validate_execution(root, execution, host)
     comparison, provenance = verified_comparison(root, bundle, selected)
     require(comparison == read(out / "size-comparison.json"), "Stage 1 size comparison changed")
-    check_benchmark(root, read(root / PHYSICAL_REPORT), provenance, host)
+    record = read(root / PHYSICAL_REPORT)
+    check_benchmark(root, record, provenance, host)
+    reconcile_benchmark_record(root, selected_dir(bundle, selected), out, record, execution, host)
     absence = read(out / "validation-role-absence.json")
     require(absence["d3d12_debug_layer_absent"] is False
             and all(value is True for key, value in absence.items() if key != "d3d12_debug_layer_absent"),
@@ -229,7 +281,7 @@ def run_clean(root, bundle, selected, host, out, provenance):
     write(out / "clean-summary.json", summary)
     shutil.copyfile(root / CLEAN_REPORT, out / "clean-system-validation.json")
     require(code == 0, "CleanSystem verifier failed")
-    validate_clean(root, out, provenance, host["identity"])
+    validate_clean(root, out, provenance, host["identity"], deploy)
     require(physical_host()["identity"] == host["identity"], "Physical host changed during CleanSystem")
 
 
@@ -247,7 +299,23 @@ def validate_debug_absent(negative):
                     "Expected actual DebugLayerUnavailable diagnostic")
 
 
-def validate_clean(root, out, provenance, host):
+def reconcile_clean_modules(record, raw_runs):
+    observed = []
+    for run in raw_runs:
+        for module in parse_loaded_modules(run["stdout"]):
+            if module not in observed:
+                observed.append(module)
+    classified = classify_loaded_module_evidence(observed)
+    evidence = record["offline_shader_execution_evidence"]
+    require(bool(observed) and evidence["observed_loaded_modules"] == observed
+            and all(evidence.get(key) == value for key, value in classified.items())
+            and not any(classified[key] for key in ("runtime_dxcompiler_loaded",
+                        "runtime_d3dcompiler_loaded", "agility_d3d12core_redist_loaded",
+                        "d3d12core_classification_unknown")),
+            "CleanSystem raw module classification mismatch")
+
+
+def validate_clean(root, out, provenance, host, deploy):
     absence = read(out / "clean-role-absence.json")
     validate_debug_absent(read(out / "debug-layer-absent-negative.json"))
     summary = read(out / "clean-summary.json")
@@ -267,6 +335,20 @@ def validate_clean(root, out, provenance, host):
             and record["system_environment"]["nvidia_driver_version"] == host["nvidia_driver_version"]
             and record["system_environment"]["os_build"] == host["os_build"],
             "CleanSystem evidence failed admission")
+    require(summary["fixture_runs"] == record["fixture_runs"]
+            and summary["system_environment"] == record["system_environment"],
+            "CleanSystem summary differs from retained report")
+    deployed = record["deployed_dependency_inventory"]
+    actual_files = [{"file_name": exe, "size_bytes": file_id(deploy / exe)["bytes"],
+                     "sha256": file_id(deploy / exe)["sha256"], "category": "executable"}
+                    for exe in FIXTURES.values()]
+    require(len(deployed["deployed_files"]) == len(actual_files)
+            and sorted(deployed["deployed_files"], key=lambda row: row["file_name"])
+                == sorted(actual_files, key=lambda row: row["file_name"])
+            and deployed["unexpected_sidecars_found"] == []
+            and summary["total_distributed_bytes"] == deployed["total_distributed_bytes"]
+                == sum(row["size_bytes"] for row in actual_files),
+            "CleanSystem deployed file identities mismatch")
     raw_runs = []
     for row in record["fixture_runs"]:
         fixture = row["fixture_id"]
@@ -276,16 +358,31 @@ def validate_clean(root, out, provenance, host):
                 and row["executable"] == FIXTURES[fixture]
                 and row["stdout_sha256"] == hashlib.sha256(raw.encode("utf-8")).hexdigest()
                 and row["stderr_sha256"] == (hashlib.sha256(err.encode("utf-8")).hexdigest() if err else None)
-                and parse_validation_evidence(raw, err)["d3d12_validation_clean"] is True,
+                and parse_validation_evidence(raw, err)["d3d12_validation_clean"] is True
+                and all(row.get(key) == value for key, value in parse_validation_evidence(raw, err).items())
+                and row["metrics"] == parse_fixture_metrics(raw)
+                and row["observed_loaded_modules"] == parse_loaded_modules(raw)
+                and row["stderr_tail"] == (err.strip().splitlines()[-1][:500] if err.strip() else None),
                 "CleanSystem raw observation mismatch")
         if fixture == "compute_shader":
             observed = parse_observed_compute_readback(raw, load_compute_expected_output(root))
-            require(observed["elements_match"] is True and observed["hash_match"] is True,
+            evidence = record["offline_shader_execution_evidence"]
+            require(observed["elements_match"] is True and observed["hash_match"] is True
+                    and row["readback"] == observed
+                    and evidence["expected_output_sha256"] == load_compute_expected_output(root)["output_sha256"]
+                    and evidence["observed_output_sha256"] == observed["observed_output_sha256"]
+                    and evidence["output_verified"] is True,
                     "CleanSystem raw compute readback mismatch")
         raw_runs.append({"fixture_id": fixture, "stdout": raw})
     require(len(raw_runs) == 3 and {row["fixture_id"] for row in raw_runs} == set(FIXTURES),
             "Incomplete CleanSystem raw observations")
     check_adapter_metrics(raw_runs, host)
+    adapter = reconcile_fixture_adapter_descriptions(raw_runs)
+    require(record["adapter_execution_evidence"] == {
+        "executing_adapter": adapter["executing_adapter"], "consistent": adapter["consistent"],
+        "fixture_descriptions": adapter["descriptions"],
+    }, "CleanSystem raw adapter report mismatch")
+    reconcile_clean_modules(record, raw_runs)
 
 
 def campaign(work, receipt, host, selected):
@@ -380,7 +477,7 @@ def execute(command, root, bundle, receipt, work, selected):
     require(stage1 is not None or stage2 is None, "CleanSystem state exists without Stage 1")
     provenance = restore_physical(root, bundle, selected, stage1, host["identity"]) if stage1 else None
     if stage2:
-        validate_clean(root, stage2, provenance, host["identity"])
+        validate_clean(root, stage2, provenance, host["identity"], selected_dir(bundle, selected))
         write_completion(work, campaign_data)
     else:
         require(not (work / "NW51-completion.json").exists(), "Completion projection exists without both stages")
