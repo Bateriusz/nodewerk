@@ -205,6 +205,60 @@ class CustodyTests(unittest.TestCase):
         self.rejected(self.changed("stock-spawn", pipes=replace(pp, stderr=pp.stdout)), "reused")
         self.rejected(self.changed("stock-spawn", pipes=replace(pp, stdout=ps.stderr)), "reused")
 
+    def test_scout_stream_bounds_apply_before_stock_grant(self):
+        key = "scout-outputs"
+        capture = self.events[self.keys[key]].record
+        for name, limit in (("stdout", c.MAX_SCOUT_RECEIPT), ("stderr", c.MAX_OUTPUT)):
+            stream = getattr(capture, name)
+            # JSON trailing whitespace preserves a genuine E0 receipt; stderr
+            # is opaque. The ordinary positive already covers empty stderr.
+            data = stream.data.ljust(limit, b" ")
+            for extra in (b"", b"x"):
+                raw = data + extra
+                obs = {name: replace(stream, data=raw)}
+                if name == "stdout":
+                    obs["capture"] = replace(capture.capture, digest=sha256(raw).hexdigest())
+                events = self.changed(key, **obs)
+                with self.subTest(name=name, length=len(raw)):
+                    if extra:
+                        # Stop the supplied trace at scout output: even absent
+                        # (or otherwise broken) downstream stock input is irrelevant.
+                        self.rejected(events[:self.keys[key]+1], "scout/ScoutOutput: diagnostic capture",
+                                      "unverified")
+                    else:
+                        self.assertEqual(c.evaluate(self.plan, self.s, tuple(events)).outcome,
+                                         "PORTABLE_N2_CONSISTENT")
+            self.rejected(self.changed(key, **{name: replace(stream, data=bytearray(stream.data))}),
+                          "scout/ScoutOutput", "unverified")
+
+    def test_stock_stream_and_report_bounds_at_capture(self):
+        key = "stock-outputs"
+        stocks = self.events[self.keys[key]].record
+        for name in ("stdout", "stderr", "report"):
+            ik = self.keys[key if name != "report" else "report-read"]
+            witness = self.events[ik].record if name == "report" else getattr(stocks, name)
+            data = witness.data.ljust(c.MAX_OUTPUT, b" ")
+            for extra in (b"", b"x"):
+                raw = data + extra
+                ob = replace(stocks.observed, **{name + "_sha256": sha256(raw).hexdigest()})
+                if name == "report":
+                    events = self.changed(key, observed=ob)
+                    events[ik] = replace(events[ik], record=replace(witness, data=raw))
+                else:
+                    events = self.changed(key, observed=ob, **{name: replace(witness, data=raw)})
+                with self.subTest(name=name, length=len(raw)):
+                    if extra:
+                        stage = "ReportRead" if name == "report" else "StockOutput"
+                        self.rejected(events[:ik+1], "stock/" + stage + ": diagnostic", "unverified")
+                    else:
+                        self.assertEqual(c.evaluate(self.plan, self.s, tuple(events)).outcome,
+                                         "PORTABLE_N2_CONSISTENT")
+            if name == "report":
+                events = self.changed("report-read", data=bytearray(witness.data))
+            else:
+                events = self.changed(key, **{name: replace(witness, data=bytearray(witness.data))})
+            self.rejected(events[:ik+1], cleanup="unverified")
+
     def test_retained_scout_pid_cannot_be_reissued_before_stock(self):
         events = self.events.copy()
         p = replace(events[self.keys["scout-spawn"]].record.pair, pid=8)

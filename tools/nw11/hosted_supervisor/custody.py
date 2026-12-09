@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 
-from nw11_stock_child_receipt import Plan, Scope, ScoutCapture, SpawnObservation, U64, verify
-from nw11_warp_scout_receipt import CAPABLE, inspect_receipt
+from nw11_stock_child_receipt import MAX_OUTPUT, Plan, Scope, ScoutCapture, SpawnObservation, U64, verify
+from nw11_warp_scout_receipt import CAPABLE, MAX_BYTES as MAX_SCOUT_RECEIPT, inspect_receipt
 
 
 @dataclass(frozen=True)
@@ -76,9 +76,10 @@ class Stream:
     data: bytes
     eof_source: object    # endpoint actually observed to reach EOF; None if absent
 
-    def bytes_from(self, endpoint):
+    def bytes_from(self, endpoint, limit):
         need(self.source is endpoint and self.eof_source is endpoint
              and type(self.data) is bytes, "foreign stream or missing dedicated EOF")
+        need(len(self.data) <= limit, "diagnostic capture exceeds byte limit")
         return self.data
 
 
@@ -339,8 +340,10 @@ class _Track:
         e0 = self.take(ScoutOutput, w)
         need(e0.process is scout.process and type(e0.stdout) is Stream and type(e0.stderr) is Stream
              and type(e0.capture) is ScoutCapture and e0.capture.scope == s.scope, "scout custody")
-        receipt = e0.stdout.bytes_from(scout_pipes.stdout)
-        e0.stderr.bytes_from(scout_pipes.stderr)
+        receipt = e0.stdout.bytes_from(scout_pipes.stdout, MAX_SCOUT_RECEIPT)
+        # stderr is not an E0 receipt. Use the existing diagnostic-stream
+        # bound, not a feature claim, a product cap, or a zero-stderr requirement.
+        e0.stderr.bytes_from(scout_pipes.stderr, MAX_OUTPUT)
         need(sha256(receipt).hexdigest() == e0.capture.digest, "scout custody")
         roles = inspect_receipt(receipt, expected=self.p.scout_origin)
         need(roles[self.p.arm.role] == CAPABLE and json.loads(receipt)["warp"]["luid"] == self.p.luid,
@@ -364,8 +367,8 @@ class _Track:
              and type(c) is SpawnObservation and c.scope == s.scope
              and (c.pid, c.created_filetime) == (player.pid, player.created),
              "stock custody")
-        stdout = out.stdout.bytes_from(stock_pipes.stdout)
-        stderr = out.stderr.bytes_from(stock_pipes.stderr)
+        stdout = out.stdout.bytes_from(stock_pipes.stdout, MAX_OUTPUT)
+        stderr = out.stderr.bytes_from(stock_pipes.stderr, MAX_OUTPUT)
         # Child bracket from the worker on this host's QPC also has to fit
         # the supervisor's actual phase; delayed delivery cannot extend it.
         need(c.started_qpc_ms == float(start.dispatch_qpc) * 1000 / s.frequency
@@ -384,6 +387,7 @@ class _Track:
              and read.named_path == slot.report_path and opened.file_id.matches(read.named_id)
              and read.regular_non_reparse is True and integer(read.links, 1, 1)
              and type(read.data) is bytes, "report readback identity changed")
+        need(len(read.data) <= MAX_OUTPUT, "diagnostic report exceeds byte limit")
         self.boot()
         # A successful wait/empty job cannot override an unsuccessful closeout.
         need(c.cleanup_ok is True, "stock parent cleanup unverified")
