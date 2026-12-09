@@ -1417,8 +1417,17 @@ def test_clean_system_package_records_checkout_provenance_and_rejects_stale_inpu
         ledger["distributed_components"][0]["sha256"] = digest
         ledger["distributed_components"][0]["size_bytes"] = len(payload)
         ledger["total_distributed_bytes"] = len(payload)
+        ledger["verification_status"] = "verified"
+        ledger.pop("unverified_reason", None)
         ledger_path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
         ledger_hashes[fixture_id] = digest
+    manifest_path = repo / "benchmarks/toolchain-manifest.v1.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    selected = next(row for row in manifest["evaluated_toolchains"] if row["toolchain_id"] == "msvc-ltcg")
+    selected.update(verification_status="verified", fixture_execution_verified=True,
+                    pdb_debugging_verified=True, deterministic_repro_verified=True,
+                    deployment_closure_identical=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     head = commit_all(repo)
 
     summary = tmp_path / "full-summary.json"
@@ -2071,10 +2080,33 @@ def test_archive_validates_clean_system_zip_provenance(tmp_path: Path) -> None:
 
 @requires_windows_harness
 def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_path: Path) -> None:
+    def seed_historical_verified_fixture(target: Path) -> None:
+        # Private historical positive control; never restore these measurements
+        # into the working tree or treat them as new-toolchain qualification.
+        paths = subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", "ca5a195b440340d4f51a3aa3f96e9880b7eb834f", "--",
+             "benchmarks/ledgers", "benchmarks/hardware", "benchmarks/clean-system",
+             "benchmarks/toolchain-manifest.v1.json"], cwd=ROOT, text=True,
+        ).splitlines()
+        for path in paths:
+            if path.endswith(".json"):
+                (target / path).write_bytes(subprocess.check_output(
+                    ["git", "show", "ca5a195b440340d4f51a3aa3f96e9880b7eb834f:" + path], cwd=ROOT,
+                ))
+
     repo = init_git_repo(tmp_path / "summary repo")
     shutil.copytree(ROOT / "benchmarks", repo / "benchmarks")
-    head = commit_all(repo)
     script = ROOT / "tools/nw01/evidence-summary.ps1"
+    pending_path = tmp_path / "pending.json"
+    commit_all(repo)
+    proc = run_pwsh_script(script, "-RepoRoot", repo, "-JsonPath", pending_path)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    pending = json.loads(pending_path.read_text(encoding="utf-8-sig"))
+    assert pending["rtx_40_representative_hardware"] == "PENDING"
+    assert pending["rtx_50_representative_hardware"] == "PENDING"
+    assert pending["clean_system"] == "PENDING"
+    seed_historical_verified_fixture(repo)
+    head = commit_all(repo)
 
     # Without a supplied Full result the baseline is explicitly not evaluated,
     # while current file-level evidence is still validated against the ledgers.
@@ -2206,6 +2238,7 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
     # recorded different binaries must still not certify it.
     refreshed_repo = init_git_repo(tmp_path / "refreshed summary repo")
     shutil.copytree(ROOT / "benchmarks", refreshed_repo / "benchmarks")
+    seed_historical_verified_fixture(refreshed_repo)
     refreshed_head = commit_all(refreshed_repo)
     original_hashes = recorded_size_ledger_hashes(refreshed_repo)
 

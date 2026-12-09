@@ -161,8 +161,8 @@ function(nw_verify_toolchain_manifest)
         if(IS_ABSOLUTE "${CMAKE_CXX_COMPILER}")
             file(REAL_PATH "${CMAKE_CXX_COMPILER}" _nw_configured_cxx)
         elseif(CMAKE_CXX_COMPILER STREQUAL _nw_cxx_name OR
-               CMAKE_CXX_COMPILER STREQUAL "cl" AND _nw_cxx_name STREQUAL "cl.exe" OR
-               CMAKE_CXX_COMPILER STREQUAL "clang-cl" AND _nw_cxx_name STREQUAL "clang-cl.exe")
+               (CMAKE_CXX_COMPILER STREQUAL "cl" AND _nw_cxx_name STREQUAL "cl.exe") OR
+               (CMAKE_CXX_COMPILER STREQUAL "clang-cl" AND _nw_cxx_name STREQUAL "clang-cl.exe"))
             file(REAL_PATH "${_nw_active_cxx}" _nw_configured_cxx)
         else()
             message(FATAL_ERROR "[NW-TOOLCHAIN-DRIFT] Missing or foreign configured compiler: ${CMAKE_CXX_COMPILER}")
@@ -174,8 +174,8 @@ function(nw_verify_toolchain_manifest)
         if(IS_ABSOLUTE "${CMAKE_LINKER}")
             file(REAL_PATH "${CMAKE_LINKER}" _nw_configured_link)
         elseif(CMAKE_LINKER STREQUAL _nw_link_name OR
-               CMAKE_LINKER STREQUAL "link" AND _nw_link_name STREQUAL "link.exe" OR
-               CMAKE_LINKER STREQUAL "lld-link" AND _nw_link_name STREQUAL "lld-link.exe")
+               (CMAKE_LINKER STREQUAL "link" AND _nw_link_name STREQUAL "link.exe") OR
+               (CMAKE_LINKER STREQUAL "lld-link" AND _nw_link_name STREQUAL "lld-link.exe"))
             set(_nw_configured_link "${_nw_resolved_link}")
         else()
             message(FATAL_ERROR "[NW-TOOLCHAIN-DRIFT] Missing configured linker")

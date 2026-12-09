@@ -1391,6 +1391,7 @@ def test_capture_benchmark_result_records_measured_metrics(
             entry["pdb_debugging_verified"] = True
             entry["deterministic_repro_verified"] = True
             entry["fixture_execution_verified"] = True
+            entry["deployment_closure_identical"] = True
             for field, fixture_id in (
                 ("empty_player_bytes", "empty_player"),
                 ("clear_present_bytes", "clear_present"),
