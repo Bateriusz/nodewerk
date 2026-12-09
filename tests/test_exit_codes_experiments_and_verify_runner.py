@@ -42,12 +42,13 @@ def failure_injection_process(command: list[str]) -> subprocess.CompletedProcess
 
 from test_dependency_closure_and_accounting import (  # noqa: E402
     build_synthetic_msf_pdb,
-    build_synthetic_pe64,
+    build_synthetic_pe64, commit_synthetic_source, seed_synthetic_repro_reports,
 )
 from test_offline_shader_and_compute_fixture import (  # noqa: E402
     _reset_repo_evidence,
     make_test_signed_dxil_container,
 )
+from size_ledger import _apply_selected_toolchain_pin  # noqa: E402
 from verify_nw01 import (  # noqa: E402
     _format_nvidia_driver_version,
     build_and_compare_two_clean_directories,
@@ -324,8 +325,8 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
 
     # CPU class is metadata only; the observed desktop GPU determines tier eligibility.
     evidence = check_evidence_completeness(REPO_ROOT)
-    assert evidence["complete"] is True
-    assert evidence["unmet_requirements"] == []
+    assert evidence["complete"] is False
+    assert evidence["unmet_requirements"]
 
     # Test active SDK-absence probing and CleanSystem recording in an isolated repo copy
     sim_repo = tmp_path / "repo"
@@ -353,8 +354,8 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     assert isinstance(full_summary["checks"]["offline_shader"]["passed"], bool)
     assert full_summary["checks"]["dependency_closures"]["passed"] is True
     assert full_summary["checks"]["size_ledgers"]["contracts_valid"] is True
-    assert full_summary["checks"]["size_ledgers"]["comparison_verified"] is True
-    assert full_summary["checks"]["size_ledgers"]["passed"] is True
+    assert full_summary["checks"]["size_ledgers"]["comparison_verified"] is False
+    assert full_summary["checks"]["size_ledgers"]["passed"] is False
     assert isinstance(full_summary["checks"]["fixture_validation"]["passed"], bool)
 
     # Simulate the state after a successful offline DXC build recorded by Full mode.
@@ -411,7 +412,9 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     # three release ledgers. Simulate that post-Full state in the isolated repo.
     sim_toolchain_path = sim_repo / "benchmarks" / "toolchain-manifest.v1.json"
     sim_toolchain = json.loads(sim_toolchain_path.read_text(encoding="utf-8"))
-    sim_toolchain["selected_toolchain"]["toolchain_id"] = "clang-cl-lld"
+    # The selected compiler/linker tuple, not just its ID, must match the
+    # actual ledgers for this private simulated CleanSystem package.
+    _apply_selected_toolchain_pin(sim_toolchain, "clang-cl-lld")
     for entry in sim_toolchain["evaluated_toolchains"]:
         if entry["toolchain_id"] == "clang-cl-lld":
             entry["status"] = "selected"
@@ -419,6 +422,7 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
             entry["pdb_debugging_verified"] = True
             entry["deterministic_repro_verified"] = True
             entry["fixture_execution_verified"] = True
+            entry["deployment_closure_identical"] = True
             entry["empty_player_bytes"] = raw_sizes.get("empty_player")
             entry["clear_present_bytes"] = raw_sizes.get("clear_present")
             entry["compute_fixture_bytes"] = raw_sizes.get("compute_shader")
@@ -427,6 +431,9 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     sim_toolchain_path.write_text(
         json.dumps(sim_toolchain, indent=2) + "\n", encoding="utf-8"
     )
+
+    source_revision = commit_synthetic_source(sim_repo)
+    seed_synthetic_repro_reports(sim_repo / "benchmarks", source_revision)
 
     clean_sys32 = tmp_path / "System32"
     clean_sys32.mkdir()
@@ -556,7 +563,7 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
         system_environment=measured_system_env,
         executor=passing_executor,
     )
-    assert clean_code == 0
+    assert clean_code == 0, clean_summary
     assert clean_summary["clean_system_passed"] is True
     assert clean_summary["verification_status"] == "verified"
 
@@ -612,9 +619,10 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
             json.dumps(ledger, indent=2) + "\n", encoding="utf-8"
         )
 
+    shutil.copytree(sim_repo / "benchmarks/reproducibility", package_evidence / "reproducibility")
     package_manifest = {
         "schema_version": "1",
-        "source_commit": "synthetic-test-sha",
+        "source_commit": source_revision,
         "source_build_directory": "build/repro-clean-a",
         "toolchain": "clang-cl-lld",
         "purpose": "NW-01 CleanSystem physical Windows execution",
@@ -632,6 +640,7 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     )
 
     build_checks = {
+        "source_commit": source_revision,
         "concrete_failures": [],
         "checks": {
             "reproducibility_build": {"passed": True},
@@ -989,6 +998,56 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
 ) -> None:
     import verify_nw01 as verify_module
 
+    # Exercise the real metadata observer, not only the two-build orchestration.
+    observed_repo = tmp_path / "observer-source"
+    (observed_repo / "benchmarks").mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / "benchmarks/toolchain-manifest.v1.json",
+                    observed_repo / "benchmarks/toolchain-manifest.v1.json")
+    observed_revision = commit_synthetic_source(observed_repo)
+    source = json.loads((observed_repo / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    from evidence_checks import release_identity, source_llvm_member_hashes
+    pin = release_identity(source, "msvc-ltcg")
+    build = tmp_path / "observer-build"
+    compiler_info = build / "CMakeFiles/3.30.2/CMakeCXXCompiler.cmake"
+    compiler_info.parent.mkdir(parents=True)
+    compiler, linker = build / "cl.exe", build / "link.exe"
+    compiler.write_bytes(b"synthetic compiler")
+    linker.write_bytes(b"synthetic linker")
+    (build / "CMakeCache.txt").write_text(
+        f"CMAKE_CXX_COMPILER:FILEPATH={compiler.as_posix()}\n"
+        f"CMAKE_LINKER:FILEPATH={linker.as_posix()}\n"
+        "NW_ACTIVE_TOOLCHAIN_ID:STRING=msvc-ltcg\nNW_BUILD_PROFILE:STRING=release\n"
+        "CMAKE_BUILD_TYPE:STRING=MinSizeRel\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n",
+        encoding="utf-8",
+    )
+    real_run = subprocess.run
+    def observe_run(cmd, *args, **kwargs):
+        if str(cmd[0]) == str(linker):
+            return subprocess.CompletedProcess(cmd, 0, "Microsoft Linker " + pin["linker_version"], "")
+        return real_run(cmd, *args, **kwargs)
+
+    def metadata(family, version):
+        compiler_info.write_text(
+            f'set(CMAKE_CXX_COMPILER_ID "{family}")\nset(CMAKE_CXX_COMPILER_VERSION "{version}")\n',
+            encoding="utf-8",
+        )
+
+    with monkeypatch.context() as m:
+        m.setenv("WindowsSDKVersion", pin["windows_sdk_version"] + "\\")
+        m.setattr(verify_module.subprocess, "run", observe_run)
+        for version in (pin["compiler_version"], pin["compiler_version"] + ".0"):
+            metadata("MSVC", version)
+            actual = verify_module._observe_release_build_identity(observed_repo, build, "msvc-ltcg", observed_revision)
+            assert actual == {**pin, "compiler_sha256": hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                              "linker_sha256": hashlib.sha256(linker.read_bytes()).hexdigest()}
+        parts = pin["compiler_version"].split(".")
+        neighbor = ".".join([*parts[:-1], str(int(parts[-1]) + 1)])
+        for family, version in (("MSVC", neighbor + ".0"), ("MSVC", pin["compiler_version"] + ".1"),
+                                ("Clang", pin["compiler_version"])):
+            metadata(family, version)
+            with pytest.raises(ValueError, match="source pins"):
+                verify_module._observe_release_build_identity(observed_repo, build, "msvc-ltcg", observed_revision)
+
     def fake_which(name: str) -> str | None:
         if name in {"cmake", "ninja", "clang-cl", "lld-link"}:
             return f"/fake/{name}"
@@ -1021,6 +1080,12 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
                 (build_dir / name).write_bytes(payload)
         return subprocess.CompletedProcess(command, 0, "", "")
 
+    revision = observed_revision
+    identity = {**release_identity(source, "clang-cl-lld"),
+                **source_llvm_member_hashes(observed_repo, revision)}
+    monkeypatch.setattr(verify_module, "source_head", lambda *_: revision)
+    monkeypatch.setattr(verify_module, "assert_checkout_inputs", lambda *_: None)
+    monkeypatch.setattr(verify_module, "_observe_release_build_identity", lambda *_: identity)
     monkeypatch.setattr(verify_module.subprocess, "run", fake_run)
 
     report_path = tmp_path / "release-build-reproducibility.json"
@@ -1041,7 +1106,58 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
     assert report["all_artifacts_match"] is True
     recorded = json.loads(report_path.read_text(encoding="utf-8"))
     assert recorded["verification_status"] == "verified"
+    assert recorded["source_commit"] == revision
+    assert recorded["build_identity_a"] == recorded["build_identity_b"] == identity
     assert all(a["hash_match"] is True for a in recorded["artifacts"])
+
+
+def _prepare_synthetic_full_source(repo: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Keep actual Git/source admission active; mock only unavailable native tools."""
+    import verify_nw01 as verify_module
+    from evidence_checks import release_identity, source_manifest, source_llvm_member_hashes
+
+    # Full builds now require a committed source tree, not just a private
+    # manifest. The test owns its selected pins and all authored inputs.
+    commit_synthetic_source(repo)
+    (repo / ".gitignore").write_text("/build/\n__pycache__/\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "--all"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "Synthetic Full fixture inputs"], check=True)
+    revision = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    source = source_manifest(repo, revision)
+
+    def observe(root, directory, toolchain, observed_revision):
+        # The real observer is tested separately with synthetic compiler
+        # metadata. Here the external native build is already simulated;
+        # return its identity, but leave the actual Git, A/B byte comparison,
+        # report writing and source-owned admission checks in production code.
+        assert root == repo
+        assert observed_revision == revision
+        assert directory.is_dir()
+        identity = {**release_identity(source, toolchain),
+                    "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+        if toolchain == "clang-cl-lld":
+            identity.update(source_llvm_member_hashes(root, observed_revision))
+        return identity
+
+    monkeypatch.setattr(verify_module, "_observe_release_build_identity", observe)
+    return revision
+
+
+def _assert_synthetic_full_repro(repo: Path, revision: str, toolchain: str) -> None:
+    from evidence_checks import (
+        REPRO_FILES, assert_repro_binding, read_ledgers, source_manifest,
+    )
+    report = json.loads(
+        (repo / "benchmarks/reproducibility" / REPRO_FILES[toolchain]).read_text(encoding="utf-8")
+    )
+    assert report["source_commit"] == revision
+    assert report["build_identity_a"] == report["build_identity_b"]
+    assert_repro_binding(
+        repo, report, read_ledgers(repo / "benchmarks/ledgers"),
+        source_manifest(repo, revision), toolchain, revision,
+    )
 
 
 def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failures(
@@ -1053,6 +1169,8 @@ def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failur
     for subdir in ("benchmarks", "schemas", "fixtures", "shaders"):
         shutil.copytree(REPO_ROOT / subdir, sim_repo / subdir)
     _reset_repo_evidence(sim_repo, selected_toolchain="clang-cl-lld")
+    source_revision = _prepare_synthetic_full_source(sim_repo, monkeypatch)
+    real_run = subprocess.run
 
     mock_dxc = tmp_path / "mock_dxc.py"
     mock_dxc.write_text(
@@ -1106,6 +1224,8 @@ def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failur
 
     def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
         command = [str(c) for c in cmd]
+        if command[0] == "git":
+            return real_run(cmd, *args, **kwargs)
         if "--simulate-failure" in command:
             return failure_injection_process(command)
         if any(c.endswith("mock_dxc.py") for c in command):
@@ -1157,7 +1277,10 @@ def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failur
     code, summary = run_full_mode(sim_repo)
     # Physical hardware and clean-system evidence are still unverified, so Full returns 2,
     # while reproducibility, MSVC build, and toolchain comparison are all verified!
-    assert code == 2
+    assert code == 2, summary
+    assert summary["source_commit"] == source_revision
+    _assert_synthetic_full_repro(sim_repo, source_revision, "clang-cl-lld")
+    _assert_synthetic_full_repro(sim_repo, source_revision, "msvc-ltcg")
     assert summary["checks"]["reproducibility_build"]["passed"] is True
     assert summary["checks"]["msvc_ltcg_build"]["passed"] is True
     assert summary["checks"]["clang_debug_symbols"]["passed"] is True
@@ -1232,6 +1355,8 @@ def test_run_full_mode_runs_clang_path_without_msvc_tools(
     for subdir in ("benchmarks", "schemas", "fixtures", "shaders"):
         shutil.copytree(REPO_ROOT / subdir, sim_repo / subdir)
     _reset_repo_evidence(sim_repo, selected_toolchain="clang-cl-lld")
+    source_revision = _prepare_synthetic_full_source(sim_repo, monkeypatch)
+    real_run = subprocess.run
 
     mock_dxc = tmp_path / "mock_dxc.py"
     mock_dxc.write_text(
@@ -1270,6 +1395,8 @@ def test_run_full_mode_runs_clang_path_without_msvc_tools(
 
     def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
         command = [str(c) for c in cmd]
+        if command[0] == "git":
+            return real_run(cmd, *args, **kwargs)
         if "--simulate-failure" in command:
             return failure_injection_process(command)
         if any(c.endswith("mock_dxc.py") for c in command):
@@ -1322,6 +1449,8 @@ def test_run_full_mode_runs_clang_path_without_msvc_tools(
         summary["checks"].get("size_ledgers", {}).get("reason"),
     )
     assert summary["gate_status"] == "build_coverage_missing"
+    assert summary["source_commit"] == source_revision
+    _assert_synthetic_full_repro(sim_repo, source_revision, "clang-cl-lld")
     assert "msvc_ltcg_build" in summary["missing_build_coverage"]
     assert summary["checks"]["reproducibility_build"]["passed"] is True
     assert summary["checks"]["clang_debug_symbols"]["passed"] is True
@@ -1391,6 +1520,7 @@ def test_capture_benchmark_result_records_measured_metrics(
             entry["pdb_debugging_verified"] = True
             entry["deterministic_repro_verified"] = True
             entry["fixture_execution_verified"] = True
+            entry["deployment_closure_identical"] = True
             for field, fixture_id in (
                 ("empty_player_bytes", "empty_player"),
                 ("clear_present_bytes", "clear_present"),
@@ -1402,6 +1532,8 @@ def test_capture_benchmark_result_records_measured_metrics(
     toolchain_path.write_text(
         json.dumps(toolchain, indent=2) + "\n", encoding="utf-8"
     )
+    source_revision = commit_synthetic_source(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", source_revision)
     expected = load_compute_expected_output(repo)
     metrics = {
         "startup_time_ms": 12.5,
@@ -1655,12 +1787,33 @@ def test_artifact_provenance_rejects_unverified_release_ledgers(tmp_path: Path) 
         compute_fixture_bytes=sizes["compute_shader"],
     )
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
+    source_revision = commit_synthetic_source(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", source_revision)
     assert resolve_artifact_provenance(repo, bin_dir)["toolchain_id"] == "msvc-ltcg"
+
+    # A self-consistent but foreign source/tuple cannot authorize the same bytes.
+    repro = repo / "benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json"
+    original_report = repro.read_bytes()
+    for mutation in ("source", "compiler", "size", "duplicate"):
+        report = json.loads(original_report)
+        if mutation == "source":
+            report["source_commit"] = "f" * 40
+        elif mutation == "compiler":
+            report["build_identity_a"]["compiler_version"] = "0.0.0"
+            report["build_identity_b"]["compiler_version"] = "0.0.0"
+        elif mutation == "size":
+            report["artifacts"][0]["size_bytes_b"] += 1
+        else:
+            report["artifacts"][1] = report["artifacts"][0]
+        repro.write_text(json.dumps(report), encoding="utf-8")
+        assert resolve_artifact_provenance(repo, bin_dir)["toolchain_id"] is None
+    repro.write_bytes(original_report)
 
     for flag in (
         "fixture_execution_verified",
         "pdb_debugging_verified",
         "deterministic_repro_verified",
+        "deployment_closure_identical",
     ):
         msvc_entry[flag] = False
         toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
@@ -1668,7 +1821,19 @@ def test_artifact_provenance_rejects_unverified_release_ledgers(tmp_path: Path) 
         assert provenance["toolchain_id"] is None
         assert provenance["source"] == "unavailable"
         msvc_entry[flag] = True
+    # Matching hashes and a complete manifest must not admit a ledger from
+    # a different compiler/linker tuple, even if its toolchain ID is unchanged.
+    pin = toolchain["selected_toolchain"]
+    for field in ("compiler_version", "linker_version"):
+        original = pin[field]
+        pin[field] = "0.0.0"
+        toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
+        provenance = resolve_artifact_provenance(repo, bin_dir)
+        assert provenance["toolchain_id"] is None
+        assert provenance["source"] == "unavailable"
+        pin[field] = original
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
+    assert resolve_artifact_provenance(repo, bin_dir)["toolchain_id"] == "msvc-ltcg"
 
 
 def test_evidence_completeness_accepts_desktop_workstation_cpu_metadata(
@@ -1745,7 +1910,7 @@ def test_evidence_status_summary_matches_actual_completeness() -> None:
         "verified" if evidence["complete"] else "unverified"
     )
     by_item = {item["item"]: item for item in status["required_measured_evidence"]}
-    assert by_item["desktop-rtx-50-series-baseline"]["status"] == "verified"
+    assert by_item["desktop-rtx-50-series-baseline"]["status"] == "unverified"
 
 
 def test_benchmark_capture_rejects_wrong_hardware_tier(
@@ -1973,26 +2138,12 @@ def test_cli_infers_packaged_benchmark_evidence_dir(
         }
 
     monkeypatch.setattr(verify_module, "capture_benchmark_result", fake_capture)
-    monkeypatch.setattr(
-        verify_module,
-        "validate_all_repository_artifacts",
-        lambda _repo_root: {"validated_count": 1},
-    )
-    monkeypatch.setattr(
-        verify_module,
-        "verify_all_recorded_ledgers",
-        lambda _repo_root: [],
-    )
-    monkeypatch.setattr(
-        verify_module,
-        "generate_size_comparison_report",
-        lambda _repo_root: {"selected_toolchain": "clang-cl-lld"},
-    )
+    monkeypatch.setattr(verify_module, "run_full_mode", lambda _root: (0, {"mode": "Full"}))
 
     code = verify_module.main(
         [
             "--mode",
-            "ContractsOnly",
+            "Full",
             "--binary-dir",
             str(package_root),
             "--record-benchmark",
@@ -2009,6 +2160,7 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
 ) -> None:
     import verify_nw01 as verify_module
 
+    monkeypatch.setattr(verify_module, "run_full_mode", lambda _root: (0, {"mode": "Full"}))
     monkeypatch.setattr(
         verify_module,
         "capture_benchmark_result",
@@ -2018,7 +2170,7 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
         },
     )
     code = verify_module.main(
-        ["--mode", "ContractsOnly", "--record-benchmark", "rtx_50_series_desktop"]
+        ["--mode", "Full", "--record-benchmark", "rtx_50_series_desktop"]
     )
     assert code == 2
 
@@ -2031,9 +2183,41 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
         },
     )
     code = verify_module.main(
-        ["--mode", "ContractsOnly", "--record-benchmark", "rtx_50_series_desktop"]
+        ["--mode", "Full", "--record-benchmark", "rtx_50_series_desktop"]
     )
     assert code == 1
+
+
+def test_contracts_only_refuses_benchmark_and_source_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import verify_nw01 as verify_module
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    protected = repo / "toolchain-manifest.v1.json"
+    protected.write_bytes(b"source")
+    outside = tmp_path / "existing.json"
+    outside.write_bytes(b"existing")
+
+    def unexpected_capture(*_args, **_kwargs):
+        pytest.fail("ContractsOnly must not capture a benchmark")
+
+    monkeypatch.setattr(verify_module, "capture_benchmark_result", unexpected_capture)
+    args = ["--mode", "ContractsOnly", "--repo-root", str(repo)]
+    assert verify_module.main(args + ["--record-benchmark", "rtx_50_series_desktop"]) == 1
+    for target in (protected, repo / "new.json", outside):
+        assert verify_module.main(args + ["--summary-json", str(target)]) == 1
+    assert protected.read_bytes() == b"source"
+    assert outside.read_bytes() == b"existing"
+    assert not (repo / "new.json").exists()
+
+    monkeypatch.setattr(verify_module, "validate_all_repository_artifacts", lambda _root: {"validated_count": 1})
+    monkeypatch.setattr(verify_module, "verify_all_recorded_ledgers", lambda _root: [])
+    monkeypatch.setattr(verify_module, "generate_size_comparison_report", lambda _root: {"selected_toolchain": "msvc-ltcg"})
+    fresh = tmp_path / "fresh.json"
+    assert verify_module.main(args + ["--summary-json", str(fresh)]) == 0
+    assert json.loads(fresh.read_text(encoding="utf-8"))["mode"] == "ContractsOnly"
 
 
 def test_failure_recovery_checks_execute_distinct_exit_codes_and_fields(
@@ -2243,6 +2427,10 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
         hardware["environment_metadata"]["cpu_model"] = (
             "AMD Ryzen 7 9800X3D 8-Core Processor"
         )
+        pin = toolchain["selected_toolchain"]
+        hardware["environment_metadata"]["toolchain"].update(
+            {key: pin[key] for key in ("toolchain_id", "compiler_version", "linker_version")}
+        )
         hardware["artifact_provenance"] = provenance
         hardware_path.write_text(
             json.dumps(hardware, indent=2) + "\n", encoding="utf-8"
@@ -2273,8 +2461,30 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
         },
     )
 
+    source_revision = commit_synthetic_source(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", source_revision, complete_alternatives=True)
     evidence = check_evidence_completeness(repo)
     assert evidence["complete"] is True, evidence["unmet_requirements"]
+
+    # Equal A/B digests are not publisher authentication. Even rewriting the
+    # uncommitted provisioning record to match must not override Git's pins.
+    repro_path = repo / "benchmarks/reproducibility/release-build-reproducibility.json"
+    sources_path = repo / "tools/nw01/toolchain-sources.json"
+    original_report, original_sources = repro_path.read_bytes(), sources_path.read_bytes()
+    for field, source_field in (("compiler_sha256", "clang_cl_sha256"),
+                                ("linker_sha256", "lld_link_sha256")):
+        report = json.loads(original_report)
+        report["build_identity_a"][field] = report["build_identity_b"][field] = "0" * 64
+        repro_path.write_text(json.dumps(report), encoding="utf-8")
+        sources = json.loads(original_sources)
+        sources["llvm"][source_field] = "0" * 64
+        sources_path.write_text(json.dumps(sources), encoding="utf-8")
+        evidence = check_evidence_completeness(repo)
+        assert not evidence["complete"]
+        assert any("LLVM member digest" in gap for gap in evidence["unmet_requirements"])
+    repro_path.write_bytes(original_report)
+    sources_path.write_bytes(original_sources)
+    assert check_evidence_completeness(repo)["complete"]
 
     hardware = json.loads(hardware_paths[0].read_text(encoding="utf-8"))
     hardware["artifact_provenance"]["artifact_sha256"]["clear_present"] = "f" * 64

@@ -6,11 +6,21 @@ job graph. Record the following in the PR before hosted qualification:
 - [ ] Responsibility matrix, exact event/plan/paths and selected jobs, true
   dependencies, deadlines/workloads and clear fail/skip semantics.
 - [ ] Apply the [hosted and physical verification policy](design-contract.md#hosted-and-physical-verification-policy).
-  Name the selected complete production artifacts and their independent
-  verification. For each hosted execution claim, name the bounded real
-  operation, checked output, lifecycle and failure control. For claims that
-  need a physical device, name the separate evidence owner, exact artifact
-  and remaining acceptance gate; do not report an unrun claim as passed.
+  For offline export, verify pinned tools, exact source/tree/plan, selected
+  artifacts and negative controls; check separate build provenance and output
+  equality where required. Neither offline export nor portable schema/receipt
+  validation needs an adapter identity. For hosted functional execution, name
+  the supported operation, independently demonstrated eligibility, actual
+  path, applicable lifecycle, checked result and negative control. Identify
+  the selected backend/adapter when the operation uses one. Distinguish an
+  expected typed unsupported result from unexpectedly missing required execution.
+  For a transfer, map original obligations to retained hosted witnesses and
+  physical operation/unchanged predicates, first observations, exact artifact,
+  actual device/driver, evidence owner, independent verifier and outstanding
+  gate. Link the reviewed equivalent replacement and scoped adoption before
+  changing routing. For an owner-approved historical STOP/NARROW, link the
+  original result, uncertainty, surviving gates, successor and reopening
+  criterion; do not reclassify failure or missing physical evidence as PASS.
 - [ ] For an exceptional mandatory production-scale hosted workload, link
   the smaller-witness insufficiency, demonstrated bound/deadline and stop
   condition, independent design reviews and scoped coordinator decision.

@@ -438,7 +438,11 @@ jobs:
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $candidate = (git rev-parse HEAD).Trim()
-        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
+        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof @sizeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Seal canonical payload
@@ -1048,12 +1052,15 @@ jobs:
             throw "Optional $mode does not preserve the exact Native song and cue identity"
           }
         }
-        $nativeCapture = "$build/native-capture"
-        New-Item -ItemType Directory -Force $nativeCapture | Out-Null
-        & $preview --package $native[0].FullName --tick 800 --capture-dir $nativeCapture --allow-software-adapter
-        if ($LASTEXITCODE -ne 0 -or (Get-Item "$nativeCapture/tick_800.rgba32f").Length -ne 33177600) {
-          throw "Native did not produce the expected unqualified software capture without vendor libraries"
-        }
+        # Bind the full-size standalone PE, exact exterior files and decoded mode without rendering it.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --verify-delivery $delivery
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 full-size export binding failed.' }
+        # Same vendor-absent Studio host; separate, source-bound 48x27 graph with an independent image check.
+        # The helper stages its package/readback in a fresh temporary directory outside the delivery.
+        $global:LASTEXITCODE = $null
+        python tools/nw17_common_witness.py --preview $preview --dxc $env:NW08A_DXC_EXE
+        if ($global:LASTEXITCODE -ne 0) { throw 'Required NW-17 bounded Common witness failed.' }
       if: fromJSON(needs.plan.outputs.plan).groups.reconstruction
     - name: Upload optional NW-17 Windows players (hardware not run)
       uses: actions/upload-artifact@v4
@@ -1085,32 +1092,38 @@ jobs:
           --report "$RUNNER_TEMP/nw08-test-toolchain.json"
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Run Windows integration validation (real export path)
-      shell: bash
+      shell: pwsh
       timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 20 || 360 }}
       env:
         NW18_STUDIO_HELPER_TRIAL: ${{ github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).delivery == 'none' && fromJSON(needs.plan.outputs.plan).revision == github.sha && inputs.studio_digest_helper == 'pinned' && 'pinned' || 'default' }}
         NW18_STUDIO_RELEASE_DIGEST: ${{ steps.release_ready.outputs.digest }}
       run: |
-        set +e
-        proof=(python)
-        if [[ -f tools/ci/profiling.py ]]; then
-          proof+=(tools/ci/profile_command.py)
-        fi
-        integration=tools/nw08_windows_integration.py
-        if [[ "$NW18_STUDIO_HELPER_TRIAL" == pinned ]]; then
-          integration=tools/ci/studio_trial.py
-        fi
-        "${proof[@]}" "$integration" \
-          --dxc "$NW08_DXC_EXE" \
-          --player-template "$NW08_PLAYER_TEMPLATE_EXE" \
-          --preview-executable "$NW08_PREVIEW_EXE" \
-          --preview-mode package-host \
-          --execution-kind software_adapter \
-          --allow-software-adapter \
-          --report "$RUNNER_TEMP/nw08-windows-integration.json"
-        status=$?
-        set -e
-        python - "$RUNNER_TEMP/nw08-windows-integration.json" <<'PY'
+        # Git Bash prepends its own usr/bin, which contains a foreign link.exe.
+        # Keep the verified native Windows environment for both Studio exports.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $proof = @()
+        if (Test-Path tools/ci/profiling.py -PathType Leaf) {
+          $proof += 'tools/ci/profile_command.py'
+        }
+        $integration = 'tools/nw08_windows_integration.py'
+        if ($env:NW18_STUDIO_HELPER_TRIAL -eq 'pinned') {
+          $integration = 'tools/ci/studio_trial.py'
+        }
+        $report = Join-Path $env:RUNNER_TEMP 'nw08-windows-integration.json'
+        python @proof $integration `
+          --dxc "$env:NW08_DXC_EXE" `
+          --player-template "$env:NW08_PLAYER_TEMPLATE_EXE" `
+          --preview-executable "$env:NW08_PREVIEW_EXE" `
+          --preview-mode package-host `
+          --execution-kind software_adapter `
+          --allow-software-adapter `
+          --report "$report"
+        $status = $LASTEXITCODE
+        if ($status -ne 0 -and $status -ne 2) {
+          Write-Host "::error::NW-08 Windows integration exited with status $status"
+          exit $status
+        }
+        @'
         import json
         import sys
         from pathlib import Path
@@ -1142,15 +1155,12 @@ jobs:
             "incremental GPU reuse and preview checks passed on WARP; "
             "no physical hardware evidence claimed."
         )
-        PY
-        if [ "$status" -eq 2 ]; then
-          echo "::notice::NW-08 native runtime/GUI coverage passed on the software D3D12 adapter; physical hardware evidence remains pending."
-          exit 0
-        fi
-        if [ "$status" -ne 0 ]; then
-          echo "::error::NW-08 Windows integration exited with status $status"
-          exit "$status"
-        fi
+        '@ | python - "$report"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($status -eq 2) {
+          Write-Host "::notice::NW-08 native runtime/GUI coverage passed on the software D3D12 adapter; physical hardware evidence remains pending."
+        }
+        exit 0
       if: fromJSON(needs.plan.outputs.plan).groups.studio
     - name: Upload NW-08 integration report
       uses: actions/upload-artifact@v4
@@ -1324,13 +1334,17 @@ jobs:
           exit 1
         }
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
         python tools/ci/profile_command.py tools/nw10_proof.py `
           --output "$PWD/build/nw10-proof" `
           --report "$PWD/build/nw10-proof/report.json" `
           --canonical-player-template $canonicalTemplate `
           --player-template $template `
           --dxc $dxc `
-          --canonical-proof build/nw11-common-proof --reproducibility
+          --canonical-proof build/nw11-common-proof --reproducibility @sizeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw10_intro.py `
           --output "$PWD/build/nw10-intro" `
@@ -1345,6 +1359,7 @@ jobs:
       run: |
         $proof = Get-Content "$PWD/build/nw10-proof/report.json" | ConvertFrom-Json
         $intro = Get-Content "$PWD/build/nw10-intro/report.json" | ConvertFrom-Json
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
         $candidates = @()
         if ($proof.success -eq $true) {
           $proofBytes = [int64]$proof.compact_candidate.selected_executable_bytes
@@ -1353,9 +1368,15 @@ jobs:
           Write-Host ("NW-10 proof compact bytes: " + $proofBytes)
           Write-Host ("NW-10 canonical decoder-off proof bytes: " + $canonicalProofBytes)
           if ($canonicalProofBytes -gt 262144) {
-            throw "Canonical decoder-off NW-07 proof exceeds the 262,144-byte proof tier: $canonicalProofBytes"
+            if (-not $ordinarySize) {
+              throw "Canonical decoder-off NW-07 proof exceeds the historical 262,144-byte proof tier: $canonicalProofBytes"
+            }
+            Write-Warning "Canonical NW-07 size target not met (measurement only, not 256 KiB-qualified): $canonicalProofBytes bytes"
           }
         } else {
+          if ($ordinarySize) {
+            throw "Current ordinary CI requires an actual NW-10 canonical and compact candidate measurement"
+          }
           $proofBytes = [int64]$proof.measured_distribution_bytes
           $canonicalProofBytes = $null
           $candidates += $proofBytes
@@ -1386,6 +1407,7 @@ jobs:
           blockers = @()
           universal_64k_claim = $false
         }
+        if ($ordinarySize) { $outcome["canonical_proof_within_256_kib"] = ($canonicalProofBytes -le 262144) }
         $outcome | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 "$PWD/build/nw10-windows-size-outcome.json"
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Diagnose SDF package through generic PackagePlayer fixture
@@ -2863,6 +2885,18 @@ jobs:
         $nodes = @(Get-Content ci/native-harness-nodes.txt)
         python -m pytest -v @nodes
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Test NW-51 launcher on Windows PowerShell 5.1
+      shell: pwsh
+      run: |
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/nw01/run-nw51.ps1 -SelfTest
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
       run: |
@@ -2883,6 +2917,44 @@ jobs:
           benchmarks/toolchain-manifest.v1.json
         if-no-files-found: warn
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Stage exact NW-51 measured physical inputs
+      shell: pwsh
+      run: |
+        python -I -B tools/nw01/nw51_bundle.py stage --root . --bundle "$env:RUNNER_TEMP/nw51-qualification" --hosted "$env:RUNNER_TEMP"
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Verify sealed NW-51 bundle with its Python runtime and PS5.1 launcher
+      shell: pwsh
+      run: |
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/nw51-qualification/run-nw51.ps1" -VerifyBundle
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Upload NW-51 exact-source physical qualification bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw51-qualification-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw51-qualification/
+        if-no-files-found: error
+        retention-days: 7
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Upload exact production audio inputs for desktop validation
       uses: actions/upload-artifact@v4
       with:
@@ -3195,9 +3267,13 @@ jobs:
     - name: Embed the same verified canonical package into every specialized executable
       shell: pwsh
       run: |
-        python tools/nw11_embed_production.py --proof build/nw11-common-proof --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw11_embed_production.py --proof build/nw11-common-proof --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp

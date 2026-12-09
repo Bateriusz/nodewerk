@@ -258,6 +258,8 @@ before merge or closure; a reviewer cannot supply owner authority.
    evidence or a targeted reproducer before spending on broad CI again.
    Rerun unchanged only for a documented suspected transient, stating the
    distinguishing outcome; retain the failed attempt. No looping on red.
+   For an owner-approved end to historical CI investigation without a cause,
+   follow the [claim-transfer and stop rule](ci/design-contract.md#transferring-a-claim-or-stopping-a-historical-investigation).
 2. **Second instance of a failure class:** count relevant historical and
    concurrent manifestations across tasks, components, branches and PRs. In
    intake/investigation the coordinator and author consult the relevant

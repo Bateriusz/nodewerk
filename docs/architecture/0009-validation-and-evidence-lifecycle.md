@@ -15,9 +15,15 @@ provenance is not updated merely because a later implementation exists.
 - Rebuild the same clean revision independently and compare actual executable,
   package, manifest and dependency identities. Cross-revision comparisons are
   explicit performance or correctness experiments, not a byte-equality gate.
-- Keep existing artifact-specific limits where the relevant spec actually
-  requires them. The canonical compact proof's size goal is not a universal
-  adoption rule for GPU experiments.
+- Keep artifact-specific limits where the relevant spec actually requires
+  them. Under the [NW-51 owner amendment](https://github.com/Bateriusz/nodewerk/issues/166#issuecomment-7544275475),
+  ordinary current integration measures the NW-07 canonical distribution size
+  and reports a warning above 262144 bytes. It does not certify the 256 KiB
+  class. Explicit compact-class qualification (including NW-07 Full) still
+  enforces that threshold on actual bytes; 131072 remains a stretch goal.
+  Reproducibility, actual size accounting, dependency closure and all other
+  applicable acceptance gates remain required. Historical evidence and
+  exact-source historical delivery retain their original contracts.
 - Published evidence continues to identify exactly the measured executable,
   bundle, environment, protocol and inputs. It does not certify future builds.
 
