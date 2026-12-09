@@ -24,6 +24,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -47,7 +48,8 @@ from offline_shader_pack import (
     validate_dxil_container,
 )
 from schema_validator import validate_all_repository_artifacts, validate_file_against_schema
-from size_ledger import generate_size_comparison_report, record_release_ledgers
+# The original comparison entry point below is retained for legacy Full/physical capture.
+from size_ledger import generate_size_comparison_report, read_only_size_comparison_report, record_release_ledgers
 
 
 def sha256_file(path: Path) -> str:
@@ -3565,6 +3567,26 @@ def run_build_checks_mode(repo_root: Path) -> tuple[int, dict[str, Any]]:
     return (0 if build_checks_passed else 1), report
 
 
+def _write_contracts_summary(repo_root: Path, destination: Path, text: str) -> None:
+    """Write a new non-authority summary; never create directories or overwrite."""
+    root = repo_root.resolve(strict=True)
+    path = destination.absolute()
+    parent = path.parent
+    if ".." in path.parts or (path.is_relative_to(root) and parent != root / "build"):
+        raise ValueError("ContractsOnly summary must be outside the repository or directly in its build directory")
+    if os.name == "nt" and (path.is_reserved() or any(":" in part for part in path.parts[1:])):
+        raise ValueError("ContractsOnly summary must use an ordinary file name")
+    for folder in (parent, *parent.parents):
+        info = folder.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+            raise ValueError("ContractsOnly summary directory must be existing, ordinary and unlinked")
+    if parent.resolve(strict=True) != parent:
+        raise ValueError("ContractsOnly summary directory must not redirect")
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(text)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Nodewerk NW-01 verification entry point.")
     parser.add_argument(
@@ -3603,11 +3625,13 @@ def main(argv: list[str] | None = None) -> int:
         "--summary-json",
         type=Path,
         default=None,
-        help="Write the verification summary JSON to this path (used by CI to separate logs from results)",
+        help="Write summary JSON; ContractsOnly requires a fresh file outside the repo or directly under build/",
     )
     args = parser.parse_args(argv)
 
     try:
+        if args.mode == "ContractsOnly" and args.record_benchmark is not None:
+            raise ValueError("ContractsOnly cannot be combined with --record-benchmark")
         sys_env: dict[str, str] = {}
         if args.os_build:
             sys_env["os_build"] = args.os_build
@@ -3669,13 +3693,14 @@ def main(argv: list[str] | None = None) -> int:
         elif args.mode == "ContractsOnly":
             schema_res = validate_all_repository_artifacts(args.repo_root)
             dep_res = verify_all_recorded_ledgers(args.repo_root)
-            ledger_res = generate_size_comparison_report(args.repo_root)
+            ledger_res = read_only_size_comparison_report(args.repo_root)
             code = 0
             summary = {
                 "mode": "ContractsOnly",
                 "schemas_validated": schema_res["validated_count"],
                 "ledgers_verified": len(dep_res),
                 "selected_toolchain": ledger_res["selected_toolchain"],
+                "smaller_verified_toolchain": ledger_res["smaller_verified_toolchain"],
             }
         else:
             code, summary = run_full_mode(args.repo_root)
@@ -3694,12 +3719,13 @@ def main(argv: list[str] | None = None) -> int:
                 elif capture_code == 1:
                     code = 1
 
-        print(json.dumps(summary, indent=2))
-        if args.summary_json is not None:
+        summary_text = json.dumps(summary, indent=2)
+        if args.mode == "ContractsOnly" and args.summary_json is not None:
+            _write_contracts_summary(args.repo_root, args.summary_json, summary_text + "\n")
+        print(summary_text)
+        if args.mode != "ContractsOnly" and args.summary_json is not None:
             args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-            args.summary_json.write_text(
-                json.dumps(summary, indent=2) + "\n", encoding="utf-8"
-            )
+            args.summary_json.write_text(summary_text + "\n", encoding="utf-8")
         return code
     except Exception as exc:
         print(f"[NW-VERIFY-ERR] {exc}", file=sys.stderr)

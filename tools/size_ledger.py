@@ -1105,16 +1105,89 @@ def record_release_ledgers(
     return result
 
 
+def read_only_size_comparison_report(repo_root: Path) -> dict[str, Any]:
+    """Compare existing repository evidence without changing it."""
+    return _compare_size_evidence(repo_root, reconcile=False)
+
+
+def reconcile_legacy_size_comparison_report(repo_root: Path) -> dict[str, Any]:
+    """Preserve the authored/Full v1 capture path, including manifest updates."""
+    return _compare_size_evidence(repo_root, reconcile=True)
+
+
 def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
-    """Validate all recorded ledgers and compare clang-cl/lld-link vs MSVC/LTCG."""
+    """Compatibility entry point for legacy Full/physical evidence capture."""
+    return reconcile_legacy_size_comparison_report(repo_root)
+
+
+def _read_comparison_json(text: str, *, reconcile: bool) -> Any:
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise SizeLedgerError("Duplicate JSON key in size comparison evidence")
+            result[key] = value
+        return result
+
+    return json.loads(text, object_pairs_hook=None if reconcile else unique)
+
+
+def _validate_comparison_identity(
+    manifest: dict[str, Any], rows: list[tuple[Path, dict[str, Any]]]
+) -> None:
+    """Join each declared release ledger to its exact profile and pinned tuple."""
+    entries = manifest["evaluated_toolchains"]
+    evaluated = {row["toolchain_id"]: row for row in entries}
+    if len(evaluated) != len(entries) or set(evaluated) != set(_TOOLCHAIN_PIN_METADATA):
+        raise SizeLedgerError("Missing, duplicate or unknown evaluated toolchain ID")
+
+    selected = manifest["selected_toolchain"]
+    selected_id = selected.get("toolchain_id")
+    if selected_id not in evaluated:
+        raise SizeLedgerError("Selected toolchain is not an evaluated toolchain")
+    versions = ("compiler_version", "linker_version")
+    for tid, entry in evaluated.items():
+        if any(type(entry.get(key)) is not str or not entry[key] for key in versions):
+            raise SizeLedgerError(f"Missing exact compiler/linker tuple for {tid}")
+        expected_status = "selected" if tid == selected_id else "retained_alternative"
+        if entry.get("status") != expected_status:
+            raise SizeLedgerError(f"Selected/evaluated toolchain status mismatch for {tid}")
+    selected_pin = {**_TOOLCHAIN_PIN_METADATA[selected_id],
+                    **{key: evaluated[selected_id][key] for key in versions}}
+    if any(selected.get(key) != value for key, value in selected_pin.items()):
+        raise SizeLedgerError("Selected/evaluated toolchain pin mismatch")
+
+    stems = {"empty_player": "empty-player", "clear_present": "clear-present",
+             "compute_shader": "compute-fixture"}
+    suffixes = {"clang-cl-lld": "clang-cl", "msvc-ltcg": "msvc-ltcg"}
+    declared = {(fx, tid): f"{stem}-{suffix}-release"
+                for fx, stem in stems.items() for tid, suffix in suffixes.items()}
+    seen = set()
+    for path, row in rows:
+        key = (row["fixture_id"], row["toolchain_id"])
+        if key in seen:
+            raise SizeLedgerError(f"Duplicate release ledger identity {key}")
+        seen.add(key)
+        stem = declared.get(key)
+        if (stem is None or path.stem != stem or row.get("ledger_id") != f"{stem}-v1"
+                or row.get("build_profile") != "release"):
+            raise SizeLedgerError(f"{path.name}: wrong fixture or release profile identity")
+        for version in versions:
+            if row.get(version) != evaluated[key[1]][version]:
+                raise SizeLedgerError(f"{path.name}: {version} differs from the exact evaluated pin")
+    if seen != set(declared):
+        raise SizeLedgerError(f"Missing declared release ledgers: {sorted(set(declared) - seen)}")
+
+
+def _compare_size_evidence(repo_root: Path, *, reconcile: bool) -> dict[str, Any]:
     inventory_path = repo_root / "benchmarks" / "dependency-inventory.v1.json"
     toolchain_path = repo_root / "benchmarks" / "toolchain-manifest.v1.json"
     shader_manifest_path = repo_root / "shaders" / "manifest.json"
 
-    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    inventory = _read_comparison_json(inventory_path.read_text(encoding="utf-8"), reconcile=reconcile)
     original_manifest_text = toolchain_path.read_text(encoding="utf-8")
-    toolchain_manifest = json.loads(original_manifest_text)
-    shader_manifest = json.loads(shader_manifest_path.read_text(encoding="utf-8"))
+    toolchain_manifest = _read_comparison_json(original_manifest_text, reconcile=reconcile)
+    shader_manifest = _read_comparison_json(shader_manifest_path.read_text(encoding="utf-8"), reconcile=reconcile)
     shader_by_id = {s["shader_id"]: s for s in shader_manifest.get("shaders", [])}
 
     inbox_dlls = {item["dll_name"].lower() for item in inventory.get("inbox_windows_allowlist", [])}
@@ -1124,9 +1197,12 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
 
     ledger_dir = repo_root / "benchmarks" / "ledgers"
     ledgers_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    rows = [(path, _read_comparison_json(path.read_text(encoding="utf-8"), reconcile=reconcile))
+            for path in sorted(ledger_dir.glob("*.json"))]
+    if not reconcile:
+        _validate_comparison_identity(toolchain_manifest, rows)
 
-    for ledger_path in sorted(ledger_dir.glob("*.json")):
-        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    for ledger_path, ledger in rows:
         key = (ledger["fixture_id"], ledger["toolchain_id"])
         ledgers_by_key[key] = ledger
         status = ledger.get("verification_status")
@@ -1276,36 +1352,37 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
             }
         )
 
-    # Reconcile the manifest with the actually recorded ledger measurements before
-    # cross-checking. A stale manifest must never force a fixed compiler choice or make a
-    # valid MSVC/LTCG-win comparison fail merely because the manifest still named clang-cl.
-    manifest_changed = _sync_evaluated_toolchains_from_ledgers(
-        toolchain_manifest, ledgers_by_key
-    )
-    measured_selection = _select_toolchain_from_ledgers(
-        toolchain_manifest, ledgers_by_key, fixtures
-    )
     selection_reconciled = False
-    if measured_selection is not None:
-        previous_selection = toolchain_manifest.get("selected_toolchain", {}).get(
-            "toolchain_id"
+    if reconcile:
+        # Reconcile the manifest with the actually recorded ledger measurements before
+        # cross-checking. A stale manifest must never force a fixed compiler choice or make a
+        # valid MSVC/LTCG-win comparison fail merely because the manifest still named clang-cl.
+        manifest_changed = _sync_evaluated_toolchains_from_ledgers(
+            toolchain_manifest, ledgers_by_key
         )
-        _apply_selected_toolchain_pin(toolchain_manifest, measured_selection)
-        selection_reconciled = previous_selection != measured_selection
-    if measured_selection is not None or manifest_changed:
-        _derive_toolchain_evidence_text(toolchain_manifest)
-        updated_manifest_text = json.dumps(toolchain_manifest, indent=2) + "\n"
-        if updated_manifest_text != original_manifest_text:
-            toolchain_schema = repo_root / "schemas" / "toolchain-manifest.schema.json"
-            if toolchain_schema.exists():
-                schema = json.loads(toolchain_schema.read_text(encoding="utf-8"))
-                validate_instance(
-                    toolchain_manifest, schema, schema, path=toolchain_path.name
-                )
-                validate_semantic_invariants(
-                    toolchain_manifest, toolchain_schema.name, toolchain_path
-                )
-            toolchain_path.write_text(updated_manifest_text, encoding="utf-8")
+        measured_selection = _select_toolchain_from_ledgers(
+            toolchain_manifest, ledgers_by_key, fixtures
+        )
+        if measured_selection is not None:
+            previous_selection = toolchain_manifest.get("selected_toolchain", {}).get(
+                "toolchain_id"
+            )
+            _apply_selected_toolchain_pin(toolchain_manifest, measured_selection)
+            selection_reconciled = previous_selection != measured_selection
+        if measured_selection is not None or manifest_changed:
+            _derive_toolchain_evidence_text(toolchain_manifest)
+            updated_manifest_text = json.dumps(toolchain_manifest, indent=2) + "\n"
+            if updated_manifest_text != original_manifest_text:
+                toolchain_schema = repo_root / "schemas" / "toolchain-manifest.schema.json"
+                if toolchain_schema.exists():
+                    schema = json.loads(toolchain_schema.read_text(encoding="utf-8"))
+                    validate_instance(
+                        toolchain_manifest, schema, schema, path=toolchain_path.name
+                    )
+                    validate_semantic_invariants(
+                        toolchain_manifest, toolchain_schema.name, toolchain_path
+                    )
+                toolchain_path.write_text(updated_manifest_text, encoding="utf-8")
 
     # Cross-check against toolchain-manifest.v1.json evaluated_toolchains
     toolchain_ids = [t["toolchain_id"] for t in toolchain_manifest.get("evaluated_toolchains", [])]
@@ -1314,6 +1391,12 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
             ledgers_by_key[(fx, tid)]["verification_status"] == "verified"
             for fx in fixtures
         )
+        if not reconcile:
+            complete = all(eval_by_id[tid].get(flag) is True for flag in (
+                "fixture_execution_verified", "pdb_debugging_verified", "deterministic_repro_verified",
+            ))
+            if all_tid_ledgers_verified != complete:
+                raise SizeLedgerError(f"Verified ledgers and required evidence disagree for {tid}")
         expected_tid_status = (
             "verified"
             if all_tid_ledgers_verified
@@ -1351,10 +1434,12 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
         ]
         smaller_verified_toolchain = _winner_from_eligible(toolchain_manifest, eligible)
         if selected_id != smaller_verified_toolchain:
+            action = ("after measurement reconciliation" if reconcile else
+                      "without rewriting evidence; review the authored selection")
             raise SizeLedgerError(
                 f"Toolchain manifest selected_toolchain is '{selected_id}', but measured "
                 f"comparison shows '{smaller_verified_toolchain}' is the smaller verified "
-                "configuration after measurement reconciliation"
+                f"configuration {action}"
             )
         rationale = toolchain_manifest["selected_toolchain"].get("selection_rationale", "")
         other_id = next((tid for tid in toolchain_ids if tid != selected_id), None)
@@ -1425,9 +1510,10 @@ def main(argv: list[str] | None = None) -> int:
                 pdb_debugging_verified=args.pdb_debugging_verified,
                 fixture_execution_verified=args.fixture_execution_verified,
             )
-            report = {"recorded": recorded, "comparison": generate_size_comparison_report(args.repo_root)}
+            report = {"recorded": recorded,
+                      "comparison": reconcile_legacy_size_comparison_report(args.repo_root)}
         else:
-            report = generate_size_comparison_report(args.repo_root)
+            report = read_only_size_comparison_report(args.repo_root)
         print(json.dumps(report, indent=2))
         return 0
     except Exception as exc:

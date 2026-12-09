@@ -35,6 +35,7 @@ from offline_shader_pack import (  # noqa: E402
 from size_ledger import (  # noqa: E402
     _apply_selected_toolchain_pin,
     generate_size_comparison_report,
+    reconcile_legacy_size_comparison_report,
     record_release_ledgers,
 )
 from schema_validator import validate_file_against_schema  # noqa: E402
@@ -1105,7 +1106,7 @@ def test_generate_report_reconciles_stale_manifest_toolchain_selection(tmp_path:
         )
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
 
-    comparison = generate_size_comparison_report(repo)
+    comparison = reconcile_legacy_size_comparison_report(repo)
     assert comparison["selected_toolchain"] == "msvc-ltcg"
     assert comparison["smaller_verified_toolchain"] == "msvc-ltcg"
     assert comparison["selection_reconciled"] is True
