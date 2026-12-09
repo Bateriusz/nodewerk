@@ -1121,6 +1121,30 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
     return read_only_size_comparison_report(repo_root)
 
 
+def measure_nw01_build_size(
+    closure: dict[str, Any], pe: dict[str, Any], inventory: dict[str, Any], *,
+    dxil_sha256: str | None, dxil_bytes: int | None,
+) -> dict[str, Any]:
+    """Construct fresh accounting from the measured PE; no historical ledger fields."""
+    accounting = compute_distribution_accounting([{
+        "name": closure["executable"], "category": "executable",
+        "size_bytes": closure["size_bytes"], "sha256": closure["sha256"],
+    }], inventory)
+    if accounting["total_distributed_bytes"] != closure["size_bytes"]:
+        raise SizeLedgerError("Fresh release PE is not fully counted")
+    return {
+        "fixture_id": closure["fixture_id"], "build_profile": "release",
+        "measurement_status": "measured_not_physically_verified",
+        **accounting,
+        "executable_sections": pe["sections"],
+        "embedded_dxil_sha256": dxil_sha256,
+        "embedded_dxil_bytes": dxil_bytes,
+        "fixture_execution_verified": False,
+        "claims_64kib_achievable": False,
+        "defer_minimum_size_claim_until_task": "NW-10",
+    }
+
+
 def _read_comparison_json(text: str, *, reconcile: bool) -> Any:
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}

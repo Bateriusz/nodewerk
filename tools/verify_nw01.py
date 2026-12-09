@@ -35,6 +35,7 @@ from dependency_check import (
     DependencyClosureError,
     KNOWN_FIXTURE_EXECUTABLES,
     collect_deployment_files,
+    measure_nw01_release_closure,
     parse_pe64_sections_and_imports,
     verify_all_recorded_ledgers,
     verify_closure,
@@ -50,6 +51,7 @@ from offline_shader_pack import (
 from schema_validator import validate_all_repository_artifacts, validate_file_against_schema
 # The original comparison entry point below is retained for legacy Full/physical capture.
 from size_ledger import (
+    measure_nw01_build_size,
     read_only_size_comparison_report,
     reconcile_legacy_size_comparison_report,
     record_release_ledgers,
@@ -677,6 +679,8 @@ def compare_two_build_directories(
     artifact_names: list[tuple[str, str]] | None = None,
     output_report_path: Path | None = None,
     report_id: str = "nw01-clang-cl-release-reproducibility-v1",
+    *,
+    private_build: bool = False,
 ) -> dict[str, Any]:
     """Compare release PE32+ artifacts across two independent clean build directories and optionally record the report."""
     if artifact_names is None:
@@ -691,8 +695,12 @@ def compare_two_build_directories(
     missing_files: list[str] = []
 
     for exe_name, fixture_id in artifact_names:
-        file_a = resolve_fixture_executable(dir_a, fixture_id, exe_name)
-        file_b = resolve_fixture_executable(dir_b, fixture_id, exe_name)
+        if private_build:
+            file_a = _private_fixture(dir_a, fixture_id, exe_name)
+            file_b = _private_fixture(dir_b, fixture_id, exe_name)
+        else:
+            file_a = resolve_fixture_executable(dir_a, fixture_id, exe_name)
+            file_b = resolve_fixture_executable(dir_b, fixture_id, exe_name)
         if file_a is None or file_b is None:
             missing_files.append(exe_name)
             artifacts_report.append(
@@ -755,7 +763,10 @@ def compare_two_build_directories(
         unavailable_measurements = [
             {
                 "metric": "artifacts[*].size_bytes_a",
-                "reason": f"Missing release build artifacts ({', '.join(missing_files)}) in {dir_a} or {dir_b}.",
+                "reason": (
+                    f"Missing release build artifacts ({', '.join(missing_files)}) in "
+                    f"{dir_a.name if private_build else dir_a} or {dir_b.name if private_build else dir_b}."
+                ),
             },
             {
                 "metric": "artifacts[*].sha256_a",
@@ -768,8 +779,8 @@ def compare_two_build_directories(
         "report_id": report_id,
         "toolchain_manifest_ref": "benchmarks/toolchain-manifest.v1.json",
         "build_profile": "release",
-        "directory_a": str(dir_a),
-        "directory_b": str(dir_b),
+        "directory_a": dir_a.name if private_build else str(dir_a),
+        "directory_b": dir_b.name if private_build else str(dir_b),
         "verification_status": verification_status,
         "all_artifacts_match": all_match,
         "missing_files": missing_files,
@@ -796,8 +807,11 @@ def compare_two_build_directories(
         )
 
     if output_report_path is not None:
-        output_report_path.parent.mkdir(parents=True, exist_ok=True)
-        output_report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if private_build:
+            _write_build_json(output_report_path, report)
+        else:
+            output_report_path.parent.mkdir(parents=True, exist_ok=True)
+            output_report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     return report
 
@@ -809,6 +823,7 @@ def build_and_compare_two_clean_directories(
     output_report_path: Path | None = None,
     *,
     enforce_pinned_toolchain: bool = True,
+    private_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Invoke CMake + Ninja + clang-cl/lld-link + DXC in two clean directories and record the reproducibility report."""
     out_dir_a = dir_a or (repo_root / "build" / "repro-clean-a")
@@ -838,15 +853,20 @@ def build_and_compare_two_clean_directories(
         # Never compare stale artifacts from an earlier local build when the pinned toolchain
         # is missing: remove the dedicated repro directories first so the report stays honest.
         for d in (out_dir_a, out_dir_b):
+            if private_env is not None and (d.exists() or d.is_symlink()):
+                raise ValueError("Private clang-cl release root already exists")
             if d.exists():
                 shutil.rmtree(d)
-        report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path)
+        report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path,
+                                              **({"private_build": True} if private_env is not None else {}))
         report["missing_toolchain_tools"] = missing_tools
         if repro_schema.exists():
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
     for d in (out_dir_a, out_dir_b):
+        if private_env is not None and (d.exists() or d.is_symlink()):
+            raise ValueError("Private clang-cl release root already exists")
         if d.exists():
             shutil.rmtree(d)
         subprocess.run(
@@ -862,12 +882,16 @@ def build_and_compare_two_clean_directories(
                 "-DCMAKE_BUILD_TYPE=MinSizeRel",
                 "-DNW_BUILD_PROFILE=release",
                 f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
+                *_private_dxc_configure_args(private_env),
             ],
             check=True,
+            **_private_build_subprocess_options(private_env, d.name),
         )
-        subprocess.run([cmake_bin, "--build", str(d)], check=True)
+        subprocess.run([cmake_bin, "--build", str(d)], check=True,
+                       **_private_build_subprocess_options(private_env, d.name))
 
-    report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path)
+    report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path,
+                                          **({"private_build": True} if private_env is not None else {}))
     if repro_schema.exists():
         validate_file_against_schema(repro_path, repro_schema)
     return report
@@ -956,6 +980,7 @@ def build_and_compare_two_msvc_clean_directories(
     output_report_path: Path | None = None,
     *,
     enforce_pinned_toolchain: bool = True,
+    private_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build MSVC/LTCG release fixtures twice in independent directories and compare hashes."""
     out_dir_a = dir_a or (repo_root / "build" / "msvc-release-ltcg-clean-a")
@@ -985,6 +1010,8 @@ def build_and_compare_two_msvc_clean_directories(
 
     if missing_tools:
         for d in (out_dir_a, out_dir_b):
+            if private_env is not None and (d.exists() or d.is_symlink()):
+                raise ValueError("Private MSVC release root already exists")
             if d.exists():
                 shutil.rmtree(d)
         report = compare_two_build_directories(
@@ -992,6 +1019,7 @@ def build_and_compare_two_msvc_clean_directories(
             out_dir_b,
             output_report_path=repro_path,
             report_id="nw01-msvc-ltcg-release-reproducibility-v1",
+            **({"private_build": True} if private_env is not None else {}),
         )
         report["missing_toolchain_tools"] = missing_tools
         if repro_schema.exists():
@@ -999,6 +1027,8 @@ def build_and_compare_two_msvc_clean_directories(
         return report
 
     for d in (out_dir_a, out_dir_b):
+        if private_env is not None and (d.exists() or d.is_symlink()):
+            raise ValueError("Private MSVC release root already exists")
         if d.exists():
             shutil.rmtree(d)
         subprocess.run(
@@ -1014,16 +1044,20 @@ def build_and_compare_two_msvc_clean_directories(
                 "-DCMAKE_BUILD_TYPE=MinSizeRel",
                 "-DNW_BUILD_PROFILE=release",
                 f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
+                *_private_dxc_configure_args(private_env),
             ],
             check=True,
+            **_private_build_subprocess_options(private_env, d.name),
         )
-        subprocess.run([cmake_bin, "--build", str(d)], check=True)
+        subprocess.run([cmake_bin, "--build", str(d)], check=True,
+                       **_private_build_subprocess_options(private_env, d.name))
 
     report = compare_two_build_directories(
         out_dir_a,
         out_dir_b,
         output_report_path=repro_path,
         report_id="nw01-msvc-ltcg-release-reproducibility-v1",
+        **({"private_build": True} if private_env is not None else {}),
     )
     if repro_schema.exists():
         validate_file_against_schema(repro_path, repro_schema)
@@ -1118,7 +1152,7 @@ def parse_pdb_guid_and_age(pdb_bytes: bytes) -> dict[str, Any] | None:
     }
 
 
-def verify_debug_symbol_evidence(binary_dir: Path) -> dict[str, Any]:
+def verify_debug_symbol_evidence(binary_dir: Path, *, private_build: bool = False) -> dict[str, Any]:
     """Verify that each fixture PE carries CodeView/RSDS records and resolves to its MSF PDB.
 
     A PDB only counts when its Info Stream GUID and age match the PE CodeView RSDS record.
@@ -1130,7 +1164,8 @@ def verify_debug_symbol_evidence(binary_dir: Path) -> dict[str, Any]:
 
     for exe_name in DEBUG_FIXTURE_EXECUTABLES:
         fixture_id = DEBUG_FIXTURE_IDS[exe_name]
-        exe_path = resolve_fixture_executable(binary_dir, fixture_id, exe_name)
+        exe_path = (_private_fixture(binary_dir, fixture_id, exe_name) if private_build
+                    else resolve_fixture_executable(binary_dir, fixture_id, exe_name))
         record: dict[str, Any] = {
             "executable": exe_name,
             "codeview_rsds": False,
@@ -1147,7 +1182,12 @@ def verify_debug_symbol_evidence(binary_dir: Path) -> dict[str, Any]:
             artifacts.append(record)
             continue
 
-        pe_info = parse_pe64_sections_and_imports(exe_path.read_bytes())
+        raw_pe = exe_path.read_bytes()
+        pe_info = parse_pe64_sections_and_imports(raw_pe)
+        if private_build:
+            if pe_info["machine"] != 0x8664:
+                raise ValueError(f"Fresh dev fixture {exe_name} is not x64 PE")
+            record["pe_sha256"] = hashlib.sha256(raw_pe).hexdigest()
         codeview = [
             entry
             for entry in (pe_info.get("codeview_entries") or [])
@@ -1173,8 +1213,26 @@ def verify_debug_symbol_evidence(binary_dir: Path) -> dict[str, Any]:
             pdb_candidates.append(binary_dir / "deploy" / win_path.name)
             pdb_candidates.append(binary_dir / Path(win_path.as_posix()))
             pdb_candidates.append(binary_dir / win_path.name)
+            if private_build:
+                pdb_name = Path(exe_name).with_suffix(".pdb").name
+                if win_path.name != pdb_name:
+                    continue
+                pdb_candidates = [
+                    exe_path.parent / pdb_name,
+                    binary_dir / pdb_name,
+                    binary_dir / "deploy" / pdb_name,
+                    binary_dir / "deploy" / fixture_id / pdb_name,
+                    binary_dir / "CMakeFiles" / (Path(exe_name).stem + ".dir") / pdb_name,
+                ]
 
             for cand in pdb_candidates:
+                if private_build:
+                    if not cand.is_relative_to(binary_dir):
+                        continue
+                    try:
+                        _ordinary_build_path(cand, file=True)
+                    except (OSError, ValueError):
+                        continue
                 if not cand.is_file():
                     continue
                 if record["pdb_file"] is None:
@@ -1199,6 +1257,8 @@ def verify_debug_symbol_evidence(binary_dir: Path) -> dict[str, Any]:
                     and int(pdb_info["age"]) == expected_age
                 ):
                     matched_pdb = (cand, pdb_info)
+                    if private_build:
+                        record["pdb_sha256"] = hashlib.sha256(pdb_bytes).hexdigest()
                     break
                 record["pdb_mismatches"].append(
                     {
@@ -1216,6 +1276,8 @@ def verify_debug_symbol_evidence(binary_dir: Path) -> dict[str, Any]:
         if matched_pdb is not None:
             matched_path, matched_info = matched_pdb
             record["pdb_file"] = matched_path.name
+            if private_build:
+                record["pdb_member"] = matched_path.relative_to(binary_dir).as_posix()
             record["pdb_guid_age_match"] = True
             record["pdb_guid"] = str(matched_info["guid"]).lower()
             record["pdb_age"] = int(matched_info["age"])
@@ -1243,6 +1305,7 @@ def build_and_verify_debug_symbols(
     out_dir: Path | None = None,
     *,
     enforce_pinned_toolchain: bool = True,
+    private_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the dev profile with /DEBUG:FULL and verify CodeView/PDB evidence for that toolchain."""
     if toolchain_id == "clang-cl-lld":
@@ -1279,6 +1342,8 @@ def build_and_verify_debug_symbols(
             "missing_toolchain_tools": missing_tools,
         }
 
+    if private_env is not None and (debug_dir.exists() or debug_dir.is_symlink()):
+        raise ValueError("Private dev root already exists")
     if debug_dir.exists():
         shutil.rmtree(debug_dir)
     subprocess.run(
@@ -1294,11 +1359,15 @@ def build_and_verify_debug_symbols(
             "-DCMAKE_BUILD_TYPE=Debug",
             "-DNW_BUILD_PROFILE=dev",
             f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
+            *_private_dxc_configure_args(private_env),
         ],
         check=True,
+        **_private_build_subprocess_options(private_env, debug_dir.name),
     )
-    subprocess.run([cmake_bin, "--build", str(debug_dir)], check=True)
-    verification = verify_debug_symbol_evidence(debug_dir)
+    subprocess.run([cmake_bin, "--build", str(debug_dir)], check=True,
+                   **_private_build_subprocess_options(private_env, debug_dir.name))
+    verification = (verify_debug_symbol_evidence(debug_dir, private_build=True)
+                    if private_env is not None else verify_debug_symbol_evidence(debug_dir))
     return {
         "built": True,
         "output_dir": str(debug_dir),
@@ -1742,12 +1811,43 @@ FAILURE_RECOVERY_CASES = (
     ("ComputeVerificationFailed", "gpu_execution_and_validation", 60),
     ("D3D12ValidationError", "gpu_execution_and_validation", 61),
 )
+_RECOVERY_BLOCKER_FIELDS = ("win_build", "d3d12_dll", "feature", "summary", "recovery")
+
+
+def _private_failure_diagnostic(stderr: str, blocker: bool) -> dict[str, Any] | None:
+    """Keep only closed fields from one bounded, original diagnostic."""
+    if len(stderr) > 4096 or len(stderr.encode("utf-8")) > 4096:
+        return None
+    lines = [line for line in stderr.splitlines() if line.startswith("[NW-DIAG]")]
+    if len(lines) != 1 or len(lines[0].encode("utf-8")) > 1024:
+        return None
+    line = lines[0]
+    match = NW_DIAGNOSTIC_LINE_RE.match(line)
+    if match is None or len(match[1]) > 3 or len(match[2]) > 64 or len(match[3]) > 64 or len(match[4]) > 64:
+        return None
+    tail = line[match.end():]
+    if blocker:
+        grammar = (
+            r' INBOX_RUNTIME_BLOCKER win_build=[0-9]+ d3d12_dll=[^ \t"]+ '
+            r'feature=[^"]+? summary="[^"]*" recovery="[^"]+"'
+        )
+    else:
+        grammar = r' detail="[^"]*" recovery="[^"]+"'
+    if re.fullmatch(grammar, tail) is None:
+        return None
+    return {
+        "exit_code": int(match[1]), "name": match[2], "category": match[3],
+        "stage": match[4], "hr": match[5].upper(),
+        "blocker_fields": list(_RECOVERY_BLOCKER_FIELDS) if blocker else [],
+    }
 
 
 def run_failure_recovery_checks(
     binary_dir: Path,
     *,
     timeout_seconds: int = 30,
+    private_env: dict[str, str] | None = None,
+    private_target_check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Execute fixture failure injections and verify distinct exit codes plus diagnostic fields.
 
@@ -1756,19 +1856,21 @@ def run_failure_recovery_checks(
     name/category/stage/HRESULT fields match the contract. Inbox-runtime blockers must also
     carry every mandatory blocker field.
     """
-    exe_path = resolve_fixture_executable(
-        binary_dir, "empty_player", "nw_empty_player.exe"
-    )
+    resolver = _private_fixture if private_env is not None else resolve_fixture_executable
+    exe_path = resolver(binary_dir, "empty_player", "nw_empty_player.exe")
     if exe_path is None:
         return {
             "passed": False,
             "skipped": True,
             "reason": (
                 "Failure-recovery diagnostics were not executed because "
-                f"nw_empty_player.exe is absent from {binary_dir}."
+                f"nw_empty_player.exe is absent from {'isolated staging' if private_env is not None else binary_dir}."
             ),
             "cases": [],
         }
+    if private_target_check is not None:
+        private_target_check()
+    initial_sha = sha256_file(exe_path) if private_env is not None else None
 
     observed_codes: set[int] = set()
     cases: list[dict[str, Any]] = []
@@ -1780,13 +1882,21 @@ def run_failure_recovery_checks(
             name,
             "--diagnostics",
         ]
+        # Parent custody checks are deliberately outside the legacy execute
+        # exception path: an altered target invalidates the entire invocation.
+        if private_target_check is not None:
+            private_target_check()
         try:
+            result_channels = ({"capture_output": True} if private_env is None else
+                               {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                                "stderr": subprocess.PIPE})
             proc = subprocess.run(
                 command,
-                capture_output=True,
                 text=True,
                 timeout=timeout_seconds,
                 check=False,
+                **result_channels,
+                **_private_build_subprocess_options(private_env, "failure-recovery"),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             all_passed = False
@@ -1795,12 +1905,35 @@ def run_failure_recovery_checks(
                     "name": name,
                     "expected_exit_code": expected_code,
                     "passed": False,
-                    "failure_reason": f"failed to execute diagnostic injection: {exc}",
+                    "failure_reason": ("diagnostic child failed to execute" if private_env is not None else
+                                       f"failed to execute diagnostic injection: {exc}"),
                 }
             )
             continue
+        finally:
+            if private_target_check is not None:
+                private_target_check()
 
         diagnostics = proc.stderr or ""
+        if private_env is not None:
+            blocker = name == "InboxRuntimeBlocker"
+            diagnostic = _private_failure_diagnostic(diagnostics, blocker)
+            matches = {
+                "exit_code": expected_code, "name": name, "category": category,
+                "stage": "simulated_failure_injection", "hr": "80004005",
+                "blocker_fields": list(_RECOVERY_BLOCKER_FIELDS) if blocker else [],
+            }
+            line_ok = diagnostic == matches
+            case_passed = proc.returncode == expected_code and line_ok
+            observed_codes.add(proc.returncode)
+            all_passed &= case_passed
+            cases.append({
+                "name": name, "expected_exit_code": expected_code, "observed_exit_code": proc.returncode,
+                "diagnostic_line_matched": line_ok, "passed": case_passed,
+                "missing_blocker_fields": list(_RECOVERY_BLOCKER_FIELDS) if blocker and diagnostic is None else [],
+                "diagnostic": diagnostic,
+            })
+            continue
         match = NW_DIAGNOSTIC_LINE_RE.search(diagnostics)
         required_blocker_fields = (
             "win_build=",
@@ -1852,12 +1985,18 @@ def run_failure_recovery_checks(
     distinct_exit_codes = len(observed_codes) == len(FAILURE_RECOVERY_CASES)
     if not distinct_exit_codes:
         all_passed = False
-    return {
+    result = {
         "passed": all_passed,
         "distinct_exit_codes": distinct_exit_codes,
         "observed_exit_codes": sorted(observed_codes),
         "cases": cases,
     }
+    if private_env is not None:
+        final_sha = sha256_file(_ordinary_build_path(exe_path, file=True))
+        if final_sha != initial_sha:
+            raise ValueError("Fresh failure-recovery executable changed during the private run")
+        result["pe_sha256"] = final_sha
+    return result
 
 
 BENCHMARK_CAPTURE_FILES = {
@@ -3542,6 +3681,11 @@ def run_build_checks_mode(repo_root: Path) -> tuple[int, dict[str, Any]]:
     execution and physical-evidence certification. It never claims a passing full baseline.
     """
     _code, report = run_full_mode(repo_root, gpu_fixtures_available=False)
+    return _finish_build_checks(report)
+
+
+def _finish_build_checks(report: dict[str, Any], *, defer_recovery: bool = False) -> tuple[int, dict[str, Any]]:
+    """The hosted child may finish its phase, never the final BuildChecks gate."""
     report["mode"] = "BuildChecks"
     concrete_failures = report.get("concrete_failures", [])
     required_check_names = (
@@ -3552,7 +3696,7 @@ def run_build_checks_mode(repo_root: Path) -> tuple[int, dict[str, Any]]:
         "msvc_ltcg_build",
         "clang_debug_symbols",
         "msvc_debug_symbols",
-        "failure_recovery",
+        *(() if defer_recovery else ("failure_recovery",)),
     )
     missing_required_checks = [
         name
@@ -3564,11 +3708,407 @@ def run_build_checks_mode(repo_root: Path) -> tuple[int, dict[str, Any]]:
         missing_required_checks.append("size_ledgers.contracts_valid")
     report["required_check_names"] = list(required_check_names)
     report["missing_required_checks"] = missing_required_checks
-    build_checks_passed = not concrete_failures and not missing_required_checks
-    report["build_checks_passed"] = build_checks_passed
+    phase_ok = not concrete_failures and not missing_required_checks
+    report["build_checks_passed"] = phase_ok and not defer_recovery
     report["full_baseline_passed"] = False
-    report["gate_status"] = "build_checks_passed" if build_checks_passed else "failed"
-    return (0 if build_checks_passed else 1), report
+    report["gate_status"] = (
+        "build_checks_ready_for_parent_recovery" if phase_ok and defer_recovery
+        else "build_checks_passed" if phase_ok else "failed"
+    )
+    return (0 if phase_ok else 1), report
+
+
+_BUILD_MEASUREMENTS = frozenset({
+    "closure.json", "size.json", "clang-repro.json", "msvc-repro.json",
+    "shader.json", "clang-pdb.json", "msvc-pdb.json",
+})
+_BUILD_CONTEXT_KEYS = frozenset({
+    "schema", "role", "source", "tree", "pin_sha256", "repository", "workflow_ref",
+    "job", "run", "attempt", "plan_id", "invocation_id", "dxc_path", "dxc_sha256", "dxc_version",
+})
+_DXC_PATH_ENV = "NW01_ENROLLED_DXC_PATH"
+_DXC_HASH_ENV = "NW01_ENROLLED_DXC_SHA256"
+
+
+def _ordinary_build_path(path: Path, *, file: bool = False) -> Path:
+    """Require explicit, unlinked custody for each component of a BuildChecks path."""
+    path = path.absolute()
+    if ".." in path.parts or (os.name == "nt" and (
+        path.is_reserved() or any(":" in part for part in path.parts[1:])
+    )):
+        raise ValueError("BuildChecks requires an ordinary path without aliases")
+    for candidate in (path, *path.parents):
+        info = candidate.lstat()
+        is_leaf_file = (candidate == path and file)
+        if (getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                or not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 if is_leaf_file
+                        else stat.S_ISDIR(info.st_mode))):
+            raise ValueError("BuildChecks requires ordinary, unlinked paths")
+    if path.resolve(strict=True) != path:
+        raise ValueError("BuildChecks paths must not redirect")
+    return path
+
+
+def _write_build_json(path: Path, report: dict[str, Any]) -> None:
+    _ordinary_build_path(path.parent)
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
+
+
+def _private_fixture(directory: Path, fixture: str, name: str) -> Path | None:
+    try:
+        return _ordinary_build_path(directory / "staging" / fixture / name, file=True)
+    except FileNotFoundError:
+        return None
+
+
+def _private_build_subprocess_options(environment: dict[str, str] | None, key: str) -> dict[str, Any]:
+    if environment is None:
+        return {}
+    tmp = str(_ordinary_build_path(Path(environment["TMPDIR"]) / key))
+    runtime = {name: value for name, value in environment.items() if name not in {_DXC_PATH_ENV, _DXC_HASH_ENV}}
+    return {"env": {**runtime, "TEMP": tmp, "TMP": tmp, "TMPDIR": tmp}, "cwd": tmp}
+
+
+def _require_enrolled_dxc_bytes(path: Path, expected_sha: str) -> Path:
+    if not path.is_absolute() or path.name.lower() != "dxc.exe":
+        raise ValueError("Invalid enrolled DXC executable")
+    try:
+        ordinary = _ordinary_build_path(path, file=True)
+        actual_sha = sha256_file(ordinary)
+    except (OSError, ValueError):
+        raise ValueError("Enrolled DXC executable is not an ordinary, available file") from None
+    if actual_sha != expected_sha:
+        raise ValueError("Enrolled DXC executable bytes changed")
+    return ordinary
+
+
+def _verify_enrolled_dxc(repo_root: Path, context: dict[str, Any], *, check_selection: bool = False) -> Path:
+    from size_ledger import load_dxc_reported_versions
+
+    path = _require_enrolled_dxc_bytes(Path(context["dxc_path"]), context["dxc_sha256"])
+    if context["dxc_version"] not in load_dxc_reported_versions(repo_root, load_pinned_dxc_version(repo_root)):
+        raise ValueError("Parent DXC binary identity is not in the exact repository allowlist")
+    if check_selection:
+        selected = find_dxc_executable()
+        if not selected or _require_enrolled_dxc_bytes(Path(selected), context["dxc_sha256"]) != path:
+            raise ValueError("Active DXC is not the executable enrolled by the parent")
+    return path
+
+
+def _private_dxc_configure_args(environment: dict[str, str] | None) -> list[str]:
+    if environment is None:
+        return []
+    dxc = _require_enrolled_dxc_bytes(Path(environment[_DXC_PATH_ENV]), environment[_DXC_HASH_ENV])
+    return [f"-DNW_DXC_EXECUTABLE:FILEPATH={dxc}"]
+
+
+def _private_build_environment(work: Path) -> dict[str, str]:
+    tmp = work / "tmp"
+    tmp.mkdir()
+    for role in ("clang-a", "clang-b", "msvc-a", "msvc-b", "clang-dev", "msvc-dev"):
+        (tmp / role).mkdir()
+    env = {key: value for key, value in os.environ.items() if key.upper() not in {
+        "CL", "_CL_", "LINK", "_LINK_", "CFLAGS", "CXXFLAGS", "LDFLAGS",
+        "CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER", _DXC_PATH_ENV, _DXC_HASH_ENV,
+        "GH_TOKEN", "GITHUB_TOKEN", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE",
+        "GITHUB_STEP_SUMMARY", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RESULTS_URL", "ACTIONS_RUNTIME_URL", "ACTIONS_CACHE_URL",
+    }}
+    return {**env, "TEMP": str(tmp), "TMP": str(tmp), "TMPDIR": str(tmp),
+            "PYTHONDONTWRITEBYTECODE": "1", "CCACHE_DISABLE": "1", "SCCACHE_DISABLE": "1"}
+
+
+def _build_cache_observations(
+    repo: Path, build: Path, toolchain: str, profile: str, cmake_version: str,
+) -> tuple[dict, str]:
+    cache_path = _ordinary_build_path(build / "CMakeCache.txt", file=True)
+    cache_bytes = cache_path.read_bytes()
+    cache_entries = re.findall(r"^(\w+):\w+=(.*)$", cache_bytes.decode("utf-8").replace("\r\n", "\n"), re.M)
+    cache = dict(cache_entries)
+    if len(cache_entries) != len(cache):
+        raise ValueError("Duplicate configured CMake cache key")
+    version_keys = tuple("CMAKE_CACHE_" + key + "_VERSION" for key in ("MAJOR", "MINOR", "PATCH"))
+    if (Path(cache["CMAKE_HOME_DIRECTORY"]).resolve(strict=True) != repo
+            or Path(cache["CMAKE_CACHEFILE_DIR"]).resolve(strict=True) != build
+            or cache.get("NW_ACTIVE_TOOLCHAIN_ID") != toolchain
+            or cache.get("NW_BUILD_PROFILE") != profile
+            or cache.get("NW_ENFORCE_PINNED_TOOLCHAIN") != "ON"
+            or cache.get("CMAKE_GENERATOR") != "Ninja"
+            or re.fullmatch(r"\d+\.\d+\.\d+", cmake_version) is None
+            or tuple(cache.get(key) for key in version_keys) != tuple(cmake_version.split("."))):
+        raise ValueError("Fresh CMake configuration does not bind the exact source, profile and pin gate")
+    # Toolchain files set cl/link as normal variables, not necessarily cache
+    # entries. The generated platform file names what Ninja actually uses.
+    platform_path = _ordinary_build_path(
+        build / "CMakeFiles" / cmake_version / "CMakeCXXCompiler.cmake", file=True,
+    )
+    platform_bytes = platform_path.read_bytes()
+    names = r"CMAKE_CXX_COMPILER|CMAKE_LINKER|CMAKE_CXX_COMPILER_LINKER"
+    generated = {}
+    for line in platform_bytes.decode("utf-8").splitlines():
+        if not re.match(rf"^\s*set\(\s*({names})(?=\s|\))", line, re.I):
+            continue
+        match = re.fullmatch(rf'set\(({names}) "([^"\\;$<>|&]*)"\)', line)
+        if match is None or match[1] in generated:
+            raise ValueError("Malformed generated CMake compiler/linker evidence")
+        generated[match[1]] = match[2]
+    expected_compiler, expected_linker = (
+        ("clang-cl.exe", "lld-link.exe") if toolchain == "clang-cl-lld" else ("cl.exe", "link.exe")
+    )
+    tools = {}
+    observed_dxc = ""
+    for key, name in (("CMAKE_CXX_COMPILER", expected_compiler), ("CMAKE_LINKER", expected_linker),
+                      ("CMAKE_MAKE_PROGRAM", "ninja.exe"), ("CMAKE_COMMAND", "cmake.exe"),
+                      ("NW_DXC_EXECUTABLE", "dxc.exe")):
+        candidate = Path(generated[key] if key in {"CMAKE_CXX_COMPILER", "CMAKE_LINKER"} else cache[key])
+        if not candidate.is_absolute():
+            raise ValueError(f"Fresh CMake did not record an absolute configured executable for {key}")
+        tool = candidate.resolve(strict=True)
+        if tool.name.lower() != name or not tool.is_file():
+            raise ValueError(f"Unexpected configured executable for {key}")
+        if key in generated and key in cache and tool != Path(cache[key]).resolve(strict=True):
+            raise ValueError(f"Conflicting configured and generated executable for {key}")
+        if key == "CMAKE_LINKER" and generated.get("CMAKE_CXX_COMPILER_LINKER"):
+            if tool != Path(generated["CMAKE_CXX_COMPILER_LINKER"]).resolve(strict=True):
+                raise ValueError("Conflicting generated CMake linker identities")
+        tools[key] = {"executable": name, "sha256": sha256_file(tool)}
+        if key == "NW_DXC_EXECUTABLE":
+            observed_dxc = str(tool)
+    return {"cache_sha256": hashlib.sha256(cache_bytes).hexdigest(),
+            "compiler_metadata_sha256": hashlib.sha256(platform_bytes).hexdigest(),
+            "toolchain": toolchain, "profile": profile, "tools": tools}, observed_dxc
+
+
+def _parse_dxc_binary_identity(stdout: str, stderr: str, allowed: frozenset[str]) -> str:
+    from ci.nw01_build_checks_evidence import parse_dxc_binary_identity
+
+    return parse_dxc_binary_identity(stdout, stderr, allowed)
+
+
+def _measure_private_fixtures(
+    repo: Path, work: Path, measurements: Path, report: dict, repro_fixtures: dict,
+    environment: dict[str, str], context: dict[str, Any],
+) -> None:
+    from size_ledger import load_dxc_reported_versions
+
+    inventory = json.loads((repo / "benchmarks/dependency-inventory.v1.json").read_text(encoding="utf-8"))
+    hlsl = (repo / "shaders/compute_fixture.hlsl").read_bytes()
+    pins = load_toolchain_pins(repo)
+    pinned_dxc = pins["dxc"]
+    allowed_dxc = load_dxc_reported_versions(repo, pinned_dxc)
+    violations = check_hlsl_source_constraints(hlsl.decode("utf-8"))
+    if violations:
+        raise ValueError("Offline HLSL constraints failed: " + "; ".join(violations))
+    release_roots = {"clang-a": "clang-cl-lld", "clang-b": "clang-cl-lld",
+                     "msvc-a": "msvc-ltcg", "msvc-b": "msvc-ltcg"}
+    debug_roots = {"clang-dev": "clang-cl-lld", "msvc-dev": "msvc-ltcg"}
+    observations, size_rows, closure_rows, cache_rows = {}, [], [], {}
+    enrolled_path = _require_enrolled_dxc_bytes(Path(context["dxc_path"]), context["dxc_sha256"])
+    for name, toolchain in {**release_roots, **debug_roots}.items():
+        build = work / name
+        cache_rows[name], dxc = _build_cache_observations(
+            repo, build, toolchain, "release" if name in release_roots else "dev", pins["cmake"],
+        )
+        dxc_path = Path(dxc)
+        dxc_tool = cache_rows[name]["tools"]["NW_DXC_EXECUTABLE"]
+        if dxc_path != enrolled_path or dxc_tool["sha256"] != context["dxc_sha256"]:
+            raise ValueError("Configured DXC differs from the enrolled executable path or bytes")
+        if cache_rows[name]["tools"] != cache_rows[name.split("-")[0] + "-a"]["tools"]:
+            raise ValueError("A/B or dev configurations disagree on configured tool bytes")
+        if name in debug_roots:
+            continue
+        version_query = subprocess.run(
+            [dxc, "--version"], check=True, capture_output=True, text=True, timeout=30,
+            **_private_build_subprocess_options(environment, name),
+        )
+        _require_enrolled_dxc_bytes(dxc_path, context["dxc_sha256"])
+        measured_version = _parse_dxc_binary_identity(version_query.stdout, version_query.stderr, allowed_dxc)
+        if measured_version != context["dxc_version"]:
+            raise ValueError("Reported DXC binary identity differs from parent enrollment")
+        dxil_path = _ordinary_build_path(build / "shaders" / "compute_fixture.dxil", file=True)
+        dxil = dxil_path.read_bytes()
+        validated = validate_dxil_container(dxil, allow_test_container=False)
+        observations[name] = {"sha256": validated["sha256"], "size_bytes": validated["size_bytes"],
+                              "measured_dxc_version": measured_version}
+        if observations[name] != observations["clang-a"]:
+            raise ValueError("Fresh A/B and cross-toolchain DXIL payloads do not match")
+        for exe_name, fixture_id in DEBUG_FIXTURE_IDS.items():
+            binary = _private_fixture(build, fixture_id, exe_name)
+            if binary is None:
+                raise ValueError(f"Required fresh isolated {name}/{fixture_id} fixture is missing")
+            raw = binary.read_bytes()
+            pe = parse_pe64_sections_and_imports(raw)
+            closure = measure_nw01_release_closure(repo, binary, fixture_id, raw, pe, inventory)
+            if (closure["sha256"], closure["size_bytes"]) != repro_fixtures[(name, fixture_id)]:
+                raise ValueError(f"Fresh {name}/{fixture_id} fixture changed after reproducibility measurement")
+            closure_rows.append({"build": name, "toolchain": toolchain, **closure})
+            compute_fixture = fixture_id == "compute_shader"
+            if compute_fixture and dxil not in raw:
+                raise ValueError(f"Fresh {name} compute fixture does not embed its own DXIL bytes")
+            if name.endswith("-a"):
+                size = measure_nw01_build_size(
+                    closure, pe, inventory,
+                    dxil_sha256=validated["sha256"] if compute_fixture else None,
+                    dxil_bytes=len(dxil) if compute_fixture else None,
+                )
+                size_rows.append({"build": name, "toolchain": toolchain, **size})
+
+    shader = {"passed": True, "hlsl_constraints_passed": True, "dxc_version_matches_pin": True,
+              "pinned_dxc_version": pinned_dxc, "hlsl_sha256": hashlib.sha256(hlsl).hexdigest(),
+              "hlsl_source_bytes": len(hlsl), "observations": observations, "build_caches": cache_rows}
+    _write_build_json(measurements / "shader.json", shader)
+    _write_build_json(measurements / "closure.json", {"passed": True, "release_fixtures": closure_rows})
+    _write_build_json(measurements / "size.json", {
+        "contracts_valid": True, "physical_fixture_execution_verified": False, "release_fixtures": size_rows,
+    })
+    report["checks"].update(
+        offline_shader={"passed": True, "recorded_to": "measurements/shader.json"},
+        dependency_closures={"passed": True, "measured_fixture_count": len(closure_rows)},
+        size_ledgers={"contracts_valid": True, "comparison_verified": False, "passed": False,
+                      "recorded_to": "measurements/size.json"},
+    )
+
+
+def _run_private_build_checks(
+    repo_root: Path, work: Path, measurements: Path, context: dict[str, Any],
+) -> dict[str, Any]:
+    report = {"checks": {}, "concrete_failures": [], "missing_prerequisites": [],
+              "physical_fixture_execution_verified": False}
+    if platform.system() != "Windows" or platform.machine().lower() not in {"amd64", "x86_64"}:
+        report["missing_prerequisites"].append("Private hosted BuildChecks requires Windows x64")
+        return report
+    checks = report["checks"]
+    env = _private_build_environment(work)
+    repro_fixtures = {}
+    stage = "dxc_enrollment"
+    try:
+        dxc = _verify_enrolled_dxc(repo_root, context, check_selection=True)
+        env.update({_DXC_PATH_ENV: str(dxc), _DXC_HASH_ENV: context["dxc_sha256"]})
+        stage = "schemas"
+        schema = validate_all_repository_artifacts(repo_root)
+        read_only_size_comparison_report(repo_root)  # structure only, never current measurement
+        checks["schemas"] = {"passed": True, "validated_count": schema["validated_count"]}
+        for tool, toolchain, build, build_check, pdb_check in (
+            ("clang", "clang-cl-lld", build_and_compare_two_clean_directories,
+             "reproducibility_build", "clang_debug_symbols"),
+            ("msvc", "msvc-ltcg", build_and_compare_two_msvc_clean_directories,
+             "msvc_ltcg_build", "msvc_debug_symbols"),
+        ):
+            stage = build_check
+            repro = build(repo_root, work / f"{tool}-a", work / f"{tool}-b",
+                          measurements / f"{tool}-repro.json", private_env=env)
+            checks[stage] = {"passed": repro["all_artifacts_match"], "recorded_to": f"measurements/{tool}-repro.json"}
+            if checks[stage]["passed"] is not True:
+                report["concrete_failures"].append(stage)
+                continue
+            for row in repro["artifacts"]:
+                for copy in ("a", "b"):
+                    repro_fixtures[(f"{tool}-{copy}", row["fixture_id"])] = (
+                        row[f"sha256_{copy}"], row[f"size_bytes_{copy}"],
+                    )
+            stage = pdb_check
+            symbols = build_and_verify_debug_symbols(repo_root, toolchain, work / f"{tool}-dev", private_env=env)
+            symbols = {k: v for k, v in symbols.items() if k not in {"output_dir", "binary_dir"}}
+            _write_build_json(measurements / f"{tool}-pdb.json", symbols)
+            checks[stage] = {"passed": symbols["verified"], "recorded_to": f"measurements/{tool}-pdb.json"}
+            if checks[stage]["passed"] is not True:
+                report["concrete_failures"].append(stage)
+        if report["concrete_failures"]:
+            return report
+        stage = "fresh_fixture_measurements"
+        _measure_private_fixtures(repo_root, work, measurements, report, repro_fixtures, env, context)
+    except Exception as exc:
+        checks[stage] = {"passed": False, "reason": "Private BuildChecks operation failed",
+                         "failure_type": type(exc).__name__}
+        report["concrete_failures"].append(stage)
+    return report
+
+
+def _read_build_context(path: Path) -> tuple[dict[str, Any], str]:
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate BuildChecks context key")
+        return result
+
+    raw = path.read_bytes()
+    if not 0 < len(raw) <= 8192:
+        raise ValueError("BuildChecks context exceeds its size bound")
+    value = json.loads(raw, object_pairs_hook=unique)
+    if (not isinstance(value, dict) or set(value) != _BUILD_CONTEXT_KEYS
+            or type(value["schema"]) is not int or value["schema"] != 1
+            or value["role"] != "BuildChecks"):
+        raise ValueError("Invalid closed BuildChecks context")
+    for key, length in (("source", 40), ("tree", 40), ("pin_sha256", 64),
+                        ("plan_id", 64), ("invocation_id", 32), ("dxc_sha256", 64)):
+        if not isinstance(value[key], str) or re.fullmatch(r"[0-9a-f]{%d}" % length, value[key]) is None:
+            raise ValueError(f"Malformed BuildChecks {key}")
+    for key in ("run", "attempt"):
+        if type(value[key]) is not int or not 0 < value[key] < 1 << 64:
+            raise ValueError(f"Malformed BuildChecks {key}")
+    for key in ("repository", "workflow_ref", "job"):
+        if not isinstance(value[key], str) or re.fullmatch(r"[A-Za-z0-9_./@-]{1,512}", value[key]) is None:
+            raise ValueError(f"Malformed BuildChecks {key}")
+    if (not isinstance(value["dxc_path"], str) or re.search(r"[\x00-\x1f]", value["dxc_path"])
+            or not Path(value["dxc_path"]).is_absolute() or not isinstance(value["dxc_version"], str)
+            or re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", value["dxc_version"]) is None):
+        raise ValueError("Malformed BuildChecks DXC enrollment")
+    return value, hashlib.sha256(raw).hexdigest()
+
+
+def _verify_build_context(repo_root: Path, context: dict[str, Any]) -> None:
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(repo_root), *args], check=True, capture_output=True,
+            text=True, timeout=30,
+        ).stdout.strip()
+
+    manifest = _ordinary_build_path(repo_root / "benchmarks/toolchain-manifest.v1.json", file=True)
+    if (git("rev-parse", "HEAD") != context["source"] or git("rev-parse", "HEAD^{tree}") != context["tree"]
+            or sha256_file(manifest) != context["pin_sha256"]
+            or git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+            or any(line[:1] != "H" for line in git("ls-files", "-v").splitlines())):
+        raise ValueError("BuildChecks source commit, tree, manifest pin or clean checkout does not match expected context")
+
+
+def run_build_checks_invocation(
+    repo_root: Path, invocation_root: Path, expected_context: Path, summary_path: Path,
+) -> tuple[int, dict[str, Any]]:
+    """Run one hosted invocation against an independently issued context, never the legacy writer."""
+    repo = _ordinary_build_path(repo_root)
+    root = _ordinary_build_path(invocation_root)
+    expected = _ordinary_build_path(expected_context, file=True)
+    if (root.is_relative_to(repo) or repo.is_relative_to(root) or expected.parent != root.parent
+            or expected.is_relative_to(repo) or summary_path.absolute() != root / "build-checks.json"
+            or any(root.iterdir())):
+        raise ValueError("BuildChecks requires an empty private root, a separate sibling context and the exact summary path")
+    context, context_sha = _read_build_context(expected)
+    _verify_build_context(repo, context)
+    _verify_enrolled_dxc(repo, context)
+    work, measurements = root / "work", root / "measurements"
+    work.mkdir()   # Exclusive ownership: a second invocation cannot reuse this root.
+    measurements.mkdir()
+    report = _run_private_build_checks(repo, work, measurements, context)
+    _verify_build_context(repo, context)
+    _verify_enrolled_dxc(repo, context)
+    if sha256_file(_ordinary_build_path(expected, file=True)) != context_sha:
+        raise ValueError("BuildChecks expected context changed during the invocation")
+    if "failure_recovery" in report["checks"]:
+        raise ValueError("Child may not claim parent failure recovery")
+    code, report = _finish_build_checks(report, defer_recovery=True)
+    members = {path.name: path for path in measurements.iterdir()}
+    if set(members) - _BUILD_MEASUREMENTS or (code == 0 and set(members) != _BUILD_MEASUREMENTS):
+        raise ValueError("Unexpected or missing BuildChecks measurement member")
+    report.update(source_commit=context["source"],
+                  invocation_context={key: value for key, value in context.items() if key != "dxc_path"},
+                  expected_context_sha256=context_sha,
+                  observed_member_sha256={
+                      f"measurements/{name}": sha256_file(_ordinary_build_path(path, file=True))
+                      for name, path in sorted(members.items())
+                  })
+    _write_build_json(summary_path, report)
+    return code, report
 
 
 def _write_contracts_summary(repo_root: Path, destination: Path, text: str) -> None:
@@ -3601,6 +4141,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--binary-dir", type=Path, default=None)
+    parser.add_argument("--invocation-root", type=Path, default=None)
+    parser.add_argument("--expected-context", type=Path, default=None)
     parser.add_argument(
         "--evidence-dir",
         type=Path,
@@ -3634,6 +4176,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.invocation_root is not None or args.expected_context is not None:
+            if (args.mode != "BuildChecks" or args.invocation_root is None or args.expected_context is None
+                    or args.summary_json is None or args.record_benchmark is not None
+                    or args.binary_dir is not None or args.evidence_dir is not None
+                    or any(getattr(args, name) is not None for name in (
+                        "os_build", "gpu_model", "nvidia_driver_version", "cpu_model",
+                        "gpu_architecture", "wddm_driver_version", "windows_power_plan",
+                        "nvidia_power_management_mode", "pcie_power_management", "refresh_hz",
+                        "driver_shader_cache_state", "os_file_cache_state",
+                    ))):
+                raise ValueError("Private invocation is BuildChecks-only and requires exact context and output arguments")
+            code, summary = run_build_checks_invocation(
+                args.repo_root, args.invocation_root, args.expected_context, args.summary_json,
+            )
+            print(json.dumps(summary, indent=2))
+            return code
         if args.mode == "ContractsOnly" and args.record_benchmark is not None:
             raise ValueError("ContractsOnly cannot be combined with --record-benchmark")
         sys_env: dict[str, str] = {}
