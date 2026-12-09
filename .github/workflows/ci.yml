@@ -3124,6 +3124,20 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
+    - name: Qualify NW160 childless job owner
+      if: >-
+        github.event_name == 'pull_request' && github.event.action != 'labeled' &&
+        github.repository == 'Bateriusz/nodewerk' && github.event.pull_request.number == 163 &&
+        github.event.pull_request.head.repo.full_name == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.head.ref == 'dot/nw160-portable-tap-contract' &&
+        github.event.pull_request.base.ref == 'main'
+      timeout-minutes: 5
+      shell: pwsh
+      run: |
+        python tools/ci/product_plan.py check
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python -I -B tools/nw11/hosted_supervisor/qualify_job.py
+        exit $LASTEXITCODE
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-native-proofs
       id: receipt
