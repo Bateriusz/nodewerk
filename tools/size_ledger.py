@@ -590,6 +590,7 @@ def _set_toolchain_unverified(
     eval_entry["pdb_debugging_verified"] = False
     eval_entry["fixture_execution_verified"] = False
     eval_entry["verification_status"] = "unverified"
+    eval_entry["deployment_closure_identical"] = False
 
     if repo_root is not None:
         tid = eval_entry.get("toolchain_id")
@@ -633,29 +634,15 @@ def _set_toolchain_unverified(
 
 
 def _derive_toolchain_evidence_text(toolchain_manifest: dict[str, Any]) -> None:
-    """Refresh the selected toolchain and human-readable evidence from recorded state.
-
-    Selection is measurement-driven: among toolchains whose verification is complete and whose
-    three fixture byte counts are recorded, the smaller aggregate distributed footprint is
-    selected (ties retain the eligible current selection). If only one toolchain is verified it
-    is selected instead of leaving an unverified default in place. Rationale text is always
-    derived from the recorded byte counts and evidence flags rather than from a fixed compiler
-    preference.
-    """
+    """Refresh human-readable measurement evidence without changing the selected pins."""
     entries = {t["toolchain_id"]: t for t in toolchain_manifest.get("evaluated_toolchains", [])}
     if not entries:
         return
 
-    winner_id = _select_measured_toolchain(toolchain_manifest)
-    if winner_id is not None:
-        _apply_selected_toolchain_pin(toolchain_manifest, winner_id)
-    else:
-        current_selected_id = toolchain_manifest.get("selected_toolchain", {}).get("toolchain_id")
-        if current_selected_id not in entries:
-            _apply_selected_toolchain_pin(toolchain_manifest, next(iter(entries)))
-        else:
-            for t in toolchain_manifest.get("evaluated_toolchains", []):
-                t["status"] = "selected" if t["toolchain_id"] == current_selected_id else "retained_alternative"
+    # Recording measurements must never change authored build selection.
+    current_selected_id = toolchain_manifest.get("selected_toolchain", {}).get("toolchain_id")
+    if current_selected_id not in entries:
+        raise SizeLedgerError("Unknown selected toolchain; explicit reviewed selection is required")
 
     selected_id = toolchain_manifest.get("selected_toolchain", {}).get("toolchain_id")
     selected = entries.get(selected_id)
@@ -700,6 +687,11 @@ def _derive_toolchain_evidence_text(toolchain_manifest: dict[str, Any]) -> None:
                 ordering_clause = (
                     f"{selected_id} has the smaller aggregate distributed footprint "
                     f"({selected_total} B vs {other_total} B across the three fixtures; per-fixture smaller toolchain: {per_fixture_winners})"
+                )
+            elif selected_total > other_total:
+                ordering_clause = (
+                    f"{other_label} has the smaller aggregate distributed footprint "
+                    f"({other_total} B vs {selected_total} B); explicit reviewed selection is required"
                 )
             else:
                 ordering_clause = (
@@ -754,12 +746,9 @@ def _derive_toolchain_evidence_text(toolchain_manifest: dict[str, Any]) -> None:
         )
     else:
         pin["selection_rationale"] = (
-            f"Selected {selected_name} + {selected_linker} with ThinLTO (-flto=thin, /O1 /Os /Gw /Gy /GF "
-            "/OPT:REF /OPT:ICF=4) as the primary toolchain configuration paired against "
-            f"{other_label} across identical empty_player, clear_present, and compute_shader fixtures. "
-            "Both toolchains share identical Windows 11 inbox DLL import closures, CodeView PDB symbol "
-            "support, and /Brepro deterministic linking; exact PE byte counts remain null (unverified) "
-            "until compiled on a Windows 11 x64 toolchain host."
+            f"Retain {selected_name} + {selected_linker} as the provisional existing selection "
+            f"paired against {other_label}. Current PE byte counts, closure, PDB and "
+            "reproducibility remain unverified until measured on the pinned Windows toolchain."
         )
 
     if selected_pdb and other_pdb:
@@ -902,6 +891,16 @@ def record_release_ledgers(
     for fixture_id, exe_name, ledger_name, manifest_field, dxil_bytes in specs:
         exe_path = resolve_fixture_executable(binary_dir, fixture_id, exe_name)
         ledger_path = repo_root / "benchmarks" / "ledgers" / ledger_name
+        if ledger_path.exists():
+            row = json.loads(ledger_path.read_text(encoding="utf-8"))
+            if (
+                row.get("fixture_id") != fixture_id
+                or row.get("toolchain_id") != toolchain_id
+                or row.get("build_profile") != "release"
+                or any(row.get(field) != eval_entry.get(field)
+                       for field in ("compiler_version", "linker_version"))
+            ):
+                raise SizeLedgerError(f"{ledger_name}: release ledger identity does not match current pins")
         if exe_path is not None and ledger_path.exists():
             ready_by_fixture[fixture_id] = (
                 exe_path,
@@ -974,6 +973,7 @@ def record_release_ledgers(
         eval_entry["pdb_debugging_verified"] = True
         eval_entry["fixture_execution_verified"] = True
         eval_entry["verification_status"] = "verified"
+        eval_entry["deployment_closure_identical"] = True
     else:
         eval_entry["fixture_execution_verified"] = bool(fixture_execution_verified is True)
         _set_toolchain_unverified(
@@ -1193,7 +1193,7 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
         msvc_imports = sorted(
             {canonical_inbox_dll(imp["dll_name"]) for imp in msvc_ledger["imports"]}
         )
-        if clang_imports != msvc_imports:
+        if both_measured and clang_imports != msvc_imports:
             raise SizeLedgerError(
                 f"Import closure mismatch between clang-cl-lld ({clang_imports}) and msvc-ltcg ({msvc_imports}) on {fixture_id}"
             )
@@ -1224,7 +1224,7 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
                 "smaller_toolchain": smaller_on_fixture,
                 "clang_cl_text_raw_bytes": clang_text,
                 "msvc_ltcg_text_raw_bytes": msvc_text,
-                "identical_import_closure": True,
+                "identical_import_closure": both_measured and clang_imports == msvc_imports,
                 "imports": clang_imports,
             }
         )

@@ -1391,7 +1391,12 @@ def load_selected_toolchain_artifact_hashes(
             continue
         if ledger.get("toolchain_id") != selected_toolchain:
             continue
+        pin = toolchain_data["selected_toolchain"]
+        if any(ledger.get(field) != pin[field] for field in ("compiler_version", "linker_version")):
+            continue
         fixture_id = str(ledger.get("fixture_id"))
+        if fixture_id in hashes:
+            return selected_toolchain, {}
         for component in ledger.get("distributed_components", []):
             if (
                 component.get("category") == "executable"
@@ -1490,6 +1495,11 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
                 f"(cpu_model={cpu_model!r})"
             )
             continue
+        active = json.loads((repo_root / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+        pin = active["selected_toolchain"]
+        actual = (data.get("environment_metadata") or {}).get("toolchain") or {}
+        if any(actual.get(field) != pin[field] for field in ("toolchain_id", "compiler_version", "linker_version")):
+            unmet_requirements.append(f"Hardware baseline '{tier}' does not match current compiler/linker pins")
         provenance = data.get("artifact_provenance") or {}
         if provenance.get("source") != "recorded_ledger_artifact_hash":
             unmet_requirements.append(
@@ -1964,7 +1974,10 @@ def resolve_artifact_provenance(
             ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
             if ledger.get("verification_status") != "verified":
                 continue
-            if ledger.get("toolchain_id") != selected_toolchain:
+            if ledger.get("toolchain_id") != selected_toolchain or ledger.get("build_profile") != "release":
+                continue
+            pin = toolchain_manifest["selected_toolchain"]
+            if any(ledger.get(field) != pin[field] for field in ("compiler_version", "linker_version")):
                 continue
             fixture_id = str(ledger.get("fixture_id"))
             if fixture_id not in ledger_matches:

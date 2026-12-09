@@ -36,13 +36,15 @@ def test_windows_harness_keeps_runtime_pins_in_existing_toolchain_manifest() -> 
     assert "{msvc_toolset_major_minor}" in components
     assert "{windows_sdk_build}" in components
     sources_text = read("tools/nw01/toolchain-sources.json")
-    assert "14.40.33807" not in sources_text
+    assert sources["visual_studio"]["msvc_toolset_package"] == "14.44.35207"
     assert "Windows11SDK.26100" not in sources_text
     assert str(manifest["pinned_dependencies"]["windows_sdk_version"]) not in sources_text
-    for key in ("cmake", "ninja", "llvm", "dxc"):
+    for key in ("cmake", "ninja", "dxc"):
         assert len(sources[key]["sha256"]) == 64
-    assert sources["visual_studio"]["bootstrapper_authenticode_subject_contains"]
-    assert "bootstrapper_sha256" in sources["visual_studio"]
+    for key in ("clang_cl_sha256", "lld_link_sha256"):
+        assert len(sources["llvm"][key]) == 64
+    assert "bootstrapper_url" not in sources["visual_studio"]
+    assert "url_template" not in sources["llvm"]
 
     identities = json.loads(read("tools/nw01/tool-version-identities.json"))
     assert identities["dxc"]["1.8.2407"]["reported_versions"]
@@ -65,7 +67,9 @@ def test_visual_studio_component_templates_expand_to_manifest_pins() -> None:
         for entry in manifest["evaluated_toolchains"]
         if entry["toolchain_id"] == "msvc-ltcg"
     )
-    toolset = ".".join(str(msvc["linker_version"]).split(".")[:3])
+    toolset = sources["visual_studio"]["msvc_toolset_package"]
+    assert msvc["compiler_version"] == "19.44.35230"
+    assert msvc["linker_version"] == "14.44.35230.0"
     major_minor = ".".join(toolset.split(".")[:2])
     sdk_build = str(manifest["pinned_dependencies"]["windows_sdk_version"]).split(".")[2]
     components = [
@@ -75,9 +79,9 @@ def test_visual_studio_component_templates_expand_to_manifest_pins() -> None:
         .replace("{windows_sdk_build}", sdk_build)
         for component in sources["visual_studio"]["components"]
     ]
-    assert f"Microsoft.VisualStudio.Component.VC.{major_minor}.17.10.x86.x64" in components
+    assert f"Microsoft.VisualStudio.Component.VC.{major_minor}.17.14.x86.x64" in components
     assert f"Microsoft.VisualStudio.Component.Windows11SDK.{sdk_build}" in components
-    assert toolset == "14.40.33821"
+    assert toolset == "14.44.35207"
 
 
 def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallback() -> None:
@@ -97,7 +101,7 @@ def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallbac
     assert "runner-provided fallback" in module
     assert "checksum" in bootstrap.lower() or "sha256" in bootstrap.lower()
     assert "Invoke-NwDownloadWithFallback" in bootstrap
-    assert "Assert-NwAuthenticodeSignature" in bootstrap
+    assert "Assert-NwAuthenticodeSignature" not in bootstrap
     assert "Assert-NwExactToolVersion" in bootstrap
     assert "Invoke-NwDownloadWithFallback" in module
     assert "tool-version-identities.json" in module
@@ -106,8 +110,8 @@ def test_bootstrap_is_exact_version_fail_closed_and_has_bounded_delivery_fallbac
     assert "responseended" in module
     assert "UnknownError" not in module
     assert "Assert-NwMsvcSelectedExecutables" in module
-    assert "is outside required MSVC family" in module
-    assert 'VcVarsVersion = $contract.MsvcToolsetMajorMinor' in module
+    assert "does not match exact MSVC package" in module
+    assert 'VcVarsVersion = $contract.MsvcToolsetVersion' in module
 
 
 def test_ci_consumes_shared_harness_and_exercises_idempotence() -> None:
@@ -690,7 +694,7 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
     # Exercise the real activated toolchain rather than trying to override
     # Get-Command from global scope (module command resolution has its own
     # session state). The verified host intentionally has VCToolsVersion
-    # 14.40.33807 while cl/link report ...33821 file versions.
+    # 14.44.35207 while cl/link report ...35230 file versions.
     exact_script = textwrap.dedent(
         f"""
         Import-Module {ps_quote(module)} -Force
@@ -742,7 +746,7 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
         $threw = $false
         try {{
             Assert-NwMsvcSelectedExecutables `
-                -MsvcCompilerVersion '19.40.33822' `
+                -MsvcCompilerVersion '19.44.35231' `
                 -MsvcLinkerVersion $entered.Contract.MsvcLinkerVersion
         }} catch {{
             $threw = $true
@@ -753,11 +757,11 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
     )
     proc = run_pwsh_command(wrong_version_script)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "expected exact 19.40.33822" in (proc.stdout + proc.stderr)
+    assert "expected exact 19.44.35231" in (proc.stdout + proc.stderr)
 
     # Ownership is independently fail-closed: changing VCToolsInstallDir to an
     # unrelated directory must make the same active cl/link unacceptable.
-    fake_tools = tmp_path / "VC" / "Tools" / "MSVC" / "14.40.99999"
+    fake_tools = tmp_path / "VC" / "Tools" / "MSVC" / "14.44.99999"
     fake_tools.mkdir(parents=True)
     wrong_owner_script = textwrap.dedent(
         f"""
@@ -825,19 +829,18 @@ def test_visual_studio_selection_derives_versions_and_components_from_manifest(t
     proc = run_pwsh_command(command)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     selection = json.loads(proc.stdout.strip().splitlines()[-1])
-    # vcvars selects the MSVC package family. Exactness is enforced by the
-    # active cl.exe/link.exe file versions, not by the package-directory patch.
-    assert selection["VcVars"] == "14.40"
+    # Package identity is distinct from the compiler/linker file versions.
+    assert selection["VcVars"] == "14.44.35207"
     assert selection["Fallback"] == ""
     assert selection["Sdk"] == "10.0.26100.0"
     components = "\n".join(selection["Components"])
-    assert "Microsoft.VisualStudio.Component.VC.14.40.17.10.x86.x64" in components
+    assert "Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64" in components
     assert "Microsoft.VisualStudio.Component.Windows11SDK.26100" in components
 
     # A divergent literal component must be rejected rather than overriding the
     # authoritative manifest.
     sources = json.loads(sources_path.read_text(encoding="utf-8"))
-    sources["visual_studio"]["components"][1] = "Microsoft.VisualStudio.Component.VC.14.39.17.10.x86.x64"
+    sources["visual_studio"]["components"][0] = "Microsoft.VisualStudio.Component.VC.14.43.17.13.x86.x64"
     sources_path.write_text(json.dumps(sources, indent=2) + "\n", encoding="utf-8")
     proc = run_pwsh_command(command)
     assert proc.returncode != 0
@@ -985,7 +988,7 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
             Link = [string]$link
             ClExact = Test-NwExactVersion -Tool cl -Executable $cl -Expected $entered.Contract.MsvcCompilerVersion
             LinkExact = Test-NwExactVersion -Tool link -Executable $link -Expected $entered.Contract.MsvcLinkerVersion
-            ExpectedToolsetFamily = $entered.Contract.MsvcToolsetMajorMinor
+            ExpectedToolsetPackage = $entered.Contract.MsvcToolsetVersion
             ExpectedSdk = $entered.Contract.WindowsSdkVersion
         }} | ConvertTo-Json -Compress
         """
@@ -999,8 +1002,7 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
         assert actual == expected_tools or actual.startswith(expected_tools + os.sep)
     assert data["ClExact"] is True
     assert data["LinkExact"] is True
-    toolset_parts = data["Toolset"].rstrip("\\/").split(".")
-    assert ".".join(toolset_parts[:2]) == data["ExpectedToolsetFamily"]
+    assert data["Toolset"].rstrip("\\/") == data["ExpectedToolsetPackage"]
     # Visual Studio's package directory patch is not required to equal the
     # cl/link file-version patch. The exact binary checks above are authoritative.
     assert data["Sdk"].rstrip("\\/") == data["ExpectedSdk"]

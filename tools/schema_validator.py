@@ -534,6 +534,10 @@ def validate_semantic_invariants(instance: dict[str, Any], schema_name: str, doc
                         f"{doc_path}: unverified evaluated_toolchain '{tid}' must not have fixture_execution_verified=true"
                     )
             elif et_status == "verified":
+                if et.get("deployment_closure_identical") is not True:
+                    raise SchemaValidationError(
+                        f"{doc_path}: verified evaluated_toolchain '{tid}' must have deployment_closure_identical=true"
+                    )
                 if any(v is None for v in byte_fields):
                     raise SchemaValidationError(
                         f"{doc_path}: verified evaluated_toolchain '{tid}' must have non-null byte measurements"

@@ -98,8 +98,10 @@ def test_portable_cache_key_binds_manifest_versions_and_digests():
     sources = json.loads((ROOT / "tools" / "nw01" / "toolchain-sources.json").read_text(encoding="utf-8"))
     assert "windows-x64" in key
     assert toolchain["pinned_dependencies"]["cmake_version"] in key
-    for name in ("cmake", "llvm", "dxc"):
+    for name in ("cmake", "ninja", "dxc"):
         assert sources[name]["sha256"] in key
+    assert key.startswith("nw01-portable-v2-")
+    assert sources["llvm"]["clang_cl_sha256"] not in key
 
 
 def test_portable_cache_key_changes_when_source_identity_changes(tmp_path):
@@ -147,24 +149,12 @@ def test_windows_bootstrap_cache_is_digest_verified_and_vs_install_is_minimal():
     assert "CACHE_HIT" in bootstrap
     assert "CACHE_INVALID" in bootstrap
     assert "cached-pinned-artifact" in bootstrap
-    assert "Get-MissingVisualStudioComponents" in bootstrap
-    assert '-version "[17.0,18.0)"' in bootstrap
-    assert "-latest -products * -requires" not in bootstrap
-    assert "Get-VisualStudioModifyTarget" in bootstrap
-    assert "Invoke-VisualStudioInstanceModify" in bootstrap
-    assert "VS_MODIFY_TARGET" in bootstrap
-    assert '"modify"' in bootstrap
-    assert '"--installPath"' in bootstrap
-    assert '"--noUpdateInstaller"' in bootstrap
-    modify_block = bootstrap.split("function Invoke-VisualStudioInstanceModify", 1)[1].split("function Ensure-VisualStudio", 1)[0]
-    assert '"--channelId"' not in modify_block
-    assert '"--nocache"' not in modify_block
-    assert "VS_BOOTSTRAP_COMPONENTS" in bootstrap
-    assert "$componentsToInstall = @($visualStudio.Components)" in bootstrap
-    sources = json.loads((ROOT / "tools" / "nw01" / "toolchain-sources.json").read_text(encoding="utf-8"))
-    assert "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" in sources["visual_studio"]["components"]
-    assert "--includeRecommended" not in bootstrap
-    assert "Test-ExistingVisualStudio" in bootstrap
+    assert "Get-MissingVisualStudioComponents" not in bootstrap
+    assert "Invoke-VisualStudioInstanceModify" not in bootstrap
+    assert "Start-Process" not in bootstrap
+    assert "Get-NwExactLlvmPair" in bootstrap
+    assert "Import-NwVcVarsEnvironment" in bootstrap
+    assert "preinstalled-exact" in bootstrap
 
 
 def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():

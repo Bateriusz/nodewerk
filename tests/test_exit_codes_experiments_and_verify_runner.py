@@ -324,8 +324,8 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
 
     # CPU class is metadata only; the observed desktop GPU determines tier eligibility.
     evidence = check_evidence_completeness(REPO_ROOT)
-    assert evidence["complete"] is True
-    assert evidence["unmet_requirements"] == []
+    assert evidence["complete"] is False
+    assert evidence["unmet_requirements"]
 
     # Test active SDK-absence probing and CleanSystem recording in an isolated repo copy
     sim_repo = tmp_path / "repo"
@@ -353,8 +353,8 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     assert isinstance(full_summary["checks"]["offline_shader"]["passed"], bool)
     assert full_summary["checks"]["dependency_closures"]["passed"] is True
     assert full_summary["checks"]["size_ledgers"]["contracts_valid"] is True
-    assert full_summary["checks"]["size_ledgers"]["comparison_verified"] is True
-    assert full_summary["checks"]["size_ledgers"]["passed"] is True
+    assert full_summary["checks"]["size_ledgers"]["comparison_verified"] is False
+    assert full_summary["checks"]["size_ledgers"]["passed"] is False
     assert isinstance(full_summary["checks"]["fixture_validation"]["passed"], bool)
 
     # Simulate the state after a successful offline DXC build recorded by Full mode.
@@ -1745,7 +1745,7 @@ def test_evidence_status_summary_matches_actual_completeness() -> None:
         "verified" if evidence["complete"] else "unverified"
     )
     by_item = {item["item"]: item for item in status["required_measured_evidence"]}
-    assert by_item["desktop-rtx-50-series-baseline"]["status"] == "verified"
+    assert by_item["desktop-rtx-50-series-baseline"]["status"] == "unverified"
 
 
 def test_benchmark_capture_rejects_wrong_hardware_tier(

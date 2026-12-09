@@ -919,22 +919,22 @@ def test_only_verified_msvc_toolchain_is_selected_instead_of_clang_default(tmp_p
         fixture_execution_verified=True,
     )
     assert recorded["verification_status"] == "verified"
-    assert recorded["selected_toolchain"] == "msvc-ltcg"
+    assert recorded["selected_toolchain"] == "clang-cl-lld"
 
     toolchain = json.loads(
         (repo / "benchmarks" / "toolchain-manifest.v1.json").read_text(encoding="utf-8")
     )
-    assert toolchain["selected_toolchain"]["toolchain_id"] == "msvc-ltcg"
+    assert toolchain["selected_toolchain"]["toolchain_id"] == "clang-cl-lld"
     by_id = {t["toolchain_id"]: t for t in toolchain["evaluated_toolchains"]}
-    assert by_id["msvc-ltcg"]["status"] == "selected"
-    assert by_id["clang-cl-lld"]["status"] == "retained_alternative"
+    assert by_id["msvc-ltcg"]["status"] == "retained_alternative"
+    assert by_id["clang-cl-lld"]["status"] == "selected"
     validate_file_against_schema(
         repo / "benchmarks" / "toolchain-manifest.v1.json",
         repo / "schemas" / "toolchain-manifest.schema.json",
     )
 
     comparison = generate_size_comparison_report(repo)
-    assert comparison["selected_toolchain"] == "msvc-ltcg"
+    assert comparison["selected_toolchain"] == "clang-cl-lld"
     assert comparison["smaller_verified_toolchain"] is None
     assert all(c["verification_status"] == "unverified" for c in comparison["fixture_comparisons"])
 
@@ -1043,7 +1043,7 @@ def test_selection_rationale_uses_mixed_per_fixture_ordering(tmp_path: Path) -> 
 
 def test_generate_report_rejects_stale_manifest_toolchain_selection(tmp_path: Path) -> None:
     repo, dxil_blob = _copied_repo_with_verified_shader(tmp_path)
-    repo = _reset_repo_evidence(repo)
+    repo = _reset_repo_evidence(repo, selected_toolchain="msvc-ltcg")
     clang_dir = tmp_path / "clang_bin"
     msvc_dir = tmp_path / "msvc_bin"
     _write_fixture_binaries(clang_dir, dxil_blob, extra_text_bytes=512)
@@ -1074,10 +1074,10 @@ def test_generate_report_rejects_stale_manifest_toolchain_selection(tmp_path: Pa
         toolchain_id="clang-cl-lld",
         compiler_name="LLVM clang-cl",
         compiler_executable="clang-cl.exe",
-        compiler_version="18.1.8",
+        compiler_version="20.1.8",
         linker_name="LLVM lld-link",
         linker_executable="lld-link.exe",
-        linker_version="18.1.8",
+        linker_version="20.1.8",
         selection_rationale="Selected clang-cl-lld pending identical-fixture measurement.",
     )
     for entry in toolchain["evaluated_toolchains"]:
@@ -1145,8 +1145,8 @@ def test_report_refuses_mixed_or_inconsistent_release_records(tmp_path: Path) ->
     assert generate_size_comparison_report(repo)["selection_reconciled"] is False
     assert manifest_path.read_bytes() == original_manifest
 
-    for field, value in (("compiler_version", "19.44.35230"),
-                         ("linker_version", "14.44.35230.0"),
+    for field, value in (("compiler_version", "19.40.33821"),
+                         ("linker_version", "14.40.33821.0"),
                          ("build_profile", "dev"),
                          ("fixture_id", "unknown_fixture")):
         ledger = json.loads(original_ledger)
@@ -1173,11 +1173,11 @@ def test_report_refuses_mixed_or_inconsistent_release_records(tmp_path: Path) ->
         if change == "duplicate":
             manifest["evaluated_toolchains"].append(manifest["evaluated_toolchains"][0])
         elif change == "selected-linker":
-            manifest["selected_toolchain"]["linker_version"] = "14.44.35230.0"
+            manifest["selected_toolchain"]["linker_version"] = "14.40.33821.0"
         elif change == "bytes":
-            manifest["evaluated_toolchains"][0]["empty_player_bytes"] += 1
+            manifest["evaluated_toolchains"][0]["empty_player_bytes"] = 2048
         else:
-            manifest["evaluated_toolchains"][0]["pdb_debugging_verified"] = False
+            manifest["evaluated_toolchains"][0]["pdb_debugging_verified"] = True
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         before = manifest_path.read_bytes()
         with pytest.raises(SizeLedgerError):

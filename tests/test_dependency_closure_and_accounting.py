@@ -290,10 +290,10 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     assert comparison["defer_minimum_size_claim_until_task"] == "NW-10"
     by_fixture = {c["fixture_id"]: c for c in comparison["fixture_comparisons"]}
     for fx in ("empty_player", "clear_present", "compute_shader"):
-        assert by_fixture[fx]["verification_status"] == "verified"
-        assert by_fixture[fx]["clang_cl_lld_bytes"] is not None
-        assert by_fixture[fx]["msvc_ltcg_bytes"] is not None
-        assert by_fixture[fx]["identical_import_closure"] is True
+        assert by_fixture[fx]["verification_status"] == "unverified"
+        assert by_fixture[fx]["clang_cl_lld_bytes"] is None
+        assert by_fixture[fx]["msvc_ltcg_bytes"] is None
+        assert by_fixture[fx]["identical_import_closure"] is False
 
     # Also test recording measured PE binaries into a copy of the ledgers and running comparison
     from schema_validator import validate_file_against_schema
