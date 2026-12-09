@@ -366,7 +366,11 @@ def test_size_ledger_rebuilds_sections_and_imports_from_inspected_pe(tmp_path: P
         ledger_copy,
     )
     template = json.loads(ledger_copy.read_text(encoding="utf-8"))
+    # Deliberately seed stale symbols in the private fixture; current tracked
+    # pending ledgers no longer claim old observed imports.
+    template["imports"][0]["symbols"] = ["stale_template_symbol"]
     template_symbols = template["imports"][0]["symbols"]
+    ledger_copy.write_text(json.dumps(template), encoding="utf-8")
 
     pe_path = tmp_path / "nw_empty_player.exe"
     pe_path.write_bytes(build_synthetic_pe64(["kernel32.dll"]))

@@ -438,7 +438,11 @@ jobs:
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $candidate = (git rev-parse HEAD).Trim()
-        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof --allow-over-256-kib
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
+        python tools/ci/profile_command.py tools/canonical_export_reproducibility.py --candidate $candidate --dxc $dxc --out build/nw11-common-proof @sizeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       if: fromJSON(needs.plan.outputs.plan).groups.canonical
     - name: Seal canonical payload
@@ -1327,13 +1331,17 @@ jobs:
           exit 1
         }
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
         python tools/ci/profile_command.py tools/nw10_proof.py `
           --output "$PWD/build/nw10-proof" `
           --report "$PWD/build/nw10-proof/report.json" `
           --canonical-player-template $canonicalTemplate `
           --player-template $template `
           --dxc $dxc `
-          --canonical-proof build/nw11-common-proof --reproducibility --allow-over-256-kib
+          --canonical-proof build/nw11-common-proof --reproducibility @sizeArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tools/nw10_intro.py `
           --output "$PWD/build/nw10-intro" `
@@ -1348,6 +1356,7 @@ jobs:
       run: |
         $proof = Get-Content "$PWD/build/nw10-proof/report.json" | ConvertFrom-Json
         $intro = Get-Content "$PWD/build/nw10-intro/report.json" | ConvertFrom-Json
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
         $candidates = @()
         if ($proof.success -eq $true) {
           $proofBytes = [int64]$proof.compact_candidate.selected_executable_bytes
@@ -1356,10 +1365,19 @@ jobs:
           Write-Host ("NW-10 proof compact bytes: " + $proofBytes)
           Write-Host ("NW-10 canonical decoder-off proof bytes: " + $canonicalProofBytes)
           if ($canonicalProofBytes -gt 262144) {
+            if (-not $ordinarySize) {
+              throw "Canonical decoder-off NW-07 proof exceeds the historical 262,144-byte proof tier: $canonicalProofBytes"
+            }
             Write-Warning "Canonical NW-07 size target not met (measurement only, not 256 KiB-qualified): $canonicalProofBytes bytes"
           }
         } else {
-          throw "Current ordinary CI requires an actual NW-10 canonical and compact candidate measurement"
+          if ($ordinarySize) {
+            throw "Current ordinary CI requires an actual NW-10 canonical and compact candidate measurement"
+          }
+          $proofBytes = [int64]$proof.measured_distribution_bytes
+          $canonicalProofBytes = $null
+          $candidates += $proofBytes
+          Write-Host ("NW-10 proof measured blocker bytes: " + $proofBytes)
         }
         $introBytes = [int64]$intro.compact_artifact.executable_bytes
         $canonicalIntroBytes = [int64]$intro.canonical_artifact.executable_bytes
@@ -1375,7 +1393,6 @@ jobs:
           proof_measured_bytes = $canonicalProofBytes
           proof_compact_candidate_bytes = $proofBytes
           proof_canonical_decoder_off_bytes = $canonicalProofBytes
-          canonical_proof_within_256_kib = ($canonicalProofBytes -le 262144)
           intro_compact_candidate_bytes = $introBytes
           intro_canonical_bytes = $canonicalIntroBytes
           minimum_validated_runnable_bytes = $null
@@ -1387,6 +1404,7 @@ jobs:
           blockers = @()
           universal_64k_claim = $false
         }
+        if ($ordinarySize) { $outcome["canonical_proof_within_256_kib"] = ($canonicalProofBytes -le 262144) }
         $outcome | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 "$PWD/build/nw10-windows-size-outcome.json"
       if: fromJSON(needs.plan.outputs.plan).groups.compact
     - name: Diagnose SDF package through generic PackagePlayer fixture
@@ -3196,9 +3214,13 @@ jobs:
     - name: Embed the same verified canonical package into every specialized executable
       shell: pwsh
       run: |
-        python tools/nw11_embed_production.py --proof build/nw11-common-proof --allow-over-256-kib --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        # Historical delivery executes the checked-out source's own CLI/size contract.
+        $ordinarySize = Select-String -LiteralPath ".github/workflows/ci.yml" -Pattern "--allow-over-256-kib" -SimpleMatch -Quiet
+        $sizeArgs = @()
+        if ($ordinarySize) { $sizeArgs += "--allow-over-256-kib" }
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        python tools/nw11_embed_production.py --proof build/nw11-common-proof --allow-over-256-kib --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
+        python tools/nw11_embed_production.py --proof build/nw11-common-proof @sizeArgs --executables build/nw11-artifacts/independent --commit "${{ fromJSON(needs.plan.outputs.plan).revision }}"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise headless common and fallback D3D12 commands on WARP
       run: python tools/nw11_warp_smoke.py --executables build/nw11-artifacts --output build/nw11-warp

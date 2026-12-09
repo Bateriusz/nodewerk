@@ -2262,6 +2262,10 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
         hardware["environment_metadata"]["cpu_model"] = (
             "AMD Ryzen 7 9800X3D 8-Core Processor"
         )
+        pin = toolchain["selected_toolchain"]
+        hardware["environment_metadata"]["toolchain"].update(
+            {key: pin[key] for key in ("toolchain_id", "compiler_version", "linker_version")}
+        )
         hardware["artifact_provenance"] = provenance
         hardware_path.write_text(
             json.dumps(hardware, indent=2) + "\n", encoding="utf-8"

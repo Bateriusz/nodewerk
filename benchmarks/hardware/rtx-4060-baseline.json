@@ -41,8 +41,8 @@
     "cache_conditions": {
       "driver_shader_cache_state": "unverified",
       "os_file_cache_state": "unverified",
-      "warmup_frames": 0,
-      "measured_frames": 1
+      "warmup_frames": null,
+      "measured_frames": null
     }
   },
   "captured_capabilities": {

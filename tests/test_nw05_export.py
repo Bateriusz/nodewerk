@@ -1718,6 +1718,7 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
 ) -> None:
     _build_root, template = _specialized_template_tree(tmp_path)
     calls: list[subprocess.CompletedProcess[str]] = []
+    real_run = subprocess.run
     monkeypatch.setattr(
         nw05_export.subprocess,
         "run",
@@ -1741,6 +1742,7 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
     original = cache.read_text(encoding="utf-8")
     foreign = tmp_path / "foreign-cl.exe"
     foreign.write_bytes(b"foreign")
+    monkeypatch.setattr(nw05_export.subprocess, "run", real_run)
     runner = _cmake_output_runner(calls)
     calls.clear()
 

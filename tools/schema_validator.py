@@ -219,12 +219,21 @@ def validate_semantic_invariants(instance: dict[str, Any], schema_name: str, doc
                 raise SchemaValidationError(
                     f"{doc_path}: verified benchmark requires measured refresh_hz"
                 )
+            if resolution.get("presentation_mode") not in ("windowed_swapchain", "borderless_fullscreen"):
+                raise SchemaValidationError(
+                    f"{doc_path}: verified benchmark requires measured presentation_mode"
+                )
             cache = env.get("cache_conditions", {})
             if cache.get("driver_shader_cache_state") == "unverified" or cache.get(
                 "os_file_cache_state"
             ) == "unverified":
                 raise SchemaValidationError(
                     f"{doc_path}: verified benchmark requires measured cache conditions"
+                )
+            if (type(cache.get("warmup_frames")) is not int or cache["warmup_frames"] < 0
+                    or type(cache.get("measured_frames")) is not int or cache["measured_frames"] < 1):
+                raise SchemaValidationError(
+                    f"{doc_path}: verified benchmark requires measured cache frame counts"
                 )
             provenance = instance.get("artifact_provenance", {})
             if (
