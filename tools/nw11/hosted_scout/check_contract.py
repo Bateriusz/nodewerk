@@ -32,6 +32,18 @@ class ProducerTests(unittest.TestCase):
                 self.assertNotEqual(output.returncode, 0)
                 self.assertEqual(output.stdout, b"")
 
+    def test_first_inadmissible_query_has_distinct_bounded_diagnostic(self):
+        for mode, expected in (
+                ("bad_sm", "query.shader_model HRESULT=0x00000000 unknown_enum=0x00000066"),
+                ("mesh_s_false", "query.options7.mesh_tier HRESULT=0x00000001 unexpected_status"),
+                ("bad_tier", "query.options5.ray_tier HRESULT=0x00000000 unknown_enum=0x0000000d"),
+                ("multiple", "query.shader_model HRESULT=0x00000000 unknown_enum=0x00000066")):
+            with self.subTest(mode=mode):
+                output = self.run_case(mode)
+                self.assertEqual(output.returncode, 1)
+                self.assertEqual(output.stdout, b"")
+                self.assertEqual(output.stderr.decode("ascii").splitlines(), [expected])
+
     def test_strict_origin_input_and_independent_expected_identity(self):
         for i, bad in ((0, '"'*40), (3, "-1"), (3, "0"), (3, "01"),
                        (4, str(1 << 64)), (5, "12x"), (6, "a"*63)):

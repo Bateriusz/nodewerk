@@ -53,6 +53,17 @@ inline bool known(Feature f, U32 v) {
     if (f == Feature::mesh) return v == 0 || v == 10;
     return v == 0 || v == 10 || v == 11 || v == 12;
 }
+inline void check_query(Feature f, Query q) {
+    // Genuine API failures remain typed E0 observations with a null value.
+    if (failed(q.hr) || (q.hr == 0 && known(f,q.value))) return;
+    const char* name = f == Feature::sm ? "shader_model" :
+                       f == Feature::mesh ? "options7.mesh_tier" : "options5.ray_tier";
+    std::ostringstream s;
+    s << "query." << name << " HRESULT=0x" << std::hex << std::setfill('0') << std::setw(8) << q.hr;
+    if (q.hr == 0) s << " unknown_enum=0x" << std::setw(8) << q.value;
+    else s << " unexpected_status"; // Non-S_OK output is not valid evidence.
+    throw Error(s.str());
+}
 inline void query(std::ostream& s, const std::optional<Query>& q) {
     if (!q) { s << "null"; return; }
     s << "{\"hr\":" << q->hr << ",\"value\":";
@@ -92,7 +103,7 @@ std::string collect(Source& api, const Origin& o) {
         need(id.first == warp.hi && id.second == warp.lo, "device.luid_mismatch");
         const auto get = [&](Feature f) {
             const Query q = api.feature(f);
-            need(failed(q.hr) || (q.hr == 0 && known(f,q.value)), "query.unknown_result");
+            check_query(f,q);
             return q;
         };
         sm=get(Feature::sm); mesh=get(Feature::mesh); ray=get(Feature::ray);

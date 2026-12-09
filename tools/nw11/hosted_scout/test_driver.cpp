@@ -27,7 +27,9 @@ struct Fake {
     Query feature(Feature f) {
         ++queries;
         if(mode=="create_failed") throw Error("query.after_failure");
+        if(f==Feature::sm && (mode=="bad_sm" || mode=="multiple")) return {0,0x66};
         if(f==Feature::sm) return {0, mode=="low_sm"?0x64u:0x65u};
+        if(f==Feature::mesh && (mode=="mesh_s_false" || mode=="multiple")) return {1,10};
         if(f==Feature::mesh) return mode=="query_failed"?Query{0x80070057u,999}:Query{0,10};
         return {0,mode=="bad_tier"?13u:mode=="mixed"?10u:12u};
     }
