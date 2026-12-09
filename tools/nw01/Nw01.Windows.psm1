@@ -683,8 +683,47 @@ function Import-NwVcVarsEnvironment {
     $selectedEnvironment = $null
     $selectedVcVarsVersion = $null
 
+    # Re-entry is common in multi-export/diagnostic PowerShell callers. Do not
+    # run vcvars again on an already verified environment (which can accumulate
+    # developer-shell state and fail). Reuse only a registered instance with the
+    # complete active environment and the same exact executable/input checks.
+    $active = @{}
+    foreach ($name in $required) {
+        $value = [Environment]::GetEnvironmentVariable($name, "Process")
+        if (-not [string]::IsNullOrWhiteSpace($value)) { $active[$name] = $value }
+    }
+    if ($active.Count -eq $required.Count -and
+        ([string]$active["VCToolsVersion"]).TrimEnd('\') -eq $contract.MsvcToolsetVersion -and
+        ([string]$active["WindowsSDKVersion"]).TrimEnd('\') -eq $WindowsSdkVersion) {
+        foreach ($vsInstall in $installs) {
+            $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
+            if (-not (Test-Path -LiteralPath $vcvars -PathType Leaf)) { continue }
+            try {
+                $activeVc = [System.IO.Path]::GetFullPath(([string]$active["VCINSTALLDIR"]).TrimEnd('\'))
+                $activeSdkBin = [System.IO.Path]::GetFullPath(([string]$active["WindowsSdkVerBinPath"]).TrimEnd('\'))
+                if ($activeVc -ne [System.IO.Path]::GetFullPath((Join-Path $vsInstall "VC")) -or
+                    $activeSdkBin -ne [System.IO.Path]::GetFullPath((Join-Path $active["WindowsSdkDir"] "bin" $WindowsSdkVersion))) {
+                    continue
+                }
+                Assert-NwMsvcSelectedExecutables -MsvcCompilerVersion $MsvcCompilerVersion -MsvcLinkerVersion $MsvcLinkerVersion
+                Assert-NwSelectedBuildInputs -WindowsSdkVersion $WindowsSdkVersion -VisualStudioInstall $vsInstall
+            } catch {
+                # An incomplete, shadowed or foreign active environment is not
+                # an accepted result. Try normal exact activation below.
+                continue
+            }
+            $selected = $vsInstall
+            $selectedVcVars = $vcvars
+            $selectedEnvironment = $active
+            $selectedVcVarsVersion = $VcVarsVersion
+            Write-Host "[NW-VCVARS] reusing verified active MSVC/SDK environment"
+            break
+        }
+    }
+
     # Activate only the exact registered package and verify the actual binaries.
     foreach ($vcvarsVersion in $versionsToTry) {
+        if ($null -ne $selected) { break }
         foreach ($vsInstall in $installs) {
             $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
             if (-not (Test-Path $vcvars -PathType Leaf)) {

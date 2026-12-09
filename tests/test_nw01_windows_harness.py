@@ -747,11 +747,27 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
             }}
             if (-not $rejected) {{ throw 'foreign build input was accepted' }}
             Write-Output 'shadow-rejected'
+            # Re-entry may repair the active environment with vcvars or fail
+            # closed. It must not reuse the shadowed first-match inputs.
+            $reentered = $null
+            try {{
+                $reentered = Enter-NwBuildEnvironment -SkipLlvm
+            }} catch {{
+                if ($_.Exception.Message -notlike 'Unable to select exact pinned Visual Studio environment*') {{ throw }}
+                Write-Output 'shadow-reentry-rejected'
+            }}
+            if ($null -ne $reentered) {{
+                $install = (Get-Item $env:VCINSTALLDIR).Parent.FullName
+                Assert-NwSelectedBuildInputs -WindowsSdkVersion $reentered.Contract.WindowsSdkVersion -VisualStudioInstall $install
+                Write-Output 'shadow-reentry-repaired'
+            }}
             """
         )
         proc = run_pwsh_command(shadow_script)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "shadow-rejected" in proc.stdout
+        assert "shadow-reentry-rejected" in proc.stdout or "shadow-reentry-repaired" in proc.stdout
+        assert "[NW-VCVARS] reusing" not in proc.stdout.split("shadow-rejected", 1)[1]
 
     # Exact file-version validation must reject a nearby compiler version even
     # though the selected executable is owned by the correct VCToolsInstallDir.
@@ -994,6 +1010,14 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
         f"""
         Import-Module {ps_quote(module)} -Force
         $entered = Enter-NwBuildEnvironment
+        # The two ordinary NW-10 diagnostic exports enter the same shell in
+        # MSVC-only mode. Exercise that real repeated activation, even across a
+        # forced module reload, without growing PATH or invoking vcvars again.
+        $null = Enter-NwBuildEnvironment -SkipLlvm
+        $firstPath = $env:Path
+        Import-Module {ps_quote(module)} -Force
+        $null = Enter-NwBuildEnvironment -SkipLlvm
+        if ($env:Path -cne $firstPath) {{ throw 're-entering exact MSVC environment changed PATH' }}
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         $link = (Get-Command link.exe -ErrorAction Stop).Source
         [ordered]@{{
@@ -1012,6 +1036,7 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
     proc = run_pwsh_command(command)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     data = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert proc.stdout.count("[NW-VCVARS] reusing verified active MSVC/SDK environment") >= 2, proc.stdout
     expected_tools = os.path.normcase(os.path.normpath(data["VCToolsInstallDir"].rstrip("\\/")))
     for key in ("Cl", "Link"):
         actual = os.path.normcase(os.path.normpath(data[key]))
