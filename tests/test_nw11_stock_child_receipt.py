@@ -109,6 +109,30 @@ class E1Tests(unittest.TestCase):
             with self.subTest(k=k), self.assertRaises(ValueError):
                 self.check(child=replace(self.child, **{k: v}))
 
+    def with_measurement(self, finish, gpu, cpu, parent_finish=2200):
+        report = copy.deepcopy(self.raw)
+        report["timing"]["measurement_end_qpc_ms"] = finish
+        report["measurement"].update(gpu_time_samples=gpu, cpu_submit_samples=cpu)
+        raw = encode(report)
+        return self.check(report=raw, child=replace(self.child, report_sha256=digest(raw),
+                                                    finished_qpc_ms=parent_finish))
+
+    def test_prescribed_second_inside_parent_lifetime(self):
+        for finish, end in ((1002.25, 2200), (1003, 2200), (1003, 1004), (2001.99, 2200)):
+            with self.subTest(finish=finish, end=end), self.assertRaisesRegex(ValueError, "short"):
+                self.with_measurement(finish, [0.1], [0.03], end)
+        self.assertEqual(self.with_measurement(2002, [10], [3]), "PORTABLE_E1_CONSISTENT")
+        # A final frame can run well beyond the requested second. CPU and
+        # GPU may overlap; both totals fit individually but not when added.
+        self.assertEqual(self.with_measurement(3402, [700, 1500], [600, 1550], 3500),
+                         "PORTABLE_E1_CONSISTENT")
+
+    def test_synchronous_streams_cannot_outlast_enclosing_span(self):
+        for gpu, cpu in (([180001], [1]), ([1], [180001]), ([750, 750], [0, 0]),
+                         ([1, 1], [600, 600]), ([1100], [1]), ([1e308, 1e308], [0, 0])):
+            with self.subTest(gpu=gpu, cpu=cpu), self.assertRaisesRegex(ValueError, "enclosing"):
+                self.with_measurement(2045, gpu, cpu)
+
     def test_raw_bytes_authentication(self):
         for k in ("stdout", "stderr", "report", "scout_bytes"):
             with self.subTest(k=k), self.assertRaises(ValueError):

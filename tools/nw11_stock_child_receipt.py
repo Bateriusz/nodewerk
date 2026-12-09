@@ -18,6 +18,7 @@ from nw11_hosted_contract import Origin, UpstreamArm
 from nw11_warp_scout_receipt import CAPABLE, ExpectedScout, inspect_receipt
 
 MAX_OUTPUT = 4 * 1024 * 1024  # This bounded diagnostic record only.
+RUN_SECONDS = 1  # Same value supplies both the stock argv and its lower time bound.
 DEADLINE_MS = 60_000
 U64 = (1 << 64) - 1
 
@@ -38,6 +39,25 @@ def uint(value, maximum):
 def finite(value):
     return (type(value) in (float, int) and abs(value) <= 1e308
             and math.isfinite(value))
+
+
+def clock_error_ms(begin, end):
+    # Stock QpcMilliseconds converts the counter to double, multiplies by
+    # 1000, then divides by the frequency. Three endpoint ULPs conservatively
+    # cover those roundings; JSON setprecision(17) round-trips the double.
+    # MSVC steady_clock expresses the inner loop in integral nanoseconds.
+    return 3 * (math.ulp(begin) + math.ulp(end)) + 1e-6
+
+
+def check_stream_span(samples, span_ms, clock_error):
+    # Each stream is serial across these synchronous WARP frames; CPU and
+    # GPU may overlap within a frame, so never add one stream to the other.
+    # WriteReport first narrows samples to binary32. Allow one relative
+    # binary32 ULP for their rounded total (plus subnormal rounding).
+    limit = (span_ms + clock_error) * (1 + 2**-23) + len(samples) * 2**-149
+    # Bound each value before fsum to reject oversized values without overflow.
+    require(all(v <= limit for v in samples) and math.fsum(samples) <= limit,
+            "synchronous samples exceed enclosing time span")
 
 
 def win_path(value):
@@ -76,7 +96,7 @@ class Plan:
 
     def argv(self):
         return (self.image, "--allow-software", "--headless", "--benchmark-json", self.report,
-                "--warmup-seconds", "0", "--runs", "1", "--run-seconds", "1",
+                "--warmup-seconds", "0", "--runs", "1", "--run-seconds", str(RUN_SECONDS),
                 "--adapter-luid", self.luid, "--launch-id", self.nonce)
 
     def check(self):
@@ -201,12 +221,23 @@ def verify(plan: Plan, scout: ScoutCapture, child: SpawnObservation, *,
         warm, begin, finish = (t[k] for k in ("warmup_start_qpc_ms", "measurement_start_qpc_ms",
                                               "measurement_end_qpc_ms"))
         require(all(finite(v) for v in (warm, begin, finish))
-                and start <= warm <= begin < finish <= end, "invalid measurement clock")
+                # MSVC's steady_clock uses signed 64-bit nanoseconds since
+                # QPC epoch. Do not mask a short span with absurd absolute
+                # timestamps whose double representation is already too coarse.
+                and start <= warm <= begin < finish <= end <= ((1 << 63) - 1) / 1e6,
+                "invalid measurement clock")
+        span = finish - begin
+        clock_error = clock_error_ms(begin, finish)
+        require(span + clock_error >= RUN_SECONDS * 1000, "short stock measurement")
         m = doc["measurement"]
         gpu, cpu = m["gpu_time_samples"], m["cpu_submit_samples"]
         require(type(gpu) is list and type(cpu) is list and len(gpu) == len(cpu) > 0
                 and all(finite(v) and v > 0 for v in gpu)
                 and all(finite(v) and v >= 0 for v in cpu), "missing or invalid paired samples")
+        check_stream_span(cpu, span, clock_error)
+        # Both sets of reads belong to this timed loop inside parent custody:
+        # renderAtTick waits for the frame fence before returning each GPU pair.
+        check_stream_span(gpu, span, clock_error)
     except (KeyError, TypeError) as exc:
         raise ValueError("malformed stock child report") from exc
     return "PORTABLE_E1_CONSISTENT"
