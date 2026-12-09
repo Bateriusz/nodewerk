@@ -5,7 +5,9 @@ lowering, NFS, Common dispatch, portable NWP checks and role binding are real.
 No test enables bank-bearing v5 in the existing player.
 """
 from dataclasses import replace
+from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -19,6 +21,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci")]
 
 import film_camera_bank as bank
 import film_camera_bank_source as source
+import film_camera_bank_tangent as tangent
 import film_camera_bank_wire as wire
 import film_role_demand as roles
 import film_scene_table as stock_wire
@@ -213,3 +216,187 @@ def test_existing_joint_material_layer_source_and_bound_roles_are_unchanged():
     assert tuple((role.cue, role.entry, role.slot) for role in bound) == EXPECTED_JOINT
     assert tuple(f.name for f in all_cues[3].features) == ("projected_surface", "screen_layers")
     assert all(stock_wire.validate(p.value) for p in params if p.type == "film_scene_v1")
+
+
+# B1.1 fixture. Source pins are independent of the private codec, which is not
+# allowed to supply its own expected source, tail or observation intervals.
+JOINT = FIXTURES / "joint-material-layers"
+CHILDREN = ("stock.nwgraph", "bank-a.nwgraph", "bank-b.nwgraph",
+            "stock.nwgraph", "bank-b.nwgraph", "bank-a.nwgraph")
+BANK_PAIR = {
+    "bank-a.nwgraph": (361, "da2e38d1cfe338def9ee34c27f98648dc864d4b0167047e13ba3ea72ddfe0a55",
+                      "43f8dd2d8b0ebb3e5e1604176a6e60c733385accaf2d9cfec076ab7cb6b5b7fb"),
+    "bank-b.nwgraph": (362, "5609bbc5571d5b15243a20ef90201f154fd944aae04d9a253e3f918b85484956",
+                      "2006c08843c2f9b3bd1f5cea16f42dee9fb4626607631dbe248483c2fef590cb"),
+}
+STOCK_SHA = "a43b5fc2779a6ac8b05bda5d8117322708c7403d5aa25dbdbb34e5b99a6b6e74"
+
+
+def build_bank_witness(tmp_path):
+    tmp_path.mkdir()
+    parent = tmp_path / "neutral.nwgraph"
+    text = (JOINT / "joint-material-layers.nwgraph").read_text(encoding="utf-8")
+    for field, names in (("production", CHILDREN), ("label", [f"bank witness {i}" for i in range(6)])):
+        names = iter(names)
+        text, count = re.subn(rf'^  param {field} "[^"\n]+"$',
+                              lambda _: f'  param {field} "{next(names)}"', text, flags=re.M)
+        assert count == 6
+    parent.write_bytes(text.encode("utf-8"))
+    assert sha256(parent.read_bytes()).hexdigest() == "a7846aedc628aa98577348b9907aba2694ddc0f6da8ca71514e85d25941d5aa9"
+    song = (JOINT / "step.song.json").read_text(encoding="utf-8").encode("utf-8")
+    assert sha256(song).hexdigest() == "e670f97cdc33d28b283d72ad3047e026775f6886d3378d141dc762d4370ea36b"
+    (tmp_path / "step.song.json").write_bytes(song)
+    stock = (JOINT / "stock.nwgraph").read_text(encoding="utf-8")
+    assert sha256(stock.encode("utf-8")).hexdigest() == STOCK_SHA
+    # Lower the real six occurrences with all peers stock first, not with a
+    # stripped v2 scene or a patched importer. Keep all filenames and clocks.
+    for name in set(CHILDREN):
+        (tmp_path / name).write_bytes(stock.encode("utf-8"))
+    doc, authored, (_res, params, _init, frame, _root, _shaders, _) = lower(parent)
+    assert tuple(c.target for c in authored.clips) == CHILDREN
+    assert (authored.width, authored.height, authored.end) == (1920, 1080, 12000)
+    assert not authored.titles and not authored.credit
+    assert sha256(authored.score).hexdigest() == "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"
+    bindings = cue_bindings(frame)
+    assert bindings == [((2000*i, 2000*(i+1), 400 if i == 5 else 200), [16+i]) for i in range(6)]
+    cores = {p.value for p in params if p.type == "film_scene_v1" and 16 <= p.parameter_id <= 21}
+    core, = cores
+    assert stock_wire.validate(core) and sha256(core).hexdigest() == "aa1fc78527cfd219b751e8d70f967d440ce8d348588ff2996745545f2aaa7c64"
+    lines = stock.splitlines(keepends=True)
+    prefix = "  param scene "
+    row, = (i for i, line in enumerate(lines) if line.startswith(prefix))
+    scene = json.loads(lines[row][len(prefix):])
+    assert scene.endswith('"version":1}') and scene.count('"end_tick":2400') == 1
+    raw = {}
+    for name, (degrees, expected, _) in BANK_PAIR.items():
+        keys = {"keys": [dict(tick=t, degrees=d) for t, d in zip(
+            (0, 200, 600, 2400), (359, 360, degrees, degrees), strict=True)]}
+        member = '"bank_track":' + json.dumps(keys, separators=(",", ":")) + ','
+        v2 = scene[:-len('"version":1}')] + '"version":2}'
+        lines[row] = prefix + json.dumps(v2.replace('"end_tick":2400', member + '"end_tick":2400')) + "\n"
+        child = parent.with_name(name)
+        child.write_bytes("".join(lines).encode("utf-8"))
+        assert len(child.read_bytes()) == 3042 and sha256(child.read_bytes()).hexdigest() == expected
+        saved = compiler.load_graph(child)
+        root, = compiler._reachable_shader_roots(saved)
+        track = source.read(root.params["scene"][0]).banks[0].track
+        tail = wire.encode_tail(core, {0: track})
+        assert len(tail) == 60 and sha256(tail).hexdigest() == BANK_PAIR[name][2]
+        raw[name] = core[:4] + struct.pack("<I", 5) + core[8:] + tail
+        assert wire.decode_bank(raw[name]) == {0: track}
+    return parent, doc, bindings, core, raw
+
+
+def test_linked_source_pair_and_coherent_substitution_stay_fail_closed(tmp_path):
+    parent, document, _bindings, core, scenes = build_bank_witness(tmp_path / "source")
+    stock_peer = ("stock.nwgraph", STOCK_SHA)
+    for name in BANK_PAIR:
+        saved = compiler.load_graph(parent.with_name(name))
+        leaf, = compiler._reachable_shader_roots(saved)
+        with pytest.raises(ValueError, match="nw13.scene version 1"):
+            film.admit_film(saved, leaf, portable_scene=True)
+        assert not stock_wire.validate(scenes[name])
+
+    def observed_failure():
+        reads = []
+        with pytest.raises((ValueError, compiler.CompilerError), match="nw13.scene version 1"):
+            composition.read(document, observe_source=reads.append)
+        return [(peer.name, peer.sha256) for peer in reads]
+
+    a, b = CHILDREN[1:3]
+    assert observed_failure() == [stock_peer, (a, BANK_PAIR[a][1])]
+    # Same parent/path; substitute both the child and its *matching* valid
+    # tail. An inner codec round trip or equality of the stripped cores alone
+    # would accept this. The saved A pins must reject each half independently.
+    parent.with_name(a).write_bytes(parent.with_name(b).read_bytes())
+    reads = observed_failure()
+    assert reads == [stock_peer, (a, BANK_PAIR[b][1])]
+    assert scenes[a][:len(core)] == scenes[b][:len(core)]
+    observed_pair = (reads[-1][1], sha256(scenes[b][len(core):]).hexdigest())
+    assert observed_pair == BANK_PAIR[b][1:]
+    assert all(observed != expected for observed, expected in zip(observed_pair, BANK_PAIR[a][1:], strict=True))
+
+
+# Three disjoint predeclared windows for raw linear RGBA at (32,90) in the
+# bounded neutral scene. These model tests do not consume native captures.
+SKY_BANDS = {
+    0: ((.03902, .03908), (.04883, .04890), (.07346, .07355)),
+    46603: ((.03998, .04005), (.05018, .05027), (.07559, .07569)),
+    93207: ((.04094, .04102), (.05153, .05161), (.07770, .07781)),
+}
+
+
+def test_packed_clock_and_miss_landmark_separate_every_a_from_zero(tmp_path):
+    ordinary = build_bank_witness(tmp_path / "ordinary")
+    cold = build_bank_witness(tmp_path / "fresh")
+    # Independent saved peers, document/lowering and clock selection on a
+    # fresh load. No one claims either production route accepts v2 yet.
+    def at(witness, tick):
+        _, _, bindings, _, scenes = witness
+        (start, _end, offset), (resource,) = next(pair for pair in bindings if pair[0][0] <= tick < pair[0][1])
+        local = tick - start + offset
+        child = CHILDREN[resource - 16]
+        return local, wire.decode_bank(scenes[child])[0].phase_at(local) if child in scenes else 0
+
+    assert (at(ordinary, 1999), at(ordinary, 2000)) == ((2199, 0), (200, 0))
+    clocks = tuple(at(ordinary, t) for t in (2400, 4400, 10200)) + (at(cold, 10200),)
+    assert clocks == ((600, 46603), (600, 93207), (600, 46603), (600, 46603))
+    # A clock error tracking global time instead of the selected clip-local
+    # offset is observable *inside* the rising bank, before it saturates.
+    assert at(ordinary, 2200) == (400, 23302)
+    assert at(ordinary, 4200) == (400, 46604)
+    assert at(cold, 10000) == (400, 23302)
+
+    def nominal(witness, phase, x):
+        parent, _, _, core, _ = witness
+        saved = compiler.load_graph(parent.with_name(CHILDREN[0]))
+        leaf, = compiler._reachable_shader_roots(saved)
+        oracle = film.FrameOracle(saved, leaf)
+        _, _, camera = oracle.sample(600, (32, 90, 33, 91))
+        assert camera.position == (0, 0, 3.01953125) and camera.forward == (0, 0, -1) and camera.up == (0, 1, 0)
+        _, shot, count = wire._core(memoryview(core), wire.NFS_CORE_VERSION)
+        assert count == 1
+        fov, aspect, near, far = stock_wire.SHOT.unpack_from(core, shot)[13:17]
+        scale = tangent.nominal_bank_tangent(fov)
+        sine, cosine = bank.phase_sin_cos(phase)
+        qx = (2 * (x + .5) / oracle.width - 1) * scale * aspect
+        qy = (1 - 2 * 90.5 / oracle.height) * scale
+        vector = (qx*cosine + qy*sine, -qx*sine + qy*cosine, -1)
+        ray = tuple(v/math.hypot(*vector) for v in vector)
+        if x == 32:
+            # The actual emitted swept root (not an object-only bound):
+            # x has already exited before z enters. No march/leaf value
+            # is needed to explain this selected direction's miss.
+            root_offset, = struct.unpack_from("<I", core, 40)
+            limits = struct.unpack_from("<3fI3fI", core, root_offset)
+            x_exit = (limits[0] - camera.position[0]) / ray[0]
+            z_enter = (limits[6] - camera.position[2]) / ray[2]
+            assert ray[0] < 0 and ray[2] < 0 and 0 < x_exit < 2.451 < 3.253 < z_enter
+        near_t = near/-ray[2]
+        origin = tuple(c + r*near_t for c, r in zip(camera.position, ray, strict=True))
+        renderer = oracle.renderer
+        hit = renderer.trace(origin, ray, max_distance=min(far/-ray[2], renderer.max_distance) - near_t)
+        rgb = renderer._miss(ray) if hit is None else renderer.shade(hit, ray)
+        return hit.object_id if hit else None, (*rgb, 1.)
+
+    def matches(rgba, phase):
+        return (len(rgba) == 4 and rgba[3] == 1 and
+                all(lo <= value <= hi for value, (lo, hi) in zip(rgba[:3], SKY_BANDS[phase], strict=True)))
+
+    sky = {}
+    for phase in SKY_BANDS:
+        hit, sky[phase] = nominal(ordinary, phase, 32)
+        assert hit is None and matches(sky[phase], phase)
+    # A companion comparison uses the actual stock CPU marcher, not a
+    # bare triangle/plane-intersection surrogate. This is not a GPU proof.
+    assert [nominal(ordinary, phase, 338)[0] for phase in (0, 46603, 93207)] == [None, None, "tile"]
+    expected = [phase for _, phase in clocks]
+    def accepts(rows):
+        return len(rows) == len(expected) and all(matches(r, p) for r, p in zip(rows, expected, strict=True))
+    reference = [sky[phase] for phase in expected[:-1]] + [nominal(cold, expected[-1], 32)[1]]
+    assert accepts(reference)
+    for i, phase in enumerate(expected):  # original A, B, returning A, independent fresh A
+        for substitute in (sky[0], sky[93207 if phase == 46603 else 46603], (math.nan, *sky[phase][1:]),
+                           (*sky[phase][:3], .5)):
+            assert not accepts([*reference[:i], substitute, *reference[i+1:]])
+    assert not accepts(reference[:-1])
