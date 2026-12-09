@@ -1,33 +1,44 @@
-name: NW-50 preinstalled MSVC candidate
-# Bounded candidate-only test. No bootstrap, vendor cache or production build.
+name: NW-50 Clang STL compatibility
+# Diagnostic only. No VS installer, vendor cache publication or product build.
 on:
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/nw50-toolchain-replay.yml'
-      - 'tools/ci/nw50-stock-msvc-candidate.ps1'
+      - 'tools/ci/nw50-clang-stl-compat.ps1'
 permissions:
   contents: read
 concurrency:
   group: nw50-replay-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
-  stock-msvc-candidate:
+  clang-stl-compatibility:
     if: ${{ github.event.pull_request.number == 165 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'nw50/toolchain-replay-spike' }}
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Parse isolated candidate probe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Parse bounded compatibility probe and compute existing portable cache key
+        id: portable
         shell: pwsh
         run: |
           $tokens = $null
           $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/nw50-stock-msvc-candidate.ps1).Path, [ref]$tokens, [ref]$errors)
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/nw50-clang-stl-compat.ps1).Path, [ref]$tokens, [ref]$errors)
           if ($errors.Count) { throw ($errors | Out-String) }
-      - name: Activate runner MSVC 14.44 and test the observed exact binary version
+          python tools/ci/portable_cache_key.py --runner-os "${{ runner.os }}" --runner-arch "${{ runner.arch }}" --github-output "$env:GITHUB_OUTPUT"
+          if ($LASTEXITCODE -ne 0) { throw 'Cache key calculation failed' }
+      - name: Restore existing official portable downloads for LLVM18 control only
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\nw01-download-cache
+          key: ${{ steps.portable.outputs.key }}
+      - name: Compare stock Clang20 and pinned Clang18 against exact MSVC 14.44 STL
         shell: pwsh
         run: |
-          ./tools/ci/nw50-stock-msvc-candidate.ps1
+          ./tools/ci/nw50-clang-stl-compat.ps1
