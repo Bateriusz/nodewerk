@@ -82,13 +82,27 @@
         "single_executable": { "const": true },
         "complete_distribution_bytes": { "type": "integer", "minimum": 1 },
         "ceiling": { "const": 262144 },
-        "within_ceiling": { "const": true },
+        "ceiling_mandatory_gate": { "type": "boolean" },
+        "within_ceiling": { "type": "boolean" },
         "stretch_ceiling": { "const": 131072 },
         "stretch_mandatory_gate": { "const": false },
         "runtime_dxc_required": { "const": false },
         "editor_required": { "const": false },
         "developer_runtime_required": { "const": false },
         "all_required_non_system_bytes_accounted": { "const": true }
+      },
+      "if": {
+        "properties": { "complete_distribution_bytes": { "maximum": 262144 } }
+      },
+      "then": {
+        "properties": { "within_ceiling": { "const": true } }
+      },
+      "else": {
+        "required": ["ceiling_mandatory_gate"],
+        "properties": {
+          "within_ceiling": { "const": false },
+          "ceiling_mandatory_gate": { "const": false }
+        }
       }
     },
     "startup": { "type": "object" },

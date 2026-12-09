@@ -20,7 +20,7 @@ from scores import soundtrack
 import latchkey
 import umbra
 
-IMPLEMENTATION_MAIN="0bffb733c55ffe6e45ae81156e34a45555976765"
+IMPLEMENTATION_MAIN="7e8191f069b463b7fee78fb3257a2a7eb081ca58"
 CI_STAGING="bcd07f8ded8b735a3d08b26cf1bca73670def2c8"
 
 FILMS={
@@ -64,7 +64,7 @@ def settings(code, refined=True):
         "implementation_base":IMPLEMENTATION_MAIN, "graph":base+".nwgraph","scene":base+".scene.json",
         "geometry":base+".geometry.json","song":base+".song.json",
         "rendering":{"width":1920,"height":1080,"work_profile":"production-v1","samples":1,
-                     "max_steps":35,"max_distance":48 if branch else 64,"epsilon":.002 if branch else .003,
+                     "max_steps":44,"max_distance":48 if branch else 64,"epsilon":.002 if branch else .003,
                      "shadows":True,"reflection_bounces":0,
                      "miss_radiance":[.028,.036,.053] if branch else [.002,.004,.010],
                      "tolerances":{"max_abs_channel_error":.02,"rmse":.01},
@@ -77,7 +77,7 @@ def settings(code, refined=True):
                      "lifetime_ticks":tick(.75 if branch else 2),
                      "size_start":.027 if branch else .069,"size_end":.007,"depth_bias":.003,
                      "material":"ion-teal" if branch else "hot-debris-core"}},
-        "effects":{"bloom":{"threshold":.66,"intensity":.18,"radius":0},
+        "effects":{"bloom":{"threshold":.85,"intensity":.12,"radius":2},
                    "tonemap":{"exposure":1.21 if branch else 1.32,"gamma":2.2,"operator":"reinhard"}},
         "fixed_ticks":[tick(t) for t in samples],
         "transport_script":transport,
