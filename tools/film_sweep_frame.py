@@ -13,7 +13,7 @@ from math import factorial, isfinite
 from film_scene_table import HEADER, KEY, NONE, OBJECT, SHOT, _track_segment
 from film_sweep_affine import SweepIncomplete, SweepWork, certify_preimage
 from film_sweep_numeric import Interval, f32_bits, f32_rational
-from film_sweep_ray import (NORMAL, ONE, U, ZERO, RayProofIncomplete,
+from film_sweep_ray import (MAXIMUM, NORMAL, ONE, U, ZERO, RayProofIncomplete,
                             _ensure_finite, _ftz_loss, _op_error, _product_error, _upper,
                             _with_error, enclosed_division, enclosed_dot)
 
@@ -842,11 +842,12 @@ def affected_leaf_span(objects,keys,fields,index,action_begin,action_end,
     """
     from film_scene_table import FIELD
     from film_sweep_ray import roundoff_for_candidate
-    from film_sweep_slab import certify_world_axis, local_slab_support
+    from film_sweep_slab import certify_world_axis, local_slab_support, world_slab_margin
     if (type(index) is not int or type(objects) is not bytes or type(keys) is not bytes
             or type(fields) is not bytes or not fields or len(fields)%FIELD.size
             or len(objects)%OBJECT.size or len(keys)%KEY.size or not 0<=index<len(objects)//OBJECT.size
-            or len(origin)!=3 or len(direction)!=3 or not 0<=action_begin<=action_end<1<<32
+            or len(origin)!=3 or len(direction)!=3 or type(action_begin) is not int
+            or type(action_end) is not int or not 0<=action_begin<=action_end<1<<32
             or type(work) is not SweepWork):
         raise ValueError("invalid admitted packed leaf span")
     where=f"object {index} at action ticks {action_begin}..{action_end}"
@@ -891,7 +892,17 @@ def affected_leaf_span(objects,keys,fields,index,action_begin,action_end,
                    tuple(Interval(v.low-r,v.high+r) for v,r in zip(hits,e.local_sample_error,strict=True)))
     if geometric is None:
         raise RayProofIncomplete(f"{where}: no invertible packed affine enclosure for local sample support")
-    outer=tuple(step(f"axis {i} world slab",certify_world_axis,b,o,d,ray_limit,e.begin_shortfall)
+    def world_axis(i,bound,o,d):
+        # The stock consumer stores the padded low downward and high upward.
+        # Test that exact mathematical precondition before converting; a
+        # finite input may have a conservative bound with no finite endpoint.
+        # Do not translate ValueError (malformed inputs) into proof failure.
+        charge(f"axis {i} world endpoint preflight")
+        radius=world_slab_margin(o,d,ray_limit,e.begin_shortfall)
+        if bound.low-radius < -MAXIMUM or bound.high+radius > MAXIMUM:
+            raise RayProofIncomplete("outward world endpoint is not representable in finite binary32")
+        return certify_world_axis(bound,o,d,ray_limit,e.begin_shortfall)
+    outer=tuple(step(f"axis {i} world slab",world_axis,i,b,o,d)
                 for i,(b,o,d) in enumerate(zip(geometric.bounds,origin,direction,strict=True)))
     return AffectedLeafSpan(index,field_index,(action_begin,action_end),tuple(hits),
                             tuple(v.actual for v in e.reconstructed_position),outer)

@@ -367,6 +367,52 @@ def _embedded_scene(path):
     return data
 
 
+def _prospective_objects(source,packed_objects,child):
+    graph=whole.compiler.load_graph(source/"orb.nwgraph")
+    film,_,_=whole.nw13_film.admit_film(graph,whole.compiler._reachable_shader_roots(graph)[0])
+    src_scene=film[3]
+    records=wire.portable_live_segments(src_scene)
+    names=list(src_scene.objects)
+    assert names.index(child)==1
+    prospective=bytearray(packed_objects)
+    for name,(jump,matrix) in records.items():
+        at=names.index(name)*table.OBJECT.size+72
+        struct.pack_into("<I16f",prospective,at,table.NONE if jump is None else names.index(jump),
+                         *(v for row in matrix for v in row))
+    return bytes(prospective)
+
+
+def test_affected_leaf_reports_unrepresentable_world_axis(tmp_path,portable_dxc):
+    eye_y=wire.fp32(1e32)
+    def edit(doc,_):
+        doc["bounds"].update(minimum=[-1e36]*3,maximum=[1e36]*3)
+        shot=doc["cameras"][0]["shots"][0]
+        shot.update(position=[0,eye_y,-2],target=[0,eye_y,0])
+        m=doc["objects"][0]["material"]
+        doc["objects"]=[dict(id="parent",geometry="sphere",material=m,transform=dict(scale=[1e16,1,1])),
+                        dict(id="child",parent="parent",geometry="sphere",material=m,
+                             transform=dict(rotation=[0,0,41]))]
+    source,target=_edited_scene(tmp_path,edit)
+    objects,_,fields,keys=_scene_archive(tmp_path,source,target)
+    candidate=_prospective_objects(source,b"".join(table.OBJECT.pack(*v) for v in objects),"child")
+    fields=b"".join(table.FIELD.pack(*v) for v in fields)
+    keys=b"".join(table.KEY.pack(*v) for v in keys)
+    point=sweep.Interval.point
+    z=point(0)
+    def check(y,t0=0,t1=0):
+        return sweep_frame.affected_leaf_span(candidate,keys,fields,1,t0,t1,
+                   (z,point(y),point(-2)),(z,z,point(1)),z,16,
+                   affine.SweepWork.for_scene(len(objects),len(keys)//table.KEY.size),ray_norm_lower=1)
+    assert check(0).object_index==1  # Same bytes and finite direction, smaller origin.
+    with pytest.raises(sweep_ray.RayProofIncomplete,match=r"object 1 at action ticks 0\.\.0: axis 0 world slab: outward world endpoint"):
+        check(eye_y)
+    for t0,t1 in ((False,0),(0,True),(0.,0),(0,0.),(-1,0),(1,0),(0,1<<32)):
+        with pytest.raises(ValueError,match="invalid admitted packed leaf span") as error:
+            check(0,t0,t1)
+        assert type(error.value) is ValueError  # Admission and proof failures stay distinct.
+    assert check(0,(1<<32)-1,(1<<32)-1).action_ticks==((1<<32)-1,)*2
+
+
 @pytest.mark.parametrize("scale", (1.0,3.7), ids=("unit-exact","nonunit-roundoff"))
 def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,scale):
     def edit(doc,_):
@@ -405,24 +451,14 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
     # Build candidate rows from the *same* admitted source and real packed
     # stream, changing only static cached jumps/matrices. The fields and
     # curves stay bound to the existing writer.
-    graph=whole.compiler.load_graph(source/"orb.nwgraph")
-    film,_,_=whole.nw13_film.admit_film(graph,whole.compiler._reachable_shader_roots(graph)[0])
-    src_scene=film[3]
-    records=wire.portable_live_segments(src_scene)
-    names=list(src_scene.objects)
-    assert names.index("attached")==1
-    prospective=bytearray(packed_objects)
-    for name,(jump,matrix) in records.items():
-        at=names.index(name)*table.OBJECT.size+72
-        struct.pack_into("<I16f",prospective,at,table.NONE if jump is None else names.index(jump),
-                         *(v for row in matrix for v in row))
+    prospective=_prospective_objects(source,packed_objects,"attached")
     packed_fields=b"".join(table.FIELD.pack(*row) for row in fields)
     I=sweep.Interval
     zero,one=I.point(0),I.point(1)
     ledger=affine.SweepWork.for_scene(len(objects),len(keys))
     x=0 if scale==1. else wire.fp32(-3.7)
     def leaf(direction,work=ledger):
-        return sweep_frame.affected_leaf_span(bytes(prospective),packed_keys,packed_fields,1,0,0,
+        return sweep_frame.affected_leaf_span(prospective,packed_keys,packed_fields,1,0,0,
                         (I.point(x),zero,I.point(-2)),direction,
                         zero,16,work,ray_norm_lower=1)
     witness=leaf((zero,zero,one))
