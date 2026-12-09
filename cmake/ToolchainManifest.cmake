@@ -134,7 +134,8 @@ function(nw_verify_toolchain_manifest)
                 ERROR_QUIET
                 OUTPUT_STRIP_TRAILING_WHITESPACE
             )
-            if(NOT _nw_linker_out MATCHES "${NW_PINNED_CLANG_VERSION}")
+            string(REPLACE "." "[.]" _nw_lld_pattern "${NW_PINNED_CLANG_VERSION}")
+            if(NOT _nw_linker_out MATCHES "(^|[^0-9.])${_nw_lld_pattern}([^0-9.]|$)")
                 nw_report_toolchain_drift(
                     "lld-link version output '${_nw_linker_out}' does not match pinned '${NW_PINNED_CLANG_VERSION}'")
             endif()
@@ -146,7 +147,8 @@ function(nw_verify_toolchain_manifest)
                 OUTPUT_STRIP_TRAILING_WHITESPACE
             )
             set(_nw_msvc_linker_combined "${_nw_msvc_linker_out} ${_nw_msvc_linker_err}")
-            if(NOT _nw_msvc_linker_combined MATCHES "${NW_PINNED_MSVC_LINKER_VERSION}")
+            string(REPLACE "." "[.]" _nw_link_pattern "${NW_PINNED_MSVC_LINKER_VERSION}")
+            if(NOT _nw_msvc_linker_combined MATCHES "(^|[^0-9.])${_nw_link_pattern}([^0-9.]|$)")
                 nw_report_toolchain_drift(
                     "MSVC link.exe version output does not match pinned '${NW_PINNED_MSVC_LINKER_VERSION}'")
             endif()

@@ -196,22 +196,18 @@ function Ensure-Llvm {
     $installRoot = Join-Path $ToolsRoot ("LLVM-{0}" -f $contract.LlvmVersion)
     $clang = Join-Path $installRoot "bin\clang-cl.exe"
     $lld = Join-Path $installRoot "bin\lld-link.exe"
-    $existingClang = Find-Exact "clang-cl.exe" "clang-cl" $contract.LlvmVersion @($clang)
-    $existingLld = Find-Exact "lld-link.exe" "lld-link" $contract.LlvmVersion @($lld)
-    if ($existingClang -and $existingLld) {
-        Record-Selection "LLVM clang-cl/lld-link" $contract.LlvmVersion $existingClang "preinstalled-exact"
-        return (Split-Path -Parent $existingClang)
+    $pair = Get-NwExactLlvmPair -RepoRoot $RepoRoot
+    if ($null -ne $pair) {
+        Record-Selection "LLVM clang-cl/lld-link" $contract.LlvmVersion $pair.ClangExecutable "preinstalled-exact"
+        return $pair.LlvmBin
     }
 
     $uri = Expand-NwTemplate -Template ([string]$sources.llvm.url_template) -Version $contract.LlvmVersion
-    $probeClang = $clang
-    $probeLld = $lld
-    $probeVersion = $contract.LlvmVersion
-    $findExact = ${function:Find-NwExactCommand}
+    $probeRoot = $RepoRoot
+    $findPair = ${function:Get-NwExactLlvmPair}
     $fallbackProbe = {
-        $c = & $findExact -Name "clang-cl.exe" -Tool "clang-cl" -Expected $probeVersion -AdditionalCandidates @($probeClang)
-        $l = & $findExact -Name "lld-link.exe" -Tool "lld-link" -Expected $probeVersion -AdditionalCandidates @($probeLld)
-        if ($c -and $l) { return (Split-Path -Parent $c) }
+        $found = & $findPair -RepoRoot $probeRoot
+        if ($null -ne $found) { return $found.LlvmBin }
         return $null
     }.GetNewClosure()
     $download = Get-PinnedPayload -Name "LLVM" -Uri $uri -Sha256 ([string]$sources.llvm.sha256) -FileName "LLVM-$($contract.LlvmVersion)-win64.exe" -FallbackProbe $fallbackProbe

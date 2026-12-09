@@ -705,6 +705,34 @@ def test_msvc_selection_validates_active_paths_ownership_and_exact_versions(tmp_
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "msvc-exact" in proc.stdout
 
+    # A correct SDK variable and exact executables do not authorize a shadow
+    # header/library earlier in the actual compiler/linker search path.
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "windows.h").write_text("foreign header", encoding="utf-8")
+    (foreign / "kernel32.lib").write_bytes(b"foreign library")
+    for variable in ("INCLUDE", "LIB"):
+        shadow_script = textwrap.dedent(
+            f"""
+            Import-Module {ps_quote(module)} -Force
+            $entered = Enter-NwBuildEnvironment
+            $install = (Get-Item $env:VCINSTALLDIR).Parent.FullName
+            Set-Item Env:{variable} ({ps_quote(foreign)} + ';' + (Get-Item Env:{variable}).Value)
+            $rejected = $false
+            try {{
+                Assert-NwSelectedBuildInputs -WindowsSdkVersion $entered.Contract.WindowsSdkVersion -VisualStudioInstall $install
+            }} catch {{
+                if ($_.Exception.Message -notlike '*Foreign or missing first-match*') {{ throw }}
+                $rejected = $true
+            }}
+            if (-not $rejected) {{ throw 'foreign build input was accepted' }}
+            Write-Output 'shadow-rejected'
+            """
+        )
+        proc = run_pwsh_command(shadow_script)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "shadow-rejected" in proc.stdout
+
     # Exact file-version validation must reject a nearby compiler version even
     # though the selected executable is owned by the correct VCToolsInstallDir.
     wrong_version_script = textwrap.dedent(
@@ -997,6 +1025,32 @@ def test_bootstrap_reuses_already_correct_installations(tmp_path: Path) -> None:
         assert name in tools
         assert tools[name]["source"] == "preinstalled-exact", tools[name]
         assert tools[name]["executable"]
+
+    # Both phases use one resolver. Verify the observed preinstalled pair,
+    # including the lld-link chosen after all PATH entries are exported.
+    command = textwrap.dedent(
+        f"""
+        Import-Module {ps_quote(module)} -Force
+        $entered = Enter-NwBuildEnvironment
+        $pair = Get-NwExactLlvmPair
+        if ($null -eq $pair) {{ throw 'missing pinned LLVM pair' }}
+        [ordered]@{{
+            clang = (Get-Command clang-cl.exe).Source
+            lld = (Get-Command lld-link.exe).Source
+            expectedClang = $pair.ClangExecutable
+            expectedLld = $pair.LldExecutable
+        }} | ConvertTo-Json -Compress
+        """
+    )
+    proc = run_pwsh_command(command)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    selection = json.loads(proc.stdout.strip().splitlines()[-1])
+    clang = Path(selection["clang"]).resolve()
+    lld = Path(selection["lld"]).resolve()
+    assert clang.parent == lld.parent
+    assert clang == Path(selection["expectedClang"]).resolve()
+    assert lld == Path(selection["expectedLld"]).resolve()
+    assert clang == Path(tools["LLVM clang-cl/lld-link"]["executable"]).resolve()
 
 
 @requires_windows_harness
