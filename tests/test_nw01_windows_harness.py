@@ -1064,9 +1064,15 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
         $build = {ps_quote(tmp_path / "configure")}
         $root = {ps_quote(ROOT)}
         $configureArgs = @("--preset", "msvc-release-ltcg", "-S", $root, "-B", $build,
+                  "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON", "-DNW_BUILD_AUDIO=ON",
                   "-DNW_CUBE_ASSETS=$($assets.FullName)")
         & cmake @configureArgs
         if ($LASTEXITCODE -ne 0) {{ throw 'exact CMake configure failed' }}
+        # Cube RC consumers are nested inside NW_BUILD_AUDIO. Prove the
+        # resource is in the actual Ninja graph before testing RC drift.
+        if ((Get-Content -Raw (Join-Path $build "build.ninja")) -notmatch 'cube_assets[.]rc') {{
+            throw 'CMake did not generate the Cube resource target'
+        }}
         & cmake @configureArgs
         if ($LASTEXITCODE -ne 0) {{ throw 'exact CMake reconfigure failed' }}
         $shadow = New-Item -ItemType Directory -Force {ps_quote(tmp_path / "shadow")}
@@ -1086,11 +1092,33 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
         $rc = (Get-Command rc.exe -ErrorAction Stop).Source
         $foreignRc = Join-Path $shadow.FullName "rc.exe"
         Copy-Item -LiteralPath $rc -Destination $foreignRc
-        $diagnostic = & cmake @configureArgs "-DCMAKE_RC_COMPILER=$foreignRc" 2>&1 | Out-String
-        if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch "Foreign configured resource compiler") {{
-            throw "CMake accepted foreign cached RC: $diagnostic"
+        # Model a consistently stale RC selection in an existing build tree.
+        # Passing an untyped backslash path via -D can instead cause CMake to
+        # invalidate the entire cache and fail before the ownership check.
+        $foreignRcCMake = $foreignRc.Replace('\\', '/')
+        $cachePath = Join-Path $build "CMakeCache.txt"
+        $metadataPaths = @(Get-ChildItem -Path (Join-Path $build "CMakeFiles/*/CMakeRCCompiler.cmake") -File)
+        if ($metadataPaths.Count -ne 1) {{ throw 'Missing unique configured RC metadata' }}
+        $metadataPath = $metadataPaths[0].FullName
+        $cacheText = [IO.File]::ReadAllText($cachePath)
+        $metadataText = [IO.File]::ReadAllText($metadataPath)
+        $badCache = $cacheText -replace '(?m)^CMAKE_RC_COMPILER:[^=\\r\\n]+=[^\\r\\n]*', "CMAKE_RC_COMPILER:FILEPATH=$foreignRcCMake"
+        $badMetadata = $metadataText -replace '(?m)^set\\(CMAKE_RC_COMPILER "[^"\\r\\n]+"\\)', ('set(CMAKE_RC_COMPILER "' + $foreignRcCMake + '")')
+        if ($badCache -ceq $cacheText -or $badMetadata -ceq $metadataText) {{
+            throw 'Could not seed the foreign cached RC negative control'
         }}
-        & cmake @configureArgs "-DCMAKE_RC_COMPILER=$rc"
+        try {{
+            [IO.File]::WriteAllText($cachePath, $badCache)
+            [IO.File]::WriteAllText($metadataPath, $badMetadata)
+            $diagnostic = & cmake @configureArgs 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch "Foreign configured resource compiler") {{
+                throw "CMake did not reject foreign cached RC at the ownership check: $diagnostic"
+            }}
+        }} finally {{
+            [IO.File]::WriteAllText($cachePath, $cacheText)
+            [IO.File]::WriteAllText($metadataPath, $metadataText)
+        }}
+        & cmake @configureArgs
         if ($LASTEXITCODE -ne 0) {{ throw 'restored exact CMake configure failed' }}
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         $link = (Get-Command link.exe -ErrorAction Stop).Source
@@ -1387,7 +1415,7 @@ def test_prepare_evidence_commit_guardrails_and_optional_new_commit(tmp_path: Pa
     reproducibility.write_text(json.dumps(repro_data, indent=2) + "\n", encoding="utf-8")
     proc = run_pwsh_script(script, "-RepoRoot", repo)
     assert proc.returncode != 0
-    assert "stale" in (proc.stdout + proc.stderr)
+    assert "stale reproducibility a/b bytes" in (proc.stdout + proc.stderr).lower()
     assert git_run(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
     git_run(repo, "checkout", "--", relative_reproducibility)
 
@@ -2407,7 +2435,19 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
 
     refreshed_output = tmp_path / "refreshed-status.json"
     from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
-    seed_synthetic_repro_reports(repo / "benchmarks", head)
+    old_summary_bytes = old_summary.read_bytes()
+    earlier_repro = repo / "benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json"
+    earlier_repro_bytes = earlier_repro.read_bytes()
+    seed_synthetic_repro_reports(refreshed_repo / "benchmarks", refreshed_head)
+    assert earlier_repro.read_bytes() == earlier_repro_bytes
+    assert set(refreshed_hashes) == set(original_hashes)
+    assert all(refreshed_hashes[fixture] != original_hashes[fixture] for fixture in original_hashes)
+    refreshed_repro = json.loads(
+        (refreshed_repo / "benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json").read_text(encoding="utf-8")
+    )
+    assert refreshed_repro["source_commit"] == refreshed_head
+    assert {row["fixture_id"]: row["sha256_a"] for row in refreshed_repro["artifacts"]} == refreshed_hashes
+    assert {row["fixture_id"]: row["sha256_b"] for row in refreshed_repro["artifacts"]} == refreshed_hashes
     proc = run_pwsh_script(
         script,
         "-RepoRoot",
@@ -2425,7 +2465,15 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
     assert data["clean_system"] == "VERIFIED"
     # ...but the old summary recorded different binaries, so Full is not current.
     assert data["full_baseline"] == "INCOMPLETE"
-    assert "full_summary_ledgers" in data["full_baseline_reason"]
+    assert data["full_summary_matches_checkout"] is True
+    assert data["concrete_checks"] == "PASS"
+    assert old_summary.read_bytes() == old_summary_bytes
+    assert (
+        "full_summary_ledgers=Full summary empty_player size-ledger hash "
+        + original_hashes["empty_player"]
+        + " does not match current ledger "
+        + refreshed_hashes["empty_player"]
+    ) in data["full_baseline_reason"]
 
 
 @requires_windows_harness
