@@ -1700,6 +1700,7 @@ def execute_release_fixture_validation(
     binary_dir: Path,
     *,
     timeout_seconds: int = 120,
+    execution_observer: Any = None,
 ) -> dict[str, Any]:
     """Execute release fixtures with D3D12 validation and verify actual compute readback bytes.
 
@@ -1740,6 +1741,8 @@ def execute_release_fixture_validation(
             continue
         run_args = [str(exe_path), *extra_args]
         run_args.extend(["--emit-benchmark-metrics", "--emit-loaded-modules"])
+        if execution_observer is not None:
+            execution_observer.before(fixture_id, exe_path, run_args)
         try:
             proc = subprocess.run(
                 run_args,
@@ -1768,6 +1771,10 @@ def execute_release_fixture_validation(
             "stderr": stderr,
         }
 
+        if execution_observer is not None:
+            run_record["nw51_execution"] = execution_observer.after(
+                fixture_id, exe_path, run_args, ret_code, stdout, stderr
+            )
         metrics = parse_fixture_metrics(stdout)
         validation = parse_validation_evidence(stdout, stderr)
         modules = parse_loaded_modules(stdout)
@@ -2178,6 +2185,7 @@ def capture_benchmark_result(
     output_path: Path | None = None,
     timeout_seconds: int = 120,
     validation_output_path: Path | None = None,
+    execution_observer: Any = None,
 ) -> dict[str, Any]:
     """Execute fixtures and record measured benchmark/hardware metrics against the schema.
 
@@ -2191,8 +2199,9 @@ def capture_benchmark_result(
     output = output_path or (
         repo_root / "benchmarks" / "hardware" / BENCHMARK_CAPTURE_FILES[hardware_tier]
     )
+    observer_args = {"execution_observer": execution_observer} if execution_observer is not None else {}
     validation = execute_release_fixture_validation(
-        repo_root, binary_dir, timeout_seconds=timeout_seconds
+        repo_root, binary_dir, timeout_seconds=timeout_seconds, **observer_args
     )
     if validation_output_path is not None:
         validation_output_path.write_text(json.dumps(validation, indent=2) + "\n", encoding="utf-8")
@@ -3162,8 +3171,11 @@ def run_clean_system_mode(
     executor: Callable[[Path, str], int | tuple[int, str]] | None = None,
     timeout_seconds: int | None = None,
     raw_output_dir: Path | None = None,
+    execution_observer: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Execute Mode=CleanSystem validation on a target machine without developer SDKs and record the report."""
+    if execution_observer is not None and (executor is not None or allow_non_windows_simulation):
+        raise ValueError("Physical execution observer requires the real CleanSystem child path")
     clean_report_path = repo_root / "benchmarks" / "clean-system" / "clean-system-validation.json"
     clean_schema_path = repo_root / "schemas" / "clean-system-report.schema.json"
     inventory_path = repo_root / "benchmarks" / "dependency-inventory.v1.json"
@@ -3329,6 +3341,8 @@ def run_clean_system_mode(
             else:
                 ret_code = int(result)
         else:
+            if execution_observer is not None:
+                execution_observer.before(fixture_id, exe_path, run_args)
             try:
                 # The handoff supplies a deadline; other callers retain their
                 # existing behaviour. A timeout is a failed observation.
@@ -3343,6 +3357,9 @@ def run_clean_system_mode(
                 ret_code = None
                 stdout = ""
                 stderr = str(exc)
+        if execution_observer is not None:
+            # Keep task-local receipts separate from the existing report schema.
+            execution_observer.after(fixture_id, exe_path, run_args, ret_code, stdout, stderr)
         if raw_output_dir is not None:
             raw_output_dir.mkdir(parents=True, exist_ok=True)
             (raw_output_dir / (fixture_id + ".stdout.txt")).write_text(stdout, encoding="utf-8", newline="\n")

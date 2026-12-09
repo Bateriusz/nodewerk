@@ -242,10 +242,10 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
     provenance = {"toolchain_id": selected, "source": "recorded_ledger_artifact_hash",
                   "artifact_sha256": {f: bundle.file_id(binary_dir / n)["sha256"]
                                       for f, n in bundle.FIXTURES.items()}}
-    identity = {"gpu_model": host.GPU["representative_model"], "cpu_model": "Intel(R) Core(TM) i7-13700K",
+    measured_host = {"gpu_model": host.GPU["representative_model"], "cpu_model": "Intel(R) Core(TM) i7-13700K",
                 "os_build": "10.0.26100.1234", "nvidia_driver_version": "610.88",
                 "wddm_driver_version": "32.0.16.1088", "refresh_hz": 60}
-    meta = {**identity, "gpu_architecture": host.GPU["architecture"],
+    meta = {**measured_host, "gpu_architecture": host.GPU["architecture"],
             "windows_power_plan": "observed scheme", "nvidia_power_management_mode": "Adaptive",
             "pci_express_link_state_power_management": "AC=Off"}
     drs = {exe: {"power": {"value": 0}, "shader_disk_cache": {"value": 1}}
@@ -261,10 +261,10 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
     with patch.object(verify_nw01, "resolve_artifact_provenance", return_value=provenance):
         record = verify_nw01.derive_benchmark_result(tmp_path, binary_dir, observed,
                     hardware_tier="rtx_50_series_desktop", system_environment=meta)
-        collect.reconcile_benchmark_record(tmp_path, binary_dir, attempt, record, observed, identity)
+        collect.reconcile_benchmark_record(tmp_path, binary_dir, attempt, record, observed, measured_host)
         record["fixture_results"][0]["gpu_time_ms"] = 9.0
         with pytest.raises(ValueError, match="Benchmark record differs"):
-            collect.reconcile_benchmark_record(tmp_path, binary_dir, attempt, record, observed, identity)
+            collect.reconcile_benchmark_record(tmp_path, binary_dir, attempt, record, observed, measured_host)
     modules = ["C:/Windows/System32/D3D12Core.dll"]
     evidence = {"observed_loaded_modules": modules, **collect.classify_loaded_module_evidence(modules)}
     record = {"offline_shader_execution_evidence": evidence}
@@ -278,6 +278,93 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
                     runtime_dxcompiler_loaded=True)
     with pytest.raises(ValueError, match="raw module classification mismatch"):
         collect.reconcile_clean_modules(record, raw)
+    # Actual shared execution function with synthetic child output, real
+    # staged files and task-local receipts. This tests binding, not hardware.
+    binding_work = tmp_path / "bound-work"
+    binding_attempt = binding_work / "attempts" / str(uuid.uuid4())
+    binding_attempt.mkdir(parents=True)
+    binding_campaign = {"campaign_id": str(uuid.uuid4()),
+                        "host_identity": measured_host,
+                        "receipt": {"identity": identity(), "artifact_id": 42, "sha256": "e" * 64}}
+    bundle.write(binding_attempt / "host.json", {"identity": measured_host})
+    staged = tmp_path / "bound-bundle"
+    members = {}
+    for compiler in bundle.BUILDS:
+        for fixture, exe in bundle.FIXTURES.items():
+            member = f"arms/{compiler}/a/{exe}"
+            put(staged / member, (compiler + "/" + exe).encode())
+            members[member] = bundle.file_id(staged / member)
+    bundle.write(staged / "bundle-manifest.json", {"files": members})
+    expected = verify_nw01.load_compute_expected_output(ROOT)
+
+    def fake_child(argv, **kwargs):
+        raw = ("NW_STARTUP_MS=1.25\n"
+               f"NW_VENDOR_ID={host.GPU['vendor_id']}\n"
+               f"NW_DEVICE_ID={host.GPU['device_id']}\n"
+               f"NW_ADAPTER_DESCRIPTION={host.GPU['representative_model']}\n"
+               "NW_LOADED_MODULE=C:/Windows/System32/D3D12Core.dll\n")
+        if Path(argv[0]).name == bundle.FIXTURES["compute_shader"]:
+            raw += f"NW_READBACK_ELEMENT_COUNT={expected['element_count']}\n"
+            raw += "NW_READBACK_U32=" + ",".join(f"{n:08x}" for n in expected["elements_u32"]) + "\n"
+        return subprocess.CompletedProcess(argv, 0, stdout=raw, stderr="")
+
+    def observe(compiler, role):
+        with patch.object(verify_nw01.subprocess, "run", side_effect=fake_child):
+            return verify_nw01.execute_release_fixture_validation(
+                ROOT, staged / "arms" / compiler / "a",
+                execution_observer=collect.ExecutionObserver(
+                    staged, binding_campaign, binding_attempt, compiler, role))
+    selected = "clang-cl-lld"
+    prime = observe(selected, "warm-prime")
+    foreign = observe("msvc-ltcg", "validation")
+    same_arm_wrong_role = observe(selected, "validation")
+    assert prime["passed"] and foreign["passed"] and same_arm_wrong_role["passed"]
+    assert prime["fixture_runs"][0]["stdout_sha256"] == foreign["fixture_runs"][0]["stdout_sha256"]
+    collect.validate_execution(ROOT, prime, measured_host)
+    # Resume in a different extracted temporary directory. Historical launch
+    # paths are checked against the historical report, not this new path.
+    relocated = staged.rename(tmp_path / "relocated-bundle")
+    path = binding_attempt / "selected-warm-prime.json"
+    bundle.write(path, prime)
+    collect.seal_stage(binding_work, "stage1", binding_campaign, binding_attempt)
+    assert collect.load_stage(binding_work, "stage1", binding_campaign) == binding_attempt
+    collect.validate_bound_report(relocated, binding_campaign, binding_attempt,
+                                  selected, "warm-prime", bundle.read(path))
+    for swapped in (foreign, same_arm_wrong_role):
+        bundle.write(path, swapped)
+        collect.seal_stage(binding_work, "stage1", binding_campaign, binding_attempt)
+        assert collect.load_stage(binding_work, "stage1", binding_campaign) == binding_attempt
+        with pytest.raises(ValueError, match="Raw execution binding"):
+            collect.validate_bound_report(relocated, binding_campaign, binding_attempt,
+                                          selected, "warm-prime", bundle.read(path))
+    with pytest.raises(ValueError, match="Raw execution binding"):
+        collect.validate_bound_report(relocated, {**binding_campaign, "campaign_id": str(uuid.uuid4())},
+                                      binding_attempt, selected, "warm-prime", prime)
+    with pytest.raises(ValueError, match="Raw execution binding"):
+        collect.validate_bound_report(relocated, binding_campaign, binding_attempt.with_name(str(uuid.uuid4())),
+                                      selected, "warm-prime", prime)
+    with pytest.raises(ValueError, match="directory differs"):
+        collect.validate_bound_report(relocated, binding_campaign, binding_attempt, selected,
+                                      "warm-prime", {**prime, "binary_dir": foreign["binary_dir"]})
+    # CleanSystem schema stays unchanged: receipts are captured alongside its
+    # native reports, and raw bytes/role/identity are rechecked on resume.
+    clean = collect.ExecutionObserver(relocated, binding_campaign, binding_attempt, selected, "clean")
+    raw_rows = []
+    for row in prime["fixture_runs"]:
+        fixture = row["fixture_id"]
+        exe = relocated / "arms" / selected / "a" / bundle.FIXTURES[fixture]
+        argv = [str(exe), *collect.fixture_arguments("clean", fixture)]
+        clean.before(fixture, exe, argv)
+        clean.after(fixture, exe, argv, row["exit_code"], row["stdout"], row["stderr"])
+        raw_rows.append({k: row[k] for k in ("fixture_id", "executable", "exit_code", "stdout", "stderr",
+                                             "stdout_sha256", "stderr_sha256")})
+    bindings = bundle.read(binding_attempt / "clean-execution-bindings.json")
+    collect.reconcile_execution_bindings(relocated, binding_campaign, binding_attempt,
+                                         selected, "clean", raw_rows, bindings=bindings)
+    bindings["clear_present"] = foreign["fixture_runs"][1]["nw51_execution"]
+    with pytest.raises(ValueError, match="Raw execution binding"):
+        collect.reconcile_execution_bindings(relocated, binding_campaign, binding_attempt,
+                                             selected, "clean", raw_rows, bindings=bindings)
     put(attempt / "failure.json")
     with pytest.raises(ValueError, match="inventory"):
         collect.load_stage(work, "stage1", campaign)

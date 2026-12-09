@@ -44,6 +44,118 @@ def system32():
     return Path(os.environ["SystemRoot"]) / "System32"
 
 
+def execution_context(campaign_data, out, toolchain, role):
+    require(toolchain in BUILDS and role in
+            ("validation", "warm-prime", "benchmark", "missing-debug-layer", "clean"),
+            "Unknown physical execution role")
+    return {"campaign_id": campaign_data["campaign_id"], "receipt": campaign_data["receipt"],
+            "stage_attempt": out.name, "toolchain": toolchain, "arm": "a", "role": role}
+
+
+def observation_digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None
+
+
+def fixture_arguments(role, fixture):
+    if role == "clean":
+        args = ["--no-validation", "--emit-benchmark-metrics", "--emit-loaded-modules"]
+        if fixture == "compute_shader":
+            args.append("--emit-readback-values")
+        return args
+    args = {
+        "empty_player": ["--no-validation"],
+        "clear_present": ["--validation", "--frames", "2"],
+        "compute_shader": ["--validation", "--emit-readback-values"],
+    }[fixture]
+    return args + ["--emit-benchmark-metrics", "--emit-loaded-modules"]
+
+
+def execution_member(context, fixture):
+    return "arms/" + context["toolchain"] + "/" + context["arm"] + "/" + FIXTURES[fixture]
+
+
+def staged_execution_identity(bundle, context, fixture):
+    member = execution_member(context, fixture)
+    identity = read(bundle / "bundle-manifest.json")["files"][member]
+    require(file_id(bundle / member) == identity, "Staged execution bytes differ from sealed member")
+    return identity
+
+
+class ExecutionObserver:
+    """Observe the actual resolved native child, never substitute its result."""
+    def __init__(self, bundle, campaign_data, out, toolchain, role):
+        self.bundle = bundle
+        self.out = out
+        self.context = execution_context(campaign_data, out, toolchain, role)
+        self.pending = {}
+        self.completed = {}
+
+    def before(self, fixture, exe_path, argv):
+        require(fixture not in self.pending and fixture not in self.completed,
+                "Duplicate execution observation")
+        member = execution_member(self.context, fixture)
+        expected = self.bundle / member
+        require(exe_path.resolve() == expected.resolve()
+                and argv == [str(exe_path), *fixture_arguments(self.context["role"], fixture)],
+                "Unexpected actual fixture path or arguments")
+        actual = file_id(exe_path)
+        require(actual == staged_execution_identity(self.bundle, self.context, fixture),
+                "Actual fixture differs from sealed execution arm")
+        self.pending[fixture] = {"context": self.context, "fixture_id": fixture,
+                                 "launch_path": str(exe_path), "arguments": argv[1:],
+                                 "file_before": actual}
+
+    def after(self, fixture, exe_path, argv, exit_code, stdout, stderr):
+        row = self.pending.pop(fixture)
+        require(str(exe_path) == row["launch_path"] and argv == [str(exe_path), *row["arguments"]],
+                "Actual fixture command changed during execution")
+        actual = file_id(exe_path)
+        require(actual == row["file_before"] == staged_execution_identity(self.bundle, self.context, fixture),
+                "Executed fixture bytes changed during observation")
+        row.update(file_after=actual, exit_code=exit_code,
+                   stdout_sha256=observation_digest(stdout), stderr_sha256=observation_digest(stderr))
+        self.completed[fixture] = row
+        # The existing CleanSystem schema cannot carry task-local fields.
+        # Preserve its native receipts separately, immediately after each child.
+        if self.context["role"] == "clean":
+            write(self.out / "clean-execution-bindings.json", self.completed)
+        return row
+
+
+def reconcile_execution_bindings(bundle, campaign_data, out, toolchain, role, runs, *,
+                                 binary_dir=None, bindings=None):
+    """Match raw observations to their recorded launch, not today's temporary path."""
+    context = execution_context(campaign_data, out, toolchain, role)
+    require(len(runs) == len(FIXTURES) and {row["fixture_id"] for row in runs} == set(FIXTURES),
+            "Incomplete bound execution observations")
+    if bindings is not None:
+        require(set(bindings) == set(FIXTURES), "Incomplete CleanSystem execution bindings")
+    for run in runs:
+        fixture = run["fixture_id"]
+        binding = bindings.get(fixture) if bindings is not None else run.get("nw51_execution")
+        actual = staged_execution_identity(bundle, context, fixture)
+        require(isinstance(binding, dict)
+                and binding.get("context") == context and binding.get("fixture_id") == fixture
+                and binding.get("file_before") == actual == binding.get("file_after")
+                and binding.get("arguments") == fixture_arguments(role, fixture)
+                and run["executable"] == FIXTURES[fixture]
+                and binding.get("exit_code") == run["exit_code"]
+                and binding.get("stdout_sha256") == run["stdout_sha256"] == observation_digest(run["stdout"])
+                and binding.get("stderr_sha256") == run["stderr_sha256"] == observation_digest(run["stderr"]),
+                "Raw execution binding differs from campaign/role/arm/fixture: " + role + "/" + fixture)
+        launch_path = binding["launch_path"].replace("\\", "/")
+        require(launch_path.casefold().endswith(("/" + execution_member(context, fixture)).casefold()),
+                "Recorded execution path is not the bound arm")
+        if binary_dir is not None:
+            require(launch_path.rsplit("/", 1)[0].casefold() == binary_dir.replace("\\", "/").rstrip("/").casefold(),
+                    "Raw execution directory differs from recorded launch directory")
+
+
+def validate_bound_report(bundle, campaign_data, out, toolchain, role, report):
+    reconcile_execution_bindings(bundle, campaign_data, out, toolchain, role, report["fixture_runs"],
+                                 binary_dir=report["binary_dir"])
+
+
 def check_adapter_metrics(runs, host):
     """Match both executing fixtures, not merely NVIDIA enumeration."""
     match = reconcile_fixture_adapter_descriptions(runs)
@@ -122,7 +234,7 @@ def check_benchmark(root, record, provenance, host):
     validate_file_against_schema(root / PHYSICAL_REPORT, root / "schemas/benchmark-result.schema.json")
 
 
-def run_physical(root, bundle, selected, host, out):
+def run_physical(root, bundle, selected, host, out, campaign_data):
     deploy = selected_dir(bundle, selected)
     absence = probe_sdk_absence(deploy, system32_dir=system32())
     write(out / "validation-role-absence.json", absence)
@@ -133,8 +245,10 @@ def run_physical(root, bundle, selected, host, out):
     # equality was verified independently before any executable is launched.
     for toolchain in BUILDS:
         arm = bundle / "arms" / toolchain / "a"
-        validation = execute_release_fixture_validation(root, arm, timeout_seconds=120)
+        observer = ExecutionObserver(bundle, campaign_data, out, toolchain, "validation")
+        validation = execute_release_fixture_validation(root, arm, timeout_seconds=120, execution_observer=observer)
         write(out / (toolchain + "-validation.json"), validation)
+        validate_bound_report(bundle, campaign_data, out, toolchain, "validation", validation)
         validate_execution(root, validation, host["identity"])
         # NW-01 ledger accounting is per fixture: sibling EXEs would be
         # rejected as unexpected sidecars. Preserve exact measured bytes in
@@ -158,8 +272,10 @@ def run_physical(root, bundle, selected, host, out):
     # Measure the actual profile and power settings. Warm means an actual
     # successful preceding execution and explicit file read, not a cache hit.
     metadata, driver_settings = benchmark_environment(host, [deploy / exe for exe in FIXTURES.values()])
-    prime = execute_release_fixture_validation(root, deploy, timeout_seconds=120)
+    observer = ExecutionObserver(bundle, campaign_data, out, selected, "warm-prime")
+    prime = execute_release_fixture_validation(root, deploy, timeout_seconds=120, execution_observer=observer)
     write(out / "selected-warm-prime.json", prime)
+    validate_bound_report(bundle, campaign_data, out, selected, "warm-prime", prime)
     validate_execution(root, prime, host["identity"])
     for exe in FIXTURES.values():
         file_id(deploy / exe)
@@ -170,8 +286,11 @@ def run_physical(root, bundle, selected, host, out):
         root, deploy, hardware_tier="rtx_50_series_desktop", system_environment=metadata,
         validation_output_path=out / "selected-benchmark-execution.json",
         timeout_seconds=120,
+        execution_observer=ExecutionObserver(bundle, campaign_data, out, selected, "benchmark"),
     )
-    validate_execution(root, read(out / "selected-benchmark-execution.json"), host["identity"])
+    execution = read(out / "selected-benchmark-execution.json")
+    validate_bound_report(bundle, campaign_data, out, selected, "benchmark", execution)
+    validate_execution(root, execution, host["identity"])
     check_benchmark(root, result, provenance, host["identity"])
     # Fail if observed policy changed across the timed operation.
     after, after_drs = benchmark_environment(host, [deploy / exe for exe in FIXTURES.values()])
@@ -231,7 +350,7 @@ def reconcile_benchmark_record(root, deploy, out, record, execution, host):
     require(record == derived, "Benchmark record differs from raw execution and environment")
 
 
-def restore_physical(root, bundle, selected, out, host):
+def restore_physical(root, bundle, selected, out, host, campaign_data):
     """Revalidate measured stage data and source-owned identities before resume."""
     for rel in DERIVED:
         shutil.copyfile(out / "derived" / rel, root / rel)
@@ -239,6 +358,7 @@ def restore_physical(root, bundle, selected, out, host):
     require(source["selected_toolchain"]["toolchain_id"] == selected, "Selected toolchain changed")
     for toolchain in BUILDS:
         validation = read(out / (toolchain + "-validation.json"))
+        validate_bound_report(bundle, campaign_data, out, toolchain, "validation", validation)
         validate_execution(root, validation, host)
         recording = read(out / (toolchain + "-recording.json"))
         require(recording["toolchain_id"] == toolchain and recording["verification_status"] == "verified"
@@ -249,8 +369,11 @@ def restore_physical(root, bundle, selected, out, host):
                         for fixture, exe in FIXTURES.items()),
                 "Recorded Stage 1 fixture bytes mismatch")
         reconcile_recorded_ledgers(root, bundle, toolchain, recording, validation)
-    validate_execution(root, read(out / "selected-warm-prime.json"), host)
+    prime = read(out / "selected-warm-prime.json")
+    validate_bound_report(bundle, campaign_data, out, selected, "warm-prime", prime)
+    validate_execution(root, prime, host)
     execution = read(out / "selected-benchmark-execution.json")
+    validate_bound_report(bundle, campaign_data, out, selected, "benchmark", execution)
     validate_execution(root, execution, host)
     comparison, provenance = verified_comparison(root, bundle, selected)
     require(comparison == read(out / "size-comparison.json"), "Stage 1 size comparison changed")
@@ -264,24 +387,27 @@ def restore_physical(root, bundle, selected, out, host):
     return provenance
 
 
-def run_clean(root, bundle, selected, host, out, provenance):
+def run_clean(root, bundle, selected, host, out, provenance, campaign_data):
     deploy = selected_dir(bundle, selected)
     absence = probe_sdk_absence(deploy, system32_dir=system32())
     write(out / "clean-role-absence.json", absence)
     require(all(absence.values()), "Actual CleanSystem absence probes failed; use a clean OS, do not mask components")
     # A missing debug layer must cause the *actual* validation-enabled
     # raster and compute paths to fail with the intended typed diagnostic.
-    negative = execute_release_fixture_validation(root, deploy, timeout_seconds=120)
+    observer = ExecutionObserver(bundle, campaign_data, out, selected, "missing-debug-layer")
+    negative = execute_release_fixture_validation(root, deploy, timeout_seconds=120, execution_observer=observer)
     write(out / "debug-layer-absent-negative.json", negative)
+    validate_bound_report(bundle, campaign_data, out, selected, "missing-debug-layer", negative)
     validate_debug_absent(negative)
     override = {key: host["identity"][key] for key in ("os_build", "gpu_model", "nvidia_driver_version")}
     code, summary = run_clean_system_mode(root, deploy, system32_dir=system32(),
                                           system_environment=override,
-                                          timeout_seconds=120, raw_output_dir=out / "raw")
+                                          timeout_seconds=120, raw_output_dir=out / "raw",
+                                          execution_observer=ExecutionObserver(bundle, campaign_data, out, selected, "clean"))
     write(out / "clean-summary.json", summary)
     shutil.copyfile(root / CLEAN_REPORT, out / "clean-system-validation.json")
     require(code == 0, "CleanSystem verifier failed")
-    validate_clean(root, out, provenance, host["identity"], deploy)
+    validate_clean(root, out, provenance, host["identity"], bundle, selected, campaign_data)
     require(physical_host()["identity"] == host["identity"], "Physical host changed during CleanSystem")
 
 
@@ -315,9 +441,12 @@ def reconcile_clean_modules(record, raw_runs):
             "CleanSystem raw module classification mismatch")
 
 
-def validate_clean(root, out, provenance, host, deploy):
+def validate_clean(root, out, provenance, host, bundle, selected, campaign_data):
+    deploy = selected_dir(bundle, selected)
     absence = read(out / "clean-role-absence.json")
-    validate_debug_absent(read(out / "debug-layer-absent-negative.json"))
+    negative = read(out / "debug-layer-absent-negative.json")
+    validate_bound_report(bundle, campaign_data, out, selected, "missing-debug-layer", negative)
+    validate_debug_absent(negative)
     summary = read(out / "clean-summary.json")
     path = out / "clean-system-validation.json"
     validate_file_against_schema(path, root / "schemas/clean-system-report.schema.json")
@@ -373,9 +502,11 @@ def validate_clean(root, out, provenance, host, deploy):
                     and evidence["observed_output_sha256"] == observed["observed_output_sha256"]
                     and evidence["output_verified"] is True,
                     "CleanSystem raw compute readback mismatch")
-        raw_runs.append({"fixture_id": fixture, "stdout": raw})
+        raw_runs.append({**row, "stdout": raw, "stderr": err})
     require(len(raw_runs) == 3 and {row["fixture_id"] for row in raw_runs} == set(FIXTURES),
             "Incomplete CleanSystem raw observations")
+    reconcile_execution_bindings(bundle, campaign_data, out, selected, "clean", raw_runs,
+                                 bindings=read(out / "clean-execution-bindings.json"))
     check_adapter_metrics(raw_runs, host)
     adapter = reconcile_fixture_adapter_descriptions(raw_runs)
     require(record["adapter_execution_evidence"] == {
@@ -475,9 +606,9 @@ def execute(command, root, bundle, receipt, work, selected):
     stage1 = load_stage(work, "stage1", campaign_data)
     stage2 = load_stage(work, "stage2", campaign_data)
     require(stage1 is not None or stage2 is None, "CleanSystem state exists without Stage 1")
-    provenance = restore_physical(root, bundle, selected, stage1, host["identity"]) if stage1 else None
+    provenance = restore_physical(root, bundle, selected, stage1, host["identity"], campaign_data) if stage1 else None
     if stage2:
-        validate_clean(root, stage2, provenance, host["identity"], selected_dir(bundle, selected))
+        validate_clean(root, stage2, provenance, host["identity"], bundle, selected, campaign_data)
         write_completion(work, campaign_data)
     else:
         require(not (work / "NW51-completion.json").exists(), "Completion projection exists without both stages")
@@ -494,9 +625,9 @@ def execute(command, root, bundle, receipt, work, selected):
     write(out / "host.json", host)
     try:
         if command == "physical":
-            run_physical(root, bundle, selected, host, out)
+            run_physical(root, bundle, selected, host, out, campaign_data)
         else:
-            run_clean(root, bundle, selected, host, out, provenance)
+            run_clean(root, bundle, selected, host, out, provenance, campaign_data)
         seal_stage(work, name, campaign_data, out)
     except Exception as exc:
         write(out / "failure.json", {"stage": name, "error": str(exc), "at": timestamp()})
