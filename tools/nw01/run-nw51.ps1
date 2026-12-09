@@ -268,6 +268,17 @@ try {
         try { Extract-CheckedZip $badZip (Join-Path $temp "bad-extract") }
         catch { $caught = $_.Exception.Message.Contains("Unsafe ZIP component") }
         Require $caught "Unsafe ZIP path was not rejected."
+        # Exercise a valid archive extraction under the operator path shape.
+        $validZip = Join-Path $temp "valid archive.zip"
+        $validDir = Join-Path $temp ("operator path " + [char]0x0142)
+        $z = [IO.Compression.ZipFile]::Open($validZip, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $entry = $z.CreateEntry("nested/fixture.txt")
+            $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+            try { $writer.Write("NW51") } finally { $writer.Dispose() }
+        } finally { $z.Dispose() }
+        Extract-CheckedZip $validZip $validDir
+        Require ((Get-Content -Raw -LiteralPath (Join-Path $validDir "nested/fixture.txt")) -ceq "NW51") "Valid operator archive extraction failed."
         Write-Host "NW51 PS5.1 self-test PASS (no physical execution)"
         $code = 0
     } else {
@@ -386,6 +397,7 @@ try {
         Write-Json (Join-Path $script:work ("launcher-failure-" + [Guid]::NewGuid().ToString() + ".json")) @{
             error=$message; utc=[DateTime]::UtcNow.ToString("o")
         }
+        Write-Host "Private failure diagnostics retained in: $script:work"
     }
     Write-Host "[NW51] FAILED: $message" -ForegroundColor Red
 } finally {

@@ -19,10 +19,10 @@ from hardware_evidence_host import (
 )
 from nw51_bundle import require
 from verify_nw01 import _format_nvidia_driver_version
+from validation_gpu_telemetry import read_driver_dword_profiles
 
 GPU = PHYSICAL_DEVICE_TIERS["desktop_blackwell_representative"]
 U32 = C.c_uint32
-U16 = C.c_uint16
 HANDLE = C.c_void_p
 
 
@@ -98,10 +98,10 @@ def physical_host():
     require(host_uuid.int not in (0, (1 << 128) - 1), "Missing unique physical system UUID")
     require(isinstance(data["cpu"], list) and len(data["cpu"]) == 1 and data["cpu"][0].strip(),
             "Ambiguous CPU identity")
-    smi = shutil.which("nvidia-smi.exe")
-    if not smi:
-        installed = Path(os.environ["SystemRoot"]) / "System32/nvidia-smi.exe"
-        smi = str(installed) if installed.is_file() else None
+    candidates = (Path(os.environ["SystemRoot"]) / "System32/nvidia-smi.exe",
+                  Path(os.environ.get("ProgramW6432", "C:/Program Files")) /
+                  "NVIDIA Corporation/NVSMI/nvidia-smi.exe")
+    smi = next((str(path) for path in candidates if path.is_file()), None) or shutil.which("nvidia-smi.exe")
     require(smi is not None, "NVIDIA driver nvidia-smi is unavailable")
     result = run_windows_text([smi, "-q", "-x"], timeout=20, check=True)
     adapter, video = reconcile_nvidia_identity(result.stdout, data["video"])
@@ -158,89 +158,19 @@ def power_settings():
     }
 
 
-# Read-only NVIDIA DRS ABI, from the public NVIDIA nvapi.h, nvapi_interface.h,
-# NvApiDriverSettings.h and nvapi_lite_common.h. No Set/Save calls.
-# https://github.com/NVIDIA/nvapi
-class DRSValue(C.Union):
-    _pack_ = 4
-    _fields_ = [("raw", C.c_ubyte * 4100), ("dword", U32), ("qword", C.c_uint64)]
-
-
-class DRSSetting(C.Structure):
-    _pack_ = 4
-    _fields_ = [("version", U32), ("name", U16 * 2048), ("setting_id", U32),
-                ("type", U32), ("location", U32), ("current_predefined", U32),
-                ("predefined_valid", U32), ("predefined", DRSValue), ("current", DRSValue)]
-
-
-class DRSApplicationV1(C.Structure):
-    _fields_ = [("version", U32), ("predefined", U32), ("name", U16 * 2048),
-                ("friendly_name", U16 * 2048), ("launcher", U16 * 2048)]
-
-
 def nvidia_settings(executables):
-    require(C.sizeof(DRSSetting) == 12320 and C.sizeof(DRSApplicationV1) == 12296,
-            "Unexpected NVIDIA DRS ABI layout")
-    dll = C.CDLL(str(Path(os.environ["SystemRoot"]) / "System32/nvapi64.dll"))
-    query = dll.nvapi_QueryInterface
-    query.argtypes = [U32]
-    query.restype = HANDLE
-
-    def function(ident, *types):
-        address = query(ident)
-        require(address, f"NVIDIA DRS function {ident:#x} unavailable")
-        return C.CFUNCTYPE(C.c_int, *types)(address)
-
-    def ok(code, operation):
-        require(code == 0, f"NVIDIA DRS {operation}: status {code}")
-
-    init = function(0x0150E828)
-    unload = function(0xD22BDD7E)
-    create = function(0x0694D52E, C.POINTER(HANDLE))
-    destroy = function(0xDAD9CFF8, HANDLE)
-    load = function(0x375DBD6B, HANDLE)
-    global_profile = function(0x617BFF9F, HANDLE, C.POINTER(HANDLE))
-    find_app = function(0xEEE566B2, HANDLE, C.POINTER(U16), C.POINTER(HANDLE), C.POINTER(DRSApplicationV1))
-    get_setting = function(0x73BF8338, HANDLE, HANDLE, U32, C.POINTER(DRSSetting))
-    ok(init(), "Initialize")
-    session = HANDLE()
-    try:
-        ok(create(C.byref(session)), "CreateSession")
-        ok(load(session), "LoadSettings")
-        global_handle = HANDLE()
-        ok(global_profile(session, C.byref(global_handle)), "GetCurrentGlobalProfile")
-
-        def get(profile, setting_id):
-            setting = DRSSetting()
-            setting.version = C.sizeof(setting) | (1 << 16)
-            ok(get_setting(session, profile, setting_id, C.byref(setting)), f"GetSetting {setting_id:#x}")
-            require(setting.setting_id == setting_id and setting.type == 0 and setting.location in range(4),
-                    "Unexpected NVIDIA DRS setting identity/type")
-            return {"value": setting.current.dword, "location": setting.location}
-
-        rows = {}
-        for exe in executables:
-            path_bytes = (str(exe.resolve()) + "\0").encode("utf-16-le")
-            require(len(path_bytes) <= 4096, "Executable path exceeds NVIDIA DRS Unicode limit")
-            path = (U16 * 2048)()
-            C.memmove(path, path_bytes, len(path_bytes))
-            profile = HANDLE()
-            app = DRSApplicationV1()
-            app.version = C.sizeof(app) | (1 << 16)
-            code = find_app(session, path, C.byref(profile), C.byref(app))
-            if code == -166:  # NVAPI_EXECUTABLE_NOT_FOUND: global profile applies.
-                profile = global_handle
-            else:
-                ok(code, "FindApplicationByName")
-            require(bool(profile), "NVIDIA DRS profile unavailable")
-            rows[exe.name] = {"power": get(profile, 0x1057EB71),
-                              "shader_disk_cache": get(profile, 0x00198FFF),
-                              "profile": "global" if code == -166 else "application"}
-        return rows
-    finally:
-        if session:
-            destroy(session)
-        unload()
+    """Reuse the physical telemetry ABI and measured profile fallback for both DWORDs."""
+    paths = [exe.resolve() for exe in executables]
+    require(paths and len({exe.parent for exe in paths}) == 1
+            and len({exe.name for exe in paths}) == len(paths), "Ambiguous fixture deployment")
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    names = tuple(exe.name for exe in paths)
+    power = read_driver_dword_profiles(system, paths[0].parent, names, 0x1057EB71)
+    cache = read_driver_dword_profiles(system, paths[0].parent, names, 0x00198FFF)
+    require(set(power) == set(cache) == set(names)
+            and all(type(row["value"]) is int and row["location"] in range(4)
+                    for row in (*power.values(), *cache.values())), "Incomplete NVIDIA driver settings")
+    return {name: {"power": power[name], "shader_disk_cache": cache[name]} for name in names}
 
 
 def benchmark_environment(host, executables):

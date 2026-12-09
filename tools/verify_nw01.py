@@ -51,6 +51,7 @@ from offline_shader_pack import (
     validate_dxil_container,
 )
 from schema_validator import validate_all_repository_artifacts, validate_file_against_schema
+from hardware_evidence_host import decode_windows_output
 from size_ledger import generate_size_comparison_report, record_release_ledgers
 
 
@@ -1695,12 +1696,21 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
     }
 
 
+def run_observed_fixture(args, *, timeout=None):
+    """Use the shared Windows decoder without changing native window creation."""
+    proc = subprocess.run(args, capture_output=True, timeout=timeout, check=False)
+    def decode(payload):
+        return decode_windows_output(payload).replace("\r\n", "\n").replace("\r", "\n")
+    return subprocess.CompletedProcess(args, proc.returncode, decode(proc.stdout), decode(proc.stderr))
+
+
 def execute_release_fixture_validation(
     repo_root: Path,
     binary_dir: Path,
     *,
     timeout_seconds: int = 120,
     execution_observer: Any = None,
+    force_diagnostics: bool = False,
 ) -> dict[str, Any]:
     """Execute release fixtures with D3D12 validation and verify actual compute readback bytes.
 
@@ -1741,16 +1751,15 @@ def execute_release_fixture_validation(
             continue
         run_args = [str(exe_path), *extra_args]
         run_args.extend(["--emit-benchmark-metrics", "--emit-loaded-modules"])
+        if force_diagnostics:
+            run_args.append("--diagnostics")
         if execution_observer is not None:
             execution_observer.before(fixture_id, exe_path, run_args)
         try:
-            proc = subprocess.run(
-                run_args,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-                check=False,
-            )
+            proc = (run_observed_fixture(run_args, timeout=timeout_seconds)
+                    if execution_observer is not None else subprocess.run(
+                        run_args, capture_output=True, text=True, timeout=timeout_seconds, check=False,
+                    ))
             ret_code = proc.returncode
             stdout = proc.stdout
             stderr = proc.stderr
@@ -3347,7 +3356,9 @@ def run_clean_system_mode(
                 # The handoff supplies a deadline; other callers retain their
                 # existing behaviour. A timeout is a failed observation.
                 kwargs = {"timeout": timeout_seconds} if timeout_seconds is not None else {}
-                proc = subprocess.run(run_args, capture_output=True, text=True, **kwargs)
+                proc = (run_observed_fixture(run_args, timeout=timeout_seconds)
+                        if execution_observer is not None else
+                        subprocess.run(run_args, capture_output=True, text=True, **kwargs))
                 ret_code = proc.returncode
                 stdout = proc.stdout
                 stderr = proc.stderr

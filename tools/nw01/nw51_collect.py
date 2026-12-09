@@ -67,7 +67,10 @@ def fixture_arguments(role, fixture):
         "clear_present": ["--validation", "--frames", "2"],
         "compute_shader": ["--validation", "--emit-readback-values"],
     }[fixture]
-    return args + ["--emit-benchmark-metrics", "--emit-loaded-modules"]
+    args += ["--emit-benchmark-metrics", "--emit-loaded-modules"]
+    if role == "missing-debug-layer":
+        args.append("--diagnostics")
+    return args
 
 
 def execution_member(context, fixture):
@@ -184,9 +187,10 @@ def validate_execution(root, validation, host):
         raw = run["stdout"]
         err = run["stderr"]
         require(run["executable"] == FIXTURES[fixture] and run["exit_code"] == 0
-                and run["execution_status"] == "passed" and bool(raw)
-                and run["stdout_sha256"] == hashlib.sha256(raw.encode("utf-8")).hexdigest()
-                and run["stderr_sha256"] == (hashlib.sha256(err.encode("utf-8")).hexdigest() if err else None)
+                and run["execution_status"] == "passed"
+                and (fixture == "empty_player" or bool(raw))
+                and run["stdout_sha256"] == observation_digest(raw)
+                and run["stderr_sha256"] == observation_digest(err)
                 and run["metrics"] == parse_fixture_metrics(raw)
                 and run["d3d12_validation_clean"] is True
                 and parse_validation_evidence(raw, err)["d3d12_validation_clean"] is True,
@@ -234,9 +238,22 @@ def check_benchmark(root, record, provenance, host):
     validate_file_against_schema(root / PHYSICAL_REPORT, root / "schemas/benchmark-result.schema.json")
 
 
+def validation_preflight(deploy, host, path):
+    """Check required read-only environment while the debug layer may still be absent."""
+    absence = probe_sdk_absence(deploy, system32_dir=system32())
+    observation = {"sdk_absence_checks": absence}
+    write(path, observation)
+    require(all(value is True for key, value in absence.items() if key != "d3d12_debug_layer_absent"),
+            "Developer runtime contamination before qualification: " +
+            ", ".join(key for key, value in absence.items() if key != "d3d12_debug_layer_absent" and not value))
+    metadata, driver_settings = benchmark_environment(host, [deploy / exe for exe in FIXTURES.values()])
+    write(path, {**observation, "metadata": metadata, "nvidia_drs": driver_settings})
+    return absence
+
+
 def run_physical(root, bundle, selected, host, out, campaign_data):
     deploy = selected_dir(bundle, selected)
-    absence = probe_sdk_absence(deploy, system32_dir=system32())
+    absence = validation_preflight(deploy, host, out / "validation-preflight.json")
     write(out / "validation-role-absence.json", absence)
     require(absence["d3d12_debug_layer_absent"] is False
             and all(value is True for key, value in absence.items() if key != "d3d12_debug_layer_absent"),
@@ -395,7 +412,8 @@ def run_clean(root, bundle, selected, host, out, provenance, campaign_data):
     # A missing debug layer must cause the *actual* validation-enabled
     # raster and compute paths to fail with the intended typed diagnostic.
     observer = ExecutionObserver(bundle, campaign_data, out, selected, "missing-debug-layer")
-    negative = execute_release_fixture_validation(root, deploy, timeout_seconds=120, execution_observer=observer)
+    negative = execute_release_fixture_validation(root, deploy, timeout_seconds=120,
+                                                 execution_observer=observer, force_diagnostics=True)
     write(out / "debug-layer-absent-negative.json", negative)
     validate_bound_report(bundle, campaign_data, out, selected, "missing-debug-layer", negative)
     validate_debug_absent(negative)
@@ -441,6 +459,21 @@ def reconcile_clean_modules(record, raw_runs):
             "CleanSystem raw module classification mismatch")
 
 
+def validate_clean_observation(row, raw, err):
+    fixture = row["fixture_id"]
+    require(row["exit_code"] == 0 and row["execution_status"] == "passed"
+            and row["executable"] == FIXTURES[fixture]
+            and (fixture == "empty_player" or bool(raw))
+            and row["stdout_sha256"] == observation_digest(raw)
+            and row["stderr_sha256"] == observation_digest(err)
+            and parse_validation_evidence(raw, err)["d3d12_validation_clean"] is True
+            and all(row.get(key) == value for key, value in parse_validation_evidence(raw, err).items())
+            and row["metrics"] == parse_fixture_metrics(raw)
+            and row["observed_loaded_modules"] == parse_loaded_modules(raw)
+            and row["stderr_tail"] == (err.strip().splitlines()[-1][:500] if err.strip() else None),
+            "CleanSystem raw observation mismatch")
+
+
 def validate_clean(root, out, provenance, host, bundle, selected, campaign_data):
     deploy = selected_dir(bundle, selected)
     absence = read(out / "clean-role-absence.json")
@@ -483,16 +516,7 @@ def validate_clean(root, out, provenance, host, bundle, selected, campaign_data)
         fixture = row["fixture_id"]
         raw = (out / "raw" / (fixture + ".stdout.txt")).read_bytes().decode("utf-8")
         err = (out / "raw" / (fixture + ".stderr.txt")).read_bytes().decode("utf-8")
-        require(row["exit_code"] == 0 and row["execution_status"] == "passed"
-                and row["executable"] == FIXTURES[fixture]
-                and row["stdout_sha256"] == hashlib.sha256(raw.encode("utf-8")).hexdigest()
-                and row["stderr_sha256"] == (hashlib.sha256(err.encode("utf-8")).hexdigest() if err else None)
-                and parse_validation_evidence(raw, err)["d3d12_validation_clean"] is True
-                and all(row.get(key) == value for key, value in parse_validation_evidence(raw, err).items())
-                and row["metrics"] == parse_fixture_metrics(raw)
-                and row["observed_loaded_modules"] == parse_loaded_modules(raw)
-                and row["stderr_tail"] == (err.strip().splitlines()[-1][:500] if err.strip() else None),
-                "CleanSystem raw observation mismatch")
+        validate_clean_observation(row, raw, err)
         if fixture == "compute_shader":
             observed = parse_observed_compute_readback(raw, load_compute_expected_output(root))
             evidence = record["offline_shader_execution_evidence"]
@@ -613,6 +637,9 @@ def execute(command, root, bundle, receipt, work, selected):
     else:
         require(not (work / "NW51-completion.json").exists(), "Completion projection exists without both stages")
     if command == "status":
+        if stage1 is None:
+            validation_preflight(selected_dir(bundle, selected), host,
+                                 work / ("preflight-" + str(uuid.uuid4()) + ".json"))
         print(json.dumps({"stage1": stage1 is not None, "stage2": stage2 is not None,
                           "campaign_id": campaign_data["campaign_id"]}))
         return 0

@@ -187,7 +187,7 @@ def test_nw51_measured_admission_does_not_certify_ledgers(tmp_path):
                                                     "build_identity_b": wrong}, ledgers, source, toolchain, revision)
 
 
-def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
+def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path, monkeypatch):
     work = tmp_path / "work"
     attempt = work / "attempts" / str(uuid.uuid4())
     attempt.mkdir(parents=True)
@@ -297,21 +297,35 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
     bundle.write(staged / "bundle-manifest.json", {"files": members})
     expected = verify_nw01.load_compute_expected_output(ROOT)
 
+    import hardware_evidence_host
+    monkeypatch.setattr(hardware_evidence_host, "_windows_code_pages", lambda: ("cp852", "cp1250"))
+    missing_layer = False
+    silent_fixture = None
+
     def fake_child(argv, **kwargs):
+        assert not kwargs.get("text")
+        exe = Path(argv[0]).name
+        if exe == bundle.FIXTURES["empty_player"] or exe == silent_fixture:
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+        if missing_layer:
+            # Release fixtures only print this diagnostic when requested.
+            err = b"[NW-DIAG][exit_code=26][name=DebugLayerUnavailable] Graphics Tools required\r\n" if "--diagnostics" in argv else b""
+            return subprocess.CompletedProcess(argv, 26, stdout=b"", stderr=err)
         raw = ("NW_STARTUP_MS=1.25\n"
                f"NW_VENDOR_ID={host.GPU['vendor_id']}\n"
                f"NW_DEVICE_ID={host.GPU['device_id']}\n"
                f"NW_ADAPTER_DESCRIPTION={host.GPU['representative_model']}\n"
-               "NW_LOADED_MODULE=C:/Windows/System32/D3D12Core.dll\n")
-        if Path(argv[0]).name == bundle.FIXTURES["compute_shader"]:
+               "NW_LOADED_MODULE=C:/Windows/System32/D3D12Core.dll\n"
+               "NW_LOADED_MODULE=C:/\u0142/fixture.exe\n")
+        if exe == bundle.FIXTURES["compute_shader"]:
             raw += f"NW_READBACK_ELEMENT_COUNT={expected['element_count']}\n"
             raw += "NW_READBACK_U32=" + ",".join(f"{n:08x}" for n in expected["elements_u32"]) + "\n"
-        return subprocess.CompletedProcess(argv, 0, stdout=raw, stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout=raw.replace("\n", "\r\n").encode("cp852"), stderr=b"")
 
-    def observe(compiler, role):
+    def observe(compiler, role, *, diagnostics=False):
         with patch.object(verify_nw01.subprocess, "run", side_effect=fake_child):
             return verify_nw01.execute_release_fixture_validation(
-                ROOT, staged / "arms" / compiler / "a",
+                ROOT, staged / "arms" / compiler / "a", force_diagnostics=diagnostics,
                 execution_observer=collect.ExecutionObserver(
                     staged, binding_campaign, binding_attempt, compiler, role))
     selected = "clang-cl-lld"
@@ -321,6 +335,29 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
     assert prime["passed"] and foreign["passed"] and same_arm_wrong_role["passed"]
     assert prime["fixture_runs"][0]["stdout_sha256"] == foreign["fixture_runs"][0]["stdout_sha256"]
     collect.validate_execution(ROOT, prime, measured_host)
+    empty = prime["fixture_runs"][0]
+    assert empty["stdout"] == "" and empty["stdout_sha256"] is None and empty["metrics"] == {}
+    assert "C:/\u0142/fixture.exe" in prime["fixture_runs"][1]["observed_loaded_modules"]
+    # The same silent release observation must be accepted in CleanSystem.
+    for row in prime["fixture_runs"]:
+        collect.validate_clean_observation({**row, "stderr_tail": None}, row["stdout"], row["stderr"])
+    for fixture in ("clear_present", "compute_shader"):
+        silent_fixture = bundle.FIXTURES[fixture]
+        missing_output = observe(selected, "validation")
+        with pytest.raises(ValueError):
+            collect.validate_execution(ROOT, missing_output, measured_host)
+        row = next(item for item in missing_output["fixture_runs"] if item["fixture_id"] == fixture)
+        with pytest.raises(ValueError, match="CleanSystem raw observation mismatch"):
+            collect.validate_clean_observation({**row, "stderr_tail": None}, "", "")
+    silent_fixture = None
+    missing_layer = True
+    with pytest.raises(ValueError, match="Unexpected actual fixture path or arguments"):
+        observe(selected, "missing-debug-layer")
+    negative = observe(selected, "missing-debug-layer", diagnostics=True)
+    collect.validate_bound_report(staged, binding_campaign, binding_attempt, selected, "missing-debug-layer", negative)
+    collect.validate_debug_absent(negative)
+    assert all("--diagnostics" in row["nw51_execution"]["arguments"] for row in negative["fixture_runs"])
+    missing_layer = False
     # Resume in a different extracted temporary directory. Historical launch
     # paths are checked against the historical report, not this new path.
     relocated = staged.rename(tmp_path / "relocated-bundle")
@@ -370,7 +407,7 @@ def test_nw51_stage_state_rejects_foreign_tampered_failed_attempt(tmp_path):
         collect.load_stage(work, "stage1", campaign)
 
 
-def test_nw51_missing_debug_layer_must_be_actual_typed_negative():
+def test_nw51_missing_debug_layer_must_be_actual_typed_negative(tmp_path, monkeypatch):
     gpu = host.GPU
     xml = f"""<nvidia_smi_log><driver_version>610.88</driver_version><gpu>
       <product_name>{gpu['representative_model']}</product_name>
@@ -395,6 +432,81 @@ def test_nw51_missing_debug_layer_must_be_actual_typed_negative():
             host.reconcile_nvidia_identity(xml, [changed])
     with pytest.raises(ValueError, match="Ambiguous"):
         host.reconcile_nvidia_identity(xml, [video, video])
+    # Exercise the historical V4/profile fallback with the actual shared
+    # binding code and a synthetic NVAPI transport (no native GPU claim).
+    from unittest.mock import Mock, patch
+    from types import SimpleNamespace
+    import validation_gpu_telemetry as telemetry
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    deploy = tmp_path / "deploy"
+    executables = [deploy / exe for exe in bundle.FIXTURES.values()]
+    calls = []
+    fail_status = None
+
+    def set_handle(pointer, value):
+        pointer._obj.value = value
+        return 0
+
+    def find_app(session, path, profile, application):
+        assert application._obj.version >> 16 == 4
+        return set_handle(profile, 30) if Path(path).name == executables[0].name else -166
+
+    def get_setting(session, profile, setting_id, setting):
+        calls.append((profile.value, setting_id))
+        if fail_status is not None:
+            return fail_status
+        if profile.value == 20 and setting_id == 0x1057EB71:
+            setting._obj.setting_id = setting_id
+            setting._obj.value_type = 0
+            setting._obj.location = 2
+            setting._obj.current[0] = 2
+            return 0
+        return -160
+
+    def defaults(setting_id, count, values):
+        assert setting_id == 0x00198FFF
+        values._obj.value_type = 0
+        values._obj.default[0] = 1
+        return 0
+
+    operations = {
+        0x0150E828: lambda: 0,
+        0x0694D52E: lambda pointer: set_handle(pointer, 1),
+        0xDAD9CFF8: lambda session: 0,
+        0x375DBD6B: lambda session: 0,
+        0x617BFF9F: lambda session, pointer: set_handle(pointer, 10),
+        0xDA8466A0: lambda session, pointer: set_handle(pointer, 20),
+        0xEEE566B2: find_app, 0x73BF8338: get_setting, 0x2EC39F90: defaults,
+    }
+    library = SimpleNamespace(nvapi_QueryInterface=Mock(side_effect=lambda ident: ident))
+    with patch.object(telemetry.ctypes, "CDLL", return_value=library), patch.object(
+            telemetry.ctypes, "CFUNCTYPE", side_effect=lambda *types: lambda address: operations[address]):
+        actual = host.nvidia_settings(executables)
+        assert all(row == {"power": {"value": 2, "location": 2},
+                           "shader_disk_cache": {"value": 1, "location": 3}} for row in actual.values())
+        assert calls[:3] == [(30, 0x1057EB71), (10, 0x1057EB71), (20, 0x1057EB71)]
+        assert (30, 0x00198FFF) in calls and (20, 0x00198FFF) in calls
+        fail_status = -1
+        with pytest.raises(ValueError, match="profile query returned -1"):
+            host.nvidia_settings(executables)
+    # Before Graphics Tools is changed, actual SDK absence and DRS failure
+    # remain blocking; a missing debug layer alone is permissible here.
+    checks = {"windows_sdk_absent": True, "d3d12_debug_layer_absent": True}
+    path = tmp_path / "preflight.json"
+    with patch.object(collect, "system32", return_value=tmp_path), patch.object(
+            collect, "probe_sdk_absence", return_value=checks), patch.object(
+            collect, "benchmark_environment", return_value=({"gpu_model": "observed"}, actual)) as probe:
+        assert collect.validation_preflight(deploy, {}, path) == checks
+        assert bundle.read(path)["nvidia_drs"] == actual
+        checks["windows_sdk_absent"] = False
+        probe.reset_mock()
+        with pytest.raises(ValueError, match="windows_sdk_absent"):
+            collect.validation_preflight(deploy, {}, path)
+        probe.assert_not_called()
+        checks["windows_sdk_absent"] = True
+        probe.side_effect = ValueError("unmeasured driver setting")
+        with pytest.raises(ValueError, match="unmeasured driver setting"):
+            collect.validation_preflight(deploy, {}, path)
     runs = [
         {"fixture_id": "empty_player", "exit_code": 0, "stdout": "", "stderr": ""},
         *({"fixture_id": fixture, "exit_code": 26, "stdout": "",

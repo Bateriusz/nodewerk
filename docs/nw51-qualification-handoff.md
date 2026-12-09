@@ -60,7 +60,10 @@ try {
 
 The launcher validates all bytes and reconstructs source in a temporary
 directory. It checks physical identity and creates a private resumable
-campaign. Confirm installation of Graphics Tools if absent. Stage 1 runs
+campaign. Before offering any Graphics Tools change or launching a fixture,
+read the actual developer-runtime absence and NVIDIA/Windows power/cache
+settings. Unsupported or incomplete observations stop the campaign without
+changing the machine. Confirm installation of Graphics Tools if absent. Stage 1 runs
 both measured toolchains with validation, records verified ledgers and an
 actual RTX50 benchmark, and preserves original hosted evidence separately.
 Confirm removal of Graphics Tools when prompted. If Windows requests a
@@ -72,6 +75,9 @@ selected EXEs. Unsupported or incomplete observations fail closed.
 Exit 0 means both stages were measured and locally admitted; 2 means
 incomplete/declined/restart pending; 1 means failure. Preserve the dedicated
 work directory, all failure attempts and the private NW51-results.zip.
-Return the ZIP privately to the coordinator for reconciliation. The local
+Return the ZIP privately to the coordinator for reconciliation. If the first
+status probe fails before a campaign is admitted, the launcher prints the
+private work directory containing its collector logs and failure diagnostics;
+return those privately even if NW51-results.zip was not produced. The local
 completion record is not a Full PASS or legacy release certificate. No
 automatic upload, source modification or merge is performed.

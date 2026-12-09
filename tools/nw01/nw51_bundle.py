@@ -385,11 +385,13 @@ def main():
             root = Path(tmp) / "src"
             restore_source(bundle, root, identity)
             selected = verify_measurements(root, bundle, identity)
+            # Exercise the actual collector import closure with the packaged
+            # interpreter even when no physical host is available.
+            source_imports(root)
+            from nw51_collect import execute
             if args.command == "verify":
                 print("NW51 VERIFIED BUNDLE (not physical qualification)")
                 return 0
-            source_imports(root)
-            from nw51_collect import execute
             return execute(args.command, root, bundle, receipt, args.work.resolve(), selected)
     except Exception as exc:
         # Keep a nonzero child result for every concrete failure. Never emit a
