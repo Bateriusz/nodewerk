@@ -984,8 +984,13 @@ def export_production(
     if not size["within_ceiling"] and not allow_complete_distribution_over_proof_tier:
         raise Nw07ExportError(
             "complete distribution exceeds the 262,144-byte ceiling "
-            f"(measured {size['complete_distribution_bytes']:,} bytes)",
-            details={"complete_distribution_bytes": size["complete_distribution_bytes"]},
+            f"(measured {size['complete_distribution_bytes']:,} bytes; "
+            f"player image {size['player_image_bytes']:,}, "
+            f"embedded package {size['embedded_package_bytes']:,}, "
+            f"embedded manifest {size['embedded_manifest_bytes']:,}, "
+            f"footer {size['embedded_footer_bytes']:,})",
+            details={"complete_distribution_bytes": size["complete_distribution_bytes"],
+                     "size_accounting": size},
         )
     if identity["has_readback_resource"]:
         raise Nw07ExportError("production package contains a CPU-observable readback resource")

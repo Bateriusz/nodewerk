@@ -1649,9 +1649,12 @@ _CMAKE_OUTPUT_SCRIPT = (
 def _specialized_template_tree(tmp_path: Path) -> tuple[Path, Path]:
     build_root = tmp_path / "build"
     build_root.mkdir()
-    (build_root / "CMakeCache.txt").write_text(
-        "NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8"
-    )
+    entries = ["NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON"]
+    for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+        tool = tmp_path / key
+        tool.write_bytes(key.encode("ascii"))
+        entries.append(f"{key}:FILEPATH={tool}")
+    (build_root / "CMakeCache.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
     staging = build_root / "staging" / "procedural_image_player"
     staging.mkdir(parents=True)
     template = staging / "nw_procedural_image_player.exe"
@@ -1731,4 +1734,27 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
     message = str(failure.value)
     assert "specialized player configure/build failed" in message
     assert "warning \ufffd tail" in message
+
+    # A successful configure that silently changes a compiler is also a
+    # failure, and no link command may run.
+    cache = _build_root / "CMakeCache.txt"
+    original = cache.read_text(encoding="utf-8")
+    foreign = tmp_path / "foreign-cl.exe"
+    foreign.write_bytes(b"foreign")
+    runner = _cmake_output_runner(calls)
+    calls.clear()
+
+    def changed_compiler(command, **kwargs):
+        result = runner(command, **kwargs)
+        if len(calls) == 1:
+            cache.write_text(
+                original.replace(str(tmp_path / "CMAKE_CXX_COMPILER"), str(foreign)),
+                encoding="utf-8",
+            )
+        return result
+
+    monkeypatch.setattr(nw05_export.subprocess, "run", changed_compiler)
+    with pytest.raises(nw05_export.ExportError, match="effective toolchain/profile"):
+        nw05_export._build_specialized_player(template, "// generated\n", {}, nwp.COMMON_PROFILE_ID)
+    assert len(calls) == 1
 
