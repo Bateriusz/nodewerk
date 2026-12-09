@@ -26,6 +26,7 @@ class CustodyTests(unittest.TestCase):
         self.s = s = c.Session(p.scope, object(), object(), object(), 1000)
         self.events = []
         self.keys = {}
+        pipes = {}
         m, w = s.monitor, s.worker
         first, second = object(), object()
 
@@ -38,35 +39,53 @@ class CustodyTests(unittest.TestCase):
 
         def launch(role, phase, owner, creator, tick, pid, birth, grant, image):
             pair, permit = c.Pair(object(), object(), pid, birth), object()
+            pipes[role] = c.Endpoints(object(), object())
             add(role + "-spawn", phase, owner, tick,
-                c.Spawn(role, creator, pair, grant, image, True, True, True))
+                c.Spawn(role, creator, pair, grant, image, True, True, True, pipes[role]))
             add(role + "-membership", phase, m, tick,
                 c.Membership(pair.process, pid, birth, s.job, True, True, True, permit))
             add(role + "-release", phase, owner, tick, c.Release(pair, permit, 1, tick))
             return pair
+
+        def stream(endpoint, data):
+            return c.Stream(endpoint, data, endpoint)
 
         add("arm-scout", "scout", m, 0, c.Grant(first))
         add("fresh", "scout", m, 0, c.FreshJob(s.job, True, True, True))
         acc("empty", "scout", 1, 0)
         worker = launch("worker", "scout", m, m, 2, 1, 2, first, "")
         acc("ready", "scout", 2, 1, worker.pid)
-        scout = launch("scout", "scout", w, worker.process, 6, 8, 10, first, p.scout_origin.scout_pe_sha256)
+        add("initial-boot", "scout", w, 3, c.BootRead(object(), s.scope.boot))
+        scout = launch("scout", "scout", w, worker.process, 6, 7, 10, first, p.scout_origin.scout_pe_sha256)
         # A fast scout retires in the same tick as its successful resume.
         add("scout-exit", "scout", w, 6, c.Exit(scout.process, 0, 6))
         add("scout-outputs", "scout", w, 7,
-            c.ScoutOutput(scout.process, f.scout, fixtures.encode(f.e0), True, True))
+            c.ScoutOutput(scout.process, f.scout, stream(pipes["scout"].stdout, fixtures.encode(f.e0)),
+                          stream(pipes["scout"].stderr, b"")))
         acc("after-scout", "scout", 10, 2, worker.pid)
         add("arm-stock", "stock", m, 999, c.Grant(second))
+        directory, file = object(), object()
+        did, fid = c.FileId(1, 25), c.FileId(1, 26)
+        add("report-slot", "stock", w, 999, c.ReportSlot(directory, did, p.cwd, p.report, True, True, True))
         add("start", "stock", w, 1000, c.StockStart(second, 1000))
-        # Numerical PID reuse with a different process birth and object is legal.
+        # Scout and stock have different PIDs: the scout object is still retained.
         player = launch("stock", "stock", w, worker.process, 1001, f.child.pid,
                         f.child.created_filetime, second, p.arm.pe_sha256)
         add("stock-exit", "stock", w, 2201, c.Exit(player.process, 0, 2200))
         add("stock-outputs", "stock", w, 2203,
-            c.StockOutput(player.process, f.child, f.stdout, f.stderr, fixtures.encode(f.raw), True, True))
+            c.StockOutput(player.process, f.child, stream(pipes["stock"].stdout, f.stdout),
+                          stream(pipes["stock"].stderr, f.stderr)))
+        add("report-open", "stock", w, 2203, c.ReportOpened(directory, did, p.report, file, fid, True, 1))
+        add("report-read", "stock", w, 2203, c.ReportRead(file, fid, directory, did, p.report, fid,
+                                                         True, 1, fixtures.encode(f.raw)))
+        add("final-boot", "stock", w, 2203, c.BootRead(object(), s.scope.boot))
+        add("worker-close", "stock", w, 2203, c.Closed((scout.process, scout.thread, pipes["scout"].stdout,
+            pipes["scout"].stderr, player.process, player.thread, pipes["stock"].stdout, pipes["stock"].stderr,
+            directory, file)))
         add("worker-exit", "stock", m, 2204, c.Exit(worker.process, 0, 2204))
         acc("empty-final", "stock", 2205, 3)
-        add("seal", "stock", m, 2206, c.Seal())
+        add("seal", "stock", m, 2206, c.Seal(c.Closed((worker.process, worker.thread, pipes["worker"].stdout,
+            pipes["worker"].stderr, scout.process, player.process, s.job))))
 
     def changed(self, key, *, event=None, **record):
         events = list(self.events)
@@ -143,30 +162,92 @@ class CustodyTests(unittest.TestCase):
                 ("stock-spawn", dict(stdio_only=False)), ("scout-spawn", dict(suspended=False)),
                 ("worker-spawn", dict(created_in_job=False)), ("stock-exit", dict(code=3)),
                 ("stock-exit", dict(process=object())), ("scout-exit", dict(observed_qpc=0)),
-                ("scout-outputs", dict(stderr_eof=False)), ("stock-outputs", dict(stdout_eof=False)),
-                ("stock-outputs", dict(process=object())), ("scout-outputs", dict(receipt=b"{}"))):
+                ("stock-outputs", dict(process=object()))):
             self.rejected(self.changed(key, **change))
         s = self.events[self.keys["scout-outputs"]].record
-        raw = json.loads(s.receipt)
+        raw = json.loads(s.stdout.data)
         raw["queries"]["mesh_tier"]["value"] = 0
         raw["outcomes"]["mesh"] = fixtures.ABSENT
         data = fixtures.encode(raw)
-        self.rejected(self.changed("scout-outputs", receipt=data, capture=replace(
+        self.rejected(self.changed("scout-outputs", stdout=replace(s.stdout, data=data), capture=replace(
             s.capture, digest=sha256(data).hexdigest())), "did not qualify")
         other = self.events[self.keys["stock-outputs"]].record.observed
         self.rejected(self.changed("stock-outputs", observed=replace(other, created_filetime=999)), "custody")
         self.rejected(self.changed("stock-outputs", observed=replace(other, finished_qpc_ms=2201)), "bracket")
         self.rejected(self.changed("worker-exit", observed_qpc=1100), "worker retired")
 
+    def test_endpoint_and_eof_custody_is_about_identity_not_content(self):
+        def rec(key):
+            return self.events[self.keys[key]].record
+
+        scout, stock = rec("scout-outputs"), rec("stock-outputs")
+        # A foreign REAL stream with its correct bytes and digest remains foreign.
+        rebound = replace(stock.observed, stdout_sha256=sha256(scout.stdout.data).hexdigest())
+        self.rejected(self.changed("stock-outputs", stdout=scout.stdout, observed=rebound), "foreign stream")
+        # Two different, correctly observed pipes may genuinely carry identical data.
+        self.assertEqual(scout.stderr.data, stock.stdout.data)
+        self.assertIsNot(scout.stderr.source, stock.stdout.source)
+        self.assertEqual(c.evaluate(self.plan, self.s, tuple(self.events)).outcome, "PORTABLE_N2_CONSISTENT")
+        for role, out in (("scout", scout), ("stock", stock)):
+            key = role + "-outputs"
+            for name in ("stdout", "stderr"):
+                stream = getattr(out, name)
+                other = out.stderr.source if name == "stdout" else out.stdout.source
+                for field, foreign in (("source", other), ("source", object()),
+                                       ("eof_source", other), ("eof_source", None),
+                                       ("eof_source", object())):
+                    with self.subTest(role=role, channel=name, field=field):
+                        self.rejected(self.changed(key, **{name: replace(stream, **{field: foreign})}),
+                                      "foreign stream")
+        self.rejected(self.changed("stock-outputs", stdout=replace(stock.stdout,
+                                   eof_source=scout.stderr.eof_source)), "foreign stream")
+        ps, pp = rec("scout-spawn").pipes, rec("stock-spawn").pipes
+        self.rejected(self.changed("stock-spawn", pipes=replace(pp, stderr=pp.stdout)), "reused")
+        self.rejected(self.changed("stock-spawn", pipes=replace(pp, stdout=ps.stderr)), "reused")
+
+    def test_retained_scout_pid_cannot_be_reissued_before_stock(self):
+        events = self.events.copy()
+        p = replace(events[self.keys["scout-spawn"]].record.pair, pid=8)
+        for key, fields in (("scout-spawn", dict(pair=p)), ("scout-membership", dict(pid=8)),
+                            ("scout-release", dict(pair=p))):
+            i = self.keys[key]
+            events[i] = replace(events[i], record=replace(events[i].record, **fields))
+        self.rejected(events, "stock/Spawn")
+
+    def test_independent_file_boot_and_cleanup_observations(self):
+        def rec(key):
+            return self.events[self.keys[key]].record
+        for key in ("initial-boot", "final-boot", "report-slot", "report-open", "report-read",
+                    "worker-close", "seal"):
+            i = self.keys[key]
+            self.rejected(self.events[:i]+self.events[i+1:], cleanup="unverified")
+        for key, fields in (
+            ("final-boot", dict(acquisition=rec("initial-boot").acquisition)),
+            ("final-boot", dict(digest="0"*64)), ("initial-boot", dict(digest="0"*64)),
+            ("report-slot", dict(private=False)), ("report-slot", dict(non_reparse=False)),
+            ("report-slot", dict(absent_before_spawn=False)), ("report-slot", dict(directory_path="elsewhere")),
+            ("report-open", dict(directory_handle=object())), ("report-open", dict(directory_id=c.FileId(8,25))),
+            ("report-open", dict(links=2)), ("report-open", dict(regular_non_reparse=False)),
+            ("report-read", dict(named_id=c.FileId(1, 35))), ("report-read", dict(read_id=c.FileId(1, 35))),
+            ("report-read", dict(directory_id=c.FileId(1, 28))), ("report-read", dict(named_path="elsewhere")),
+            ("report-read", dict(file_handle=object())), ("report-read", dict(regular_non_reparse=False)),
+            ("worker-close", dict(objects=rec("worker-close").objects[:-1])),
+            ("seal", dict(closed=c.Closed(rec("seal").closed.objects[:-1])))):
+            with self.subTest(key=key, fields=fields):
+                self.rejected(self.changed(key, **fields), cleanup="unverified")
+        self.rejected(self.changed("stock-outputs", observed=replace(rec("stock-outputs").observed,
+                               cleanup_ok=False)), "cleanup unverified", "unverified")
+
     def test_real_e1_join_cannot_be_substituted_by_digest_only_or_immediate_stock_exit(self):
-        self.rejected(self.changed("stock-outputs", report=b"unbound"), "stock/E1.2", "verified")
+        self.rejected(self.changed("report-read", data=b"unbound"), "stock/E1.2", "verified")
         o = self.events[self.keys["stock-outputs"]].record
-        report = json.loads(o.report)
+        report = json.loads(self.events[self.keys["report-read"]].record.data)
         report["measurement"]["cpu_submit_samples"] = []
         data = fixtures.encode(report)
-        self.rejected(self.changed("stock-outputs", report=data,
-                                   observed=replace(o.observed, report_sha256=sha256(data).hexdigest())),
-                      "paired samples", "verified")
+        events = self.changed("stock-outputs", observed=replace(o.observed, report_sha256=sha256(data).hexdigest()))
+        i = self.keys["report-read"]
+        events[i] = replace(events[i], record=replace(events[i].record, data=data))
+        self.rejected(events, "paired samples", "verified")
         # Normal exit and custody still cannot stand in for one measured second.
         events = self.changed("stock-exit", observed_qpc=1001)
         ix = self.keys["stock-outputs"]

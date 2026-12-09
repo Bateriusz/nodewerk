@@ -63,6 +63,26 @@ class Pair:
 
 
 @dataclass(frozen=True)
+class Endpoints:
+    # Parent's retained read endpoints paired with this spawn's stdio allocation.
+    # Opaque object identity, not a byte digest, channel name or reusable fd.
+    stdout: object
+    stderr: object
+
+
+@dataclass(frozen=True)
+class Stream:
+    source: object        # endpoint actually drained
+    data: bytes
+    eof_source: object    # endpoint actually observed to reach EOF; None if absent
+
+    def bytes_from(self, endpoint):
+        need(self.source is endpoint and self.eof_source is endpoint
+             and type(self.data) is bytes, "foreign stream or missing dedicated EOF")
+        return self.data
+
+
+@dataclass(frozen=True)
 class Spawn:
     role: str
     creator: object
@@ -72,6 +92,7 @@ class Spawn:
     created_in_job: bool
     suspended: bool
     stdio_only: bool
+    pipes: Endpoints
 
 
 @dataclass(frozen=True)
@@ -105,20 +126,78 @@ class Exit:
 class ScoutOutput:
     process: object
     capture: ScoutCapture
-    receipt: bytes
-    stdout_eof: bool
-    stderr_eof: bool
+    stdout: Stream        # the scout receipt comes only from this stdout
+    stderr: Stream
 
 
 @dataclass(frozen=True)
 class StockOutput:
     process: object
     observed: SpawnObservation  # parent-owned actual launch and byte commitments
-    stdout: bytes
-    stderr: bytes
-    report: bytes
-    stdout_eof: bool
-    stderr_eof: bool
+    stdout: Stream
+    stderr: Stream
+
+
+
+@dataclass(frozen=True)
+class BootRead:
+    acquisition: object     # new, trusted OS boot sample; not the session label
+    digest: str
+
+
+@dataclass(frozen=True)
+class FileId:
+    # FileIdInfo returned by an independently held/opened filesystem object.
+    volume: int
+    index: int
+
+    def valid(self):
+        return integer(self.volume, 0) and integer(self.index, 1, (1 << 128) - 1)
+
+    def matches(self, other):
+        return type(other) is FileId and other.valid() and self == other
+
+
+@dataclass(frozen=True)
+class ReportSlot:
+    # Parent owns the fresh directory. Do not pre-create the stock report file.
+    directory_handle: object
+    directory_id: FileId
+    directory_path: str
+    report_path: str
+    private: bool
+    non_reparse: bool
+    absent_before_spawn: bool
+
+
+@dataclass(frozen=True)
+class ReportOpened:
+    # After child exit and EOF; observations from the parent's actual open.
+    directory_handle: object
+    directory_id: FileId
+    report_path: str
+    file_handle: object
+    file_id: FileId
+    regular_non_reparse: bool
+    links: int
+
+
+@dataclass(frozen=True)
+class ReportRead:
+    file_handle: object     # handle supplying bytes
+    read_id: FileId         # identity queried on that handle
+    directory_handle: object
+    directory_id: FileId
+    named_path: str
+    named_id: FileId        # separate final lookup in anchored directory
+    regular_non_reparse: bool
+    links: int
+    data: bytes
+
+
+@dataclass(frozen=True)
+class Closed:
+    objects: tuple[object, ...]  # successfully released by their owning channel
 
 
 @dataclass(frozen=True)
@@ -129,7 +208,7 @@ class StockStart:
 
 @dataclass(frozen=True)
 class Seal:
-    pass           # outside monitor observed all retirements, drains and closure
+    closed: Closed          # outside monitor independently closed its remaining objects
 
 
 @dataclass(frozen=True)
@@ -162,8 +241,8 @@ class _Track:
         self.p, self.s, self.events = plan, session, iter(events)
         self.phase, self.stage, self.now, self.limit = "scout", "setup", -1, None
         self.identities = []  # referenced kernel objects, permit and grant tokens
-        self.live = set()     # Windows can reuse numerical PIDs after retirement
-        self.births = set()
+        self.live = set()      # currently active in this job
+        self.retained = set()  # process handles still held until final cleanup
 
     def unique(self, *tokens):
         for token in tokens:
@@ -203,11 +282,12 @@ class _Track:
              and (image is None or x.image_digest == image)
              and x.created_in_job is True and x.suspended is True and x.stdio_only is True
              and integer(p.pid, 1, 0xffffffff) and integer(p.created, 1)
-             and p.pid not in self.live and (p.pid, p.created) not in self.births,
+             and p.pid not in self.retained,
              "wrong direct suspended spawn")
-        self.unique(p.process, p.thread)
+        need(type(x.pipes) is Endpoints, "missing pipe allocation")
+        self.unique(p.process, p.thread, x.pipes.stdout, x.pipes.stderr)
         self.live.add(p.pid)
-        self.births.add((p.pid, p.created))
+        self.retained.add(p.pid)
         m = self.take(Membership, self.s.monitor)
         need(m.job is self.s.job and m.duplicate_of is p.process and m.unsignaled is True
              and m.query_succeeded is True and m.member is True
@@ -218,7 +298,7 @@ class _Track:
         r = self.take(Release, owner)
         need(r.pair is p and r.permit is m.permit and type(r.previous_suspend_count) is int
              and r.previous_suspend_count == 1 and integer(r.call_qpc, member_tick, self.now), "wrong or already used resume")
-        return p, r.call_qpc
+        return p, r.call_qpc, x.pipes
 
     def retire(self, p, release_tick, owner):
         x = self.take(Exit, owner)
@@ -227,6 +307,18 @@ class _Track:
              "wrong process or unsuccessful exit")
         self.live.remove(p.pid)
         return x.observed_qpc
+
+    def boot(self):
+        b = self.take(BootRead, self.s.worker)
+        self.unique(b.acquisition)
+        need(b.digest == self.s.scope.boot, "OS boot changed or absent")
+
+    @staticmethod
+    def closed(receipt, expected):
+        need(type(receipt) is Closed and type(receipt.objects) is tuple
+             and len(receipt.objects) == len(expected)
+             and {id(x) for x in receipt.objects} == {id(x) for x in expected},
+             "missing or foreign cleanup")
 
     def run(self):
         self.p.check()
@@ -239,47 +331,77 @@ class _Track:
         need(j.job is s.job and j.kill_on_close is True and j.nonbreakaway is True
              and j.monitor_outside is True, "not a fresh contained job")
         self.account(0, set())
-        worker, worker_release = self.launch("worker", m, m, g)
+        worker, worker_release, worker_pipes = self.launch("worker", m, m, g)
         self.account(1, {worker.pid})
-        scout, scout_release = self.launch("scout", w, worker.process, g, self.p.scout_origin.scout_pe_sha256)
+        self.boot()
+        scout, scout_release, scout_pipes = self.launch("scout", w, worker.process, g, self.p.scout_origin.scout_pe_sha256)
         self.retire(scout, scout_release, w)
         e0 = self.take(ScoutOutput, w)
-        need(e0.process is scout.process and e0.stdout_eof is True and e0.stderr_eof is True
-             and type(e0.capture) is ScoutCapture and e0.capture.scope == s.scope
-             and type(e0.receipt) is bytes and sha256(e0.receipt).hexdigest() == e0.capture.digest,
-             "scout custody")
-        roles = inspect_receipt(e0.receipt, expected=self.p.scout_origin)
-        need(roles[self.p.arm.role] == CAPABLE and json.loads(e0.receipt)["warp"]["luid"] == self.p.luid,
+        need(e0.process is scout.process and type(e0.stdout) is Stream and type(e0.stderr) is Stream
+             and type(e0.capture) is ScoutCapture and e0.capture.scope == s.scope, "scout custody")
+        receipt = e0.stdout.bytes_from(scout_pipes.stdout)
+        e0.stderr.bytes_from(scout_pipes.stderr)
+        need(sha256(receipt).hexdigest() == e0.capture.digest, "scout custody")
+        roles = inspect_receipt(receipt, expected=self.p.scout_origin)
+        need(roles[self.p.arm.role] == CAPABLE and json.loads(receipt)["warp"]["luid"] == self.p.luid,
              "scout did not qualify role and adapter")
         self.account(2, {worker.pid})
         self.phase = "stock"
         g = self.grant()  # take() still enforces the PREVIOUS deadline at the transition
-        grant_tick = self.now
+        slot = self.take(ReportSlot, w)
+        need(slot.directory_path == self.p.cwd and slot.report_path == self.p.report
+             and slot.private is True and slot.non_reparse is True and slot.absent_before_spawn is True
+             and type(slot.directory_id) is FileId and slot.directory_id.valid(), "invalid private report slot")
+        self.unique(slot.directory_handle)
+        slot_tick = self.now
         start = self.take(StockStart, w)
-        need(start.grant is g and integer(start.dispatch_qpc, grant_tick, self.now), "foreign stock launch bracket")
-        player, player_release = self.launch("stock", w, worker.process, g, self.p.arm.pe_sha256)
+        need(start.grant is g and integer(start.dispatch_qpc, slot_tick, self.now), "foreign stock launch bracket")
+        player, player_release, stock_pipes = self.launch("stock", w, worker.process, g, self.p.arm.pe_sha256)
         exit_tick = self.retire(player, player_release, w)
         out = self.take(StockOutput, w)
         c = out.observed
-        need(out.process is player.process and out.stdout_eof is True and out.stderr_eof is True
+        need(out.process is player.process and type(out.stdout) is Stream and type(out.stderr) is Stream
              and type(c) is SpawnObservation and c.scope == s.scope
              and (c.pid, c.created_filetime) == (player.pid, player.created),
              "stock custody")
+        stdout = out.stdout.bytes_from(stock_pipes.stdout)
+        stderr = out.stderr.bytes_from(stock_pipes.stderr)
         # Child bracket from the worker on this host's QPC also has to fit
         # the supervisor's actual phase; delayed delivery cannot extend it.
         need(c.started_qpc_ms == float(start.dispatch_qpc) * 1000 / s.frequency
              and c.finished_qpc_ms == float(exit_tick) * 1000 / s.frequency,
              "foreign stock time bracket")
+        opened = self.take(ReportOpened, w)
+        need(opened.directory_handle is slot.directory_handle and slot.directory_id.matches(opened.directory_id)
+             and opened.report_path == slot.report_path and opened.regular_non_reparse is True
+             and type(opened.file_id) is FileId and opened.file_id.valid()
+             and opened.file_id.volume == slot.directory_id.volume and opened.file_id != slot.directory_id
+             and integer(opened.links, 1, 1), "report opened outside protected slot")
+        self.unique(opened.file_handle)
+        read = self.take(ReportRead, w)
+        need(read.file_handle is opened.file_handle and opened.file_id.matches(read.read_id)
+             and read.directory_handle is slot.directory_handle and slot.directory_id.matches(read.directory_id)
+             and read.named_path == slot.report_path and opened.file_id.matches(read.named_id)
+             and read.regular_non_reparse is True and integer(read.links, 1, 1)
+             and type(read.data) is bytes, "report readback identity changed")
+        self.boot()
+        # A successful wait/empty job cannot override an unsuccessful closeout.
+        need(c.cleanup_ok is True, "stock parent cleanup unverified")
+        self.closed(self.take(Closed, w), (scout.process, scout.thread, scout_pipes.stdout,
+                    scout_pipes.stderr, player.process, player.thread, stock_pipes.stdout,
+                    stock_pipes.stderr, slot.directory_handle, opened.file_handle))
         worker_exit = self.retire(worker, worker_release, m)
         need(worker_exit >= exit_tick, "worker retired before its stock child")
         self.account(3, set())
-        self.take(Seal, m)
+        # The monitor also owns its duplicates of both direct-child process objects.
+        self.closed(self.take(Seal, m).closed, (worker.process, worker.thread, worker_pipes.stdout,
+                                                worker_pipes.stderr, scout.process, player.process, s.job))
         sentinel = object()
         need(next(self.events, sentinel) is sentinel, "events after final seal")
         self.stage = "stock/E1.2"
-        verify(self.p, e0.capture, c, scout_bytes=e0.receipt, stdout=out.stdout,
-               stderr=out.stderr, report=out.report)
-        warm = json.loads(out.report)["timing"]["warmup_start_qpc_ms"]
+        verify(self.p, e0.capture, c, scout_bytes=receipt, stdout=stdout,
+               stderr=stderr, report=read.data)
+        warm = json.loads(read.data)["timing"]["warmup_start_qpc_ms"]
         need(warm >= float(player_release) * 1000 / s.frequency,
              "stock measurement before actual release")
         return Result("PORTABLE_N2_CONSISTENT", "sealed", "verified")
