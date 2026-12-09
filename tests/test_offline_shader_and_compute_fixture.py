@@ -34,7 +34,7 @@ from offline_shader_pack import (  # noqa: E402
 )
 from size_ledger import (  # noqa: E402
     _apply_selected_toolchain_pin,
-    reconcile_legacy_size_comparison_report,
+    generate_size_comparison_report,
     record_release_ledgers,
 )
 from schema_validator import validate_file_against_schema  # noqa: E402
@@ -455,7 +455,7 @@ def test_verified_shader_manifest_does_not_break_unverified_size_ledgers(tmp_pat
             )
         ledger_path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
 
-    report = reconcile_legacy_size_comparison_report(repo)
+    report = generate_size_comparison_report(repo)
     assert report["selected_toolchain"] == "msvc-ltcg"
     assert all(c["verification_status"] == "unverified" for c in report["fixture_comparisons"])
 
@@ -524,7 +524,7 @@ def test_record_release_ledgers_from_measured_binaries(tmp_path: Path) -> None:
     assert clang_entry["compute_fixture_bytes"] == len(compute_pe)
     assert msvc_entry["verification_status"] == "unverified"
 
-    comparison = reconcile_legacy_size_comparison_report(repo)
+    comparison = generate_size_comparison_report(repo)
     assert comparison["fixture_comparisons"][0]["clang_cl_lld_bytes"] == len(empty_pe)
     assert all(c["verification_status"] == "unverified" for c in comparison["fixture_comparisons"])
 
@@ -563,7 +563,7 @@ def test_record_release_ledgers_from_measured_binaries(tmp_path: Path) -> None:
     )
     assert msvc_recorded["verification_status"] == "verified"
     assert msvc_recorded["comparison_toolchain_bytes_remain_unverified"] is False
-    full_comparison = reconcile_legacy_size_comparison_report(repo)
+    full_comparison = generate_size_comparison_report(repo)
     assert all(
         c["verification_status"] == "verified" and c["delta_msvc_minus_clang_bytes"] == 512
         for c in full_comparison["fixture_comparisons"]
@@ -660,7 +660,7 @@ def test_record_release_ledgers_requires_pdb_and_reproducibility_evidence(tmp_pa
     )
     assert all(
         c["verification_status"] == "unverified"
-        for c in reconcile_legacy_size_comparison_report(repo)["fixture_comparisons"]
+        for c in generate_size_comparison_report(repo)["fixture_comparisons"]
     )
 
     # Even when both repro and PDB flags are True, if not all three fixture executables
@@ -690,7 +690,7 @@ def test_record_release_ledgers_requires_pdb_and_reproducibility_evidence(tmp_pa
     assert clear_ledger["total_distributed_bytes"] is None
     assert all(
         c["verification_status"] == "unverified"
-        for c in reconcile_legacy_size_comparison_report(repo)["fixture_comparisons"]
+        for c in generate_size_comparison_report(repo)["fixture_comparisons"]
     )
 
     # Verify _derive_toolchain_evidence_text refreshes selection_rationale when both toolchains
@@ -808,7 +808,7 @@ def test_smaller_msvc_ltcg_toolchain_is_selected_when_verified(tmp_path: Path) -
     assert by_id["msvc-ltcg"]["status"] == "selected"
     assert by_id["clang-cl-lld"]["status"] == "retained_alternative"
 
-    comparison = reconcile_legacy_size_comparison_report(repo)
+    comparison = generate_size_comparison_report(repo)
     assert comparison["selected_toolchain"] == "msvc-ltcg"
     assert comparison["smaller_verified_toolchain"] == "msvc-ltcg"
     assert all(
@@ -952,7 +952,7 @@ def test_only_verified_msvc_toolchain_is_selected_instead_of_clang_default(tmp_p
         repo / "schemas" / "toolchain-manifest.schema.json",
     )
 
-    comparison = reconcile_legacy_size_comparison_report(repo)
+    comparison = generate_size_comparison_report(repo)
     assert comparison["selected_toolchain"] == "msvc-ltcg"
     assert comparison["smaller_verified_toolchain"] is None
     assert all(c["verification_status"] == "unverified" for c in comparison["fixture_comparisons"])
@@ -1105,7 +1105,7 @@ def test_generate_report_reconciles_stale_manifest_toolchain_selection(tmp_path:
         )
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
 
-    comparison = reconcile_legacy_size_comparison_report(repo)
+    comparison = generate_size_comparison_report(repo)
     assert comparison["selected_toolchain"] == "msvc-ltcg"
     assert comparison["smaller_verified_toolchain"] == "msvc-ltcg"
     assert comparison["selection_reconciled"] is True
@@ -1159,7 +1159,7 @@ def test_failed_reverification_downgrades_previously_verified_ledgers(tmp_path: 
     assert clang_entry["pdb_debugging_verified"] is False
     assert clang_entry["deterministic_repro_verified"] is False
     # The report must not fail after a failed re-verification run.
-    reconcile_legacy_size_comparison_report(repo)
+    generate_size_comparison_report(repo)
 
 
 def test_sync_evaluated_toolchains_from_ledgers_updates_manifest_fields() -> None:

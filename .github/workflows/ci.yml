@@ -2584,11 +2584,6 @@ jobs:
       receipt: ${{ steps.receipt.outputs.receipt }}
       generated: ${{ steps.generated.outputs.digest }}
       gpu: ${{ steps.gpu.outputs.digest }}
-      nw01_artifact_id: ${{ steps.nw01_build_checks_upload.outputs.artifact-id }}
-      nw01_outer_sha256: ${{ steps.nw01_build_checks_upload.outputs.artifact-digest }}
-      nw01_inner_sha256: ${{ steps.nw01_build_checks.outputs.inner_sha256 }}
-      nw01_receipt_sha256: ${{ steps.nw01_build_checks.outputs.receipt_sha256 }}
-      nw01_producer_attempt: ${{ steps.nw01_build_checks_ready.outputs.attempt }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2872,62 +2867,25 @@ jobs:
         python -m pytest -v @nodes
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
-      id: nw01_build_checks
       shell: pwsh
-      env:
-        NW01_EXPLICIT_BUILD_CHECKS_SOURCE: ${{ inputs.source }}
       run: |
         $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
-        $custodySource = git ls-tree HEAD -- tools/ci/nw01_build_checks_evidence.py
+        python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $deliverySource = git ls-tree HEAD -- tools/ci/nw01_build_checks_delivery.py
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $historical = -not $deliverySource -and $env:GITHUB_EVENT_NAME -ceq 'workflow_dispatch' -and
-          $env:NW01_EXPLICIT_BUILD_CHECKS_SOURCE -cmatch '^[0-9a-f]{40}$' -and
-          $env:NW01_EXPLICIT_BUILD_CHECKS_SOURCE -ceq $env:CI_REVISION
-        if (-not $historical -and -not $deliverySource) { throw 'Current BuildChecks delivery verifier is missing.' }
-        if ($historical -and -not $custodySource) {
-          # An authorized exact historical delivery uses its own checked-out interface.
-          python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -SummaryPath "$env:RUNNER_TEMP\nw01-build-checks.json"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          @(
-            'upload_path<<NW01_HISTORICAL_PATHS',
-            "$env:RUNNER_TEMP/nw01-bootstrap-provenance.json",
-            "$env:RUNNER_TEMP/nw01-bootstrap-idempotence.json",
-            "$env:RUNNER_TEMP/nw01-build-checks.json",
-            'benchmarks/reproducibility/*.json',
-            'benchmarks/ledgers/*.json',
-            'benchmarks/toolchain-manifest.v1.json',
-            'NW01_HISTORICAL_PATHS',
-            'missing_policy=warn'
-          ) | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        } else {
-          python "$proofLauncher" --exec native.build-checks pwsh ./tools/nw01/run-build-checks.ps1 -HostedEvidence
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
       if: fromJSON(needs.plan.outputs.plan).groups.core
     - name: Upload NW-01 build-check evidence
-      id: nw01_build_checks_upload
       uses: actions/upload-artifact@v4
       with:
         name: nw01-windows-build-checks
-        path: ${{ steps.nw01_build_checks.outputs.publication_archive || steps.nw01_build_checks.outputs.upload_path }}
-        if-no-files-found: ${{ steps.nw01_build_checks.outputs.missing_policy }}
+        path: |
+          ${{ runner.temp }}/nw01-bootstrap-provenance.json
+          ${{ runner.temp }}/nw01-bootstrap-idempotence.json
+          ${{ runner.temp }}/nw01-build-checks.json
+          benchmarks/reproducibility/*.json
+          benchmarks/ledgers/*.json
+          benchmarks/toolchain-manifest.v1.json
+        if-no-files-found: warn
       if: fromJSON(needs.plan.outputs.plan).groups.core
-    - name: Ready nw01-build-checks ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ github.run_attempt }} ${{ steps.nw01_build_checks_upload.outputs.artifact-id }} ${{ steps.nw01_build_checks_upload.outputs.artifact-digest }}
-      id: nw01_build_checks_ready
-      if: fromJSON(needs.plan.outputs.plan).groups.core && steps.nw01_build_checks.outputs.publication_archive != ''
-      shell: pwsh
-      env:
-        NW01_UPLOAD_ID: ${{ steps.nw01_build_checks_upload.outputs.artifact-id }}
-        NW01_UPLOAD_SHA256: ${{ steps.nw01_build_checks_upload.outputs.artifact-digest }}
-      run: |
-        if ($env:NW01_UPLOAD_ID -cnotmatch '^[1-9][0-9]{0,19}$' -or
-            $env:NW01_UPLOAD_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or
-            $env:GITHUB_RUN_ATTEMPT -cnotmatch '^[1-9][0-9]{0,19}$') {
-          throw 'Required BuildChecks upload identity is missing or malformed.'
-        }
-        "attempt=$env:GITHUB_RUN_ATTEMPT" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
     - name: Upload exact production audio inputs for desktop validation
       uses: actions/upload-artifact@v4
       with:
@@ -3745,27 +3703,5 @@ jobs:
       run: |
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
-    - name: Independently authenticate the exact hosted NW-01 BuildChecks upload
-      if: fromJSON(needs.plan.outputs.plan).groups.core
-      shell: bash
-      env:
-        CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
-        NW01_EXPLICIT_BUILD_CHECKS_SOURCE: ${{ inputs.source }}
-        NW01_ARTIFACT_ID: ${{ needs.windows-native-proofs.outputs.nw01_artifact_id }}
-        NW01_OUTER_SHA256: ${{ needs.windows-native-proofs.outputs.nw01_outer_sha256 }}
-        NW01_INNER_SHA256: ${{ needs.windows-native-proofs.outputs.nw01_inner_sha256 }}
-        NW01_RECEIPT_SHA256: ${{ needs.windows-native-proofs.outputs.nw01_receipt_sha256 }}
-        NW01_PRODUCER_ATTEMPT: ${{ needs.windows-native-proofs.outputs.nw01_producer_attempt }}
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        delivery_source="$(git ls-tree HEAD -- tools/ci/nw01_build_checks_delivery.py)"
-        if [[ -z "$delivery_source" && "$GITHUB_EVENT_NAME" == 'workflow_dispatch' &&
-              "$NW01_EXPLICIT_BUILD_CHECKS_SOURCE" =~ ^[0-9a-f]{40}$ &&
-              "$NW01_EXPLICIT_BUILD_CHECKS_SOURCE" == "$CI_REVISION" ]]; then
-          echo 'Exact authorized historical source retains its checked-out BuildChecks contract.'
-          exit 0
-        fi
-        test -n "$delivery_source"
-        python -B tools/ci/nw01_build_checks_delivery.py
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check

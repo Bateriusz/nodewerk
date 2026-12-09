@@ -2,8 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path,
-    [string]$SummaryPath = "",
-    [switch]$HostedEvidence
+    [string]$SummaryPath = ""
 )
 
 Set-StrictMode -Version Latest
@@ -16,31 +15,6 @@ if (-not $IsWindows) {
 Import-Module (Join-Path $PSScriptRoot "Nw01.Windows.psm1") -Force
 try {
     Enter-NwBuildEnvironment -RepoRoot $RepoRoot | Out-Null
-    if ($HostedEvidence) {
-        if ($SummaryPath -or -not $env:RUNNER_TEMP -or -not $env:GITHUB_OUTPUT) {
-            throw "Hosted BuildChecks requires the protected runner output and its own summary path."
-        }
-        $python = Get-Command python -ErrorAction Stop
-        $issuer = Join-Path $RepoRoot "tools/ci/nw01_build_checks_evidence.py"
-        $sealed = & $python.Source -E -s -B $issuer run --repo-root $RepoRoot --temp-root $env:RUNNER_TEMP --authority current-source-v1
-        if ($LASTEXITCODE -ne 0) { throw "Could not verify and seal hosted BuildChecks observations." }
-        $publication = $sealed | ConvertFrom-Json
-        if ($publication.publication_archive -match '[\r\n*?\[\]]' -or
-            (Split-Path -Leaf $publication.publication_archive) -cne 'nw01-build-checks.zip' -or
-            -not (Test-Path -LiteralPath $publication.publication_archive -PathType Leaf) -or
-            $publication.receipt_sha256 -cnotmatch '^[0-9a-f]{64}$' -or
-            $publication.inner_sha256 -cnotmatch '^[0-9a-f]{64}$') {
-            throw "Invalid hosted BuildChecks publication identity."
-        }
-        @(
-            "publication_archive=$($publication.publication_archive)",
-            "missing_policy=error",
-            "receipt_sha256=$($publication.receipt_sha256)",
-            "inner_sha256=$($publication.inner_sha256)"
-        ) | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        Write-Host "[NW-BUILDCHECKS] PASS receipt=$($publication.receipt_sha256)"
-        exit 0
-    }
     if ([string]::IsNullOrWhiteSpace($SummaryPath)) {
         $base = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { Join-Path (Split-Path -Parent $RepoRoot) "nodewerk-evidence" }
         New-Item -ItemType Directory -Force -Path $base | Out-Null

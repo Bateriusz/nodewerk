@@ -13,7 +13,6 @@ Fails immediately if:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import struct
@@ -690,30 +689,6 @@ def verify_binary_file(
     raise DependencyClosureError(
         f"Binary '{binary_path.name}' is neither a valid Windows PE32+ executable nor a valid ELF64 executable"
     )
-
-
-def measure_nw01_release_closure(
-    repo_root: Path, binary_path: Path, fixture_id: str, raw: bytes, pe: dict[str, Any],
-    inventory: dict[str, Any],
-) -> dict[str, Any]:
-    """Measure an isolated release fixture, never a tracked ledger or an ELF substitute."""
-    expected = json.loads((repo_root / "fixtures" / fixture_id / "fixture.json").read_text(encoding="utf-8"))
-    imports = expected.get("expected_release_imports")
-    if (expected.get("fixture_id") != fixture_id
-            or expected.get("executable_name") != binary_path.name
-            or pe["machine"] != 0x8664 or not isinstance(imports, list) or not imports):
-        raise DependencyClosureError(f"Unable to bind release x64 PE to the exact {fixture_id} fixture contract")
-    return {
-        **verify_closure(
-            profile="release", fixture_id=fixture_id, imported_dlls=pe["imports"],
-            delay_imported_dlls=pe["delay_imports"], inventory=inventory,
-            sidecar_files=collect_deployment_files(binary_path.parent, exclude_paths={binary_path}),
-            expected_fixture_release_imports=imports,
-        ),
-        "executable": binary_path.name,
-        "size_bytes": len(raw),
-        "sha256": hashlib.sha256(raw).hexdigest(),
-    }
 
 
 def main(argv: list[str] | None = None) -> int:

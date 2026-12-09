@@ -1973,12 +1973,26 @@ def test_cli_infers_packaged_benchmark_evidence_dir(
         }
 
     monkeypatch.setattr(verify_module, "capture_benchmark_result", fake_capture)
-    monkeypatch.setattr(verify_module, "run_full_mode", lambda _repo_root: (0, {"mode": "Full"}))
+    monkeypatch.setattr(
+        verify_module,
+        "validate_all_repository_artifacts",
+        lambda _repo_root: {"validated_count": 1},
+    )
+    monkeypatch.setattr(
+        verify_module,
+        "verify_all_recorded_ledgers",
+        lambda _repo_root: [],
+    )
+    monkeypatch.setattr(
+        verify_module,
+        "generate_size_comparison_report",
+        lambda _repo_root: {"selected_toolchain": "clang-cl-lld"},
+    )
 
     code = verify_module.main(
         [
             "--mode",
-            "Full",
+            "ContractsOnly",
             "--binary-dir",
             str(package_root),
             "--record-benchmark",
@@ -1995,7 +2009,6 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
 ) -> None:
     import verify_nw01 as verify_module
 
-    monkeypatch.setattr(verify_module, "run_full_mode", lambda _repo_root: (0, {"mode": "Full"}))
     monkeypatch.setattr(
         verify_module,
         "capture_benchmark_result",
@@ -2005,7 +2018,7 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
         },
     )
     code = verify_module.main(
-        ["--mode", "Full", "--record-benchmark", "rtx_50_series_desktop"]
+        ["--mode", "ContractsOnly", "--record-benchmark", "rtx_50_series_desktop"]
     )
     assert code == 2
 
@@ -2018,7 +2031,7 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
         },
     )
     code = verify_module.main(
-        ["--mode", "Full", "--record-benchmark", "rtx_50_series_desktop"]
+        ["--mode", "ContractsOnly", "--record-benchmark", "rtx_50_series_desktop"]
     )
     assert code == 1
 
@@ -2251,7 +2264,7 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
 
     monkeypatch.setattr(
         verify_module,
-        "reconcile_legacy_size_comparison_report",
+        "generate_size_comparison_report",
         lambda _root: {
             "fixture_comparisons": [
                 {"fixture_id": fixture_id, "verification_status": "verified"}
