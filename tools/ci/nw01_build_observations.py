@@ -10,6 +10,11 @@ import stat
 import struct
 import sys
 
+if __package__:
+    from . import nw01_stat_custody as custody
+else:
+    import nw01_stat_custody as custody
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dependency_check import DependencyClosureError, parse_pe64_sections_and_imports, verify_closure
@@ -68,10 +73,6 @@ def _hex(value, length=64):
     return type(value) is str and re.fullmatch(r"[0-9a-f]{%d}" % length, value) is not None
 
 
-def _signature(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
 def _ordinary(path, *, directory=False):
     _need(path.is_absolute() and ".." not in path.parts, "nonabsolute or aliased observation path")
     for item in (path, *path.parents):
@@ -90,26 +91,60 @@ def _ordinary(path, *, directory=False):
 
 
 def _read(path, limit, *, digest_only=False):
-    original = _ordinary(path)
-    _need(0 < original.st_size <= limit, "observation outside size bound")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
-    with os.fdopen(fd, "rb") as stream:
-        _need(_signature(os.fstat(stream.fileno())) == _signature(original), "observation changed on open")
-        if digest_only:
-            digest = sha256()
-            remaining = original.st_size
-            while remaining:
-                chunk = stream.read(min(remaining, 1024 * 1024))
-                _need(bool(chunk), "observation truncated")
-                digest.update(chunk)
-                remaining -= len(chunk)
-            _need(not stream.read(1), "observation grew")
-            result = digest.hexdigest()
-        else:
-            result = stream.read(original.st_size + 1)
-            _need(len(result) == original.st_size, "observation size changed")
-        _need(_signature(os.fstat(stream.fileno())) == _signature(original)
-              == _signature(_ordinary(path)), "observation changed on read")
+    def pathname():
+        try:
+            info = _ordinary(path)
+        except (OSError, ValueError, TypeError, AttributeError):
+            raise custody.CustodyError(custody.Stage.PATH) from None
+        return custody.signature(info, custody.Stage.PATH)
+
+    original = pathname()
+    if not 0 < original.size <= limit:
+        raise custody.CustodyError(custody.Stage.LENGTH)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            stream = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+    except (OSError, ValueError):
+        raise custody.CustodyError(custody.Stage.HANDLE) from None
+
+    def descriptor():
+        try:
+            info = os.fstat(stream.fileno())
+        except (OSError, ValueError):
+            raise custody.CustodyError(custody.Stage.HANDLE) from None
+        return custody.signature(info, custody.Stage.HANDLE)
+
+    with stream:
+        before = descriptor()
+        if not custody.cross_matches(original, before):
+            raise custody.CustodyError(custody.Stage.IDENTITY)
+        try:
+            if digest_only:
+                digest = sha256()
+                remaining = original.size
+                while remaining:
+                    chunk = stream.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise custody.CustodyError(custody.Stage.LENGTH)
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                length_ok = not stream.read(1)
+                result = digest.hexdigest()
+            else:
+                result = stream.read(original.size + 1)
+                length_ok = len(result) == original.size
+        except (OSError, ValueError):
+            raise custody.CustodyError(custody.Stage.LENGTH) from None
+        after = descriptor()
+        final = pathname()
+        if before != after or original != final or not custody.cross_matches(final, after):
+            raise custody.CustodyError(custody.Stage.IDENTITY)
+        if not length_ok:
+            raise custody.CustodyError(custody.Stage.LENGTH)
     return result
 
 

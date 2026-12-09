@@ -1,15 +1,18 @@
 """Portable U6.3 parent observation controls; native tools are never invoked."""
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import struct
 import sys
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "tools" / "ci"))
 import nw01_build_observations as obs  # noqa: E402
+import nw01_build_checks_evidence as issuer  # noqa: E402
 
 from test_dependency_closure_and_accounting import build_synthetic_msf_pdb, build_synthetic_pe64
 from test_offline_shader_and_compute_fixture import make_test_signed_dxil_container
@@ -283,6 +286,116 @@ class TestPrivateWork(unittest.TestCase):
                       patch.object(obs.os, "open", side_effect=AssertionError("unexpected file open"))):
                     with self.assertRaises(ValueError):
                         obs._read(path, 1)
+
+
+class TestStatCustody(unittest.TestCase):
+    def exercise(self, reader, *, windows=True, path=None, handle=None,
+                 path_last=None, handle_last=None, data=b"ABC", stage=None, pre_read=False):
+        baseline = dict(st_mode=0o100644, st_nlink=1, st_file_attributes=0, st_dev=41,
+                        st_ino=(1 << 112) | 13, st_size=3, st_mtime_ns=300, st_birthtime_ns=100,
+                        st_ctime_ns=100)
+        path_stat = {**baseline, **(path or {})}
+        handle_stat = {**baseline, "st_ctime_ns": 200 if windows else 100, **(handle or {})}
+        if not windows:
+            path_stat.pop("st_birthtime_ns")
+            handle_stat.pop("st_birthtime_ns")
+        paths = iter((path_stat, {**path_stat, **(path_last or {})}))
+        handles = iter((handle_stat, {**handle_stat, **(handle_last or {})}))
+        events = []
+
+        class FakeFile(BytesIO):
+            def fileno(self):
+                assert not self.closed
+                return 13
+
+            def read(self, length):
+                events.append("read")
+                return super().read(length)
+
+        stream = FakeFile(data)
+
+        def pathname(_):
+            assert not stream.closed, "path identity must be rechecked before closing the original handle"
+            events.append("path")
+            return SimpleNamespace(**next(paths))
+
+        def descriptor(fd):
+            assert fd == 13 and not stream.closed
+            events.append("handle")
+            return SimpleNamespace(**next(handles))
+
+        if reader == "issuer":
+            module, ordinary, invoke = issuer, "ordinary", issuer.snapshot
+        elif reader == "raw":
+            module, ordinary, invoke = obs, "_ordinary", obs._read
+        else:
+            module, ordinary = obs, "_ordinary"
+            invoke = lambda path, limit: obs._read(path, limit, digest_only=True)
+        self.assertIs(issuer.custody, obs.custody)
+        with (patch.object(obs.custody, "WINDOWS", windows), patch.object(module, ordinary, pathname),
+              patch.object(module.os, "open", return_value=13) as opened,
+              patch.object(module.os, "fdopen", return_value=stream),
+              patch.object(module.os, "fstat", descriptor)):
+            if stage is None:
+                self.assertEqual(invoke(OUT / "member", 4), digest(data) if reader == "digest" else data)
+                self.assertEqual(events[:2], ["path", "handle"])
+                self.assertEqual(events[-2:], ["handle", "path"])
+                if getattr(module.os, "O_NOFOLLOW", 0):
+                    self.assertTrue(opened.call_args.args[1] & module.os.O_NOFOLLOW)
+            else:
+                with self.assertRaises(obs.custody.CustodyError) as caught:
+                    invoke(OUT / "member", 4)
+                self.assertIs(caught.exception.stage, stage)
+                if pre_read:
+                    self.assertNotIn("read", events)
+        if opened.called:
+            self.assertTrue(stream.closed)
+
+    def test_windows_uses_birth_across_methods_but_keeps_both_raw_ctimes(self):
+        stage = obs.custody.Stage
+        for reader in ("issuer", "raw", "digest"):
+            for case in (
+                {},
+                {"path_last": {"st_ctime_ns": 101}, "stage": stage.IDENTITY},
+                {"handle_last": {"st_ctime_ns": 201}, "stage": stage.IDENTITY},
+                {"handle": {"st_birthtime_ns": 101}, "stage": stage.IDENTITY, "pre_read": True},
+                {"handle": {"st_ino": (1 << 113) | 13}, "stage": stage.IDENTITY, "pre_read": True},
+                {"handle": {"st_dev": 42}, "stage": stage.IDENTITY, "pre_read": True},
+            ):
+                with self.subTest(reader=reader, case=case):
+                    self.exercise(reader, **case)
+
+    def test_windows_missing_fields_and_nonordinary_owners_fail_closed(self):
+        stage = obs.custody.Stage
+        for reader in ("issuer", "raw", "digest"):
+            for case in (
+                {"path": {"st_birthtime_ns": None}, "stage": stage.IDENTITY},
+                {"handle": {"st_birthtime_ns": True}, "stage": stage.IDENTITY},
+                {"handle": {"st_dev": 0}, "stage": stage.IDENTITY},
+                {"handle": {"st_ino": 0}, "stage": stage.IDENTITY},
+                {"handle": {"st_mtime_ns": "300"}, "stage": stage.IDENTITY},
+                {"path": {"st_mode": 0o040755}, "stage": stage.PATH},
+                {"handle": {"st_mode": 0o040755}, "stage": stage.HANDLE},
+                {"handle": {"st_nlink": 2}, "stage": stage.HANDLE},
+                {"handle": {"st_file_attributes": None}, "stage": stage.HANDLE},
+                {"handle": {"st_file_attributes": 0x400}, "stage": stage.HANDLE},
+                {"handle": {"st_size": True}, "stage": stage.LENGTH},
+                {"path": {"st_size": 5}, "stage": stage.LENGTH},
+            ):
+                with self.subTest(reader=reader, case=case):
+                    self.exercise(reader, pre_read=True, **case)
+
+    def test_length_checks_and_posix_ctime_equality_are_unchanged(self):
+        stage = obs.custody.Stage
+        for reader in ("issuer", "raw", "digest"):
+            for case in (
+                {},
+                {"handle": {"st_ctime_ns": 200}, "stage": stage.IDENTITY, "pre_read": True},
+                {"data": b"AB", "stage": stage.LENGTH},
+                {"data": b"ABCD", "stage": stage.LENGTH},
+            ):
+                with self.subTest(reader=reader, case=case):
+                    self.exercise(reader, windows=False, **case)
 
 
 if __name__ == "__main__":

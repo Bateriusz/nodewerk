@@ -956,3 +956,64 @@ def test_forward_spelled_unc_cannot_leak_into_publication():
     payload = json.dumps({"diagnostic": "log //server/share"}).encode("utf-8")
     with pytest.raises(ValueError, match="private path"):
         custody.reject_private_paths(payload, ())
+
+
+@pytest.mark.parametrize("case,expected", (
+    ("observation path", "BuildChecks evidence: member path check failed"),
+    ("observation handle", "BuildChecks evidence: member handle check failed"),
+    ("issuer identity", "BuildChecks evidence: member identity/metadata check failed"),
+    ("issuer length", "BuildChecks evidence: member length check failed"),
+    ("trusted issuer", "BuildChecks evidence: tracked pin bytes differ"),
+    ("nonfinite JSON", "BuildChecks evidence: nonfinite JSON scalar"),
+    ("prefixed secret", "ValueError"),
+    ("prefixed spoof", "ValueError"),
+    ("unknown typed reason", "BuildChecks evidence: operation failed"),
+    ("malformed stage", "BuildChecks evidence: operation failed"),
+))
+def test_cli_exposes_only_closed_issuer_or_custody_diagnostics(case, expected, tmp_path, monkeypatch, capsys):
+    import nw01_build_checks_evidence as evidence
+    import nw01_build_observations as observations
+
+    stages = evidence.custody.Stage
+    private = str(tmp_path / "private-token")
+    member = tmp_path / "snapshot"
+    member.write_bytes(b"ABC")
+
+    def fail(**_):
+        if case == "observation path":
+            observations._read(tmp_path / "missing", 3)
+        if case == "observation handle":
+            def unavailable(*_args):
+                raise OSError(private)
+            monkeypatch.setattr(observations.os, "open", unavailable)
+            observations._read(member, 3)
+        if case == "issuer identity":
+            error = evidence.custody.CustodyError(stages.IDENTITY)
+            error.args = (private,)
+            raise error
+        if case == "issuer length":
+            evidence.snapshot(member, 2)
+        if case == "malformed stage":
+            error = evidence.custody.CustodyError(stages.PATH)
+            error.stage = private
+            raise error
+        if case == "trusted issuer":
+            evidence.need(False, "tracked pin bytes differ")
+        if case == "nonfinite JSON":
+            evidence.document(b'{"scalar": NaN}')
+        if case == "prefixed spoof":
+            raise ValueError("BuildChecks evidence: tracked pin bytes differ")
+        if case == "unknown typed reason":
+            error = evidence._IssuerCheckError(private)
+            error.args = (f"BuildChecks evidence: {private}",)
+            raise error
+        raise ValueError(f"BuildChecks evidence: {private}")
+
+    monkeypatch.setattr(evidence, "prepare", fail)
+    monkeypatch.setattr(sys, "argv", ["nw01_build_checks_evidence.py", "prepare",
+                                      "--repo-root", ".", "--temp-root", "."])
+    with pytest.raises(SystemExit) as caught:
+        evidence.main()
+    result = capsys.readouterr()
+    assert caught.value.code == 1
+    assert not result.out and result.err == expected + "\n" and private not in result.err

@@ -15,6 +15,11 @@ import tempfile
 import uuid
 import zipfile
 
+if __package__:
+    from . import nw01_stat_custody as custody
+else:
+    import nw01_stat_custody as custody
+
 ROLE = "BuildChecks"
 PIN = "benchmarks/toolchain-manifest.v1.json"
 DXC_IDENTITIES = "tools/nw01/tool-version-identities.json"
@@ -51,9 +56,64 @@ MAX_JSON = 4 * 1024 * 1024
 PREFIX = "nw01-buildchecks-"
 
 
+_ISSUER_FAILURE_REASONS = frozenset({
+    "DXC changed while being measured",
+    "active DXC does not match the owned DXC",
+    "aliased or relative path",
+    "bootstrap evidence changed after preparation",
+    "bootstrap evidence differs from selected source or pins",
+    "bootstrap reports disagree with the owned DXC",
+    "bound recovery executable changed",
+    "changed expected context",
+    "child may not supply failure recovery",
+    "child process did not pass",
+    "duplicate JSON member",
+    "expected JSON object",
+    "failed, foreign or already claimed child summary",
+    "foreign expected invocation",
+    "foreign invocation path relationship",
+    "foreign plan or unselected role",
+    "foreign workflow or job",
+    "invalid DXC identity inventory",
+    "invalid run identity",
+    "linked or nonordinary parent",
+    "linked or nonordinary path",
+    "measured member does not match child receipt",
+    "missing or ambiguous dxcompiler.dll version field",
+    "nonfinite JSON scalar",
+    "oversized evidence package",
+    "parent BuildChecks phase did not pass",
+    "parent recovery already attempted",
+    "publication already exists",
+    "publication contains a private path",
+    "publication contains an owned path",
+    "runner scratch overlaps source",
+    "tracked DXC identity differs",
+    "tracked pin bytes differ",
+    "unapproved or malformed dxcompiler.dll binary identity",
+    "unexpected child measurement inventory",
+    "unexpected invocation output inventory",
+    "unexpected or incomplete child check roster",
+    "unexpected runner scratch",
+    "wrong or dirty checkout",
+})
+
+
+def _safe_issuer_reason(reason):
+    if type(reason) is str and reason in _ISSUER_FAILURE_REASONS:
+        return "BuildChecks evidence: " + reason
+    return "BuildChecks evidence: operation failed"
+
+
+class _IssuerCheckError(ValueError):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(_safe_issuer_reason(reason))
+
+
 def need(ok, reason):
     if not ok:
-        raise ValueError("BuildChecks evidence: " + reason)
+        raise _IssuerCheckError(reason)
 
 
 def sha(raw):
@@ -73,7 +133,7 @@ def document(raw):
         return result
 
     def bad_constant(_):
-        raise ValueError("BuildChecks evidence: nonfinite JSON scalar")
+        raise _IssuerCheckError("nonfinite JSON scalar")
 
     value = json.loads(raw, object_pairs_hook=unique, parse_constant=bad_constant)
     need(type(value) is dict, "expected JSON object")
@@ -100,17 +160,47 @@ def ordinary(path, *, directory=False):
 
 
 def snapshot(path, limit=MAX_JSON):
-    def signature(info):
-        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    def pathname():
+        try:
+            info = ordinary(path)
+        except (OSError, ValueError, TypeError, AttributeError):
+            raise custody.CustodyError(custody.Stage.PATH) from None
+        return custody.signature(info, custody.Stage.PATH)
 
-    original = ordinary(path)
-    need(0 < original.st_size <= limit, "invalid member size")
-    with path.open("rb") as stream:
-        before = os.fstat(stream.fileno())
-        raw = stream.read(limit + 1)
-        after = os.fstat(stream.fileno())
-    need(signature(original) == signature(before) == signature(after) == signature(ordinary(path))
-         and len(raw) == original.st_size, "member changed while reading")
+    original = pathname()
+    if not 0 < original.size <= limit:
+        raise custody.CustodyError(custody.Stage.LENGTH)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            stream = os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+    except (OSError, ValueError):
+        raise custody.CustodyError(custody.Stage.HANDLE) from None
+
+    def descriptor():
+        try:
+            info = os.fstat(stream.fileno())
+        except (OSError, ValueError):
+            raise custody.CustodyError(custody.Stage.HANDLE) from None
+        return custody.signature(info, custody.Stage.HANDLE)
+
+    with stream:
+        before = descriptor()
+        if not custody.cross_matches(original, before):
+            raise custody.CustodyError(custody.Stage.IDENTITY)
+        try:
+            raw = stream.read(limit + 1)
+        except (OSError, ValueError):
+            raise custody.CustodyError(custody.Stage.LENGTH) from None
+        after = descriptor()
+        final = pathname()
+        if before != after or original != final or not custody.cross_matches(final, after):
+            raise custody.CustodyError(custody.Stage.IDENTITY)
+        if len(raw) != original.size:
+            raise custody.CustodyError(custody.Stage.LENGTH)
     return raw
 
 
@@ -445,6 +535,22 @@ def run(repo_root, temp_root, env=None):
     return verify(repo, root, ready["expected_context"], ready["context_sha256"], outcome.returncode, env)
 
 
+def _cli_failure_reason(exc):
+    stage = custody.safe_stage(exc)
+    if stage is not None:
+        return "BuildChecks evidence: " + stage
+    kind = type(exc)
+    if kind is _IssuerCheckError:
+        return _safe_issuer_reason(getattr(exc, "reason", None))
+    # Exact built-in labels only; exception text can carry paths or identities.
+    if any(kind is allowed for allowed in (
+        OSError, ValueError, KeyError, TypeError, AttributeError,
+        FileNotFoundError, PermissionError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
+    )):
+        return kind.__name__
+    return "BuildChecks evidence: operation failed"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="command", required=True)
@@ -465,9 +571,7 @@ def main():
     try:
         print(json.dumps(operation(**args), sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
-        # Do not relay child stdout, filesystem path details or inherited values to Actions.
-        reason = str(exc) if type(exc) is ValueError and str(exc).startswith("BuildChecks evidence:") else type(exc).__name__
-        parser.exit(1, f"{reason}\n")
+        parser.exit(1, f"{_cli_failure_reason(exc)}\n")
 
 
 if __name__ == "__main__":
