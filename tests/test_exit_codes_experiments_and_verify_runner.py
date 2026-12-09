@@ -1111,6 +1111,55 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
     assert all(a["hash_match"] is True for a in recorded["artifacts"])
 
 
+def _prepare_synthetic_full_source(repo: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Keep actual Git/source admission active; mock only unavailable native tools."""
+    import verify_nw01 as verify_module
+    from evidence_checks import release_identity, source_manifest, source_llvm_member_hashes
+
+    # Full builds now require a committed source tree, not just a private
+    # manifest. The test owns its selected pins and all authored inputs.
+    commit_synthetic_source(repo)
+    (repo / ".gitignore").write_text("/build/\n__pycache__/\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "--all"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "Synthetic Full fixture inputs"], check=True)
+    revision = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    source = source_manifest(repo, revision)
+
+    def observe(root, directory, toolchain, observed_revision):
+        # The real observer is tested separately with synthetic compiler
+        # metadata. Here the external native build is already simulated;
+        # return its identity, but leave the actual Git, A/B byte comparison,
+        # report writing and source-owned admission checks in production code.
+        assert root == repo
+        assert observed_revision == revision
+        assert directory.is_dir()
+        identity = {**release_identity(source, toolchain),
+                    "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+        if toolchain == "clang-cl-lld":
+            identity.update(source_llvm_member_hashes(root, observed_revision))
+        return identity
+
+    monkeypatch.setattr(verify_module, "_observe_release_build_identity", observe)
+    return revision
+
+
+def _assert_synthetic_full_repro(repo: Path, revision: str, toolchain: str) -> None:
+    from evidence_checks import (
+        REPRO_FILES, assert_repro_binding, read_ledgers, source_manifest,
+    )
+    report = json.loads(
+        (repo / "benchmarks/reproducibility" / REPRO_FILES[toolchain]).read_text(encoding="utf-8")
+    )
+    assert report["source_commit"] == revision
+    assert report["build_identity_a"] == report["build_identity_b"]
+    assert_repro_binding(
+        repo, report, read_ledgers(repo / "benchmarks/ledgers"),
+        source_manifest(repo, revision), toolchain, revision,
+    )
+
+
 def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1120,6 +1169,8 @@ def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failur
     for subdir in ("benchmarks", "schemas", "fixtures", "shaders"):
         shutil.copytree(REPO_ROOT / subdir, sim_repo / subdir)
     _reset_repo_evidence(sim_repo, selected_toolchain="clang-cl-lld")
+    source_revision = _prepare_synthetic_full_source(sim_repo, monkeypatch)
+    real_run = subprocess.run
 
     mock_dxc = tmp_path / "mock_dxc.py"
     mock_dxc.write_text(
@@ -1173,6 +1224,8 @@ def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failur
 
     def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
         command = [str(c) for c in cmd]
+        if command[0] == "git":
+            return real_run(cmd, *args, **kwargs)
         if "--simulate-failure" in command:
             return failure_injection_process(command)
         if any(c.endswith("mock_dxc.py") for c in command):
@@ -1224,7 +1277,10 @@ def test_run_full_mode_builds_both_toolchains_and_reflects_post_recording_failur
     code, summary = run_full_mode(sim_repo)
     # Physical hardware and clean-system evidence are still unverified, so Full returns 2,
     # while reproducibility, MSVC build, and toolchain comparison are all verified!
-    assert code == 2
+    assert code == 2, summary
+    assert summary["source_commit"] == source_revision
+    _assert_synthetic_full_repro(sim_repo, source_revision, "clang-cl-lld")
+    _assert_synthetic_full_repro(sim_repo, source_revision, "msvc-ltcg")
     assert summary["checks"]["reproducibility_build"]["passed"] is True
     assert summary["checks"]["msvc_ltcg_build"]["passed"] is True
     assert summary["checks"]["clang_debug_symbols"]["passed"] is True
@@ -1299,6 +1355,8 @@ def test_run_full_mode_runs_clang_path_without_msvc_tools(
     for subdir in ("benchmarks", "schemas", "fixtures", "shaders"):
         shutil.copytree(REPO_ROOT / subdir, sim_repo / subdir)
     _reset_repo_evidence(sim_repo, selected_toolchain="clang-cl-lld")
+    source_revision = _prepare_synthetic_full_source(sim_repo, monkeypatch)
+    real_run = subprocess.run
 
     mock_dxc = tmp_path / "mock_dxc.py"
     mock_dxc.write_text(
@@ -1337,6 +1395,8 @@ def test_run_full_mode_runs_clang_path_without_msvc_tools(
 
     def fake_run(cmd, *args, **kwargs):  # type: ignore[no-untyped-def]
         command = [str(c) for c in cmd]
+        if command[0] == "git":
+            return real_run(cmd, *args, **kwargs)
         if "--simulate-failure" in command:
             return failure_injection_process(command)
         if any(c.endswith("mock_dxc.py") for c in command):
@@ -1389,6 +1449,8 @@ def test_run_full_mode_runs_clang_path_without_msvc_tools(
         summary["checks"].get("size_ledgers", {}).get("reason"),
     )
     assert summary["gate_status"] == "build_coverage_missing"
+    assert summary["source_commit"] == source_revision
+    _assert_synthetic_full_repro(sim_repo, source_revision, "clang-cl-lld")
     assert "msvc_ltcg_build" in summary["missing_build_coverage"]
     assert summary["checks"]["reproducibility_build"]["passed"] is True
     assert summary["checks"]["clang_debug_symbols"]["passed"] is True

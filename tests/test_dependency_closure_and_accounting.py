@@ -420,7 +420,11 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     inventory = json.loads((REPO_ROOT / "benchmarks" / "dependency-inventory.v1.json").read_text(encoding="utf-8"))
     ledger_copy = tmp_path / "empty-player-clang-cl-release.json"
     shutil.copyfile(REPO_ROOT / "benchmarks" / "ledgers" / "empty-player-clang-cl-release.json", ledger_copy)
-    pe_path = tmp_path / "nw_empty_player.exe"
+    # A deployment closure includes every file below the executable's parent.
+    # Keep the historical comparison repository and ledger outputs outside it.
+    good_deploy = tmp_path / "good-deploy"
+    good_deploy.mkdir()
+    pe_path = good_deploy / "nw_empty_player.exe"
     pe_path.write_bytes(build_synthetic_pe64(["kernel32.dll"]))
     updated = record_ledger_from_pe_binary(pe_path, ledger_copy, inventory, repo_root=REPO_ROOT)
     assert updated["verification_status"] == "verified"
@@ -458,9 +462,11 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     bad_ledger = json.loads(bad_ledger_copy.read_text(encoding="utf-8"))
     bad_ledger["verification_status"] = "unverified"
     bad_ledger_copy.write_text(json.dumps(bad_ledger, indent=2) + "\n", encoding="utf-8")
-    bad_pe_path = tmp_path / "bad_empty_player.exe"
+    bad_deploy = tmp_path / "bad-deploy"
+    bad_deploy.mkdir()
+    bad_pe_path = bad_deploy / "bad_empty_player.exe"
     bad_pe_path.write_bytes(build_synthetic_pe64(["kernel32.dll", "ucrtbase.dll", "dxcompiler.dll"]))
-    with pytest.raises(DependencyClosureError):
+    with pytest.raises(DependencyClosureError, match="Forbidden release import 'dxcompiler.dll'"):
         record_ledger_from_pe_binary(bad_pe_path, bad_ledger_copy, inventory, repo_root=REPO_ROOT)
     assert json.loads(bad_ledger_copy.read_text(encoding="utf-8"))["verification_status"] == "unverified"
 

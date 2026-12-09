@@ -1088,7 +1088,12 @@ def test_generate_report_rejects_stale_manifest_toolchain_selection(tmp_path: Pa
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
 
     before = toolchain_path.read_bytes()
-    with pytest.raises(SizeLedgerError, match="explicit reviewed selection"):
+    # Schema semantics now reject the same stale selection before the
+    # comparison-specific error. Retain the exact read-only rejection.
+    with pytest.raises(
+        (SizeLedgerError, SchemaValidationError),
+        match="explicit reviewed selection|larger than verified alternative",
+    ):
         generate_size_comparison_report(repo)
     assert toolchain_path.read_bytes() == before
 
