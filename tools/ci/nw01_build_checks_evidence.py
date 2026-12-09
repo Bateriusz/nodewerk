@@ -21,6 +21,7 @@ else:
     import nw01_stat_custody as custody
 
 ROLE = "BuildChecks"
+_CONFIGURE_AUTHORITY = "current-source-v1"
 PIN = "benchmarks/toolchain-manifest.v1.json"
 DXC_IDENTITIES = "tools/nw01/tool-version-identities.json"
 HOSTED_TOOLS = Path("C:/Tools")
@@ -518,8 +519,10 @@ def verify(repo_root, invocation_root, expected_context, context_sha256, returnc
             "inner_sha256": sha(archive_bytes)}
 
 
-def run(repo_root, temp_root, env=None):
+def run(repo_root, temp_root, env=None, *, authority):
     """Issue context and seal the native child without exposing Actions channels."""
+    if type(authority) is not str or authority != _CONFIGURE_AUTHORITY:
+        raise ValueError("Invalid hosted configure authority")
     env = os.environ if env is None else env
     repo = Path(repo_root).resolve(strict=True)
     ready = prepare(repo, temp_root, env)
@@ -527,7 +530,7 @@ def run(repo_root, temp_root, env=None):
     outcome = subprocess.run(
         [sys.executable, "-E", "-s", "-B", str(repo / "tools/verify_nw01.py"), "--mode", ROLE,
          "--repo-root", str(repo), "--invocation-root", str(root),
-         "--expected-context", ready["expected_context"],
+         "--expected-context", ready["expected_context"], "--authority", _CONFIGURE_AUTHORITY,
          "--summary-json", str(root / "build-checks.json")],
         cwd=root.parent, env=native_environment(env), stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
@@ -557,7 +560,8 @@ def main():
     start = modes.add_parser("prepare")
     start.add_argument("--repo-root", required=True)
     start.add_argument("--temp-root", required=True)
-    whole = modes.add_parser("run")
+    whole = modes.add_parser("run", allow_abbrev=False)
+    whole.add_argument("--authority", action="append", choices=(_CONFIGURE_AUTHORITY,), required=True)
     whole.add_argument("--repo-root", required=True)
     whole.add_argument("--temp-root", required=True)
     end = modes.add_parser("verify")
@@ -567,7 +571,12 @@ def main():
     end.add_argument("--context-sha256", required=True)
     end.add_argument("--returncode", required=True, type=int)
     args = vars(parser.parse_args())
-    operation = {"prepare": prepare, "verify": verify, "run": run}[args.pop("command")]
+    command = args.pop("command")
+    if command == "run":
+        if len(args["authority"]) != 1:
+            whole.error("specify --authority exactly once")
+        args["authority"] = args["authority"][0]
+    operation = {"prepare": prepare, "verify": verify, "run": run}[command]
     try:
         print(json.dumps(operation(**args), sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:

@@ -85,6 +85,11 @@ class VirtualWork:
             cache.update({f"CMAKE_CACHE_{field}_VERSION": item for field, item in zip(
                 ("MAJOR", "MINOR", "PATCH"), cmake.split("."), strict=True)})
             payload = "".join(f"{key}:INTERNAL={val}\n" for key, val in cache.items()).encode()
+            pin = self.context["pin_sha256"]
+            payload += (f"NW_HOSTED_CONFIGURE_AUTHORITY:STRING=current-source-v1\n"
+                        f"NW_HOSTED_CONFIGURE_PIN_SHA256:STRING={pin}\n"
+                        f"NW_TOOLCHAIN_MANIFEST_JSON:FILEPATH={(REPO / PIN).as_posix()}\n").encode()
+            self.files[build / ".nw-hosted-configure-v1"] = f"current-source-v1\n{role}\n{pin}\n".encode()
             metadata = "".join(f'set({key} "{records[key].as_posix()}")\n'
                                for key in ("CMAKE_CXX_COMPILER", "CMAKE_LINKER")).encode()
             self.files[build / "CMakeCache.txt"] = payload
@@ -222,6 +227,29 @@ class TestPrivateWork(unittest.TestCase):
     def test_exact_independent_nonphysical_work(self):
         fixture = VirtualWork()
         self.assertEqual(fixture.run(), digest(fixture.files[WORK / "clang-a/staging/empty_player/nw_empty_player.exe"]))
+
+    def test_parent_refuses_missing_latched_role_and_rehashed_cache_omit(self):
+        fixture = VirtualWork()
+        fixture.files[WORK / "msvc-a/.nw-hosted-configure-v1"] = (
+            fixture.files[WORK / "msvc-b/.nw-hosted-configure-v1"]
+        )
+        with self.assertRaisesRegex(ValueError, "latch differs"):
+            fixture.run()
+        fixture = VirtualWork()
+        target = WORK / "clang-b/CMakeCache.txt"
+        fixture.files[target] = b"".join(row for row in fixture.files[target].splitlines(keepends=True)
+                                        if not row.startswith(b"NW_HOSTED_CONFIGURE_"))
+        cache = fixture.docs["shader"]["build_caches"]["clang-b"]
+        old_cache = cache["cache_sha256"]
+        old_shard = digest(encode(fixture.docs["shader"]))
+        cache["cache_sha256"] = digest(fixture.files[target])
+        self.assertNotEqual(cache["cache_sha256"], old_cache)
+        self.assertEqual(cache["cache_sha256"], digest(fixture.files[target]))
+        with self.assertRaisesRegex(ValueError, "cache does not bind exact hosted configure"):
+            fixture.run()
+        shard = digest(encode(fixture.docs["shader"]))
+        self.assertNotEqual(shard, old_shard)
+        self.assertEqual(fixture.summary["observed_member_sha256"]["measurements/shader.json"], shard)
 
     def test_nonphysical_status_report_roster_and_actual_files(self):
         for change in (

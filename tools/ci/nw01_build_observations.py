@@ -54,6 +54,8 @@ _CASES = (
 )
 _BLOCKER_FIELDS = ["win_build", "d3d12_dll", "feature", "summary", "recovery"]
 _MANIFEST = "benchmarks/toolchain-manifest.v1.json"
+_CONFIGURE_AUTHORITY = "current-source-v1"
+_CONFIGURE_LATCH = ".nw-hosted-configure-v1"
 _MAX_REPORT = 4 * 1024 * 1024
 _MAX_PE = 32 * 1024 * 1024
 _MAX_PDB = 96 * 1024 * 1024
@@ -221,11 +223,35 @@ def _verify_claims(summary, context, members, schema_count):
     }, "missing, skipped or foreign child check roster")
 
 
-def _cache(build, repo, role, cmake, parent_dxc, tool_digests):
+def _verify_configure_binding(build, repo, role, pin_sha256, cache_text):
+    _need(_hex(pin_sha256) and build.name == role, "invalid hosted configure expectation")
+    entries = {
+        "NW_HOSTED_CONFIGURE_AUTHORITY": f"STRING={_CONFIGURE_AUTHORITY}",
+        "NW_HOSTED_CONFIGURE_PIN_SHA256": f"STRING={pin_sha256}",
+        "NW_TOOLCHAIN_MANIFEST_JSON": f"FILEPATH={(repo / _MANIFEST).as_posix()}",
+    }
+    # Count raw entries by exact key even when their spelling has a wrong type.
+    # The generic CMake-cache parser below only accepts conventional types.
+    found = {key: [] for key in entries}
+    for line in cache_text.split("\n"):
+        match = re.match(r'^\s*"?([A-Za-z0-9_]+)"?(?=[:=\s]|$)', line)
+        if match and match[1] in found:
+            found[match[1]].append(line)
+    _need(all(found[key] == [f"{key}:{value}"] for key, value in entries.items()),
+          "cache does not bind exact hosted configure authority, pin and manifest path")
+    _ordinary(repo / _MANIFEST)
+    expected = f"{_CONFIGURE_AUTHORITY}\n{role}\n{pin_sha256}\n".encode("ascii")
+    _need(_read(build / _CONFIGURE_LATCH, len(expected)) == expected,
+          "private hosted configure latch differs from its expected role or pin")
+
+
+def _cache(build, repo, role, cmake, parent_dxc, tool_digests, pin_sha256):
     toolchain, profile = _OBSERVATION_ROLES[role]
     data = _read(build / "CMakeCache.txt", _MAX_REPORT)
     metadata = _read(build / "CMakeFiles" / cmake / "CMakeCXXCompiler.cmake", _MAX_REPORT)
-    pairs = re.findall(r"^(\w+):[A-Z]+=(.*)$", data.decode("utf-8").replace("\r\n", "\n"), re.M)
+    cache_text = data.decode("utf-8").replace("\r\n", "\n")
+    _verify_configure_binding(build, repo, role, pin_sha256, cache_text)
+    pairs = re.findall(r"^(\w+):[A-Z]+=(.*)$", cache_text, re.M)
     cache = dict(pairs)
     _need(len(cache) == len(pairs), "duplicate configured cache identity")
     _need(_path(cache.get("CMAKE_HOME_DIRECTORY")).resolve(strict=True) == repo
@@ -450,7 +476,7 @@ def verify_private_work(repo_root, root, context, members):
     for role, (toolchain, profile) in _OBSERVATION_ROLES.items():
         build = work / role
         _ordinary(build, directory=True)
-        caches[role] = _cache(build, repo, role, cmake, parent_dxc, tool_digests)
+        caches[role] = _cache(build, repo, role, cmake, parent_dxc, tool_digests, context["pin_sha256"])
         first = role.split("-")[0] + "-a"
         _same(caches[role]["tools"], caches[first]["tools"], "A/B or Dev executable tool identities differ")
         if profile == "dev":

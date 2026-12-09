@@ -824,6 +824,7 @@ def build_and_compare_two_clean_directories(
     *,
     enforce_pinned_toolchain: bool = True,
     private_env: dict[str, str] | None = None,
+    hosted_pin_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Invoke CMake + Ninja + clang-cl/lld-link + DXC in two clean directories and record the reproducibility report."""
     out_dir_a = dir_a or (repo_root / "build" / "repro-clean-a")
@@ -864,7 +865,7 @@ def build_and_compare_two_clean_directories(
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
-    for d in (out_dir_a, out_dir_b):
+    for copy, d in (("a", out_dir_a), ("b", out_dir_b)):
         if private_env is not None and (d.exists() or d.is_symlink()):
             raise ValueError("Private clang-cl release root already exists")
         if d.exists():
@@ -878,11 +879,14 @@ def build_and_compare_two_clean_directories(
                 str(d),
                 "-G",
                 "Ninja",
-                f"-DCMAKE_TOOLCHAIN_FILE={repo_root / 'cmake/toolchains/clang-cl-x64.cmake'}",
+                f"-DCMAKE_TOOLCHAIN_FILE:FILEPATH={(repo_root / 'cmake/toolchains/clang-cl-x64.cmake').as_posix()}",
                 "-DCMAKE_BUILD_TYPE=MinSizeRel",
                 "-DNW_BUILD_PROFILE=release",
                 f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
                 *_private_dxc_configure_args(private_env),
+                *_hosted_configure_args(
+                    d, f"clang-{copy}", hosted_pin_sha256, enforce_pinned_toolchain, private_env,
+                ),
             ],
             check=True,
             **_private_build_subprocess_options(private_env, d.name),
@@ -981,6 +985,7 @@ def build_and_compare_two_msvc_clean_directories(
     *,
     enforce_pinned_toolchain: bool = True,
     private_env: dict[str, str] | None = None,
+    hosted_pin_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Build MSVC/LTCG release fixtures twice in independent directories and compare hashes."""
     out_dir_a = dir_a or (repo_root / "build" / "msvc-release-ltcg-clean-a")
@@ -1026,7 +1031,7 @@ def build_and_compare_two_msvc_clean_directories(
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
-    for d in (out_dir_a, out_dir_b):
+    for copy, d in (("a", out_dir_a), ("b", out_dir_b)):
         if private_env is not None and (d.exists() or d.is_symlink()):
             raise ValueError("Private MSVC release root already exists")
         if d.exists():
@@ -1040,11 +1045,14 @@ def build_and_compare_two_msvc_clean_directories(
                 str(d),
                 "-G",
                 "Ninja",
-                f"-DCMAKE_TOOLCHAIN_FILE={repo_root / 'cmake/toolchains/msvc-x64.cmake'}",
+                f"-DCMAKE_TOOLCHAIN_FILE:FILEPATH={(repo_root / 'cmake/toolchains/msvc-x64.cmake').as_posix()}",
                 "-DCMAKE_BUILD_TYPE=MinSizeRel",
                 "-DNW_BUILD_PROFILE=release",
                 f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
                 *_private_dxc_configure_args(private_env),
+                *_hosted_configure_args(
+                    d, f"msvc-{copy}", hosted_pin_sha256, enforce_pinned_toolchain, private_env,
+                ),
             ],
             check=True,
             **_private_build_subprocess_options(private_env, d.name),
@@ -1306,6 +1314,7 @@ def build_and_verify_debug_symbols(
     *,
     enforce_pinned_toolchain: bool = True,
     private_env: dict[str, str] | None = None,
+    hosted_pin_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Build the dev profile with /DEBUG:FULL and verify CodeView/PDB evidence for that toolchain."""
     if toolchain_id == "clang-cl-lld":
@@ -1355,11 +1364,15 @@ def build_and_verify_debug_symbols(
             str(debug_dir),
             "-G",
             "Ninja",
-            f"-DCMAKE_TOOLCHAIN_FILE={toolchain_file}",
+            f"-DCMAKE_TOOLCHAIN_FILE:FILEPATH={toolchain_file.as_posix()}",
             "-DCMAKE_BUILD_TYPE=Debug",
             "-DNW_BUILD_PROFILE=dev",
             f"-DNW_ENFORCE_PINNED_TOOLCHAIN={'ON' if enforce_pinned_toolchain else 'OFF'}",
             *_private_dxc_configure_args(private_env),
+            *_hosted_configure_args(
+                debug_dir, "clang-dev" if toolchain_id == "clang-cl-lld" else "msvc-dev",
+                hosted_pin_sha256, enforce_pinned_toolchain, private_env,
+            ),
         ],
         check=True,
         **_private_build_subprocess_options(private_env, debug_dir.name),
@@ -3728,6 +3741,9 @@ _BUILD_CONTEXT_KEYS = frozenset({
 })
 _DXC_PATH_ENV = "NW01_ENROLLED_DXC_PATH"
 _DXC_HASH_ENV = "NW01_ENROLLED_DXC_SHA256"
+_HOSTED_CONFIGURE_AUTHORITY = "current-source-v1"
+_HOSTED_CONFIGURE_LATCH = ".nw-hosted-configure-v1"
+_HOSTED_CONFIGURE_ROLES = ("clang-a", "clang-b", "msvc-a", "msvc-b", "clang-dev", "msvc-dev")
 
 
 def _ordinary_build_path(path: Path, *, file: bool = False) -> Path:
@@ -3803,10 +3819,33 @@ def _private_dxc_configure_args(environment: dict[str, str] | None) -> list[str]
     return [f"-DNW_DXC_EXECUTABLE:FILEPATH={dxc}"]
 
 
+def _hosted_configure_args(
+    build: Path, role: str, pin_sha256: str | None, enforce: bool, private_env: dict[str, str] | None,
+) -> list[str]:
+    if pin_sha256 is None:
+        return []
+    if (private_env is None or enforce is not True or role not in _HOSTED_CONFIGURE_ROLES
+            or build.name != role or type(pin_sha256) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", pin_sha256)):
+        raise ValueError("Invalid hosted configure authority input")
+    parent = _ordinary_build_path(build.parent)
+    if parent.name != "work" or Path(private_env["TMPDIR"]).parent != parent:
+        raise ValueError("Hosted configure is not in the exact private work root")
+    directory = parent / role
+    directory.mkdir()  # Exclusive ownership; never reuse an old cache or latch.
+    _ordinary_build_path(directory)
+    with (directory / _HOSTED_CONFIGURE_LATCH).open("xb") as stream:
+        stream.write(f"{_HOSTED_CONFIGURE_AUTHORITY}\n{role}\n{pin_sha256}\n".encode("ascii"))
+    return [
+        f"-DNW_HOSTED_CONFIGURE_AUTHORITY:STRING={_HOSTED_CONFIGURE_AUTHORITY}",
+        f"-DNW_HOSTED_CONFIGURE_PIN_SHA256:STRING={pin_sha256}",
+    ]
+
+
 def _private_build_environment(work: Path) -> dict[str, str]:
     tmp = work / "tmp"
     tmp.mkdir()
-    for role in ("clang-a", "clang-b", "msvc-a", "msvc-b", "clang-dev", "msvc-dev"):
+    for role in _HOSTED_CONFIGURE_ROLES:
         (tmp / role).mkdir()
     env = {key: value for key, value in os.environ.items() if key.upper() not in {
         "CL", "_CL_", "LINK", "_LINK_", "CFLAGS", "CXXFLAGS", "LDFLAGS",
@@ -3997,7 +4036,8 @@ def _run_private_build_checks(
         ):
             stage = build_check
             repro = build(repo_root, work / f"{tool}-a", work / f"{tool}-b",
-                          measurements / f"{tool}-repro.json", private_env=env)
+                          measurements / f"{tool}-repro.json", private_env=env,
+                          hosted_pin_sha256=context["pin_sha256"])
             checks[stage] = {"passed": repro["all_artifacts_match"], "recorded_to": f"measurements/{tool}-repro.json"}
             if checks[stage]["passed"] is not True:
                 report["concrete_failures"].append(stage)
@@ -4008,7 +4048,10 @@ def _run_private_build_checks(
                         row[f"sha256_{copy}"], row[f"size_bytes_{copy}"],
                     )
             stage = pdb_check
-            symbols = build_and_verify_debug_symbols(repo_root, toolchain, work / f"{tool}-dev", private_env=env)
+            symbols = build_and_verify_debug_symbols(
+                repo_root, toolchain, work / f"{tool}-dev", private_env=env,
+                hosted_pin_sha256=context["pin_sha256"],
+            )
             symbols = {k: v for k, v in symbols.items() if k not in {"output_dir", "binary_dir"}}
             _write_build_json(measurements / f"{tool}-pdb.json", symbols)
             checks[stage] = {"passed": symbols["verified"], "recorded_to": f"measurements/{tool}-pdb.json"}
@@ -4064,8 +4107,14 @@ def _verify_build_context(repo_root: Path, context: dict[str, Any]) -> None:
             text=True, timeout=30,
         ).stdout.strip()
 
-    manifest = _ordinary_build_path(repo_root / "benchmarks/toolchain-manifest.v1.json", file=True)
-    if (git("rev-parse", "HEAD") != context["source"] or git("rev-parse", "HEAD^{tree}") != context["tree"]
+    pin = "benchmarks/toolchain-manifest.v1.json"
+    manifest = _ordinary_build_path(repo_root / pin, file=True)
+    if git("rev-parse", "HEAD") != context["source"] or git("rev-parse", "HEAD^{tree}") != context["tree"]:
+        raise ValueError("BuildChecks source commit or tree does not match expected context")
+    tracked_pin = subprocess.check_output(
+        ["git", "-C", str(repo_root), "show", f"{context['source']}:{pin}"], timeout=30,
+    )
+    if (hashlib.sha256(tracked_pin).hexdigest() != context["pin_sha256"]
             or sha256_file(manifest) != context["pin_sha256"]
             or git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
             or any(line[:1] != "H" for line in git("ls-files", "-v").splitlines())):
@@ -4073,9 +4122,11 @@ def _verify_build_context(repo_root: Path, context: dict[str, Any]) -> None:
 
 
 def run_build_checks_invocation(
-    repo_root: Path, invocation_root: Path, expected_context: Path, summary_path: Path,
+    repo_root: Path, invocation_root: Path, expected_context: Path, summary_path: Path, *, authority: str,
 ) -> tuple[int, dict[str, Any]]:
     """Run one hosted invocation against an independently issued context, never the legacy writer."""
+    if type(authority) is not str or authority != _HOSTED_CONFIGURE_AUTHORITY:
+        raise ValueError("Invalid hosted configure authority")
     repo = _ordinary_build_path(repo_root)
     root = _ordinary_build_path(invocation_root)
     expected = _ordinary_build_path(expected_context, file=True)
@@ -4132,7 +4183,7 @@ def _write_contracts_summary(repo_root: Path, destination: Path, text: str) -> N
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Nodewerk NW-01 verification entry point.")
+    parser = argparse.ArgumentParser(description="Nodewerk NW-01 verification entry point.", allow_abbrev=False)
     parser.add_argument(
         "--mode",
         choices=["Full", "CleanSystem", "ContractsOnly", "BuildChecks"],
@@ -4143,6 +4194,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--binary-dir", type=Path, default=None)
     parser.add_argument("--invocation-root", type=Path, default=None)
     parser.add_argument("--expected-context", type=Path, default=None)
+    parser.add_argument("--authority", action="append", choices=(_HOSTED_CONFIGURE_AUTHORITY,))
     parser.add_argument(
         "--evidence-dir",
         type=Path,
@@ -4176,8 +4228,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        if args.invocation_root is not None or args.expected_context is not None:
+        if args.invocation_root is not None or args.expected_context is not None or args.authority is not None:
             if (args.mode != "BuildChecks" or args.invocation_root is None or args.expected_context is None
+                    or args.authority != [_HOSTED_CONFIGURE_AUTHORITY]
                     or args.summary_json is None or args.record_benchmark is not None
                     or args.binary_dir is not None or args.evidence_dir is not None
                     or any(getattr(args, name) is not None for name in (
@@ -4186,9 +4239,10 @@ def main(argv: list[str] | None = None) -> int:
                         "nvidia_power_management_mode", "pcie_power_management", "refresh_hz",
                         "driver_shader_cache_state", "os_file_cache_state",
                     ))):
-                raise ValueError("Private invocation is BuildChecks-only and requires exact context and output arguments")
+                raise ValueError("Private BuildChecks requires exact authority, context and output arguments")
             code, summary = run_build_checks_invocation(
                 args.repo_root, args.invocation_root, args.expected_context, args.summary_json,
+                authority=args.authority[0],
             )
             print(json.dumps(summary, indent=2))
             return code

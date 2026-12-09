@@ -22,7 +22,7 @@ try {
         }
         $python = Get-Command python -ErrorAction Stop
         $issuer = Join-Path $RepoRoot "tools/ci/nw01_build_checks_evidence.py"
-        $sealed = & $python.Source -E -s -B $issuer run --repo-root $RepoRoot --temp-root $env:RUNNER_TEMP
+        $sealed = & $python.Source -E -s -B $issuer run --repo-root $RepoRoot --temp-root $env:RUNNER_TEMP --authority current-source-v1
         if ($LASTEXITCODE -ne 0) { throw "Could not verify and seal hosted BuildChecks observations." }
         $publication = $sealed | ConvertFrom-Json
         if ($publication.publication_archive -match '[\r\n*?\[\]]' -or

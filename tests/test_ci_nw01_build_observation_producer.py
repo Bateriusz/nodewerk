@@ -35,28 +35,36 @@ def test_six_private_configures_use_enrolled_file_and_strip_parent_environment(t
     assert verifier._verify_enrolled_dxc(ROOT, context, check_selection=True) == dxc
     monkeypatch.setattr(verifier.shutil, "which", lambda name: name)
     configs = []
+    pin_sha256 = hashlib.sha256((ROOT / "benchmarks/toolchain-manifest.v1.json").read_bytes()).hexdigest()
 
     def fake_run(command, **kwargs):
         assert not {verifier._DXC_PATH_ENV, verifier._DXC_HASH_ENV,
                     "GH_TOKEN", "GITHUB_OUTPUT", "ACTIONS_RUNTIME_TOKEN"} & kwargs["env"].keys()
         if "-S" in command:
             assert f"-DNW_DXC_EXECUTABLE:FILEPATH={dxc}" in command
-            configs.append(Path(command[command.index("-B") + 1]).name)
+            build = Path(command[command.index("-B") + 1])
+            assert command.count("-DNW_HOSTED_CONFIGURE_AUTHORITY:STRING=current-source-v1") == 1
+            assert command.count(f"-DNW_HOSTED_CONFIGURE_PIN_SHA256:STRING={pin_sha256}") == 1
+            assert (build / ".nw-hosted-configure-v1").read_bytes() == (
+                f"current-source-v1\n{build.name}\n{pin_sha256}\n".encode("ascii")
+            )
+            configs.append(build.name)
 
     monkeypatch.setattr(verifier.subprocess, "run", fake_run)
     monkeypatch.setattr(verifier, "compare_two_build_directories", lambda *a, **k: {"all_artifacts_match": True})
     monkeypatch.setattr(verifier, "verify_debug_symbol_evidence", lambda *a, **k: {"verified": True})
     verifier.build_and_compare_two_clean_directories(tmp_path, work / "clang-a", work / "clang-b",
-                                                    private_env=env)
+                                                    private_env=env, hosted_pin_sha256=pin_sha256)
     verifier.build_and_compare_two_msvc_clean_directories(tmp_path, work / "msvc-a", work / "msvc-b",
-                                                         private_env=env)
-    verifier.build_and_verify_debug_symbols(tmp_path, "clang-cl-lld", work / "clang-dev", private_env=env)
-    verifier.build_and_verify_debug_symbols(tmp_path, "msvc-ltcg", work / "msvc-dev", private_env=env)
+                                                         private_env=env, hosted_pin_sha256=pin_sha256)
+    verifier.build_and_verify_debug_symbols(tmp_path, "clang-cl-lld", work / "clang-dev", private_env=env, hosted_pin_sha256=pin_sha256)
+    verifier.build_and_verify_debug_symbols(tmp_path, "msvc-ltcg", work / "msvc-dev", private_env=env, hosted_pin_sha256=pin_sha256)
     assert configs == ["clang-a", "clang-b", "msvc-a", "msvc-b", "clang-dev", "msvc-dev"]
     dxc.write_bytes(b"changed")
+    fresh = tmp_path / "fresh"
     with pytest.raises(ValueError, match="bytes changed"):
-        verifier.build_and_compare_two_clean_directories(tmp_path, work / "clang-a", work / "clang-b",
-                                                        private_env=env)
+        verifier.build_and_compare_two_clean_directories(tmp_path, fresh / "clang-a", fresh / "clang-b",
+                                                        private_env=env, hosted_pin_sha256=pin_sha256)
     assert len(configs) == 6
 
 
@@ -210,10 +218,10 @@ def test_private_context_report_drops_path_and_rechecks_parent_bytes(tmp_path, m
     monkeypatch.setattr(verifier, "_run_private_build_checks", fake_build)
     if changed:
         with pytest.raises(ValueError, match="bytes changed"):
-            verifier.run_build_checks_invocation(ROOT, root, expected, summary)
+            verifier.run_build_checks_invocation(ROOT, root, expected, summary, authority="current-source-v1")
         assert not summary.exists()
     else:
-        code, report = verifier.run_build_checks_invocation(ROOT, root, expected, summary)
+        code, report = verifier.run_build_checks_invocation(ROOT, root, expected, summary, authority="current-source-v1")
         raw = summary.read_bytes()
         assert code == 1 and str(dxc).encode() not in raw
         assert report["expected_context_sha256"] == hashlib.sha256(expected.read_bytes()).hexdigest()

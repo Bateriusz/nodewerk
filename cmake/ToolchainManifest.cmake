@@ -11,10 +11,24 @@
 get_filename_component(_nw_repository_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(NW_TOOLCHAIN_MANIFEST_JSON "${_nw_repository_root}/benchmarks/toolchain-manifest.v1.json"
     CACHE FILEPATH "Authoritative NW-01 repository toolchain pin contract")
-if(NOT EXISTS "${NW_TOOLCHAIN_MANIFEST_JSON}")
-    message(FATAL_ERROR "[NW-TOOLCHAIN-ERR] Missing authoritative toolchain manifest: ${NW_TOOLCHAIN_MANIFEST_JSON}")
+if(DEFINED NW_HOSTED_CONFIGURE_AUTHORITY OR DEFINED NW_HOSTED_CONFIGURE_PIN_SHA256
+   OR EXISTS "${CMAKE_CURRENT_BINARY_DIR}/.nw-hosted-configure-v1"
+   OR IS_SYMLINK "${CMAKE_CURRENT_BINARY_DIR}/.nw-hosted-configure-v1")
+    # Parse the exact pre-project snapshot; a tagged configure must never fall
+    # back to reading the path again, even if the snapshot was lost or changed.
+    string(SHA256 _nw_snapshot_pin "${_nw_hosted_configure_manifest_json}")
+    if(NOT "$CACHE{NW_HOSTED_CONFIGURE_AUTHORITY}" STREQUAL "current-source-v1"
+       OR "${_nw_hosted_configure_manifest_json}" STREQUAL ""
+       OR NOT _nw_snapshot_pin STREQUAL "$CACHE{NW_HOSTED_CONFIGURE_PIN_SHA256}")
+        message(FATAL_ERROR "[NW-TOOLCHAIN-ERR] Hosted configure: verified manifest snapshot was lost or changed")
+    endif()
+    set(_nw_toolchain_manifest_json "${_nw_hosted_configure_manifest_json}")
+else()
+    if(NOT EXISTS "${NW_TOOLCHAIN_MANIFEST_JSON}")
+        message(FATAL_ERROR "[NW-TOOLCHAIN-ERR] Missing authoritative toolchain manifest: ${NW_TOOLCHAIN_MANIFEST_JSON}")
+    endif()
+    file(READ "${NW_TOOLCHAIN_MANIFEST_JSON}" _nw_toolchain_manifest_json)
 endif()
-file(READ "${NW_TOOLCHAIN_MANIFEST_JSON}" _nw_toolchain_manifest_json)
 
 string(JSON _nw_pinned_selected_toolchain GET "${_nw_toolchain_manifest_json}" selected_toolchain toolchain_id)
 string(JSON _nw_pinned_cmake_version GET "${_nw_toolchain_manifest_json}" pinned_dependencies cmake_version)
@@ -87,6 +101,10 @@ function(nw_verify_toolchain_manifest)
         "${NW_REQUIRED_FEATURE_MANIFEST}"
         "${NW_TOOLCHAIN_MANIFEST_JSON}"
         "${NW_DEPENDENCY_INVENTORY_JSON}")
+        if(_manifest_file STREQUAL NW_TOOLCHAIN_MANIFEST_JSON
+           AND DEFINED _nw_hosted_configure_manifest_json AND NOT _nw_hosted_configure_manifest_json STREQUAL "")
+            continue() # The tagged route already captured this manifest.
+        endif()
         if(NOT EXISTS "${_manifest_file}")
             message(FATAL_ERROR "[NW-TOOLCHAIN-ERR] Missing required baseline manifest: ${_manifest_file}")
         endif()

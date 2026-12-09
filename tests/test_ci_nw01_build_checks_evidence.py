@@ -322,7 +322,7 @@ def produce(checkout, prepared):
     private = Path(prepared["invocation_root"])
     context = Path(prepared["expected_context"])
     code, record = verifier.run_build_checks_invocation(
-        checkout, private, context, private / "build-checks.json",
+        checkout, private, context, private / "build-checks.json", authority="current-source-v1",
     )
     assert code == 0 and record["build_checks_passed"] is False
     assert record["gate_status"] == "build_checks_ready_for_parent_recovery"
@@ -522,11 +522,69 @@ def test_parent_does_not_pass_actions_channels_to_native_child(checkout, hosted,
         # Exercise the actual protected entry point in-process, never a native launch.
         context = Path(command[command.index("--expected-context") + 1])
         root = Path(command[command.index("--invocation-root") + 1])
-        code, _ = verifier.run_build_checks_invocation(checkout, root, context, root / "build-checks.json")
+        assert command.count("--authority") == 1
+        assert command[command.index("--authority") + 1] == "current-source-v1"
+        code, _ = verifier.run_build_checks_invocation(checkout, root, context, root / "build-checks.json", authority="current-source-v1")
         return subprocess.CompletedProcess(command, code)
 
     monkeypatch.setattr(evidence.subprocess, "run", launch)
-    assert Path(evidence.run(checkout, temporary, env)["publication_archive"]).is_file()
+    assert Path(evidence.run(checkout, temporary, env, authority="current-source-v1")["publication_archive"]).is_file()
+
+
+@pytest.mark.parametrize("entry", ["run", "standalone-verify"])
+def test_shared_seal_guard_rejects_live_private_cache_with_missing_latch(
+    checkout, hosted, monkeypatch, entry,
+):
+    from ci.nw01_build_observations import _verify_configure_binding
+
+    evidence, temporary, env = hosted
+    inspected = []
+
+    def observe(repo, root, context, members):
+        assert set(members) == {"build-checks.json", *evidence.CHILD_REPORTS}
+        for role in ("clang-a", "clang-b", "msvc-a", "msvc-b", "clang-dev", "msvc-dev"):
+            build = root / "work" / role
+            build.mkdir(exist_ok=True)
+            pin = context["pin_sha256"]
+            cache = (f"NW_HOSTED_CONFIGURE_AUTHORITY:STRING=current-source-v1\n"
+                     f"NW_HOSTED_CONFIGURE_PIN_SHA256:STRING={pin}\n"
+                     f"NW_TOOLCHAIN_MANIFEST_JSON:FILEPATH={(repo / PIN).as_posix()}\n")
+            if role != "msvc-dev":
+                (build / ".nw-hosted-configure-v1").write_bytes(
+                    f"current-source-v1\n{role}\n{pin}\n".encode("ascii")
+                )
+            inspected.append(role)
+            _verify_configure_binding(build, repo, role, pin, cache)
+        pytest.fail("the five valid records must not authorize sealing")
+
+    def forbid(*args, **kwargs):
+        pytest.fail("private recovery must not start after rejected configure custody")
+
+    monkeypatch.setattr(sys.modules["nw01_build_observations"], "verify_private_work", observe)
+    monkeypatch.setattr(verifier, "run_failure_recovery_checks", forbid)
+    if entry == "run":
+        native_run = subprocess.run
+
+        def launch(command, **kwargs):
+            if command[0] != sys.executable:
+                return native_run(command, **kwargs)
+            context = Path(command[command.index("--expected-context") + 1])
+            root = Path(command[command.index("--invocation-root") + 1])
+            code, _ = verifier.run_build_checks_invocation(
+                checkout, root, context, root / "build-checks.json",
+                authority=command[command.index("--authority") + 1],
+            )
+            return subprocess.CompletedProcess(command, code)
+
+        monkeypatch.setattr(evidence.subprocess, "run", launch)
+        with pytest.raises((ValueError, OSError)):
+            evidence.run(checkout, temporary, env, authority="current-source-v1")
+    else:
+        prepared = evidence.prepare(checkout, temporary, env)
+        private, context = produce(checkout, prepared)
+        with pytest.raises((ValueError, OSError)):
+            verify_hosted(evidence, checkout, prepared, private, context, env)
+    assert inspected == ["clang-a", "clang-b", "msvc-a", "msvc-b", "clang-dev", "msvc-dev"]
 
 
 def test_existing_core_job_uploads_one_verified_view_and_never_checkout_globs():
@@ -595,7 +653,7 @@ def test_private_writer_isolates_concurrent_same_checkout_invocations(
 
     monkeypatch.setattr(verifier, "_run_private_build_checks", fake_build)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        pending = [pool.submit(verifier.run_build_checks_invocation, checkout, *row)
+        pending = [pool.submit(verifier.run_build_checks_invocation, checkout, *row, authority="current-source-v1")
                    for row in (first, second)]
         results = [future.result(timeout=25) for future in pending]
     for row, context_bytes, (code, report) in zip((first, second), contexts, results, strict=True):
@@ -638,7 +696,7 @@ def test_private_writer_refuses_wrong_authority_before_runtime(
 
     monkeypatch.setattr(verifier, "_run_private_build_checks", refuse_launch)
     with pytest.raises((ValueError, OSError)):
-        verifier.run_build_checks_invocation(checkout, *invocation)
+        verifier.run_build_checks_invocation(checkout, *invocation, authority="current-source-v1")
     assert not invocation[-1].exists()
     assert snapshot(checkout) == before
 
@@ -670,7 +728,7 @@ def test_private_writer_cannot_alias_authority_or_overwrite(
     monkeypatch.setattr(verifier, "_run_private_build_checks", refuse_launch)
     existing = summary.read_bytes() if summary.exists() else None
     with pytest.raises((ValueError, OSError)):
-        verifier.run_build_checks_invocation(checkout, private, context, summary)
+        verifier.run_build_checks_invocation(checkout, private, context, summary, authority="current-source-v1")
     assert (summary.read_bytes() if summary.exists() else None) == existing
     assert snapshot(checkout) == before
 
@@ -699,7 +757,8 @@ def test_real_dispatcher_propagates_private_roots_and_never_calls_full_or_gpu(
         assert not {"CL", "_CL_", "LINK"} & {key.upper() for key in env}
 
     def repro(profile):
-        def run(repo, a, b, target, *, private_env: dict):
+        def run(repo, a, b, target, *, private_env: dict, hosted_pin_sha256):
+            assert hosted_pin_sha256 == digest((checkout / PIN).read_bytes())
             repo_argument(repo)
             check_env(private_env)
             assert (a, b, target) == (work / f"{profile}-a", work / f"{profile}-b",
@@ -715,7 +774,8 @@ def test_real_dispatcher_propagates_private_roots_and_never_calls_full_or_gpu(
             return report
         return run
 
-    def symbols(repo, toolchain, directory, *, private_env: dict):
+    def symbols(repo, toolchain, directory, *, private_env: dict, hosted_pin_sha256):
+        assert hosted_pin_sha256 == digest((checkout / PIN).read_bytes())
         repo_argument(repo)
         check_env(private_env)
         profile = {"clang-cl-lld": "clang", "msvc-ltcg": "msvc"}[toolchain]
@@ -759,7 +819,7 @@ def test_real_dispatcher_propagates_private_roots_and_never_calls_full_or_gpu(
     monkeypatch.setattr(verifier, "build_and_verify_debug_symbols", symbols)
     monkeypatch.setattr(verifier, "_measure_private_fixtures", measure)
     monkeypatch.setattr(verifier, "run_failure_recovery_checks", forbid)
-    code, report = verifier.run_build_checks_invocation(checkout, private, context, summary)
+    code, report = verifier.run_build_checks_invocation(checkout, private, context, summary, authority="current-source-v1")
     assert code == 0, report
     assert visited == ["clang-repro", "clang-pdb", "msvc-repro", "msvc-pdb", "measurements"]
     assert report["build_checks_passed"] is False and "failure_recovery" not in report["checks"]
@@ -791,7 +851,7 @@ def test_private_writer_rechecks_custody_after_the_build(
 
     monkeypatch.setattr(verifier, "_run_private_build_checks", build)
     with pytest.raises((ValueError, OSError)):
-        verifier.run_build_checks_invocation(checkout, private, context, summary)
+        verifier.run_build_checks_invocation(checkout, private, context, summary, authority="current-source-v1")
     assert not summary.exists()
     after = snapshot(checkout)
     if change == "checkout":
@@ -819,11 +879,42 @@ def test_private_cli_rejects_full_clean_system_and_physical_roles(
     code = verifier.main([
         "--mode", mode, "--repo-root", str(checkout),
         "--invocation-root", str(private), "--expected-context", str(context),
-        "--summary-json", str(summary), *extra,
+        "--summary-json", str(summary), "--authority", "current-source-v1", *extra,
     ])
     assert code != 0
     assert not summary.exists()
     assert not git(checkout, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("markers", [[], ["--authority", "current-source-v1", "--authority", "current-source-v1"]])
+def test_private_cli_rejects_missing_or_duplicate_authority(checkout, tmp_path, monkeypatch, markers):
+    private, context, summary = fixture_invocation(checkout, tmp_path / "runner")
+
+    def forbid(*args, **kwargs):
+        pytest.fail("the private invocation ran without a single correct marker")
+
+    monkeypatch.setattr(verifier, "run_build_checks_invocation", forbid)
+    code = verifier.main([
+        "--mode", "BuildChecks", "--repo-root", str(checkout),
+        "--invocation-root", str(private), "--expected-context", str(context),
+        "--summary-json", str(summary), *markers,
+    ])
+    assert code != 0
+    assert not summary.exists()
+    assert not any(private.iterdir())
+
+
+def test_powershell_authority_is_a_fixed_hosted_only_argument():
+    text = (ROOT / "tools/nw01/run-build-checks.ps1").read_text(encoding="utf-8")
+    leading, hosted, rest = text.partition("    if ($HostedEvidence) {")
+    hosted_body, boundary, local_body = rest.partition("    if ([string]::IsNullOrWhiteSpace($SummaryPath))")
+    assert hosted and boundary
+    assert "--authority" not in leading + local_body
+    command = [line.strip() for line in hosted_body.splitlines() if "$issuer run" in line]
+    assert command == [
+        "$sealed = & $python.Source -E -s -B $issuer run --repo-root $RepoRoot "
+        "--temp-root $env:RUNNER_TEMP --authority current-source-v1"
+    ]
 
 
 @pytest.mark.parametrize("variant", ("valid", "foreign-source", "relative-tool", "conflicting-linker"))
