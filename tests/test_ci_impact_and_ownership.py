@@ -182,6 +182,81 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
         "windows-production","windows-nw23-proof",product_plan.WHOLE_FILM_JOB}
     assert "portable_cache_key.py" in setup and "NW01_DOWNLOAD_CACHE" in setup
     assert "actions/cache/restore@v4" in setup and "actions/cache/save@v4" in setup
+    # Exercise the actual folded Actions condition with a closed expression subset.
+    import ast
+
+    save = setup.split("- name: Save verified portable downloads", 1)[1].split("\n  - name:", 1)[0]
+    assert "runner.temp }}\\nw01-download-cache" in save
+    assert "key: ${{ steps.nw01-portable-cache-key.outputs.key }}" in save
+    expression = " ".join(save.split("    if: >-\n", 1)[1].split("\n    with:", 1)[0].split())
+    names = {
+        "env.NW18_FILM_SETUP_REQUEST": "setup_request",
+        "steps.restore.outputs.cache-hit": "cache_hit",
+        "github.event_name": "event",
+        "github.ref": "ref",
+        "github.event.pull_request.head.repo.full_name": "head_repo",
+        "github.repository": "repository",
+        "github.event.pull_request.base.ref": "base_ref",
+        "github.event.pull_request.number": "pr_number",
+    }
+    for source, target in sorted(names.items(), key=lambda item: -len(item[0])):
+        expression = expression.replace(source, target)
+    expression = expression.replace("&&", " and ").replace("||", " or ")
+    tree = ast.parse(expression, mode="eval")
+
+    def evaluate(node, context):
+        if isinstance(node, ast.Expression):
+            return evaluate(node.body, context)
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, (ast.And, ast.Or)):
+            values = [evaluate(value, context) for value in node.values]
+            return all(values) if isinstance(node.op, ast.And) else any(values)
+        if isinstance(node, ast.Compare) and len(node.ops) == len(node.comparators) == 1:
+            left = evaluate(node.left, context)
+            right = evaluate(node.comparators[0], context)
+            if isinstance(left, str) and isinstance(right, str):
+                left, right = left.casefold(), right.casefold()
+            if isinstance(node.ops[0], ast.Eq):
+                return left == right
+            if isinstance(node.ops[0], ast.NotEq):
+                return left != right
+        if isinstance(node, ast.Name) and node.id in context:
+            return context[node.id]
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "format" and not node.keywords
+                and len(node.args) == 2):
+            return evaluate(node.args[0], context).format(evaluate(node.args[1], context))
+        raise AssertionError(f"Unexpected cache condition syntax: {ast.dump(node)}")
+
+    context = dict(setup_request="", cache_hit="", event="pull_request",
+                   ref="refs/pull/169/merge", head_repo="owner/repo",
+                   repository="owner/repo", base_ref="main", pr_number=169)
+    cases = [
+        ("same-repo PR miss", {}, True, True),
+        ("default PR miss", {"setup_request": "default"}, True, True),
+        ("main push miss", {"event": "push", "ref": "refs/heads/main"}, True, True),
+        ("main dispatch miss", {"event": "workflow_dispatch", "ref": "refs/heads/main"}, True, True),
+        ("fork", {"head_repo": "fork/repo"}, True, False),
+        ("wrong base", {"base_ref": "release"}, True, False),
+        ("wrong PR number", {"ref": "refs/pull/170/merge"}, True, False),
+        ("PR head ref", {"ref": "refs/heads/topic"}, True, False),
+        ("PR main ref", {"ref": "refs/heads/main"}, True, False),
+        ("non-main push", {"event": "push", "ref": "refs/heads/topic"}, True, False),
+        ("trial", {"setup_request": "msvc-only"}, True, False),
+        ("exact hit", {"cache_hit": "true"}, True, False),
+        ("failed bootstrap", {}, False, False),
+        ("main failed bootstrap", {"event": "push", "ref": "refs/heads/main"}, False, False),
+        ("main trial", {"event": "push", "ref": "refs/heads/main", "setup_request": "msvc-only"}, True, False),
+        ("main exact hit", {"event": "push", "ref": "refs/heads/main", "cache_hit": "true"}, True, False),
+    ]
+    # No status function: Actions implicitly requires success() of preceding steps.
+    assert "success(" not in expression and "always(" not in expression
+    assert "failure(" not in expression and "cancelled(" not in expression
+    assert setup.index("- name: Bootstrap exact NW-01 Windows toolchain") < setup.index("- name: Save verified portable downloads")
+    for label, overrides, preceding_success, expected in cases:
+        actual = preceding_success and evaluate(tree, {**context, **overrides})
+        assert actual is expected, label
     for job in (*owners,"gpu-runtime","generated-runtime"):
         assert f".jobs['{job}']" in ci
     case_path=ROOT/"benchmarks/ci/product-ci.v1.json"
