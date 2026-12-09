@@ -33,6 +33,16 @@ endforeach()
 if(NOT EXISTS "${NW154_STOCK_STUDIO_BUILD}/compile_commands.json")
   message(FATAL_ERROR "Export compile_commands.json during the ordinary Studio Ninja configure")
 endif()
+# Record only hashes of the verified configure's inherited include/toolchain
+# inputs. The per-compile launcher checks the active values and actual paths.
+set(env_receipt "")
+foreach(key IN ITEMS INCLUDE EXTERNAL_INCLUDE VCToolsInstallDir VCToolsVersion
+        WindowsSdkDir WindowsSDKVersion UniversalCRTSdkDir UCRTVersion)
+  string(SHA256 digest "$ENV{${key}}")
+  string(APPEND env_receipt "${key}=${digest}\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nw154-configure-environment.txt"
+     CONTENT "${env_receipt}" NEWLINE_STYLE UNIX)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(gen "${CMAKE_CURRENT_BINARY_DIR}/generated/nw154-object")
 set(stock "${NW154_STOCK_STUDIO_BUILD}/generated/nw08-authoring-runtime")
@@ -49,6 +59,12 @@ add_custom_command(OUTPUT ${files}
           "${dxil}/compute_fixture_dxil.h" "${dxil}/display_fixture_dxil.h"
   VERBATIM)
 add_library(nw154_native_object OBJECT EXCLUDE_FROM_ALL ${files})
+# An OUTPUT rule can stay current while Ninja recompiles only the object.
+# Intercept every such compilation, including a direct Ninja object build.
+set_property(TARGET nw154_native_object PROPERTY CXX_COMPILER_LAUNCHER
+  "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/make_overlay.py"
+  --private-build "${CMAKE_CURRENT_BINARY_DIR}" --stock-build "${NW154_STOCK_STUDIO_BUILD}"
+  --runtime "${NW_STUDIO_RUNTIME_BUILD_DIR}" --compile)
 target_include_directories(nw154_native_object PRIVATE "${gen}" "${dxil}" "${ROOT}/src" "${ROOT}/src/player" "${ROOT}/src/platform")
 target_compile_definitions(nw154_native_object PRIVATE NW08_AUTHORING_RUNTIME=1)
 nw_apply_player_profile(nw154_native_object)

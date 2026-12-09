@@ -5,6 +5,9 @@ import argparse
 import ctypes
 from hashlib import sha256
 import json
+import os
+import stat
+import subprocess
 from pathlib import Path
 import re
 import sys
@@ -113,7 +116,21 @@ def derived(ordinary):
     return {name: instrument(ordinary[name], HEADER if name.endswith(".h") else CPP) for name in PINS}
 
 
-def generate(out, ordinary_dir=None):
+def inventory(folder, names, complete):
+    # Quoted MSVC includes search beside the TU first. Do not repair a stale
+    # include root by deleting its contents or following a Windows junction.
+    def regular(path, kind):
+        info = path.lstat()
+        return kind(info.st_mode) and not (getattr(info, "st_file_attributes", 0)
+                                            & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    require(regular(folder, stat.S_ISDIR), "linked or non-directory overlay root")
+    records = list(folder.iterdir())
+    actual = {p.name for p in records}
+    require((actual == set(names) if complete else actual <= set(names))
+            and all(regular(p, stat.S_ISREG) for p in records), "unexpected overlay include inventory")
+
+
+def generate(out, ordinary_dir=None, *, check_only=False):
     with tempfile.TemporaryDirectory() as temp:
         t = Path(temp)
         stock.generate(ROOT, t)
@@ -122,11 +139,14 @@ def generate(out, ordinary_dir=None):
         require(not out.resolve().is_relative_to(ordinary_dir.resolve())
                 and not ordinary_dir.resolve().is_relative_to(out.resolve()),
                 "generated output must be disjoint from the stock input directory")
+        inventory(ordinary_dir, PINS, complete=True)
         require(all((ordinary_dir/name).read_bytes() == data for name, data in ordinary.items()),
                 "stock configured TU or header does not match pinned authoring generator")
     files = derived(ordinary)
     files["stage_tap.h"] = Path(__file__).with_name("stage_tap.h").read_bytes()
-    out.mkdir(parents=True, exist_ok=True)
+    if not check_only:
+        out.mkdir(parents=True, exist_ok=True)
+    inventory(out, files, complete=check_only)
     for name, data in files.items():
         dest = out / name
         require(not dest.is_symlink(), "linked output")
@@ -135,6 +155,7 @@ def generate(out, ordinary_dir=None):
             # any external file. An already identical generation is reusable.
             require(dest.is_file() and dest.read_bytes() == data, "foreign existing generated output")
         else:
+            require(not check_only, "missing admitted source input")
             with dest.open("xb") as fresh:
                 fresh.write(data)
 
@@ -215,11 +236,45 @@ def verify_stock_build(stock_build, runtime):
             "stock configure input location differs")
 
 
+DXIL_SHA = {"compute_fixture_dxil.h":"dd2020d6b7422d91f55f1d48e77b50c2ec65631b0efee3f7457634b8d663dc13",
+            "display_fixture_dxil.h":"6ed54148a54c84145313c3c8fe56e903c356066d7679473d932f40bcbf6abb08"}
+
+ENV_KEYS = ("INCLUDE", "EXTERNAL_INCLUDE", "VCToolsInstallDir", "VCToolsVersion",
+            "WindowsSdkDir", "WindowsSDKVersion", "UniversalCRTSdkDir", "UCRTVersion")
+
+
+def check_environment(build, env):
+    require(not any(env.get(k) for k in ("CL", "_CL_")), "implicit compiler switches")
+    actual = "".join(k+"="+sha256(env.get(k, "").encode("utf-8")).hexdigest()+"\n" for k in ENV_KEYS)
+    require((build/"nw154-configure-environment.txt").read_bytes() == actual.encode(),
+            "compile environment differs from the verified configure")
+
+
+def include_origins(args, folder, runtime, env):
+    dirs = [Path(arg[2:]) for arg in args if arg.startswith(("-I", "/I"))]
+    dxil = runtime/"shaders/generated"
+    roots = [folder, dxil, ROOT/"src", ROOT/"src/player", ROOT/"src/platform"]
+    require(all(p.is_absolute() for p in dirs) and [p.resolve() for p in dirs] == [p.resolve() for p in roots],
+            "actual include order differs from stock Studio")
+    implicit = [Path(p.strip().strip('"')) for p in env["INCLUDE"].split(";") if p.strip()]
+    sdk_version = json.loads((ROOT/"benchmarks/toolchain-manifest.v1.json").read_bytes())[
+        "pinned_dependencies"]["windows_sdk_version"]
+    require(env["WindowsSDKVersion"].rstrip("\\/") == sdk_version, "wrong Windows SDK version")
+    sdk = Path(env["WindowsSdkDir"])/"Include"/sdk_version
+    vc = Path(env["VCToolsInstallDir"])/"include"
+    targets = {**{n:dxil for n in ("compute_fixture_dxil.h","display_fixture_dxil.h")},
+               **{n:vc for n in ("cstdint","vcruntime.h","yvals_core.h")},
+               **{n:sdk/"um" for n in ("windows.h","d3d12.h")},
+               **{n:sdk/"shared" for n in ("dxgi1_6.h","sdkddkver.h")}, "corecrt.h":sdk/"ucrt"}
+    for n, owner in targets.items():
+        first = next((p/n for p in [folder,*roots,*implicit] if (p/n).is_file()), None)
+        require(first is not None and first.resolve() == (owner/n).resolve(), "shadowed or missing compiler input: "+n)
+
+
 def verify_commands(stock_build, private_build, runtime):
     # Fresh Ninja configure on the same host and checkout. Shared input paths
     # and option order are literal, not silently mapped between toolchains.
-    import os
-    require(not any(os.environ.get(k) for k in ("CL", "_CL_")), "implicit compiler switches")
+    check_environment(private_build, os.environ)
     verify_stock_build(stock_build, runtime)
     ordinary = stock_build / "generated/nw08-authoring-runtime"
     private = private_build / "generated/nw154-object"
@@ -227,23 +282,47 @@ def verify_commands(stock_build, private_build, runtime):
     b = db_command(private_build, private / "package_player.cpp")
     require(normalize(a, stock_build, ordinary, "nw08_player_bootstrap")
             == normalize(b, private_build, private, "nw154_native_object"), "stock/observer compiler inputs differ")
-    pins = {"compute_fixture_dxil.h":"dd2020d6b7422d91f55f1d48e77b50c2ec65631b0efee3f7457634b8d663dc13",
-            "display_fixture_dxil.h":"6ed54148a54c84145313c3c8fe56e903c356066d7679473d932f40bcbf6abb08"}
-    for n, digest in pins.items():
+    for args, folder in ((a, ordinary), (b, private)):
+        include_origins(args, folder, runtime, os.environ)
+    for n, digest in DXIL_SHA.items():
         require(sha256((runtime/"shaders/generated"/n).read_bytes()).hexdigest() == digest,
                 "generated stock shader header drift")
-    return ordinary, private
+    return ordinary, private, b
+
+
+def admit_compile(actual, described, build, env):
+    # Ninja may insert its dependency reporting switch between the recorded
+    # arguments. No other actual argument, including argv[0], may change.
+    require(bool(actual) and bool(described), "missing object compile command")
+    def without_dep(seq):
+        return [s for s in seq if s not in ("/showIncludes", "-showIncludes")]
+    require(without_dep(actual) == without_dep(described) and
+            len(actual)-len(without_dep(actual)) <= 1, "actual object compile argv differs")
+    expected = Path(env["VCToolsInstallDir"])/"bin/Hostx64/x64/cl.exe"
+    require(Path(actual[0]).is_absolute() and Path(actual[0]).resolve() == expected.resolve()
+            and expected.is_file() and Path.cwd().resolve() == build.resolve(),
+            "foreign compiler or object working directory")
+    require(any(a in ("-c","/c") for a in actual)
+            and not any(a.lower() in ("-link","/link") or a.startswith("@") for a in actual), "compile only")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("stock-build","private-build","runtime"):
         parser.add_argument("--"+name, type=Path, required=True)
+    parser.add_argument("--compile", nargs=argparse.REMAINDER)
     opt = parser.parse_args()
     require(opt.stock_build.resolve() != opt.private_build.resolve(), "use an isolated configure directory")
-    ordinary, private = verify_commands(opt.stock_build, opt.private_build, opt.runtime)
-    generate(private, ordinary)
+    ordinary, private, described = verify_commands(opt.stock_build, opt.private_build, opt.runtime)
+    if opt.compile is None:
+        generate(private, ordinary)
+        return 0
+    # This is the target's actual per-compile launcher, not a cached source
+    # generation rule. Verify both inventories/bytes without altering them.
+    generate(private, ordinary, check_only=True)
+    admit_compile(opt.compile, described, opt.private_build, os.environ)
+    return subprocess.run(opt.compile, shell=False).returncode
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
