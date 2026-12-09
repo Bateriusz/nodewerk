@@ -35,7 +35,15 @@ runs:
       exit $LASTEXITCODE
   - name: Save verified portable downloads
     uses: actions/cache/save@v4
-    if: (env.NW18_FILM_SETUP_REQUEST == '' || env.NW18_FILM_SETUP_REQUEST == 'default') && steps.restore.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # PR caches are scoped by GitHub to their synthetic merge ref, never main.
+    if: >-
+      (env.NW18_FILM_SETUP_REQUEST == '' || env.NW18_FILM_SETUP_REQUEST == 'default') &&
+      steps.restore.outputs.cache-hit != 'true' &&
+      ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)))
     with:
       path: ${{ runner.temp }}\nw01-download-cache
       key: ${{ steps.nw01-portable-cache-key.outputs.key }}

@@ -31,17 +31,16 @@ function Get-NwToolchainContract {
     $windowsSdkVersion = [string]$pins.windows_sdk_version
     $msvcCompilerVersion = [string]$msvc.compiler_version
     $msvcLinkerVersion = [string]$msvc.linker_version
-    # The Visual Studio toolset version is the first three numeric components of
-    # the MSVC linker (14.40.33821.0 -> 14.40.33821). It is derived from the
-    # authoritative toolchain manifest rather than re-pinned in provisioning
-    # sources so the vcvars selector and the expected binary versions cannot drift.
-    $msvcToolsetVersion = ""
-    if ($msvcLinkerVersion -match '^([0-9]+)\.([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$') {
-        $msvcToolsetVersion = "$($matches[1]).$($matches[2]).$($matches[3])"
-    } elseif ($msvcCompilerVersion -match '^19\.([0-9]+)\.([0-9]+)$') {
-        $msvcToolsetVersion = "14.$($matches[1]).$($matches[2])"
-    } else {
-        throw "Toolchain manifest does not expose a usable MSVC toolset version (compiler='$msvcCompilerVersion', linker='$msvcLinkerVersion')."
+    # Package directory identity is distinct from the compiler/linker file versions.
+    $sources = Get-NwProvisioningSources -RepoRoot $root
+    $msvcToolsetVersion = [string]$sources.visual_studio.msvc_toolset_package
+    if ($msvcToolsetVersion -notmatch '^14\.[0-9]+\.[0-9]+$' -or
+        $msvcCompilerVersion -notmatch '^19\.[0-9]+\.[0-9]+$' -or
+        $msvcLinkerVersion -notmatch '^14\.[0-9]+\.[0-9]+\.[0-9]+$' -or
+        ($msvcToolsetVersion -split '\.')[1] -ne ($msvcCompilerVersion -split '\.')[1] -or
+        ($msvcToolsetVersion -split '\.')[1] -ne ($msvcLinkerVersion -split '\.')[1] -or
+        $clang.compiler_version -ne $clang.linker_version) {
+        throw "The toolchain manifest and provisioning source package identities disagree."
     }
     $sdkParts = @($windowsSdkVersion -split '\.')
     if ($sdkParts.Count -lt 3 -or $sdkParts[2] -notmatch '^[0-9]+$') {
@@ -147,9 +146,6 @@ function Get-NwVisualStudioSelection {
     $sources = Get-NwProvisioningSources -RepoRoot $RepoRoot
     $vs = $sources.visual_studio
     if ($null -eq $vs) { throw "Provisioning sources do not define visual_studio." }
-    if ([string]::IsNullOrWhiteSpace([string]$vs.bootstrapper_url)) {
-        throw "Provisioning sources do not define visual_studio.bootstrapper_url."
-    }
 
     $toolsetParts = @($contract.MsvcToolsetVersion -split '\.')
     $toolsetMajorMinor = ($toolsetParts[0..1] -join '.')
@@ -186,29 +182,17 @@ function Get-NwVisualStudioSelection {
         throw "Visual Studio component list does not include the pinned Windows SDK build $($contract.WindowsSdkBuild)."
     }
 
-    $sha256 = ""
-    if ($vs.PSObject.Properties.Name -contains "bootstrapper_sha256") {
-        $sha256 = [string]$vs.bootstrapper_sha256
+    $toolsetComponents = @($components | Where-Object { $_ -match '^Microsoft\.VisualStudio\.Component\.VC\.[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\.x86\.x64$' })
+    if ($toolsetComponents.Count -ne 1) {
+        throw "Provisioning sources must identify one exact x64 Visual Studio toolset component."
     }
-    $subject = "Microsoft Corporation"
-    if ($vs.PSObject.Properties.Name -contains "bootstrapper_authenticode_subject_contains") {
-        $subject = [string]$vs.bootstrapper_authenticode_subject_contains
-    }
-
     return [pscustomobject]@{
         WindowsSdkVersion = $contract.WindowsSdkVersion
         WindowsSdkBuild = $contract.WindowsSdkBuild
-        # vcvars_ver selects the installed MSVC package family, not the file
-        # version reported by cl.exe/link.exe. For the verified NW-01 toolchain
-        # the package directory may be 14.40.33807 while the binaries report
-        # 19.40.33821 / 14.40.33821.0. Select the 14.40 family here and enforce
-        # the exact binary identity after activation.
-        VcVarsVersion = $contract.MsvcToolsetMajorMinor
+        VcVarsVersion = $contract.MsvcToolsetVersion
         VcVarsFallbackVersion = ""
         Components = $components
-        BootstrapperUrl = [string]$vs.bootstrapper_url
-        BootstrapperSha256 = $sha256
-        BootstrapperSubjectContains = $subject
+        ToolsetComponent = $toolsetComponents[0]
     }
 }
 
@@ -517,17 +501,17 @@ function Assert-NwAuthenticodeSignature {
 }
 
 function Get-NwVisualStudioInstallPaths {
+    param([string]$RepoRoot = "")
+    $selection = Get-NwVisualStudioSelection -RepoRoot $RepoRoot
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (-not (Test-Path $vswhere -PathType Leaf)) { return @() }
 
     $query = @(
-        "-version", "[17.0,18.0)",
-        "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        "-version", "[17.0,19.0)",
+        "-requires", $selection.ToolsetComponent,
         "-property", "installationPath"
     )
-    # Prefer a Build Tools installation because bootstrap provisions through
-    # that product, but reuse an already-correct Community/Professional/
-    # Enterprise installation rather than downloading or replacing it.
+    # Reuse an exact registered Build Tools or IDE installation.
     $results = New-Object System.Collections.Generic.List[string]
     foreach ($products in @("Microsoft.VisualStudio.Product.BuildTools", "*")) {
         $paths = & $vswhere -products $products @query
@@ -549,7 +533,8 @@ function Get-NwVisualStudioInstallPaths {
 }
 
 function Get-NwVisualStudioInstallPath {
-    $paths = @(Get-NwVisualStudioInstallPaths)
+    param([string]$RepoRoot = "")
+    $paths = @(Get-NwVisualStudioInstallPaths -RepoRoot $RepoRoot)
     if ($paths.Count -eq 0) { return $null }
     return [string]$paths[0]
 }
@@ -572,7 +557,7 @@ function Assert-NwMsvcSelectedExecutables {
         throw "VCToolsInstallDir is not set; cannot verify the selected MSVC toolchain."
     }
     $toolsDir = [System.IO.Path]::GetFullPath($toolsDirRaw.TrimEnd('\'))
-    $toolsPrefix = $toolsDir + [System.IO.Path]::DirectorySeparatorChar
+    $ownedBin = Join-Path $toolsDir "bin\Hostx64\x64"
     $failures = New-Object System.Collections.Generic.List[string]
     foreach ($spec in @(
         @{ Name = "cl.exe"; Tool = "cl"; Expected = $MsvcCompilerVersion },
@@ -584,8 +569,9 @@ function Assert-NwMsvcSelectedExecutables {
             continue
         }
         $selectedPath = [System.IO.Path]::GetFullPath([string]$cmd.Source)
-        if (-not $selectedPath.StartsWith($toolsPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $failures.Add("$($spec.Name) '$selectedPath' is not owned by VCToolsInstallDir '$toolsDir'")
+        $expectedPath = Join-Path $ownedBin ([string]$spec.Name)
+        if (-not [string]::Equals($selectedPath, $expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $failures.Add("$($spec.Name) '$selectedPath' is not owned by VCToolsInstallDir '$toolsDir' at the required Hostx64/x64 path")
             continue
         }
         if (-not (Test-NwExactVersion -Tool ([string]$spec.Tool) -Executable $selectedPath -Expected ([string]$spec.Expected))) {
@@ -596,6 +582,73 @@ function Assert-NwMsvcSelectedExecutables {
     }
     if ($failures.Count -gt 0) {
         throw ("Selected MSVC executables are not the pinned toolchain: " + ($failures -join "; "))
+    }
+}
+
+function Assert-NwSelectedBuildInputs {
+    # Verify the actual first-match x64 compiler/linker search inputs, not
+    # merely the version claimed by WindowsSDKVersion.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$WindowsSdkVersion,
+        [Parameter(Mandatory)][string]$VisualStudioInstall
+    )
+
+    $vc = [System.IO.Path]::GetFullPath($env:VCToolsInstallDir.TrimEnd('\'))
+    $sdk = [System.IO.Path]::GetFullPath($env:WindowsSdkDir.TrimEnd('\'))
+    $package = ConvertTo-NwToolsetVersion $env:VCToolsVersion
+    $ownedVc = Join-Path $VisualStudioInstall "VC\Tools\MSVC" $package
+    if (-not [string]::Equals($vc, [System.IO.Path]::GetFullPath($ownedVc), [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "VCToolsInstallDir '$vc' does not belong to selected Visual Studio instance '$VisualStudioInstall' and package '$package'."
+    }
+    if ($env:WindowsSDKVersion.TrimEnd('\') -ne $WindowsSdkVersion -or
+        $env:UCRTVersion.TrimEnd('\') -ne $WindowsSdkVersion -or
+        -not [string]::Equals([System.IO.Path]::GetFullPath($env:UniversalCRTSdkDir.TrimEnd('\')), $sdk, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Selected Windows SDK/UCRT roots and versions do not match the pinned SDK $WindowsSdkVersion."
+    }
+    $include = Join-Path $sdk "Include" $WindowsSdkVersion
+    $lib = Join-Path $sdk "Lib" $WindowsSdkVersion
+    foreach ($input in @(
+        @{ Variable = "INCLUDE"; Name = "yvals_core.h"; Directory = (Join-Path $vc "include") },
+        @{ Variable = "INCLUDE"; Name = "vcruntime.h"; Directory = (Join-Path $vc "include") },
+        @{ Variable = "INCLUDE"; Name = "windows.h"; Directory = (Join-Path $include "um") },
+        @{ Variable = "INCLUDE"; Name = "d3d12.h"; Directory = (Join-Path $include "um") },
+        @{ Variable = "INCLUDE"; Name = "dxgi1_6.h"; Directory = (Join-Path $include "shared") },
+        @{ Variable = "INCLUDE"; Name = "sdkddkver.h"; Directory = (Join-Path $include "shared") },
+        @{ Variable = "INCLUDE"; Name = "corecrt.h"; Directory = (Join-Path $include "ucrt") },
+        @{ Variable = "LIB"; Name = "libcmt.lib"; Directory = (Join-Path $vc "lib\x64") },
+        @{ Variable = "LIB"; Name = "libcpmt.lib"; Directory = (Join-Path $vc "lib\x64") },
+        @{ Variable = "LIB"; Name = "msvcrtd.lib"; Directory = (Join-Path $vc "lib\x64") },
+        @{ Variable = "LIB"; Name = "vcruntime.lib"; Directory = (Join-Path $vc "lib\x64") },
+        @{ Variable = "LIB"; Name = "kernel32.lib"; Directory = (Join-Path $lib "um\x64") },
+        @{ Variable = "LIB"; Name = "d3d12.lib"; Directory = (Join-Path $lib "um\x64") },
+        @{ Variable = "LIB"; Name = "dxgi.lib"; Directory = (Join-Path $lib "um\x64") },
+        @{ Variable = "LIB"; Name = "ucrt.lib"; Directory = (Join-Path $lib "ucrt\x64") },
+        @{ Variable = "LIB"; Name = "libucrt.lib"; Directory = (Join-Path $lib "ucrt\x64") },
+        @{ Variable = "LIB"; Name = "ucrtd.lib"; Directory = (Join-Path $lib "ucrt\x64") }
+    )) {
+        $expected = Join-Path $input.Directory $input.Name
+        if (-not (Test-Path -LiteralPath $expected -PathType Leaf)) {
+            throw "Missing pinned build input '$expected'."
+        }
+        $actual = $null
+        foreach ($directory in ([Environment]::GetEnvironmentVariable($input.Variable, "Process") -split ';')) {
+            if ([string]::IsNullOrWhiteSpace($directory)) { continue }
+            $candidate = Join-Path ($directory.Trim().Trim('"')) $input.Name
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                $actual = [System.IO.Path]::GetFullPath($candidate)
+                break
+            }
+        }
+        if (-not [string]::Equals($actual, [System.IO.Path]::GetFullPath($expected), [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Foreign or missing first-match $($input.Variable) input '$($input.Name)': '$actual'; expected '$expected'."
+        }
+    }
+    $rc = Get-Command rc.exe -ErrorAction Stop | Select-Object -First 1
+    $expectedRc = Join-Path $sdk "bin" $WindowsSdkVersion "x64\rc.exe"
+    if (-not (Test-Path -LiteralPath $expectedRc -PathType Leaf) -or
+        -not [string]::Equals([System.IO.Path]::GetFullPath($rc.Source), [System.IO.Path]::GetFullPath($expectedRc), [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Selected rc.exe '$($rc.Source)' does not match pinned x64 SDK '$expectedRc'."
     }
 }
 
@@ -615,43 +668,62 @@ function Import-NwVcVarsEnvironment {
     if ([string]::IsNullOrWhiteSpace($MsvcCompilerVersion)) { $MsvcCompilerVersion = $contract.MsvcCompilerVersion }
     if ([string]::IsNullOrWhiteSpace($MsvcLinkerVersion)) { $MsvcLinkerVersion = $contract.MsvcLinkerVersion }
 
-    $installs = @(Get-NwVisualStudioInstallPaths)
-    if ($installs.Count -eq 0) { throw "Visual Studio 2022 installation with VC tools was not found." }
+    $installs = @(Get-NwVisualStudioInstallPaths -RepoRoot $RepoRoot)
+    if ($installs.Count -eq 0) { throw "Install the exact MSVC x64 component and Windows SDK listed in tools/nw01/toolchain-sources.json using Visual Studio Installer, then rerun NW-01 doctor. No compatible registered Visual Studio 2022/2026 instance was found." }
 
     $required = @("Path", "INCLUDE", "LIB", "LIBPATH", "VCINSTALLDIR", "VCToolsInstallDir", "VCToolsVersion", "WindowsSdkDir", "WindowsSDKVersion", "WindowsSdkVerBinPath", "UCRTVersion", "UniversalCRTSdkDir")
-    $requiredPresence = @("Path", "INCLUDE", "LIB", "LIBPATH", "VCToolsInstallDir", "VCToolsVersion", "WindowsSDKVersion")
-    $expectedMajorMinor = ((ConvertTo-NwToolsetVersion $VcVarsVersion) -split '\.')[0..1] -join '.'
+    $requiredPresence = @("Path", "INCLUDE", "LIB", "LIBPATH", "VCToolsInstallDir", "VCToolsVersion", "WindowsSdkDir", "WindowsSDKVersion", "UCRTVersion", "UniversalCRTSdkDir")
+    if ($VcVarsVersion -ne $contract.MsvcToolsetVersion -or $VcVarsFallbackVersion) {
+        throw "Only the exact pinned MSVC package $($contract.MsvcToolsetVersion) is supported."
+    }
     $versionsToTry = @($VcVarsVersion)
-    $discoveredVersions = New-Object System.Collections.Generic.List[string]
-    foreach ($vsInstall in $installs) {
-        $toolsRoot = Join-Path $vsInstall "VC\Tools\MSVC"
-        if (-not (Test-Path $toolsRoot -PathType Container)) { continue }
-        foreach ($toolsetDir in @(Get-ChildItem -Path $toolsRoot -Directory -ErrorAction SilentlyContinue)) {
-            if ($toolsetDir.Name -match ('^' + [regex]::Escape($expectedMajorMinor) + '\.[0-9]+$')) {
-                $discoveredVersions.Add([string]$toolsetDir.Name)
-            }
-        }
-    }
-    foreach ($discovered in @($discoveredVersions | Sort-Object -Descending -Unique)) {
-        if (-not ($versionsToTry -contains $discovered)) { $versionsToTry += $discovered }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($VcVarsFallbackVersion) -and
-        -not [string]::Equals($VcVarsFallbackVersion, $VcVarsVersion, [System.StringComparison]::OrdinalIgnoreCase) -and
-        -not ($versionsToTry -contains $VcVarsFallbackVersion)) {
-        $versionsToTry += $VcVarsFallbackVersion
-    }
     $failures = New-Object System.Collections.Generic.List[string]
     $selected = $null
     $selectedVcVars = $null
     $selectedEnvironment = $null
     $selectedVcVarsVersion = $null
 
-    # The authoritative contract pins the active cl.exe/link.exe file versions,
-    # not Visual Studio's package-directory patch number. Try the requested
-    # major/minor family first, then each installed package directory in that
-    # family. Every candidate is accepted only if the activated executables
-    # belong to VCToolsInstallDir and report the exact pinned binary versions.
+    # Re-entry is common in multi-export/diagnostic PowerShell callers. Do not
+    # run vcvars again on an already verified environment (which can accumulate
+    # developer-shell state and fail). Reuse only a registered instance with the
+    # complete active environment and the same exact executable/input checks.
+    $active = @{}
+    foreach ($name in $required) {
+        $value = [Environment]::GetEnvironmentVariable($name, "Process")
+        if (-not [string]::IsNullOrWhiteSpace($value)) { $active[$name] = $value }
+    }
+    if ($active.Count -eq $required.Count -and
+        ([string]$active["VCToolsVersion"]).TrimEnd('\') -eq $contract.MsvcToolsetVersion -and
+        ([string]$active["WindowsSDKVersion"]).TrimEnd('\') -eq $WindowsSdkVersion) {
+        foreach ($vsInstall in $installs) {
+            $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
+            if (-not (Test-Path -LiteralPath $vcvars -PathType Leaf)) { continue }
+            try {
+                $activeVc = [System.IO.Path]::GetFullPath(([string]$active["VCINSTALLDIR"]).TrimEnd('\'))
+                $activeSdkBin = [System.IO.Path]::GetFullPath(([string]$active["WindowsSdkVerBinPath"]).TrimEnd('\'))
+                if ($activeVc -ne [System.IO.Path]::GetFullPath((Join-Path $vsInstall "VC")) -or
+                    $activeSdkBin -ne [System.IO.Path]::GetFullPath((Join-Path $active["WindowsSdkDir"] "bin" $WindowsSdkVersion))) {
+                    continue
+                }
+                Assert-NwMsvcSelectedExecutables -MsvcCompilerVersion $MsvcCompilerVersion -MsvcLinkerVersion $MsvcLinkerVersion
+                Assert-NwSelectedBuildInputs -WindowsSdkVersion $WindowsSdkVersion -VisualStudioInstall $vsInstall
+            } catch {
+                # An incomplete, shadowed or foreign active environment is not
+                # an accepted result. Try normal exact activation below.
+                continue
+            }
+            $selected = $vsInstall
+            $selectedVcVars = $vcvars
+            $selectedEnvironment = $active
+            $selectedVcVarsVersion = $VcVarsVersion
+            Write-Host "[NW-VCVARS] reusing verified active MSVC/SDK environment"
+            break
+        }
+    }
+
+    # Activate only the exact registered package and verify the actual binaries.
     foreach ($vcvarsVersion in $versionsToTry) {
+        if ($null -ne $selected) { break }
         foreach ($vsInstall in $installs) {
             $vcvars = Join-Path $vsInstall "VC\Auxiliary\Build\vcvars64.bat"
             if (-not (Test-Path $vcvars -PathType Leaf)) {
@@ -707,18 +779,13 @@ set
                     continue
                 }
                 $toolsetDetected = ConvertTo-NwToolsetVersion ([string]$captured["VCToolsVersion"])
-                $toolsetDetectedParts = @($toolsetDetected -split '\.')
-                $toolsetDetectedMajorMinor = if ($toolsetDetectedParts.Count -ge 2) {
-                    ($toolsetDetectedParts[0..1] -join '.')
-                } else {
-                    $toolsetDetected
-                }
-                if (-not [string]::Equals($toolsetDetectedMajorMinor, $expectedMajorMinor, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    $failures.Add("${vsInstall} ($vcvarsVersion): toolset '$toolsetDetected' is outside required MSVC family $expectedMajorMinor")
+                if ($toolsetDetected -ne $contract.MsvcToolsetVersion) {
+                    $failures.Add("${vsInstall} ($vcvarsVersion): toolset '$toolsetDetected' does not match exact MSVC package $($contract.MsvcToolsetVersion)")
                     continue
                 }
                 try {
                     Assert-NwMsvcSelectedExecutables -MsvcCompilerVersion $MsvcCompilerVersion -MsvcLinkerVersion $MsvcLinkerVersion
+                    Assert-NwSelectedBuildInputs -WindowsSdkVersion $WindowsSdkVersion -VisualStudioInstall $vsInstall
                 } catch {
                     $failures.Add("${vsInstall} ($vcvarsVersion): $($_.Exception.Message)")
                     continue
@@ -733,7 +800,7 @@ set
         }
 
     if ($null -eq $selected) {
-        throw ("Unable to select exact pinned Visual Studio environment (SDK $WindowsSdkVersion, MSVC family $expectedMajorMinor, cl $MsvcCompilerVersion, link $MsvcLinkerVersion): " + ($failures -join "; "))
+        throw ("Unable to select exact pinned Visual Studio environment (SDK $WindowsSdkVersion, MSVC package $($contract.MsvcToolsetVersion), cl $MsvcCompilerVersion, link $MsvcLinkerVersion). Install the exact component/SDK and rerun doctor: " + ($failures -join "; "))
     }
 
     if ($ExportGitHubEnv) {
@@ -765,6 +832,42 @@ function Get-NwStandaloneToolPaths {
     }
 }
 
+function Get-NwExactLlvmPair {
+    [CmdletBinding()]
+    param([string]$RepoRoot = "")
+
+    $contract = Get-NwToolchainContract -RepoRoot $RepoRoot
+    $paths = Get-NwStandaloneToolPaths -RepoRoot $RepoRoot
+    $pins = (Get-NwProvisioningSources -RepoRoot $RepoRoot).llvm
+    if ([string]$pins.clang_cl_sha256 -notmatch '^[0-9a-f]{64}$' -or [string]$pins.lld_link_sha256 -notmatch '^[0-9a-f]{64}$') {
+        throw "Missing exact LLVM publisher member hashes."
+    }
+    # Prefer the stock runner installation, then the explicit pinned local root.
+    # Never choose clang and lld separately from ambient PATH candidates.
+    $directories = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+        $directories += (Join-Path $env:ProgramFiles "LLVM\bin")
+    }
+    $directories += $paths.LlvmBin
+    foreach ($directory in ($directories | Select-Object -Unique)) {
+        $clang = Join-Path $directory "clang-cl.exe"
+        $lld = Join-Path $directory "lld-link.exe"
+        if (-not (Test-Path -LiteralPath $clang -PathType Leaf) -or -not (Test-Path -LiteralPath $lld -PathType Leaf)) { continue }
+        # Check both publisher hashes before executing either candidate.
+        if ((Get-FileHash -LiteralPath $clang -Algorithm SHA256).Hash -ne $pins.clang_cl_sha256 -or
+            (Get-FileHash -LiteralPath $lld -Algorithm SHA256).Hash -ne $pins.lld_link_sha256) { continue }
+        if ((Test-NwExactVersion -Tool "clang-cl" -Executable $clang -Expected $contract.LlvmVersion -RepoRoot $RepoRoot) -and
+            (Test-NwExactVersion -Tool "lld-link" -Executable $lld -Expected $contract.LlvmVersion -RepoRoot $RepoRoot)) {
+            return [pscustomobject]@{
+                ClangExecutable = [System.IO.Path]::GetFullPath($clang)
+                LldExecutable = [System.IO.Path]::GetFullPath($lld)
+                LlvmBin = [System.IO.Path]::GetFullPath($directory)
+            }
+        }
+    }
+    return $null
+}
+
 function Get-NwExactStandaloneToolSelection {
     [CmdletBinding()]
     param(
@@ -779,13 +882,6 @@ function Get-NwExactStandaloneToolSelection {
         @{ Key = "Ninja"; Name = "ninja.exe"; Tool = "ninja"; Expected = $contract.NinjaVersion; Canonical = (Join-Path $paths.NinjaBin "ninja.exe") },
         @{ Key = "Dxc"; Name = "dxc.exe"; Tool = "dxc"; Expected = $contract.DxcVersion; Canonical = (Join-Path $paths.DxcBin "dxc.exe") }
     )
-    if ($RequireLlvm) {
-        $specs += @(
-            @{ Key = "Clang"; Name = "clang-cl.exe"; Tool = "clang-cl"; Expected = $contract.LlvmVersion; Canonical = (Join-Path $paths.LlvmBin "clang-cl.exe") },
-            @{ Key = "Lld"; Name = "lld-link.exe"; Tool = "lld-link"; Expected = $contract.LlvmVersion; Canonical = (Join-Path $paths.LlvmBin "lld-link.exe") }
-        )
-    }
-
     $resolved = [ordered]@{}
     foreach ($spec in $specs) {
         $exe = Find-NwExactCommand -Name ([string]$spec.Name) -Tool ([string]$spec.Tool) -Expected ([string]$spec.Expected) -AdditionalCandidates @([string]$spec.Canonical)
@@ -795,25 +891,23 @@ function Get-NwExactStandaloneToolSelection {
         $resolved[$spec.Key] = [System.IO.Path]::GetFullPath([string]$exe)
     }
 
-    $clangDir = $null
-    $lldDir = $null
+    $pair = $null
     if ($RequireLlvm) {
-        $clangDir = Split-Path -Parent $resolved.Clang
-        $lldDir = Split-Path -Parent $resolved.Lld
-        if ([System.IO.Path]::GetFullPath($clangDir) -ne [System.IO.Path]::GetFullPath($lldDir)) {
-            throw "Pinned clang-cl and lld-link were resolved from different tool directories: '$clangDir' vs '$lldDir'"
+        $pair = Get-NwExactLlvmPair -RepoRoot $RepoRoot
+        if ($null -eq $pair) {
+            throw "Exact pinned LLVM clang-cl/lld-link $($contract.LlvmVersion) pair not found with exact publisher hashes in Program Files or the pinned LLVM installation root. Install the official pinned LLVM x64 release and rerun doctor."
         }
     }
 
     return [pscustomobject]@{
         CMakeExecutable = $resolved.CMake
         NinjaExecutable = $resolved.Ninja
-        ClangExecutable = if ($RequireLlvm) { $resolved.Clang } else { $null }
-        LldExecutable = if ($RequireLlvm) { $resolved.Lld } else { $null }
+        ClangExecutable = if ($RequireLlvm) { $pair.ClangExecutable } else { $null }
+        LldExecutable = if ($RequireLlvm) { $pair.LldExecutable } else { $null }
         DxcExecutable = $resolved.Dxc
         CMakeBin = (Split-Path -Parent $resolved.CMake)
         NinjaBin = (Split-Path -Parent $resolved.Ninja)
-        LlvmBin = $clangDir
+        LlvmBin = if ($RequireLlvm) { $pair.LlvmBin } else { $null }
         DxcBin = (Split-Path -Parent $resolved.Dxc)
     }
 }
@@ -833,7 +927,7 @@ function Enter-NwBuildEnvironment {
     # runner-provided fallback) and deliberately move that selected directory
     # ahead of the SDK. This prevents Windows SDK's newer dxc.exe from
     # shadowing the pinned DXC 1.8.2407 used by NW-01.
-    Import-NwVcVarsEnvironment -WindowsSdkVersion $visualStudio.WindowsSdkVersion -VcVarsVersion $visualStudio.VcVarsVersion -VcVarsFallbackVersion $visualStudio.VcVarsFallbackVersion -MsvcCompilerVersion $contract.MsvcCompilerVersion -MsvcLinkerVersion $contract.MsvcLinkerVersion -RepoRoot $RepoRoot | Out-Null
+    $activated = Import-NwVcVarsEnvironment -WindowsSdkVersion $visualStudio.WindowsSdkVersion -VcVarsVersion $visualStudio.VcVarsVersion -VcVarsFallbackVersion $visualStudio.VcVarsFallbackVersion -MsvcCompilerVersion $contract.MsvcCompilerVersion -MsvcLinkerVersion $contract.MsvcLinkerVersion -RepoRoot $RepoRoot
     $selection = Get-NwExactStandaloneToolSelection -RepoRoot $RepoRoot -RequireLlvm:(-not $SkipLlvm)
 
     foreach ($entry in @($selection.CMakeBin, $selection.NinjaBin, $selection.LlvmBin, $selection.DxcBin)) {
@@ -854,6 +948,18 @@ function Enter-NwBuildEnvironment {
     # executables are owned by the pinned VCToolsInstallDir and report exact
     # manifest versions.
     Assert-NwMsvcSelectedExecutables -MsvcCompilerVersion $contract.MsvcCompilerVersion -MsvcLinkerVersion $contract.MsvcLinkerVersion
+    Assert-NwSelectedBuildInputs -WindowsSdkVersion $contract.WindowsSdkVersion -VisualStudioInstall $activated.VisualStudioInstall
+    if (-not $SkipLlvm) {
+        foreach ($tool in @(
+            @{ Name = "clang-cl.exe"; Expected = $selection.ClangExecutable },
+            @{ Name = "lld-link.exe"; Expected = $selection.LldExecutable }
+        )) {
+            $actual = (Get-Command $tool.Name -ErrorAction Stop).Source
+            if (-not [string]::Equals([System.IO.Path]::GetFullPath($actual), $tool.Expected, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Pinned LLVM precedence failure: '$actual'; expected '$($tool.Expected)'."
+            }
+        }
+    }
 
     if ($ExportGitHubEnv) {
         if ([string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
@@ -916,15 +1022,9 @@ function Get-NwDoctorResults {
     if ([string]::Equals($sdkDetected, $contract.WindowsSdkVersion, [System.StringComparison]::OrdinalIgnoreCase)) { $sdkOk = $true }
     $results += [pscustomobject]@{ Name = "Windows SDK"; Expected = $contract.WindowsSdkVersion; Detected = $sdkDetected; Pass = $sdkOk; Executable = $env:WindowsSdkDir }
     $toolsetDetected = if ($env:VCToolsVersion) { ConvertTo-NwToolsetVersion $env:VCToolsVersion } else { "missing" }
-    $toolsetExpected = $contract.MsvcToolsetMajorMinor
-    $toolsetDetectedParts = @($toolsetDetected -split '\.')
-    $toolsetDetectedMajorMinor = if ($toolsetDetectedParts.Count -ge 2) {
-        ($toolsetDetectedParts[0..1] -join '.')
-    } else {
-        $toolsetDetected
-    }
-    $toolsetOk = [string]::Equals($toolsetDetectedMajorMinor, $toolsetExpected, [System.StringComparison]::OrdinalIgnoreCase)
-    $results += [pscustomobject]@{ Name = "MSVC toolset family"; Expected = $toolsetExpected; Detected = $toolsetDetected; Pass = $toolsetOk; Executable = $env:VCToolsInstallDir }
+    $toolsetExpected = $contract.MsvcToolsetVersion
+    $toolsetOk = [string]::Equals($toolsetDetected, $toolsetExpected, [System.StringComparison]::OrdinalIgnoreCase)
+    $results += [pscustomobject]@{ Name = "MSVC toolset package"; Expected = $toolsetExpected; Detected = $toolsetDetected; Pass = $toolsetOk; Executable = $env:VCToolsInstallDir }
     return $results
 }
 

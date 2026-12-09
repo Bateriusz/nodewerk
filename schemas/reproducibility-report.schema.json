@@ -19,24 +19,49 @@
   ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "type": "string", "const": "1.0.0" },
-    "report_id": { "type": "string", "minLength": 3 },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "report_id": {
+      "type": "string",
+      "minLength": 3
+    },
     "toolchain_manifest_ref": {
       "type": "string",
       "const": "benchmarks/toolchain-manifest.v1.json"
     },
-    "build_profile": { "type": "string", "const": "release" },
-    "directory_a": { "type": "string", "minLength": 1 },
-    "directory_b": { "type": "string", "minLength": 1 },
+    "build_profile": {
+      "type": "string",
+      "const": "release"
+    },
+    "directory_a": {
+      "type": "string",
+      "minLength": 1
+    },
+    "directory_b": {
+      "type": "string",
+      "minLength": 1
+    },
     "verification_status": {
       "type": "string",
-      "enum": ["verified", "unverified", "mismatch_detected"]
+      "enum": [
+        "verified",
+        "unverified",
+        "mismatch_detected"
+      ]
     },
-    "unverified_reason": { "type": "string" },
-    "all_artifacts_match": { "type": "boolean" },
+    "unverified_reason": {
+      "type": "string"
+    },
+    "all_artifacts_match": {
+      "type": "boolean"
+    },
     "missing_files": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "artifacts": {
       "type": "array",
@@ -54,38 +79,209 @@
         ],
         "additionalProperties": false,
         "properties": {
-          "artifact_name": { "type": "string" },
-          "fixture_id": { "type": "string", "enum": ["empty_player", "clear_present", "compute_shader"] },
-          "size_bytes_a": { "type": ["integer", "null"], "minimum": 1 },
-          "size_bytes_b": { "type": ["integer", "null"], "minimum": 1 },
-          "sha256_a": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
-          "sha256_b": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
-          "hash_match": { "type": ["boolean", "null"] },
-          "time_date_stamp_a": { "type": ["integer", "null"], "minimum": 0 },
-          "time_date_stamp_b": { "type": ["integer", "null"], "minimum": 0 },
-          "time_date_stamp_identical": { "type": ["boolean", "null"] }
+          "artifact_name": {
+            "type": "string"
+          },
+          "fixture_id": {
+            "type": "string",
+            "enum": [
+              "empty_player",
+              "clear_present",
+              "compute_shader"
+            ]
+          },
+          "size_bytes_a": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "size_bytes_b": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "sha256_a": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "sha256_b": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "hash_match": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "time_date_stamp_a": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "time_date_stamp_b": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "time_date_stamp_identical": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
         }
       }
     },
     "mismatch_investigation": {
       "type": "object",
-      "required": ["mismatches_found", "root_causes_investigated", "remediation_applied"],
+      "required": [
+        "mismatches_found",
+        "root_causes_investigated",
+        "remediation_applied"
+      ],
       "additionalProperties": false,
       "properties": {
-        "mismatches_found": { "type": "integer", "minimum": 0 },
-        "root_causes_investigated": { "type": "array", "items": { "type": "string" } },
-        "remediation_applied": { "type": "string" }
+        "mismatches_found": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "root_causes_investigated": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remediation_applied": {
+          "type": "string"
+        }
       }
     },
     "unavailable_measurements": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["metric", "reason"],
+        "required": [
+          "metric",
+          "reason"
+        ],
         "additionalProperties": false,
         "properties": {
-          "metric": { "type": "string" },
-          "reason": { "type": "string", "minLength": 10 }
+          "metric": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 10
+          }
+        }
+      }
+    },
+    "source_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "build_identity_a": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "toolchain_id",
+        "compiler_version",
+        "linker_version",
+        "windows_sdk_version",
+        "build_profile",
+        "compiler_sha256",
+        "linker_sha256"
+      ],
+      "properties": {
+        "toolchain_id": {
+          "type": "string",
+          "enum": [
+            "clang-cl-lld",
+            "msvc-ltcg"
+          ]
+        },
+        "compiler_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "linker_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "windows_sdk_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "build_profile": {
+          "const": "release"
+        },
+        "compiler_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "linker_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "build_identity_b": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "toolchain_id",
+        "compiler_version",
+        "linker_version",
+        "windows_sdk_version",
+        "build_profile",
+        "compiler_sha256",
+        "linker_sha256"
+      ],
+      "properties": {
+        "toolchain_id": {
+          "type": "string",
+          "enum": [
+            "clang-cl-lld",
+            "msvc-ltcg"
+          ]
+        },
+        "compiler_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "linker_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "windows_sdk_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "build_profile": {
+          "const": "release"
+        },
+        "compiler_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "linker_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }

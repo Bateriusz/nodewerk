@@ -39,7 +39,7 @@ def build_pinned_digest_helper(repo, template, dxc, private_root, *, reference=N
     link_candidate = Path(cache_value("CMAKE_LINKER"))
     cxx = require_tool(cxx_candidate if cxx_candidate.is_absolute() else owned_bin / "cl.exe", "cl.exe")
     link = require_tool(link_candidate if link_candidate.is_absolute() else cxx.parent / "link.exe", "link.exe")
-    if not all(exe.resolve().is_relative_to(vc.resolve()) for exe in (cxx, link)):
+    if cxx.resolve() != (owned_bin / "cl.exe").resolve() or link.resolve() != (owned_bin / "link.exe").resolve():
         raise ValueError("release compiler/linker does not belong to the selected pinned MSVC toolset")
 
     # Studio does not treat the shared CMake tree as immutable: earlier

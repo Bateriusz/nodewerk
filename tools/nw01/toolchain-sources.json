@@ -1,13 +1,9 @@
 {
   "schema_version": "1",
   "visual_studio": {
-    "bootstrapper_url": "https://aka.ms/vs/17/release/vs_buildtools.exe",
-    "bootstrapper_sha256": "",
-    "bootstrapper_authenticode_subject_contains": "Microsoft",
+    "msvc_toolset_package": "14.44.35207",
     "components": [
-      "Microsoft.VisualStudio.Workload.VCTools",
-      "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-      "Microsoft.VisualStudio.Component.VC.{msvc_toolset_major_minor}.17.10.x86.x64",
+      "Microsoft.VisualStudio.Component.VC.{msvc_toolset_major_minor}.17.14.x86.x64",
       "Microsoft.VisualStudio.Component.Windows11SDK.{windows_sdk_build}"
     ]
   },
@@ -20,8 +16,8 @@
     "sha256": "f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a"
   },
   "llvm": {
-    "url_template": "https://github.com/llvm/llvm-project/releases/download/llvmorg-{version}/LLVM-{version}-win64.exe",
-    "sha256": "94af030060d88cc17e9f00ef1663ebdc1126b35e16bebdfa1e807984b70abd8f"
+    "clang_cl_sha256": "57e32b1ea2456f12f97bf802453171bbff12d56b2c486b4eca0c75343c0cda2c",
+    "lld_link_sha256": "6590ac0122cd5e11fcd05cc9cd5b7ad01cb89961487b9b81c4330fb59abcb5d9"
   },
   "dxc": {
     "url_template": "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v{version}/dxc_2024_07_31.zip",

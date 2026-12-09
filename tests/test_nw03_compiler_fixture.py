@@ -637,6 +637,11 @@ def test_semantic_digest_matches_nw02_canonical_cli() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert document.semantic_digest() == proc.stdout.strip()
+    if os.name == "nt":
+        assert compiler._NW02_WINDOWS_ROOT is not None
+        assert binary.parent == Path(compiler._NW02_WINDOWS_ROOT.name).resolve()
+        assert compiler._NW02_WINDOWS_SHA256 == hashlib.sha256(binary.read_bytes()).hexdigest()
+        assert compiler._ensure_nw02_digest_binary() == binary
 
 
 def test_semantic_digest_canonicalizes_numeric_spellings() -> None:
