@@ -210,6 +210,11 @@ try {
         throw "Unable to resolve repository HEAD."
     }
 
+$bindingPython = Get-Command python -ErrorAction SilentlyContinue
+if (-not $bindingPython) { $bindingPython = Get-Command python3 -ErrorAction SilentlyContinue }
+if (-not $bindingPython) { throw "Python is required for source-owned evidence validation." }
+& $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $RepoRoot
+if ($LASTEXITCODE -ne 0) { throw "Source-owned evidence binding failed; refusing verified summary." }
     $toolchainManifest = Get-Content -Raw (Join-Path $RepoRoot "benchmarks/toolchain-manifest.v1.json") | ConvertFrom-Json
     $selectedToolchain = [string]$toolchainManifest.selected_toolchain.toolchain_id
     $ledgers = Get-NwSelectedLedgerHashes -Root $RepoRoot -ToolchainId $selectedToolchain

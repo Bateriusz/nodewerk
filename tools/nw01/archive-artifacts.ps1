@@ -451,6 +451,40 @@ try {
         $certificationProblems.Add("No supplied artifact exposes a source revision.")
     }
     $isCurrent = $sourceCommit -eq $checkoutCommit.ToLowerInvariant()
+    # Historical artifacts may be preserved even if source objects are absent.
+    # Current certification requires independently resolving the committed source.
+    if ($isCurrent) {
+        $bindingPython = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $bindingPython) { $bindingPython = Get-Command python3 -ErrorAction SilentlyContinue }
+        if (-not $bindingPython) {
+            $certificationProblems.Add("Python is required for source-owned evidence validation.")
+            $summaryCertifies = $false
+            $packageCertifies = $false
+            $zipCertifies = $false
+        } else {
+            if ($summaryCertifies) {
+                & $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $RepoRoot --require-repro
+                if ($LASTEXITCODE -ne 0) {
+                    $certificationProblems.Add("Full summary source-owned evidence binding failed.")
+                    $summaryCertifies = $false
+                }
+            }
+            if ($packageCertifies) {
+                & $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $RepoRoot --package $CleanSystemPackage
+                if ($LASTEXITCODE -ne 0) {
+                    $certificationProblems.Add("Package source-owned evidence binding failed.")
+                    $packageCertifies = $false
+                }
+            }
+            if ($zipCertifies) {
+                & $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $RepoRoot --zip $CleanSystemZip
+                if ($LASTEXITCODE -ne 0) {
+                    $certificationProblems.Add("ZIP source-owned evidence binding failed.")
+                    $zipCertifies = $false
+                }
+            }
+        }
+    }
     $inputCertifications = @()
     if (-not [string]::IsNullOrWhiteSpace($FullSummary)) { $inputCertifications += $summaryCertifies }
     if (-not [string]::IsNullOrWhiteSpace($CleanSystemPackage)) { $inputCertifications += $packageCertifies }

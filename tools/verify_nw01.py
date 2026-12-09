@@ -38,7 +38,11 @@ from dependency_check import (
     verify_all_recorded_ledgers,
     verify_closure,
 )
-from evidence_checks import desktop_cpu_model_matches
+from evidence_checks import (
+    desktop_cpu_model_matches, assert_source_pins, source_head, source_manifest,
+    assert_evidence_tree, assert_measured_source, assert_repro_binding, read_ledgers,
+    release_identity, verified_release_components,
+)
 from offline_shader_pack import (
     check_hlsl_source_constraints,
     find_dxc_executable,
@@ -796,6 +800,46 @@ def compare_two_build_directories(
     return report
 
 
+def _observe_release_build_identity(repo_root: Path, directory: Path, toolchain: str, revision: str) -> dict[str, Any]:
+    """Record actual configured tools, after pinned CMake verification, for each clean build."""
+    source = assert_source_pins(repo_root, json.loads((repo_root / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8")), revision)
+    pin = release_identity(source, toolchain)
+    cache = {}
+    for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith(("#", "//")) or "=" not in line or ":" not in line.split("=", 1)[0]:
+            continue
+        key, value = line.split("=", 1)
+        cache[key.split(":", 1)[0]] = value
+    if (cache.get("NW_ACTIVE_TOOLCHAIN_ID") != toolchain or cache.get("NW_BUILD_PROFILE") != "release"
+        or cache.get("CMAKE_BUILD_TYPE") != "MinSizeRel" or cache.get("NW_ENFORCE_PINNED_TOOLCHAIN") != "ON"):
+        raise ValueError("Reproducibility build did not use the pinned release profile")
+    compiler = Path(cache["CMAKE_CXX_COMPILER"])
+    linker = Path(cache["CMAKE_LINKER"])
+    compiler_info = list(directory.glob("CMakeFiles/*/CMakeCXXCompiler.cmake"))
+    if len(compiler_info) != 1:
+        raise ValueError("Missing unique configured C++ compiler identity")
+    match = re.search(r'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)', compiler_info[0].read_text(encoding="utf-8"))
+    observed_compiler = match.group(1) if match else None
+    proc = subprocess.run([str(linker)] + (["--version"] if toolchain == "clang-cl-lld" else []),
+                          capture_output=True, text=True, timeout=30, check=False)
+    observed_linker = pin["linker_version"] if re.search(
+        r"(?<![\d.])" + re.escape(pin["linker_version"]) + r"(?![\d.])",
+        proc.stdout + proc.stderr) else None
+    sdk = os.environ.get("WindowsSDKVersion", "").rstrip("\\/")
+    if observed_compiler != pin["compiler_version"] or observed_linker != pin["linker_version"] or sdk != pin["windows_sdk_version"]:
+        raise ValueError("Observed release build tools do not match source pins")
+    return {**pin, "compiler_version": observed_compiler, "linker_version": observed_linker,
+            "windows_sdk_version": sdk, "compiler_sha256": sha256_file(compiler), "linker_sha256": sha256_file(linker)}
+
+
+def _bind_release_report(repo_root, report, report_path, revision, identities):
+    if source_head(repo_root) != revision or len(identities) != 2 or identities[0] != identities[1]:
+        raise ValueError("Source or tool identity changed across independent release builds")
+    report.update(source_commit=revision, build_identity_a=identities[0], build_identity_b=identities[1])
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
 def build_and_compare_two_clean_directories(
     repo_root: Path,
     dir_a: Path | None = None,
@@ -840,6 +884,8 @@ def build_and_compare_two_clean_directories(
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
+    revision = source_head(repo_root) if enforce_pinned_toolchain else None
+    identities = []
     for d in (out_dir_a, out_dir_b):
         if d.exists():
             shutil.rmtree(d)
@@ -860,8 +906,12 @@ def build_and_compare_two_clean_directories(
             check=True,
         )
         subprocess.run([cmake_bin, "--build", str(d)], check=True)
+        if revision is not None:
+            identities.append(_observe_release_build_identity(repo_root, d, "clang-cl-lld", revision))
 
     report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path)
+    if revision is not None:
+        _bind_release_report(repo_root, report, repro_path, revision, identities)
     if repro_schema.exists():
         validate_file_against_schema(repro_path, repro_schema)
     return report
@@ -992,6 +1042,8 @@ def build_and_compare_two_msvc_clean_directories(
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
+    revision = source_head(repo_root) if enforce_pinned_toolchain else None
+    identities = []
     for d in (out_dir_a, out_dir_b):
         if d.exists():
             shutil.rmtree(d)
@@ -1012,6 +1064,8 @@ def build_and_compare_two_msvc_clean_directories(
             check=True,
         )
         subprocess.run([cmake_bin, "--build", str(d)], check=True)
+        if revision is not None:
+            identities.append(_observe_release_build_identity(repo_root, d, "msvc-ltcg", revision))
 
     report = compare_two_build_directories(
         out_dir_a,
@@ -1019,6 +1073,8 @@ def build_and_compare_two_msvc_clean_directories(
         output_report_path=repro_path,
         report_id="nw01-msvc-ltcg-release-reproducibility-v1",
     )
+    if revision is not None:
+        _bind_release_report(repo_root, report, repro_path, revision, identities)
     if repro_schema.exists():
         validate_file_against_schema(repro_path, repro_schema)
     return report
@@ -1453,6 +1509,10 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
     verified release ledgers. This prevents new binaries from inheriting stale evidence.
     """
     unmet_requirements: list[str] = []
+    try:
+        assert_evidence_tree(repo_root, repo_root / "benchmarks")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        unmet_requirements.append(f"Source-owned evidence binding: {exc}")
 
     shader_evidence = check_shader_manifest_evidence(repo_root)
     if not shader_evidence["verified"]:
@@ -1940,8 +2000,22 @@ def resolve_artifact_provenance(
             ),
             None,
         )
+        try:
+            head = source_head(repo_root)
+            source = assert_source_pins(repo_root, toolchain_manifest, head)
+            evidence_root = evidence_dir if evidence_dir is not None else repo_root / "benchmarks"
+            if evidence_dir is not None:
+                package = json.loads((evidence_dir / "artifact-manifest.json").read_text(encoding="utf-8"))
+                assert_measured_source(repo_root, package.get("source_commit"), head)
+                checks = json.loads((evidence_dir / "build-checks.json").read_text(encoding="utf-8"))
+                if checks.get("source_commit") != package.get("source_commit"):
+                    raise ValueError("Package and build checks source differ")
+            assert_evidence_tree(repo_root, evidence_root, revision=head)
+            source_binding_ok = True
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            source_binding_ok = False
         selected_manifest_verified = bool(
-            selected_entry
+            source_binding_ok and selected_entry
             and selected_entry.get("verification_status") == "verified"
             and selected_entry.get("fixture_execution_verified") is True
             and selected_entry.get("pdb_debugging_verified") is True
@@ -1989,6 +2063,7 @@ def resolve_artifact_provenance(
                 if (
                     component.get("category") == "executable"
                     and str(component.get("sha256", "")).lower() == artifact_hash.lower()
+                    and component.get("size_bytes") == sizes.get(fixture_id)
                 ):
                     ledger_matches[fixture_id].add(selected_toolchain)
 
