@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable, Sequence
 
 import nw03_oracle
@@ -77,6 +78,10 @@ OUTPUT_BUFFER_BYTES = OUTPUT_ELEMENT_COUNT * 16
 
 _NW02_DIGEST_BINARY: Path | None | bool = None
 _NW02_DIGEST_CACHE: dict[str, str] = {}
+_NW02_WINDOWS_ROOT = None
+_NW02_WINDOWS_IDENTITY = None
+_NW02_WINDOWS_SHA256 = None
+_NW02_WINDOWS_LOCK = Lock()
 _PARALLEL_DIGEST_HELPER = ContextVar("nw02-verified-parallel-helper", default=None)
 
 
@@ -1486,9 +1491,109 @@ def _compile_nw02_digest_binary(compiler: str, sources: list[Path], executable: 
     return result.returncode == 0 and executable.is_file()
 
 
+def _active_windows_digest_tools():
+    """Resolve the actual owned x64 cl/link pair and the activated input context."""
+    manifest = json.loads((REPO_ROOT / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    sources = json.loads((REPO_ROOT / "tools/nw01/toolchain-sources.json").read_text(encoding="utf-8"))
+    pin = next(t for t in manifest["evaluated_toolchains"] if t["toolchain_id"] == "msvc-ltcg")
+    package = sources["visual_studio"]["msvc_toolset_package"]
+    sdk_version = manifest["pinned_dependencies"]["windows_sdk_version"]
+    vc = Path(os.environ.get("VCToolsInstallDir", ""))
+    install = Path(os.environ.get("VCINSTALLDIR", ""))
+    sdk = Path(os.environ.get("WindowsSdkDir", ""))
+    if (not all(p.is_absolute() and p.is_dir() for p in (vc, install, sdk))
+            or vc.resolve() != (install / "Tools/MSVC" / package).resolve()
+            or os.environ.get("VCToolsVersion", "").rstrip("\\/") != package
+            or os.environ.get("WindowsSDKVersion", "").rstrip("\\/") != sdk_version):
+        return None
+    owned = vc / "bin/Hostx64/x64"
+    tools = []
+    for name in ("cl.exe", "link.exe"):
+        selected = shutil.which(name)
+        expected = owned / name
+        if not selected or not expected.is_file() or Path(selected).resolve() != expected.resolve():
+            return None
+        tools.append(expected.resolve())
+    # Check first-match build inputs using the existing SDK search rule.
+    from ci.film_toolchain import SDK, sdk_file
+    try:
+        for name, spec in SDK.items():
+            sdk_file(os.environ, sdk, sdk_version, name, *spec)
+        for key, name, expected in (
+            ("INCLUDE", "yvals_core.h", vc / "include/yvals_core.h"),
+            ("INCLUDE", "vcruntime.h", vc / "include/vcruntime.h"),
+            ("LIB", "libcmt.lib", vc / "lib/x64/libcmt.lib"),
+            ("LIB", "libcpmt.lib", vc / "lib/x64/libcpmt.lib"),
+        ):
+            actual = next((Path(p.strip().strip('"')) / name
+                           for p in os.environ[key].split(";")
+                           if p.strip() and (Path(p.strip().strip('"')) / name).is_file()), None)
+            if actual is None or actual.resolve() != expected.resolve() or not expected.is_file():
+                return None
+    except (OSError, KeyError, ValueError):
+        return None
+    return (tools[0], tools[1], pin["compiler_version"], pin["linker_version"],
+            sdk_version, os.environ.get("INCLUDE"), os.environ.get("LIB"))
+
+
+def _ensure_windows_nw02_digest_binary() -> Path | None:
+    global _NW02_DIGEST_BINARY, _NW02_WINDOWS_ROOT, _NW02_WINDOWS_IDENTITY, _NW02_WINDOWS_SHA256
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1" or _NW02_DIGEST_BINARY is False:
+        return None
+    with _NW02_WINDOWS_LOCK:
+        identity = _active_windows_digest_tools()
+        if identity is None:
+            return None
+        if _NW02_DIGEST_BINARY is not None:
+            executable = _NW02_DIGEST_BINARY
+            if (identity != _NW02_WINDOWS_IDENTITY or _NW02_WINDOWS_ROOT is None
+                    or executable.is_symlink() or not executable.is_file()
+                    or hashlib.sha256(executable.read_bytes()).hexdigest() != _NW02_WINDOWS_SHA256):
+                raise CompilerError("stale or foreign private Windows NW-02 helper; enter the pinned build environment and restart the process")
+            return executable
+        cl, link, cl_version, link_version, *_ = identity
+        for tool, version in ((cl, cl_version), (link, link_version)):
+            probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
+            if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
+                return None
+        sources = _nw02_digest_sources()
+        if not all(path.is_file() for path in sources):
+            return None
+        private = tempfile.TemporaryDirectory(prefix="nw03-nw02-windows-")
+        root = Path(private.name).resolve()
+        executable = root / "nw_graph_cli.exe"
+        try:
+            # Compile in a fresh private root; invoke the admitted linker
+            # explicitly rather than allowing a driver to resolve ambient link.exe.
+            compile_result = subprocess.run(
+                [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
+                 "/I", str(sources[0].parent), *map(str, sources)],
+                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+            if compile_result.returncode:
+                raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compile_result.stderr)
+            link_result = subprocess.run(
+                [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
+                 *[str(root / (source.stem + ".obj")) for source in sources]],
+                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+            if link_result.returncode or not executable.is_file():
+                raise CompilerError("pinned MSVC could not link NW-02 helper: " + link_result.stderr)
+            with _verified_nw02_executable(executable, root) as (_, digest):
+                pass
+        except BaseException:
+            private.cleanup()
+            raise
+        _NW02_WINDOWS_ROOT = private
+        _NW02_WINDOWS_IDENTITY = identity
+        _NW02_WINDOWS_SHA256 = digest
+        _NW02_DIGEST_BINARY = executable
+        return executable
+
+
 def _ensure_nw02_digest_binary() -> Path | None:
     """Build the authoritative NW-02 digest CLI once when a compiler exists."""
     global _NW02_DIGEST_BINARY
+    if os.name == "nt":
+        return _ensure_windows_nw02_digest_binary()
     if _NW02_DIGEST_BINARY is not None:
         return _NW02_DIGEST_BINARY or None  # type: ignore[return-value]
     compiler = _nw02_digest_compiler()
@@ -1555,17 +1660,17 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
     key = hashlib.sha256(document.source_text.encode("utf-8")).hexdigest()
     scoped = _PARALLEL_DIGEST_HELPER.get()
     cache = scoped[1] if scoped is not None else _NW02_DIGEST_CACHE
-    cached = cache.get(key)
-    if cached is not None:
-        return cached
     executable = scoped[0] if scoped is not None else _ensure_nw02_digest_binary()
     if executable is None:
         return None
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
     temporary = None
     try:
         fd, raw_path = tempfile.mkstemp(
             prefix="nw02-digest-", suffix=".nwgraph",
-            dir=executable.parent if scoped is not None else None,
+            dir=executable.parent if scoped is not None or os.name == "nt" else None,
         )
         temporary = Path(raw_path)
         with os.fdopen(fd, "wb") as stream:
@@ -1575,7 +1680,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
             capture_output=True,
             text=True,
             check=False,
-            cwd=executable.parent if scoped is not None else None,
+            cwd=executable.parent if scoped is not None or os.name == "nt" else None,
             timeout=30,
         )
         if process.returncode != 0:

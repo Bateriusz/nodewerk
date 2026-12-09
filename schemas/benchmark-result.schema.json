@@ -98,7 +98,7 @@
             "height": { "type": ["integer", "null"], "minimum": 64 },
             "refresh_hz": { "type": ["integer", "null"], "minimum": 30 },
             "format": { "type": ["string", "null"], "const": "DXGI_FORMAT_R8G8B8A8_UNORM" },
-            "presentation_mode": { "type": ["string", "null"], "enum": ["windowed_swapchain", "borderless_fullscreen"] },
+            "presentation_mode": { "type": ["string", "null"], "enum": ["windowed_swapchain", "borderless_fullscreen", null] },
             "measurement_source": {
               "type": "string",
               "enum": ["requested_fixture_size", "captured_client_rect"]
@@ -112,8 +112,8 @@
           "properties": {
             "driver_shader_cache_state": { "type": "string", "enum": ["cold_cleared", "warm_primed", "unverified"] },
             "os_file_cache_state": { "type": "string", "enum": ["cold", "warm", "unverified"] },
-            "warmup_frames": { "type": "integer", "minimum": 0 },
-            "measured_frames": { "type": "integer", "minimum": 1 }
+            "warmup_frames": { "type": ["integer", "null"], "minimum": 0 },
+            "measured_frames": { "type": ["integer", "null"], "minimum": 1 }
           }
         }
       }

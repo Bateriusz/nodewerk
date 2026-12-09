@@ -203,7 +203,12 @@ def test_benchmark_only_selects_one_authoring_proof_with_default_original_cli():
     assert "options: ['default', 'pinned']" in workflow
     assert "github.event_name == 'workflow_dispatch' && inputs.source == '' && inputs.delivery == ''" in author
     assert "fromJSON(needs.plan.outputs.plan).revision == github.sha" in author
-    assert "integration=tools/nw08_windows_integration.py" in author
-    assert "integration=tools/ci/studio_trial.py" in author
+    integration = author.split("    - name: Run Windows integration validation (real export path)\n", 1)[1].split("\n    - name:", 1)[0]
+    assert "shell: pwsh" in integration and "shell: bash" not in integration
+    assert "$integration = 'tools/nw08_windows_integration.py'" in integration
+    assert "$integration = 'tools/ci/studio_trial.py'" in integration
+    assert "python @proof $integration" in integration
+    assert integration.index("if ($status -ne 0 -and $status -ne 2)") < integration.index("report = json.loads")
+    assert integration.index("if ($LASTEXITCODE -ne 0)") < integration.index("if ($status -eq 2)")
     assert "receipt --job windows-authoring" in author
     assert "runtime_fence_safe_cache" in author and "real_preview" in author

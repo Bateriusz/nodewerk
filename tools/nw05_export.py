@@ -1719,6 +1719,12 @@ def _pe_runtime_dependencies(executable: bytes) -> list[str]:
     return dependencies
 
 
+_SPECIALIZED_TOOL_KEYS = (
+    "CMAKE_COMMAND", "CMAKE_CXX_COMPILER", "CMAKE_LINKER",
+    "CMAKE_TOOLCHAIN_FILE", "CMAKE_MAKE_PROGRAM", "NW_DXC_EXECUTABLE",
+)
+
+
 def _template_build_configuration(template_path: Path) -> dict[str, str]:
     """Read the exact toolchain/profile settings from the template build tree.
 
@@ -1735,10 +1741,10 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
         key_type, value = line.split("=", 1)
         key = key_type.split(":", 1)[0].strip()
         if key in {
-            "CMAKE_TOOLCHAIN_FILE",
+            *_SPECIALIZED_TOOL_KEYS,
             "CMAKE_BUILD_TYPE",
             "CMAKE_GENERATOR",
-            "CMAKE_MAKE_PROGRAM",
+            "NW_ACTIVE_TOOLCHAIN_ID",
             "NW_BUILD_PROFILE",
             "NW_ENFORCE_PINNED_TOOLCHAIN",
             "NW_ENABLE_CRT_ELIMINATION_EXPERIMENT",
@@ -1754,7 +1760,20 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
             "the frozen toolchain",
             dependency_path=["specialized_player", "toolchain_enforcement"],
         )
+    for key in _SPECIALIZED_TOOL_KEYS:
+        path = Path(values.get(key, ""))
+        if not path.is_absolute() or not path.is_file():
+            raise ExportError(f"release template has no resolved {key}; rebuild it with the pinned toolchain")
+        values[key] = str(path.resolve())
     return values
+
+
+def _specialized_tool_hashes(configuration: Mapping[str, str]) -> dict[str, str]:
+    hashes = {}
+    for key in _SPECIALIZED_TOOL_KEYS:
+        with Path(configuration[key]).open("rb") as stream:
+            hashes[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
 
 
 CI_NATIVE_BUILD_JOBS = 2
@@ -1802,11 +1821,19 @@ def _build_specialized_player(
     if parallelism is not None and (build_root_override is None or build_root.resolve() == template_root.resolve()):
         raise ExportError("bounded native export requires a private specialized build root")
     build_root.mkdir(parents=True, exist_ok=True)
-    inherited = (
-        _template_build_configuration(template_path)
-        if build_root.resolve() != template_root.resolve()
-        else {}
-    )
+    inherited = _template_build_configuration(template_path)
+    inherited_hashes = _specialized_tool_hashes(inherited)
+    if build_root.resolve() != template_root.resolve() and (build_root / "CMakeCache.txt").exists():
+        # Reject a reused child cache that already belongs to a different
+        # toolchain. Do not silently repair it during configure.
+        child_entries = (build_root / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+        for line in child_entries:
+            if ":" not in line or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.split(":", 1)[0]
+            if key in _SPECIALIZED_TOOL_KEYS and Path(value).resolve() != Path(inherited[key]):
+                raise ExportError(f"stale specialized build cache for {key}; use a fresh build directory")
     generated_dir = build_root / "nw05-generated-src"
     generated_dir.mkdir(parents=True, exist_ok=True)
     source_path = generated_dir / f"{_profile_file_stem(profile_id)}.cpp"
@@ -1823,7 +1850,7 @@ def _build_specialized_player(
         ),
         **_specialized_implementation_flags(manifest),
     }
-    configure = ["cmake"]
+    configure = [inherited["CMAKE_COMMAND"]]
     if inherited.get("CMAKE_GENERATOR"):
         configure.extend(["-G", inherited["CMAKE_GENERATOR"]])
     configure.extend(
@@ -1841,8 +1868,11 @@ def _build_specialized_player(
     )
     for name in (
         "CMAKE_TOOLCHAIN_FILE",
+        "CMAKE_CXX_COMPILER",
+        "CMAKE_LINKER",
         "CMAKE_BUILD_TYPE",
         "CMAKE_MAKE_PROGRAM",
+        "NW_DXC_EXECUTABLE",
         "NW_BUILD_PROFILE",
         "NW_ENFORCE_PINNED_TOOLCHAIN",
         "NW_ENABLE_CRT_ELIMINATION_EXPERIMENT",
@@ -1866,10 +1896,16 @@ def _build_specialized_player(
     configure.append("-DNW_ENABLE_DLSS:BOOL=" + ("ON" if streamline_include_dir else "OFF"))
     if streamline_include_dir:
         configure.append(f"-DNW_STREAMLINE_INCLUDE_DIR:PATH={Path(streamline_include_dir).resolve()}")
-    build = ["cmake", "--build", str(build_root), "--target", "nw05_generated_player"]
+    build = [inherited["CMAKE_COMMAND"], "--build", str(build_root), "--target", "nw05_generated_player"]
     if parallelism is not None:
         build.extend(("--parallel", str(parallelism)))
     for command in (configure, build):
+        if command is build:
+            # CMake may ignore a command-line compiler override in a toolchain
+            # file. Inspect its effective cache before starting native linking.
+            configured = _template_build_configuration(build_root / "staging/procedural_image_player/nw_procedural_image_player.exe")
+            if configured != inherited or _specialized_tool_hashes(configured) != inherited_hashes:
+                raise ExportError("specialized player effective toolchain/profile differs from its verified template")
         completed = subprocess.run(
             command,
             cwd=str(REPO_ROOT),
