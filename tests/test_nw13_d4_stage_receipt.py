@@ -25,19 +25,29 @@ def _seed(post_word=0xbf6e8fb0, first_words=_FIRST):
         _digest("plan"), "d4-stage-diagnostic.v1", "5e82f506aab539543f43ff720f2012708fedbf8991e46d3c41e2492ac2c1f743",
         _digest("diagnostic PE"), _digest("sealed NWP"))
     stock_clock, donor_clock = d4.Clock(0, 1999, 2199, 2199), d4.Clock(1, 2000, 200, 200)
-    prepare = d4.Stage("FilmPrepare", 5, _digest("exact Prepare"), 2, 17, 3, 7, 10, 11, 13, 7, 416, 40, 0, 8)
-    refit = d4.Stage("FilmRefit", 6, _digest("exact Refit"), 2, 17, 3, 7, 16, 17, 19, 7, 416, 40, 8, 8)
-    plan = d4.ExpectedStagePlan(artifact, stock_clock, donor_clock, (prepare, refit))
+    readback_id = d4.Readback.D4_STAGE_WORDS
+    prepare = d4.Stage("FilmPrepare", 5, _digest("exact Prepare"), 2, 17, 3, 7,
+                       10, 11, 12, 13, 14, 7, 416, readback_id, 0, 8)
+    refit = d4.Stage("FilmRefit", 6, _digest("exact Refit"), 2, 17, 3, 7,
+                     16, 17, 18, 19, 20, 7, 416, readback_id, 8, 8)
+    plan = d4.ExpectedStagePlan(artifact, stock_clock, donor_clock, (prepare, refit), 21)
     stock = d4.Submission(stock_clock, 50, 51, 52, 1, 53, 54, 80, 55, 56, 1)
     donor = d4.Submission(donor_clock, 50, 51, 52, 1, 53, 54, 81, 57, 58, 3)
     stock_retired = d4.Retirement(55, 56, 53, 54, 80, 80, True, True, 2)
     donor_retired = d4.Retirement(57, 58, 53, 54, 81, 81, True, True, 4)
-    mapped = d4.Mapping(57, 53, 54, 81, 40, 59, 2, 16, 5)
+    continuity = d4.Continuity(50, 51, 52, 1, 2, 3, 4, ())
+    readback = d4.ReadbackAllocation(readback_id, 59, 2, 16, 0)
+    mapped = d4.Mapping(57, 53, 54, 81, readback_id, 59, 2, 16, 5)
     second_words = pack("<II", post_word, 0x7fc00000)
-    copies = tuple(d4.CopyFact(stage, donor_clock, 57, 58, 53, 52, 1, 59, 2, sha256(known).hexdigest())
+    uav, copy = d4.ResourceState.UAV, d4.ResourceState.COPY_SOURCE
+    bound = (57, 58, 7, 52, 1)
+    copies = tuple(d4.CopyFact(stage, donor_clock, 57, 58, 53, 52, 1, 59, 2,
+                               d4.Transition(*bound, stage.transition_position, uav, copy),
+                               d4.Transition(*bound, stage.restore_position, copy, uav), sha256(known).hexdigest())
                    for stage, known in zip((prepare, refit), (first_words, second_words), strict=True))
-    facts = d4.StageFacts(artifact, stock, stock_retired, donor, copies, donor_retired, mapped,
-                         d4.PrepareWords(200, 200))
+    primary = d4.PrimaryBoundary(4, 57, 58, 21)
+    facts = d4.StageFacts(artifact, stock, stock_retired, donor, continuity, readback, copies, primary,
+                         donor_retired, mapped, d4.PrepareWords(200, 200))
     return plan, d4.TrustedObservation(facts)
 
 
@@ -123,6 +133,80 @@ class TestD4StageReceipt(unittest.TestCase):
                   f._replace(mapped=f.mapped._replace(allocation=f.donor.allocation))):
             self.assert_check(d4.Result.INVALID_OBSERVATION, plan, d4.TrustedObservation(x), capture)
 
+    def test_reserved_fence_value_cannot_attest_success(self):
+        plan, trusted, capture = _fixture()
+        f = trusted.facts
+        removed = (1 << 64) - 1
+        completed = f._replace(donor_retired=f.donor_retired._replace(completed=removed))
+        target = completed._replace(donor=f.donor._replace(target=removed),
+                                    donor_retired=completed.donor_retired._replace(target=removed),
+                                    mapped=f.mapped._replace(target=removed))
+        for bad in (completed, target):
+            self.assert_check(d4.Result.INVALID_OBSERVATION, plan, d4.TrustedObservation(bad),
+                              capture._replace(claims=bad))
+
+    def test_independent_continuity_forbids_reset_write_and_replay(self):
+        plan, trusted, capture = _fixture()
+        f = trusted.facts
+        for changes in (dict(interruptions=("reset",)), dict(interruptions=("write",)),
+                        dict(interruptions=("replay",)), dict(stock_retired_order=1),
+                        dict(donor_retired_order=5), dict(generation=2)):
+            with self.subTest(changes=changes):
+                bad = f._replace(continuity=f.continuity._replace(**changes))
+                self.assert_check(d4.Result.INVALID_OBSERVATION, plan, d4.TrustedObservation(bad), capture)
+
+    def test_each_copy_requires_exact_transition_and_restore(self):
+        plan, trusted, capture = _fixture()
+        f = trusted.facts
+        for index, event in enumerate(f.copies):
+            for changes in (dict(restore=None), dict(restore=event.restore._replace(position=event.stage.copy_position)),
+                            dict(restore=event.restore._replace(command_list=56)),
+                            dict(restore=event.restore._replace(after=d4.ResourceState.COPY_SOURCE)),
+                            dict(transition=event.transition._replace(generation=2)),
+                            dict(transition=event.transition._replace(position=event.stage.barrier_position)),
+                            dict(transition=event.restore, restore=event.transition)):
+                with self.subTest(index=index, changes=changes):
+                    copies = list(f.copies)
+                    copies[index] = event._replace(**changes)
+                    self.assert_check(d4.Result.INVALID_OBSERVATION, plan,
+                                      d4.TrustedObservation(f._replace(copies=tuple(copies))), capture)
+
+    def test_refit_restore_precedes_the_observed_stock_primary(self):
+        plan, trusted, capture = _fixture()
+        f = trusted.facts
+        bad_primary = f.primary._replace(position=plan.stages[1].restore_position)
+        facts = f._replace(primary=bad_primary)
+        self.assert_check(d4.Result.INVALID_OBSERVATION, plan, d4.TrustedObservation(facts), capture)
+        self.assert_check(d4.Result.INVALID_PLAN, plan._replace(primary_position=bad_primary.position),
+                          d4.TrustedObservation(facts), capture._replace(claims=facts))
+
+    def test_coordinated_stock_resource_substitution_is_not_a_readback(self):
+        plan, trusted, capture = _fixture()
+        f = trusted.facts
+        for resource in (16, 2):
+            with self.subTest(resource=resource):
+                stages = tuple(stage._replace(destination=resource) for stage in plan.stages)
+                bad = f._replace(readback=f.readback._replace(identity=resource),
+                                 mapped=f.mapped._replace(destination=resource),
+                                 copies=tuple(event._replace(stage=stage)
+                                              for event, stage in zip(f.copies, stages, strict=True)))
+                self.assert_check(d4.Result.INVALID_PLAN, plan._replace(stages=stages),
+                                  d4.TrustedObservation(bad), capture._replace(claims=bad))
+        self.assert_check(d4.Result.SYNTHETIC_WORDS_MATCH, plan, trusted, capture)
+
+    def test_readback_preallocation_and_separate_generation(self):
+        plan, trusted, capture = _fixture()
+        f = trusted.facts
+        for changes in (dict(capacity=8), dict(host_order=1), dict(generation=3)):
+            with self.subTest(changes=changes):
+                bad = f._replace(readback=f.readback._replace(**changes))
+                self.assert_check(d4.Result.INVALID_OBSERVATION, plan, d4.TrustedObservation(bad), capture)
+        alias = dict(allocation=f.donor.allocation, generation=f.donor.generation)
+        fact = f._replace(readback=f.readback._replace(**alias), mapped=f.mapped._replace(**alias),
+                          copies=tuple(event._replace(destination_allocation=alias["allocation"],
+                                                      destination_generation=alias["generation"]) for event in f.copies))
+        self.assert_check(d4.Result.INVALID_OBSERVATION, plan, d4.TrustedObservation(fact), capture._replace(claims=fact))
+
     def test_each_observed_digest_is_independent_and_each_submitted_slice_is_bound(self):
         plan, trusted, capture = _fixture()
         for index in range(2):
@@ -159,7 +243,9 @@ class TestD4StageReceipt(unittest.TestCase):
         plan, trusted, capture = _fixture()
         prep, refit = plan.stages
         for stages in ((prep, refit._replace(destination_offset=0)), (prep, refit._replace(destination=7)),
-                       (prep._replace(slot=6), refit), (prep, refit._replace(dispatch_position=13, barrier_position=14))):
+                       (prep._replace(slot=6), refit), (prep._replace(transition_position=13), refit),
+                       (prep._replace(restore_position=16), refit),
+                       (prep, refit._replace(dispatch_position=13, barrier_position=14))):
             self.assert_check(d4.Result.INVALID_PLAN, plan._replace(stages=stages), trusted, capture)
         self.assert_check(d4.Result.INVALID_PLAN, plan._replace(artifact=plan.artifact._replace(source="a" * 40)),
                           trusted, capture)

@@ -14,6 +14,15 @@ class SyntheticFixture(Enum):
     D4_STOCK_DONOR = "offline-d4-stock-donor"
 
 
+class Readback(Enum):
+    D4_STAGE_WORDS = "d4-stage-words"
+
+
+class ResourceState(Enum):
+    UAV = "uav"
+    COPY_SOURCE = "copy_source"
+
+
 class Result(Enum):
     SYNTHETIC_WORDS_MATCH = "synthetic_words_match"
     REFUSED_AUTHORITY = "refused_authority"
@@ -50,10 +59,12 @@ class Stage(NamedTuple):
     prepared_uav: int
     dispatch_position: int
     barrier_position: int
+    transition_position: int
     copy_position: int
+    restore_position: int
     source: int
     source_offset: int
-    destination: int
+    destination: Readback
     destination_offset: int
     length: int
 
@@ -63,6 +74,7 @@ class ExpectedStagePlan(NamedTuple):
     stock: Clock
     donor: Clock
     stages: tuple[Stage, Stage]
+    primary_position: int
 
 
 class Submission(NamedTuple):
@@ -91,6 +103,37 @@ class Retirement(NamedTuple):
     host_order: int
 
 
+class Continuity(NamedTuple):
+    session: int
+    player: int
+    allocation: int
+    generation: int
+    stock_retired_order: int
+    donor_submitted_order: int
+    donor_retired_order: int
+    # Closed modeled history apart from the authorized ordered frame commands.
+    interruptions: tuple[()]
+
+
+class ReadbackAllocation(NamedTuple):
+    identity: Readback
+    allocation: int
+    generation: int
+    capacity: int
+    host_order: int
+
+
+class Transition(NamedTuple):
+    submission: int
+    command_list: int
+    resource: int
+    allocation: int
+    generation: int
+    position: int
+    before: ResourceState
+    after: ResourceState
+
+
 class CopyFact(NamedTuple):
     stage: Stage
     clock: Clock
@@ -101,7 +144,16 @@ class CopyFact(NamedTuple):
     source_generation: int
     destination_allocation: int
     destination_generation: int
+    transition: Transition
+    restore: Transition
     words_sha256: str
+
+
+class PrimaryBoundary(NamedTuple):
+    slot: int
+    submission: int
+    command_list: int
+    position: int
 
 
 class Mapping(NamedTuple):
@@ -109,7 +161,7 @@ class Mapping(NamedTuple):
     queue: int
     fence: int
     target: int
-    destination: int
+    destination: Readback
     allocation: int
     generation: int
     length: int
@@ -126,7 +178,10 @@ class StageFacts(NamedTuple):
     stock: Submission
     stock_retired: Retirement
     donor: Submission
+    continuity: Continuity
+    readback: ReadbackAllocation
     copies: tuple[CopyFact, CopyFact]
+    primary: PrimaryBoundary
     donor_retired: Retirement
     mapped: Mapping
     prepare_words: PrepareWords
@@ -149,6 +204,7 @@ _STOCK = Clock(0, 1999, 2199, 2199)
 _DONOR = Clock(1, 2000, 200, 200)
 _FIRST = bytes.fromhex("0200000001000000")
 _REFIT_X_MAX = unpack("<f", bytes.fromhex("b08f6ebf"))[0]
+_DEVICE_REMOVED = (1 << 64) - 1
 
 
 def _uint(value):
@@ -157,6 +213,22 @@ def _uint(value):
 
 def _id(value):
     return _uint(value) and value > 0
+
+
+def _fence_value(value):
+    return _uint(value) and value != _DEVICE_REMOVED
+
+
+def _target(value):
+    return _fence_value(value) and value > 0
+
+
+def _readback(value):
+    return value is Readback.D4_STAGE_WORDS
+
+
+def _state(value):
+    return value is ResourceState.UAV or value is ResourceState.COPY_SOURCE
 
 
 def _hex(value, length):
@@ -201,49 +273,62 @@ def _clock(value):
 
 
 def _stage(value):
-    return _record(value, Stage, _entry, _id, _digest, *(_uint,) * 12)
+    return _record(value, Stage, _entry, _id, _digest, *(_uint,) * 11, _readback, _uint, _uint)
+
+
+def _continuity(value):
+    return _record(value, Continuity, *(_id,) * 4, _uint, _uint, _uint,
+                   lambda rows: type(rows) is tuple and len(rows) == 0)
+
+
+def _allocation(value):
+    return _record(value, ReadbackAllocation, _readback, _id, _id, _id, _uint)
+
+
+def _transition(value):
+    return _record(value, Transition, *(_id,) * 5, _uint, _state, _state)
 
 
 def _copy(value):
-    return _record(value, CopyFact, _stage, _clock, *(_id,) * 7, _digest)
+    return _record(value, CopyFact, _stage, _clock, *(_id,) * 7, _transition, _transition, _digest)
 
 
 def _submission(value):
-    return _record(value, Submission, _clock, *(_id,) * 9, _uint)
+    return _record(value, Submission, _clock, *(_id,) * 6, _target, _id, _id, _uint)
 
 
 def _retirement(value):
-    return _record(value, Retirement, *(_id,) * 5, _uint, _bool, _bool, _uint)
+    return _record(value, Retirement, *(_id,) * 4, _target, _fence_value, _bool, _bool, _uint)
 
 
 def _mapping(value):
-    return _record(value, Mapping, *(_id,) * 8, _uint)
+    return _record(value, Mapping, *(_id,) * 3, _target, _readback, _id, _id, _id, _uint)
 
 
 def _facts(value):
     return _record(value, StageFacts, _artifact, _submission, _retirement, _submission,
-                   lambda rows: _pair(rows, _copy), _retirement, _mapping,
+                   _continuity, _allocation, lambda rows: _pair(rows, _copy),
+                   lambda op: _record(op, PrimaryBoundary, _id, _id, _id, _uint), _retirement, _mapping,
                    lambda row: _record(row, PrepareWords, _uint, _uint))
 
 
 def _plan(value):
-    if not _record(value, ExpectedStagePlan, _artifact, _clock, _clock, lambda rows: _pair(rows, _stage)):
+    if not _record(value, ExpectedStagePlan, _artifact, _clock, _clock, lambda rows: _pair(rows, _stage), _uint):
         return False
     if ((value.artifact.source, value.artifact.tree, value.artifact.fixture_sha256) != (_SOURCE, _TREE, _FIXTURE)
             or (value.stock, value.donor) != (_STOCK, _DONOR)):
         return False
     prepare, refit = value.stages
-    if (not _id(prepare.destination) or prepare.destination in (7, 17) or prepare.destination != refit.destination
-            or prepare.program_sha256 == refit.program_sha256):
+    if prepare.program_sha256 == refit.program_sha256:
         return False
     for stage, entry, slot, offset in zip(value.stages, ("FilmPrepare", "FilmRefit"), (5, 6), (0, 8), strict=True):
         if ((stage.entry, stage.slot, stage.scene_table, stage.scene_srv, stage.prepared_table, stage.prepared_uav,
              stage.source, stage.source_offset, stage.destination_offset, stage.length)
                 != (entry, slot, 2, 17, 3, 7, 7, 416, offset, 8)
                 or stage.barrier_position != stage.dispatch_position + 1
-                or stage.copy_position <= stage.barrier_position):
+                or not stage.barrier_position < stage.transition_position < stage.copy_position < stage.restore_position):
             return False
-    return prepare.copy_position < refit.dispatch_position
+    return prepare.restore_position < refit.dispatch_position and refit.restore_position < value.primary_position
 
 
 def _retired(row, dispatch):
@@ -254,7 +339,9 @@ def _retired(row, dispatch):
 
 def _observed(facts, plan):
     stock, donor, earlier, later = facts.stock, facts.donor, facts.stock_retired, facts.donor_retired
-    mapped = facts.mapped
+    mapped, readback = facts.mapped, facts.readback
+    expected_continuity = Continuity(donor.session, donor.player, donor.allocation, donor.generation,
+                                     earlier.host_order, donor.host_order, later.host_order, ())
     if (facts.artifact != plan.artifact or (stock.clock, donor.clock) != (plan.stock, plan.donor)
             or (stock.session, stock.player, stock.allocation, stock.generation, stock.queue, stock.fence)
             != (donor.session, donor.player, donor.allocation, donor.generation, donor.queue, donor.fence)
@@ -264,14 +351,25 @@ def _observed(facts, plan):
             or not stock.host_order < earlier.host_order < donor.host_order < later.host_order < mapped.host_order
             or (mapped.submission, mapped.queue, mapped.fence, mapped.target, mapped.destination, mapped.length)
             != (donor.submission, donor.queue, donor.fence, donor.target, plan.stages[0].destination, 16)
-            or mapped.allocation == donor.allocation
+            or facts.continuity != expected_continuity
+            or facts.primary != PrimaryBoundary(4, donor.submission, donor.command_list, plan.primary_position)
+            or readback.capacity != 16 or readback.host_order >= stock.host_order
+            or readback.allocation == donor.allocation
+            or (mapped.destination, mapped.allocation, mapped.generation, mapped.length)
+            != (readback.identity, readback.allocation, readback.generation, readback.capacity)
             or facts.prepare_words != PrepareWords(plan.donor.local_tick, plan.donor.action_tick)):
         return False
-    return all((item.stage, item.clock, item.submission, item.command_list, item.queue,
-                item.source_allocation, item.source_generation, item.destination_allocation, item.destination_generation)
-               == (stage, plan.donor, donor.submission, donor.command_list, donor.queue,
-                   donor.allocation, donor.generation, mapped.allocation, mapped.generation)
-               for item, stage in zip(facts.copies, plan.stages, strict=True))
+    for item, stage in zip(facts.copies, plan.stages, strict=True):
+        if ((item.stage, item.clock, item.submission, item.command_list, item.queue, item.source_allocation,
+             item.source_generation, item.destination_allocation, item.destination_generation)
+                != (stage, plan.donor, donor.submission, donor.command_list, donor.queue, donor.allocation,
+                    donor.generation, readback.allocation, readback.generation)):
+            return False
+        bound = (donor.submission, donor.command_list, stage.source, donor.allocation, donor.generation)
+        if (item.transition != Transition(*bound, stage.transition_position, ResourceState.UAV, ResourceState.COPY_SOURCE)
+                or item.restore != Transition(*bound, stage.restore_position, ResourceState.COPY_SOURCE, ResourceState.UAV)):
+            return False
+    return True
 
 
 def check_stage_receipt(activation, expected, observation, capture):
