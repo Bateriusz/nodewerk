@@ -139,6 +139,37 @@ class TestHotelCorridorCustody(unittest.TestCase):
         self.assertEqual(reads, [91, 92])
         self.assertEqual(sum(len(raw) for sn in snapshots.values() for raw in sn.submitted.frames), 912384)
 
+    def test_tail_cannot_reuse_original_part_id_with_a_new_snapshot(self):
+        for mismatch, outcome in ((False, e1.Status.INVALID_TAIL), (True, e1.Status.FIRST_AB_MISMATCH)):
+            with self.subTest(mismatch=mismatch):
+                trusted, snapshots, reads = fixture(mismatch=mismatch)
+                first, tail = snapshots[91], snapshots[92]
+                duplicate = tail._replace(receipt=tail.receipt._replace(part=first.receipt.part))
+                digest = e2.receipt_digest(duplicate.receipt)
+                self.assertNotEqual(digest, e2.receipt_digest(first.receipt))
+                key = (duplicate.receipt.handoff, duplicate.receipt.session, duplicate.receipt.role)
+                role_lookups = []
+
+                class TrackedAnchors(dict):
+                    def get(self, selector, default=None):
+                        role_lookups.append(selector[-1])
+                        return super().get(selector, default)
+
+                anchors = TrackedAnchors(trusted.anchors)
+                anchors[key] = (duplicate.receipt.part, digest)
+                successive = iter((first, duplicate))
+
+                def faulty_reader(handle):
+                    reads.append(handle)
+                    return next(successive)
+
+                result = self.assert_status(trusted._replace(anchors=anchors, read_part=faulty_reader),
+                                            outcome, e2.Handles(91, 91))
+                self.assertEqual(reads, [91])
+                self.assertEqual(role_lookups, ["original-first"] if mismatch else ["original-first", "remaining"])
+                self.assertEqual(result.first_raw_sha256,
+                                 tuple(sha256(raw).hexdigest() for raw in first.submitted.frames))
+
     def test_arrival_after_first_snapshot_cannot_replace_it(self):
         trusted, snapshots, reads = fixture()
         resolve = trusted.read_part

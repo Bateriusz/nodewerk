@@ -213,6 +213,9 @@ def _part(trusted, root, handle, role, original=None):
         return incomplete, None
     if not (type(anchor) is tuple and len(anchor) == 2 and _id(anchor[0]) and _hex(anchor[1])):
         return invalid, None
+    # A role-specific digest does not authorize rereading an original locator.
+    if original is not None and anchor[0] == original.receipt.part:
+        return invalid, None
     if handle is None:
         return incomplete, None
     if handle != anchor[0]:
