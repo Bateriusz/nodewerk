@@ -133,6 +133,27 @@ class E1Tests(unittest.TestCase):
             with self.subTest(gpu=gpu, cpu=cpu), self.assertRaisesRegex(ValueError, "enclosing"):
                 self.with_measurement(2045, gpu, cpu)
 
+    def test_joint_frame_envelope(self):
+        # Both separate streams total 801 ms, but opposite frames each
+        # require at least 800 ms in a 1043 ms measured bracket.
+        with self.assertRaisesRegex(ValueError, "enclosing"):
+            self.with_measurement(2045, [800, 1], [1, 800])
+        # These overlapping bounds fit exactly: 800 + 243 = 1043 ms.
+        self.assertEqual(self.with_measurement(2045, [800, 243], [799, 243]),
+                         "PORTABLE_E1_CONSISTENT")
+
+    def test_only_final_frame_can_cross_loop_entry_cutoff(self):
+        # Sufficient whole-loop time, insufficient time to ENTER final frame.
+        for gpu, cpu in (([1, 1], [1500, 100]), ([600, 1, 10], [1, 600, 10])):
+            with self.subTest(gpu=gpu, cpu=cpu), self.assertRaisesRegex(ValueError, "prefix"):
+                self.with_measurement(3402, gpu, cpu, 3500)
+        # A binary32 reading can round a prefix just under the cutoff to
+        # 1000; don't reject at equality. One slow frame has an empty prefix.
+        for gpu, cpu in (([1000, 1350], [999, 1300]), ([2300], [2200])):
+            with self.subTest(gpu=gpu, cpu=cpu):
+                self.assertEqual(self.with_measurement(3402, gpu, cpu, 3500),
+                                 "PORTABLE_E1_CONSISTENT")
+
     def test_raw_bytes_authentication(self):
         for k in ("stdout", "stderr", "report", "scout_bytes"):
             with self.subTest(k=k), self.assertRaises(ValueError):

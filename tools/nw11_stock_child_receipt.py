@@ -49,15 +49,27 @@ def clock_error_ms(begin, end):
     return 3 * (math.ulp(begin) + math.ulp(end)) + 1e-6
 
 
-def check_stream_span(samples, span_ms, clock_error):
-    # Each stream is serial across these synchronous WARP frames; CPU and
-    # GPU may overlap within a frame, so never add one stream to the other.
-    # WriteReport first narrows samples to binary32. Allow one relative
-    # binary32 ULP for their rounded total (plus subnormal rounding).
-    limit = (span_ms + clock_error) * (1 + 2**-23) + len(samples) * 2**-149
-    # Bound each value before fsum to reject oversized values without overflow.
-    require(all(v <= limit for v in samples) and math.fsum(samples) <= limit,
-            "synchronous samples exceed enclosing time span")
+def sample_limit(span_ms, count, clock_error):
+    # WriteReport narrows each sample to binary32. max(cpu, gpu) selects an
+    # actual sample, so the same relative rounding bound applies to each
+    # selected term and hence to their sum (plus subnormal rounding).
+    return (span_ms + clock_error) * (1 + 2**-23) + count * 2**-149
+
+
+def check_frame_spans(cpu, gpu, span_ms, clock_error):
+    # wait_for_gpu_each_frame retires each frame before the next one starts.
+    # Within one frame CPU submission and GPU execution may overlap. Their
+    # maximum (not sum) is a lower bound; different frames cannot overlap.
+    frames = list(map(max, cpu, gpu))
+    limit = sample_limit(span_ms, len(frames), clock_error)
+    # Check individual values first to avoid overflow in fsum on malformed data.
+    require(all(v <= limit for v in frames) and math.fsum(frames) <= limit,
+            "synchronous frames exceed enclosing time span")
+    # The loop tests elapsed time BEFORE the next render. Only the last
+    # frame can finish after the prescribed cutoff; equality within the
+    # clock/sample representation bound is not grounds for rejection.
+    require(math.fsum(frames[:-1]) <= sample_limit(RUN_SECONDS * 1000, len(frames) - 1, clock_error),
+            "synchronous frame prefix exceeds loop entry budget")
 
 
 def win_path(value):
@@ -234,10 +246,7 @@ def verify(plan: Plan, scout: ScoutCapture, child: SpawnObservation, *,
         require(type(gpu) is list and type(cpu) is list and len(gpu) == len(cpu) > 0
                 and all(finite(v) and v > 0 for v in gpu)
                 and all(finite(v) and v >= 0 for v in cpu), "missing or invalid paired samples")
-        check_stream_span(cpu, span, clock_error)
-        # Both sets of reads belong to this timed loop inside parent custody:
-        # renderAtTick waits for the frame fence before returning each GPU pair.
-        check_stream_span(gpu, span, clock_error)
+        check_frame_spans(cpu, gpu, span, clock_error)
     except (KeyError, TypeError) as exc:
         raise ValueError("malformed stock child report") from exc
     return "PORTABLE_E1_CONSISTENT"
