@@ -7,6 +7,7 @@ of a Windows build; they never launch a fixture or qualify native execution.
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -88,6 +89,76 @@ def checkout(tmp_path):
     git(repo, "-c", "user.name=Evidence test", "-c", "user.email=fixture@example.invalid",
         "-c", "commit.gpgsign=false", "commit", "-qm", "Exact portable checkout")
     return repo
+
+
+def test_dxc_identity_checkout_preserves_exact_git_bytes_under_autocrlf(tmp_path, monkeypatch):
+    import nw01_build_checks_evidence as evidence
+
+    # Use real isolated Git config for both these commands and production tracked().
+    for key in tuple(os.environ):
+        if key.upper().startswith("GIT_"):
+            monkeypatch.delenv(key)
+    home, template = tmp_path / "home", tmp_path / "empty-template"
+    home.mkdir()
+    template.mkdir()
+    for key in ("HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(key, str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(home / "absent.gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_ATTR_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+
+    def local_git(repo, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *args], stderr=subprocess.PIPE, timeout=30,
+        )
+
+    source, fresh = tmp_path / "source", tmp_path / "fresh"
+    source.mkdir()
+    local_git(source, "init", "-q", f"--template={template}")
+    local_git(source, "config", "--local", "core.autocrlf", "false")
+    names = (".gitattributes", PIN.as_posix(), evidence.DXC_IDENTITIES)
+    expected = {name: (ROOT / name).read_bytes() for name in names}
+    for name, raw in expected.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    local_git(source, "add", "--", *names)
+    local_git(source, "-c", "user.name=Evidence test", "-c", "user.email=fixture@example.invalid",
+              "commit", "-qm", "Exact source bytes")
+    revision = local_git(source, "rev-parse", "HEAD").decode("ascii").strip()
+    local_git(tmp_path, "clone", "-q", "--no-checkout", "--no-hardlinks",
+              f"--template={template}", "-c", "core.autocrlf=true", str(source), str(fresh))
+    assert local_git(fresh, "config", "--local", "--get", "core.autocrlf").strip() == b"true"
+    identity = fresh / evidence.DXC_IDENTITIES
+    assert not identity.exists()
+    local_git(fresh, "checkout", "--detach", revision)
+
+    for name, raw in expected.items():
+        assert local_git(fresh, "show", f"{revision}:{name}") == raw
+        assert (fresh / name).read_bytes() == raw
+    assert local_git(fresh, "status", "--porcelain=v1") == b""
+    name = evidence.DXC_IDENTITIES
+    raw = expected[name]
+    assert evidence.tracked(fresh, revision, name) == raw
+
+    crlf = raw.replace(b"\n", b"\r\n")
+    assert crlf != raw and json.loads(crlf) == json.loads(raw)
+    identity.write_bytes(crlf)
+    # Refresh the index stat cache through normal clean conversion, without changing its blob.
+    local_git(fresh, "-c", "core.safecrlf=false", "add", "--", name)
+    assert local_git(fresh, "show", f":{name}") == raw
+    assert identity.read_bytes() == crlf and local_git(fresh, "status", "--porcelain=v1") == b""
+    with pytest.raises(ValueError, match="tracked DXC identity differs"):
+        evidence.tracked(fresh, revision, name)
+
+    changed = raw.replace(b"dxc_2024_07_31.zip", b"dxc_2024_07_30.zip", 1)
+    assert json.loads(changed) != json.loads(raw)
+    identity.write_bytes(changed)
+    assert local_git(fresh, "status", "--porcelain=v1")
+    with pytest.raises(ValueError, match="tracked DXC identity differs"):
+        evidence.tracked(fresh, revision, name)
+    assert local_git(fresh, "show", f"{revision}:{name}") == raw
 
 
 def snapshot(repo):
