@@ -51,7 +51,8 @@ BUILD_CHECK_ORDER = ("compiler", "fixture", "crt", "abi", "pdb", "repro", "size"
 
 class Operation(Enum):
     CLEAN_SYSTEM = "nw01-clean-system"
-    PHYSICAL_RTX = "nw01-physical-rtx"
+    RTX_ADA_REFERENCE = "nw01-rtx-ada-reference"
+    RTX_BLACKWELL_TIER = "nw01-rtx-blackwell-tier"
 
 
 class Reason(Enum):
@@ -125,6 +126,7 @@ class Obligation(NamedTuple):
     operation: Operation
     adapter_sha256: str
     session_sha256: str
+    capture_sha256: str
 
 
 class ExpectedInvocation(NamedTuple):
@@ -264,11 +266,18 @@ def _tools(values):
 
 
 def _obligation(value):
-    return _record(value, Obligation, _enum(Operation), _hash, _hash)
+    return _record(value, Obligation, _enum(Operation), _hash, _hash, _hash)
 
 
 def _applicable(values):
-    return _ordered(values, _OPERATION_ORDER, _obligation, lambda v: v.operation)
+    if not _ordered(values, _OPERATION_ORDER, _obligation, lambda v: v.operation):
+        return False
+    # Independently enrolled named roles never share a capture or session.
+    # CleanSystem may reuse an adapter; the two different RTX tiers may not.
+    return (len({v.capture_sha256 for v in values}) == len(values)
+            and len({v.session_sha256 for v in values}) == len(values)
+            and len({v.adapter_sha256 for v in values if v.operation is not Operation.CLEAN_SYSTEM})
+            == sum(v.operation is not Operation.CLEAN_SYSTEM for v in values))
 
 
 def _missing(values):
@@ -320,10 +329,11 @@ def _identity_token(identity):
 
 def _pending_seal(expected, initial):
     return _digest(_canonical([
-        "nw51-a0-original-pending-v1", _identity_token(expected.identity), expected.archive_sha256,
+        "nw51-a0-original-pending-v2", _identity_token(expected.identity), expected.archive_sha256,
         [[v.kind.value, v.size, v.sha256] for v in expected.members],
         [[v.kind.value, v.executable_sha256, v.owner_sha256] for v in expected.tools],
-        [[v.operation.value, v.adapter_sha256, v.session_sha256] for v in expected.applicable],
+        [[v.operation.value, v.adapter_sha256, v.session_sha256, v.capture_sha256]
+         for v in expected.applicable],
         [[v.observed.obligation.operation.value, v.observed.raw_sha256] for v in initial],
     ]))
 
@@ -353,7 +363,8 @@ def _observations(values, expected, allowed, seal):
                 or (fact.identity, fact.archive_sha256, fact.deployment_sha256, fact.pe_sha256, fact.pending_seal)
                 != (expected.identity, expected.archive_sha256, members[MemberKind.DEPLOYMENT],
                     members[MemberKind.SELECTED_PE], seal)
-                or value.claimed != fact or _digest(value.raw) != fact.raw_sha256):
+                or value.claimed != fact or _digest(value.raw) != fact.raw_sha256
+                or fact.raw_sha256 != specs[op].capture_sha256):
             return None
         results[op] = fact.result
     return results

@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -1227,6 +1228,63 @@ def _validate_read_only_rows(
         )
 
 
+def _validate_verified_compute_accounting(
+    repo_root: Path, manifest: dict[str, Any], dxc_pin: str,
+    rows: list[tuple[Path, dict[str, Any]]],
+) -> None:
+    verified = [(path, row) for path, row in rows
+                if row["fixture_id"] == "compute_shader" and row["verification_status"] == "verified"]
+    if not verified:
+        return
+    source_path = "shaders/compute_fixture.hlsl"
+    identity = {
+        "shader_id": "compute_fixture_cs", "entry_point": "CSMain", "target_profile": "cs_6_0",
+        "runtime_compilation_used": False, "agility_sdk_required": False,
+    }
+    manifest_shaders = manifest.get("shaders", [])
+    if manifest.get("verification_status") != "verified" or len(manifest_shaders) != 1:
+        raise SizeLedgerError("Verified compute ledger requires one verified offline shader manifest entry")
+    entry = manifest_shaders[0]
+    measured_version = entry.get("measured_dxc_version")
+    if (entry.get("compiled_offline_with_dxc") is not True
+            or entry.get("source_path") != source_path
+            or entry.get("pinned_dxc_version") != dxc_pin
+            or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", dxc_pin) is None
+            or not isinstance(measured_version, str)
+            or re.fullmatch(re.escape(dxc_pin) + r"(?:\.[0-9]+)?", measured_version) is None
+            or entry.get("dxc_flags") != [
+                "-T", "cs_6_0", "-E", "CSMain", "-HV", "2021", "-O3",
+                "-Qstrip_reflect", "-Qstrip_debug",
+            ]
+            or any(entry.get(key) is not False for key in (
+                "requires_sm_6_6_heap_indexing", "requires_enhanced_barriers",
+                "requires_mesh_shaders", "requires_ray_tracing",
+            ))
+            or any(entry.get(key) != value or type(entry.get(key)) is not type(value)
+                   for key, value in identity.items())):
+        raise SizeLedgerError("Verified compute ledger requires the canonical offline DXC shader contract")
+    payload_size = entry.get("offline_dxil_bytes")
+    payload_sha = entry.get("offline_dxil_sha256")
+    if (type(payload_size) is not int or payload_size <= 0 or not isinstance(payload_sha, str)
+            or re.fullmatch(r"[0-9a-f]{64}", payload_sha) is None):
+        raise SizeLedgerError("Verified compute ledger requires measured offline DXIL bytes and digest")
+    source = (repo_root / source_path).read_bytes()
+    if (not source or type(entry.get("hlsl_source_bytes")) is not int
+            or entry["hlsl_source_bytes"] != len(source)
+            or entry.get("hlsl_sha256") != hashlib.sha256(source).hexdigest()):
+        raise SizeLedgerError("Verified compute ledger requires exact canonical HLSL source evidence")
+    for path, row in verified:
+        shaders = row["shaders"]
+        if len(shaders) != 1 or any(shaders[0].get(key) != value for key, value in identity.items()):
+            raise SizeLedgerError(f"{path.name}: expected exactly one canonical offline compute shader")
+        shader = shaders[0]
+        if shader["hlsl_source_bytes"] != len(source):
+            raise SizeLedgerError(f"{path.name}: compute ledger HLSL source size differs from the verified source")
+        if (shader["offline_dxil_bytes"] != payload_size
+                or shader["embedded_in_executable_bytes"] != payload_size):
+            raise SizeLedgerError(f"{path.name}: measured and embedded DXIL bytes must match the verified manifest")
+
+
 def _compare_size_evidence(repo_root: Path, *, reconcile: bool) -> dict[str, Any]:
     inventory_path = repo_root / "benchmarks" / "dependency-inventory.v1.json"
     toolchain_path = repo_root / "benchmarks" / "toolchain-manifest.v1.json"
@@ -1257,6 +1315,9 @@ def _compare_size_evidence(repo_root: Path, *, reconcile: bool) -> dict[str, Any
         manifest_schema = _comparison_schema(repo_root, manifest_schema_name)
         validate_instance(toolchain_manifest, manifest_schema, manifest_schema, path=toolchain_path.name)
         _validate_read_only_rows(repo_root, inventory, rows)
+        _validate_verified_compute_accounting(
+            repo_root, shader_manifest, toolchain_manifest["pinned_dependencies"]["dxc_version"], rows,
+        )
 
     for ledger_path, ledger in rows:
         key = (ledger["fixture_id"], ledger["toolchain_id"])

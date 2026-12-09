@@ -30,7 +30,9 @@ def repo(tmp_path):
 
 
 LEDGER = Path("benchmarks/ledgers/empty-player-msvc-ltcg-release.json")
+COMPUTE_LEDGER = Path("benchmarks/ledgers/compute-fixture-msvc-ltcg-release.json")
 MANIFEST = Path("benchmarks/toolchain-manifest.v1.json")
+SHADER_MANIFEST = Path("shaders/manifest.json")
 
 
 def snapshot(repo):
@@ -110,6 +112,45 @@ def test_both_report_commands_reject_unqualified_fixture_evidence(repo, mutation
         assert snapshot(repo) == before
 
 
+@pytest.mark.parametrize("kind,patch,message", [
+    ("ledger", {"offline_dxil_bytes": None, "embedded_in_executable_bytes": None}, "embedded DXIL bytes"),
+    ("ledger", {"embedded_in_executable_bytes": 0}, "embedded DXIL bytes"),
+    ("ledger", {"embedded_in_executable_bytes": 1}, "embedded DXIL bytes"),
+    ("ledger", {"hlsl_source_bytes": 1}, "HLSL source size"),
+    ("ledger", {"target_profile": "ps_6_0"}, "canonical offline compute shader"),
+    ("manifest", {"verification_status": "unverified"}, "verified offline shader manifest"),
+    ("entry", {"compiled_offline_with_dxc": False}, "canonical offline DXC shader contract"),
+    ("entry", {"offline_dxil_sha256": None}, "offline DXIL bytes and digest"),
+    ("entry", {"hlsl_sha256": "0" * 64}, "exact canonical HLSL source"),
+    ("entry", {"runtime_compilation_used": True}, "canonical offline DXC shader contract"),
+    ("entry", {"dxc_flags": []}, "canonical offline DXC shader contract"),
+    ("entry", {"measured_dxc_version": "11.8.2407.7"}, "canonical offline DXC shader contract"),
+    ("both", {"shader_id": "different_compute_shader"}, "canonical offline DXC shader contract"),
+    ("duplicate", {}, "verified offline shader manifest"),
+])
+def test_both_report_commands_require_verified_compute_shader_accounting(repo, kind, patch, message):
+    row_path, manifest_path = repo / COMPUTE_LEDGER, repo / SHADER_MANIFEST
+    row, manifest = (json.loads(path.read_bytes()) for path in (row_path, manifest_path))
+    if kind in {"ledger", "both"}:
+        row["shaders"][0].update(patch)
+        write(row_path, row)
+    if kind in {"entry", "both"}:
+        manifest["shaders"][0].update(patch)
+        write(manifest_path, manifest)
+    elif kind == "manifest":
+        manifest.update(patch)
+        write(manifest_path, manifest)
+    elif kind == "duplicate":
+        manifest["shaders"].append(dict(manifest["shaders"][0]))
+        write(manifest_path, manifest)
+    before = snapshot(repo)
+    for run in (standalone_cli, cli):
+        result = run(repo)
+        assert result.returncode != 0 and message in result.stderr, result.stderr
+        assert not result.stdout
+        assert snapshot(repo) == before
+
+
 @pytest.mark.parametrize("unverified", [
     ("msvc-ltcg",), ("clang-cl-lld",), ("msvc-ltcg", "clang-cl-lld"),
 ])
@@ -121,11 +162,20 @@ def test_both_report_commands_distinguish_eligible_selection_and_incomplete_cove
             entry.update(verification_status="unverified", pdb_debugging_verified=False,
                          deterministic_repro_verified=False, fixture_execution_verified=False)
     write(path, manifest)
+    all_pending = len(unverified) == 2
+    if all_pending:
+        shader_manifest = json.loads((repo / SHADER_MANIFEST).read_bytes())
+        shader_manifest["verification_status"] = "unverified"
+        shader_manifest["shaders"][0].update(compiled_offline_with_dxc=False, offline_dxil_bytes=None,
+                                             offline_dxil_sha256=None, measured_dxc_version=None)
+        write(repo / SHADER_MANIFEST, shader_manifest)
     for ledger_path in (repo / "benchmarks" / "ledgers").glob("*.json"):
         row = json.loads(ledger_path.read_bytes())
         if row["toolchain_id"] in unverified:
             row.update(verification_status="unverified",
                        unverified_reason="Synthetic preserved measurements, not qualified.")
+            if all_pending and row["fixture_id"] == "compute_shader":
+                row["shaders"][0].update(offline_dxil_bytes=None, embedded_in_executable_bytes=None)
             write(ledger_path, row)
     before = snapshot(repo)
     eligible = [tid for tid in ("clang-cl-lld", "msvc-ltcg") if tid not in unverified]
