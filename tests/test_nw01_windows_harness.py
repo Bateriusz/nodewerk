@@ -1018,6 +1018,42 @@ def test_enter_build_environment_selects_owned_exact_cl_and_link(tmp_path: Path)
         Import-Module {ps_quote(module)} -Force
         $null = Enter-NwBuildEnvironment -SkipLlvm
         if ($env:Path -cne $firstPath) {{ throw 're-entering exact MSVC environment changed PATH' }}
+        # Direct CMake configure/regeneration must reject drift even after
+        # PowerShell successfully activated the exact environment.
+        $assets = New-Item -ItemType Directory -Force {ps_quote(tmp_path / "assets")}
+        New-Item -ItemType File -Force (Join-Path $assets.FullName "cube_assets.rc") | Out-Null
+        New-Item -ItemType File -Force (Join-Path $assets.FullName "the_cube.nwp") | Out-Null
+        $build = {ps_quote(tmp_path / "configure")}
+        $root = {ps_quote(ROOT)}
+        $configureArgs = @("--preset", "msvc-release-ltcg", "-S", $root, "-B", $build,
+                  "-DNW_CUBE_ASSETS=$($assets.FullName)")
+        & cmake @configureArgs
+        if ($LASTEXITCODE -ne 0) {{ throw 'exact CMake configure failed' }}
+        & cmake @configureArgs
+        if ($LASTEXITCODE -ne 0) {{ throw 'exact CMake reconfigure failed' }}
+        $shadow = New-Item -ItemType Directory -Force {ps_quote(tmp_path / "shadow")}
+        foreach ($input in @(@{{Variable="INCLUDE";Name="windows.h"}}, @{{Variable="LIB";Name="kernel32.lib"}})) {{
+            New-Item -ItemType File -Force (Join-Path $shadow.FullName $input.Name) | Out-Null
+            $old = [Environment]::GetEnvironmentVariable($input.Variable, "Process")
+            try {{
+                [Environment]::SetEnvironmentVariable($input.Variable, "$($shadow.FullName);$old", "Process")
+                $diagnostic = & cmake @configureArgs 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch "Foreign first-match") {{
+                    throw "CMake accepted shadowed $($input.Variable): $diagnostic"
+                }}
+            }} finally {{
+                [Environment]::SetEnvironmentVariable($input.Variable, $old, "Process")
+            }}
+        }}
+        $rc = (Get-Command rc.exe -ErrorAction Stop).Source
+        $foreignRc = Join-Path $shadow.FullName "rc.exe"
+        Copy-Item -LiteralPath $rc -Destination $foreignRc
+        $diagnostic = & cmake @configureArgs "-DCMAKE_RC_COMPILER=$foreignRc" 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0 -or $diagnostic -notmatch "Foreign configured resource compiler") {{
+            throw "CMake accepted foreign cached RC: $diagnostic"
+        }}
+        & cmake @configureArgs "-DCMAKE_RC_COMPILER=$rc"
+        if ($LASTEXITCODE -ne 0) {{ throw 'restored exact CMake configure failed' }}
         $cl = (Get-Command cl.exe -ErrorAction Stop).Source
         $link = (Get-Command link.exe -ErrorAction Stop).Source
         [ordered]@{{

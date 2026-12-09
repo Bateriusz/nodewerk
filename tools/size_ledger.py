@@ -27,8 +27,9 @@ from dependency_check import (
     collect_deployment_files,
     parse_pe64_sections_and_imports,
     verify_closure,
+    verify_all_recorded_ledgers,
 )
-from schema_validator import validate_instance, validate_semantic_invariants
+from schema_validator import validate_file_against_schema, validate_instance, validate_semantic_invariants
 
 
 class SizeLedgerError(ValueError):
@@ -1022,6 +1023,20 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
     toolchain_manifest = json.loads(toolchain_path.read_text(encoding="utf-8"))
     shader_manifest = json.loads(shader_manifest_path.read_text(encoding="utf-8"))
     shader_by_id = {s["shader_id"]: s for s in shader_manifest.get("shaders", [])}
+    if len(shader_by_id) != len(shader_manifest.get("shaders", [])):
+        raise SizeLedgerError("Duplicate shader identities in shader manifest")
+
+    # The standalone reporting command must enforce the same ledger and
+    # fixture contracts as ContractsOnly, not merely compare two claims.
+    schemas = repo_root / "schemas"
+    validate_file_against_schema(inventory_path, schemas / "dependency-inventory.schema.json")
+    validate_file_against_schema(toolchain_path, schemas / "toolchain-manifest.schema.json")
+    for fixture_id in (fx for _, fx in _BYTE_FIELDS):
+        fixture_path = repo_root / "fixtures" / fixture_id / "fixture.json"
+        expected = json.loads(fixture_path.read_text(encoding="utf-8")).get("expected_release_imports")
+        if not isinstance(expected, list) or not expected:
+            raise SizeLedgerError(f"{fixture_path}: missing required fixture import contract")
+    verify_all_recorded_ledgers(repo_root)
 
     inbox_dlls = {item["dll_name"].lower() for item in inventory.get("inbox_windows_allowlist", [])}
     driver_dlls = {
@@ -1053,6 +1068,7 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
     expected_keys = {(fixture, tid) for fixture in fixtures for tid in toolchain_ids}
 
     for ledger_path in sorted(ledger_dir.glob("*.json")):
+        validate_file_against_schema(ledger_path, schemas / "size-ledger.schema.json")
         ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
         key = (ledger["fixture_id"], ledger["toolchain_id"])
         if key not in expected_keys or ledger.get("build_profile") != "release":
@@ -1122,17 +1138,30 @@ def generate_size_comparison_report(repo_root: Path) -> dict[str, Any]:
         # Verify shader accounting matches shaders/manifest.json
         if ledger["fixture_id"] == "compute_shader":
             shaders = ledger.get("shaders", [])
-            if not shaders:
-                raise SizeLedgerError(f"{ledger_path.name}: compute_shader ledger must record offline shader")
+            if len(shaders) != 1 or shaders[0].get("shader_id") != "compute_fixture_cs":
+                raise SizeLedgerError(f"{ledger_path.name}: compute_shader ledger must record the exact offline shader")
             for sh in shaders:
                 ref_sh = shader_by_id.get(sh["shader_id"])
                 if not ref_sh:
                     raise SizeLedgerError(f"{ledger_path.name}: unknown shader_id '{sh['shader_id']}'")
-                if status == "verified" and ref_sh["offline_dxil_bytes"] is None:
-                    raise SizeLedgerError(
-                        f"{ledger_path.name}: verified compute ledger requires measured "
-                        "shaders/manifest.json offline_dxil_bytes"
-                    )
+                if status == "verified":
+                    dxil_bytes = ref_sh.get("offline_dxil_bytes")
+                    dxil_hash = ref_sh.get("offline_dxil_sha256")
+                    hlsl = (repo_root / "shaders" / "compute_fixture.hlsl").read_bytes()
+                    if (
+                        shader_manifest.get("verification_status") != "verified"
+                        or ref_sh.get("compiled_offline_with_dxc") is not True
+                        or type(dxil_bytes) is not int or dxil_bytes <= 0
+                        or not isinstance(dxil_hash, str) or len(dxil_hash) != 64
+                        or any(c not in "0123456789abcdef" for c in dxil_hash)
+                        or ref_sh.get("hlsl_sha256") != hashlib.sha256(hlsl).hexdigest()
+                        or ref_sh.get("hlsl_source_bytes") != len(hlsl)
+                        or sh.get("offline_dxil_bytes") != dxil_bytes
+                        or sh.get("embedded_in_executable_bytes") != dxil_bytes
+                        or type(sh.get("offline_dxil_bytes")) is not int
+                        or type(sh.get("embedded_in_executable_bytes")) is not int
+                    ):
+                        raise SizeLedgerError(f"{ledger_path.name}: incomplete or contradictory verified offline shader evidence")
                 if (
                     sh["offline_dxil_bytes"] is not None
                     and ref_sh["offline_dxil_bytes"] is not None

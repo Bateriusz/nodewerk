@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -294,6 +295,56 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
         assert by_fixture[fx]["clang_cl_lld_bytes"] is None
         assert by_fixture[fx]["msvc_ltcg_bytes"] is None
         assert by_fixture[fx]["identical_import_closure"] is False
+
+    # Private historical positive control, never relabelled as current evidence.
+    from schema_validator import ARTIFACT_SCHEMA_MAPPINGS
+    from size_ledger import main as ledger_main
+    from verify_nw01 import main as verify_main
+
+    private = tmp_path / "comparison"
+    for rel, schema in ARTIFACT_SCHEMA_MAPPINGS:
+        for path in (rel, schema):
+            dest = private / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO_ROOT / path, dest)
+    for folder in ("shaders", "fixtures"):
+        shutil.copytree(REPO_ROOT / folder, private / folder)
+    revision = "ca5a195b440340d4f51a3aa3f96e9880b7eb834f"
+    for path in [private / "benchmarks/toolchain-manifest.v1.json",
+                 *sorted((private / "benchmarks/ledgers").glob("*.json"))]:
+        path.write_bytes(subprocess.check_output(
+            ["git", "show", revision + ":" + path.relative_to(private).as_posix()], cwd=REPO_ROOT))
+    assert all(c["verification_status"] == "verified"
+               for c in generate_size_comparison_report(private)["fixture_comparisons"])
+    assert ledger_main(["--repo-root", str(private)]) == 0
+    assert verify_main(["--repo-root", str(private), "--mode", "ContractsOnly"]) == 0
+
+    compute = private / "benchmarks/ledgers/compute-fixture-msvc-ltcg-release.json"
+    alternative = private / "benchmarks/ledgers/compute-fixture-clang-cl-release.json"
+    shader_path = private / "shaders/manifest.json"
+    originals = {p: p.read_bytes() for p in (compute, alternative, shader_path)}
+
+    def reject(changes):
+        for p, mutate in changes:
+            doc = json.loads(originals[p])
+            mutate(doc)
+            p.write_text(json.dumps(doc), encoding="utf-8")
+        before = {p: p.read_bytes() for p in originals}
+        assert ledger_main(["--repo-root", str(private)]) == 1
+        assert verify_main(["--repo-root", str(private), "--mode", "ContractsOnly"]) == 1
+        assert {p: p.read_bytes() for p in originals} == before
+        for p, data in originals.items():
+            p.write_bytes(data)
+
+    reject([(compute, lambda d: d["distributed_components"][0].update(sha256=None))])
+    forbidden = lambda d: d["imports"].append(
+        {"dll_name": "dxcompiler.dll", "classification": "windows_inbox", "symbols": ["DxcCreateInstance"]})
+    reject([(compute, forbidden), (alternative, forbidden)])
+    for field in ("offline_dxil_bytes", "embedded_in_executable_bytes"):
+        for bad in (None, 0, 1749):
+            reject([(compute, lambda d: d["shaders"][0].update({field: bad}))])
+    reject([(shader_path, lambda d: d.update(verification_status="unverified"))])
+    reject([(shader_path, lambda d: d["shaders"][0].update(compiled_offline_with_dxc=False))])
 
     # Also test recording measured PE binaries into a copy of the ledgers and running comparison
     from schema_validator import validate_file_against_schema
