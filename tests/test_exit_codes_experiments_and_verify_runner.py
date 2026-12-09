@@ -2251,7 +2251,7 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
 
     monkeypatch.setattr(
         verify_module,
-        "generate_size_comparison_report",
+        "reconcile_legacy_size_comparison_report",
         lambda _root: {
             "fixture_comparisons": [
                 {"fixture_id": fixture_id, "verification_status": "verified"}

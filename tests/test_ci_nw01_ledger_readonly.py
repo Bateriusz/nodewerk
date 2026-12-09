@@ -11,7 +11,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from size_ledger import SizeLedgerError, _apply_selected_toolchain_pin, read_only_size_comparison_report
+from size_ledger import (
+    SizeLedgerError, _apply_selected_toolchain_pin,
+    generate_size_comparison_report, read_only_size_comparison_report,
+)
 
 
 @pytest.fixture
@@ -19,6 +22,10 @@ def repo(tmp_path):
     root = tmp_path / "repo"
     for folder in ("benchmarks", "schemas", "shaders"):
         shutil.copytree(ROOT / folder, root / folder)
+    for fixture_id in ("empty_player", "clear_present", "compute_shader"):
+        path = Path("fixtures") / fixture_id / "fixture.json"
+        (root / path.parent).mkdir(parents=True)
+        shutil.copyfile(ROOT / path, root / path)
     return root
 
 
@@ -28,7 +35,7 @@ MANIFEST = Path("benchmarks/toolchain-manifest.v1.json")
 
 def snapshot(repo):
     return {path.relative_to(repo): path.read_bytes()
-            for folder in ("benchmarks", "schemas", "shaders")
+            for folder in ("benchmarks", "schemas", "shaders", "fixtures")
             for path in (repo / folder).rglob("*") if path.is_file()}
 
 
@@ -44,21 +51,100 @@ def cli(repo, *args):
     )
 
 
+def standalone_cli(repo):
+    return subprocess.run(
+        [sys.executable, "-B", str(ROOT / "tools/size_ledger.py"), "--repo-root", str(repo)],
+        capture_output=True, text=True, timeout=30,
+    )
+
+
 def test_current_report_and_contracts_cli_leave_authority_unchanged(repo):
     before = snapshot(repo)
     report = read_only_size_comparison_report(repo)
+    assert generate_size_comparison_report(repo) == report
     assert report["selected_toolchain"] == report["smaller_verified_toolchain"] == "msvc-ltcg"
+    assert report["comparison_status"] == "verified" and report["ledgers_verified"] == 6
     assert report["selection_reconciled"] is False
     result = cli(repo)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["smaller_verified_toolchain"] == "msvc-ltcg"
-    standalone = subprocess.run(
-        [sys.executable, "-B", str(ROOT / "tools/size_ledger.py"), "--repo-root", str(repo)],
-        capture_output=True, text=True, timeout=30,
-    )
+    standalone = standalone_cli(repo)
     assert standalone.returncode == 0, standalone.stderr
     assert json.loads(standalone.stdout) == report
     assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("mutation,message", [
+    ("closure flag", "deployment_closure_identical"),
+    ("foreign import", "dxc"),
+    ("missing PE hash", "non-null size_bytes and sha256"),
+    ("wrong PE name", "canonical fixture executable"),
+    ("duplicate executable", "canonical fixture executable"),
+])
+def test_both_report_commands_reject_unqualified_fixture_evidence(repo, mutation, message):
+    path = repo / LEDGER
+    row = json.loads(path.read_bytes())
+    component = row["distributed_components"][0]
+    if mutation == "closure flag":
+        manifest_path = repo / MANIFEST
+        manifest = json.loads(manifest_path.read_bytes())
+        next(e for e in manifest["evaluated_toolchains"]
+             if e["toolchain_id"] == "msvc-ltcg")["deployment_closure_identical"] = False
+        write(manifest_path, manifest)
+    elif mutation == "foreign import":
+        row["imports"][0]["dll_name"] = "dxcompiler.dll"
+    elif mutation == "missing PE hash":
+        component["sha256"] = None
+    elif mutation == "wrong PE name":
+        component["name"] = "nw_clear_present_fixture.exe"
+    else:
+        # Preserve the measured sum so only the one-executable identity gate catches it.
+        component["size_bytes"] -= 1
+        row["distributed_components"].append(dict(component, size_bytes=1))
+    write(path, row)
+    before = snapshot(repo)
+    for run in (standalone_cli, cli):
+        result = run(repo)
+        assert result.returncode != 0 and message in result.stderr
+        assert not result.stdout
+        assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("unverified", [
+    ("msvc-ltcg",), ("clang-cl-lld",), ("msvc-ltcg", "clang-cl-lld"),
+])
+def test_both_report_commands_distinguish_eligible_selection_and_incomplete_coverage(repo, unverified):
+    path = repo / MANIFEST
+    manifest = json.loads(path.read_bytes())
+    for entry in manifest["evaluated_toolchains"]:
+        if entry["toolchain_id"] in unverified:
+            entry.update(verification_status="unverified", pdb_debugging_verified=False,
+                         deterministic_repro_verified=False, fixture_execution_verified=False)
+    write(path, manifest)
+    for ledger_path in (repo / "benchmarks" / "ledgers").glob("*.json"):
+        row = json.loads(ledger_path.read_bytes())
+        if row["toolchain_id"] in unverified:
+            row.update(verification_status="unverified",
+                       unverified_reason="Synthetic preserved measurements, not qualified.")
+            write(ledger_path, row)
+    before = snapshot(repo)
+    eligible = [tid for tid in ("clang-cl-lld", "msvc-ltcg") if tid not in unverified]
+    for run in (standalone_cli, cli):
+        result = run(repo)
+        if eligible == ["clang-cl-lld"]:
+            assert result.returncode != 0 and "only eligible" in result.stderr
+            assert "clang-cl-lld" in result.stderr and not result.stdout
+        else:
+            assert result.returncode == 0, result.stderr
+            report = json.loads(result.stdout)
+            assert report["comparison_status"] == "incomplete"
+            assert report["smaller_verified_toolchain"] is None
+            assert report["eligible_toolchains"] == eligible
+            assert report["ledgers_verified"] == 3 * len(eligible)
+            for pair in report.get("fixture_comparisons", []):
+                assert pair["verification_status"] == "unverified"
+                assert pair["smaller_toolchain"] is None
+        assert snapshot(repo) == before
 
 
 @pytest.mark.parametrize("field,value,message", [

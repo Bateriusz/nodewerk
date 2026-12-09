@@ -49,7 +49,11 @@ from offline_shader_pack import (
 )
 from schema_validator import validate_all_repository_artifacts, validate_file_against_schema
 # The original comparison entry point below is retained for legacy Full/physical capture.
-from size_ledger import generate_size_comparison_report, read_only_size_comparison_report, record_release_ledgers
+from size_ledger import (
+    read_only_size_comparison_report,
+    reconcile_legacy_size_comparison_report,
+    record_release_ledgers,
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -1595,7 +1599,7 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
             )
 
     try:
-        ledger_comparison = generate_size_comparison_report(repo_root)
+        ledger_comparison = reconcile_legacy_size_comparison_report(repo_root)
         for comp in ledger_comparison.get("fixture_comparisons", []):
             if comp.get("verification_status") != "verified":
                 unmet_requirements.append(
@@ -2533,7 +2537,7 @@ def run_full_mode(
 
     # 3. Dependency closure & size ledger checks
     dep_reports = verify_all_recorded_ledgers(repo_root)
-    ledger_comparison = generate_size_comparison_report(repo_root)
+    ledger_comparison = reconcile_legacy_size_comparison_report(repo_root)
     comparison_verified = (
         bool(ledger_comparison.get("fixture_comparisons"))
         and all(
@@ -2860,7 +2864,7 @@ def run_full_mode(
             "reason": "Pending post-recording dependency closure validation",
         }
         try:
-            ledger_comparison = generate_size_comparison_report(repo_root)
+            ledger_comparison = reconcile_legacy_size_comparison_report(repo_root)
             comparison_verified = (
                 bool(ledger_comparison.get("fixture_comparisons"))
                 and all(
@@ -3692,13 +3696,15 @@ def main(argv: list[str] | None = None) -> int:
             code, summary = run_build_checks_mode(args.repo_root)
         elif args.mode == "ContractsOnly":
             schema_res = validate_all_repository_artifacts(args.repo_root)
-            dep_res = verify_all_recorded_ledgers(args.repo_root)
             ledger_res = read_only_size_comparison_report(args.repo_root)
+            verify_all_recorded_ledgers(args.repo_root)
             code = 0
             summary = {
                 "mode": "ContractsOnly",
                 "schemas_validated": schema_res["validated_count"],
-                "ledgers_verified": len(dep_res),
+                "ledgers_verified": ledger_res["ledgers_verified"],
+                "comparison_status": ledger_res["comparison_status"],
+                "eligible_toolchains": ledger_res["eligible_toolchains"],
                 "selected_toolchain": ledger_res["selected_toolchain"],
                 "smaller_verified_toolchain": ledger_res["smaller_verified_toolchain"],
             }
