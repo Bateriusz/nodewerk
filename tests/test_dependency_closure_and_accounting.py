@@ -29,6 +29,64 @@ from size_ledger import (  # noqa: E402
 )
 
 
+def commit_synthetic_source(root: Path) -> str:
+    """Commit private test input pins; never use a fixture as production qualification."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+    if not (root / ".git").exists():
+        git("init", "-q")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "user.name", "NW Fixture")
+    git("add", "benchmarks/toolchain-manifest.v1.json")
+    git("commit", "-qm", "Synthetic source pins", "--allow-empty")
+    return git("rev-parse", "HEAD")
+
+
+def seed_synthetic_repro_reports(evidence: Path, revision: str, *, complete_alternatives=False) -> None:
+    """Test-only A/B records matching synthetic ledger components."""
+    import hashlib
+    from evidence_checks import REPRO_FILES, release_identity
+    manifest = json.loads((evidence / "toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    for toolchain, filename in REPRO_FILES.items():
+        ledgers = []
+        for path in sorted((evidence / "ledgers").glob("*.json")):
+            ledger = json.loads(path.read_text(encoding="utf-8"))
+            if ledger["toolchain_id"] != toolchain or ledger["build_profile"] != "release":
+                continue
+            if ledger["verification_status"] != "verified" and complete_alternatives:
+                ledger["verification_status"] = "verified"
+                ledger.pop("unverified_reason", None)
+                component = next(c for c in ledger["distributed_components"] if c["category"] == "executable")
+                component.update(sha256=hashlib.sha256((toolchain + ledger["fixture_id"]).encode()).hexdigest(),
+                                 size_bytes=2048)
+                ledger["total_distributed_bytes"] = 2048
+                path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+            if ledger["verification_status"] == "verified":
+                ledgers.append(ledger)
+        if not ledgers:
+            continue
+        assert len(ledgers) == 3
+        identity = {**release_identity(manifest, toolchain),
+                    "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+        report = {"schema_version": "1.0.0", "report_id": "nw01-" + toolchain + "-release-reproducibility-v1",
+                  "toolchain_manifest_ref": "benchmarks/toolchain-manifest.v1.json", "build_profile": "release",
+                  "directory_a": "synthetic-a", "directory_b": "synthetic-b",
+                  "source_commit": revision, "build_identity_a": identity, "build_identity_b": identity,
+                  "verification_status": "verified", "all_artifacts_match": True, "missing_files": [],
+                  "mismatch_investigation": {"mismatches_found": 0, "root_causes_investigated": [],
+                                              "remediation_applied": "Synthetic private test"},
+                  "unavailable_measurements": [], "artifacts": []}
+        for ledger in ledgers:
+            c = next(c for c in ledger["distributed_components"] if c["category"] == "executable")
+            report["artifacts"].append({"artifact_name": c["name"], "fixture_id": ledger["fixture_id"],
+                                        "sha256_a": c["sha256"], "sha256_b": c["sha256"],
+                                        "size_bytes_a": c["size_bytes"], "size_bytes_b": c["size_bytes"],
+                                        "hash_match": True})
+        target = evidence / "reproducibility" / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def build_synthetic_msf_pdb(
     guid: bytes = bytes(range(1, 17)),
     age: int = 1,

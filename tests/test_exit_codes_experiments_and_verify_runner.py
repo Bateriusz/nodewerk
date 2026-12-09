@@ -42,7 +42,7 @@ def failure_injection_process(command: list[str]) -> subprocess.CompletedProcess
 
 from test_dependency_closure_and_accounting import (  # noqa: E402
     build_synthetic_msf_pdb,
-    build_synthetic_pe64,
+    build_synthetic_pe64, commit_synthetic_source, seed_synthetic_repro_reports,
 )
 from test_offline_shader_and_compute_fixture import (  # noqa: E402
     _reset_repo_evidence,
@@ -432,6 +432,9 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
         json.dumps(sim_toolchain, indent=2) + "\n", encoding="utf-8"
     )
 
+    source_revision = commit_synthetic_source(sim_repo)
+    seed_synthetic_repro_reports(sim_repo / "benchmarks", source_revision)
+
     clean_sys32 = tmp_path / "System32"
     clean_sys32.mkdir()
     clean_env: dict[str, str] = {}
@@ -616,9 +619,10 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
             json.dumps(ledger, indent=2) + "\n", encoding="utf-8"
         )
 
+    shutil.copytree(sim_repo / "benchmarks/reproducibility", package_evidence / "reproducibility")
     package_manifest = {
         "schema_version": "1",
-        "source_commit": "synthetic-test-sha",
+        "source_commit": source_revision,
         "source_build_directory": "build/repro-clean-a",
         "toolchain": "clang-cl-lld",
         "purpose": "NW-01 CleanSystem physical Windows execution",
@@ -636,6 +640,7 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     )
 
     build_checks = {
+        "source_commit": source_revision,
         "concrete_failures": [],
         "checks": {
             "reproducibility_build": {"passed": True},
@@ -1025,6 +1030,13 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
                 (build_dir / name).write_bytes(payload)
         return subprocess.CompletedProcess(command, 0, "", "")
 
+    revision = "a" * 40
+    identity = {"toolchain_id": "clang-cl-lld", "compiler_version": "20.1.8",
+                "linker_version": "20.1.8", "windows_sdk_version": "10.0.26100.0",
+                "build_profile": "release", "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+    monkeypatch.setattr(verify_module, "source_head", lambda *_: revision)
+    monkeypatch.setattr(verify_module, "assert_checkout_inputs", lambda *_: None)
+    monkeypatch.setattr(verify_module, "_observe_release_build_identity", lambda *_: identity)
     monkeypatch.setattr(verify_module.subprocess, "run", fake_run)
 
     report_path = tmp_path / "release-build-reproducibility.json"
@@ -1045,6 +1057,8 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
     assert report["all_artifacts_match"] is True
     recorded = json.loads(report_path.read_text(encoding="utf-8"))
     assert recorded["verification_status"] == "verified"
+    assert recorded["source_commit"] == revision
+    assert recorded["build_identity_a"] == recorded["build_identity_b"] == identity
     assert all(a["hash_match"] is True for a in recorded["artifacts"])
 
 
@@ -1407,6 +1421,8 @@ def test_capture_benchmark_result_records_measured_metrics(
     toolchain_path.write_text(
         json.dumps(toolchain, indent=2) + "\n", encoding="utf-8"
     )
+    source_revision = commit_synthetic_source(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", source_revision)
     expected = load_compute_expected_output(repo)
     metrics = {
         "startup_time_ms": 12.5,
@@ -1660,7 +1676,27 @@ def test_artifact_provenance_rejects_unverified_release_ledgers(tmp_path: Path) 
         compute_fixture_bytes=sizes["compute_shader"],
     )
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
+    source_revision = commit_synthetic_source(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", source_revision)
     assert resolve_artifact_provenance(repo, bin_dir)["toolchain_id"] == "msvc-ltcg"
+
+    # A self-consistent but foreign source/tuple cannot authorize the same bytes.
+    repro = repo / "benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json"
+    original_report = repro.read_bytes()
+    for mutation in ("source", "compiler", "size", "duplicate"):
+        report = json.loads(original_report)
+        if mutation == "source":
+            report["source_commit"] = "f" * 40
+        elif mutation == "compiler":
+            report["build_identity_a"]["compiler_version"] = "0.0.0"
+            report["build_identity_b"]["compiler_version"] = "0.0.0"
+        elif mutation == "size":
+            report["artifacts"][0]["size_bytes_b"] += 1
+        else:
+            report["artifacts"][1] = report["artifacts"][0]
+        repro.write_text(json.dumps(report), encoding="utf-8")
+        assert resolve_artifact_provenance(repo, bin_dir)["toolchain_id"] is None
+    repro.write_bytes(original_report)
 
     for flag in (
         "fixture_execution_verified",
@@ -2314,6 +2350,8 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
         },
     )
 
+    source_revision = commit_synthetic_source(repo)
+    seed_synthetic_repro_reports(repo / "benchmarks", source_revision, complete_alternatives=True)
     evidence = check_evidence_completeness(repo)
     assert evidence["complete"] is True, evidence["unmet_requirements"]
 

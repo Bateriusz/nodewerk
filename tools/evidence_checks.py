@@ -64,7 +64,7 @@ MEASURED_PATH = re.compile(
 
 
 def _git(root, *args):
-    return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8").strip()
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8", stderr=subprocess.PIPE).strip()
 
 
 def source_head(root):
@@ -118,6 +118,15 @@ def assert_measured_source(root, measured, target):
         raise ValueError("Reproducibility source has changed build inputs")
     if immutable_pins(source_manifest(root, measured)) != immutable_pins(source_manifest(root, target)):
         raise ValueError("Measured source pins differ from target source pins")
+
+
+def assert_checkout_inputs(root, revision):
+    if source_head(root) != revision:
+        raise ValueError("Checked-out source revision changed")
+    changed = _git(root, "diff", "--name-only", revision).splitlines()
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard").splitlines()
+    if any(not MEASURED_PATH.fullmatch(path) for path in changed + untracked):
+        raise ValueError("Uncommitted authored build inputs cannot establish reproducibility")
 
 
 def release_identity(manifest, toolchain):
@@ -187,7 +196,7 @@ def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
         if (row.get("artifact_name") != FIXTURE_EXES[fixture] or row.get("hash_match") is not True or
             any(row.get("sha256_" + side) != c["sha256"] or row.get("size_bytes_" + side) != c["size_bytes"]
                 for side in ("a", "b"))):
-            raise ValueError("Reproducibility A/B bytes do not match verified release ledger")
+            raise ValueError("Stale reproducibility A/B bytes do not match verified release ledger")
 
 
 def read_json(path):
@@ -238,6 +247,15 @@ def _assert_package_records(root, read, ledgers):
     for toolchain, filename in REPRO_FILES.items():
         report = read("reproducibility/" + filename)
         assert_repro_binding(root, report, ledgers, source, toolchain, revision)
+    selected = verified_release_components(ledgers, source, package["toolchain"])
+    files = package.get("files", [])
+    by_name = {item["name"]: item for item in files}
+    if len(files) != len(FIXTURE_EXES) or set(by_name) != set(FIXTURE_EXES.values()):
+        raise ValueError("Package fixture list is incomplete or duplicated")
+    for fixture, name in FIXTURE_EXES.items():
+        c = selected[fixture]
+        if by_name[name].get("sha256") != c["sha256"] or by_name[name].get("bytes") != c["size_bytes"]:
+            raise ValueError("Package executable does not match verified A/B ledger")
 
 
 def main():

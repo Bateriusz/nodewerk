@@ -385,7 +385,7 @@ def seed_historical_verified_fixture(target: Path, *, extra_paths: tuple[str, ..
     paths = subprocess.check_output(
         ["git", "ls-tree", "-r", "--name-only", revision, "--",
          "benchmarks/ledgers", "benchmarks/hardware", "benchmarks/clean-system",
-         "benchmarks/toolchain-manifest.v1.json", *extra_paths], cwd=ROOT, text=True,
+         "benchmarks/toolchain-manifest.v1.json", "benchmarks/reproducibility", *extra_paths], cwd=ROOT, text=True,
     ).splitlines()
     for path in paths:
         if path.endswith(".json"):
@@ -1268,6 +1268,13 @@ def test_prepare_evidence_commit_guardrails_and_optional_new_commit(tmp_path: Pa
     assert "not verified" in (proc.stdout + proc.stderr)
     assert git_run(pending_repo, "diff", "--cached", "--name-only").stdout.strip() == ""
 
+    git_run(pending_repo, "checkout", "--", "benchmarks/hardware/rtx-4060-baseline.json")
+    seed_historical_verified_fixture(pending_repo)
+    proc = run_pwsh_script(script, "-RepoRoot", pending_repo)
+    assert proc.returncode != 0
+    assert "committed source-owned toolchain pins" in (proc.stdout + proc.stderr)
+    assert git_run(pending_repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+
     # Retain all former verified/stale, staging and commit controls on their
     # original coherent private fixture, including the old evidence index.
     repo = init_git_repo(tmp_path / "repo with spaces")
@@ -1527,6 +1534,8 @@ def test_clean_system_package_records_checkout_provenance_and_rejects_stale_inpu
                     deployment_closure_identical=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     head = commit_all(repo)
+    from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
+    seed_synthetic_repro_reports(repo / "benchmarks", head, complete_alternatives=True)
 
     summary = tmp_path / "full-summary.json"
     summary.write_text(

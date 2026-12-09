@@ -40,7 +40,7 @@ from dependency_check import (
 )
 from evidence_checks import (
     desktop_cpu_model_matches, assert_source_pins, source_head, source_manifest,
-    assert_evidence_tree, assert_measured_source, assert_repro_binding, read_ledgers,
+    assert_evidence_tree, assert_measured_source, assert_checkout_inputs,
     release_identity, verified_release_components,
 )
 from offline_shader_pack import (
@@ -833,7 +833,8 @@ def _observe_release_build_identity(repo_root: Path, directory: Path, toolchain:
 
 
 def _bind_release_report(repo_root, report, report_path, revision, identities):
-    if source_head(repo_root) != revision or len(identities) != 2 or identities[0] != identities[1]:
+    assert_checkout_inputs(repo_root, revision)
+    if len(identities) != 2 or identities[0] != identities[1]:
         raise ValueError("Source or tool identity changed across independent release builds")
     report.update(source_commit=revision, build_identity_a=identities[0], build_identity_b=identities[1])
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -886,6 +887,8 @@ def build_and_compare_two_clean_directories(
 
     revision = source_head(repo_root) if enforce_pinned_toolchain else None
     identities = []
+    if revision is not None:
+        assert_checkout_inputs(repo_root, revision)
     for d in (out_dir_a, out_dir_b):
         if d.exists():
             shutil.rmtree(d)
@@ -1044,6 +1047,8 @@ def build_and_compare_two_msvc_clean_directories(
 
     revision = source_head(repo_root) if enforce_pinned_toolchain else None
     identities = []
+    if revision is not None:
+        assert_checkout_inputs(repo_root, revision)
     for d in (out_dir_a, out_dir_b):
         if d.exists():
             shutil.rmtree(d)
