@@ -58,6 +58,93 @@ def bound_file(root, revision, name):
         root, "cat-file", "--filters", revision + ":" + name), "checkout." + name)
 
 
+def directory(path):
+    st = path.lstat()
+    return stat.S_ISDIR(st.st_mode) and not (
+        getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def check_directory_chain(path):
+    path = path.absolute()
+    need(all(directory(p) for p in (*reversed(path.parents), path)),
+         "stage.directory_chain")
+
+
+def entries(root, *args):
+    raw = git(root, "ls-tree", "-z", *args)
+    result = {}
+    need(not raw or raw.endswith(b"\0"), "source.tree_encoding")
+    for item in raw.split(b"\0")[:-1]:
+        meta, name = item.decode("utf-8").split("\t", 1)
+        mode, kind, oid = meta.split()
+        need(mode == "100644" and kind == "blob" and SHA.fullmatch(oid)
+             and name not in result, "source.tree_entry")
+        result[name] = oid
+    return result
+
+
+def build_inputs(root, revision, head):
+    need(git(root, "rev-parse", revision + ":" + NATIVE).decode().strip() == TREE
+         and git(root, "rev-parse", head + ":" + NATIVE).decode().strip() == TREE,
+         "source.native_tree")
+    native = entries(root, TREE)
+    need(len(native) == 5 and all(Path(name).name == name and "/" not in name
+                                  and "\\" not in name for name in native),
+         "source.native_inventory")
+    manifest = entries(root, revision, "--", MANIFEST)
+    need(set(manifest) == {MANIFEST} and manifest == entries(root, head, "--", MANIFEST),
+         "source.manifest_blob")
+    return {**{NATIVE + "/" + name: oid for name, oid in native.items()}, **manifest}
+
+
+def blob_id(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
+
+
+def validate_inputs(inputs):
+    need(type(inputs) is dict and len(inputs) == 6 and MANIFEST in inputs,
+         "stage.input_inventory")
+    native_names = {"CMakeLists.txt", "README.md", "check_job.cpp",
+                    "private_job.cpp", "private_job.hpp"}
+    need(set(inputs) == {MANIFEST, *(NATIVE + "/" + name for name in native_names)}
+         and all(type(oid) is str and SHA.fullmatch(oid) for oid in inputs.values()),
+         "stage.input_inventory")
+
+
+def verify_stage(stage, inputs):
+    validate_inputs(inputs)
+    dirs = {stage}
+    for name in inputs:
+        path = stage / name
+        need(path.parent == stage / "benchmarks" if name == MANIFEST
+             else path.parent == stage / NATIVE, "stage.input_path")
+        dirs.update(p for p in path.parents if p == stage or stage in p.parents)
+    for d in dirs:
+        check_directory_chain(d)
+    actual = {p.relative_to(stage).as_posix() for d in dirs for p in d.iterdir()}
+    expected = set(inputs) | {d.relative_to(stage).as_posix() for d in dirs if d != stage}
+    need(actual == expected, "stage.inventory")
+    for name, oid in inputs.items():
+        path = stage / name
+        need(regular(path) and blob_id(path.read_bytes()) == oid, "stage.blob." + name)
+    return dict(inputs)
+
+
+def stage_inputs(root, stage, inputs):
+    validate_inputs(inputs)
+    check_directory_chain(stage.parent)
+    stage.mkdir()  # No existing source root can be admitted.
+    for name, oid in inputs.items():
+        path = stage / name
+        data = git(root, "cat-file", "blob", oid)
+        need(blob_id(data) == oid, "source.git_blob")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        check_directory_chain(path.parent)
+        with path.open("xb") as stream:
+            stream.write(data)
+    return verify_stage(stage, inputs)
+
+
 def source(root, event, env, plan):
     pr = event["pull_request"]
     need(env["GITHUB_ACTIONS"] == "true" and env["GITHUB_EVENT_NAME"] == "pull_request"
@@ -83,10 +170,9 @@ def source(root, event, env, plan):
          == [revision, base, head] and
          git(root, "rev-parse", "HEAD^{tree}").decode().strip() == plan["tree"],
          "source.checkout")
-    need(git(root, "rev-parse", revision + ":" + NATIVE).decode().strip() == TREE and
-         git(root, "rev-parse", head + ":" + NATIVE).decode().strip() == TREE,
-         "source.native_tree")
-    expected = set(git(root, "ls-tree", "-z", "--name-only", TREE).decode().rstrip("\0").split("\0"))
+    inputs = build_inputs(root, revision, head)
+    check_directory_chain(root / NATIVE)
+    expected = {Path(name).name for name in inputs if name != MANIFEST}
     need({p.name for p in (root / NATIVE).iterdir()} == expected, "source.extra_file")
     for name in sorted(expected):
         bound_file(root, revision, NATIVE + "/" + name)
@@ -97,40 +183,53 @@ def source(root, event, env, plan):
              "source.candidate_blob:" + name)
         bound_file(root, revision, name)
         blobs[name] = current
-    bound_file(root, revision, MANIFEST)
+    # The mutable NW-01 workspace manifest is neither a source nor an attestation.
     need(all(re.fullmatch(r"[1-9][0-9]{0,19}", env[k])
              for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")), "source.run")
     return dict(revision=revision, tree=plan["tree"], base=base, head=head, plan=plan["id"],
-                native_tree=TREE, candidate_blobs=blobs, run=env["GITHUB_RUN_ID"],
+                native_tree=TREE, candidate_blobs=blobs, input_blobs=inputs,
+                manifest_blob=inputs[MANIFEST], run=env["GITHUB_RUN_ID"],
                 attempt=env["GITHUB_RUN_ATTEMPT"], job=JOB)
 
 
+def before(deadline, stage):
+    need(time.monotonic() < deadline, stage + ".timeout")
+
+
 def command(args, stage, cwd, *, timeout=100, limit=1024*1024, require_zero=True):
-    # Retain no raw build paths/logs. Read the short bounded result only after
-    # exit. File-backed separate streams avoid deadlock on Windows pipe buffers.
+    # The absolute budget starts before capture creation and process spawn.
+    # A terminal observation or capture/closure at the boundary is not a pass.
+    deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        before(deadline, stage)
         with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                               cwd=cwd) as child:
-            deadline = time.monotonic() + timeout
             try:
+                before(deadline, stage)
                 while child.poll() is None:
-                    need(time.monotonic() < deadline, stage + ".timeout")
+                    before(deadline, stage)
                     need(all(os.fstat(f.fileno()).st_size <= limit for f in (out, err)),
                          stage + ".output_limit")
                     time.sleep(.025)
+                before(deadline, stage)
             finally:
                 if child.poll() is None:
                     child.kill()
                     child.wait()
+            code = child.returncode
+        before(deadline, stage)
         for stream in (out, err):
             need(os.fstat(stream.fileno()).st_size <= limit, stage + ".output_limit")
             stream.seek(0)
         stdout, stderr = out.read(limit + 1), err.read(limit + 1)
-        if require_zero and child.returncode != 0:
-            codes = sorted(set(re.findall(rb"\b(?:C|LNK|MSB)[0-9]{4}\b", stdout+stderr)))
-            raise Rejected(f"{stage}.exit={child.returncode};codes="
-                           + ",".join(c.decode() for c in codes[:5]))
-        return child.returncode, stdout, stderr
+        need(len(stdout) <= limit and len(stderr) <= limit, stage + ".output_limit")
+        before(deadline, stage)
+    before(deadline, stage)
+    if require_zero and code != 0:
+        codes = sorted(set(re.findall(rb"\b(?:C|LNK|MSB)[0-9]{4}\b", stdout+stderr)))
+        raise Rejected(f"{stage}.exit={code};codes="
+                       + ",".join(c.decode() for c in codes[:5]))
+    return code, stdout, stderr
 
 
 def tools_for(root):
@@ -221,14 +320,30 @@ def main():
     rec = source(root, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes()), env,
                  json.loads(env["PLAN"]))
     started = time.monotonic()
-    tools, rec["toolchain"] = tools_for(root)
     with tempfile.TemporaryDirectory(prefix="nw160-", dir=env["RUNNER_TEMP"]) as tmp:
-        a, b = (build_one(root, Path(tmp) / tag, tools) for tag in ("A", "B"))
+        work = Path(tmp)
+        stage = work / "source"
+        stage_inputs(root, stage, rec["input_blobs"])
+        outputs, build_receipts = [], {}
+        for tag in ("A", "B"):
+            # Recheck source and effective pinned tools independently per build.
+            identities = verify_stage(stage, rec["input_blobs"])
+            tools, versions = tools_for(stage)
+            verify_stage(stage, rec["input_blobs"])
+            outputs.append(build_one(stage, work / tag, tools))
+            verify_stage(stage, rec["input_blobs"])
+            build_receipts[tag] = dict(input_blobs=identities, toolchain=versions)
+        need(build_receipts["A"] == build_receipts["B"], "build.identity_mismatch")
+        rec["builds"] = build_receipts
+        rec["toolchain"] = build_receipts["A"]["toolchain"]
+        a, b = outputs
         rec["primary"], rec["independent"] = pair(a, b)
         need(pe(a) == rec["primary"], "pe.changed_before_launch")
+        check_deadline = time.monotonic() + 30
         code, out, err = command([a], "check", a.parent, timeout=30, limit=CAPTURE_LIMIT,
                                  require_zero=False)
         verify_result(code, out, err)
+        before(check_deadline, "check")
     rec.update(exit=code, stdout=MARKER.decode(), stderr_bytes=len(err),
                operation="childless_job_kernel_controls", elapsed_s=round(time.monotonic()-started,3))
     print("NW160_N3W_RECEIPT=" + json.dumps(rec, sort_keys=True, separators=(",", ":")))

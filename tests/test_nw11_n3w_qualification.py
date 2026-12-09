@@ -1,11 +1,13 @@
 """Portable controls for the same helper invoked by the temporary Windows CI step."""
 import copy
 import importlib.util
+import json
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +137,91 @@ class SourceTest(unittest.TestCase):
                     obj.clear(); obj.update(saved)
 
 
+    def test_workspace_peer_outputs_never_supply_build_inputs(self):
+        manifest = self.root / q.MANIFEST
+        original = q.git(self.root, "cat-file", "blob", self.merge + ":" + q.MANIFEST)
+        peer_dir = self.root / "fixture-nw01-output"
+        peer_dir.mkdir()
+        peer = [peer_dir / "BuildChecks.json"] + [
+            peer_dir / (owner + "-" + role + ".json")
+            for owner in ("clang", "msvc") for role in ("empty", "clear", "compute")]
+        trapped = {manifest, *peer}
+        actual_open = Path.open
+
+        def guarded_open(path, *args, **kwargs):
+            if path in trapped:
+                raise AssertionError("mutable peer path was read or written")
+            return actual_open(path, *args, **kwargs)
+
+        identities = None
+        for mode in ("stock-measured", "same-source-stale-attempt", "substituted", "absent"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as work:
+                for p in trapped:
+                    if p.exists():
+                        p.unlink()
+                if mode != "absent":
+                    data = json.loads(original)
+                    data["fixture_measurement"] = mode
+                    if mode == "substituted":
+                        data["selected_toolchain"]["compiler_version"] = "0.0.0"
+                    manifest.write_text(json.dumps(data), encoding="utf-8")
+                    for p in peer:
+                        p.write_text(json.dumps({"mode": mode, "source": self.merge,
+                                                 "attempt": 1 if "stale" in mode else 2}),
+                                     encoding="utf-8")
+                prior = {p: p.read_bytes() if p.exists() else None for p in trapped}
+                with mock.patch.object(Path, "open", guarded_open):
+                    receipt = self.check()
+                    stage = Path(work) / "source"
+                    found = q.stage_inputs(self.root, stage, receipt["input_blobs"])
+                    self.assertEqual(found, q.verify_stage(stage, receipt["input_blobs"]))
+                    self.assertEqual((stage / q.MANIFEST).read_bytes(), original)
+                    self.assertEqual(receipt["manifest_blob"], q.blob_id(original))
+                if identities is None:
+                    identities = found
+                self.assertEqual(identities, found)
+                self.assertEqual(prior, {p: p.read_bytes() if p.exists() else None for p in trapped})
+
+    def test_committed_manifest_must_match_head(self):
+        with (self.root / q.MANIFEST).open("ab") as stream:
+            stream.write(b"\n ")
+        self.new_merge()
+        with self.assertRaisesRegex(q.Rejected, "manifest_blob"):
+            self.check()
+
+    def test_stage_rejects_unadmitted_path_before_creation(self):
+        receipt = self.check()
+        bad = dict(receipt["input_blobs"])
+        oid = bad.pop(q.NATIVE + "/README.md")
+        bad[q.NATIVE + "/../README.md"] = oid
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work) / "source"
+            with self.assertRaisesRegex(q.Rejected, "input_inventory"):
+                q.stage_inputs(self.root, stage, bad)
+            self.assertFalse(stage.exists())
+
+    def test_staged_mutations_between_configures_refuse(self):
+        receipt = self.check()
+        with tempfile.TemporaryDirectory() as work:
+            for mode in ("manifest", "native", "extra", "directory"):
+                with self.subTest(mode=mode):
+                    stage = Path(work) / mode
+                    q.stage_inputs(self.root, stage, receipt["input_blobs"])
+                    q.verify_stage(stage, receipt["input_blobs"])  # first configure admission
+                    if mode == "extra":
+                        (stage / q.NATIVE / "unexpected.txt").write_text("x")
+                    elif mode == "directory":
+                        path = stage / q.NATIVE / "README.md"
+                        path.unlink()
+                        path.mkdir()
+                    else:
+                        path = stage / (q.MANIFEST if mode == "manifest"
+                                        else q.NATIVE + "/private_job.hpp")
+                        path.write_bytes(b"changed")
+                    with self.assertRaises(q.Rejected):
+                        q.verify_stage(stage, receipt["input_blobs"])  # second configure refuses
+
+
 class ExecutionControls(unittest.TestCase):
     def test_marker_and_exit_independent(self):
         for end in (b"\n",b"\r\n"):
@@ -173,6 +260,62 @@ class ExecutionControls(unittest.TestCase):
                     ("deadline","import time;time.sleep(3)",.08,4096,"timeout")]:
                 with self.subTest(stage=stage),self.assertRaisesRegex(q.Rejected,reason):
                     q.command([sys.executable,"-I","-c",script],stage,d,timeout=timeout,limit=cap)
+
+    def test_strict_monotonic_terminal_boundary(self):
+        for elapsed, accepted in ((29.999999999, True), (30.0, False), (31.0, False)):
+            with self.subTest(elapsed=elapsed):
+                with mock.patch.object(q.time, "monotonic", return_value=elapsed):
+                    if accepted:
+                        q.before(30.0, "check")
+                    else:
+                        with self.assertRaisesRegex(q.Rejected, "check.timeout"):
+                            q.before(30.0, "check")
+
+    def test_deadline_starts_before_spawn_and_covers_closure(self):
+        now = [0.0]
+        real_temp = q.tempfile.TemporaryFile
+
+        class Peer:
+            returncode = 0
+
+            def __init__(self, args, **kwargs):
+                kwargs["stdout"].write(q.MARKER + b"\n")
+                kwargs["stdout"].flush()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                pass
+
+            def poll(self):
+                return 0
+
+        class LateClose:
+            def __init__(self):
+                self.stream = real_temp()
+
+            def __enter__(self):
+                return self.stream
+
+            def __exit__(self, *exc):
+                self.stream.close()
+                now[0] = 30.0
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(
+                q.time, "monotonic", side_effect=lambda: now[0]):
+            with mock.patch.object(q.subprocess, "Popen", side_effect=AssertionError("spawned")):
+                def late_create():
+                    now[0] = 30.0
+                    return real_temp()
+                with mock.patch.object(q.tempfile, "TemporaryFile", side_effect=late_create):
+                    with self.assertRaisesRegex(q.Rejected, "check.timeout"):
+                        q.command(["controlled"], "check", work, timeout=30)
+            now[0] = 0.0
+            with mock.patch.object(q.subprocess, "Popen", Peer), mock.patch.object(
+                    q.tempfile, "TemporaryFile", side_effect=LateClose):
+                with self.assertRaisesRegex(q.Rejected, "check.timeout"):
+                    q.command(["controlled"], "check", work, timeout=30)
 
     def test_cache_compiler_linker_ninja_and_cmake_are_verified(self):
         with tempfile.TemporaryDirectory() as d:
