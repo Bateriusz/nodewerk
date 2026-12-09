@@ -140,7 +140,8 @@ def release_identity(manifest, toolchain):
     }
 
 
-def verified_release_components(ledgers, source, toolchain):
+def _release_components(ledgers, source, toolchain, status):
+    """Select rows with precisely the requested evidence state; never promote them."""
     pin = release_identity(source, toolchain)
     found = {}
     seen = set()
@@ -151,7 +152,7 @@ def verified_release_components(ledgers, source, toolchain):
         if fixture not in FIXTURE_EXES or fixture in seen:
             raise ValueError("Duplicate or unknown release ledger fixture")
         seen.add(fixture)
-        if ledger.get("verification_status") != "verified":
+        if ledger.get("verification_status") != status:
             continue
         if any(ledger.get(k) != pin[k] for k in ("compiler_version", "linker_version")):
             raise ValueError("Release ledger does not match source-owned compiler/linker pins")
@@ -165,6 +166,10 @@ def verified_release_components(ledgers, source, toolchain):
             raise ValueError("Release ledger has invalid executable identity")
         found[fixture] = c
     return found
+
+
+def verified_release_components(ledgers, source, toolchain):
+    return _release_components(ledgers, source, toolchain, "verified")
 
 
 def source_llvm_member_hashes(root, revision):
@@ -189,7 +194,7 @@ def assert_llvm_member_hashes(root, revision, identity):
         raise ValueError("LLVM member digest differs from source-owned publisher pins")
 
 
-def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
+def _assert_repro_identity(root, report, source, toolchain, revision):
     if report.get("verification_status") != "verified" or report.get("all_artifacts_match") is not True:
         raise ValueError("Reproducibility report is not verified")
     if report.get("build_profile") != "release" or report.get("missing_files"):
@@ -206,10 +211,12 @@ def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
                 raise ValueError("Reproducibility A/B tool binary hash missing")
         if toolchain == "clang-cl-lld":
             assert_llvm_member_hashes(root, report["source_commit"], a)
-    components = verified_release_components(ledgers, source, toolchain)
+
+
+def _assert_repro_artifacts(report, components, *, measured=False):
     rows = report.get("artifacts", [])
     if set(components) != set(FIXTURE_EXES) or len(rows) != len(FIXTURE_EXES):
-        raise ValueError("Reproducibility lacks complete verified release ledgers")
+        raise ValueError("Reproducibility lacks complete " + ("measured" if measured else "verified") + " release ledgers")
     seen = set()
     for row in rows:
         fixture = row.get("fixture_id")
@@ -220,7 +227,27 @@ def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
         if (row.get("artifact_name") != FIXTURE_EXES[fixture] or row.get("hash_match") is not True or
             any(row.get("sha256_" + side) != c["sha256"] or row.get("size_bytes_" + side) != c["size_bytes"]
                 for side in ("a", "b"))):
-            raise ValueError("Stale reproducibility A/B bytes do not match verified release ledger")
+            raise ValueError("Stale reproducibility A/B bytes do not match " + ("measured" if measured else "verified") + " release ledger")
+
+
+def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
+    _assert_repro_identity(root, report, source, toolchain, revision)
+    _assert_repro_artifacts(report, verified_release_components(ledgers, source, toolchain))
+
+
+def measured_release_components(root, report, ledgers, source, toolchain, revision):
+    """Admit hosted *measurements* for physical handoff, never certified ledgers.
+
+    The exact current source and both real build identities are mandatory.
+    The returned components are only byte identities, not evidence of execution.
+    Existing verified admission and Full/legacy delivery remain unchanged.
+    """
+    if source.get("manifest_version") == "1.0.0" or report.get("source_commit") != revision:
+        raise ValueError("Physical handoff requires current exact-source A/B measurements")
+    _assert_repro_identity(root, report, source, toolchain, revision)
+    components = _release_components(ledgers, source, toolchain, "unverified")
+    _assert_repro_artifacts(report, components, measured=True)
+    return components
 
 
 def read_json(path):

@@ -2885,6 +2885,18 @@ jobs:
         $nodes = @(Get-Content ci/native-harness-nodes.txt)
         python -m pytest -v @nodes
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Test NW-51 launcher on Windows PowerShell 5.1
+      shell: pwsh
+      run: |
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/nw01/run-nw51.ps1 -SelfTest
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
       run: |
@@ -2905,6 +2917,44 @@ jobs:
           benchmarks/toolchain-manifest.v1.json
         if-no-files-found: warn
       if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Stage exact NW-51 measured physical inputs
+      shell: pwsh
+      run: |
+        python -I -B tools/nw01/nw51_bundle.py stage --root . --bundle "$env:RUNNER_TEMP/nw51-qualification" --hosted "$env:RUNNER_TEMP"
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Verify sealed NW-51 bundle with its Python runtime and PS5.1 launcher
+      shell: pwsh
+      run: |
+        powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP/nw51-qualification/run-nw51.ps1" -VerifyBundle
+        exit $LASTEXITCODE
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Upload NW-51 exact-source physical qualification bundle
+      uses: actions/upload-artifact@v4
+      with:
+        name: nw51-qualification-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw51-qualification/
+        if-no-files-found: error
+        retention-days: 7
+      if: >-
+        fromJSON(needs.plan.outputs.plan).groups.core &&
+        github.event_name == 'pull_request' && github.repository == 'Bateriusz/nodewerk' &&
+        github.event.pull_request.number == 169 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
+        github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
     - name: Upload exact production audio inputs for desktop validation
       uses: actions/upload-artifact@v4
       with:

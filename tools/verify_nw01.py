@@ -2177,6 +2177,7 @@ def capture_benchmark_result(
     evidence_dir: Path | None = None,
     output_path: Path | None = None,
     timeout_seconds: int = 120,
+    validation_output_path: Path | None = None,
 ) -> dict[str, Any]:
     """Execute fixtures and record measured benchmark/hardware metrics against the schema.
 
@@ -2193,6 +2194,8 @@ def capture_benchmark_result(
     validation = execute_release_fixture_validation(
         repo_root, binary_dir, timeout_seconds=timeout_seconds
     )
+    if validation_output_path is not None:
+        validation_output_path.write_text(json.dumps(validation, indent=2) + "\n", encoding="utf-8")
     runs_by_fixture = {run["fixture_id"]: run for run in validation["fixture_runs"]}
 
     adapter_evidence = reconcile_fixture_adapter_descriptions(
@@ -3138,6 +3141,8 @@ def run_clean_system_mode(
     system32_dir: Path | None = None,
     system_environment: dict[str, str] | None = None,
     executor: Callable[[Path, str], int | tuple[int, str]] | None = None,
+    timeout_seconds: int | None = None,
+    raw_output_dir: Path | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Execute Mode=CleanSystem validation on a target machine without developer SDKs and record the report."""
     clean_report_path = repo_root / "benchmarks" / "clean-system" / "clean-system-validation.json"
@@ -3305,10 +3310,24 @@ def run_clean_system_mode(
             else:
                 ret_code = int(result)
         else:
-            proc = subprocess.run(run_args, capture_output=True, text=True)
-            ret_code = proc.returncode
-            stdout = proc.stdout
-            stderr = proc.stderr
+            try:
+                # The handoff supplies a deadline; other callers retain their
+                # existing behaviour. A timeout is a failed observation.
+                kwargs = {"timeout": timeout_seconds} if timeout_seconds is not None else {}
+                proc = subprocess.run(run_args, capture_output=True, text=True, **kwargs)
+                ret_code = proc.returncode
+                stdout = proc.stdout
+                stderr = proc.stderr
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                if timeout_seconds is None:
+                    raise
+                ret_code = None
+                stdout = ""
+                stderr = str(exc)
+        if raw_output_dir is not None:
+            raw_output_dir.mkdir(parents=True, exist_ok=True)
+            (raw_output_dir / (fixture_id + ".stdout.txt")).write_text(stdout, encoding="utf-8", newline="\n")
+            (raw_output_dir / (fixture_id + ".stderr.txt")).write_text(stderr, encoding="utf-8", newline="\n")
         fixture_stdout[fixture_id] = stdout
 
         passed = ret_code == 0
