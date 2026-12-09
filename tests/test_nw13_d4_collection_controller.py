@@ -9,7 +9,9 @@ import tempfile
 import time
 import unittest
 
-from tools.nw13.native_observer.collection_controller import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+from nw13.native_observer.collection_controller import (
     ADAPTER_FIELDS, FRAME_BYTES, MAX_U64, TICKS, FixtureCopy, FixtureCopyBytes,
     FixtureRetirement, FixtureWorkspace, Refused, collect_fixture,
 )
