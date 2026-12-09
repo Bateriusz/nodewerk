@@ -154,6 +154,35 @@ class DescriptorTest(unittest.TestCase):
                               self.heap._replace(increment=0), self.heap._replace(capacity=5),
                               self.heap._replace(flags="NONE"), self.heap._replace(success=1))
 
+    def test_descriptor_stride_uint_bounds_are_independent_of_handle_arithmetic(self):
+        # Rebuild every observed handle from its original cell: a mismatched
+        # address must not be the reason we reject an unrepresentable stride.
+        def relocate(stride):
+            old = self.heap
+            new = old._replace(cpu=1 << 35, gpu=1 << 40, increment=stride)
+            relocated = []
+            for event in self.events:
+                if type(event) is d.HeapCreated:
+                    event = new
+                elif type(event) is d.Write:
+                    cell, rem = divmod(event.cpu - old.cpu, old.increment)
+                    self.assertEqual(rem, 0)
+                    event = event._replace(cpu=new.cpu + cell * stride)
+                elif type(event) is d.BindTable:
+                    cell, rem = divmod(event.gpu - old.gpu, old.increment)
+                    self.assertEqual(rem, 0)
+                    event = event._replace(gpu=new.gpu + cell * stride)
+                relocated.append(event)
+            return tuple(relocated)
+
+        for stride in (1, 64, (1 << 32) - 1):
+            with self.subTest(stride=stride):
+                self.assertIs(self.verify(relocate(stride)), d.Result.OFFLINE_DESCRIPTOR_LINEAGE_MATCH)
+        # Exact boundary, with ample headroom in both 64-bit handle ranges.
+        for stride in (1 << 32, (1 << 32) + 1):
+            with self.subTest(stride=stride):
+                self.assertIs(self.verify(relocate(stride)), d.Result.INVALID_DESCRIPTOR)
+
     def test_registrations_backings_and_effective_gpu_table(self):
         r = self.creations[17]
         self.refuse_replacing(r, r._replace(result=r.result._replace(backing=self.regs[16].backing)),

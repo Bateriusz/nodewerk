@@ -150,7 +150,8 @@ def _object(obj, scope):
 def _valid_heap(h, scope):
     return (type(h) is HeapCreated and _object(h.object, scope) and h.success is True
             and _same((h.kind, h.flags, h.capacity), ("CBV_SRV_UAV", "SHADER_VISIBLE", _CAPACITY))
-            and all(_positive(x) for x in (h.increment, h.cpu, h.gpu))
+            and _uint(h.increment, (1 << 32) - 1) and h.increment > 0
+            and _positive(h.cpu) and _positive(h.gpu)
             and all(_CAPACITY - 1 <= (_MAX - base) // h.increment for base in (h.cpu, h.gpu)))
 
 
