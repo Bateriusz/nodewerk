@@ -1,6 +1,6 @@
 """NW-51 D3.1: inert, verifier-local diagnostic status model; no real lease."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, fields
 from enum import Enum
 import json
 import re
@@ -34,12 +34,15 @@ class ExpectedPilot:
     operation_token: str
 
     def record(self):
-        origin = asdict(self)
-        for name, value in origin.items():
+        origin = {}
+        for seed in fields(ExpectedPilot):
+            name = seed.name
+            value = getattr(self, name)
             size = 40 if name in ("source", "tree") else 64
             if type(value) is not str or re.fullmatch(r"[0-9a-f]{%d}" % size, value) is None:
                 raise ValueError(f"invalid expected identity: {name}")
-        if self.helper_config_sha256 == self.film_config_sha256:
+            origin[name] = value
+        if origin["helper_config_sha256"] == origin["film_config_sha256"]:
             raise ValueError("helper and film must have distinct configurations")
 
         def role(audio, configuration):
@@ -55,8 +58,8 @@ class ExpectedPilot:
             "profile": "1080p",
             "operation": "model-helper-then-film",
             "origin": origin,
-            "roles": {"helper": role("OFF", self.helper_config_sha256),
-                      "film": role("ON", self.film_config_sha256)},
+            "roles": {"helper": role("OFF", origin["helper_config_sha256"]),
+                      "film": role("ON", origin["film_config_sha256"])},
         }
 
 

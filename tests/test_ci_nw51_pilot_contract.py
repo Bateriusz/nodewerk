@@ -101,3 +101,22 @@ class PilotContractTests(unittest.TestCase):
             PilotVerifier(self.expected.record())
         with self.assertRaisesRegex(ValueError, "source"):
             PilotVerifier(replace(self.expected, source="latest"))
+
+    def test_seed_fields_reject_objects_without_copy_or_equality_hooks(self):
+        for name in ("source", "helper_config_sha256", "film_config_sha256"):
+            with self.subTest(name=name):
+                callbacks = []
+                valid = getattr(self.expected, name)
+
+                class Trap:
+                    def __deepcopy__(self, _memo):
+                        callbacks.append("deepcopy")
+                        return valid
+
+                    def __eq__(self, _other):
+                        callbacks.append("equality")
+                        return True
+
+                with self.assertRaisesRegex(ValueError, f"invalid expected identity: {name}"):
+                    PilotVerifier(replace(self.expected, **{name: Trap()}))
+                self.assertEqual(callbacks, [])
