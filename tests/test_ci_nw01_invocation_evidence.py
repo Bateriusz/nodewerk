@@ -43,15 +43,15 @@ def seeded(*, role=a0.Role.FULL, exit_code=2, reason=a0.Reason.PHYSICAL_PENDING,
     archive = b"immutable synthetic protected archive bytes"
     expected = a0.ExpectedInvocation(
         ident, hash_bytes(archive), tuple(a0.MemberSpec(kind, len(raw), hash_bytes(raw)) for kind, raw in ref), tools,
-        tuple(a0.Obligation(op, h("adapter/" + op.value), h("session/" + op.value), hash_bytes(capture(op)))
+        tuple(a0.Obligation(op, h("adapter/" + op.value), h("session/" + op.value), h("preissued token/" + op.value))
               for op in applicable))
     received = a0.SubmittedInvocation(ident._replace(), archive, tuple(a0.Member(k, b) for k, b in ref), tools, report)
     return expected, received
 
 
-def witness(expected, operation, *, seal=None, result=a0.Check.PASSED):
+def witness(expected, operation, *, seal=None, result=a0.Check.PASSED, raw=None):
     wanted = next(v for v in expected.applicable if v.operation is operation)
-    raw = capture(operation)
+    raw = capture(operation) if raw is None else raw
     observed = a0.WitnessRecord(
         expected.identity, expected.archive_sha256,
         next(v.sha256 for v in expected.members if v.kind is a0.MemberKind.DEPLOYMENT),
@@ -245,17 +245,62 @@ class TestNW01InvocationEvidence(unittest.TestCase):
             ((clean, ada, change_return(blackwell, obligation=blackwell_anchor._replace(
                 adapter_sha256=ada_anchor.adapter_sha256))), a0.ReturnResult.INVALID_RETURN),
             ((clean, ada, change_return(blackwell, raw=ada.raw)), a0.ReturnResult.INVALID_RETURN),
-            ((clean, change_return(ada, raw=blackwell.raw),
-              change_return(blackwell, raw=ada.raw)), a0.ReturnResult.INVALID_RETURN),
+            ((clean, change_return(ada, obligation=ada_anchor._replace(
+                capture_token=blackwell_anchor.capture_token), raw=blackwell.raw),
+              change_return(blackwell, obligation=blackwell_anchor._replace(
+                  capture_token=ada_anchor.capture_token), raw=ada.raw)), a0.ReturnResult.INVALID_RETURN),
+            ((clean, ada, change_return(blackwell, obligation=blackwell_anchor._replace(
+                capture_token=h("stale capture token")))), a0.ReturnResult.INVALID_RETURN),
         ):
             with self.subTest(outcome=outcome, supplied=supplied):
                 self.assertEqual(a0.reconcile(_AUTH, expected, received, supplied),
                                  a0.Reconciliation(outcome, original))
-        for field in ("adapter_sha256", "session_sha256", "capture_sha256"):
+        for field in ("adapter_sha256", "session_sha256", "capture_token"):
             duplicate = blackwell_anchor._replace(**{field: getattr(ada_anchor, field)})
             self.assert_assess(a0.Result.INVALID_PROOF, 1, expected._replace(
                 applicable=(*expected.applicable[:2], duplicate)), received)
         self.assertEqual(received.report.exit_code, 2)
+
+    def test_future_capture_bytes_are_observed_after_seal_not_pre_enrolled(self):
+        roles = (_ADA, _BLACKWELL)
+        expected, received = seeded(applicable=roles, missing=roles)
+        original = self.assert_assess(a0.Result.NONCERTIFYING_CANDIDATE, 2, expected, received)
+        seal = original.pending.seal
+
+        # The model accepts fresh result bytes known only to separate intake,
+        # not to any enrollment or to the earlier Full report/status bytes.
+        def fresh_result(operation, ordinal):
+            return b"new result after pending:" + bytes.fromhex(seal) + operation.value.encode() + bytes([ordinal])
+
+        for ordinal in (1, 2):
+            returned = tuple(witness(expected, op, seal=seal, raw=fresh_result(op, ordinal)) for op in roles)
+            self.assertEqual(a0.reconcile(_AUTH, expected, received, returned),
+                             a0.Reconciliation(a0.ReturnResult.SYNTHETIC_RECONCILED, original))
+            self.assertEqual(a0.reconcile(_AUTH, expected, received, returned[:1]),
+                             a0.Reconciliation(a0.ReturnResult.RETURN_INCOMPLETE, original))
+            ada, blackwell = returned
+            self.assertNotEqual(blackwell.observed.raw_sha256, blackwell.observed.obligation.capture_token)
+            stale = blackwell.claimed._replace(raw_sha256=hash_bytes(fresh_result(_BLACKWELL, 0)))
+            forged = blackwell.claimed._replace(raw_sha256=hash_bytes(ada.raw))
+            for bad in (blackwell._replace(claimed=forged),
+                        blackwell._replace(claimed=stale, observed=stale),
+                        blackwell._replace(raw=ada.raw, claimed=forged)):
+                self.assertEqual(a0.reconcile(_AUTH, expected, received, (ada, bad)),
+                                 a0.Reconciliation(a0.ReturnResult.INVALID_RETURN, original))
+        self.assertEqual(a0.assess_invocation(_AUTH, expected, received), original)
+        self.assertEqual(received.report.exit_code, 2)
+
+    def test_return_cannot_replay_an_independently_admitted_initial_capture_digest(self):
+        roles = (_ADA, _BLACKWELL)
+        expected, received = seeded(applicable=roles, missing=(_BLACKWELL,))
+        ada = witness(expected, _ADA)
+        original = self.assert_assess(a0.Result.NONCERTIFYING_CANDIDATE, 2, expected, received, (ada,))
+        duplicate = witness(expected, _BLACKWELL, seal=original.pending.seal, raw=ada.raw)
+        self.assertEqual(a0.reconcile(_AUTH, expected, received, (duplicate,), initial=(ada,)),
+                         a0.Reconciliation(a0.ReturnResult.INVALID_RETURN, original))
+        fresh = witness(expected, _BLACKWELL, seal=original.pending.seal)
+        self.assertEqual(a0.reconcile(_AUTH, expected, received, (fresh,), initial=(ada,)),
+                         a0.Reconciliation(a0.ReturnResult.SYNTHETIC_RECONCILED, original))
 
     def test_generic_rtx_and_unexpected_tier_refused_single_ada_only_if_independent(self):
         expected, received = seeded(applicable=(_ADA,), missing=(_ADA,))

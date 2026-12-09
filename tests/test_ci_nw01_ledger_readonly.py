@@ -17,6 +17,9 @@ from size_ledger import (
 )
 
 
+DXC_IDENTITIES = Path("tools/nw01/tool-version-identities.json")
+
+
 @pytest.fixture
 def repo(tmp_path):
     root = tmp_path / "repo"
@@ -26,6 +29,8 @@ def repo(tmp_path):
         path = Path("fixtures") / fixture_id / "fixture.json"
         (root / path.parent).mkdir(parents=True)
         shutil.copyfile(ROOT / path, root / path)
+    (root / DXC_IDENTITIES.parent).mkdir(parents=True)
+    shutil.copyfile(ROOT / DXC_IDENTITIES, root / DXC_IDENTITIES)
     return root
 
 
@@ -37,7 +42,7 @@ SHADER_MANIFEST = Path("shaders/manifest.json")
 
 def snapshot(repo):
     return {path.relative_to(repo): path.read_bytes()
-            for folder in ("benchmarks", "schemas", "shaders", "fixtures")
+            for folder in ("benchmarks", "schemas", "shaders", "fixtures", "tools")
             for path in (repo / folder).rglob("*") if path.is_file()}
 
 
@@ -125,6 +130,8 @@ def test_both_report_commands_reject_unqualified_fixture_evidence(repo, mutation
     ("entry", {"runtime_compilation_used": True}, "canonical offline DXC shader contract"),
     ("entry", {"dxc_flags": []}, "canonical offline DXC shader contract"),
     ("entry", {"measured_dxc_version": "11.8.2407.7"}, "canonical offline DXC shader contract"),
+    ("entry", {"measured_dxc_version": "1.8.2407.8"}, "canonical offline DXC shader contract"),
+    ("entry", {"measured_dxc_version": "1.8.2407"}, "canonical offline DXC shader contract"),
     ("both", {"shader_id": "different_compute_shader"}, "canonical offline DXC shader contract"),
     ("duplicate", {}, "verified offline shader manifest"),
 ])
@@ -143,6 +150,57 @@ def test_both_report_commands_require_verified_compute_shader_accounting(repo, k
     elif kind == "duplicate":
         manifest["shaders"].append(dict(manifest["shaders"][0]))
         write(manifest_path, manifest)
+    before = snapshot(repo)
+    for run in (standalone_cli, cli):
+        result = run(repo)
+        assert result.returncode != 0 and message in result.stderr, result.stderr
+        assert not result.stdout
+        assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("measured_version", ["1.8.2407.7", "1.8.2407.12"])
+def test_both_report_commands_accept_exact_committed_dxc_identities(repo, measured_version):
+    path = repo / SHADER_MANIFEST
+    manifest = json.loads(path.read_bytes())
+    manifest["shaders"][0]["measured_dxc_version"] = measured_version
+    write(path, manifest)
+    before = snapshot(repo)
+    for run in (standalone_cli, cli):
+        result = run(repo)
+        assert result.returncode == 0, result.stderr
+        report = json.loads(result.stdout)
+        assert report["comparison_status"] == "verified"
+        assert report["smaller_verified_toolchain"] == "msvc-ltcg"
+        assert snapshot(repo) == before
+
+
+@pytest.mark.parametrize("mutation,message", [
+    ("missing", "tool-version-identities.json"),
+    ("duplicate key", "Duplicate JSON key"),
+    ("missing pin", "lacks the exact semantic pin"),
+    ("duplicate identity", "ambiguous NW-01 DXC identity map"),
+    ("non-list identities", "Malformed or ambiguous NW-01 DXC identity map"),
+    ("foreign banner", "Contradictory reported banner"),
+])
+def test_both_report_commands_fail_closed_with_unresolved_dxc_identity_map(repo, mutation, message):
+    path = repo / DXC_IDENTITIES
+    raw = path.read_text(encoding="utf-8")
+    mapping = json.loads(raw)
+    artifact = mapping["dxc"]["1.8.2407"]
+    if mutation == "missing":
+        path.unlink()
+    elif mutation == "duplicate key":
+        path.write_text('{"schema_version":"1",' + raw[1:], encoding="utf-8")
+    else:
+        if mutation == "missing pin":
+            del mapping["dxc"]["1.8.2407"]
+        elif mutation == "duplicate identity":
+            artifact["reported_versions"].append(artifact["reported_versions"][0])
+        elif mutation == "non-list identities":
+            artifact["reported_versions"] = "1.8.2407.7"
+        else:
+            artifact["reported_banner"] = "dxcompiler.dll: 1.8 - 1.8.2407.8"
+        write(path, mapping)
     before = snapshot(repo)
     for run in (standalone_cli, cli):
         result = run(repo)

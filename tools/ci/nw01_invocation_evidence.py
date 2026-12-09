@@ -126,7 +126,7 @@ class Obligation(NamedTuple):
     operation: Operation
     adapter_sha256: str
     session_sha256: str
-    capture_sha256: str
+    capture_token: str  # Preissued opaque ID, never a preimage commitment to future result bytes.
 
 
 class ExpectedInvocation(NamedTuple):
@@ -272,9 +272,9 @@ def _obligation(value):
 def _applicable(values):
     if not _ordered(values, _OPERATION_ORDER, _obligation, lambda v: v.operation):
         return False
-    # Independently enrolled named roles never share a capture or session.
+    # Independently enrolled roles never share a token or session.
     # CleanSystem may reuse an adapter; the two different RTX tiers may not.
-    return (len({v.capture_sha256 for v in values}) == len(values)
+    return (len({v.capture_token for v in values}) == len(values)
             and len({v.session_sha256 for v in values}) == len(values)
             and len({v.adapter_sha256 for v in values if v.operation is not Operation.CLEAN_SYSTEM})
             == sum(v.operation is not Operation.CLEAN_SYSTEM for v in values))
@@ -329,10 +329,10 @@ def _identity_token(identity):
 
 def _pending_seal(expected, initial):
     return _digest(_canonical([
-        "nw51-a0-original-pending-v2", _identity_token(expected.identity), expected.archive_sha256,
+        "nw51-a0-original-pending-v3", _identity_token(expected.identity), expected.archive_sha256,
         [[v.kind.value, v.size, v.sha256] for v in expected.members],
         [[v.kind.value, v.executable_sha256, v.owner_sha256] for v in expected.tools],
-        [[v.operation.value, v.adapter_sha256, v.session_sha256, v.capture_sha256]
+        [[v.operation.value, v.adapter_sha256, v.session_sha256, v.capture_token]
          for v in expected.applicable],
         [[v.observed.obligation.operation.value, v.observed.raw_sha256] for v in initial],
     ]))
@@ -348,7 +348,7 @@ def _witness(value):
     return _record(value, Witness, _witness_record, _witness_record, lambda v: _byte_buffer(v, _MEMBER_LIMIT))
 
 
-def _observations(values, expected, allowed, seal):
+def _observations(values, expected, allowed, seal, prior_digests=()):
     if not _ordered(values, _OPERATION_ORDER, _witness, lambda v: v.observed.obligation.operation):
         return None
     specs = {v.operation: v for v in expected.applicable}
@@ -356,6 +356,9 @@ def _observations(values, expected, allowed, seal):
     if values and (MemberKind.DEPLOYMENT not in members or MemberKind.SELECTED_PE not in members):
         return None
     results = {}
+    # Only independently observed digests count; reject role-to-role replay
+    # both within this intake and across the already admitted initial roles.
+    digests = set(prior_digests)
     for value in values:
         fact = value.observed
         op = fact.obligation.operation
@@ -364,8 +367,9 @@ def _observations(values, expected, allowed, seal):
                 != (expected.identity, expected.archive_sha256, members[MemberKind.DEPLOYMENT],
                     members[MemberKind.SELECTED_PE], seal)
                 or value.claimed != fact or _digest(value.raw) != fact.raw_sha256
-                or fact.raw_sha256 != specs[op].capture_sha256):
+                or fact.raw_sha256 in digests):
             return None
+        digests.add(fact.raw_sha256)
         results[op] = fact.result
     return results
 
@@ -413,7 +417,9 @@ def reconcile(activation, expected, received, returned, *, initial=()):
     if original.result is not Result.NONCERTIFYING_CANDIDATE:
         return Reconciliation(ReturnResult.REFUSED_ORIGINAL, original)
     pending = original.pending
-    observed = _observations(returned, expected, pending.missing, pending.seal)
+    # The original decision has already validated every initial observation.
+    admitted = tuple(value.observed.raw_sha256 for value in initial)
+    observed = _observations(returned, expected, pending.missing, pending.seal, admitted)
     if observed is None:
         result = ReturnResult.INVALID_RETURN
     elif Check.FAILED in observed.values():

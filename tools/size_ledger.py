@@ -1228,6 +1228,33 @@ def _validate_read_only_rows(
         )
 
 
+def load_dxc_reported_versions(repo_root: Path, dxc_pin: str) -> frozenset[str]:
+    """Read the exact reported identities for the selected repository DXC pin."""
+    path = repo_root / "tools/nw01/tool-version-identities.json"
+    mapping = _read_comparison_json(path.read_text(encoding="utf-8"), reconcile=False)
+    if not isinstance(mapping, dict) or mapping.get("schema_version") != "1":
+        raise SizeLedgerError("Invalid NW-01 DXC identity map schema")
+    dxc = mapping.get("dxc")
+    entry = dxc.get(dxc_pin) if isinstance(dxc, dict) else None
+    if not isinstance(entry, dict) or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", dxc_pin) is None:
+        raise SizeLedgerError("NW-01 DXC identity map lacks the exact semantic pin")
+    versions, banner, distribution = (entry.get(key) for key in (
+        "reported_versions", "reported_banner", "distribution",
+    ))
+    identity = re.escape(dxc_pin) + r"\.(?:0|[1-9][0-9]*)"
+    if (not isinstance(versions, list) or not versions
+            or any(not isinstance(version, str) or re.fullmatch(identity, version) is None
+                   for version in versions)
+            or len(set(versions)) != len(versions)
+            or not isinstance(distribution, str) or not distribution.strip()
+            or not isinstance(banner, str)):
+        raise SizeLedgerError("Malformed or ambiguous NW-01 DXC identity map")
+    banner_tokens = re.findall(r"(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(?![0-9.])", banner)
+    if len(banner_tokens) != 1 or banner_tokens[0] not in versions:
+        raise SizeLedgerError("Contradictory reported banner in NW-01 DXC identity map")
+    return frozenset(versions)
+
+
 def _validate_verified_compute_accounting(
     repo_root: Path, manifest: dict[str, Any], dxc_pin: str,
     rows: list[tuple[Path, dict[str, Any]]],
@@ -1246,12 +1273,12 @@ def _validate_verified_compute_accounting(
         raise SizeLedgerError("Verified compute ledger requires one verified offline shader manifest entry")
     entry = manifest_shaders[0]
     measured_version = entry.get("measured_dxc_version")
+    reported_versions = load_dxc_reported_versions(repo_root, dxc_pin)
     if (entry.get("compiled_offline_with_dxc") is not True
             or entry.get("source_path") != source_path
             or entry.get("pinned_dxc_version") != dxc_pin
-            or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", dxc_pin) is None
             or not isinstance(measured_version, str)
-            or re.fullmatch(re.escape(dxc_pin) + r"(?:\.[0-9]+)?", measured_version) is None
+            or measured_version not in reported_versions
             or entry.get("dxc_flags") != [
                 "-T", "cs_6_0", "-E", "CSMain", "-HV", "2021", "-O3",
                 "-Qstrip_reflect", "-Qstrip_debug",
