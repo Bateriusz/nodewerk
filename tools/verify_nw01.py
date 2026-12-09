@@ -41,7 +41,7 @@ from dependency_check import (
 from evidence_checks import (
     desktop_cpu_model_matches, assert_source_pins, source_head,
     assert_evidence_tree, assert_measured_source, assert_checkout_inputs,
-    release_identity,
+    release_identity, assert_llvm_member_hashes,
 )
 from offline_shader_pack import (
     check_hlsl_source_constraints,
@@ -818,8 +818,18 @@ def _observe_release_build_identity(repo_root: Path, directory: Path, toolchain:
     compiler_info = list(directory.glob("CMakeFiles/*/CMakeCXXCompiler.cmake"))
     if len(compiler_info) != 1:
         raise ValueError("Missing unique configured C++ compiler identity")
-    match = re.search(r'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)', compiler_info[0].read_text(encoding="utf-8"))
+    metadata = compiler_info[0].read_text(encoding="utf-8")
+    family = re.search(r'set\(CMAKE_CXX_COMPILER_ID "([^"]+)"\)', metadata)
+    expected_family = "MSVC" if toolchain == "msvc-ltcg" else "Clang"
+    if not family or family.group(1) != expected_family:
+        raise ValueError("Observed release compiler family does not match source pins")
+    match = re.search(r'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)', metadata)
     observed_compiler = match.group(1) if match else None
+    # CMake reports the MSVC file version with an extra zero component.
+    # Admit only this equivalent representation, not a neighboring patch or
+    # any other compiler family, and keep the canonical pin in the report.
+    if expected_family == "MSVC" and observed_compiler == pin["compiler_version"] + ".0":
+        observed_compiler = pin["compiler_version"]
     proc = subprocess.run([str(linker)] + (["--version"] if toolchain == "clang-cl-lld" else []),
                           capture_output=True, text=True, timeout=30, check=False)
     observed_linker = pin["linker_version"] if re.search(
@@ -828,8 +838,10 @@ def _observe_release_build_identity(repo_root: Path, directory: Path, toolchain:
     sdk = os.environ.get("WindowsSDKVersion", "").rstrip("\\/")
     if observed_compiler != pin["compiler_version"] or observed_linker != pin["linker_version"] or sdk != pin["windows_sdk_version"]:
         raise ValueError("Observed release build tools do not match source pins")
-    return {**pin, "compiler_version": observed_compiler, "linker_version": observed_linker,
-            "windows_sdk_version": sdk, "compiler_sha256": sha256_file(compiler), "linker_sha256": sha256_file(linker)}
+    identity = {**pin, "compiler_sha256": sha256_file(compiler), "linker_sha256": sha256_file(linker)}
+    if toolchain == "clang-cl-lld" and source.get("manifest_version") != "1.0.0":
+        assert_llvm_member_hashes(repo_root, revision, identity)
+    return identity
 
 
 def _bind_release_report(repo_root, report, report_path, revision, identities):

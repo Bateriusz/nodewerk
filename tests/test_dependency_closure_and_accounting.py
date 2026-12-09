@@ -29,6 +29,12 @@ from size_ledger import (  # noqa: E402
 )
 
 
+def copy_synthetic_provisioning_sources(root: Path) -> None:
+    target = root / "tools/nw01/toolchain-sources.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO_ROOT / "tools/nw01/toolchain-sources.json", target)
+
+
 def commit_synthetic_source(root: Path) -> str:
     """Commit private test input pins; never use a fixture as production qualification."""
     def git(*args):
@@ -37,15 +43,17 @@ def commit_synthetic_source(root: Path) -> str:
         git("init", "-q")
         git("config", "user.email", "fixture@example.invalid")
         git("config", "user.name", "NW Fixture")
-    git("add", "benchmarks/toolchain-manifest.v1.json")
+    copy_synthetic_provisioning_sources(root)
+    git("add", "benchmarks/toolchain-manifest.v1.json", "tools/nw01/toolchain-sources.json")
     git("commit", "-qm", "Synthetic source pins", "--allow-empty")
     return git("rev-parse", "HEAD")
 
 
-def seed_synthetic_repro_reports(evidence: Path, revision: str, *, complete_alternatives=False) -> None:
+def seed_synthetic_repro_reports(evidence: Path, revision: str, *, complete_alternatives=False,
+                                 source_repo: Path | None = None) -> None:
     """Test-only A/B records matching synthetic ledger components."""
     import hashlib
-    from evidence_checks import REPRO_FILES, release_identity
+    from evidence_checks import REPRO_FILES, release_identity, source_llvm_member_hashes
     manifest = json.loads((evidence / "toolchain-manifest.v1.json").read_text(encoding="utf-8"))
     for toolchain, filename in REPRO_FILES.items():
         ledgers = []
@@ -68,6 +76,8 @@ def seed_synthetic_repro_reports(evidence: Path, revision: str, *, complete_alte
         assert len(ledgers) == 3
         identity = {**release_identity(manifest, toolchain),
                     "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+        if toolchain == "clang-cl-lld" and manifest.get("manifest_version") != "1.0.0":
+            identity.update(source_llvm_member_hashes(source_repo or evidence.parent, revision))
         report = {"schema_version": "1.0.0", "report_id": "nw01-" + toolchain + "-release-reproducibility-v1",
                   "toolchain_manifest_ref": "benchmarks/toolchain-manifest.v1.json", "build_profile": "release",
                   "directory_a": "synthetic-a", "directory_b": "synthetic-b",

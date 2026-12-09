@@ -167,6 +167,28 @@ def verified_release_components(ledgers, source, toolchain):
     return found
 
 
+def source_llvm_member_hashes(root, revision):
+    """Read the LLVM publisher member hashes from the measured Git source."""
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Missing full LLVM source revision")
+    sources = json.loads(_git(root, "show", revision + ":tools/nw01/toolchain-sources.json"))
+    llvm = sources["llvm"]
+    hashes = {
+        "compiler_sha256": llvm["clang_cl_sha256"],
+        "linker_sha256": llvm["lld_link_sha256"],
+    }
+    if any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+           for value in hashes.values()):
+        raise ValueError("Invalid source-owned LLVM publisher member hashes")
+    return hashes
+
+
+def assert_llvm_member_hashes(root, revision, identity):
+    if any(identity.get(key) != value
+           for key, value in source_llvm_member_hashes(root, revision).items()):
+        raise ValueError("LLVM member digest differs from source-owned publisher pins")
+
+
 def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
     if report.get("verification_status") != "verified" or report.get("all_artifacts_match") is not True:
         raise ValueError("Reproducibility report is not verified")
@@ -182,6 +204,8 @@ def assert_repro_binding(root, report, ledgers, source, toolchain, revision):
         for key in ("compiler_sha256", "linker_sha256"):
             if not re.fullmatch(r"[0-9a-f]{64}", str(a.get(key))):
                 raise ValueError("Reproducibility A/B tool binary hash missing")
+        if toolchain == "clang-cl-lld":
+            assert_llvm_member_hashes(root, report["source_commit"], a)
     components = verified_release_components(ledgers, source, toolchain)
     rows = report.get("artifacts", [])
     if set(components) != set(FIXTURE_EXES) or len(rows) != len(FIXTURE_EXES):

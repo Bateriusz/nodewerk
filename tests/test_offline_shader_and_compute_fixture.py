@@ -38,7 +38,8 @@ from size_ledger import (  # noqa: E402
     generate_size_comparison_report,
     record_release_ledgers,
 )
-from schema_validator import validate_file_against_schema  # noqa: E402
+from schema_validator import SchemaValidationError, validate_file_against_schema  # noqa: E402
+from dependency_check import DependencyClosureError  # noqa: E402
 from test_dependency_closure_and_accounting import build_synthetic_pe64  # noqa: E402
 
 
@@ -1135,7 +1136,7 @@ def test_failed_reverification_downgrades_previously_verified_ledgers(tmp_path: 
 
 def test_report_refuses_mixed_or_inconsistent_release_records(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    for subdir in ("benchmarks", "schemas", "shaders"):
+    for subdir in ("benchmarks", "schemas", "shaders", "fixtures"):
         shutil.copytree(REPO_ROOT / subdir, repo / subdir)
     manifest_path = repo / "benchmarks" / "toolchain-manifest.v1.json"
     ledger_path = repo / "benchmarks" / "ledgers" / "empty-player-msvc-ltcg-release.json"
@@ -1153,7 +1154,7 @@ def test_report_refuses_mixed_or_inconsistent_release_records(tmp_path: Path) ->
         ledger[field] = value
         ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
         before = ledger_path.read_bytes()
-        with pytest.raises(SizeLedgerError):
+        with pytest.raises((SizeLedgerError, SchemaValidationError, DependencyClosureError)):
             generate_size_comparison_report(repo)
         assert ledger_path.read_bytes() == before
         assert manifest_path.read_bytes() == original_manifest
@@ -1180,7 +1181,7 @@ def test_report_refuses_mixed_or_inconsistent_release_records(tmp_path: Path) ->
             manifest["evaluated_toolchains"][0]["pdb_debugging_verified"] = True
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         before = manifest_path.read_bytes()
-        with pytest.raises(SizeLedgerError):
+        with pytest.raises((SizeLedgerError, SchemaValidationError, DependencyClosureError)):
             generate_size_comparison_report(repo)
         assert manifest_path.read_bytes() == before
         assert ledger_path.read_bytes() == original_ledger

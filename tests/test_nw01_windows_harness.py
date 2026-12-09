@@ -466,9 +466,9 @@ def build_archive_package(
     return manifest
 
 
-def bind_current_archive_fixture(repo: Path, package: Path, summary: Path) -> None:
+def bind_current_archive_fixture(repo: Path, package: Path, summary: Path) -> str:
     """Supply private current source pins and A/B evidence for archive positive tests."""
-    from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
+    from test_dependency_closure_and_accounting import commit_synthetic_source, seed_synthetic_repro_reports
     from evidence_checks import release_identity
     evidence = package / "evidence"
     manifest = json.loads(read("benchmarks/toolchain-manifest.v1.json"))
@@ -492,10 +492,10 @@ def bind_current_archive_fixture(repo: Path, package: Path, summary: Path) -> No
         target.write_text(json.dumps(alternate), encoding="utf-8")
     (repo / "benchmarks").mkdir(exist_ok=True)
     shutil.copyfile(evidence / "toolchain-manifest.v1.json", repo / "benchmarks/toolchain-manifest.v1.json")
-    head = commit_all(repo, "Current source pin fixture")
+    head = commit_synthetic_source(repo)
     artifact["source_commit"] = head
     (evidence / "artifact-manifest.json").write_text(json.dumps(artifact), encoding="utf-8")
-    seed_synthetic_repro_reports(evidence, head)
+    seed_synthetic_repro_reports(evidence, head, source_repo=repo)
     shutil.copytree(evidence / "ledgers", repo / "benchmarks/ledgers", dirs_exist_ok=True)
     shutil.copytree(evidence / "reproducibility", repo / "benchmarks/reproducibility", dirs_exist_ok=True)
     doc = {"source_commit": head, "full_baseline_passed": True, "checks": size_ledger_summary_checks(repo)}
@@ -1571,8 +1571,9 @@ def test_clean_system_package_records_checkout_provenance_and_rejects_stale_inpu
                     pdb_debugging_verified=True, deterministic_repro_verified=True,
                     deployment_closure_identical=True)
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    from test_dependency_closure_and_accounting import copy_synthetic_provisioning_sources, seed_synthetic_repro_reports
+    copy_synthetic_provisioning_sources(repo)
     head = commit_all(repo)
-    from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
     seed_synthetic_repro_reports(repo / "benchmarks", head, complete_alternatives=True)
 
     summary = tmp_path / "full-summary.json"

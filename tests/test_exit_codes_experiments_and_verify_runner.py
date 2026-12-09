@@ -998,6 +998,56 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
 ) -> None:
     import verify_nw01 as verify_module
 
+    # Exercise the real metadata observer, not only the two-build orchestration.
+    observed_repo = tmp_path / "observer-source"
+    (observed_repo / "benchmarks").mkdir(parents=True)
+    shutil.copyfile(REPO_ROOT / "benchmarks/toolchain-manifest.v1.json",
+                    observed_repo / "benchmarks/toolchain-manifest.v1.json")
+    observed_revision = commit_synthetic_source(observed_repo)
+    source = json.loads((observed_repo / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    from evidence_checks import release_identity, source_llvm_member_hashes
+    pin = release_identity(source, "msvc-ltcg")
+    build = tmp_path / "observer-build"
+    compiler_info = build / "CMakeFiles/3.30.2/CMakeCXXCompiler.cmake"
+    compiler_info.parent.mkdir(parents=True)
+    compiler, linker = build / "cl.exe", build / "link.exe"
+    compiler.write_bytes(b"synthetic compiler")
+    linker.write_bytes(b"synthetic linker")
+    (build / "CMakeCache.txt").write_text(
+        f"CMAKE_CXX_COMPILER:FILEPATH={compiler.as_posix()}\n"
+        f"CMAKE_LINKER:FILEPATH={linker.as_posix()}\n"
+        "NW_ACTIVE_TOOLCHAIN_ID:STRING=msvc-ltcg\nNW_BUILD_PROFILE:STRING=release\n"
+        "CMAKE_BUILD_TYPE:STRING=MinSizeRel\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n",
+        encoding="utf-8",
+    )
+    real_run = subprocess.run
+    def observe_run(cmd, *args, **kwargs):
+        if str(cmd[0]) == str(linker):
+            return subprocess.CompletedProcess(cmd, 0, "Microsoft Linker " + pin["linker_version"], "")
+        return real_run(cmd, *args, **kwargs)
+
+    def metadata(family, version):
+        compiler_info.write_text(
+            f'set(CMAKE_CXX_COMPILER_ID "{family}")\nset(CMAKE_CXX_COMPILER_VERSION "{version}")\n',
+            encoding="utf-8",
+        )
+
+    with monkeypatch.context() as m:
+        m.setenv("WindowsSDKVersion", pin["windows_sdk_version"] + "\\")
+        m.setattr(verify_module.subprocess, "run", observe_run)
+        for version in (pin["compiler_version"], pin["compiler_version"] + ".0"):
+            metadata("MSVC", version)
+            actual = verify_module._observe_release_build_identity(observed_repo, build, "msvc-ltcg", observed_revision)
+            assert actual == {**pin, "compiler_sha256": hashlib.sha256(compiler.read_bytes()).hexdigest(),
+                              "linker_sha256": hashlib.sha256(linker.read_bytes()).hexdigest()}
+        parts = pin["compiler_version"].split(".")
+        neighbor = ".".join([*parts[:-1], str(int(parts[-1]) + 1)])
+        for family, version in (("MSVC", neighbor + ".0"), ("MSVC", pin["compiler_version"] + ".1"),
+                                ("Clang", pin["compiler_version"])):
+            metadata(family, version)
+            with pytest.raises(ValueError, match="source pins"):
+                verify_module._observe_release_build_identity(observed_repo, build, "msvc-ltcg", observed_revision)
+
     def fake_which(name: str) -> str | None:
         if name in {"cmake", "ninja", "clang-cl", "lld-link"}:
             return f"/fake/{name}"
@@ -1030,10 +1080,9 @@ def test_build_runner_invokes_pinned_two_clean_directory_builds(
                 (build_dir / name).write_bytes(payload)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    revision = "a" * 40
-    identity = {"toolchain_id": "clang-cl-lld", "compiler_version": "20.1.8",
-                "linker_version": "20.1.8", "windows_sdk_version": "10.0.26100.0",
-                "build_profile": "release", "compiler_sha256": "1" * 64, "linker_sha256": "2" * 64}
+    revision = observed_revision
+    identity = {**release_identity(source, "clang-cl-lld"),
+                **source_llvm_member_hashes(observed_repo, revision)}
     monkeypatch.setattr(verify_module, "source_head", lambda *_: revision)
     monkeypatch.setattr(verify_module, "assert_checkout_inputs", lambda *_: None)
     monkeypatch.setattr(verify_module, "_observe_release_build_identity", lambda *_: identity)
@@ -2354,6 +2403,26 @@ def test_evidence_completeness_requires_matching_artifact_hashes_and_toolchain(
     seed_synthetic_repro_reports(repo / "benchmarks", source_revision, complete_alternatives=True)
     evidence = check_evidence_completeness(repo)
     assert evidence["complete"] is True, evidence["unmet_requirements"]
+
+    # Equal A/B digests are not publisher authentication. Even rewriting the
+    # uncommitted provisioning record to match must not override Git's pins.
+    repro_path = repo / "benchmarks/reproducibility/release-build-reproducibility.json"
+    sources_path = repo / "tools/nw01/toolchain-sources.json"
+    original_report, original_sources = repro_path.read_bytes(), sources_path.read_bytes()
+    for field, source_field in (("compiler_sha256", "clang_cl_sha256"),
+                                ("linker_sha256", "lld_link_sha256")):
+        report = json.loads(original_report)
+        report["build_identity_a"][field] = report["build_identity_b"][field] = "0" * 64
+        repro_path.write_text(json.dumps(report), encoding="utf-8")
+        sources = json.loads(original_sources)
+        sources["llvm"][source_field] = "0" * 64
+        sources_path.write_text(json.dumps(sources), encoding="utf-8")
+        evidence = check_evidence_completeness(repo)
+        assert not evidence["complete"]
+        assert any("LLVM member digest" in gap for gap in evidence["unmet_requirements"])
+    repro_path.write_bytes(original_report)
+    sources_path.write_bytes(original_sources)
+    assert check_evidence_completeness(repo)["complete"]
 
     hardware = json.loads(hardware_paths[0].read_text(encoding="utf-8"))
     hardware["artifact_provenance"]["artifact_sha256"]["clear_present"] = "f" * 64
