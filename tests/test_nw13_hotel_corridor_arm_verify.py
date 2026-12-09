@@ -209,3 +209,56 @@ def test_residuals_never_supply_admission(source, synthetic_shader, change):
         bool(obs)
     assert e1.admit(obs,obs,None,None).status is e1.Status.INVALID_FIRST
     assert e2.admit_from_custody(obs,None).status is e1.Status.INVALID_FIRST
+
+@pytest.mark.parametrize("with_pins,with_shader", [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("fault", [
+    "none", "root-array", "graph-ir", "extent", "song", "revision", "lowering-claim",
+    "nwp-digest", "digest-shape", "length-shape", "overlarge-length",
+    "ambiguous-map", "malformed-pe", "no-eligible-section",
+])
+def test_supplied_intrinsic_evidence_precedes_missing_authority(source, synthetic_shader, with_pins,
+                                                               with_shader, fault):
+    mutations = {
+        "graph-ir": lambda m: m.update(ir_sha256="sha256:v1:"+"a"*64),
+        "extent": lambda m: m.update(present_geometry={"width":1920, "height":1080}),
+        "song": lambda m: m["audio"].update(song_sha256="b"*64),
+        "revision": lambda m: m["film_lowering"].update(revision="1"*40),
+        "lowering-claim": lambda m: m["film_lowering"].update(capabilities={"adapter_selected":True}),
+        "nwp-digest": lambda m: m.update(package_sha256="0"*64),
+        "digest-shape": lambda m: m["film_lowering"].update(inline_shader_sha256="sha256:oops"),
+        "length-shape": lambda m: m["film_lowering"].update(inline_shader_bytes=True),
+        "overlarge-length": lambda m: m["film_lowering"].update(inline_shader_bytes=16384),
+    }
+    template = None
+    if fault == "ambiguous-map":
+        template = image([(512,RVA,512,RAW,FLAGS,DXIL), (512,RVA,512,1024,FLAGS,b"")])
+    elif fault == "malformed-pe":
+        template = b"not a mapped PE"
+    elif fault == "no-eligible-section":
+        template = image([(512,RVA,512,RAW,FLAGS|0x80000000,DXIL)])
+    pins, arm = fixture(source, template=template, mutate=mutations.get(fault))
+    if fault == "root-array":
+        # Reseal all 3 submitted bytes and their digests so no earlier checksum can mask the discriminator.
+        pe = nw05_export.embed_package(image(), arm.nwp, b"[]")
+        arm = replace(arm, pe=pe, manifest=b"[]")
+        pins = replace(pins, pe_sha256=sha(pe), manifest_sha256=sha(b"[]"))
+    result = v.observe(pins if with_pins else None, arm, DXIL if with_shader else None)
+    if fault != "none":
+        assert result.status is v.Status.INVALID
+    elif with_pins and with_shader:
+        assert result.status is v.Status.PINNED_DXIL_PRESENT_ONLY
+    else:
+        assert result.status is v.Status.UNAVAILABLE
+
+
+def test_partial_authorities_are_independently_reconciled(source, synthetic_shader):
+    pins, arm = fixture(source)
+    # Independent compiler bytes are missing, but the pin/manifest conflict is decidable.
+    assert v.observe(replace(pins, lowering_sha256="0"*64), arm, None).status is v.Status.INVALID
+    assert v.observe(replace(pins, dxil_sha256="0"*64), arm, None).status is v.Status.INVALID
+    # Pins are missing, but the independently supplied bytes can still disprove presence.
+    _, wrong = fixture(source, template=image([(512,RVA,512,RAW,FLAGS,b"")]))
+    assert v.observe(None, wrong, DXIL).status is v.Status.INVALID
+    # With neither independent input, a plausible empty candidate region cannot prove absence
+    # of the specific expected shader; it cannot produce a positive observation either.
+    assert v.observe(None, wrong, None).status is v.Status.UNAVAILABLE

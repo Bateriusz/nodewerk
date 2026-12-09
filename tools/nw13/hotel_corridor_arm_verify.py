@@ -109,8 +109,8 @@ def _disjoint(intervals):
     _need(all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:])))
 
 
-def _find_dxil(pe, image_end, dxil):
-    """Match wholly inside one unambiguous readable initialized PE section."""
+def _sections(pe, image_end):
+    """Validate the linked image independently of the missing or available shader."""
     def take(fmt, off):
         size = struct.calcsize(fmt)
         _need(0 <= off <= image_end - size)
@@ -130,7 +130,7 @@ def _find_dxil(pe, image_end, dxil):
     table = opt + optlen
     _need(table + 40*count <= headers <= image_end and headers <= image_size)
     _need(headers % fa == 0 and image_size % sa == 0)
-    raw_ranges, virtual_ranges, hits = [], [], []
+    raw_ranges, virtual_ranges, eligible = [], [], []
     for i in range(count):
         off = table + 40*i
         vs, va, rs, rp = take("<IIII", off+8)
@@ -148,27 +148,37 @@ def _find_dxil(pe, image_end, dxil):
         end = rp + min(vs, rs)
         if not (flags & 0x40 and flags & 0x40000000) or flags & (0x80000000 | 0x20000000 | 0x80 | 0x02000000):
             continue
+        if end > rp:
+            eligible.append((rp, end, va))
+    _disjoint(raw_ranges)
+    _disjoint(virtual_ranges)
+    return eligible
+
+
+def _find_dxil(pe, sections, dxil):
+    """Find one whole match across the already checked mapped intervals."""
+    hits = []
+    for rp, end, va in sections:
         pos = pe.find(dxil, rp, end)
         if pos != -1:
             _need(not hits and pe.find(dxil, pos+1, end) == -1)
             hits.append(va + pos - rp)
-    _disjoint(raw_ranges)
-    _disjoint(virtual_ranges)
     _need(len(hits) == 1)
     return hits[0]
 
 
-def _manifest(m, pins, dxil):
+def _manifest(m, revision, package_sha256):
+    """Validate supplied claims first. Return claims, not trusted identities."""
     _need(type(m) is dict and m.get("optional_artifact") is True
           and m.get("artifact_profile_id") == nwp.COMMON_PROFILE_ID
           and m.get("artifact_requirements_digest") == nwp.COMMON_REQUIREMENTS_DIGEST
-          and m.get("package_sha256") == pins.nwp_sha256)
+          and m.get("package_sha256") == package_sha256)
     _need(m.get("ir_sha256") == _GRAPH_IR and m.get("format") == "nw09-stateful-link-manifest"
           and _hash(nwp.canonical_json_bytes(m.get("film_workload"))) == _WORKLOAD)
     extent = m.get("present_geometry")
     _need(type(extent) is dict and all(type(extent.get(k)) is int and extent[k] == v
                                       for k, v in (("width", 48), ("height", 27))))
-    _need(type(m.get("audio")) is dict and m["audio"].get("song_sha256") == pins.nwas_sha256)
+    _need(type(m.get("audio")) is dict and m["audio"].get("song_sha256") == _SONG)
     lower = m.get("film_lowering")
     _need(type(lower) is dict)
     expected = {"feature": "dxr_inline_ray_query", "profile_id": nw13_evidence.RAY_PROFILE_ID,
@@ -176,12 +186,11 @@ def _manifest(m, pins, dxil):
                 "lowering": "dxr.inline_ray_query.cs6_5", "shader_model": "6_5",
                 "fallback_artifact_id": nw13_evidence.RAY_FALLBACK_ID,
                 "capability_provenance": "compile_target_only_not_observed",
-                "command_abi_profile": nwp.COMMON_PROFILE_ID, "revision": pins.key.revision,
-                "inline_shader_sha256": "sha256:" + pins.dxil_sha256, "inline_shader_bytes": len(dxil)}
+                "command_abi_profile": nwp.COMMON_PROFILE_ID, "revision": revision}
     _need(all(type(lower.get(k)) is type(v) and lower[k] == v for k,v in expected.items()))
     # No legacy observed-capability record. Other permitted metadata is from
     # the pinned offline compiler/recipe and checked in its entirety below.
-    _need(set(lower) == set(expected) | {"target_contract", "minimum_requirements", "budgets",
+    _need(set(lower) == set(expected) | {"inline_shader_sha256", "inline_shader_bytes", "target_contract", "minimum_requirements", "budgets",
           "runtime_dependencies", "payload_sha256", "bounds_count", "film_workload", "acceleration_builds"})
     _need(lower.get("target_contract") == "nw13.inline-ray-target.v1")
     _need(lower.get("minimum_requirements") == {"feature_level": "12_0", "shader_model": "6_5",
@@ -198,7 +207,11 @@ def _manifest(m, pins, dxil):
           and _hash(nwp.canonical_json_bytes(lower["film_workload"])) == _WORKLOAD
           and nwp.canonical_json_bytes(lower["acceleration_builds"])
               == nwp.canonical_json_bytes({"bottom": 1, "top": 1, "per_frame": 0}))
-    _need(_hash(nwp.canonical_json_bytes(lower)) == pins.lowering_sha256)
+    digest = lower["inline_shader_sha256"]
+    length = lower["inline_shader_bytes"]
+    _need(type(digest) is str and digest.startswith("sha256:") and _hex(digest[7:], 64))
+    _need(type(length) is int and length >= 44)  # minimum stock DXIL header
+    return digest[7:], length, _hash(nwp.canonical_json_bytes(lower))
 
 
 def observe(pins: Pins | None, arm: Arm | None, offline_dxil: bytes | None) -> StaticDxilObservation:
@@ -244,11 +257,18 @@ def observe(pins: Pins | None, arm: Arm | None, offline_dxil: bytes | None) -> S
         _need(len(presented) == 1 and any(r.resource_id == presented[0] and r.kind == "buffer"
               and r.size_bytes == FRAME_BYTES for r in model.resources))
         metadata = json.loads(manifest, object_pairs_hook=_unique_pairs)
+        shader_sha, length, lowering_sha = _manifest(metadata, arm.key.revision, _hash(package))
+        end = len(arm.pe) - nw05_export.EMBED_FOOTER_SIZE - len(package) - len(manifest)
+        sections = _sections(arm.pe, end)
+        _need(any(hi - lo >= length for lo, hi, _ in sections))
+        # Bind every available pair before reporting a missing independent input.
+        if pins is not None:
+            _need(shader_sha == pins.dxil_sha256 and lowering_sha == pins.lowering_sha256)
+        if offline_dxil is not None:
+            _need(shader_sha == _hash(offline_dxil) and length == len(offline_dxil))
+            rva = _find_dxil(arm.pe, sections, offline_dxil)
         if pins is None or offline_dxil is None:
             return StaticDxilObservation(Status.UNAVAILABLE)
-        _manifest(metadata, pins, offline_dxil)
-        end = len(arm.pe) - nw05_export.EMBED_FOOTER_SIZE - len(package) - len(manifest)
-        rva = _find_dxil(arm.pe, end, offline_dxil)
     except (ValueError, nw05_export.ExportError, struct.error, RecursionError):
         return invalid
     return StaticDxilObservation(Status.PINNED_DXIL_PRESENT_ONLY, pins.pe_sha256, pins.dxil_sha256, rva)
