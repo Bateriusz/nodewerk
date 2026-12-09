@@ -3,15 +3,17 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import struct
+import sys
 import unittest
 from unittest.mock import patch
 
-from tools.ci import nw01_build_observations as obs
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "tools" / "ci"))
+import nw01_build_observations as obs  # noqa: E402
 
 from test_dependency_closure_and_accounting import build_synthetic_msf_pdb, build_synthetic_pe64
 from test_offline_shader_and_compute_fixture import make_test_signed_dxil_container
 
-REPO = Path(__file__).resolve().parents[1]
 OUT = REPO.parent / "isolated-virtual-buildchecks" / "outputs"
 DXC = OUT.parent / "activated" / "dxc.exe"
 RELEASE = ("clang-a", "clang-b", "msvc-a", "msvc-b")

@@ -1,14 +1,17 @@
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
 import random
 import stat
 from struct import pack_into, unpack_from
+import sys
 import unittest
 from unittest.mock import patch
 import warnings
 from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
-from tools.ci import nw01_full_stage as full
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "ci"))
+import nw01_full_stage as full  # noqa: E402
 
 
 TRUE = full.Check(True, False)
