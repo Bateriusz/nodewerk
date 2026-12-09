@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -74,8 +75,11 @@ def test_windows_output_decode_uses_oem_before_ansi_when_utf8_fails(monkeypatch)
 
 def test_physical_gpu_registry_matches_verified_nw01_baselines() -> None:
     for tier, identity in devices.PHYSICAL_DEVICE_TIERS.items():
-        path = REPO_ROOT / identity["verified_baseline"]
-        record = json.loads(path.read_text(encoding="utf-8"))
+        revision = identity["verified_baseline_source_commit"]
+        record = json.loads(subprocess.check_output(
+            ["git", "show", f"{revision}:{identity['verified_baseline']}"],
+            cwd=REPO_ROOT, text=True, encoding="utf-8",
+        ))
         assert record["verification_status"] == "verified", tier
         assert record["benchmark_passed"] is True, tier
         metadata = record["environment_metadata"]

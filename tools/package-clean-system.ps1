@@ -108,6 +108,11 @@ if (-not [string]::Equals($summaryCommit, $sourceCommit, [System.StringCompariso
     exit 1
 }
 
+$bindingPython = Get-Command python -ErrorAction SilentlyContinue
+if (-not $bindingPython) { $bindingPython = Get-Command python3 -ErrorAction SilentlyContinue }
+if (-not $bindingPython) { throw "Python is required for source-owned evidence validation." }
+& $bindingPython.Source (Join-Path $PSScriptRoot "evidence_checks.py") --repo-root $RepoRoot --require-repro
+if ($LASTEXITCODE -ne 0) { throw "Source-owned evidence binding failed; refusing to package." }
 $deployRoot = Join-Path $OutputRoot "deploy"
 $evidenceRoot = Join-Path $OutputRoot "evidence"
 

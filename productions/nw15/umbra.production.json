@@ -3,7 +3,7 @@
   "version": 1,
   "id": "nw15.umbra",
   "title": "Umbra Relay",
-  "implementation_base": "0bffb733c55ffe6e45ae81156e34a45555976765",
+  "implementation_base": "7e8191f069b463b7fee78fb3257a2a7eb081ca58",
   "graph": "productions/nw15/umbra.nwgraph",
   "scene": "productions/nw15/umbra.scene.json",
   "geometry": "productions/nw15/umbra.geometry.json",
@@ -13,7 +13,7 @@
     "height": 1080,
     "work_profile": "production-v1",
     "samples": 1,
-    "max_steps": 35,
+    "max_steps": 44,
     "max_distance": 64,
     "epsilon": 0.003,
     "shadows": true,
@@ -86,9 +86,9 @@
           {
             "tick": 1506240,
             "value": [
-              2.6154585563224906,
-              1.2593995521073376,
-              1.1856518084816985
+              2.561819289137847,
+              1.2460438726275294,
+              1.1940006145646929
             ],
             "interpolation": "step"
           },
@@ -104,9 +104,9 @@
           {
             "tick": 1656480,
             "value": [
-              -4.118161061174731,
-              3.215423058631951,
-              12.235682252971309
+              -4.155199318763683,
+              3.2321710927448217,
+              12.193027377092918
             ],
             "interpolation": "step"
           },
@@ -122,9 +122,9 @@
           {
             "tick": 2131200,
             "value": [
-              1.1298004720273769,
-              1.4056416304098125,
-              16.510536604446003
+              1.1445619089988275,
+              1.3719897704934783,
+              16.66247606062475
             ],
             "interpolation": "step"
           },
@@ -143,9 +143,9 @@
   },
   "effects": {
     "bloom": {
-      "threshold": 0.66,
-      "intensity": 0.18,
-      "radius": 0
+      "threshold": 0.85,
+      "intensity": 0.12,
+      "radius": 2
     },
     "tonemap": {
       "exposure": 1.32,

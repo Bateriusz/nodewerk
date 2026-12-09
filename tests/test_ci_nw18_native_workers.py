@@ -245,8 +245,13 @@ def test_real_private_helper_ignores_ambient_cache_and_produces_native_semantics
 def test_private_specialized_build_uses_explicit_child_cap_and_keeps_both_links(tmp_path, monkeypatch):
     template_root = tmp_path / "template"
     template_root.mkdir()
-    (template_root / "CMakeCache.txt").write_text(
-        "CMAKE_GENERATOR:INTERNAL=Ninja\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8")
+    entries = ["CMAKE_GENERATOR:INTERNAL=Ninja", "NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON"]
+    for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+        tool = tmp_path / key
+        tool.write_bytes(key.encode("ascii"))
+        entries.append(f"{key}:FILEPATH={tool}")
+    template_cache = "\n".join(entries) + "\n"
+    (template_root / "CMakeCache.txt").write_text(template_cache, encoding="utf-8")
     template = template_root / "player.exe"
     template.write_bytes(b"unchanged native template")
     owned = tmp_path / "target-a"
@@ -260,6 +265,14 @@ def test_private_specialized_build_uses_explicit_child_cap_and_keeps_both_links(
             linked = root / "nw05-generated/nw05_generated_player.exe"
             linked.parent.mkdir(exist_ok=True)
             linked.write_bytes(b"fresh result")
+        else:
+            root = Path(command[command.index("-B") + 1])
+            for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+                if key == "CMAKE_COMMAND":
+                    assert Path(command[0]) == tmp_path / key
+                else:
+                    assert f"-D{key}={tmp_path / key}" in command
+            (root / "CMakeCache.txt").write_text(template_cache, encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(nw05_export.subprocess, "run", fake_cmake)
@@ -430,8 +443,13 @@ def test_production_worker_modes_reach_real_specialized_cmake_argv(
         4, 16 * native_budget.GIB, 12 * native_budget.GIB,
     ))
     template.touch()
-    (tmp_path / "CMakeCache.txt").write_text(
-        "CMAKE_GENERATOR:INTERNAL=Ninja\nNW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8")
+    entries = ["CMAKE_GENERATOR:INTERNAL=Ninja", "NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON"]
+    for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+        tool = tmp_path / key
+        tool.write_bytes(key.encode("ascii"))
+        entries.append(f"{key}:FILEPATH={tool}")
+    template_cache = "\n".join(entries) + "\n"
+    (tmp_path / "CMakeCache.txt").write_text(template_cache, encoding="utf-8")
     lifecycle, calls = [], []
     install_fake_helper(monkeypatch, lifecycle)
     monkeypatch.setattr(nw05_export, "os", SimpleNamespace(name="nt"))
@@ -442,6 +460,14 @@ def test_production_worker_modes_reach_real_specialized_cmake_argv(
             linked = Path(argv[2]) / "nw05-generated/nw05_generated_player.exe"
             linked.parent.mkdir(exist_ok=True)
             linked.write_bytes(b"fresh native fixture")
+        else:
+            root = Path(argv[argv.index("-B") + 1])
+            for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+                if key == "CMAKE_COMMAND":
+                    assert Path(argv[0]) == tmp_path / key
+                else:
+                    assert f"-D{key}={tmp_path / key}" in argv
+            (root / "CMakeCache.txt").write_text(template_cache, encoding="utf-8")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def target(repo, root, selection, template, dxc, revision):
