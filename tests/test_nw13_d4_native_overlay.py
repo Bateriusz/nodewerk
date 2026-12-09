@@ -314,3 +314,48 @@ class NativeOverlayTest(unittest.TestCase):
             self.assertFalse((diag/"unit.obj").exists())
             self.assertEqual(build(active).returncode,0)
             self.assertEqual(marks,{p.name:p.stat().st_mtime_ns for p in b.iterdir()})
+
+
+    def test_shared_shader_bucket_cannot_replace_real_standard_headers(self):
+        with tempfile.TemporaryDirectory() as d:
+            diag,a,b,dx,env,pins,opts = self.fake_build(Path(d))
+            # Derive the legitimate additional files independently from the
+            # stock writer's actual top-level target list, not a filename glob.
+            cm = (ROOT/"CMakeLists.txt").read_text()
+            start = cm.index("foreach(_nw06_shader")
+            loop = cm[start:cm.index("endforeach()",start)]
+            names = set(re.findall(r'"(nw06_[a-z_]+):',loop))
+            self.assertEqual(len(names),9)
+            self.assertIn('shaders/generated/'+chr(36)+'{_nw06_name}_dxil.h',loop)
+            siblings = {n+"_dxil.h" for n in names}
+            self.assertEqual(siblings,m.NW06_HEADER_SIBLINGS)
+            for name in siblings:
+                (dx/name).write_bytes(b"legitimate, not consumed by this TU")
+            for name in ("array","algorithm","span"):
+                self.assertIn(("#include <"+name+">").encode(),self.ordinary["package_player.cpp"])
+                # Without a stale generated file these represent the real supplied VC leaves.
+                (Path(env["VCToolsInstallDir"])/"include"/name).write_text("ordinary VC fixture")
+            fixed = {name:(dx/name).read_bytes() for name in pins}
+            with mock.patch.dict(os.environ,env,clear=True), mock.patch.object(m,"DXIL_SHA",pins), \
+                 mock.patch.object(Path,"cwd",return_value=diag), mock.patch.object(sys,"argv",["test",*opts]), \
+                 mock.patch.object(subprocess,"run",return_value=subprocess.CompletedProcess([],0)) as delegate:
+                self.assertEqual(m.main(),0)
+                for name in ("array","algorithm","span","nw06_unauthorized_dxil.h","subtree"):
+                    child = dx/name
+                    if name=="subtree":
+                        child.mkdir()
+                    else:
+                        child.write_text("stale; do not remove")
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError,"inventory"):
+                        m.main()
+                    self.assertTrue(child.exists())
+                    self.assertEqual(delegate.call_count,1)
+                    self.assertEqual(fixed,{n:(dx/n).read_bytes() for n in pins})
+                    child.rmdir() if name=="subtree" else child.unlink()
+                (dx/"display_fixture_dxil.h").unlink()
+                with self.assertRaisesRegex(ValueError,"missing or changed"):
+                    m.main()
+                self.assertEqual(delegate.call_count,1)
+                (dx/"display_fixture_dxil.h").write_bytes(fixed["display_fixture_dxil.h"])
+                self.assertEqual(m.main(),0)
+                self.assertEqual(delegate.call_count,2)

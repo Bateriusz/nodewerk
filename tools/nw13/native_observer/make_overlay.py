@@ -239,6 +239,23 @@ def verify_stock_build(stock_build, runtime):
 DXIL_SHA = {"compute_fixture_dxil.h":"dd2020d6b7422d91f55f1d48e77b50c2ec65631b0efee3f7457634b8d663dc13",
             "display_fixture_dxil.h":"6ed54148a54c84145313c3c8fe56e903c356066d7679473d932f40bcbf6abb08"}
 
+# Read-only Common bucket: the two required headers plus the exact optional
+# siblings produced by the top-level NW06 shader loop. Do not admit a glob:
+# with /I ahead of INCLUDE even an extensionless file could replace <array>.
+NW06_HEADER_SIBLINGS = frozenset(name + "_dxil.h" for name in (
+    "nw06_generate_cs", "nw06_instances_cs", "nw06_material_cs", "nw06_camera_cs",
+    "nw06_light_cs", "nw06_scene_vs", "nw06_scene_ps", "nw06_bloom_cs", "nw06_tonemap_cs"))
+
+
+def verify_shader_directory(runtime):
+    directory = runtime/"shaders/generated"
+    inventory(directory, set(DXIL_SHA) | NW06_HEADER_SIBLINGS, complete=False)
+    for name, digest in DXIL_SHA.items():
+        path = directory/name
+        require(path.is_file() and sha256(path.read_bytes()).hexdigest() == digest,
+                "missing or changed generated stock shader header")
+
+
 ENV_KEYS = ("INCLUDE", "EXTERNAL_INCLUDE", "VCToolsInstallDir", "VCToolsVersion",
             "WindowsSdkDir", "WindowsSDKVersion", "UniversalCRTSdkDir", "UCRTVersion")
 
@@ -282,11 +299,10 @@ def verify_commands(stock_build, private_build, runtime):
     b = db_command(private_build, private / "package_player.cpp")
     require(normalize(a, stock_build, ordinary, "nw08_player_bootstrap")
             == normalize(b, private_build, private, "nw154_native_object"), "stock/observer compiler inputs differ")
+    # Applies both during generation and immediately before every compile.
+    verify_shader_directory(runtime)
     for args, folder in ((a, ordinary), (b, private)):
         include_origins(args, folder, runtime, os.environ)
-    for n, digest in DXIL_SHA.items():
-        require(sha256((runtime/"shaders/generated"/n).read_bytes()).hexdigest() == digest,
-                "generated stock shader header drift")
     return ordinary, private, b
 
 
