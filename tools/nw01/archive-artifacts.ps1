@@ -463,7 +463,7 @@ try {
             $zipCertifies = $false
         } else {
             if ($summaryCertifies) {
-                & $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $RepoRoot --require-repro
+                & $bindingPython.Source (Join-Path $PSScriptRoot "../evidence_checks.py") --repo-root $RepoRoot --require-repro --summary $FullSummary
                 if ($LASTEXITCODE -ne 0) {
                     $certificationProblems.Add("Full summary source-owned evidence binding failed.")
                     $summaryCertifies = $false

@@ -39,9 +39,9 @@ from dependency_check import (
     verify_closure,
 )
 from evidence_checks import (
-    desktop_cpu_model_matches, assert_source_pins, source_head, source_manifest,
+    desktop_cpu_model_matches, assert_source_pins, source_head,
     assert_evidence_tree, assert_measured_source, assert_checkout_inputs,
-    release_identity, verified_release_components,
+    release_identity,
 )
 from offline_shader_pack import (
     check_hlsl_source_constraints,

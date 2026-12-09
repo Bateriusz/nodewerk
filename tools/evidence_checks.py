@@ -219,6 +219,23 @@ def assert_evidence_tree(root, evidence, *, revision=None, require_repro=False):
     return source
 
 
+def assert_summary_binding(summary, source, ledgers, revision):
+    if summary.get("source_commit") != revision or summary.get("full_baseline_passed") is not True:
+        raise ValueError("Full summary does not certify the source revision")
+    toolchain = source["selected_toolchain"]["toolchain_id"]
+    components = verified_release_components(ledgers, source, toolchain)
+    recorded = summary.get("checks", {}).get("size_ledgers", {}).get("recorded", {}).get(toolchain, {})
+    if recorded.get("toolchain_id") != toolchain or recorded.get("verification_status") != "verified":
+        raise ValueError("Full summary lacks verified selected release ledger binding")
+    fixtures = recorded.get("recorded_fixtures", {})
+    if set(fixtures) != set(FIXTURE_EXES) or set(components) != set(FIXTURE_EXES):
+        raise ValueError("Full summary lacks complete selected release fixture binding")
+    for fixture, c in components.items():
+        row = fixtures[fixture]
+        if row.get("verification_status") != "verified" or row.get("sha256") != c["sha256"]:
+            raise ValueError("Full summary has stale selected release ledger hashes")
+
+
 def assert_package_evidence(root, package=None, archive=None):
     if archive:
         with zipfile.ZipFile(archive) as z:
@@ -244,6 +261,7 @@ def _assert_package_records(root, read, ledgers):
     checks = read("build-checks.json")
     if checks.get("source_commit") != revision:
         raise ValueError("Package build checks source_commit mismatch")
+    assert_summary_binding(checks, source, ledgers, revision)
     for toolchain, filename in REPRO_FILES.items():
         report = read("reproducibility/" + filename)
         assert_repro_binding(root, report, ledgers, source, toolchain, revision)
@@ -265,13 +283,18 @@ def main():
     parser.add_argument("--package", type=Path)
     parser.add_argument("--zip", type=Path)
     parser.add_argument("--require-repro", action="store_true")
+    parser.add_argument("--summary", type=Path)
     args = parser.parse_args()
     try:
         if args.package or args.zip:
             assert_package_evidence(args.repo_root, args.package, args.zip)
         else:
-            assert_evidence_tree(args.repo_root, args.evidence or args.repo_root / "benchmarks",
-                                 require_repro=args.require_repro)
+            evidence = args.evidence or args.repo_root / "benchmarks"
+            revision = source_head(args.repo_root)
+            source = assert_evidence_tree(args.repo_root, evidence, revision=revision,
+                                          require_repro=args.require_repro or bool(args.summary))
+            if args.summary:
+                assert_summary_binding(read_json(args.summary), source, read_ledgers(evidence / "ledgers"), revision)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Source evidence binding: {exc}\n")
     return 0

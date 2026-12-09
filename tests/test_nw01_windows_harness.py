@@ -466,6 +466,44 @@ def build_archive_package(
     return manifest
 
 
+def bind_current_archive_fixture(repo: Path, package: Path, summary: Path) -> None:
+    """Supply private current source pins and A/B evidence for archive positive tests."""
+    from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
+    from evidence_checks import release_identity
+    evidence = package / "evidence"
+    manifest = json.loads(read("benchmarks/toolchain-manifest.v1.json"))
+    (evidence / "toolchain-manifest.v1.json").write_text(json.dumps(manifest), encoding="utf-8")
+    artifact = json.loads((evidence / "artifact-manifest.json").read_text(encoding="utf-8"))
+    by_name = {row["name"]: row for row in artifact["files"]}
+    for path in (evidence / "ledgers").glob("*.json"):
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+        pin = release_identity(manifest, ledger["toolchain_id"])
+        ledger.update(compiler_version=pin["compiler_version"], linker_version=pin["linker_version"])
+        for c in ledger["distributed_components"]:
+            c["size_bytes"] = by_name[c["name"]]["bytes"]
+        path.write_text(json.dumps(ledger), encoding="utf-8")
+        alternate = json.loads(json.dumps(ledger))
+        alternate["toolchain_id"] = "clang-cl-lld"
+        pin = release_identity(manifest, "clang-cl-lld")
+        alternate.update(compiler_version=pin["compiler_version"], linker_version=pin["linker_version"])
+        for c in alternate["distributed_components"]:
+            c["sha256"] = "a" * 64
+        target = path.with_name(path.name.replace("msvc-ltcg", "clang-cl"))
+        target.write_text(json.dumps(alternate), encoding="utf-8")
+    (repo / "benchmarks").mkdir(exist_ok=True)
+    shutil.copyfile(evidence / "toolchain-manifest.v1.json", repo / "benchmarks/toolchain-manifest.v1.json")
+    head = commit_all(repo, "Current source pin fixture")
+    artifact["source_commit"] = head
+    (evidence / "artifact-manifest.json").write_text(json.dumps(artifact), encoding="utf-8")
+    seed_synthetic_repro_reports(evidence, head)
+    shutil.copytree(evidence / "ledgers", repo / "benchmarks/ledgers", dirs_exist_ok=True)
+    shutil.copytree(evidence / "reproducibility", repo / "benchmarks/reproducibility", dirs_exist_ok=True)
+    doc = {"source_commit": head, "full_baseline_passed": True, "checks": size_ledger_summary_checks(repo)}
+    for path in (summary, evidence / "build-checks.json"):
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    return head
+
+
 def build_archive_zip(zip_path: Path, package: Path, *, replace: dict[str, bytes] | None = None) -> None:
     import zipfile
 
@@ -1745,26 +1783,12 @@ def test_archive_selects_ledger_by_fixture_and_toolchain_from_mixed_package(
 
     package = tmp_path / "mixed package"
     build_archive_package(package, source_commit=head, toolchain="msvc-ltcg")
-    ledger_dir = package / "evidence/ledgers"
-    # Real CleanSystem packages copy every toolchain's ledgers. Add clang-cl
-    # ledgers that sort before the msvc-ltcg files and carry different hashes.
-    # Selecting on fixture_id alone would pick these and mark valid current
-    # msvc-ltcg evidence as non-certifying.
-    for stem in ("empty-player", "clear-present", "compute-fixture"):
-        source = ledger_dir / f"{stem}-msvc-ltcg-release.json"
-        clang_ledger = json.loads(source.read_text(encoding="utf-8"))
-        clang_ledger["toolchain_id"] = "clang-cl-lld"
-        for component in clang_ledger.get("distributed_components", []):
-            component["sha256"] = "a" * 64
-        (ledger_dir / f"{stem}-clang-cl-release.json").write_text(
-            json.dumps(clang_ledger) + "\n", encoding="utf-8"
-        )
-
     summary = tmp_path / "summary.json"
     summary.write_text(
         json.dumps({"source_commit": head, "full_baseline_passed": True}),
         encoding="utf-8",
     )
+    head = bind_current_archive_fixture(repo, package, summary)
     archive_root = tmp_path / "archive"
     proc = run_pwsh_script(
         ROOT / "tools/nw01/archive-artifacts.ps1",
@@ -1920,6 +1944,7 @@ def test_archive_accepts_relative_package_path(tmp_path: Path) -> None:
     )
     package = tmp_path / "package"
     build_archive_package(package, source_commit=head)
+    head = bind_current_archive_fixture(repo, package, summary)
     try:
         relative_package = os.path.relpath(package, ROOT)
     except ValueError:
@@ -1991,8 +2016,9 @@ def test_archive_classifies_current_incomplete_full_as_non_certifying(tmp_path: 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     directory = next(path for path in complete_root.iterdir() if path.is_dir())
     manifest = json.loads((directory / "archive-manifest.json").read_text(encoding="utf-8-sig"))
-    assert manifest["evidence_class"] == "current-certifying"
-    assert manifest["certifying"] is True
+    assert manifest["evidence_class"] == "current-non-certifying"
+    assert manifest["certifying"] is False
+    assert any("source-owned evidence" in problem for problem in manifest["certification_problems"])
 
 
 @requires_windows_harness
@@ -2379,6 +2405,8 @@ def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_
         evidence_path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
     refreshed_output = tmp_path / "refreshed-status.json"
+    from test_dependency_closure_and_accounting import seed_synthetic_repro_reports
+    seed_synthetic_repro_reports(repo / "benchmarks", head)
     proc = run_pwsh_script(
         script,
         "-RepoRoot",

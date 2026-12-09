@@ -67,7 +67,7 @@ function Test-NwProvenanceAgainstLedgers {
     }
     foreach ($fixture in $RequiredFixtures) {
         if (-not $Ledgers.Hashes.ContainsKey($fixture)) {
-            return "selected toolchain '$ToolchainId' has no verified release-ledger hash for $fixture"
+            return "selected toolchain '$ToolchainId' has no verified release-ledger hash for $fixture (missing or stale source binding)"
         }
         $evidenceHash = Get-NwFixtureHash -Document $Document -FixtureId $fixture
         if ([string]::IsNullOrWhiteSpace($evidenceHash)) {
