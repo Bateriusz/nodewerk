@@ -603,6 +603,81 @@ def _artifact_paths(
     return package, manifest, executable
 
 
+def verify_distribution_report(
+    report: Mapping[str, Any],
+    artifact_directory: Path,
+    *,
+    allow_complete_distribution_over_proof_tier: bool = False,
+) -> int:
+    """Bind the size classification to actual payload bytes and caller purpose."""
+    package_path, manifest_path, executable_path = _artifact_paths(artifact_directory)
+    package = package_path.read_bytes()
+    manifest = manifest_path.read_bytes()
+    image = executable_path.read_bytes()
+    embedded_package, embedded_manifest = nw05_export.extract_embedded_package(image)
+    if embedded_package != package or embedded_manifest != hashlib.sha256(manifest).digest():
+        raise ValueError("published executable does not embed the reported package/manifest")
+    complete = len(image)
+    player_bytes = complete - len(package) - len(embedded_manifest) - nw05_export.EMBED_FOOTER_SIZE
+    if player_bytes <= 0:
+        raise ValueError("canonical distribution has no player image")
+    ceiling = contract.COMPLETE_DISTRIBUTION_CEILING_BYTES
+    stretch = contract.STRETCH_DISTRIBUTION_CEILING_BYTES
+    within = complete <= ceiling
+    mandatory = not allow_complete_distribution_over_proof_tier
+    if mandatory and not within:
+        raise ValueError("canonical release exceeds the 262144-byte proof contract")
+
+    def require_fields(record: Mapping[str, Any], expected: Mapping[str, Any]) -> None:
+        for key, value in expected.items():
+            observed = record.get(key)
+            if type(observed) is not type(value) or observed != value:
+                raise ValueError(f"distribution evidence differs from actual bytes or caller purpose: {key}")
+
+    artifact = report["artifact"]
+    require_fields(artifact, {
+        "executable_bytes": complete,
+        "executable_sha256": sha256_bytes(image),
+        "package_bytes": len(package),
+        "package_sha256": sha256_bytes(package),
+        "manifest_bytes": len(manifest),
+        "manifest_sha256": sha256_bytes(manifest),
+        "link_manifest_sha256": sha256_bytes(manifest),
+    })
+    require_fields(artifact["size_accounting"], {
+        "complete_distribution_bytes": complete,
+        "required_non_system_bytes": complete,
+        "player_image_bytes": player_bytes,
+        "embedded_package_bytes": len(package),
+        "embedded_manifest_bytes": len(embedded_manifest),
+        "embedded_footer_bytes": nw05_export.EMBED_FOOTER_SIZE,
+        "system_dependency_bytes": 0,
+        "all_required_bytes_accounted": True,
+        "ceiling": ceiling,
+        "within_ceiling": within,
+        "stretch_ceiling": stretch,
+        "within_stretch": complete <= stretch,
+        "stretch_mandatory_gate": False,
+    })
+    require_fields(report["distribution"], {
+        "single_executable": True,
+        "complete_distribution_bytes": complete,
+        "ceiling": ceiling,
+        "ceiling_mandatory_gate": mandatory,
+        "within_ceiling": within,
+        "stretch_ceiling": stretch,
+        "within_stretch": complete <= stretch,
+        "stretch_status": "measured_within_stretch" if complete <= stretch else "measured_above_stretch",
+        "stretch_mandatory_gate": False,
+        "all_required_non_system_bytes_accounted": True,
+        "system_dependency_bytes": 0,
+        "runtime_dxc_required": False,
+        "editor_required": False,
+        "developer_runtime_required": False,
+    })
+    return complete
+
+
 def _runtime_dependency_check(manifest: Mapping[str, Any]) -> dict[str, Any]:
     runtime = manifest.get("runtime_requirements", {})
     dependencies = [
@@ -1085,7 +1160,8 @@ def export_production(
             "runtime_files_required": 1,
             "complete_distribution_bytes": size["complete_distribution_bytes"],
             "ceiling": contract.COMPLETE_DISTRIBUTION_CEILING_BYTES,
-            "within_ceiling": True,
+            "ceiling_mandatory_gate": not allow_complete_distribution_over_proof_tier,
+            "within_ceiling": size["within_ceiling"],
             "stretch_ceiling": contract.STRETCH_DISTRIBUTION_CEILING_BYTES,
             "within_stretch": size["within_stretch"],
             "stretch_mandatory_gate": False,
@@ -1131,8 +1207,9 @@ def export_production(
         "policy": (
             "One self-contained Windows x64 executable produced exclusively from the "
             "frozen graph and pinned build inputs through the existing compiler, "
-            "package, export, and specialized player path.  The 128 KiB stretch "
-            "value is reported but never gates success."
+            "package, export, and specialized player path. The 256 KiB target "
+            "is enforced unless the caller explicitly requests measurement-only size "
+            "reporting. The 128 KiB stretch value never gates success."
         ),
     }
     if report_path is not None:
@@ -1155,6 +1232,7 @@ def export_reproducibility(
     config: Mapping[str, Any] | None = None,
     graph_path: Path | str | None = None,
     repo_root: Path | None = None,
+    allow_complete_distribution_over_proof_tier: bool = False,
 ) -> dict[str, Any]:
     """Export twice from clean directories and compare every identity byte."""
     root = Path(work_root)
@@ -1172,6 +1250,7 @@ def export_reproducibility(
         repo_root=repo_root,
         allow_test_payloads=allow_test_payloads,
         specialized_build_root=root / "clean-a-build",
+        allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
     )
     second = export_production(
         second_dir,
@@ -1183,6 +1262,7 @@ def export_reproducibility(
         repo_root=repo_root,
         allow_test_payloads=allow_test_payloads,
         specialized_build_root=root / "clean-b-build",
+        allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
     )
     fields = (
         "artifact_key",
@@ -1259,6 +1339,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default=None)
     parser.add_argument("--allow-test-payloads", action="store_true")
     parser.add_argument("--reproducibility-root", default=None)
+    parser.add_argument(
+        "--allow-over-256-kib", action="store_true",
+        help="Measure the 256 KiB target without rejecting an otherwise valid export; "
+             "all other validation remains required.",
+    )
     args = parser.parse_args(argv)
     config = load_canonical_config(Path(args.config) if args.config else None)
     if args.reproducibility_root:
@@ -1269,6 +1354,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_test_payloads=args.allow_test_payloads,
             config=config,
             graph_path=args.graph,
+            allow_complete_distribution_over_proof_tier=args.allow_over_256_kib,
         )
         if args.report:
             path = Path(args.report)
@@ -1286,6 +1372,15 @@ def main(argv: list[str] | None = None) -> int:
             config=config,
             graph_path=args.graph,
             allow_test_payloads=args.allow_test_payloads,
+            allow_complete_distribution_over_proof_tier=args.allow_over_256_kib,
+        )
+    distribution = report["distribution"]
+    if not distribution["within_ceiling"]:
+        print(
+            "NW-07 size target not met: "
+            f"{distribution['complete_distribution_bytes']:,} B > "
+            f"{distribution['ceiling']:,} B (measurement only; not 256 KiB-qualified)",
+            file=sys.stderr,
         )
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0
