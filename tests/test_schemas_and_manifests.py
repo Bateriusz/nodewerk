@@ -158,11 +158,13 @@ def test_verified_benchmark_requires_recorded_cpu_metadata_without_family_whitel
         pci_express_link_state_power_management="Off",
     )
     hw["environment_metadata"]["resolution"].update(
-        width=1280, height=720, refresh_hz=60
+        width=1280, height=720, refresh_hz=60, presentation_mode="windowed_swapchain"
     )
     hw["environment_metadata"]["cache_conditions"].update(
         driver_shader_cache_state="warm_primed",
         os_file_cache_state="warm",
+        warmup_frames=10,
+        measured_frames=60,
     )
     hw["artifact_provenance"] = {
         "toolchain_id": "clang-cl-lld",
@@ -170,6 +172,18 @@ def test_verified_benchmark_requires_recorded_cpu_metadata_without_family_whitel
         "source": "recorded_ledger_artifact_hash",
     }
     validate_semantic_invariants(hw, "benchmark-result.schema.json", hw_path)
+
+    # This semantic test constructs a private measured environment; prove the
+    # pending placeholder's null values cannot be promoted just by marking it verified.
+    for section, key, message in (
+        ("resolution", "presentation_mode", "measured presentation_mode"),
+        ("cache_conditions", "warmup_frames", "measured cache frame counts"),
+        ("cache_conditions", "measured_frames", "measured cache frame counts"),
+    ):
+        missing = copy.deepcopy(hw)
+        missing["environment_metadata"][section][key] = None
+        with pytest.raises(SchemaValidationError, match=message):
+            validate_semantic_invariants(missing, "benchmark-result.schema.json", hw_path)
 
     for generic in (
         "x86_64",

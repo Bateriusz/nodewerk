@@ -48,6 +48,7 @@ from test_offline_shader_and_compute_fixture import (  # noqa: E402
     _reset_repo_evidence,
     make_test_signed_dxil_container,
 )
+from size_ledger import _apply_selected_toolchain_pin  # noqa: E402
 from verify_nw01 import (  # noqa: E402
     _format_nvidia_driver_version,
     build_and_compare_two_clean_directories,
@@ -411,7 +412,9 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
     # three release ledgers. Simulate that post-Full state in the isolated repo.
     sim_toolchain_path = sim_repo / "benchmarks" / "toolchain-manifest.v1.json"
     sim_toolchain = json.loads(sim_toolchain_path.read_text(encoding="utf-8"))
-    sim_toolchain["selected_toolchain"]["toolchain_id"] = "clang-cl-lld"
+    # The selected compiler/linker tuple, not just its ID, must match the
+    # actual ledgers for this private simulated CleanSystem package.
+    _apply_selected_toolchain_pin(sim_toolchain, "clang-cl-lld")
     for entry in sim_toolchain["evaluated_toolchains"]:
         if entry["toolchain_id"] == "clang-cl-lld":
             entry["status"] = "selected"
@@ -419,6 +422,7 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
             entry["pdb_debugging_verified"] = True
             entry["deterministic_repro_verified"] = True
             entry["fixture_execution_verified"] = True
+            entry["deployment_closure_identical"] = True
             entry["empty_player_bytes"] = raw_sizes.get("empty_player")
             entry["clear_present_bytes"] = raw_sizes.get("clear_present")
             entry["compute_fixture_bytes"] = raw_sizes.get("compute_shader")
@@ -556,7 +560,7 @@ def test_verify_nw01_records_clean_system_evidence_and_gates_full_mode(
         system_environment=measured_system_env,
         executor=passing_executor,
     )
-    assert clean_code == 0
+    assert clean_code == 0, clean_summary
     assert clean_summary["clean_system_passed"] is True
     assert clean_summary["verification_status"] == "verified"
 
@@ -1662,6 +1666,7 @@ def test_artifact_provenance_rejects_unverified_release_ledgers(tmp_path: Path) 
         "fixture_execution_verified",
         "pdb_debugging_verified",
         "deterministic_repro_verified",
+        "deployment_closure_identical",
     ):
         msvc_entry[flag] = False
         toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
@@ -1669,7 +1674,19 @@ def test_artifact_provenance_rejects_unverified_release_ledgers(tmp_path: Path) 
         assert provenance["toolchain_id"] is None
         assert provenance["source"] == "unavailable"
         msvc_entry[flag] = True
+    # Matching hashes and a complete manifest must not admit a ledger from
+    # a different compiler/linker tuple, even if its toolchain ID is unchanged.
+    pin = toolchain["selected_toolchain"]
+    for field in ("compiler_version", "linker_version"):
+        original = pin[field]
+        pin[field] = "0.0.0"
+        toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
+        provenance = resolve_artifact_provenance(repo, bin_dir)
+        assert provenance["toolchain_id"] is None
+        assert provenance["source"] == "unavailable"
+        pin[field] = original
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
+    assert resolve_artifact_provenance(repo, bin_dir)["toolchain_id"] == "msvc-ltcg"
 
 
 def test_evidence_completeness_accepts_desktop_workstation_cpu_metadata(
