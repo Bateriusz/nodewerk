@@ -1,0 +1,30 @@
+#pragma once
+// Inert test ABI subset. Never include this in the Windows SDK build.
+#include <cstdint>
+using DWORD = std::uint32_t;
+using ULONG_PTR = std::uintptr_t;
+using BOOL = int;
+using HANDLE = void*;
+#define INVALID_HANDLE_VALUE (reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(-1)))
+constexpr BOOL FALSE = 0;
+constexpr DWORD HANDLE_FLAG_INHERIT = 1;
+constexpr DWORD WAIT_OBJECT_0 = 0;
+constexpr DWORD WAIT_TIMEOUT = 258;
+constexpr DWORD WAIT_FAILED = 0xffffffffu;
+struct FILETIME { DWORD dwLowDateTime; DWORD dwHighDateTime; };
+enum JOBOBJECTINFOCLASS { JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList };
+struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
+    std::int64_t times[4];
+    DWORD TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+};
+struct JOBOBJECT_BASIC_PROCESS_ID_LIST {
+    DWORD NumberOfAssignedProcesses, NumberOfProcessIdsInList;
+    ULONG_PTR ProcessIdList[1];
+};
+DWORD GetLastError();
+BOOL QueryInformationJobObject(HANDLE, JOBOBJECTINFOCLASS, void*, DWORD, DWORD*);
+DWORD WaitForSingleObject(HANDLE, DWORD);
+BOOL GetHandleInformation(HANDLE, DWORD*);
+DWORD GetProcessId(HANDLE);
+BOOL GetProcessTimes(HANDLE, FILETIME*, FILETIME*, FILETIME*, FILETIME*);
+BOOL IsProcessInJob(HANDLE, HANDLE, BOOL*);

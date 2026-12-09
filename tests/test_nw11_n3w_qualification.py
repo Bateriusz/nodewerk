@@ -1,8 +1,10 @@
 """Portable controls for the same helper invoked by the temporary Windows CI step."""
+import base64
 import copy
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -12,6 +14,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = "tools/nw11/hosted_supervisor/qualify_job.py"
+FROZEN = ROOT / "tools/nw11/hosted_supervisor/fixtures/n3a_frozen.v1.json"
+FROZEN_NAMES = {"CMakeLists.txt", "README.md", "check_job.cpp",
+                "private_job.cpp", "private_job.hpp"}
 spec = importlib.util.spec_from_file_location("nw160_qualification", ROOT / HELPER)
 q = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(q)
@@ -37,17 +42,31 @@ class SourceTest(unittest.TestCase):
         (self.root / "base.txt").write_text("fixture")
         self.base = self.commit()
         self.git("checkout", "-qb", "candidate")
-        native_names = q.git(ROOT, "ls-tree", "--name-only", "-z", "HEAD:"+q.NATIVE)
-        for fname in native_names.decode().rstrip("\0").split("\0"):
-            name = q.NATIVE + "/" + fname
-            dest = self.root / name
+        # Historical helper admits the original five Git blobs, not whatever
+        # happens to be in the evolving native implementation. Base64 preserves
+        # their exact bytes even in an EOL-filtered Windows checkout.
+        fixture = json.loads(FROZEN.read_text(encoding="utf-8"))
+        self.assertEqual(set(fixture), {"tree", "files"})
+        self.assertEqual(fixture["tree"], q.TREE)
+        self.assertEqual(set(fixture["files"]), FROZEN_NAMES)
+        frozen_blobs = {}
+        for fname, entry in sorted(fixture["files"].items()):
+            self.assertEqual(set(entry), {"mode", "sha", "base64"})
+            self.assertEqual(entry["mode"], "100644")
+            data = base64.b64decode(entry["base64"], validate=True)
+            self.assertEqual(q.blob_id(data), entry["sha"])
+            frozen_blobs[fname] = entry["sha"]
+            dest = self.root / q.NATIVE / fname
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(q.git(ROOT, "cat-file", "blob", "HEAD:"+name))
+            dest.write_bytes(data)
+            dest.chmod(0o644)
         for name in (q.WORKFLOW,q.HELPER,q.TEST,q.MANIFEST):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((ROOT / name).read_bytes())
         self.head = self.commit()
+        self.assertEqual(self.git("rev-parse", self.head + ":" + q.NATIVE), q.TREE)
+        self.assertEqual(q.entries(self.root, self.head + ":" + q.NATIVE), frozen_blobs)
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "candidate", "-m", "integration")
         self.merge = self.git("rev-parse", "HEAD")
@@ -82,6 +101,26 @@ class SourceTest(unittest.TestCase):
         self.assertEqual(receipt["native_tree"],q.TREE)
         self.assertEqual(receipt["candidate_blobs"],{p:self.git("rev-parse",self.head+":"+p)
                                                         for p in (q.WORKFLOW,q.HELPER,q.TEST)})
+
+    def test_actual_evolving_native_tree_is_not_historical_qualification(self):
+        actual_tree = q.git(ROOT, "rev-parse", "HEAD:" + q.NATIVE).decode().strip()
+        self.assertNotEqual(actual_tree, q.TREE)
+        actual = q.entries(ROOT, "-r", "HEAD:" + q.NATIVE)
+        shutil.rmtree(self.root / q.NATIVE)
+        for name, oid in actual.items():
+            relative = Path(name)
+            self.assertFalse(relative.is_absolute())
+            self.assertNotIn("..", relative.parts)
+            dest = self.root / q.NATIVE / relative
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            data = q.git(ROOT, "cat-file", "blob", oid)
+            self.assertEqual(q.blob_id(data), oid)
+            dest.write_bytes(data)
+            dest.chmod(0o644)
+        self.new_merge()
+        self.assertEqual(self.git("rev-parse", "HEAD:" + q.NATIVE), actual_tree)
+        with self.assertRaisesRegex(q.Rejected, "native_tree"):
+            self.check()
 
     def test_tracked_sixth_file_rejects_before_configure(self):
         (self.root/q.NATIVE/"extra").write_text("x")

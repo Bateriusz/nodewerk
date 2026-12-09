@@ -23,6 +23,16 @@ struct CloseResult {
     DWORD error;
 };
 
+// N3-B.1: quiescent expectations from retained live objects, never a PID reopen.
+struct ExpectedMembers {
+    DWORD count;
+    DWORD pids[2]; // fixed one-worker/monitor+worker scope; unused entries are zero
+};
+struct MemberIdentity {
+    DWORD pid;
+    FILETIME created;
+};
+
 struct Creation;
 class PrivateJob {
 public:
@@ -35,6 +45,12 @@ public:
 
     // Requery the same held job. No attach-by-name, handle release, or copy.
     Status inspect_empty() const noexcept;
+    // Read-only observations in the sole owner's synchronous context. The
+    // caller must retain the exact returned process handle and ensure the
+    // job is quiescent for accounting. Neither method grants resume or
+    // proves suspension, continuity, deadline, termination or cleanup.
+    Status inspect_accounting(DWORD total, const ExpectedMembers& expected) const noexcept;
+    Status inspect_live_member(HANDLE process, const MemberIdentity& expected) const noexcept;
     [[nodiscard]] CloseResult close() noexcept;
 
 private:
@@ -52,5 +68,8 @@ namespace detail {
 // Internal observation seam for the childless SDK tests. Never closes,
 // assigns, configures or assumes ownership of the supplied handle.
 Status inspect_borrowed_empty(HANDLE h) noexcept;
+// Same synchronous, read-only borrow contract; tests can inject API doubles.
+Status inspect_borrowed_accounting(HANDLE job, DWORD total, const ExpectedMembers& expected) noexcept;
+Status inspect_borrowed_member(HANDLE job, HANDLE process, const MemberIdentity& expected) noexcept;
 }
 } // namespace nw160
