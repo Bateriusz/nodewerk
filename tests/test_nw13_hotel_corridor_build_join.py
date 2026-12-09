@@ -35,7 +35,7 @@ def _seal(handle, producer, record):
     return j.Anchor(handle, producer, SHA(canonical)), j.Receipt(handle, producer, record, canonical)
 
 
-def _data(source, original, *, slot="a", mode="ordinary"):
+def _data(source, original, *, slot="a", mode="ordinary", manifest_dxil_size=None):
     bounds = b"".join(struct.pack("<6f", *(float(f[:-1]) for f in row.split(",")))
                       for row in re.findall(r"^\{([^}]+)\},?$", original.header.decode(), re.MULTILINE))
     assert len(bounds) == 408 and SHA(bounds) == prelink_fixture.pre._BOUNDS
@@ -49,7 +49,8 @@ def _data(source, original, *, slot="a", mode="ordinary"):
     image[bb:bb+len(bounds)] = bounds
     header_sha = SHA(original.header)
     old_pins, arm = arm_fixture.fixture(source, template=bytes(image), mutate=lambda m:
-        m["film_lowering"].update(payload_sha256="sha256:" + header_sha))
+        m["film_lowering"].update(payload_sha256="sha256:" + header_sha,
+                                  inline_shader_bytes=(len(DXIL) if manifest_dxil_size is None else manifest_dxil_size)))
     key = replace(arm.key, slot="original/dxr-"+slot, artifact_id=(3 if slot == "a" else 4))
     origin, ref_origin = SHA(("build-"+slot).encode()), SHA(("reference-"+slot).encode())
     pins = replace(old_pins, key=key, build_origin_sha256=origin)
@@ -219,3 +220,21 @@ def test_independently_valid_reference_declarations_are_ordered_and_typed(good):
     for change in variants:
         other = _replace_record(v, "references", lambda r: replace(r, intended=change(r.intended)), reseal=True)
         assert other.observe(key).status is j.Status.INVALID
+
+
+@pytest.mark.parametrize(("mode", "incomplete"), [
+    ("ordinary", j.Status.UNAVAILABLE),
+    ("unsupported", j.Status.UNSUPPORTED),
+])
+@pytest.mark.parametrize("delta", [0, 1, -1])
+def test_present_final_dxil_size_disagrees_with_authenticated_manifest_before_missing_compile(
+        source, original, allow_fixture, mode, incomplete, delta):
+    key, v = _data(source, original, mode=mode, manifest_dxil_size=len(DXIL)+delta)
+    # Both altered manifest bytes and the real selected extent have their own
+    # trusted fixture seals. Take away the compile receipt, not its pin: the
+    # two remaining authenticated records can still contradict each other.
+    v = replace(v, compiles=())
+    assert v.observe(key).status is (j.Status.INVALID if delta else incomplete)
+    # Without the selected-extent observation this particular contradiction
+    # is not independently known. Matching or missing evidence never admits.
+    assert replace(v, final_links=()).observe(key).status is incomplete

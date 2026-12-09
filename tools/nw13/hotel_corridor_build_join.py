@@ -313,6 +313,10 @@ class FixtureVerifier:
             _need(manifest["film_lowering"]["payload_sha256"] == "sha256:" + e.header_sha256
                   and manifest["film_lowering"]["bounds_count"] == 17)
         if delivery is not None and link is not None:
+            # E3.1 validates the manifest's extent shape even without the offline
+            # compilation. The selected linked extent is independent evidence
+            # of its length and must agree before absence or unsupported wins.
+            _need(manifest["film_lowering"]["inline_shader_bytes"] == link.dxil.size)
             # This verifies the actual mapped ranges selected by the independently
             # enrolled fixture receipt, not occurrence of byte fragments by scan.
             end = len(delivery.pe) - nw05_export.EMBED_FOOTER_SIZE - len(delivery.nwp) - len(delivery.manifest)
