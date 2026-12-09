@@ -53,23 +53,15 @@ From an ordinary PowerShell terminal in the repository:
 pwsh ./tools/nw01/bootstrap-windows.ps1
 ```
 
-The bootstrap is idempotent. It first searches for an **exact** pinned installation and reuses it.
-Only missing or wrong components are provisioned. Standalone release artifacts are SHA-256
-verified before installation. The Visual Studio Build Tools bootstrapper is validated with its
-configured SHA-256 (when present) and its Authenticode signature before it is executed.
-Only an Authenticode status of `Valid` is accepted; unknown/indeterminate validation results are
-hard failures even when the certificate subject contains `Microsoft`. A downloaded archive that
-extracts but does not report the exact pinned binary identity is a hard failure and never enters
-the transient-failure fallback path.
-
-The Visual Studio component list uses manifest placeholders (`{msvc_toolset_major_minor}`,
-`{windows_sdk_build}`). They are expanded from `benchmarks/toolchain-manifest.v1.json`; a literal
-component that disagrees with the manifest is rejected instead of drifting.
-
-For transient package-delivery failures (timeout, 429, 5xx, network/CDN failure), downloads use a
-bounded retry policy. After retries are exhausted, an exact runner-provided installation may be
-reused. A different version is never accepted. A completed download with a checksum, archive, or
-version mismatch is a hard failure and does not enter the fallback path.
+The bootstrap is idempotent and reuses the exact registered MSVC and LLVM pair.
+Install Visual Studio 2026 (or compatible Visual Studio 2022) with component
+`Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64` and Windows SDK 10.0.26100.0
+using the official Visual Studio Installer. Install the official [LLVM 20.1.8 x64 release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-20.1.8)
+in Program Files or the pinned `C:\Tools\LLVM-20.1.8\bin` installation root.
+The bootstrap refuses missing or drifted MSVC/LLVM instead of installing or modifying them.
+Both LLVM binary SHA-256 digests and exact banners must agree with the source-owned pins.
+CMake, Ninja and DXC retain their verified portable archive downloads, bounded retry,
+and exact preinstalled fallback. No installed Microsoft compiler or SDK binaries are cached.
 
 The bootstrap records whether tools were downloaded or reused from the host/runner.
 
@@ -93,18 +85,17 @@ pwsh ./tools/nw01/enter-build-env.ps1 -InteractiveShell
 This explicit nested-shell model is intentional: a child PowerShell process cannot mutate the
 environment of its already-running parent process.
 
-The MSVC environment reproduces the same `vcvars64.bat` selection mechanism that completed
-NW-01 on the physical RTX 4060 Ti host. The Windows SDK version is read from
-`benchmarks/toolchain-manifest.v1.json`; `vcvars_ver` selects the derived MSVC major/minor family
-(for example `14.40`). Visual Studio's installed package-directory patch is not the compiler/linker
-file version: the verified environment may expose `VCToolsVersion=14.40.33807` while `cl.exe`
-reports `19.40.33821` and `link.exe` reports `14.40.33821.0`. The harness therefore accepts only
-the required toolset family, then requires the active `cl.exe`/`link.exe` to resolve under the
-selected `VCToolsInstallDir` and report the exact pinned compiler/linker versions. Doctor inspects
-those actually selected executables rather than scanning other PATH candidates for an exact match.
-`tools/nw01/toolchain-sources.json` only carries component templates, download locations,
-integrity digests and retry policy. There is no second independent copy of the toolset or SDK
-version pins.
+The current package is 14.44.35207; the exact compiler/linker file versions are
+19.44.35230 / 14.44.35230.0. The existing `vcvars64.bat` activation selects
+the registered package explicitly and verifies the owned Hostx64/x64 executables,
+actual first-match STL/CRT/SDK inputs and SDK RC, rather than accepting a matching
+family or ambient tool. Run doctor again after installing the exact tools.
+Use fresh CMake build directories after migration.
+
+The historical [NW-01 evidence](https://github.com/Bateriusz/nodewerk/tree/ca5a195b440340d4f51a3aa3f96e9880b7eb834f/benchmarks)
+belongs to its original compiler/linker tuple. Current NW-51 evidence remains
+unverified until measured again; the previous MSVC selection is provisional.
+Do not use the historical hashes, sizes, physical runs or PDB results to certify new binaries.
 
 ## 3. Run Full and preserve its summary
 

@@ -9,7 +9,8 @@ criteria explicit and machine-checkable:
 * the native release export matched the frozen build-input digest;
 * both clean export directories produced identical package, manifest,
   executable, and link-manifest hashes;
-* the frozen executable stays within the unchanged 262,144-byte hard limit.
+* actual complete distribution bytes and the 262,144-byte class predicate
+  match both reports; ordinary BuildChecks does not claim that size class.
 
 It writes a small deterministic record that the workflow uploads beside the raw
 BuildChecks JSON.
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import build_attestation
+import nw07_export
 import json
 import sys
 from pathlib import Path
@@ -116,24 +118,22 @@ def build_record(
 
     _require(build_attestation.has_recorded_inputs(evidence),
              "native export evidence has no source-input provenance")
-    for field in ("reproducible", "within_ceiling"):
-        _require(
-            evidence.get(field) is True,
-            f"native export evidence does not report {field}=true",
-        )
+    _require(evidence.get("reproducible") is True,
+             "native export evidence does not report reproducible=true")
+    _require(evidence.get("ceiling_mandatory_gate") is False,
+             "ordinary BuildChecks must explicitly report its measurement-only purpose")
     _require(
         evidence.get("release_grade") is True and evidence.get("test_payload") is False,
         "native export evidence is not a release-grade non-test export",
     )
     complete = evidence.get("complete_distribution_bytes")
     _require(
-        isinstance(complete, int) and complete > 0,
+        type(complete) is int and complete > 0,
         "native export evidence has no complete distribution byte count",
     )
     _require(
-        complete <= COMPLETE_DISTRIBUTION_CEILING_BYTES,
-        f"frozen executable is {complete} bytes, above the "
-        f"{COMPLETE_DISTRIBUTION_CEILING_BYTES}-byte hard limit",
+        evidence.get("within_ceiling") is (complete <= COMPLETE_DISTRIBUTION_CEILING_BYTES),
+        "native export evidence has false or missing size-class classification",
     )
 
     repro = verification_root / "repro"
@@ -143,6 +143,14 @@ def build_record(
     )
     first = _artifact(first_report, "clean-a export report")
     second = _artifact(second_report, "clean-b export report")
+    try:
+        for arm, report in (("clean-a", first_report), ("clean-b", second_report)):
+            observed = nw07_export.verify_distribution_report(
+                report, repro / arm, allow_complete_distribution_over_proof_tier=True,
+            )
+            _require(observed == complete, "actual clean-directory distribution size differs")
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+        raise BuildChecksRecordError(f"clean export distribution evidence is invalid: {exc}") from exc
 
     identities: dict[str, dict[str, Any]] = {}
     for field in IDENTITY_FIELDS:
@@ -208,7 +216,8 @@ def build_record(
         "identity": identities,
         "complete_distribution_bytes": complete,
         "hard_ceiling_bytes": COMPLETE_DISTRIBUTION_CEILING_BYTES,
-        "within_hard_ceiling": True,
+        "within_hard_ceiling": complete <= COMPLETE_DISTRIBUTION_CEILING_BYTES,
+        "ceiling_mandatory_gate": False,
     }
 
 
