@@ -38,7 +38,11 @@ from dependency_check import (
     verify_all_recorded_ledgers,
     verify_closure,
 )
-from evidence_checks import desktop_cpu_model_matches
+from evidence_checks import (
+    desktop_cpu_model_matches, assert_source_pins, source_head,
+    assert_evidence_tree, assert_measured_source, assert_checkout_inputs,
+    release_identity, assert_llvm_member_hashes,
+)
 from offline_shader_pack import (
     check_hlsl_source_constraints,
     find_dxc_executable,
@@ -47,6 +51,7 @@ from offline_shader_pack import (
     validate_dxil_container,
 )
 from schema_validator import validate_all_repository_artifacts, validate_file_against_schema
+from hardware_evidence_host import decode_windows_output
 from size_ledger import generate_size_comparison_report, record_release_ledgers
 
 
@@ -796,6 +801,59 @@ def compare_two_build_directories(
     return report
 
 
+def _observe_release_build_identity(repo_root: Path, directory: Path, toolchain: str, revision: str) -> dict[str, Any]:
+    """Record actual configured tools, after pinned CMake verification, for each clean build."""
+    source = assert_source_pins(repo_root, json.loads((repo_root / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8")), revision)
+    pin = release_identity(source, toolchain)
+    cache = {}
+    for line in (directory / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith(("#", "//")) or "=" not in line or ":" not in line.split("=", 1)[0]:
+            continue
+        key, value = line.split("=", 1)
+        cache[key.split(":", 1)[0]] = value
+    if (cache.get("NW_ACTIVE_TOOLCHAIN_ID") != toolchain or cache.get("NW_BUILD_PROFILE") != "release"
+        or cache.get("CMAKE_BUILD_TYPE") != "MinSizeRel" or cache.get("NW_ENFORCE_PINNED_TOOLCHAIN") != "ON"):
+        raise ValueError("Reproducibility build did not use the pinned release profile")
+    compiler = Path(cache["CMAKE_CXX_COMPILER"])
+    linker = Path(cache["CMAKE_LINKER"])
+    compiler_info = list(directory.glob("CMakeFiles/*/CMakeCXXCompiler.cmake"))
+    if len(compiler_info) != 1:
+        raise ValueError("Missing unique configured C++ compiler identity")
+    metadata = compiler_info[0].read_text(encoding="utf-8")
+    family = re.search(r'set\(CMAKE_CXX_COMPILER_ID "([^"]+)"\)', metadata)
+    expected_family = "MSVC" if toolchain == "msvc-ltcg" else "Clang"
+    if not family or family.group(1) != expected_family:
+        raise ValueError("Observed release compiler family does not match source pins")
+    match = re.search(r'set\(CMAKE_CXX_COMPILER_VERSION "([^"]+)"\)', metadata)
+    observed_compiler = match.group(1) if match else None
+    # CMake reports the MSVC file version with an extra zero component.
+    # Admit only this equivalent representation, not a neighboring patch or
+    # any other compiler family, and keep the canonical pin in the report.
+    if expected_family == "MSVC" and observed_compiler == pin["compiler_version"] + ".0":
+        observed_compiler = pin["compiler_version"]
+    proc = subprocess.run([str(linker)] + (["--version"] if toolchain == "clang-cl-lld" else []),
+                          capture_output=True, text=True, timeout=30, check=False)
+    observed_linker = pin["linker_version"] if re.search(
+        r"(?<![\d.])" + re.escape(pin["linker_version"]) + r"(?![\d.])",
+        proc.stdout + proc.stderr) else None
+    sdk = os.environ.get("WindowsSDKVersion", "").rstrip("\\/")
+    if observed_compiler != pin["compiler_version"] or observed_linker != pin["linker_version"] or sdk != pin["windows_sdk_version"]:
+        raise ValueError("Observed release build tools do not match source pins")
+    identity = {**pin, "compiler_sha256": sha256_file(compiler), "linker_sha256": sha256_file(linker)}
+    if toolchain == "clang-cl-lld" and source.get("manifest_version") != "1.0.0":
+        assert_llvm_member_hashes(repo_root, revision, identity)
+    return identity
+
+
+def _bind_release_report(repo_root, report, report_path, revision, identities):
+    assert_checkout_inputs(repo_root, revision)
+    if len(identities) != 2 or identities[0] != identities[1]:
+        raise ValueError("Source or tool identity changed across independent release builds")
+    report.update(source_commit=revision, build_identity_a=identities[0], build_identity_b=identities[1])
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
 def build_and_compare_two_clean_directories(
     repo_root: Path,
     dir_a: Path | None = None,
@@ -840,6 +898,10 @@ def build_and_compare_two_clean_directories(
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
+    revision = source_head(repo_root) if enforce_pinned_toolchain else None
+    identities = []
+    if revision is not None:
+        assert_checkout_inputs(repo_root, revision)
     for d in (out_dir_a, out_dir_b):
         if d.exists():
             shutil.rmtree(d)
@@ -860,8 +922,12 @@ def build_and_compare_two_clean_directories(
             check=True,
         )
         subprocess.run([cmake_bin, "--build", str(d)], check=True)
+        if revision is not None:
+            identities.append(_observe_release_build_identity(repo_root, d, "clang-cl-lld", revision))
 
     report = compare_two_build_directories(out_dir_a, out_dir_b, output_report_path=repro_path)
+    if revision is not None:
+        _bind_release_report(repo_root, report, repro_path, revision, identities)
     if repro_schema.exists():
         validate_file_against_schema(repro_path, repro_schema)
     return report
@@ -992,6 +1058,10 @@ def build_and_compare_two_msvc_clean_directories(
             validate_file_against_schema(repro_path, repro_schema)
         return report
 
+    revision = source_head(repo_root) if enforce_pinned_toolchain else None
+    identities = []
+    if revision is not None:
+        assert_checkout_inputs(repo_root, revision)
     for d in (out_dir_a, out_dir_b):
         if d.exists():
             shutil.rmtree(d)
@@ -1012,6 +1082,8 @@ def build_and_compare_two_msvc_clean_directories(
             check=True,
         )
         subprocess.run([cmake_bin, "--build", str(d)], check=True)
+        if revision is not None:
+            identities.append(_observe_release_build_identity(repo_root, d, "msvc-ltcg", revision))
 
     report = compare_two_build_directories(
         out_dir_a,
@@ -1019,6 +1091,8 @@ def build_and_compare_two_msvc_clean_directories(
         output_report_path=repro_path,
         report_id="nw01-msvc-ltcg-release-reproducibility-v1",
     )
+    if revision is not None:
+        _bind_release_report(repo_root, report, repro_path, revision, identities)
     if repro_schema.exists():
         validate_file_against_schema(repro_path, repro_schema)
     return report
@@ -1391,7 +1465,12 @@ def load_selected_toolchain_artifact_hashes(
             continue
         if ledger.get("toolchain_id") != selected_toolchain:
             continue
+        pin = toolchain_data["selected_toolchain"]
+        if any(ledger.get(field) != pin[field] for field in ("compiler_version", "linker_version")):
+            continue
         fixture_id = str(ledger.get("fixture_id"))
+        if fixture_id in hashes:
+            return selected_toolchain, {}
         for component in ledger.get("distributed_components", []):
             if (
                 component.get("category") == "executable"
@@ -1448,6 +1527,10 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
     verified release ledgers. This prevents new binaries from inheriting stale evidence.
     """
     unmet_requirements: list[str] = []
+    try:
+        assert_evidence_tree(repo_root, repo_root / "benchmarks")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        unmet_requirements.append(f"Source-owned evidence binding: {exc}")
 
     shader_evidence = check_shader_manifest_evidence(repo_root)
     if not shader_evidence["verified"]:
@@ -1490,6 +1573,11 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
                 f"(cpu_model={cpu_model!r})"
             )
             continue
+        active = json.loads((repo_root / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+        pin = active["selected_toolchain"]
+        actual = (data.get("environment_metadata") or {}).get("toolchain") or {}
+        if any(actual.get(field) != pin[field] for field in ("toolchain_id", "compiler_version", "linker_version")):
+            unmet_requirements.append(f"Hardware baseline '{tier}' does not match current compiler/linker pins")
         provenance = data.get("artifact_provenance") or {}
         if provenance.get("source") != "recorded_ledger_artifact_hash":
             unmet_requirements.append(
@@ -1608,11 +1696,21 @@ def check_evidence_completeness(repo_root: Path) -> dict[str, Any]:
     }
 
 
+def run_observed_fixture(args, *, timeout=None):
+    """Use the shared Windows decoder without changing native window creation."""
+    proc = subprocess.run(args, capture_output=True, timeout=timeout, check=False)
+    def decode(payload):
+        return decode_windows_output(payload).replace("\r\n", "\n").replace("\r", "\n")
+    return subprocess.CompletedProcess(args, proc.returncode, decode(proc.stdout), decode(proc.stderr))
+
+
 def execute_release_fixture_validation(
     repo_root: Path,
     binary_dir: Path,
     *,
     timeout_seconds: int = 120,
+    execution_observer: Any = None,
+    force_diagnostics: bool = False,
 ) -> dict[str, Any]:
     """Execute release fixtures with D3D12 validation and verify actual compute readback bytes.
 
@@ -1653,14 +1751,15 @@ def execute_release_fixture_validation(
             continue
         run_args = [str(exe_path), *extra_args]
         run_args.extend(["--emit-benchmark-metrics", "--emit-loaded-modules"])
+        if force_diagnostics:
+            run_args.append("--diagnostics")
+        if execution_observer is not None:
+            execution_observer.before(fixture_id, exe_path, run_args)
         try:
-            proc = subprocess.run(
-                run_args,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-                check=False,
-            )
+            proc = (run_observed_fixture(run_args, timeout=timeout_seconds)
+                    if execution_observer is not None else subprocess.run(
+                        run_args, capture_output=True, text=True, timeout=timeout_seconds, check=False,
+                    ))
             ret_code = proc.returncode
             stdout = proc.stdout
             stderr = proc.stderr
@@ -1681,6 +1780,10 @@ def execute_release_fixture_validation(
             "stderr": stderr,
         }
 
+        if execution_observer is not None:
+            run_record["nw51_execution"] = execution_observer.after(
+                fixture_id, exe_path, run_args, ret_code, stdout, stderr
+            )
         metrics = parse_fixture_metrics(stdout)
         validation = parse_validation_evidence(stdout, stderr)
         modules = parse_loaded_modules(stdout)
@@ -1930,8 +2033,22 @@ def resolve_artifact_provenance(
             ),
             None,
         )
+        try:
+            head = source_head(repo_root)
+            source = assert_source_pins(repo_root, toolchain_manifest, head)
+            evidence_root = evidence_dir if evidence_dir is not None else repo_root / "benchmarks"
+            if evidence_dir is not None:
+                package = json.loads((evidence_dir / "artifact-manifest.json").read_text(encoding="utf-8"))
+                assert_measured_source(repo_root, package.get("source_commit"), head)
+                checks = json.loads((evidence_dir / "build-checks.json").read_text(encoding="utf-8"))
+                if checks.get("source_commit") != package.get("source_commit"):
+                    raise ValueError("Package and build checks source differ")
+            assert_evidence_tree(repo_root, evidence_root, revision=head)
+            source_binding_ok = True
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            source_binding_ok = False
         selected_manifest_verified = bool(
-            selected_entry
+            source_binding_ok and selected_entry
             and selected_entry.get("verification_status") == "verified"
             and selected_entry.get("fixture_execution_verified") is True
             and selected_entry.get("pdb_debugging_verified") is True
@@ -1964,7 +2081,10 @@ def resolve_artifact_provenance(
             ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
             if ledger.get("verification_status") != "verified":
                 continue
-            if ledger.get("toolchain_id") != selected_toolchain:
+            if ledger.get("toolchain_id") != selected_toolchain or ledger.get("build_profile") != "release":
+                continue
+            pin = toolchain_manifest["selected_toolchain"]
+            if any(ledger.get(field) != pin[field] for field in ("compiler_version", "linker_version")):
                 continue
             fixture_id = str(ledger.get("fixture_id"))
             if fixture_id not in ledger_matches:
@@ -1976,6 +2096,7 @@ def resolve_artifact_provenance(
                 if (
                     component.get("category") == "executable"
                     and str(component.get("sha256", "")).lower() == artifact_hash.lower()
+                    and component.get("size_bytes") == sizes.get(fixture_id)
                 ):
                     ledger_matches[fixture_id].add(selected_toolchain)
 
@@ -2072,6 +2193,8 @@ def capture_benchmark_result(
     evidence_dir: Path | None = None,
     output_path: Path | None = None,
     timeout_seconds: int = 120,
+    validation_output_path: Path | None = None,
+    execution_observer: Any = None,
 ) -> dict[str, Any]:
     """Execute fixtures and record measured benchmark/hardware metrics against the schema.
 
@@ -2085,9 +2208,40 @@ def capture_benchmark_result(
     output = output_path or (
         repo_root / "benchmarks" / "hardware" / BENCHMARK_CAPTURE_FILES[hardware_tier]
     )
+    observer_args = {"execution_observer": execution_observer} if execution_observer is not None else {}
     validation = execute_release_fixture_validation(
-        repo_root, binary_dir, timeout_seconds=timeout_seconds
+        repo_root, binary_dir, timeout_seconds=timeout_seconds, **observer_args
     )
+    if validation_output_path is not None:
+        validation_output_path.write_text(json.dumps(validation, indent=2) + "\n", encoding="utf-8")
+    result = derive_benchmark_result(
+        repo_root, binary_dir, validation, hardware_tier=hardware_tier,
+        system_environment=system_environment, evidence_dir=evidence_dir,
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(result, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    schema_path = repo_root / "schemas" / "benchmark-result.schema.json"
+    if schema_path.exists():
+        validate_file_against_schema(output, schema_path)
+    return result
+
+
+def derive_benchmark_result(
+    repo_root: Path,
+    binary_dir: Path,
+    validation: dict[str, Any],
+    *,
+    hardware_tier: str,
+    system_environment: dict[str, str] | None = None,
+    evidence_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Project already observed execution and environment; do not launch or write."""
+    if hardware_tier not in BENCHMARK_CAPTURE_FILES:
+        raise ValueError(f"Unknown hardware tier '{hardware_tier}'")
     runs_by_fixture = {run["fixture_id"]: run for run in validation["fixture_runs"]}
 
     adapter_evidence = reconcile_fixture_adapter_descriptions(
@@ -2470,15 +2624,6 @@ def capture_benchmark_result(
             if unavailable
             else "Hardware coverage or fixture execution could not be verified."
         )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(
-        json.dumps(result, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    schema_path = repo_root / "schemas" / "benchmark-result.schema.json"
-    if schema_path.exists():
-        validate_file_against_schema(output, schema_path)
     return result
 
 
@@ -3033,8 +3178,13 @@ def run_clean_system_mode(
     system32_dir: Path | None = None,
     system_environment: dict[str, str] | None = None,
     executor: Callable[[Path, str], int | tuple[int, str]] | None = None,
+    timeout_seconds: int | None = None,
+    raw_output_dir: Path | None = None,
+    execution_observer: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Execute Mode=CleanSystem validation on a target machine without developer SDKs and record the report."""
+    if execution_observer is not None and (executor is not None or allow_non_windows_simulation):
+        raise ValueError("Physical execution observer requires the real CleanSystem child path")
     clean_report_path = repo_root / "benchmarks" / "clean-system" / "clean-system-validation.json"
     clean_schema_path = repo_root / "schemas" / "clean-system-report.schema.json"
     inventory_path = repo_root / "benchmarks" / "dependency-inventory.v1.json"
@@ -3200,10 +3350,31 @@ def run_clean_system_mode(
             else:
                 ret_code = int(result)
         else:
-            proc = subprocess.run(run_args, capture_output=True, text=True)
-            ret_code = proc.returncode
-            stdout = proc.stdout
-            stderr = proc.stderr
+            if execution_observer is not None:
+                execution_observer.before(fixture_id, exe_path, run_args)
+            try:
+                # The handoff supplies a deadline; other callers retain their
+                # existing behaviour. A timeout is a failed observation.
+                kwargs = {"timeout": timeout_seconds} if timeout_seconds is not None else {}
+                proc = (run_observed_fixture(run_args, timeout=timeout_seconds)
+                        if execution_observer is not None else
+                        subprocess.run(run_args, capture_output=True, text=True, **kwargs))
+                ret_code = proc.returncode
+                stdout = proc.stdout
+                stderr = proc.stderr
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                if timeout_seconds is None:
+                    raise
+                ret_code = None
+                stdout = ""
+                stderr = str(exc)
+        if execution_observer is not None:
+            # Keep task-local receipts separate from the existing report schema.
+            execution_observer.after(fixture_id, exe_path, run_args, ret_code, stdout, stderr)
+        if raw_output_dir is not None:
+            raw_output_dir.mkdir(parents=True, exist_ok=True)
+            (raw_output_dir / (fixture_id + ".stdout.txt")).write_text(stdout, encoding="utf-8", newline="\n")
+            (raw_output_dir / (fixture_id + ".stderr.txt")).write_text(stderr, encoding="utf-8", newline="\n")
         fixture_stdout[fixture_id] = stdout
 
         passed = ret_code == 0
@@ -3608,6 +3779,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.mode == "ContractsOnly":
+            if args.record_benchmark is not None:
+                raise ValueError("ContractsOnly is read-only; use Full to record a benchmark")
+            if args.summary_json is not None:
+                output = args.summary_json.resolve()
+                if output.is_relative_to(args.repo_root.resolve()) or args.summary_json.exists() or args.summary_json.is_symlink():
+                    raise ValueError("ContractsOnly summary must be a new file outside the repository")
         sys_env: dict[str, str] = {}
         if args.os_build:
             sys_env["os_build"] = args.os_build
@@ -3697,9 +3875,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         if args.summary_json is not None:
             args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-            args.summary_json.write_text(
-                json.dumps(summary, indent=2) + "\n", encoding="utf-8"
-            )
+            if args.mode == "ContractsOnly":
+                with args.summary_json.open("x", encoding="utf-8") as output_file:
+                    output_file.write(json.dumps(summary, indent=2) + "\n")
+            else:
+                args.summary_json.write_text(
+                    json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+                )
         return code
     except Exception as exc:
         print(f"[NW-VERIFY-ERR] {exc}", file=sys.stderr)

@@ -27,12 +27,13 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def embed(proof_dir: Path, executable_dir: Path, commit: str, *, variants=tuple(VARIANTS)) -> None:
+def embed(proof_dir: Path, executable_dir: Path, commit: str, *, variants=tuple(VARIANTS),
+          allow_complete_distribution_over_proof_tier: bool = False) -> None:
     proof = json.loads((proof_dir / "common-regression.json").read_text(encoding="utf-8"))
     binding.verify_proof(proof, commit)
     if proof.get("format") != "canonical-export-reproducibility.v2":
         raise ValueError("current production requires a same-revision reproducibility proof")
-    candidate, _ = verified_arm(proof_dir, commit)
+    candidate, _ = verified_arm(proof_dir, commit, allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier)
     shutil.copyfile(candidate / FILES[0], executable_dir / "nw11-canonical-release.exe")
     package = (candidate / FILES[1]).read_bytes()
     graph = json.loads((candidate / "export-report.json").read_bytes())["graph"]
@@ -81,10 +82,13 @@ def main() -> int:
     parser.add_argument("--proof", type=Path, required=True)
     parser.add_argument("--executables", type=Path, required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--allow-over-256-kib", action="store_true")
     parser.add_argument("--variant", action="append", choices=VARIANTS,
                         help="Bind only these named variants; defaults to all canonical variants.")
     args = parser.parse_args()
-    embed(args.proof, args.executables, args.commit, variants=tuple(dict.fromkeys(args.variant or VARIANTS)))
+    embed(args.proof, args.executables, args.commit,
+          variants=tuple(dict.fromkeys(args.variant or VARIANTS)),
+          allow_complete_distribution_over_proof_tier=args.allow_over_256_kib)
     return 0
 
 

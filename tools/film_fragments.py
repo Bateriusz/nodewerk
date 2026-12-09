@@ -8,6 +8,20 @@ import nw13_film
 ROOT=Path(__file__).resolve().parents[1]
 HZ=48000
 END=4*HZ
+SOURCE_REVISION="b2ab899ccff1d08ac3d682a5a3883012d1ce3c55"
+
+
+SOURCE_SEED=Path("fixtures/film-scale/fragment-source.v1.json")
+
+
+def historical_source(code):
+    # Old NW-15A calibration is independent of the two active films. The
+    # compact source projection retains only what this authoring step uses,
+    # so portable/archived checkouts need no visit to Git history.
+    seed=json.loads((ROOT/SOURCE_SEED).read_text(encoding="utf-8"))
+    if seed["format"]!="nw15.fragment-source.v1" or seed["source_revision"]!=SOURCE_REVISION:
+        raise ValueError("foreign historical NW-15 study source")
+    return seed["films"][code]
 
 
 def key(t,v):return {"tick":t,"value":v,"interpolation":"smoothstep"}
@@ -19,11 +33,9 @@ def note(ident,t,d,f,i,v):return {"id":ident,"tick":t,"duration":d,"frequency_mi
 
 def documents(code):
     if code not in ("latchkey","umbra"):raise ValueError("unknown fragment")
-    load=lambda k:json.loads((ROOT/f"productions/nw15/{code}.{k}.json").read_text())
-    old=load("scene");geo=load("geometry");p=load("production");score=load("song");portrait=code=="latchkey"
-    indexed={};todo=[geo["root"]]
-    while todo:
-        n=todo.pop();indexed[n["id"]]=n;todo.extend(n.get("children",[]))
+    seed=historical_source(code)
+    old=seed["scene"];p=seed["production"];score=seed["song"];portrait=code=="latchkey"
+    indexed={solid["id"]:solid for solid in seed["solids"]}
     ids=(["protagonist_root","protagonist_head","hair_halo_and_brow","left_sleeve_and_hand","right_sleeve_and_hand"]
          if portrait else ["silver_gannet_keel","silver_gannet_canopy","silver_gannet_radiators_and_emitter","silver_gannet_propulsion"])
     objects=[copy.deepcopy(x) for x in old["objects"] if x["id"] in ids]
@@ -94,7 +106,7 @@ def documents(code):
     base=f"fixtures/film-scale/{code}"
     for k in ('flash','native_evidence_markers'):p.pop(k,None)
     p.update(id=f"scale.{code}",title="Latchkey: tailoring study" if portrait else "Umbra: radiator flyby",
-        implementation_base="b2ab899ccff1d08ac3d682a5a3883012d1ce3c55",graph=base+".nwgraph",scene=base+".scene.json",
+        implementation_base=SOURCE_REVISION,graph=base+".nwgraph",scene=base+".scene.json",
         geometry=base+".geometry.json",song=base+".score.json",particles={"emitters":emitters},flashes=flashes,
         fixed_ticks=[0,57600,151200],transport_script={},audio_cue_bindings={f"impact_{i}":c["id"] for i,c in enumerate(cues)})
     p["rendering"].update(max_distance=distance,max_steps=64);p["effects"]["bloom"].update(radius=1)

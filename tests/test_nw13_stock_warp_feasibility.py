@@ -23,9 +23,37 @@ INPUT={"sample_zip":"c"*64,"sample_exe":"d"*64,"package":f.WIN_PACKAGE_SHA,
 SOURCES={k:"4"*64 for k in f.PROBE_PATHS}
 VOL=r"\\?\Volume{12345678-9abc-4def-8abc-123456789abc}"+"\\"
 VETTED=VOL+"known.exe"
-def recipe_bytes():
+def _pinned_recipe_bytes(revision, blob, size, digest):
+    import hashlib
     import subprocess
-    return subprocess.check_output(["git","show","HEAD:"+f.TOOLCHAIN_SOURCE],cwd=HERE.parent)
+    path=f.TOOLCHAIN_SOURCE
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=HERE.parent)
+    expected=f"100644 blob {blob}\t{path}\0".encode("ascii")
+    if git("ls-tree","-z",revision,"--",path)!=expected:
+        raise ValueError("wrong pinned test recipe Git entry")
+    raw=git("cat-file","blob",blob)
+    if (len(raw)!=size or hashlib.sha256(raw).hexdigest()!=digest or
+            b"\r" in raw or b"\0" in raw or raw.startswith(b"\xef\xbb\xbf")):
+        raise ValueError("wrong pinned test recipe literal bytes")
+    raw.decode("utf-8")
+    return raw
+
+
+def recipe_bytes():
+    # R6 is historical; never use HEAD or the monkeypatched delivery base.
+    return _pinned_recipe_bytes(
+        "c6d9020c04bb3f3d7eb95c4f8557652ae379adda",
+        "415c9c97880e8ad715c62822176ae4056f521547",310,
+        "943804d43707864a0a91dcab029196bfbb04664da9a83f6b5b24f8d01086a14a")
+
+
+def nw51_recipe_bytes():
+    # Independently pinned real NW-51 bytes: negative evidence only.
+    return _pinned_recipe_bytes(
+        "37b2c5807b98b9365ff9538bf2cb7f84c4acbcf8",
+        "8d769ce71126b88b447548ed809f0417fbc978d6",1014,
+        "248463c373c7d98524bd2658e1bea5d6926eb5d3ff2d184664b061d9475d5bdd")
 REUSE={"joint_zip":"e"*64,"joint_ordinary_zip":"2"*64,"joint_receipt":"3"*64,
        "source_closure":{"files":158,"sha256":"4"*64},"reader_bytes":88,"reader_sha":"1"*64}
 
@@ -1333,13 +1361,16 @@ def test_shipping_recipe_separates_exact_raw_git_from_legitimate_template_crlf(t
     assert f.shipping_recipe(str(source),repo,raw)==source
     with pytest.raises(f.Failure,match="toolchain/recipe/path"):
         f.shipping_recipe(str(checkout/f.TOOLCHAIN_SOURCE),repo,raw)
+    current=nw51_recipe_bytes()
     for wrong in (template,raw.replace(b"\n",b"\r\n",1),b"\xef\xbb\xbf"+raw,
-                  raw[:-1]+b"!",raw+b" "):
+                  raw[:-1]+b"!",raw+b" ",current):
         source.write_bytes(wrong)
         with pytest.raises(f.Failure,match="toolchain/recipe/literal"):
             f.shipping_recipe(str(source),repo,raw)
     with pytest.raises(f.Failure,match="toolchain/recipe/source"):
         f.shipping_recipe(str(source),repo,template)
+    with pytest.raises(f.Failure,match="toolchain/recipe/source"):
+        f.shipping_recipe(str(source),repo,current)
 
 
 @pytest.mark.parametrize("arm",["actual","foreign-git","wrong-mode","absent"])
