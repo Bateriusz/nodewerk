@@ -192,3 +192,35 @@ def test_wrong_extent_and_trailer_as_table_rejected(source):
     put(b, arm_fixture.TABLE+80+16, "I", 0x400)
     _, a = original(source, b)
     assert d.observe(None, a).status is d.Status.INVALID
+
+
+@pytest.mark.parametrize("kind", ["normal", "delay"])
+def test_name_token_width_precedes_lookup_for_both_declaration_tables(kind):
+    # Pure token/routing test: no PE, file, loader, or executable code.
+    from unittest.mock import Mock
+    view = Mock(spec=d._Image)
+    view.b, view.base = bytes(8), BASE
+    view.symbols = lambda words: d._Image.symbols(view, words)
+    view.span.return_value = (0, 8, 0xa0000000)
+    mapped = []
+
+    def name(rva, hint=False):
+        if not hint:
+            return "Direct.dll"
+        mapped.append(rva)
+        return "LegalName"
+
+    view.string.side_effect = name
+    # Compare encoding independently of section addressability.
+    legal = (1 << 31) - 2
+    words = (legal, (1 << 63) | 101)
+    view.table.side_effect = lambda rva: (BASE + 8,) * len(words) if kind == "delay" and rva == 32 else words
+    read = (lambda: d._Image.normal(view, (8, 0, 0, 16, 32))) if kind == "normal" else (
+        lambda: d._Image.delay(view, (1, 16, 24, 32, 8, 0, 0, 0)))
+    assert read() == d.Descriptor("Direct.dll", ("LegalName", 101))
+    assert mapped == [legal]
+    mapped.clear()
+    words = (1 << 31,)
+    with pytest.raises(ValueError):
+        read()
+    assert mapped == []

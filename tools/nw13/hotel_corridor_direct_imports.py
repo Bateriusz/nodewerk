@@ -170,7 +170,8 @@ class _Image:
             if x >> 63:
                 _need(x & 0x7fffffffffff0000 == 0)
                 return x & 0xffff
-            _need(x < 1 << 32)
+            # PE32+ named lookups have a 31-bit RVA; validate before mapping.
+            _need(x < 1 << 31)
             return self.string(x, hint=True)
         return tuple(symbol(x) for x in words)
 
