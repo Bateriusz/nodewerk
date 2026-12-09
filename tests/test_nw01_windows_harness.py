@@ -378,6 +378,22 @@ def commit_all(repo: Path, message: str = "baseline") -> str:
     return git_run(repo, "rev-parse", "HEAD").stdout.strip()
 
 
+def seed_historical_verified_fixture(target: Path, *, extra_paths: tuple[str, ...] = ()) -> None:
+    # Private positive control from the immutable, internally consistent
+    # pre-cutover revision; never treat it as current toolchain qualification.
+    revision = "ca5a195b440340d4f51a3aa3f96e9880b7eb834f"
+    paths = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", revision, "--",
+         "benchmarks/ledgers", "benchmarks/hardware", "benchmarks/clean-system",
+         "benchmarks/toolchain-manifest.v1.json", *extra_paths], cwd=ROOT, text=True,
+    ).splitlines()
+    for path in paths:
+        if path.endswith(".json"):
+            (target / path).write_bytes(subprocess.check_output(
+                ["git", "show", revision + ":" + path], cwd=ROOT,
+            ))
+
+
 def build_archive_package(
     package: Path,
     *,
@@ -1175,8 +1191,29 @@ def test_run_full_preserves_all_verifier_exit_codes_and_exports_fresh_summary(tm
 
 @requires_windows_harness
 def test_prepare_evidence_commit_guardrails_and_optional_new_commit(tmp_path: Path) -> None:
+    # Actual current pending evidence must never be staged as verified.
+    pending_repo = init_git_repo(tmp_path / "pending evidence repo")
+    shutil.copytree(ROOT / "benchmarks", pending_repo / "benchmarks")
+    commit_all(pending_repo)
+    pending_evidence = pending_repo / "benchmarks/hardware/rtx-4060-baseline.json"
+    pending = json.loads(pending_evidence.read_text(encoding="utf-8"))
+    pending["verification_status"] = "unverified"
+    pending["benchmark_passed"] = False
+    pending["benchmark_id"] = "nw01-hardware-rtx-4060-desktop-baseline-pending-test"
+    pending_evidence.write_text(json.dumps(pending, indent=2) + "\n", encoding="utf-8")
+    script = ROOT / "tools/nw01/prepare-evidence-commit.ps1"
+    proc = run_pwsh_script(script, "-RepoRoot", pending_repo)
+    assert proc.returncode != 0
+    assert "not verified" in (proc.stdout + proc.stderr)
+    assert git_run(pending_repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+
+    # Retain all former verified/stale, staging and commit controls on their
+    # original coherent private fixture, including the old evidence index.
     repo = init_git_repo(tmp_path / "repo with spaces")
     shutil.copytree(ROOT / "benchmarks", repo / "benchmarks")
+    seed_historical_verified_fixture(
+        repo, extra_paths=("benchmarks/reproducibility", "benchmarks/evidence-status.json"),
+    )
     shutil.copytree(ROOT / "shaders", repo / "shaders")
     shutil.copytree(ROOT / "fixtures/compute_shader", repo / "fixtures/compute_shader")
     evidence = repo / "benchmarks/hardware/rtx-4060-baseline.json"
@@ -2080,20 +2117,6 @@ def test_archive_validates_clean_system_zip_provenance(tmp_path: Path) -> None:
 
 @requires_windows_harness
 def test_evidence_summary_distinguishes_current_and_historical_full_results(tmp_path: Path) -> None:
-    def seed_historical_verified_fixture(target: Path) -> None:
-        # Private historical positive control; never restore these measurements
-        # into the working tree or treat them as new-toolchain qualification.
-        paths = subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", "ca5a195b440340d4f51a3aa3f96e9880b7eb834f", "--",
-             "benchmarks/ledgers", "benchmarks/hardware", "benchmarks/clean-system",
-             "benchmarks/toolchain-manifest.v1.json"], cwd=ROOT, text=True,
-        ).splitlines()
-        for path in paths:
-            if path.endswith(".json"):
-                (target / path).write_bytes(subprocess.check_output(
-                    ["git", "show", "ca5a195b440340d4f51a3aa3f96e9880b7eb834f:" + path], cwd=ROOT,
-                ))
-
     repo = init_git_repo(tmp_path / "summary repo")
     shutil.copytree(ROOT / "benchmarks", repo / "benchmarks")
     script = ROOT / "tools/nw01/evidence-summary.ps1"
