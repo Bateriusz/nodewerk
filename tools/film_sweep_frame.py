@@ -733,7 +733,7 @@ def packed_frame_sweep_plan(objects,keys,index,last,work):
     return PackedFrameSweepPlan(start,last,tuple(chain),tuple(sorted(ticks)),reads)
 
 
-def packed_frame(objects,keys,index,begin,end):
+def packed_frame(objects,keys,index,begin,end,*,_charge=None):
     """Evaluate one synchronized span [begin,end] of actual object/key bytes.
 
     Metadata and parent/curve closure must already have passed the existing
@@ -746,9 +746,14 @@ def packed_frame(objects,keys,index,begin,end):
     count=len(objects)//OBJECT.size
     if not 0<=index<count:
         raise ValueError("invalid admitted packed object index")
-    key=lambda i:KEY.unpack_from(keys,i*KEY.size)
+    def key(i):
+        if _charge is not None:
+            _charge("key lookup")
+        return KEY.unpack_from(keys,i*KEY.size)
     result=None
     for visits in range(1,count+1):
+        if _charge is not None:
+            _charge("packed transform")
         row=OBJECT.unpack_from(objects,index*OBJECT.size)
         spans,parent=_packed_frame_link(row)
         if spans:
@@ -809,3 +814,84 @@ def positive_raw_length(frame,direction,*,ray_length_lower=0):
     if lo<NORMAL:
         raise RayProofIncomplete("rounded raw length enclosure crosses zero")
     return Interval(lo,hi)
+
+
+@dataclass(frozen=True)
+class AffectedLeafSpan:
+    """Conditional Common march support for ONE candidate, action span and ray family.
+
+    Not a quantification over rays, a hit-selection result, a secondary-ray proof,
+    a prepared/refit/DXR certificate, or a leaf the writer may serialize.
+    """
+    object_index: int
+    field_index: int
+    action_ticks: tuple
+    local_hit: tuple
+    reconstructed_position: tuple
+    world_slab: tuple
+
+
+def affected_leaf_span(objects,keys,fields,index,action_begin,action_end,
+                       origin,direction,begin,ray_limit,work,*,ray_norm_lower=0):
+    """Connect admitted candidate bytes to the R4-A affected-path consumer.
+
+    The caller owns packed-input admission, the ray producer and its actual
+    finite domain. The object can be any eligible candidate, not an old winner.
+    A necessary premise that fails is reported at its consumer, never converted
+    to a missing hit, an old box, or an authoring restriction.
+    """
+    from film_scene_table import FIELD
+    from film_sweep_ray import roundoff_for_candidate
+    from film_sweep_slab import certify_world_axis, local_slab_support
+    if (type(index) is not int or type(objects) is not bytes or type(keys) is not bytes
+            or type(fields) is not bytes or not fields or len(fields)%FIELD.size
+            or len(objects)%OBJECT.size or len(keys)%KEY.size or not 0<=index<len(objects)//OBJECT.size
+            or len(origin)!=3 or len(direction)!=3 or not 0<=action_begin<=action_end<1<<32
+            or type(work) is not SweepWork):
+        raise ValueError("invalid admitted packed leaf span")
+    where=f"object {index} at action ticks {action_begin}..{action_end}"
+    def charge(stage):
+        if work.remaining<1:
+            raise SweepIncomplete(f"{where}: {stage}: shared work exhausted")
+        work.remaining-=1
+        if stage=="packed transform":
+            work.chain_visits+=1
+    def step(stage,op,*args,**kwargs):
+        charge(stage)
+        try:
+            return op(*args,**kwargs)
+        except RayProofIncomplete as error:
+            raise RayProofIncomplete(f"{where}: {stage}: {error}") from error
+
+    charge("selected OBJECT/FIELD")
+    work.intervals+=1
+    field_index=OBJECT.unpack_from(objects,index*OBJECT.size)[1]
+    if field_index>=len(fields)//FIELD.size:
+        raise ValueError("invalid admitted candidate field index")
+    row=FIELD.unpack_from(fields,field_index*FIELD.size)
+    support=tuple(Interval(lo,hi) for lo,hi in zip(row[:3],row[3:6],strict=True))
+    frame=step("packed frame",packed_frame,objects,keys,index,action_begin,action_end,_charge=charge)
+    # positive_raw_length tries three affine unit-column preimages on the
+    # correlated-norm branch. Charge those even when later proof fails.
+    if ray_norm_lower>0:
+        for _ in range(3):
+            charge("inverse-column attempt")
+    scale=step("length(raw)",positive_raw_length,frame,direction,ray_length_lower=ray_norm_lower)
+    e=step("rounded march",roundoff_for_candidate,frame.linear,frame.bias,origin,direction,
+           scale,ray_limit,begin)
+    hits=[]
+    for axis,(field,linear,bias) in enumerate(zip(support,frame.linear,frame.bias,strict=True)):
+        local=step(f"axis {axis} local origin",enclosed_dot,linear,origin,bias).actual
+        raw=step(f"axis {axis} raw direction",enclosed_dot,linear,direction).actual
+        norm=step(f"axis {axis} local direction",enclosed_division,raw,scale).actual
+        # The stock march samples inside the three slab intervals at a common
+        # parameter. Each bound here is necessary, never sufficient for a hit.
+        hits.append(step(f"axis {axis} local slab",local_slab_support,field,local,norm,e.local_tick_limit))
+    geometric=step("packed affine preimage",certify_preimage,frame.linear,frame.bias,
+                   tuple(Interval(v.low-r,v.high+r) for v,r in zip(hits,e.local_sample_error,strict=True)))
+    if geometric is None:
+        raise RayProofIncomplete(f"{where}: no invertible packed affine enclosure for local sample support")
+    outer=tuple(step(f"axis {i} world slab",certify_world_axis,b,o,d,ray_limit,e.begin_shortfall)
+                for i,(b,o,d) in enumerate(zip(geometric.bounds,origin,direction,strict=True)))
+    return AffectedLeafSpan(index,field_index,(action_begin,action_end),tuple(hits),
+                            tuple(v.actual for v in e.reconstructed_position),outer)

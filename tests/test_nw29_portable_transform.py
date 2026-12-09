@@ -401,6 +401,49 @@ def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,sc
         assert -.1<leaves[1][0]<=field[0] and field[3]<=leaves[1][4]<.1
 
 
+    # Conditional ray witness, not authorization to activate the writer.
+    # Build candidate rows from the *same* admitted source and real packed
+    # stream, changing only static cached jumps/matrices. The fields and
+    # curves stay bound to the existing writer.
+    graph=whole.compiler.load_graph(source/"orb.nwgraph")
+    film,_,_=whole.nw13_film.admit_film(graph,whole.compiler._reachable_shader_roots(graph)[0])
+    src_scene=film[3]
+    records=wire.portable_live_segments(src_scene)
+    names=list(src_scene.objects)
+    assert names.index("attached")==1
+    prospective=bytearray(packed_objects)
+    for name,(jump,matrix) in records.items():
+        at=names.index(name)*table.OBJECT.size+72
+        struct.pack_into("<I16f",prospective,at,table.NONE if jump is None else names.index(jump),
+                         *(v for row in matrix for v in row))
+    packed_fields=b"".join(table.FIELD.pack(*row) for row in fields)
+    I=sweep.Interval
+    zero,one=I.point(0),I.point(1)
+    ledger=affine.SweepWork.for_scene(len(objects),len(keys))
+    x=0 if scale==1. else wire.fp32(-3.7)
+    def leaf(direction,work=ledger):
+        return sweep_frame.affected_leaf_span(bytes(prospective),packed_keys,packed_fields,1,0,0,
+                        (I.point(x),zero,I.point(-2)),direction,
+                        zero,16,work,ray_norm_lower=1)
+    witness=leaf((zero,zero,one))
+    assert (witness.object_index,witness.field_index,witness.action_ticks)==(1,objects[1][1],(0,0))
+    assert ledger.chain_visits==2 and ledger.intervals==1
+    assert all(v.low<=lo<=hi<=v.high for v,lo,hi in zip(witness.local_hit,
+               fields[witness.field_index][:3],fields[witness.field_index][3:6],strict=True))
+    assert witness.world_slab[0][0]<=x<=witness.world_slab[0][1]
+    assert witness.reconstructed_position[0].low<=x<=witness.reconstructed_position[0].high
+    if scale!=1.:
+        assert x<leaves[1][0]  # Candidate support is not the old authored BVH.
+    with pytest.raises(sweep_ray.RayProofIncomplete,match=r"object 1 at action ticks 0\.\.0: axis 0 local slab: .*denormal"):
+        leaf((I(-1,1),zero,one))
+    # Distinguish enclosure pessimism from the actual finite theorem
+    # boundary. This finite binary32 direction explicitly has a preserved
+    # subnormal component; z=1 supplies the correlated nonzero norm.
+    with pytest.raises(sweep_ray.RayProofIncomplete,match=r"object 1 at action ticks 0\.\.0: axis 0 local slab: .*denormal"):
+        leaf((I.point(sweep.f32_rational(1)),zero,one))
+    with pytest.raises(affine.SweepIncomplete,match="shared work exhausted"):
+        leaf((zero,zero,one),affine.SweepWork(1))
+
     # Exercise complete interval unions for this admitted graph's actual
     # compressed rows and decoded field bytes, but only geometrically:
     # these boxes are not injected into the ordinary archive or ray path.
