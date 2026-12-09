@@ -281,7 +281,10 @@ def test_recorded_ledgers_pass_dependency_and_toolchain_comparison(tmp_path: Pat
     assert len(dep_reports) == 6
     assert all(r["closure_verified"] for r in dep_reports)
 
+    manifest = REPO_ROOT / "benchmarks" / "toolchain-manifest.v1.json"
+    before = manifest.read_bytes()
     comparison = generate_size_comparison_report(REPO_ROOT)
+    assert manifest.read_bytes() == before
     assert comparison["selected_toolchain"] == "msvc-ltcg"
     assert comparison["claims_64kib_achievable"] is False
     assert comparison["defer_minimum_size_claim_until_task"] == "NW-10"

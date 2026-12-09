@@ -3608,6 +3608,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.mode == "ContractsOnly":
+            if args.record_benchmark is not None:
+                raise ValueError("ContractsOnly is read-only; use Full to record a benchmark")
+            if args.summary_json is not None:
+                output = args.summary_json.resolve()
+                if output.is_relative_to(args.repo_root.resolve()) or args.summary_json.exists() or args.summary_json.is_symlink():
+                    raise ValueError("ContractsOnly summary must be a new file outside the repository")
         sys_env: dict[str, str] = {}
         if args.os_build:
             sys_env["os_build"] = args.os_build
@@ -3697,9 +3704,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         if args.summary_json is not None:
             args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-            args.summary_json.write_text(
-                json.dumps(summary, indent=2) + "\n", encoding="utf-8"
-            )
+            if args.mode == "ContractsOnly":
+                with args.summary_json.open("x", encoding="utf-8") as output_file:
+                    output_file.write(json.dumps(summary, indent=2) + "\n")
+            else:
+                args.summary_json.write_text(
+                    json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+                )
         return code
     except Exception as exc:
         print(f"[NW-VERIFY-ERR] {exc}", file=sys.stderr)

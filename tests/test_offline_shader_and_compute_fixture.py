@@ -33,6 +33,7 @@ from offline_shader_pack import (  # noqa: E402
     verify_dxil_blob_with_cpp_validator,
 )
 from size_ledger import (  # noqa: E402
+    SizeLedgerError,
     _apply_selected_toolchain_pin,
     generate_size_comparison_report,
     record_release_ledgers,
@@ -431,29 +432,9 @@ def test_verified_shader_manifest_does_not_break_unverified_size_ledgers(tmp_pat
     manifest["unavailable_measurements"] = []
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
-    # This test targets the unverified-ledger state; reset the copied repository evidence.
-    for ledger_path in (repo / "benchmarks" / "ledgers").glob("*.json"):
-        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
-        ledger["verification_status"] = "unverified"
-        ledger["unverified_reason"] = "synthetic unverified-ledger test state"
-        ledger["total_distributed_bytes"] = None
-        for component in ledger.get("distributed_components", []):
-            component["size_bytes"] = None
-            component["sha256"] = None
-        for shader in ledger.get("shaders", []):
-            shader["offline_dxil_bytes"] = None
-            shader["embedded_in_executable_bytes"] = None
-        if not any(
-            item["metric"] == "total_distributed_bytes"
-            for item in ledger.get("unavailable_measurements", [])
-        ):
-            ledger.setdefault("unavailable_measurements", []).append(
-                {
-                    "metric": "total_distributed_bytes",
-                    "reason": "Synthetic test resets ledger bytes to unverified.",
-                }
-            )
-        ledger_path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+    # Reset both the ledger rows and the matching manifest; reporting must
+    # not turn inconsistent records into a coherent baseline.
+    _reset_repo_evidence(repo, selected_toolchain="msvc-ltcg")
 
     report = generate_size_comparison_report(repo)
     assert report["selected_toolchain"] == "msvc-ltcg"
@@ -1060,7 +1041,7 @@ def test_selection_rationale_uses_mixed_per_fixture_ordering(tmp_path: Path) -> 
     assert "per-fixture smaller toolchain" in rationale
 
 
-def test_generate_report_reconciles_stale_manifest_toolchain_selection(tmp_path: Path) -> None:
+def test_generate_report_rejects_stale_manifest_toolchain_selection(tmp_path: Path) -> None:
     repo, dxil_blob = _copied_repo_with_verified_shader(tmp_path)
     repo = _reset_repo_evidence(repo)
     clang_dir = tmp_path / "clang_bin"
@@ -1105,20 +1086,10 @@ def test_generate_report_reconciles_stale_manifest_toolchain_selection(tmp_path:
         )
     toolchain_path.write_text(json.dumps(toolchain, indent=2) + "\n", encoding="utf-8")
 
-    comparison = generate_size_comparison_report(repo)
-    assert comparison["selected_toolchain"] == "msvc-ltcg"
-    assert comparison["smaller_verified_toolchain"] == "msvc-ltcg"
-    assert comparison["selection_reconciled"] is True
-
-    reconciled = json.loads(toolchain_path.read_text(encoding="utf-8"))
-    assert reconciled["selected_toolchain"]["toolchain_id"] == "msvc-ltcg"
-    assert reconciled["selected_toolchain"]["compiler_executable"] == "cl.exe"
-    by_id = {t["toolchain_id"]: t for t in reconciled["evaluated_toolchains"]}
-    assert by_id["msvc-ltcg"]["status"] == "selected"
-    assert by_id["clang-cl-lld"]["status"] == "retained_alternative"
-    validate_file_against_schema(
-        toolchain_path, repo / "schemas" / "toolchain-manifest.schema.json"
-    )
+    before = toolchain_path.read_bytes()
+    with pytest.raises(SizeLedgerError, match="explicit reviewed selection"):
+        generate_size_comparison_report(repo)
+    assert toolchain_path.read_bytes() == before
 
 
 def test_failed_reverification_downgrades_previously_verified_ledgers(tmp_path: Path) -> None:
@@ -1162,39 +1133,57 @@ def test_failed_reverification_downgrades_previously_verified_ledgers(tmp_path: 
     generate_size_comparison_report(repo)
 
 
-def test_sync_evaluated_toolchains_from_ledgers_updates_manifest_fields() -> None:
-    from size_ledger import _sync_evaluated_toolchains_from_ledgers
+def test_report_refuses_mixed_or_inconsistent_release_records(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    for subdir in ("benchmarks", "schemas", "shaders"):
+        shutil.copytree(REPO_ROOT / subdir, repo / subdir)
+    manifest_path = repo / "benchmarks" / "toolchain-manifest.v1.json"
+    ledger_path = repo / "benchmarks" / "ledgers" / "empty-player-msvc-ltcg-release.json"
+    original_manifest = manifest_path.read_bytes()
+    original_ledger = ledger_path.read_bytes()
+    duplicate = ledger_path.with_name("duplicate.json")
+    assert generate_size_comparison_report(repo)["selection_reconciled"] is False
+    assert manifest_path.read_bytes() == original_manifest
 
-    toolchain = json.loads(
-        (REPO_ROOT / "benchmarks" / "toolchain-manifest.v1.json").read_text(encoding="utf-8")
-    )
-    ledgers_by_key = {
-        (fixture_id, "clang-cl-lld"): {
-            "total_distributed_bytes": 4096,
-            "verification_status": "verified",
-        }
-        for fixture_id in ("empty_player", "clear_present", "compute_shader")
-    }
-    # Make the entry eligible for promotion to exercise the evidence flags as well.
-    clang = next(t for t in toolchain["evaluated_toolchains"] if t["toolchain_id"] == "clang-cl-lld")
-    clang["pdb_debugging_verified"] = True
-    clang["deterministic_repro_verified"] = True
-    clang["fixture_execution_verified"] = True
+    for field, value in (("compiler_version", "19.44.35230"),
+                         ("linker_version", "14.44.35230.0"),
+                         ("build_profile", "dev"),
+                         ("fixture_id", "unknown_fixture")):
+        ledger = json.loads(original_ledger)
+        ledger[field] = value
+        ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+        before = ledger_path.read_bytes()
+        with pytest.raises(SizeLedgerError):
+            generate_size_comparison_report(repo)
+        assert ledger_path.read_bytes() == before
+        assert manifest_path.read_bytes() == original_manifest
 
-    changed = _sync_evaluated_toolchains_from_ledgers(toolchain, ledgers_by_key)
-    assert changed is True
-    assert clang["empty_player_bytes"] == 4096
-    assert clang["clear_present_bytes"] == 4096
-    assert clang["compute_fixture_bytes"] == 4096
-    assert clang["verification_status"] == "verified"
+    ledger_path.write_bytes(original_ledger)
+    duplicate.write_bytes(original_ledger)
+    with pytest.raises(SizeLedgerError, match="duplicate"):
+        generate_size_comparison_report(repo)
+    duplicate.unlink()
+    ledger_path.unlink()
+    with pytest.raises(SizeLedgerError, match="Missing"):
+        generate_size_comparison_report(repo)
+    ledger_path.write_bytes(original_ledger)
 
-    # An unverified ledger for a single fixture downgrades the whole toolchain.
-    ledgers_by_key[("clear_present", "clang-cl-lld")]["verification_status"] = "unverified"
-    assert _sync_evaluated_toolchains_from_ledgers(toolchain, ledgers_by_key) is True
-    assert clang["verification_status"] == "unverified"
-    assert clang["pdb_debugging_verified"] is False
-    assert clang["deterministic_repro_verified"] is False
-    assert clang["fixture_execution_verified"] is False
+    for change in ("duplicate", "selected-linker", "bytes", "pdb"):
+        manifest = json.loads(original_manifest)
+        if change == "duplicate":
+            manifest["evaluated_toolchains"].append(manifest["evaluated_toolchains"][0])
+        elif change == "selected-linker":
+            manifest["selected_toolchain"]["linker_version"] = "14.44.35230.0"
+        elif change == "bytes":
+            manifest["evaluated_toolchains"][0]["empty_player_bytes"] += 1
+        else:
+            manifest["evaluated_toolchains"][0]["pdb_debugging_verified"] = False
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        before = manifest_path.read_bytes()
+        with pytest.raises(SizeLedgerError):
+            generate_size_comparison_report(repo)
+        assert manifest_path.read_bytes() == before
+        assert ledger_path.read_bytes() == original_ledger
 
 
 def test_toolchain_is_not_selectable_without_fixture_execution_evidence(

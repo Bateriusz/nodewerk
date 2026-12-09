@@ -1973,26 +1973,12 @@ def test_cli_infers_packaged_benchmark_evidence_dir(
         }
 
     monkeypatch.setattr(verify_module, "capture_benchmark_result", fake_capture)
-    monkeypatch.setattr(
-        verify_module,
-        "validate_all_repository_artifacts",
-        lambda _repo_root: {"validated_count": 1},
-    )
-    monkeypatch.setattr(
-        verify_module,
-        "verify_all_recorded_ledgers",
-        lambda _repo_root: [],
-    )
-    monkeypatch.setattr(
-        verify_module,
-        "generate_size_comparison_report",
-        lambda _repo_root: {"selected_toolchain": "clang-cl-lld"},
-    )
+    monkeypatch.setattr(verify_module, "run_full_mode", lambda _root: (0, {"mode": "Full"}))
 
     code = verify_module.main(
         [
             "--mode",
-            "ContractsOnly",
+            "Full",
             "--binary-dir",
             str(package_root),
             "--record-benchmark",
@@ -2009,6 +1995,7 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
 ) -> None:
     import verify_nw01 as verify_module
 
+    monkeypatch.setattr(verify_module, "run_full_mode", lambda _root: (0, {"mode": "Full"}))
     monkeypatch.setattr(
         verify_module,
         "capture_benchmark_result",
@@ -2018,7 +2005,7 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
         },
     )
     code = verify_module.main(
-        ["--mode", "ContractsOnly", "--record-benchmark", "rtx_50_series_desktop"]
+        ["--mode", "Full", "--record-benchmark", "rtx_50_series_desktop"]
     )
     assert code == 2
 
@@ -2031,9 +2018,41 @@ def test_explicit_benchmark_capture_failure_affects_command_exit(
         },
     )
     code = verify_module.main(
-        ["--mode", "ContractsOnly", "--record-benchmark", "rtx_50_series_desktop"]
+        ["--mode", "Full", "--record-benchmark", "rtx_50_series_desktop"]
     )
     assert code == 1
+
+
+def test_contracts_only_refuses_benchmark_and_source_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import verify_nw01 as verify_module
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    protected = repo / "toolchain-manifest.v1.json"
+    protected.write_bytes(b"source")
+    outside = tmp_path / "existing.json"
+    outside.write_bytes(b"existing")
+
+    def unexpected_capture(*_args, **_kwargs):
+        pytest.fail("ContractsOnly must not capture a benchmark")
+
+    monkeypatch.setattr(verify_module, "capture_benchmark_result", unexpected_capture)
+    args = ["--mode", "ContractsOnly", "--repo-root", str(repo)]
+    assert verify_module.main(args + ["--record-benchmark", "rtx_50_series_desktop"]) == 1
+    for target in (protected, repo / "new.json", outside):
+        assert verify_module.main(args + ["--summary-json", str(target)]) == 1
+    assert protected.read_bytes() == b"source"
+    assert outside.read_bytes() == b"existing"
+    assert not (repo / "new.json").exists()
+
+    monkeypatch.setattr(verify_module, "validate_all_repository_artifacts", lambda _root: {"validated_count": 1})
+    monkeypatch.setattr(verify_module, "verify_all_recorded_ledgers", lambda _root: [])
+    monkeypatch.setattr(verify_module, "generate_size_comparison_report", lambda _root: {"selected_toolchain": "msvc-ltcg"})
+    fresh = tmp_path / "fresh.json"
+    assert verify_module.main(args + ["--summary-json", str(fresh)]) == 0
+    assert json.loads(fresh.read_text(encoding="utf-8"))["mode"] == "ContractsOnly"
 
 
 def test_failure_recovery_checks_execute_distinct_exit_codes_and_fields(
