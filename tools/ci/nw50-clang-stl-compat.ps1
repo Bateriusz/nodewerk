@@ -221,3 +221,7 @@ int main() {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
     Write-Host ('NW50 candidate_total_seconds={0:F3}' -f $sw.Elapsed.TotalSeconds)
 }
+# Reaching this point requires all positive checks, the explicit STL1000
+# rejection, and cleanup to have succeeded. Do not propagate the intentional
+# negative control's native exit status to the GitHub Actions pwsh wrapper.
+exit 0
