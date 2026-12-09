@@ -36,17 +36,47 @@ def _vec3(value, name):
     return tuple(_number(component, name) for component in value)
 
 
+def _f32_units(bits):
+    """Decode a nonnegative binary32 magnitude in units of 2**-149."""
+    exponent, fraction = bits >> 23, bits & 0x7fffff
+    return ((0x800000 | fraction) << (exponent - 1)) if exponent else fraction
+
+
+def _round_unit_axis(square, length_square):
+    """Round sqrt(square/length_square) in [0, 1] to binary32 bits."""
+    if not square:
+        return 0
+    # Positive binary32 encodings are ordered. Search the adjacent-pair
+    # midpoints (in units of 2**-150); all comparisons are exact squares.
+    scaled_square = square << 300
+    lo, hi = 0, 0x3f800000
+    while lo < hi:
+        lower = (lo + hi) // 2
+        midpoint = _f32_units(lower) + _f32_units(lower + 1)
+        boundary_square = midpoint * midpoint * length_square
+        if scaled_square > boundary_square or (scaled_square == boundary_square and lower & 1):
+            lo = lower + 1
+        else:
+            hi = lower
+    return lo
+
+
 def canonical_toward(value):
-    """Normalize receiver-to-source in world space, then round each axis once."""
-    vector = _vec3(value, 'toward')
-    scale = max(map(abs, vector))
-    if scale == 0:
+    """Normalize receiver-to-source from parsed operands and round once."""
+    ratios = tuple(axis.as_integer_ratio() for axis in _vec3(value, 'toward'))
+    # Binary64 denominators are powers of two. Use their largest exactly;
+    # at most 2098 bits per scaled operand, with at most 30 probes per axis.
+    denominator = max(d for _, d in ratios)
+    axes = tuple(n * (denominator // d) for n, d in ratios)
+    squares = tuple(axis * axis for axis in axes)
+    length_square = sum(squares)
+    if not length_square:
         raise ValueError('toward must be nonzero')
-    scaled = tuple(axis / scale for axis in vector)
-    length = math.hypot(*scaled)
-    result = tuple(_f32(axis / length, 'toward') for axis in scaled)
-    # Each unit-vector component rounds within 2**-24; the Euclidean
-    # aggregate bound, including binary64 normalization error, is < 2**-23.
+    magnitudes = tuple(_round_unit_axis(square, length_square) for square in squares)
+    bits = tuple(magnitude | 0x80000000 if axis < 0 and magnitude else magnitude
+                 for axis, magnitude in zip(axes, magnitudes))
+    result = struct.unpack('<3f', struct.pack('<3I', *bits))
+    # Downstream approximate sanity check only; it cannot select the bits.
     if abs(math.hypot(*result) - 1) > 2**-23:
         raise ValueError('toward is not a finite normalized binary32 vector')
     return result

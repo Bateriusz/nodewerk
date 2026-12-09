@@ -7,7 +7,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from film_directional_inputs import canonical_toward, directional_rows
+from film_directional_inputs import _round_unit_axis, canonical_toward, directional_rows
 
 
 def light(**changes):
@@ -61,3 +61,52 @@ def test_missing_required_fields_reject(key):
     del row[key]
     with pytest.raises(ValueError):
         directional_rows([row])
+
+
+@pytest.mark.parametrize(("component", "known_bits"), [
+    (1.7320506699178533, 0x3f000001),
+    (0.0002441406304569684, 0x3f7fffff),
+])
+def test_literal_component_rounds_to_exact_side_of_binary32_midpoint(component, known_bits):
+    row, = directional_rows([light(toward=[1, component, 0])])
+    reverse, = directional_rows([light(toward=[-1, component, -0.0])])
+    assert row.toward_bits[0] == known_bits
+    assert reverse.toward_bits[0] == known_bits | 0x80000000
+    assert row.toward_bits[2] == reverse.toward_bits[2] == 0
+
+
+
+@pytest.mark.parametrize(("numerator", "denominator", "lower", "upper", "even"), [
+    (1, 2**150, 0, 1, 0),  # zero/subnormal
+    (3, 2**150, 1, 2, 2),  # two subnormals
+    (2**24-1, 2**150, 0x007fffff, 0x00800000, 0x00800000),  # subnormal/normal
+    (2**24+1, 2**25, 0x3f000000, 0x3f000001, 0x3f000000),  # just above 1/2
+    (2**25-1, 2**25, 0x3f7fffff, 0x3f800000, 0x3f800000),  # just below 1
+])
+def test_exact_rounding_helper_midpoint_and_both_sides(numerator, denominator, lower, upper, even):
+    # These are actual rational midpoints of adjacent output encodings,
+    # supplied directly to the helper; no vector tie is assumed.
+    square, length_square = numerator**2, denominator**2
+    assert _round_unit_axis(square-1, length_square) == lower
+    assert _round_unit_axis(square, length_square) == even
+    assert _round_unit_axis(square+1, length_square) == upper
+
+
+def test_signed_subnormal_boundary_and_canonical_zero():
+    halfway = math.ldexp(1.0, -150)
+    above = math.nextafter(halfway, math.inf)
+    below = math.nextafter(halfway, 0.0)
+    row, = directional_rows([light(toward=[1, above, -above])])
+    assert row.toward_bits == (0x3f800000, 1, 0x80000001)
+    row, = directional_rows([light(toward=[1, below, -halfway])])
+    assert row.toward_bits == (0x3f800000, 0, 0)
+    tiny = math.ldexp(1.0, -1074)
+    row, = directional_rows([light(toward=[sys.float_info.max, -tiny, tiny])])
+    assert row.toward_bits == (0x3f800000, 0, 0)
+
+
+def test_exact_power_of_two_rescaling_across_binary64_input_range():
+    vector = (3, -4, 12)
+    expected = canonical_toward(vector)
+    for exponent in (-1074, -1022, -149, 1018):
+        assert canonical_toward(tuple(math.ldexp(axis, exponent) for axis in vector)) == expected
