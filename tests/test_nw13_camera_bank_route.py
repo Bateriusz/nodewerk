@@ -232,7 +232,7 @@ BANK_PAIR = {
 STOCK_SHA = "a43b5fc2779a6ac8b05bda5d8117322708c7403d5aa25dbdbb34e5b99a6b6e74"
 
 
-def build_bank_witness(tmp_path):
+def lower_stock_witness(tmp_path):
     tmp_path.mkdir()
     parent = tmp_path / "neutral.nwgraph"
     text = (JOINT / "joint-material-layers.nwgraph").read_text(encoding="utf-8")
@@ -252,16 +252,73 @@ def build_bank_witness(tmp_path):
     # stripped v2 scene or a patched importer. Keep all filenames and clocks.
     for name in set(CHILDREN):
         (tmp_path / name).write_bytes(stock.encode("utf-8"))
-    doc, authored, (_res, params, _init, frame, _root, _shaders, _) = lower(parent)
+    doc, authored, (resources, params, init, frame, _root, _shaders, _) = lower(parent)
     assert tuple(c.target for c in authored.clips) == CHILDREN
     assert (authored.width, authored.height, authored.end) == (1920, 1080, 12000)
     assert not authored.titles and not authored.credit
     assert sha256(authored.score).hexdigest() == "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"
     bindings = cue_bindings(frame)
     assert bindings == [((2000*i, 2000*(i+1), 400 if i == 5 else 200), [16+i]) for i in range(6)]
-    cores = {p.value for p in params if p.type == "film_scene_v1" and 16 <= p.parameter_id <= 21}
-    core, = cores
-    assert stock_wire.validate(core) and sha256(core).hexdigest() == "aa1fc78527cfd219b751e8d70f967d440ce8d348588ff2996745545f2aaa7c64"
+    return parent, doc, stock, bindings, resources, params, init
+
+
+def initialized_stock_cores(bindings, resources, params, init):
+    ids = [rid for _, (rid,) in bindings]
+    assert ids == list(range(16, 22))
+    cores = {}
+    for rid in ids:
+        rows = [r for r in resources if r.resource_id == rid]
+        assert len(rows) == 1, f"scene resource {rid}"
+        r, = rows
+        assert (r.kind, r.name, r.format, r.usage, r.binding_slot, r.binding_space, r.size_bytes, r.pass_family, r.flags) == (
+            "buffer", "input", "DXGI_FORMAT_R32_UINT", "srv", 0, 0, 972, "compute.math_noise", 0), f"scene resource {rid}"
+        name = f"nw.buffer.init.{rid}"
+        rows = [p for p in params if p.parameter_id == rid or p.name == name]
+        assert len(rows) == 1, f"scene payload {rid}"
+        p, = rows
+        assert (p.parameter_id, p.name, p.type, p.phase, p.component_count, len(p.value)) == (
+            rid, name, "film_scene_v1", "initialization", 243, 972), f"scene payload {rid}"
+        assert stock_wire.validate(p.value) and sha256(p.value).hexdigest() == (
+            "aa1fc78527cfd219b751e8d70f967d440ce8d348588ff2996745545f2aaa7c64"), f"scene payload {rid}"
+        # Check order and exact operand type/arity, not just which IDs occur.
+        ops = [(op.opcode, tuple((a.type, a.value) for a in op.operands)) for op in init
+               if op.opcode in ("init.create_resource", "init.upload_resource")
+               and any(a.value == rid for a in op.operands)]
+        ref = (("resource_ref", rid),)
+        assert ops == [("init.create_resource", ref), ("init.upload_resource", ref)], f"scene init {rid}"
+        cores[rid] = p.value
+    return cores
+
+
+def test_stock_control_requires_each_bound_payload_and_upload(tmp_path):
+    _, _, _, bindings, resources, params, init = lower_stock_witness(tmp_path / "stock")
+    cores = initialized_stock_cores(bindings, resources, params, init)
+    assert cores[20] == cores[21]  # Removing only the final occurrence leaves five identical values.
+    last, = (p for p in params if p.parameter_id == 21)
+    for replacement in ([], [last, last], [replace(last, name="nw.buffer.init.20")],
+                        [replace(last, component_count=242)], [replace(last, phase="frame")]):
+        altered = [p for p in params if p is not last] + replacement
+        with pytest.raises(AssertionError, match="scene payload"):
+            initialized_stock_cores(bindings, resources, altered, init)
+    create, upload = [op for op in init if op.opcode in ("init.create_resource", "init.upload_resource")
+                      and op.operands == (nwp.InstructionOperand("resource_ref", 21),)]
+    # Remove *only* its original upload; all other operations keep their
+    # position relative to one another and the six payloads stay intact.
+    with pytest.raises(AssertionError, match="scene init 21"):
+        initialized_stock_cores(bindings, resources, params, [op for op in init if op is not upload])
+    without = [op for op in init if op not in (create, upload)]
+    for suffix in ([upload], [upload, create], [create, upload, upload],
+                   [create, replace(upload, operands=(nwp.InstructionOperand("resource_ref", 20),))]):
+        with pytest.raises(AssertionError, match="scene init"):
+            initialized_stock_cores(bindings, resources, params, [*without, *suffix])
+    bad_size = [replace(r, size_bytes=968) if r.resource_id == 21 else r for r in resources]
+    with pytest.raises(AssertionError, match="scene resource 21"):
+        initialized_stock_cores(bindings, bad_size, params, init)
+
+
+def build_bank_witness(tmp_path):
+    parent, doc, stock, bindings, resources, params, init = lower_stock_witness(tmp_path)
+    cores = initialized_stock_cores(bindings, resources, params, init)
     lines = stock.splitlines(keepends=True)
     prefix = "  param scene "
     row, = (i for i, line in enumerate(lines) if line.startswith(prefix))
@@ -280,11 +337,16 @@ def build_bank_witness(tmp_path):
         saved = compiler.load_graph(child)
         root, = compiler._reachable_shader_roots(saved)
         track = source.read(root.params["scene"][0]).banks[0].track
+        # For this peer take its own first selected and verified payload.
+        # All six per-occurrence resources (including both returns) were
+        # authenticated above before reducing the frozen stock cores to one.
+        rid, = bindings[CHILDREN.index(name)][1]
+        core = cores[rid]
         tail = wire.encode_tail(core, {0: track})
         assert len(tail) == 60 and sha256(tail).hexdigest() == BANK_PAIR[name][2]
         raw[name] = core[:4] + struct.pack("<I", 5) + core[8:] + tail
         assert wire.decode_bank(raw[name]) == {0: track}
-    return parent, doc, bindings, core, raw
+    return parent, doc, bindings, cores[16], raw
 
 
 def test_linked_source_pair_and_coherent_substitution_stay_fail_closed(tmp_path):
