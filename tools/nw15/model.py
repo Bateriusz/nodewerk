@@ -72,6 +72,43 @@ def points(*rows, mode="smoothstep"):
     return [(time, value, mode) for time, value in rows]
 
 
+def flight_curve(rows, interval_ticks=9600):
+    """Bake a bounded Hermite position/orientation rail to v1 linear keys.
+
+    Every original control stays at its exact authored tick. Same-direction
+    neighboring secants share a harmonic-mean tangent; extrema use a zero
+    tangent to avoid overshoot. This makes the ship pass *through* intervening
+    waypoints instead of easing to a stop at each, without a new runtime op.
+    """
+    clocks = [tick(seconds) for seconds, _, _ in rows]
+    values = [value for _, value, _ in rows]
+    if len(clocks) < 2 or interval_ticks < 1 or any(b <= a for a, b in zip(clocks, clocks[1:])):
+        raise ValueError("flight rail requires strictly increasing authored ticks")
+    widths = [b-a for a,b in zip(clocks,clocks[1:])]
+    rates = [tuple((b-a)/dt for a,b in zip(x,y,strict=True))
+             for x,y,dt in zip(values,values[1:],widths)]
+    tangents = [(0.,0.,0.)]
+    for lo,hi in zip(rates,rates[1:]):
+        tangents.append(tuple(2*a*b/(a+b) if a*b>0 else 0. for a,b in zip(lo,hi,strict=True)))
+    tangents.append((0.,0.,0.))
+    baked=[]
+    for i, dt in enumerate(widths):
+        sections=(dt+interval_ticks-1)//interval_ticks
+        a,b=values[i:i+2]
+        ma,mb=tangents[i:i+2]
+        baked.append((clocks[i]/HZ,a,"linear"))
+        for j in range(1,sections):
+            elapsed=dt*j//sections
+            u=elapsed/dt; u2=u*u; u3=u2*u
+            result = [
+                min(max((2*u3-3*u2+1)*v+(u3-2*u2+u)*dt*dv+(-2*u3+3*u2)*w+(u3-u2)*dt*dw,
+                        min(v,w)), max(v,w))
+                for v,w,dv,dw in zip(a,b,ma,mb,strict=True)]
+            baked.append(((clocks[i]+elapsed)/HZ,tuple(round(x,9) for x in result),"linear"))
+    baked.append((clocks[-1]/HZ,values[-1],"linear"))
+    return baked
+
+
 def camera(id, time, end, eye, target, *, eyes=None, targets=None, fov=49, up=(0, 1, 0)):
     result = {
         "id": id, "start_tick": tick(time), "end_tick": tick(end),
@@ -138,7 +175,7 @@ class World:
 
         return (
             {"format": "nw13.geometry", "schema_version": 1,
-             "budget": {"max_nodes": 512, "max_depth": 32, "max_repetition_instances": 4096,
+             "budget": {"max_nodes": 4096, "max_depth": 32, "max_repetition_instances": 4096,
                         "max_generated_primitives": 131072, "max_evaluation_steps": 1048576,
                         "max_memory_bytes": 67108864},
              "root": library([recipe(v, k) for k, v in self.recipes.items()])},

@@ -1649,9 +1649,12 @@ _CMAKE_OUTPUT_SCRIPT = (
 def _specialized_template_tree(tmp_path: Path) -> tuple[Path, Path]:
     build_root = tmp_path / "build"
     build_root.mkdir()
-    (build_root / "CMakeCache.txt").write_text(
-        "NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON\n", encoding="utf-8"
-    )
+    entries = ["NW_ENFORCE_PINNED_TOOLCHAIN:BOOL=ON"]
+    for key in nw05_export._SPECIALIZED_TOOL_KEYS:
+        tool = tmp_path / key
+        tool.write_bytes(key.encode("ascii"))
+        entries.append(f"{key}:FILEPATH={tool}")
+    (build_root / "CMakeCache.txt").write_text("\n".join(entries) + "\n", encoding="utf-8")
     staging = build_root / "staging" / "procedural_image_player"
     staging.mkdir(parents=True)
     template = staging / "nw_procedural_image_player.exe"
@@ -1664,6 +1667,52 @@ def _specialized_template_tree(tmp_path: Path) -> tuple[Path, Path]:
 
 class _WindowsName:
     name = "nt"
+
+
+@pytest.mark.parametrize("reader", [None, "ON", "OFF"], ids=["legacy-absent", "enabled", "disabled"])
+def test_specialized_player_inherits_native_reader_configuration(tmp_path, monkeypatch, reader):
+    build_root, template = _specialized_template_tree(tmp_path)
+    cache = build_root / "CMakeCache.txt"
+    if reader is not None:
+        cache.write_text(cache.read_text(encoding="utf-8") +
+                         f"NW13_NATIVE_UHD_READER:BOOL={reader}\n", encoding="utf-8")
+    configuration = nw05_export._template_build_configuration(template)
+    effective_reader = "ON" if reader is None else reader
+    assert configuration["NW13_NATIVE_UHD_READER"] == effective_reader
+    calls = []
+    def runner(command, **_):
+        calls.append(command)
+        if reader is None and len(calls) == 1:
+            # A real configure materializes the formerly implicit CMake
+            # default. The inherited and configured effective values agree.
+            cache.write_text(cache.read_text(encoding="utf-8") +
+                             "NW13_NATIVE_UHD_READER:BOOL=ON\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(nw05_export, "os", _WindowsName())
+    monkeypatch.setattr(nw05_export.subprocess, "run", runner)
+    assert nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID) == b"fixture-exe"
+    passed = [arg for arg in calls[0] if arg.startswith("-DNW13_NATIVE_UHD_READER=")]
+    assert passed == ["-DNW13_NATIVE_UHD_READER=" + effective_reader]
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("reader", ["ON", "OFF"])
+def test_specialized_player_rejects_native_reader_drift_before_link(tmp_path, monkeypatch, reader):
+    build_root, template = _specialized_template_tree(tmp_path)
+    cache = build_root / "CMakeCache.txt"
+    original = cache.read_text(encoding="utf-8")
+    cache.write_text(original + f"NW13_NATIVE_UHD_READER:BOOL={reader}\n", encoding="utf-8")
+    calls = []
+    def runner(command, **_):
+        calls.append(command)
+        changed = "OFF" if reader == "ON" else "ON"
+        cache.write_text(original + f"NW13_NATIVE_UHD_READER:BOOL={changed}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    monkeypatch.setattr(nw05_export, "os", _WindowsName())
+    monkeypatch.setattr(nw05_export.subprocess, "run", runner)
+    with pytest.raises(nw05_export.ExportError, match="effective toolchain/profile"):
+        nw05_export._build_specialized_player(template, "// source\n", {}, nwp.COMMON_PROFILE_ID)
+    assert len(calls) == 1
 
 
 def _cmake_output_runner(
@@ -1715,6 +1764,7 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
 ) -> None:
     _build_root, template = _specialized_template_tree(tmp_path)
     calls: list[subprocess.CompletedProcess[str]] = []
+    real_run = subprocess.run
     monkeypatch.setattr(
         nw05_export.subprocess,
         "run",
@@ -1731,4 +1781,28 @@ def test_specialized_player_build_reports_readable_non_utf8_failure(
     message = str(failure.value)
     assert "specialized player configure/build failed" in message
     assert "warning \ufffd tail" in message
+
+    # A successful configure that silently changes a compiler is also a
+    # failure, and no link command may run.
+    cache = _build_root / "CMakeCache.txt"
+    original = cache.read_text(encoding="utf-8")
+    foreign = tmp_path / "foreign-cl.exe"
+    foreign.write_bytes(b"foreign")
+    monkeypatch.setattr(nw05_export.subprocess, "run", real_run)
+    runner = _cmake_output_runner(calls)
+    calls.clear()
+
+    def changed_compiler(command, **kwargs):
+        result = runner(command, **kwargs)
+        if len(calls) == 1:
+            cache.write_text(
+                original.replace(str(tmp_path / "CMAKE_CXX_COMPILER"), str(foreign)),
+                encoding="utf-8",
+            )
+        return result
+
+    monkeypatch.setattr(nw05_export.subprocess, "run", changed_compiler)
+    with pytest.raises(nw05_export.ExportError, match="effective toolchain/profile"):
+        nw05_export._build_specialized_player(template, "// generated\n", {}, nwp.COMMON_PROFILE_ID)
+    assert len(calls) == 1
 

@@ -12,6 +12,11 @@ import film_effects
 import film_media
 import film_resources
 import film_surfaces
+import film_solid_surface
+import film_projected_surface
+import film_projected_surface_hlsl
+import film_screen_layers
+import film_screen_layers_hlsl
 import film_scene_table as scene_table
 import nw13_geometry as geometry
 import nw13_history as history
@@ -196,9 +201,15 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+def parse_production(raw):
+    # Resolve both declarations from the same raw source before either opt-in
+    # can materialize it. Each feature still admits the actual ordinary clip.
+    return film_projected_surface.strict_production(raw,extra_keys=(film_screen_layers.KEY,))
+
+
 def section_scene_inputs(document,root):
     tree,recipes=graph_geometry(document,root)
-    settings=json.loads(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
+    settings=parse_production(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
     if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
         geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
                                             float(settings["rendering"]["max_distance"]),
@@ -290,6 +301,9 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("the selected feedback must bind this exact film root")
     if dispatch.composition_output and (feedback is not None or emitter is not None):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
+    scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
+    scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
+    scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     if dispatch.composition_output and scene.film_surfaces and scene.film_surfaces["screen"]:
@@ -301,12 +315,40 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         workload=film_resources.admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,feedback,workload,_swept_candidate_bounds)
         workload=film_surfaces.admit_work(scene.film_surfaces,workload,rendering,film_resources.policy,
                                           composition_output=dispatch.composition_output)
+        workload=film_solid_surface.admit_work(scene,rendering,workload,film_resources.policy(rendering))
+        workload=film_screen_layers.admit_work(scene.film_screen_layers,dispatch,workload,film_resources.policy(rendering))
         import film_numeric
         # The configured scene-table envelope also bounds the offline camera
         # proof's record-sized work units; not a limit on authored shot count.
         visits=min(film_resources.policy(rendering)["max_scene_bytes"], nwp.MAX_BLOB_BYTES)//scene_table.KEY.size
         cpu_check=film_numeric.validate_scene(scene,camera_visit_budget=max(1,visits))
-        scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene)
+        if scene.film_projected_surfaces:
+            from film_projected_camera_precision import certify
+            workload=film_projected_surface.admit_work(scene,rendering,workload,film_resources.policy(rendering))
+            workload["projected_surface_proof_visits"]=certify(
+                scene,scene.film_projected_surfaces,native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
+                cpu_limit=ray_length,visit_budget=visits)
+        patterned=(tuple(obj.id for obj in scene.objects.values()
+                          if obj.material in scene.film_solid_surfaces)
+                   if scene.film_solid_surfaces else ())
+        layered=any(f.postlight for f in (scene.film_solid_surfaces or {}).values())
+        # Material phase/bump proofs use the actual Common scene-table rows.
+        # The v2 radiance envelope counts ordinary light contributions under
+        # its explicit legacy operand premise; it does not exclude stock
+        # receivers geometrically or substitute their canonical transforms.
+        packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
+                                                         material_instances=patterned)
+        if patterned:
+            import film_solid_precision
+            film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
+                scene.film_portable_transforms,
+                native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
+                native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
+        if layered:
+            import film_solid_postlight_proof
+            rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
+            if rounded_bounds:
+                workload["solid_surface_rounded_rect_bounds"]=rounded_bounds
     elif workload["work_units"] > workload["work_limit"]:
         raise ValueError(f"film per-frame work {workload['work_units']} exceeds the {dispatch.profile} "
                          f"evaluation budget {workload['work_limit']} for {dispatch.width}x{dispatch.height}")
@@ -850,7 +892,16 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
     source=film_media.specialize(source,scene.film_media)
-    return film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
+    source=film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
+    source=film_solid_surface.specialize(source,scene)
+    source=film_projected_surface_hlsl.specialize(source,scene.film_projected_surfaces,scene.materials)
+    if scene.film_screen_layers:
+        if entry_point != "CSMain":
+            raise ValueError("screen_layers requires the ordinary Common primary")
+        source=film_screen_layers_hlsl.specialize(source,scene.film_screen_layers,dispatch.width,dispatch.height)
+        film_resources.require("screen-layer full generated shader source bytes",len(source.encode("utf-8")),
+                               nwp.MAX_BLOB_BYTES,"reuse keys or split the film")
+    return source
 
 
 def reconstruction_jitter_source():
@@ -872,9 +923,16 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     No always-on code or shader-identity changes in the independent Common
     path. The caller admits an actual internal-resolution production graph.
     """
+    if film_screen_layers.KEY in parse_production(root.params["production"][0]):
+        raise ValueError("screen_layers requires Common, not DLSS/DLAA reconstruction")
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
         raise ValueError("analytic surface reconstruction guides not implemented")
+    if film_projected_surface_hlsl.MARKER in source:
+        raise ValueError("projected_surface fields require Common, not DLSS/DLAA reconstruction")
+    if any(marker in source for marker in (film_solid_surface.MARKER,film_solid_surface.POSTLIGHT_MARKER,
+                                          film_solid_surface.ROUNDED_RECT_MARKER)):
+        raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
     if "#define MEDIA_COUNT " in source:
         raise ValueError("film media is only qualified for Common, not DLSS/DLAA reconstruction")
     if "#define RAY_SAMPLES " not in source:
@@ -980,6 +1038,8 @@ class FrameOracle:
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
             depth = [depth[i] for i in indexes]
+        image=film_screen_layers.apply_crop(self.scene.film_screen_layers,image,(x0,y0,x1,y1),
+                                            self.width,self.height,tick)
         return image, depth, scenes.camera_state(self.scene, tick, action_tick=action)
 
     def render_crop(self, tick, region):
@@ -1091,7 +1151,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media")
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:
@@ -1134,6 +1194,12 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
+    if scene.film_projected_surfaces:
+        raise ValueError("projected_surface fields require Common, not inline DXR")
+    if scene.film_solid_surfaces:
+        raise ValueError("solid-surface fields require Common, not inline DXR")
+    if scene.film_screen_layers:
+        raise ValueError("screen_layers requires Common, not inline DXR")
     rendering = settings["rendering"]
     if dispatch.profile != "production-v1" and rendering["max_distance"] > 64.0:
         raise ValueError("inline ray lowering admits rays of at most 64 units")

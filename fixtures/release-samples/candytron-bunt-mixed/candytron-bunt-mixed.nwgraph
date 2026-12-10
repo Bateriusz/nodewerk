@@ -1,0 +1,38 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+node cue0 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "bunt.nwgraph"
+  param label "A Bunt opening"
+  param local_start 0
+  param duration 174542
+  input previous clips.out
+node cue1 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "stock.nwgraph"
+  param label "Unchanged SDF neighbor"
+  param local_start 0
+  param duration 1000
+  input previous cue0.out
+node cue2 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "bunt-edited.nwgraph"
+  param label "B edited Bunt"
+  param local_start 40000
+  param duration 1000
+  input previous cue1.out
+node cue3 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "bunt.nwgraph"
+  param label "A Bunt return"
+  param local_start 30000
+  param duration 40000
+  input previous cue2.out
+node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source "marker.song.json"
+  param sha256 "a165c7c9bf5cc36a62e58ebcf60c71fc859326c28669330b84f78b4fd9eec47c"
+node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clips cue3.out
+  input titles titles.out
+  input clock clock.out
+  input score score.out

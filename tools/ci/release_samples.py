@@ -12,7 +12,19 @@ import subprocess
 
 FIXTURE = "chromatic-transit"
 MEDIA_FIXTURE = "chromatic-media"
-FIXTURES = {FIXTURE, MEDIA_FIXTURE}
+SOLID_SURFACE_FIXTURE = "solid-surface"
+PROJECTED_FIXTURE = "projected-material"
+SCREEN_LAYERS_FIXTURE = "screen-layers"
+JOINT_FIXTURE = "joint-material-layers"
+BUNT_FIXTURE = "candytron-bunt-mixed"
+BUNT_NATIVE_HELPER = "tools/ci/bunt_film_native.py"
+THETA_NATIVE_HELPER = "tools/ci/theta_film_native.py"
+BUNT_PROOF_INPUTS = frozenset({"samples/candytron-opening/bunt.nwgraph",
+                              "fixtures/release-samples/joint-material-layers/stock.nwgraph"})
+POSTLIGHT_FIXTURE = "layered-solid-material"
+JOINT_NATIVE_HELPER = "tools/ci/joint_material_native.py"
+POSTLIGHT_NATIVE_HELPER = "tools/ci/layered_material_native.py"
+FIXTURES = {FIXTURE, MEDIA_FIXTURE, SOLID_SURFACE_FIXTURE, PROJECTED_FIXTURE, SCREEN_LAYERS_FIXTURE, JOINT_FIXTURE, POSTLIGHT_FIXTURE}
 JOB = "windows-release-samples"
 ROLE = "editable-release-samples.v1"
 SCORES = {
@@ -25,6 +37,14 @@ SCORES = {
     **{slug: (f"fixtures/release-samples/{slug}/step.song.json",
                "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e",12000)
        for slug in sorted(FIXTURES)}}
+# Explicit opt-in; these are authored local scores, not accepted central audio.
+LOCAL_SCORES = frozenset({"theta", "nw45-stairwell", "debris-village-study", "candytron",
+                          "candytron-opening", BUNT_FIXTURE})
+# The raster integration witness uses its own authored marker endpoint.
+FIXTURES.add(BUNT_FIXTURE)
+SOURCE_ONLY_INPUTS = frozenset()
+LOCAL_SCORE_FIELDS = {"format", "version", "tick_rate_hz", "duration_ticks", "instruments",
+                      "patterns", "tracks", "automation", "budget"}
 FIELDS = {"children": {".nwgraph"}, "titles": {".json"}, "docs": {".md"},
           "tools": {".py", ".ps1"}, "evidence": {".json", ".md", ".png", ".mp4", ".gif", ".webp", ".txt"}}
 RUNTIME = {"graph","children","titles","score","control"}
@@ -42,13 +62,17 @@ SAMPLE_DELIVERY_INPUTS = (
     "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
     "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
+    "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
+    "tools/ci/raster_shader_verify.py", "tools/ci/debris_retained_native.py", BUNT_NATIVE_HELPER,
+    "tools/ci/native_wait_observation.py",
+    "tools/ci/film_shader_roles.py", "tools/ci/film_role_demand.py", POSTLIGHT_NATIVE_HELPER,
 )
-SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py",
+SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/schema_validator.py","schemas/nw13*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
-          "src/studio/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
+          "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
           ".gitattributes", *PINNED_SETUP_INPUTS, *SAMPLE_DELIVERY_INPUTS)
 def need(value,message):
     if not value:
@@ -106,6 +130,24 @@ def name_ok(name):
                and not re.fullmatch(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?",part,re.I)
                for part in name.split("/"))
 
+def local_score_end(song):
+    """Validate local score authority; the ordinary compiler validates musical data."""
+    need(isinstance(song,dict) and set(song)<=LOCAL_SCORE_FIELDS
+         and song.get("format")=="nw13.instrument-sequence"
+         and type(song.get("version")) is int and song["version"]==2
+         and type(song.get("tick_rate_hz")) is int and song["tick_rate_hz"]==48000
+         and type(song.get("duration_ticks")) is int and song["duration_ticks"]>0,
+         "invalid sample-local score format, version, clock or fields")
+    return song["duration_ticks"]
+
+
+def local_score_name(name):
+    # Match the composer's portable sibling grammar, in addition to the
+    # catalog's portable destination rules.
+    return (isinstance(name,str) and name_ok(name) and len(name)<=112 and name.endswith(".song.json")
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,63}(?:[-.][a-z0-9_]+)*",name) is not None)
+
+
 def catalog(root,revision="HEAD"):
     root=Path(root).resolve()
     # Only content-addressed trees are cached; never cache mutable branch names.
@@ -114,7 +156,7 @@ def catalog(root,revision="HEAD"):
 
 @lru_cache(maxsize=12)
 def _catalog(root,tree):
-    patterns=["samples","fixtures/release-samples",*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
+    patterns=["samples","fixtures/release-samples",JOINT_NATIVE_HELPER,*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
     index={}
     for row in git(root,"ls-tree","-rz",tree,"--",*patterns).split(b"\0"):
         if row:
@@ -125,23 +167,47 @@ def _catalog(root,tree):
         need(item and item[0] in ("100644","100755") and item[1]=="blob","untracked/linked sample source: "+path)
         return item[2]
     targets={}
-    known=tuple(folder(s) for s in SCORES)
+    known=tuple(folder(s) for s in (*SCORES,*sorted(LOCAL_SCORES)))
     for path in index:
         if path.startswith(("samples/","fixtures/release-samples/")):
-            need(path.startswith(known),"unrecognized release sample root: "+path)
-    for slug,(score,nwas,end) in SCORES.items():
+            need(path in SOURCE_ONLY_INPUTS or path.startswith(known),"unrecognized release sample root: "+path)
+            if path in SOURCE_ONLY_INPUTS:blob(path)
+    for slug in (*SCORES,*sorted(LOCAL_SCORES)):
         prefix=folder(slug)
+        local_score=slug in LOCAL_SCORES
         local={p for p in index if p.startswith(prefix)}
         if not local:continue
+        if slug==JOINT_FIXTURE:
+            blob(JOINT_NATIVE_HELPER)
         mf=prefix+"delivery.json"
         doc=load(git(root,"cat-file","blob",blob(mf)))
-        need(isinstance(doc,dict) and set(doc)=={"version",*FIELDS} and type(doc["version"]) is int and doc["version"]==1,
-             "invalid release enrollment: "+mf)
+        fields={"version",*FIELDS}
+        if local_score:fields.add("score")
+        need(isinstance(doc,dict) and set(doc)==fields and type(doc["version"]) is int
+             and doc["version"]==(2 if local_score else 1),"invalid release enrollment: "+mf)
+        if local_score:
+            declaration=doc["score"]
+            need(isinstance(declaration,dict) and set(declaration)=={"source","sha256"}
+                 and local_score_name(declaration["source"])
+                 and isinstance(declaration["sha256"],str)
+                 and re.fullmatch(r"[a-f0-9]{64}",declaration["sha256"]) is not None,
+                 "invalid sample-local score declaration")
+            score=prefix+declaration["source"]; nwas=declaration["sha256"]
+            end=local_score_end(load(git(root,"cat-file","blob",blob(score))))
+        else:
+            score,nwas,end=SCORES[slug]
         graph=prefix+slug+".nwgraph"
         sources={}; dests=set()
         def add(path,role,name):
             need(name_ok(name) and path not in sources and name.casefold() not in dests,
                  "unsafe, duplicate or colliding source destination: "+str(name))
+            folded=name.casefold()
+            if local_score:
+                need(not any(folded.startswith(d+"/") or d.startswith(folded+"/") for d in dests),
+                     "file/directory collision in sample destination: "+name)
+                if role in {"children","titles"}:
+                    need(len(name)<=112 and re.fullmatch(r"[a-z][a-z0-9_]{0,63}(?:[-.][a-z0-9_]+)*",name),
+                         "unsafe composition peer: "+name)
             sources[path]={"role":role,"name":name,"blob":blob(path)}
             dests.add(name.casefold())
         add(mf,"manifest","delivery.json"); add(graph,"graph",slug+".nwgraph")
@@ -162,7 +228,7 @@ def _catalog(root,tree):
         add(score,"score",PurePosixPath(score).name)
         song=load(git(root,"cat-file","blob",blob(score)))
         need(song.get("duration_ticks")==end and song.get("tick_rate_hz")==48000,"approved score clock changed")
-        if slug not in FIXTURES:
+        if not local_score and slug not in FIXTURES:
             blocks=song.get("blocks")
             need(song.get("format")=="nw20.procedural-trajectory-score" and isinstance(blocks,list) and blocks
                  and blocks==[f"sopho-b-control-{i:02d}.json" for i in range(len(blocks))],
@@ -175,6 +241,14 @@ def _catalog(root,tree):
 def owned(catalog):
     return {p for item in catalog.values() for p in item["inputs"] if p.startswith(("samples/","fixtures/release-samples/"))}
 
+def require_local_continuity(root, base, revision):
+    """An authenticated prior v2 enrollment cannot vanish even on diff failure."""
+    prior=catalog(root,base)
+    current=catalog(root,revision)
+    lost=(set(prior)&LOCAL_SCORES)-set(current)
+    need(not lost,"removed sample-local enrollment: "+", ".join(sorted(lost)))
+
+
 def removed_inputs(catalog_now,paths,root,base):
     """Only a provably owned old path can disappear during a normal project edit.
 
@@ -183,7 +257,8 @@ def removed_inputs(catalog_now,paths,root,base):
     admission against the current tree.
     """
     current=owned(catalog_now)
-    old_paths={p for p in paths if p.startswith(("samples/","fixtures/release-samples/")) and p not in current}
+    old_paths={p for p in paths if p.startswith(("samples/","fixtures/release-samples/"))
+               and p not in current and p not in SOURCE_ONLY_INPUTS}
     if not old_paths:return {}
     if not base:raise ValueError("unregistered or removed release sample input")
     try:
@@ -199,4 +274,7 @@ def select(catalog,paths,*,comprehensive=False,explicit=False):
     from fnmatch import fnmatchcase
     if explicit:return {}
     shared=comprehensive or any(any(fnmatchcase(p,pat) for pat in SHARED) for p in paths)
-    return {s:t for s,t in catalog.items() if shared or set(paths).intersection(t["inputs"])}
+    changed=set(paths)
+    return {s:t for s,t in catalog.items() if shared or changed.intersection(t["inputs"])
+            or (s==BUNT_FIXTURE and changed.intersection(BUNT_PROOF_INPUTS))
+            or (s=="theta" and THETA_NATIVE_HELPER in changed)}

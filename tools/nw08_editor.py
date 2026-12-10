@@ -33,6 +33,7 @@ if str(TOOLS_DIR) not in sys.path:
 import nw03_compiler  # noqa: E402
 import nw05_export  # noqa: E402
 import nw05_optimizer  # noqa: E402
+import nw06_export  # noqa: E402
 import nw06_procedural  # noqa: E402
 import nw06_timeline  # noqa: E402
 import nw07_contract  # noqa: E402
@@ -138,24 +139,6 @@ class TimelineState:
 # ---------------------------------------------------------------------------
 
 
-def _quote_token(value: str) -> str:
-    if value == "":
-        return '""'
-    if any(
-        character.isspace() or character in {'#', '"', "\\"}
-        for character in value
-    ):
-        escaped = (
-            value.replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-            .replace("\t", "\\t")
-        )
-        return f'"{escaped}"'
-    return value
-
-
 def _emit_number(value: float) -> str:
     if not math.isfinite(value):
         raise EditorError("editor layout coordinates must be finite")
@@ -172,38 +155,7 @@ def emit_graph_text(document: nw03_compiler.GraphDocument) -> str:
     emitted in a separate ``layout`` directive set, exactly as the NW-02
     textual schema requires.
     """
-    lines = [
-        "nwgraph " + str(document.schema_version),
-        f"profile {document.profile_id} {document.requirements_digest}",
-    ]
-    for key in sorted(document.settings):
-        lines.append(f"setting {key} {document.settings[key]}")
-    for node_id in sorted(document.nodes):
-        node = document.nodes[node_id]
-        attributes = f"frequency={node.frequency} residency={node.residency}"
-        lines.append(
-            f"node {node.node_id} {node.operator_id}@{node.version} {attributes}"
-        )
-        for name in sorted(node.params):
-            if name == "__seed__":
-                continue
-            tokens = node.params[name]
-            joined = " ".join(_quote_token(str(token)) for token in tokens)
-            lines.append(f"  param {name} {joined}".rstrip())
-        seed_tokens = node.params.get("__seed__")
-        if seed_tokens:
-            lines.append("  seed " + " ".join(str(token) for token in seed_tokens))
-        if node.history is not None:
-            lines.append(
-                "  history "
-                f"state-type {_quote_token(node.history.state_type)} "
-                f"initial {_quote_token(node.history.initial_value)} "
-                f"reset {_quote_token(node.history.reset_policy)} "
-                f"step-rate {node.history.step_rate_hz}"
-            )
-        for port in sorted(node.inputs):
-            source_node, source_port = node.inputs[port]
-            lines.append(f"  input {port} {source_node}.{source_port}")
+    lines = nw03_compiler.emit_semantic_graph_text(document).splitlines()
     for node_id in sorted(document.layout):
         if node_id not in document.nodes:
             continue
@@ -355,30 +307,9 @@ def invalidated_closure(
 def semantic_digest(
     document: nw03_compiler.GraphDocument,
 ) -> tuple[str, str]:
-    """Return ``(digest, provenance)`` for an editor snapshot.
-
-    The authoritative NW-02 C++ helper is used whenever available.  On hosts
-    without a C++ compiler the editor uses a deterministic, layout-independent
-    Python fingerprint and labels it honestly; the CLI export path still refuses
-    to substitute an incompatible package identity.
-    """
-    # Only the helper's explicit "unavailable" result (None) may fall back.
-    # Unexpected exceptions are a programming/runtime defect and must surface
-    # instead of silently replacing canonical NW-02 identity.
-    native = nw03_compiler._native_nw02_digest(document)  # type: ignore[attr-defined]
-    if native:
-        if not native.startswith("sha256:v1:"):
-            raise EditorError("NW-02 canonical helper returned a malformed digest")
-        return native, "nw02"
-    payload = {
-        "domain": "nw08.editor.semantic.v1",
-        "schema_version": document.schema_version,
-        "profile_id": document.profile_id,
-        "requirements_digest": document.requirements_digest,
-        "settings": dict(sorted(document.settings.items())),
-        "structural_hashes": structural_hashes(document),
-    }
-    return sha256_value(payload), "python-fallback"
+    """Return the editor identity and its explicit canonical/fallback origin."""
+    status = semantic_digest_status(document)
+    return status.digest, status.provenance
 
 
 @dataclass(frozen=True)
@@ -387,22 +318,43 @@ class DigestStatus:
     provenance: str
     canonical: bool
     reason: str = ""
+    diagnostics: tuple[dict[str, Any], ...] = ()
 
 
 def semantic_digest_status(
     document: nw03_compiler.GraphDocument,
 ) -> DigestStatus:
     """Return the digest plus explicit provenance for reports and tests."""
-    digest, provenance = semantic_digest(document)
-    if provenance == "nw02":
-        return DigestStatus(digest, provenance, True, "")
+    diagnostics: tuple[dict[str, Any], ...] = ()
+    provenance = "python-fallback"
+    reason = "NW-02 canonical semantic helper is unavailable; using an authoring-only fingerprint"
+    try:
+        native = nw03_compiler._native_nw02_digest(document)
+    except nw03_compiler.CanonicalSourceRejected as exc:
+        native = None
+        provenance = "nw02-rejected"
+        reason = "NW-02 canonical source validation rejected the graph; using a noncanonical authoring/preview fingerprint"
+        diagnostics = tuple(exc.diagnostics)
+    # Malformed helper responses and programming failures are not absence or
+    # source rejection. They must surface, rather than authorize a fallback.
+    if native:
+        if not nw03_compiler._is_wellformed_digest(native):
+            raise EditorError("NW-02 canonical helper returned a malformed digest")
+        return DigestStatus(native, "nw02", True)
+    payload = {
+        "domain": "nw08.editor.semantic.v1",
+        "schema_version": document.schema_version,
+        "profile_id": document.profile_id,
+        "requirements_digest": document.requirements_digest,
+        "settings": dict(sorted(nw03_compiler.normalise_nw06_settings(document.settings).items())),
+        "structural_hashes": structural_hashes(document),
+    }
     return DigestStatus(
-        digest,
+        sha256_value(payload),
         provenance,
         False,
-        "NW-02 canonical semantic helper is unavailable; authoring-only "
-        "fallback identity is in use and the export path will refuse to "
-        "substitute it for a package identity",
+        reason,
+        diagnostics,
     )
 
 
@@ -676,6 +628,7 @@ class GraphEditorSession:
         max_undo: int = 128,
     ):
         self._document = copy.deepcopy(document)
+        self._document.settings = nw03_compiler.normalise_nw06_settings(self._document.settings)
         self._source_path = Path(source_path).absolute() if source_path else None
         if self._source_path is not None:
             self._document.source_name = str(self._source_path)
@@ -1127,9 +1080,17 @@ class GraphEditorSession:
     def timeline_state(self) -> TimelineState:
         tick = self._timeline_tick
         duration = self.timeline_duration() or tick
+        # Inspect the retained raster route; unused NW-06 nodes must not change
+        # another renderer's existing transport defaults.
+        retained, _ = nw05_optimizer.reachable_node_ports(
+            self._document, nw05_optimizer.semantic_outputs(self._document))
+        nw06 = any(self._document.nodes[node_id].operator_id in nw06_export.NW06_OPERATORS
+                   or self._document.nodes[node_id].operator_id in nw06_export.NW06_OPERATOR_ALIASES
+                   for node_id in retained)
+        source_settings = nw03_compiler.normalise_nw06_settings(self._document.settings)
         frame_step = nw06_timeline.RationalFrameStep(
-            _setting_int(self._document, "nw06_frame_step_numerator", 800),
-            _setting_int(self._document, "nw06_frame_step_denominator", 1),
+            int(source_settings.get("nw06_frame_step_numerator", "1" if nw06 else "800")),
+            int(source_settings.get("nw06_frame_step_denominator", "1")),
         )
         camera_angle = None
         camera_modulo = None
@@ -1144,14 +1105,12 @@ class GraphEditorSession:
         return TimelineState(
             tick=tick,
             frame_index=(
-                int(tick / frame_step.ticks_per_frame)
+                (tick * frame_step.denominator) // frame_step.numerator
                 if frame_step.ticks_per_frame
                 else 0
             ),
             duration_ticks=duration,
-            tick_rate=_setting_int(
-                self._document, "nw06_ticks_per_second", 48000
-            ),
+            tick_rate=int(source_settings.get("nw06_ticks_per_second", "48000")),
             camera_angle_radians=camera_angle,
             camera_angle_modulo_turn=camera_modulo,
             twist_degrees=twist,
@@ -1169,6 +1128,7 @@ class GraphEditorSession:
         ]
         if document is None or errors:
             raise EditorError("editor draft is not serializable", errors)
+        status = semantic_digest_status(document)
         fd, temporary_name = tempfile.mkstemp(
             prefix=".nw08-save-", suffix=".nwgraph", dir=str(destination.parent)
         )
@@ -1184,7 +1144,13 @@ class GraphEditorSession:
             except FileNotFoundError:
                 pass
         self._source_path = destination
-        self._document.source_name = str(destination)
+        # Diagnostics belong to the bytes just saved, not the pre-save source
+        # line order. Saving does not introduce a new canonical export gate.
+        self._document = document
+        self._digest_status = status
+        self._digest = status.digest
+        self._digest_provenance = status.provenance
+        self._hashes = structural_hashes(document)
         return destination
 
     # -- export via the existing compiler/export/package path -------------
@@ -1488,6 +1454,7 @@ class GraphEditorSession:
             "semantic_digest_provenance": self._digest_provenance,
             "semantic_digest_canonical": self._digest_status.canonical,
             "semantic_digest_fallback_reason": self._digest_status.reason,
+            "semantic_digest_diagnostics": list(self._digest_status.diagnostics),
             "snapshot_generation": self._snapshot_generation,
             "profile_id": self._document.profile_id,
             "requirements_digest": self._document.requirements_digest,

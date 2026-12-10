@@ -50,9 +50,14 @@ def _resolve(repo_root: Path, value: str) -> Path:
 
 def load_production(repo_root: Path, path: str | Path) -> dict[str, Any]:
     production_path = _resolve(repo_root, str(path))
-    document = json.loads(production_path.read_text(encoding="utf-8"))
+    raw = production_path.read_text(encoding="utf-8")
+    document = json.loads(raw)
     if document.get("format") != FORMAT or document.get("version") != VERSION:
         raise ProductionError("production must use nw13.production version 1")
+    try:
+        document = nw13_film.film_projected_surface.authored_production(raw, document)
+    except ValueError as exc:
+        raise ProductionError(str(exc)) from exc
     document["_path"] = str(production_path)
     return document
 
@@ -336,15 +341,22 @@ def transport_trace(production: Mapping[str, Any], repo_root: Path, *,
     return result
 
 
-def write_native_variant(repo_root, production, extent, destination):
+def write_native_variant(repo_root, production, extent, destination, *, max_surface_bytes=None):
     """An editable production graph at a chosen internal raster, not a resized window."""
     from nw08_editor import emit_graph_text
     if len(extent)!=2 or any(type(v) is not int or v<=0 for v in extent):
         raise ProductionError("native raster must have two positive integer dimensions")
+    if max_surface_bytes is not None:
+        import nwp_package
+        if (tuple(extent) != nwp_package.NATIVE_UHD_EXTENT or type(max_surface_bytes) is not int
+                or max_surface_bytes != nwp_package.NATIVE_UHD_SURFACE_BYTES):
+            raise ProductionError("explicit native shipping surface budget requires exact UHD")
     graph, _ = film_graph(repo_root, production)
     root, = nw03_compiler._reachable_shader_roots(graph)
     settings = json.loads(root.params["production"][0])
     settings["rendering"].update(width=extent[0], height=extent[1], work_profile="production-v1")
+    if max_surface_bytes is not None:
+        settings["rendering"].setdefault("resource_budget", {})["max_surface_bytes"] = max_surface_bytes
     root.params["production"] = [json.dumps(settings, sort_keys=True, separators=(",",":"))]
     graph.settings.update(nw05_output_width=str(extent[0]), nw05_output_height=str(extent[1]))
     nw13_film.admit_film(graph, root)

@@ -5,6 +5,28 @@ inventory, build profile contracts, exit-code recovery semantics, and experiment
 preservation logs established in **NW-01**, plus the **NW-02** typed operator
 graph semantics and `.nwgraph` schema.
 
+## Engineering process
+
+[AGENTS.md](../AGENTS.md) directs all coordinators, authors and reviewers to the
+applicable [engineering process](engineering-process.md) requirements and
+authoritative technical contracts. The
+[engineering playbook](engineering-playbook.md) contains templates and worked
+examples, not separate gates. The process takes effect upon explicit owner
+acceptance of the final adoption revision and merge to `main`; no further
+activation is required. Existing permissions and merge rules still govern.
+
+The [historical audit](engineering-audit.md), [task inventory](engineering-inventory.md)
+and [PR evidence ledger](engineering-history.md) explain the origins of the
+process. They are historical records, not policy.
+
+## Reference capability audit
+
+[NW-41 capability audit](nw41-capability-audit.md) and its
+[pinned reference traces and plans](nw41-reference-plans.md) record the
+source-backed findings, remaining uncertainties, and recommended next
+investigations. They are evidence and a planning reference, not policy,
+license clearance, or authorization to start a production.
+
 ## Index
 
 1. [ADR-0001: Three-Product Architecture, Data Flow & Backend-Neutral Compiler IR](architecture/0001-three-product-architecture.md)
