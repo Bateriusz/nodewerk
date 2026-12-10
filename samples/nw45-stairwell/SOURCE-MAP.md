@@ -327,3 +327,66 @@ acceptance remain open. The R9 motion receipt is historical and cannot
 qualify this new source. If further authoring cannot give an acceptable
 edge/relief, design a bounded flat-extent/edge-radius field against this
 same wall before implementing a shared capability.
+
+## R11 source-shaped rounded rectangle array
+
+The bounded R10 trial exposed a precise missing control: independent flat
+extent and edge falloff. The [approved R2 design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583399691)
+adds that reusable course pattern to the existing `solid_surface` binding.
+It is applied to the same actual north wall, with ground .25 to avoid the
+unit-ground composition saturating away most of the joint. The
+[four actual views](evidence/north-wall-cpu-r11.png) compare the combined
+shape/ground edit with R10. Near/grazing show rectangular faces and narrower
+mortar. Far/authored views at 160x90 under-resolve the thin horizontal joints
+and show dotted vertical marks. Distant filtering and moving stability are
+unqualified; no source wear or normal-map relief is present.
+
+The source is Farbrausch `fr_public` commit
+`8c8f82c2ae01133370e649bbc05916e7aceecadd`, carrier
+`werkkzeug3/data/kkrieger3383.k`, blob
+`228792226269f92ba4387165b9ada59ef31daeab`, SHA-256
+`85be9d4da4a14be8090cc21d23a220ad81dbde218eaaf52c47ba0491d0ee71fb`.
+Material 17836's live 25085 color branch reaches GlowRectOld 24857 and
+TransformMul 24864/24876 through the ancestry recorded for R10 above.
+
+| Source control | Saved R11 adaptation |
+|---|---|
+| GlowRectOld flat half-size | (0.22499997913837433, 0.14300000667572021) |
+| GlowRectOld radius 0.024999991059303284 | Explicit binary32 inverse edge (40.00001525878906, 40.00001525878906) |
+| TransformMul 24864, one additional horizontal copy | Two columns, step (0.5, 0) |
+| TransformMul 24876, two additional copies | Three rows, step (-0.3374999761581421, -0.33399999141693115) |
+| Local field placement | R10 axes (-0.88, 0, 0) / (0, -1.32, 0), phase (0, 0) |
+| Product color isolation | Ground .25, R10 course low .12/high 1, unit wash, zero bump |
+
+The patch is a flat rectangle plus clamped elliptical falloff. Columns and
+rows accumulate in source order with saturation. Derived offsets use exact
+rational indexed modulo and one binary32 rounding; this modern analytic
+canonicalization is explicit. It does not reproduce the source bitmap's
+iterative wrapped bilinear resampling, original C0 intensity, quantization,
+mesh UVs, noise/dirt, other color-chain operations or Normals 25084. Existing
+source material metadata and the untouched recipes remain editable.
+
+Only the selected postlight recipe and `solid_surface.version` change from
+R10. The full scene/NFS1 bytes, other production fields, all eight inspected
+hit records and seven peer RGB records are identical. The CPU depth arrays
+are identical at all four recorded cameras/ticks. The image pipeline retains
+the actual radius-one bloom and tone stage; PNG encoding only clamps and
+quantizes their output and applies no additional tone curve. The
+[receipt](evidence/north-wall-cpu-r11.json) records the source identities and
+comparators. The R9 motion and R10 stills retain their historical source scope.
+
+The actual compiler reports selected factor bounds of approximately
+0.021681667121 (Common) and 0.015107442652 (CPU). These are separate outward
+bounds against each consumer's selected ray, not CPU/native pixel tolerances.
+The new pattern uses the specifically adopted finite-reported-bound rule;
+all legacy quartic rows keep their 1/255 cutoff, including in mixed version 3
+documents. Phase error below 1/256, finite arithmetic and complete conditional
+direct-light/post-effect proofs remain required. The six patches and three
+rows reserve 212 additional work units per selected hit. The ordinary
+compiler exposes exact fractions and full work/byte accounting.
+
+Actual pinned Linux DXC compilation and whole-film FHD package export are
+author evidence. They are separate from the required stock-reader native
+swatch/room observations, exact-source CI and two independent final reviews.
+Those qualification gates remain open at this checkpoint, along with full
+reference-aligned motion, original material detail and owner acceptance.

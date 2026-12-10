@@ -308,6 +308,10 @@ def certify(scene,settings,dispatch,packed):
     slots=tuple((obj,assignments[obj.material].postlight)
                 for obj in scene.objects.values()
                 if obj.material in assignments and assignments[obj.material].postlight is not None)
+    rounded_bounds=[]
+    def upward_float(value):
+        candidate=float(value)
+        return math.nextafter(candidate,math.inf) if Q(candidate)<value else candidate
     try:
         _require_static_receivers(scene,assignments)
         for consumer,_,world,error in precision._ray_domains(scene,(0,0),(Q(native_limit),Q(limit)),
@@ -317,12 +321,26 @@ def certify(scene,settings,dispatch,packed):
                 inv=packed[obj.id] if consumer=="Common" else scene.film_portable_transforms[obj.id]
                 course=tuple(precision.phase_error(inv,recipe.course.axes,recipe.course.phase,world,error))
                 wash=tuple(precision.phase_error(inv,recipe.wash.axes,recipe.wash.phase,world,error))
-                if max(*course,*wash)>=Q(1,256) or max(postlight.factor_error_bound(recipe,course,wash))>=Q(1,255):
+                factors=postlight.factor_error_bound(recipe,course,wash)
+                rounded=isinstance(recipe.course,postlight.RoundedRectArray)
+                if max(*course,*wash)>=Q(1,256) or (not rounded and max(factors)>=Q(1,255)):
                     raise ValueError(f"{consumer}: postlight phase/factor cannot be certified for {obj.id!r}")
+                if rounded:
+                    # The exact fractions are the authority. Decimal diagnostics
+                    # round upward too, rather than understating a rational bound.
+                    rounded_bounds.append(dict(receiver=obj.id,material=obj.material,consumer=consumer,
+                        pattern="rounded_rect_array",criterion="finite_reported_factor_bound",
+                        course_phase_upper=list(map(upward_float,course)),course_phase_fraction=list(map(str,course)),
+                        wash_phase_upper=list(map(upward_float,wash)),wash_phase_fraction=list(map(str,wash)),
+                        factor_upper=list(map(upward_float,factors)),factor_fraction=list(map(str,factors))))
             lights=tuple((light,_track_points(light,consumer),_packed(consumer,light.range))
                          for light in scene.lights.values())
             upper=_direct_bound(scene,assignments,lights,outward,rendering,consumer)
             prove_effects(consumer,upper,samples=rendering["samples"],width=dispatch.width,height=dispatch.height,
                           bloom=effects.get("bloom"),tone=effects.get("tonemap"))
     except (OverflowError,ValueError,TypeError) as error:
-        raise ValueError(f"solid_surface v2: {error}") from None
+        version=settings["solid_surface"]["version"]
+        raise ValueError(f"solid_surface v{version}: {error}") from None
+    # Keep every v1/v2 report byte unchanged. This new report is conditional
+    # material arithmetic, not hit parity, image error or fidelity acceptance.
+    return rounded_bounds or None

@@ -4,9 +4,9 @@ A 62-second, thirteen-window production candidate. It follows selected
 `s.end.stairs01` architecture from the `sc.en01` threshold through
 `sc.es07`, then looks into the connected `wood.01` environment and
 Endlight chamber. It is not a level or a recreation of the interactive game.
-Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the layered
-solid-material baseline `7577edffcc455b11826f9ccaf5b4a344cf113f13` or compatible
-later. Keep its five linked editable scenes and `passage.song.json` beside it.
+Open `nw45-stairwell.nwgraph` in Nodewerk Studio built from the same revision
+as this sample, with the version 3 rounded rectangle material field. Keep
+its five linked editable scenes and `passage.song.json` beside it.
 There are no imported visual or audio assets.
 
 | Presentation ticks (48 kHz) | Authored camera window | Child |
@@ -91,9 +91,39 @@ contract. The R7 playback succeeded but the appearance was not accepted;
 this projection repair does not recreate the original procedural bitmap
 layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
 
+## R11 source-shaped north-wall bricks
+
+The saved gallery applies the new rounded rectangle array only to
+`north_terminal_masonry`. The [R10/R11 four-view comparison](evidence/north-wall-cpu-r11.png)
+shows narrower joints and rectangular brick faces in near/grazing views of
+the complete room. At the same 160x90 raster, the far and authored views
+under-resolve thin mortar: horizontal joints disappear and vertical joints
+become dotted. This does not qualify distant filtering or moving stability.
+The surface remains flat and clean: original
+wear, bitmap colors, filtering, relief and full source appearance remain open.
+The owner's rejection of the complete cinematic has not been resolved.
+
+This is the [approved R2 increment](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583517003).
+The selected course now exposes the decoded source's separate flat extent
+and edge width, with two horizontal copies and three ordered rows. Ground
+becomes RGB (0.25, 0.25, 0.25). R10's prelight endpoints, zero bump, course
+endpoints, unit wash and coordinates remain. All 200 objects, six lamps,
+ordinary material properties, seven other brick receivers, original camera
+tracks, clocks, bloom/tone, other children, thirteen master cues and score
+are unchanged.
+
+The [R11 receipt](evidence/north-wall-cpu-r11.json) binds the saved source,
+Studio Save/Reopen, exact scene and peer controls, four unchanged depth arrays,
+actual compiler bounds and Linux diagnostic export. These are CPU stills at
+160x90, enlarged 2x; shipping remains Full HD. The approved native control is
+a separate three-frame operation, and its actual execution/qualification
+remains pending at this author checkpoint. CPU images and successful DXC
+compilation do not qualify native parity, playback or fidelity. See the
+[source mapping and numeric scope](SOURCE-MAP.md#r11-source-shaped-rounded-rectangle-array).
+
 ## R10 north-wall course candidate
 
-The saved gallery now uses one intermediate existing-parameter recipe on
+R10 used one intermediate existing-parameter recipe on
 `north_terminal_masonry`. The [R9/R10 image comparison](evidence/north-wall-cpu-r10.png)
 shows the actual room at near, far and grazing views plus a frame from its
 unchanged authored camera. R10 produces readable staggered blocks in these
@@ -110,7 +140,7 @@ receivers retain their original material response. No geometry, lamps,
 ordinary material properties, camera tracks, clocks, bloom/tone, other
 children, master or score changes.
 
-The [exact R10 receipt](evidence/north-wall-cpu-r10.json) records the current
+The [exact R10 receipt](evidence/north-wall-cpu-r10.json) records that revision's
 source hash, ordinary Studio Save/Reopen, source/ray controls and rendering
 method. All four before/after depth arrays are identical. These are CPU
 stills at 160x90, enlarged 2x; shipping remains FHD. Current native stills,
