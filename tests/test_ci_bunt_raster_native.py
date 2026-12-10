@@ -12,6 +12,47 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/ci"))
 import bunt_raster_native as native
 
 
+def test_native_toolchain_accepts_observed_pinned_dll_banner_only(tmp_path, monkeypatch):
+    # This is the complete banner from the real pinned Windows distribution,
+    # not a synthetic bare compiler version. Exercise the toolchain entry point.
+    repo = Path(__file__).resolve().parents[1]
+    revision = "1" * 40
+    sdk = "10.0.26100.0"
+    names = {"CMake": "cmake.exe", "Ninja": "ninja.exe", "DXC": "dxc.exe",
+             "LLVM clang-cl/lld-link": "clang-cl.exe"}
+    paths = {}
+    for name in (*names.values(), "lld-link.exe", "dxcompiler.dll", "dxil.dll"):
+        path = tmp_path / name
+        path.write_bytes(("toolchain unit fixture: " + name).encode())
+        paths[name] = path
+    data = {"schema_version": "1", "source_commit": revision,
+            "visual_studio": {"windows_sdk_version": sdk},
+            "tools": {label: {"executable": str(paths[name])} for label, name in names.items()}}
+    data["tools"]["LLVM clang-cl/lld-link"]["linker_executable"] = str(paths["lld-link.exe"])
+    bootstrap = tmp_path / "bootstrap.json"
+    bootstrap.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(native.shutil, "which", lambda name: str(paths[name]))
+    monkeypatch.setenv("WindowsSDKVersion", sdk + "\\")
+    banner = "dxcompiler.dll: 1.8 - 1.8.2407.7 (416fab6b5); dxil.dll: 1.8(101.8.2407.12)"
+
+    def observe(text):
+        monkeypatch.setattr(native.subprocess, "run", lambda *a, **k:
+                            subprocess.CompletedProcess(a[0], 0, text + "\n", ""))
+        return native.toolchain(repo, bootstrap, paths["dxc.exe"], revision)
+
+    result = observe(banner)
+    assert result["dxc_banner"] == banner
+    assert result["files"]["dxcompiler.dll"]["sha256"] == native.digest(paths["dxcompiler.dll"])
+    for changed in (banner.replace("1.8.2407.7", "1.8.2407.99"),
+                    banner.replace("101.8.2407.12", "101.8.2407.99"),
+                    banner.replace("101.8.2407.12", "1.8.2407.12"),
+                    banner + "; extra: 1.8.2407.99", "1.8.2407.7"):
+        with pytest.raises(ValueError, match="unqualified actual DXC banner"):
+            observe(changed)
+    with pytest.raises(ValueError, match="exact checked-out revision"):
+        native.toolchain(repo, bootstrap, paths["dxc.exe"], "2" * 40)
+
+
 def test_native_bunt_observer_rejects_invalid_pixels_and_events(tmp_path, monkeypatch):
     path = tmp_path / "synthetic.rgba32f"
     black = struct.pack("<4f", 0, 0, 0, 1) * (64 * 48)
