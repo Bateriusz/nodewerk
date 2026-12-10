@@ -1,0 +1,71 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting deterministic true
+setting frequency_policy strict
+setting nw05_output_height 1080
+setting nw05_output_width 1920
+setting optimization O2
+node corridor_render nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node film nw.shader.film@1.0.0 frequency=frame residency=logical
+  param production "{\"geometry_budget\":{},\"rendering\":{\"epsilon\":0.001,\"height\":1080,\"max_distance\":25.6,\"max_steps\":192,\"miss_radiance\":[0.03,0.018,0.03],\"reflection_bounces\":0,\"samples\":1,\"shadows\":false,\"width\":1920,\"work_profile\":\"production-v1\"}}"
+  param scene "{\"bounds\":{\"maximum\":[128,128,128],\"minimum\":[-128,-128,-128]},\"cameras\":[{\"id\":\"camera\",\"shots\":[{\"end_tick\":349083,\"id\":\"blau_raum_fx8_2_view_00\",\"position\":[0.07149505615234375,0.16640625,0.077313232421875],\"projection\":{\"aspect\":1.7777777777777777,\"far\":25.6,\"fov_degrees\":52.317899962971445,\"near\":0.0125},\"start_tick\":0,\"target\":[-0.656842098904333,-0.39044611937694784,-0.321986689044716],\"up\":[-0.48828637444758644,0.8306114848226451,-0.2676956813427369]}]}],\"cuts\":[],\"duration_ticks\":349083,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[0.26666666666666666,0.09411764705882353,0.6274509803921569],\"id\":\"light_0\",\"intensity\":2842.437744140625,\"position\":[-21.182332291070953,-10.408624503139027,-4.355379967730346],\"range\":96,\"type\":\"point\"},{\"color\":[0.4980392156862745,0.5647058823529412,0.6274509803921569],\"id\":\"light_1\",\"intensity\":1009.423828125,\"position\":[-3.079163489549269,5.877143191836794,23.06464697556139],\"range\":96,\"type\":\"point\"},{\"color\":[0,0.5803921568627451,0.7058823529411765],\"id\":\"light_2\",\"intensity\":2.704010009765625,\"position\":[-2.156640625,-1.2802719116210939,-1.8539077758789064],\"range\":15.912500000000001,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.07,0.15,0.25,1],\"emission\":[0.065,0.044,0.16],\"id\":\"wall\",\"metallic\":0.16,\"roughness\":0.55,\"specular\":0.28},{\"base_color\":[0.075,0.23,0.14,1],\"emission\":[0.024,0.4,0.22],\"id\":\"carriers\",\"metallic\":0.15,\"roughness\":0.53,\"specular\":0.1},{\"base_color\":[0.31,0.115,0.39,1],\"emission\":[0.125,0.055,0.17],\"id\":\"frame\",\"metallic\":0.25,\"roughness\":0.48,\"specular\":0.29}],\"objects\":[{\"geometry\":\"inner_chamber\",\"id\":\"floating_enclosure\",\"material\":\"wall\",\"tracks\":[{\"channel\":\"transform.rotation\",\"keys\":[{\"tick\":0,\"value\":[76.7669677734375,-535.78125,358.48388671875]},{\"tick\":349083,\"value\":[-241.0455322265625,-658.125,358.48388671875]}]}],\"transform\":{\"position\":[-0.12578125,0.159912109375,0.142578125],\"rotation\":[76.7669677734375,-535.78125,358.48388671875],\"scale\":[2.98828125,2.60546875,3.35546875]}},{\"geometry\":\"mount\",\"id\":\"platform_mount\",\"material\":\"frame\",\"tracks\":[{\"channel\":\"transform.position\",\"keys\":[{\"tick\":0,\"value\":[0.22266082763671874,0.19397735595703125,-0.0339813232421875]},{\"tick\":349083,\"value\":[-0.36718444824218754,-0.015399169921875011,-0.1179656982421875]}]},{\"channel\":\"transform.rotation\",\"keys\":[{\"tick\":0,\"value\":[-8.5693359375,-1113.75,-16.7816162109375]},{\"tick\":280903,\"value\":[-42.3193359375,-1146.09375,23.9996337890625]},{\"tick\":349083,\"value\":[-52.1630859375,-1155.9375,50.7183837890625]}]}],\"transform\":{\"position\":[0.22266082763671874,0.19397735595703125,-0.0339813232421875],\"rotation\":[-8.5693359375,-1113.75,-16.7816162109375],\"scale\":[0.68017578125,0.68017578125,0.68017578125]}},{\"geometry\":\"panel\",\"id\":\"panel_0_0_0\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.031199010295900442,-0.37709867733648533,-0.14336175511109425],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.7,0.7,1]}},{\"geometry\":\"panel\",\"id\":\"panel_0_0_1\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[0.006919338155790615,-0.3351305815525264,-0.11675623987800687],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.87,0.7,1]}},{\"geometry\":\"panel\",\"id\":\"panel_0_0_2\",\"material\":\"carriers\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.014554312609470899,-0.3751549927181426,-0.06937661248672769],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[1.04,0.7,1]}},{\"geometry\":\"fastener\",\"id\":\"fastener_0_0\",\"material\":\"wall\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.00509050400398376,-0.32112686104027555,-0.074889242861021],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.5,0.9,1.1]}},{\"geometry\":\"panel\",\"id\":\"panel_0_1_0\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.031199010295900442,-0.4997564532153916,-0.14336175511109425],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.7,0.7,1.085]}},{\"geometry\":\"panel\",\"id\":\"panel_0_1_1\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[0.006919338155790615,-0.45778835743143265,-0.11675623987800687],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.87,0.7,1.085]}},{\"geometry\":\"panel\",\"id\":\"panel_0_1_2\",\"material\":\"carriers\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.014554312609470899,-0.49781276859704887,-0.06937661248672769],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[1.04,0.7,1.085]}},{\"geometry\":\"fastener\",\"id\":\"fastener_0_1\",\"material\":\"wall\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.00509050400398376,-0.4437846369191818,-0.074889242861021],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.5,0.9,1.1]}},{\"geometry\":\"panel\",\"id\":\"panel_0_2_0\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.031199010295900442,-0.6224142290942978,-0.14336175511109425],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.7,0.7,1.17]}},{\"geometry\":\"panel\",\"id\":\"panel_0_2_1\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[0.006919338155790615,-0.5804461333103389,-0.11675623987800687],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.87,0.7,1.17]}},{\"geometry\":\"panel\",\"id\":\"panel_0_2_2\",\"material\":\"carriers\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.014554312609470899,-0.6204705444759551,-0.06937661248672769],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[1.04,0.7,1.17]}},{\"geometry\":\"fastener\",\"id\":\"fastener_0_2\",\"material\":\"wall\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.00509050400398376,-0.566442412798088,-0.074889242861021],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.5,0.9,1.1]}},{\"geometry\":\"panel\",\"id\":\"panel_0_3_0\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.031199010295900442,-0.745072004973204,-0.14336175511109425],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.7,0.7,1.255]}},{\"geometry\":\"panel\",\"id\":\"panel_0_3_1\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[0.006919338155790615,-0.7031039091892451,-0.11675623987800687],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.87,0.7,1.255]}},{\"geometry\":\"panel\",\"id\":\"panel_0_3_2\",\"material\":\"carriers\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.014554312609470899,-0.7431283203548613,-0.06937661248672769],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[1.04,0.7,1.255]}},{\"geometry\":\"fastener\",\"id\":\"fastener_0_3\",\"material\":\"wall\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.00509050400398376,-0.6891001886769943,-0.074889242861021],\"rotation\":[-35.3485107421875,-47.13134765625,12.4969482421875],\"scale\":[0.5,0.9,1.1]}},{\"geometry\":\"panel\",\"id\":\"panel_1_0_0\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.11066879912531496,-0.19728239664208505,0.003906802709369255],\"rotation\":[117.4713134765625,-355.62744140625,12.4969482421875],\"scale\":[0.7,0.7,1]}},{\"geometry\":\"panel\",\"id\":\"panel_1_0_1\",\"material\":\"frame\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.0441313840625486,-0.22902803239162273,0.0768231853677103],\"rotation\":[117.4713134765625,-355.62744140625,12.4969482421875],\"scale\":[0.87,0.7,1]}},{\"geometry\":\"panel\",\"id\":\"panel_1_0_2\",\"material\":\"carriers\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.05112564820886034,-0.1777901499835783,-0.06371240638018447],\"rotation\":[117.4713134765625,-355.62744140625,12.4969482421875],\"scale\":[1.04,0.7,1]}},{\"geometry\":\"fastener\",\"id\":\"fastener_1_0\",\"material\":\"wall\",\"parent\":\"platform_mount\",\"transform\":{\"position\":[-0.017574605036137128,-0.24181881748954448,0.046115663739209084],\"rotation\":[117.4713134765625,-355.62744140625,12.4969482421875],\"scale\":[0.5,0.9,1.1]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry assembly_2.out
+node room nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 0 0
+  input child hollow.out
+node hollow nw.geom.subtract@1.0.0 frequency=initialization residency=logical
+  input a outer_cage.out
+  input b cavity.out
+node cavity nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.0498054504395 0.0319999694824 0.0498054504395
+node outer_cage nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.0618054504395 0.0439999694824 0.0618054504395
+node screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image corridor_render.image
+
+layout film 880 270
+layout corridor_render 1120 270
+layout screen 1340 270
+layout room 640 270
+layout hollow 420 270
+layout cavity 180 170
+layout outer_cage 180 390
+node room_resize nw.geom.scale@1.0.0 frequency=initialization residency=logical
+  param scale 41.95703125 41.09765625 41.92578125
+  input child room.out
+node room_reframe_x nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis x
+  param degrees 37.847900390625
+  input child room_resize.out
+node room_reframe_y nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis y
+  param degrees -46.060180664062
+  input child room_reframe_x.out
+node room_reframe_z nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+  param axis z
+  param degrees -72.125244140625
+  input child room_reframe_y.out
+node inner_chamber nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0.0699615478516 0.181640625 0.123828125
+  input child room_reframe_z.out
+node panel nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.034 0.024 0.048
+
+node fastener nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.018 0.012 0.021
+
+node mount nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.004 0.003 0.004
+
+node assembly_0 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a inner_chamber.out
+  input b panel.out
+
+node assembly_1 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_0.out
+  input b fastener.out
+
+node assembly_2 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a assembly_1.out
+  input b mount.out
