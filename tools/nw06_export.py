@@ -492,6 +492,14 @@ def _camera_curve_encoding(node: nw03.GraphNode) -> CameraCurveEncoding:
     )
 
 
+def _admit_raster_settings(document: nw03.GraphDocument, width: int, height: int) -> dict[str, str]:
+    settings = nw03.normalise_nw06_settings(document.settings)
+    for axis, value in (("width", width), ("height", height)):
+        if type(value) is not int or not 2 <= value <= 8192:
+            raise nw03.CompilerError(f"NW-06 effective raster {axis} must be an integer in 2..8192")
+    return settings
+
+
 def build_package(
     optimized: optimizer.OptimizedGraph,
     *,
@@ -501,6 +509,8 @@ def build_package(
     height: int,
     allow_test_payloads: bool,
 ) -> nwp.NwpPackage:
+    source_settings = _admit_raster_settings(document, width, height)
+    optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))
     nodes = document.nodes
     for node in nodes.values():
         if node.operator_id in {
@@ -511,33 +521,8 @@ def build_package(
             raise nw03.CompilerError(
                 f"static generator '{node.node_id}' must remain initialization-only"
             )
-    declared_tick_rate = document.settings.get("nw06_ticks_per_second")
-    if declared_tick_rate is not None:
-        try:
-            tick_rate = int(float(declared_tick_rate))
-        except ValueError as exc:
-            raise nw03.CompilerError(
-                "nw06_ticks_per_second must be an integer"
-            ) from exc
-        if tick_rate != 48_000:
-            raise nw03.CompilerError(
-                "NW-06 fixes the timeline at 48,000 ticks per second"
-            )
-    try:
-        frame_step_numerator = int(
-            document.settings.get("nw06_frame_step_numerator", "1")
-        )
-        frame_step_denominator = int(
-            document.settings.get("nw06_frame_step_denominator", "1")
-        )
-    except ValueError as exc:
-        raise nw03.CompilerError(
-            "NW-06 rational frame step settings must be integers"
-        ) from exc
-    if frame_step_numerator <= 0 or frame_step_denominator <= 0:
-        raise nw03.CompilerError(
-            "NW-06 rational frame step must be positive"
-        )
+    frame_step_numerator = int(source_settings.get("nw06_frame_step_numerator", "1"))
+    frame_step_denominator = int(source_settings.get("nw06_frame_step_denominator", "1"))
     def unique_node(label: str, operators: set[str]) -> nw03.GraphNode:
         matches = [
             nodes[node_id]
@@ -1188,6 +1173,9 @@ def compile_profile_package(
     width: int = 256,
     height: int = 256,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
+    # Validate direct callers before creating outputs or invoking DXC.
+    _admit_raster_settings(document, width, height)
+    optimized = replace(optimized, settings=nw03.normalise_nw06_settings(optimized.settings))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="nw06-shaders-", dir=str(destination.parent)) as temp:
         rows = _compile_fixed_shaders(

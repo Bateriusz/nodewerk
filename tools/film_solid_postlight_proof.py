@@ -1,4 +1,26 @@
-"""Outward v2-only Common and reference radiance admission."""
+"""Conditional outward v2 Common and CPU radiance admission.
+
+This bounds the new material arithmetic and the complete mixed sample/effects
+chain. It does NOT prove that every legacy SDF hit supplies a valid normal.
+For reached ordinary Common direct lighting, the premise is finite hit/light
+positions in the consumer's outward ray/track domains, a finite normalized
+incident ray, and finite positive-normal evaluated squared lengths (including
+their predecessors) for geometric, unbumped shading and stock half-vector
+normalization. In particular zero stencils, zero stock half-vectors and an
+FTZ-to-zero squared length are outside that Common premise. The unchanged
+CPU normalization's finite length <= 1e-12 zero return is inside its separate
+domain; an overflowing or nonfinite producer is not. Admission is not evidence
+that either premise holds on all rays, nor that Common native output ran.
+
+Under those premises, normalized components fit 5/4, direct dots fit 5 with
+rounding, and the existing certified v1 bump fits its 257/256 length ceiling.
+The Common saturated shine and CPU's unclamped positive power both fit 2:
+(257/256 + 128*2**-53)**64 < 2 for CPU; Common's positive log/exp error is
+well below 2. At saturated zero, Common pow may pass through log(0)=-inf
+before returning zero: this is a result bound, not an all-instructions-finite
+claim. Selected normal/half-vector guards and all renderer behavior remain
+unchanged. See the fixture README for the accepted claim and provenance.
+"""
 from fractions import Fraction as Q
 import math
 import struct
@@ -162,77 +184,76 @@ def _track_points(light, consumer):
                  for row in zip(*values,strict=True))
 
 
-def _prove_unselected(scene, assignments, bounds, packed, lights, world_peak, eps, authored_eps, consumer):
-    """Use a strict separating axis before an unselected normal is inspected.
-
-    The initial proof recognises light exclusion, not arbitrary gradient
-    conditioning. It refuses overlaps instead of changing legacy diffuse,
-    half-vector, shadow or bump behavior on other material slots.
-    """
-    if not lights:
+def _require_static_receivers(scene, assignments):
+    """Keep the existing lit-stock scope without pretending to prove normals."""
+    if not any(light.intensity != 0 for light in scene.lights.values()):
         return
-    from nw13_render import invert_matrix
-    from nw13_scene import world_matrix
-
     static = film_wire_transform.cached(scene)
-    u = _ROUND[consumer]
     for obj in scene.objects.values():
         assignment = assignments.get(obj.material)
         if assignment is not None and assignment.postlight:
             continue
         if obj.id not in static:
-            raise ValueError(f"{consumer}: nonconsumer normal not certified for animated receiver {obj.id!r}")
-        # A canonical portable inverse only proves isolation, not which
-        # transform either renderer actually uses to trace. Common uses
-        # the validated NFS1 row (portable whole-film or legacy standalone);
-        # CPU computes the inverse of its legacy libm world matrix.
-        inverse = packed[obj.id] if consumer=="Common" else invert_matrix(world_matrix(scene,obj.id,0))
-        # Common reads the same expanded local field endpoints as the
-        # scene-table writer, quantized to f32; CPU reads the authored
-        # double bounds. Include possible native flush-to-zero in the
-        # outward local interval rather than relying on a transformed
-        # broad-phase leaf (which can use a third representation).
-        local = bounds[obj.geometry].expanded(4*authored_eps)
-        lower,upper = local.minimum,local.maximum
-        if consumer=="Common":
-            def outward_end(value,combine):
-                packed_end=fp32(value)
-                if 0 < abs(packed_end) < 2.0**-126:
-                    return combine(value,packed_end,0.)
-                return combine(value,packed_end)
-            lower=tuple(outward_end(v,min) for v in lower)
-            upper=tuple(outward_end(v,max) for v in upper)
-        low,high = film_wire_transform.static_bounds((lower,upper),inverse)
-        forward = film_wire_transform._exact_forward(inverse)
-        inverse_norm=max(sum(abs(Q(x)) for x in row[:3]) for row in inverse[:3])
-        forward_norm=max(sum(abs(x) for x in row[:3]) for row in forward)
-        shift=max(abs(Q(row[3])) for row in inverse[:3])
-        # Static slab y = M x + a is marched with a separately normalized
-        # direction and recovered world t. Bound the evaluated local
-        # coordinate between slab faces (rounded subtract/divide, the product
-        # back into direction, origin/point sums); bound reconstruction back
-        # to x using the *stored* inverse block, allowing either sign. Absolute
-        # terms (not the cancelled result) are used on both sides.
-        world_abs=max(world_peak,*map(abs,map(Q,low)),*map(abs,map(Q,high)))
-        local_abs=inverse_norm*world_abs+shift
-        pad=eps+512*u*(1+world_abs+forward_norm*(1+local_abs))
-        for light, positions, radius in lights:
-            # One strictly separated axis suffices for the actual Euclidean
-            # range gate. Include the CPU/float32 track endpoints, distance
-            # rounding, and a margin for the packed positive range.
-            distance_slack=64*u*max(1,world_abs,*(abs(x) for row in positions for x in row),radius)
-            if not any(a-Q(v)>radius+pad+distance_slack or Q(w)-b>radius+pad+distance_slack
-                       for v,w,(a,b) in zip(high,low,positions,strict=True)):
-                raise ValueError(f"{consumer}: nonconsumer normal not certified: light {light.id!r} may reach {obj.id!r}")
+            raise ValueError(f"conditional direct-light scope excludes animated stock receiver {obj.id!r}")
+
+
+def _light_bound(light, positions, radius, world, consumer):
+    """Executed distance prefixes and attenuation, before any color reduction.
+
+    Common computes delta/length before testing intensity. CPU tests intensity
+    first. Source flash/lane gains are booleans (film lightAt/FrameOracle), so
+    every authored nonzero intensity is potentially active; no disjoint-window,
+    shadow, range-separation or cancellation credit is taken here.
+    """
+    rnd=lambda x,where,steps=1:_rounded(x,consumer,where,steps=steps)
+    intensity=abs(_packed(consumer,light.intensity))
+    if consumer=="CPU" and not intensity:
+        return Q(0)
+    if radius<=0 or (consumer=="Common" and radius<Q(2)**-126):
+        raise ValueError(f"{consumer}: unsafe packed point-light range")
+    for span in (*positions,*world):
+        for value in span:
+            _check(abs(value),consumer,"prepared light/hit coordinate")
+    deltas=[rnd(max(abs(a-q),abs(b-p)),"light delta")
+            for (a,b),(p,q) in zip(positions,world,strict=True)]
+    squares=[rnd(x*x,"light distance square") for x in deltas]
+    norm=rnd(rnd(squares[0]+squares[1],"light squared norm partial")+squares[2],
+             "light squared norm",steps=2)
+    # A split dot, sqrt and subsequent d*d, or their fused lowering, fit
+    # this eight-unit reserve. Check d*d and 1+d*d even though a large
+    # denominator would later reduce attenuation. No overflow cancellation.
+    distance_square=rnd(norm,"rounded distance square",steps=8)
+    rnd(1+distance_square,"attenuation denominator",steps=2)
+    if not intensity:
+        return Q(0)
+    # The reached distance gate supplies 0 <= d/range < 1 and a nonzero
+    # normal divisor. Common saturates the falloff; CPU squares 1-d/range.
+    # Eight units cover reciprocal/multiply division, rather than charging
+    # one nominal rounding for an unspecified lowering.
+    ratio=rnd(Q(1),"reached distance/range",steps=8 if consumer=="Common" else 1)
+    rnd(1+ratio,"falloff subtraction")
+    active=rnd(intensity,"active light intensity")
+    if consumer=="Common":
+        falloff=Q(1)  # saturate is an exact [0,1] range restriction
+        numerator=rnd(rnd(active*falloff,"first intensity/falloff product")*falloff,
+                      "second intensity/falloff product")
+        return rnd(numerator,"attenuation division",steps=8)
+    falloff=rnd(Q(1),"CPU falloff difference")
+    squared=rnd(falloff*falloff,"CPU squared falloff",steps=2)
+    numerator=rnd(squared*active,"CPU falloff/intensity product")
+    return rnd(numerator,"CPU attenuation division")
 
 
 def _direct_bound(scene, assignments, lights, world, rendering, consumer):
     rnd=lambda x,where,steps=1:_rounded(x,consumer,where,steps=steps)
     pack=lambda x:_packed(consumer,x)
-    world_peak=max(abs(x) for row in world for x in row)
     missed=[rnd(abs(_literal(consumer,v))+rnd(Q(5,4)*_literal(consumer,k),"miss gradient"),"miss radiance")
             for v,k in zip(rendering["miss_radiance"],(.10,.14,.22),strict=True)]
     upper=list(missed)
+    # One prefix per authored light, including Common's zero-intensity
+    # prefixes. Reuse its bound for every material, never only opted slots.
+    light_bounds=tuple((light,_light_bound(light,positions,radius,world,consumer))
+                       for light,positions,radius in lights)
     used={obj.material for obj in scene.objects.values()}
     for name in sorted(used):
         m=scene.materials[name]
@@ -248,32 +269,24 @@ def _direct_bound(scene, assignments, lights, world, rendering, consumer):
         direct=list(ambient)
         if consumer=="Common":
             direct=[rnd(a+e,"emissive base") for a,e in zip(direct,emission,strict=True)]
-        if selected:
-            strength=rnd(abs(pack(m.specular))*rnd(Q(1,4)+abs(pack(m.metallic)),"metal strength"),"specular strength")
-            for light,positions,radius in lights:
-                # The guarded active distance is positive and normal; native
-                # length and d*d are computed even before attenuation. The
-                # camera/ray domain contains every actual stock selected hit.
-                deltas=[rnd(max(abs(a-q),abs(b-p)),"light delta")
-                        for (a,b),(p,q) in zip(positions,world,strict=True)]
-                squares=[rnd(x*x,"light distance square") for x in deltas]
-                rnd(1+rnd(sum(squares),"light squared norm",steps=8),"attenuation denominator",steps=8)
-                # The native d/range is only evaluated after the actual
-                # distance gate. Certified normals and guarded point
-                # direction components are bounded by 1.25, so 5 encloses
-                # the geometric/shading dot including roundoff. Common's
-                # shine input is saturated. CPU normalized directions keep
-                # the unclamped power bounded by 2 with large margin.
-                intensity=rnd(abs(pack(light.intensity)),"active light intensity",steps=16)
-                for c,k in enumerate(map(lambda v:abs(pack(v)),light.color)):
-                    if consumer=="Common":
-                        raw=rnd(rnd(base[c]*5,"diffuse factor")+strength,"direct factor")
-                        value=rnd(rnd(raw*k,"light color product")*intensity,"attenuated light")
-                        direct[c]=rnd(direct[c]+value,"direct color sum")
-                    else:
-                        diffuse=rnd(rnd(rnd(base[c]*k,"diffuse color product")*5,"diffuse cosine")*intensity,"attenuated diffuse")
-                        specular=rnd(rnd(rnd(2*strength,"specular power")*k,"specular color product")*intensity,"attenuated specular")
-                        direct[c]=rnd(rnd(direct[c]+diffuse,"direct diffuse add")+specular,"direct specular add")
+        metal=rnd(Q(1,4)+abs(pack(m.metallic)),"metal strength",steps=2)
+        strength=rnd(abs(pack(m.specular))*metal,"specular strength",steps=2)
+        for light,attenuation in light_bounds:
+            if not attenuation:
+                continue
+            for c,k in enumerate(map(lambda v:abs(pack(v)),light.color)):
+                if consumer=="Common":
+                    # Preserve the Common expression's predecessors, also
+                    # allowing split products and contracted multiply/adds.
+                    shine_spec=rnd(2*abs(pack(m.specular)),"shine/specular product",steps=2)
+                    highlight=rnd(shine_spec*metal,"highlight/metal product",steps=2)
+                    raw=rnd(rnd(base[c]*5,"diffuse factor",steps=2)+highlight,"direct factor",steps=2)
+                    value=rnd(rnd(raw*k,"light color product",steps=2)*attenuation,"attenuated light",steps=2)
+                    direct[c]=rnd(direct[c]+value,"direct color sum",steps=2)
+                else:
+                    diffuse=rnd(rnd(rnd(base[c]*k,"diffuse color product")*5,"diffuse cosine")*attenuation,"attenuated diffuse")
+                    specular=rnd(rnd(rnd(2*strength,"specular power")*k,"specular color product")*attenuation,"attenuated specular")
+                    direct[c]=rnd(rnd(direct[c]+diffuse,"direct diffuse add")+specular,"direct specular add")
         if consumer=="CPU":
             direct=[rnd(a+e,"emissive result") for a,e in zip(direct,emission,strict=True)]
         if selected:
@@ -282,7 +295,8 @@ def _direct_bound(scene, assignments, lights, world, rendering, consumer):
     return tuple(upper)
 
 
-def certify(scene,settings,dispatch,bounds,packed):
+def certify(scene,settings,dispatch,packed):
+    """Accept only the conditional magnitude claim in this module's premise."""
     from nw13_film import _literal as emitted
     rendering=settings["rendering"]
     effects=settings.get("effects",{})
@@ -295,6 +309,7 @@ def certify(scene,settings,dispatch,bounds,packed):
                 for obj in scene.objects.values()
                 if obj.material in assignments and assignments[obj.material].postlight is not None)
     try:
+        _require_static_receivers(scene,assignments)
         for consumer,_,world,error in precision._ray_domains(scene,(0,0),(Q(native_limit),Q(limit)),
                                                              (Q(native_eps),Q(eps))):
             outward=tuple(precision._wide(span,delta) for span,delta in zip(world,error,strict=True))
@@ -305,11 +320,7 @@ def certify(scene,settings,dispatch,bounds,packed):
                 if max(*course,*wash)>=Q(1,256) or max(postlight.factor_error_bound(recipe,course,wash))>=Q(1,255):
                     raise ValueError(f"{consumer}: postlight phase/factor cannot be certified for {obj.id!r}")
             lights=tuple((light,_track_points(light,consumer),_packed(consumer,light.range))
-                         for light in scene.lights.values() if _packed(consumer,light.intensity)!=0)
-            if any(radius<=0 or (consumer=="Common" and radius<Q(2)**-126) for _,_,radius in lights):
-                raise ValueError(f"{consumer}: unsafe packed point-light range")
-            _prove_unselected(scene,assignments,bounds,packed,lights,max(abs(x) for row in outward for x in row),
-                              Q(native_eps if consumer=="Common" else eps),eps,consumer)
+                         for light in scene.lights.values())
             upper=_direct_bound(scene,assignments,lights,outward,rendering,consumer)
             prove_effects(consumer,upper,samples=rendering["samples"],width=dispatch.width,height=dispatch.height,
                           bloom=effects.get("bloom"),tone=effects.get("tonemap"))

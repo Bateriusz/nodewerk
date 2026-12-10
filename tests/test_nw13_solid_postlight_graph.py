@@ -27,6 +27,7 @@ from release_sample_delivery import check_pattern_inventory
 
 FIXTURE=ROOT/"fixtures/release-samples/solid-surface"
 ENROLLED=FIXTURE.with_name("layered-solid-material")
+ROOM=ROOT/"fixtures/nw13/solid-postlight-room.nwgraph"
 
 
 def controls(*, mirror=True):
@@ -111,18 +112,23 @@ def test_postlight_shipping_source_changes_only_selected_radiance_and_not_scene(
     assert "if(postSelected) return color*postlightFactor" in src and "postlightNormalOK(shadingNormal)" in src
 
 
-def test_v2_nonconsumer_moving_light_and_hdr_fail_before_common_lowering(tmp_path):
+def test_v2_lit_stock_motion_and_hdr_use_conditional_bound(tmp_path):
     original,s,p=controls()
     p2=enable(p)
-    # A track crosses the stock-only panel half-way; initial position is safe.
+    # A track reaches the unchanged panel halfway. Its full light term now
+    # belongs to the conditional envelope instead of forcing lamp exclusion.
     moved=copy.deepcopy(s)
     light=moved["lights"][0]
     light["position_track"]={"channel":"transform.position","value_type":"vec3","keys":[
         {"tick":0,"value":light["position"]},{"tick":1100,"value":[-2.25,.15,.77]},
         {"tick":2200,"value":light["position"]}]}
     admit(child(tmp_path,"stock",original,moved,p))
-    with pytest.raises(ValueError,match=r"nonconsumer normal not certified.*unchanged_shared"):
-        admit(child(tmp_path,"unsupported",original,moved,p2))
+    admit(child(tmp_path,"lit-stock",original,moved,p2))
+    animated=copy.deepcopy(moved)
+    animated["objects"][-1]["tracks"]=[{"channel":"transform.position","value_type":"vec3","keys":[
+        {"tick":0,"value":[2.25,0,0]},{"tick":2200,"value":[2.5,0,0]}]}]
+    with pytest.raises(ValueError,match=r"conditional direct-light scope excludes animated stock receiver 'unrelated_stock'"):
+        admit(child(tmp_path,"animated-stock",original,animated,p2))
     hot=copy.deepcopy(s);hot["lights"]=[]
     p2["effects"]["bloom"]["intensity"]=1.0
     config=p2["solid_surface"]["materials"]["layered"]["postlight"]
@@ -179,19 +185,69 @@ def test_v2_nonconsumer_moving_light_and_hdr_fail_before_common_lowering(tmp_pat
             assert max(lo[0]-pos[0],pos[0]-hi[0])>.75
         else:
             assert all(a<=v<=b for a,v,b in zip(lo,pos,hi,strict=True))
-    opt=child(tmp_path,"legacy-unsafe-v2",original,s,enable(p))
-    with pytest.raises(ValueError,match=r"Common: nonconsumer normal not certified.*legacy_wide"):
-        film.FrameOracle(opt,opt.nodes["film"])
-    for portable,consumer in ((False,"Common"),(True,"CPU")):
+    # These real consumer transforms disagree, as established above. A
+    # canonical slab is not evidence that the actual stock receiver is unlit.
+    # Both now count its light under their independent operand domains.
+    opt=child(tmp_path,"legacy-lit-v2",original,s,enable(p))
+    oracle=film.FrameOracle(opt,opt.nodes["film"])
+    assert oracle.renderer.trace(origin,ray)==hit
+    assert oracle.renderer.shade(hit,ray)==renderer.shade(hit,ray)
+    for portable in (False,True):
         generated,errors=compiler.lower_to_fused_hlsl(opt,portable_scene=portable)
-        assert not generated and f"{consumer}: nonconsumer normal not certified" in errors[0]["message"]
-        assert "legacy_wide" in errors[0]["message"]
+        assert len(generated)==1 and not errors
     away=copy.deepcopy(s)
     away["lights"][0]["position"]=[8,0,0]
     safe=child(tmp_path,"legacy-safe-v2",original,away,enable(p))
     for portable in (False,True):
         generated,errors=compiler.lower_to_fused_hlsl(safe,portable_scene=portable)
         assert len(generated)==1 and not errors
+
+
+def test_v2_real_room_uses_matched_clone_and_preserves_lit_stock_receivers(tmp_path):
+    # Exact child of #120 8d41f961; only the north clone/rebind and postlight
+    # option differ. This is a product admission/CPU control, not a native run.
+    assert sha256(ROOM.read_bytes()).hexdigest()=="3f0046694fe0e6444b3510ec944d5e7dfa025acb988ca5720ff664400553c44e"
+    original=ROOM.read_text(encoding="utf-8")
+    candidate=compiler.load_graph(ROOM)
+    s,p=(json.loads(candidate.nodes["film"].params[k][0]) for k in ("scene","production"))
+    assert len(s["objects"])==200 and len(s["lights"])==6 and p["effects"]["bloom"]["radius"]==1
+    baseline=copy.deepcopy(p)
+    baseline["solid_surface"]["version"]=1
+    del baseline["solid_surface"]["materials"]["brick_terminal_north"]["postlight"]
+    matched=child(tmp_path,"matched-v1",original,s,baseline)
+    assert sha256((tmp_path/"matched-v1.nwgraph").read_bytes()).hexdigest()=="818ed67aa262e02a3c4062476102f0ff91c168a28ea2ac05c5f8e227910b1a79"
+    stock_s=copy.deepcopy(s);stock_p=copy.deepcopy(baseline)
+    stock_s["materials"]=[m for m in stock_s["materials"] if m["id"]!="brick_terminal_north"]
+    del stock_p["solid_surface"]["materials"]["brick_terminal_north"]
+    for obj in stock_s["objects"]:
+        if obj["id"]=="north_terminal_masonry":
+            obj["material"]="brick"
+    stock=child(tmp_path,"stock-room",original,stock_s,stock_p)
+    admit(stock)
+    unchanged=[obj for obj in s["objects"] if obj["material"]=="brick"]
+    assert len(unchanged)==7
+    assert all(obj in stock_s["objects"] for obj in unchanged)
+    assert packed(candidate)==packed(matched)
+    assert sha256(packed(candidate)).hexdigest()=="db1f74017cdc62378373bc814e49eb743ade3c63138d602fc2638936897018be"
+    before=film.FrameOracle(matched,matched.nodes["film"]).renderer
+    after=film.FrameOracle(candidate,candidate.nodes["film"]).renderer
+    dark_s=copy.deepcopy(s);dark_s["lights"]=[]
+    dark=child(tmp_path,"room-dark-control",original,dark_s,baseline)
+    unlit=film.FrameOracle(dark,dark.nodes["film"]).renderer
+    ray=(0,0,-1)
+    for object_id,origin in (("north_terminal_masonry",(-23,5.83,-7)),
+                             ("north_stair_wall_0",(5.7,-5,-5)),
+                             ("outer_es07_shell",(-23,6.6,-5))):
+        a,b=(r.trace(origin,ray) for r in (before,after))
+        assert a==b and a is not None and a.object_id==object_id
+        old,new=(tuple(r.shade(a,ray)) for r in (before,after))
+        assert all(map(math.isfinite,old+new))
+        if object_id!="north_terminal_masonry":
+            assert old!=tuple(unlit.shade(a,ray)), "stock receiver must have actual lamp contribution"
+        assert (old!=new)==(object_id=="north_terminal_masonry")
+    source=film.emit(candidate,candidate.nodes["film"],entry_point="CSMain")
+    assert "else halfRay=normalize(toward-ray);" in source
+    assert "if (cosine<=0) continue;" in source
 
 
 def test_v2_rejects_bad_authored_numbers_and_unreviewed_routes(tmp_path):

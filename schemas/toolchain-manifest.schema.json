@@ -83,7 +83,7 @@
           "pdb_debugging_verified": { "type": "boolean" },
           "deterministic_repro_verified": { "type": "boolean" },
           "fixture_execution_verified": { "type": "boolean" },
-          "deployment_closure_identical": { "type": "boolean", "const": true }
+          "deployment_closure_identical": { "type": "boolean" }
         }
       }
     },

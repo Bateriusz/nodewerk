@@ -1,47 +1,47 @@
 {
   "schema_version": "1.0.0",
-  "manifest_version": "1.0.0",
+  "manifest_version": "1.1.0",
   "selected_toolchain": {
     "toolchain_id": "msvc-ltcg",
     "compiler_name": "Microsoft C/C++ Optimizing Compiler (MSVC)",
     "compiler_executable": "cl.exe",
-    "compiler_version": "19.40.33821",
+    "compiler_version": "19.44.35230",
     "linker_name": "Microsoft Incremental Linker",
     "linker_executable": "link.exe",
-    "linker_version": "14.40.33821.0",
+    "linker_version": "14.44.35230.0",
     "target_triple": "x86_64-pc-windows-msvc",
-    "selection_rationale": "Selected Microsoft C/C++ Optimizing Compiler (MSVC) 19.40.33821 + Microsoft Incremental Linker 14.40.33821.0 as the primary toolchain configuration after identical-fixture comparison against clang-cl-lld. Measured distributed bytes: empty_player 153088 B vs 155648 B; clear_present 168960 B vs 172544 B; compute_shader 172032 B vs 175616 B. clang-cl-lld is larger on every fixture (494080 B vs 503808 B aggregate), and both toolchains have verified CodeView/PDB debugging evidence plus bit-for-bit two-clean-directory reproducibility.",
-    "debugging_evidence": "Verified CodeView/PDB debug symbol evidence for both msvc-ltcg and clang-cl-lld: dev-profile /DEBUG:FULL builds produced PDB files with the Microsoft MSF signature and PE debug directories containing RSDS CodeView records for every fixture executable.",
-    "reproducibility_evidence": "Verified bit-for-bit identical release artifacts across two independent clean build directories for both msvc-ltcg and clang-cl-lld using /Brepro, -ffile-prefix-map=${CMAKE_SOURCE_DIR}=., and /PDBALTPATH:%_PDB%."
+    "selection_rationale": "Retain MSVC/LTCG as the provisional existing build selection. Both new compiler/linker tuples require fresh qualification; no current measured winner is claimed.",
+    "debugging_evidence": "Current CodeView/PDB verification pending.",
+    "reproducibility_evidence": "Current two-clean-directory reproducibility verification pending."
   },
   "evaluated_toolchains": [
     {
       "toolchain_id": "clang-cl-lld",
-      "compiler_version": "18.1.8",
-      "linker_version": "18.1.8",
+      "compiler_version": "20.1.8",
+      "linker_version": "20.1.8",
       "status": "retained_alternative",
-      "verification_status": "verified",
-      "empty_player_bytes": 155648,
-      "clear_present_bytes": 172544,
-      "compute_fixture_bytes": 175616,
-      "pdb_debugging_verified": true,
-      "deterministic_repro_verified": true,
-      "fixture_execution_verified": true,
-      "deployment_closure_identical": true
+      "verification_status": "unverified",
+      "empty_player_bytes": null,
+      "clear_present_bytes": null,
+      "compute_fixture_bytes": null,
+      "pdb_debugging_verified": false,
+      "deterministic_repro_verified": false,
+      "fixture_execution_verified": false,
+      "deployment_closure_identical": false
     },
     {
       "toolchain_id": "msvc-ltcg",
-      "compiler_version": "19.40.33821",
-      "linker_version": "14.40.33821.0",
+      "compiler_version": "19.44.35230",
+      "linker_version": "14.44.35230.0",
       "status": "selected",
-      "verification_status": "verified",
-      "empty_player_bytes": 153088,
-      "clear_present_bytes": 168960,
-      "compute_fixture_bytes": 172032,
-      "pdb_debugging_verified": true,
-      "deterministic_repro_verified": true,
-      "fixture_execution_verified": true,
-      "deployment_closure_identical": true
+      "verification_status": "unverified",
+      "empty_player_bytes": null,
+      "clear_present_bytes": null,
+      "compute_fixture_bytes": null,
+      "pdb_debugging_verified": false,
+      "deterministic_repro_verified": false,
+      "fixture_execution_verified": false,
+      "deployment_closure_identical": false
     }
   ],
   "pinned_dependencies": {
@@ -54,7 +54,7 @@
     "ninja_version": "1.12.1"
   },
   "minimum_tested_windows_build": "10.0.26200.9711",
-  "minimum_tested_windows_build_status": "verified",
+  "minimum_tested_windows_build_status": "target_pinned_unverified",
   "required_feature_manifest_ref": "benchmarks/capability-manifest.v1.json",
   "build_profiles": {
     "dev": {
@@ -225,7 +225,24 @@
     "require_deterministic_timestamp": true,
     "require_two_clean_dir_hash_match": true
   },
-  "unavailable_measurements": [],
+  "unavailable_measurements": [
+    {
+      "metric": "evaluated_toolchains[clang-cl-lld,msvc-ltcg].empty_player_bytes",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "evaluated_toolchains[clang-cl-lld,msvc-ltcg].clear_present_bytes",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "evaluated_toolchains[clang-cl-lld,msvc-ltcg].compute_fixture_bytes",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    },
+    {
+      "metric": "minimum_tested_windows_build",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    }
+  ],
   "intended_minimum_windows_build": "10.0.22631.4317",
   "intended_minimum_windows_build_status": "target_pinned_unverified"
 }

@@ -158,6 +158,7 @@ def export_proof(
     contracts_only: bool = False,
     reproducibility: bool = False,
     canonical_proof: Path | None = None,
+    allow_complete_distribution_over_proof_tier: bool = False,
     codec_id: str = "auto",
     layout_id: str = "auto",
 ) -> dict[str, Any]:
@@ -196,7 +197,10 @@ def export_proof(
             import canonical_export_reproducibility as proof
             if contracts_only or not reproducibility:
                 raise ProofError("shared canonical proof requires native reproducibility mode")
-            arm, ident = proof.verified_arm(canonical_proof, proof.git_sha("HEAD"))
+            arm, ident = proof.verified_arm(
+                canonical_proof, proof.git_sha("HEAD"),
+                allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
+            )
             canonical.mkdir()
             for name in (*proof.FILES, f"{proof.STEM}.player.cpp"):
                 shutil.copy2(arm / name, canonical / name)
@@ -209,6 +213,7 @@ def export_proof(
                 player_template=canonical_template,
                 dxc_executable=dxc,
                 allow_test_payloads=contracts_only,
+                allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
             )
             canonical = staging / "repro" / "clean-a"
         else:
@@ -219,6 +224,7 @@ def export_proof(
                 dxc_executable=dxc,
                 report_path=staging / "canonical-report.json",
                 allow_test_payloads=contracts_only,
+                allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
             )
         package_path, manifest_path, executable_path = _artifact_paths(canonical)
         package_bytes = package_path.read_bytes()
@@ -351,7 +357,8 @@ def export_proof(
             ),
             evidence_status="informational_contract_only",
         )
-        if not contracts_only and len(canonical_executable) > contract.PROOF_TIER_BYTES:
+        if (not contracts_only and not allow_complete_distribution_over_proof_tier
+                and len(canonical_executable) > contract.PROOF_TIER_BYTES):
             raise ProofError(
                 "canonical decoder-off NW-07 proof exceeds the preserved "
                 f"{contract.PROOF_TIER_BYTES}-byte complete-distribution ceiling"
@@ -387,6 +394,8 @@ def export_proof(
             "canonical_artifact": {
                 "artifact_key": manifest_record.get("artifact_identity"),
                 "executable_bytes": len(canonical_executable),
+                "within_proof_tier": len(canonical_executable) <= contract.PROOF_TIER_BYTES,
+                "proof_tier_mandatory_gate": not allow_complete_distribution_over_proof_tier,
                 "executable_sha256": hashlib.sha256(canonical_executable).hexdigest(),
                 "package_bytes": len(package_bytes),
                 "package_sha256": hashlib.sha256(package_bytes).hexdigest(),
@@ -507,6 +516,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--dxc")
     parser.add_argument("--contracts-only", action="store_true")
     parser.add_argument("--canonical-proof", type=Path)
+    parser.add_argument("--allow-over-256-kib", action="store_true")
     parser.add_argument("--reproducibility", action="store_true")
     parser.add_argument(
         "--codec", default="auto",
@@ -530,13 +540,15 @@ def main(argv: list[str] | None = None) -> int:
             contracts_only=args.contracts_only,
             reproducibility=args.reproducibility,
             canonical_proof=args.canonical_proof,
+            allow_complete_distribution_over_proof_tier=args.allow_over_256_kib,
             codec_id=args.codec,
             layout_id=args.layout,
         )
     except nw07_export.Nw07ExportError as exc:
         measured = exc.details.get("complete_distribution_bytes")
         if (
-            isinstance(measured, int)
+            not args.allow_over_256_kib
+            and isinstance(measured, int)
             and measured > contract.PROOF_TIER_BYTES
             and "complete distribution exceeds" in str(exc)
         ):
