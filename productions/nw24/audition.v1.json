@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "manifest": "score/galloping_horse.song.json",
+  "frames": 11717632,
+  "nwas_sha256": "e47a38f46f6c90cc404092eb0e7cea21aa4efa0a17c6d9a2cd156d5f9facbc99",
+  "pcm_sha256": "0babe373cf8f987f49ac069b5f4f907b9db5d4513dc5e980dedccabe0c5729d5"
+}

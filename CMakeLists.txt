@@ -39,9 +39,41 @@ option(NW06_COMPILE_TONEMAP "Compile tonemap path" ON)
 option(NW10_COMPACT_PACKAGE
     "Compile the opt-in NWC1 compact-package decoder into the player closure"
     OFF)
+option(NW13_NATIVE_UHD_READER
+    "Compile native UHD admission into the full non-compact package reader"
+    ON)
+# The decoder-cost control disables this independently in both measured arms.
+# Normal shipping retains it; frozen and compact readers still reject native UHD.
+add_compile_definitions(NW13_NATIVE_UHD_READER=$<BOOL:${NW13_NATIVE_UHD_READER}>)
 option(NW10_BUILD_DECODER_TESTS
     "Build the shipped compact-decoder fuzz and parity harness"
     OFF)
+option(NW_ENABLE_DLSS "Build the optional Windows reconstruction backend" OFF)
+set(NW_STREAMLINE_INCLUDE_DIR "" CACHE PATH "Pinned Streamline 2.14.16 public include directory")
+if(NW_ENABLE_DLSS)
+    if(NOT WIN32 OR NW05_FROZEN_EMBEDDED_SPECIALIZATION)
+        message(FATAL_ERROR "NW-17 requires a full, non-frozen Windows player")
+    endif()
+    foreach(_nw17_header IN ITEMS sl.h sl_dlss.h sl_security.h)
+        if(NOT EXISTS "${NW_STREAMLINE_INCLUDE_DIR}/${_nw17_header}")
+            message(FATAL_ERROR "NW-17 requires pinned Streamline headers in NW_STREAMLINE_INCLUDE_DIR (missing ${_nw17_header})")
+        endif()
+    endforeach()
+    nw_add_offline_compute_shader(
+        nw17_dlss_inputs "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nw17/reconstruction_io.hlsl"
+        DlssInputs cs_6_0 "${CMAKE_CURRENT_BINARY_DIR}/shaders/nw17_dlss_inputs.dxil"
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated/nw17_dlss_inputs_dxil.h" nw17_dlss_inputs_dxil)
+    nw_add_offline_compute_shader(
+        nw17_dlss_output "${CMAKE_CURRENT_SOURCE_DIR}/shaders/nw17/reconstruction_io.hlsl"
+        DlssOutput cs_6_0 "${CMAKE_CURRENT_BINARY_DIR}/shaders/nw17_dlss_output.dxil"
+        "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated/nw17_dlss_output_dxil.h" nw17_dlss_output_dxil)
+    function(nw17_enable_reconstruction target)
+        target_sources(${target} PRIVATE src/player/dlss_render.cpp src/player/dlss_vendor.cpp)
+        target_compile_definitions(${target} PRIVATE NW_ENABLE_DLSS=1)
+        target_include_directories(${target} SYSTEM PRIVATE "${NW_STREAMLINE_INCLUDE_DIR}")
+        add_dependencies(${target} nw17_dlss_inputs nw17_dlss_output)
+    endfunction()
+endif()
 
 set(NW_COMPACT_PACKAGE_SOURCES)
 if(NW10_COMPACT_PACKAGE)
@@ -125,6 +157,9 @@ set(NW_PLAYER_BOOTSTRAP_SOURCES
 add_library(nw_player_bootstrap STATIC
     ${NW_PLAYER_BOOTSTRAP_SOURCES}
 )
+if(NW_ENABLE_DLSS AND NOT NW05_GENERATED_PLAYER_SOURCE)
+    nw17_enable_reconstruction(nw_player_bootstrap)
+endif()
 
 if(NOT WIN32)
     # Focused portability gate for NW-05 PackagePlayer. This object target
@@ -293,6 +328,7 @@ target_compile_features(nw_package_player PUBLIC cxx_std_20)
 nw_apply_player_profile(nw_package_player)
 target_compile_definitions(nw_package_player PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
+    NW06_COMPILE_INDEXED_INSTANCED_INDIRECT=$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>
 )
 if(NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     target_compile_definitions(nw_package_player PRIVATE
@@ -366,6 +402,9 @@ if(NW05_GENERATED_PLAYER_SOURCE OR NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     add_library(nw05_player_bootstrap STATIC
         ${NW_PLAYER_BOOTSTRAP_SOURCES}
     )
+    if(NW_ENABLE_DLSS)
+        nw17_enable_reconstruction(nw05_player_bootstrap)
+    endif()
     target_include_directories(nw05_player_bootstrap PUBLIC
         "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -390,6 +429,14 @@ if(NW05_GENERATED_PLAYER_SOURCE OR NW05_FROZEN_EMBEDDED_SPECIALIZATION)
         NW06_COMPILE_HALF_RESOLUTION_BLOOM=$<BOOL:${NW06_COMPILE_HALF_RESOLUTION_BLOOM}>
         NW06_COMPILE_TONEMAP=$<BOOL:${NW06_COMPILE_TONEMAP}>
     )
+    if(NW13_INLINE_RAY_PAYLOAD_DIR)
+        if(NOT WIN32 OR NW05_FROZEN_EMBEDDED_SPECIALIZATION OR
+           NOT EXISTS "${NW13_INLINE_RAY_PAYLOAD_DIR}/nw13_inline_ray_payload.h")
+            message(FATAL_ERROR "NW-13 inline ray lowering requires its offline payload and the shared Windows player")
+        endif()
+        target_compile_definitions(nw05_player_bootstrap PRIVATE NW13_INLINE_RAY=1)
+        target_include_directories(nw05_player_bootstrap PRIVATE "${NW13_INLINE_RAY_PAYLOAD_DIR}")
+    endif()
     add_dependencies(nw05_player_bootstrap nw_offline_shaders)
     add_dependencies(nw05_player_bootstrap nw_offline_display_shader)
     if(WIN32)
@@ -556,6 +603,104 @@ if(NW_BUILD_AUDIO OR NW_GENERATED_PLAYER_AUDIO)
         add_library(nw_wasapi_output STATIC src/audio/wasapi_output.cpp)
         target_link_libraries(nw_wasapi_output PUBLIC nw_procedural_audio PRIVATE ole32)
         nw_apply_player_profile(nw_wasapi_output)
+        # One stock film transport for every Common film; only generated metadata
+        # and a single offline package vary between independent productions.
+        set(NW_FILM_ASSETS "" CACHE PATH "Directory produced by nodewerkc film export")
+        option(NW_FILM_DXR_COMPARISON "Embed the optional package-bound film ray-query comparison" OFF)
+        set(NW23_CUBE_DXR_ASSETS "" CACHE PATH "Optional NW-23 comparison resource directory")
+        if((NW_FILM_ASSETS AND NW_FILM_DXR_COMPARISON) OR NW23_CUBE_DXR_ASSETS)
+            add_library(nw23_player_bootstrap STATIC ${NW_PLAYER_BOOTSTRAP_SOURCES})
+            target_include_directories(nw23_player_bootstrap PUBLIC
+                "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/player"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform")
+            nw_apply_player_profile(nw23_player_bootstrap)
+            target_compile_definitions(nw23_player_bootstrap PUBLIC NW23_WHOLE_FILM_DXR=1)
+            target_compile_definitions(nw23_player_bootstrap PRIVATE NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>)
+            target_link_libraries(nw23_player_bootstrap PUBLIC d3d12 dxgi user32 kernel32)
+            if(NW10_COMPACT_PACKAGE)
+                target_link_libraries(nw23_player_bootstrap PUBLIC cabinet)
+            endif()
+            add_dependencies(nw23_player_bootstrap nw_offline_shaders nw_offline_display_shader)
+        endif()
+        if(NW_FILM_ASSETS)
+            enable_language(RC)
+            nw_verify_resource_compiler()
+            add_executable(nw_film_player src/cube/main.cpp "${NW_FILM_ASSETS}/film_assets.rc")
+            set_property(SOURCE "${NW_FILM_ASSETS}/film_assets.rc" APPEND PROPERTY
+                OBJECT_DEPENDS "${NW_FILM_ASSETS}/film.nwp")
+            target_include_directories(nw_film_player PRIVATE "${NW_FILM_ASSETS}")
+            target_compile_definitions(nw_film_player PRIVATE NW_GENERIC_FILM=1)
+            if(NW_FILM_DXR_COMPARISON)
+                set_property(SOURCE "${NW_FILM_ASSETS}/film_assets.rc" APPEND PROPERTY OBJECT_DEPENDS
+                    "${NW_FILM_ASSETS}/film-dxr.bin;${NW_FILM_ASSETS}/nw23-warp-smoke.nwp")
+                set(nw_film_bootstrap nw23_player_bootstrap)
+            else()
+                set(nw_film_bootstrap nw_player_bootstrap)
+            endif()
+            target_link_libraries(nw_film_player PRIVATE nw_wasapi_output ${nw_film_bootstrap} nw_package_player_diagnostic gdi32)
+            nw_apply_player_profile(nw_film_player)
+        endif()
+        set(NW_CUBE_ASSETS "" CACHE PATH "Exported Full HD Cube resource directory")
+        set(NW_CUBE_ASSETS_1440P "" CACHE PATH "Exported QHD Cube resource directory")
+        set(NW_CUBE_ASSETS_2160P "" CACHE PATH "Exported 4K UHD Cube resource directory")
+        if(NW_CUBE_ASSETS OR NW_CUBE_ASSETS_1440P OR NW_CUBE_ASSETS_2160P OR NW23_CUBE_DXR_ASSETS)
+            enable_language(RC)
+            nw_verify_resource_compiler()
+            function(nw_add_cube_profile target assets)
+                if(NOT assets)
+                    return()
+                endif()
+                set(resource "${assets}/cube_assets.rc")
+                add_executable(${target} src/cube/main.cpp "${resource}")
+                set_property(SOURCE "${resource}" APPEND PROPERTY OBJECT_DEPENDS "${assets}/the_cube.nwp")
+                target_include_directories(${target} PRIVATE "${assets}")
+                if(ARGC GREATER 2)
+                    set(bootstrap "${ARGV2}")
+                else()
+                    set(bootstrap nw_player_bootstrap)
+                endif()
+                target_link_libraries(${target} PRIVATE nw_wasapi_output ${bootstrap} nw_package_player_diagnostic gdi32)
+                nw_apply_player_profile(${target})
+            endfunction()
+            nw_add_cube_profile(nw_cube_player "${NW_CUBE_ASSETS}")
+            nw_add_cube_profile(nw_cube_player_1440p "${NW_CUBE_ASSETS_1440P}")
+            nw_add_cube_profile(nw_cube_player_2160p "${NW_CUBE_ASSETS_2160P}")
+            if(NW23_CUBE_DXR_ASSETS)
+                if(NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/cube_assets.h" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/the_cube.nwp" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp" OR
+                   NOT EXISTS "${NW23_CUBE_DXR_ASSETS}/nw23_warp_fixture_info.h")
+                    message(FATAL_ERROR "Missing matching NW-23 Cube Common/DXR resources")
+                endif()
+                # Only this opt-in target uses the comparison ABI. It still
+                # shares DXC-generated display code, decoder and audio inputs.
+                nw_add_cube_profile(nw_cube_dxr_compare_2160p "${NW23_CUBE_DXR_ASSETS}" nw23_player_bootstrap)
+                set_property(SOURCE "${NW23_CUBE_DXR_ASSETS}/cube_assets.rc" APPEND PROPERTY
+                    OBJECT_DEPENDS "${NW23_CUBE_DXR_ASSETS}/nw23-dxr.bin;${NW23_CUBE_DXR_ASSETS}/nw23-warp-smoke.nwp")
+            endif()
+            # Optional measurement EXEs only. Bind their diagnostic baseline NWP
+            # and offline, package-bound DXIL. No run-time compiler or file load.
+            foreach(nw_probe_height IN ITEMS 1080 1440 2160)
+                set(nw_probe_key "NW21_PROBE_${nw_probe_height}P")
+                set(${nw_probe_key} "" CACHE PATH "Directory with nw21_probe_variants.h; empty disables the diagnostic target")
+                if(${nw_probe_key})
+                    # A QHD probe may deliberately embed the prior filter for
+                    # comparison, never the resources from the ordinary player.
+                    set(nw_probe_assets "${${nw_probe_key}}")
+                    if(NOT EXISTS "${nw_probe_assets}/cube_assets.rc" OR
+                       NOT EXISTS "${nw_probe_assets}/nw21_probe_variants.h")
+                        message(FATAL_ERROR "Missing matching diagnostic Cube assets or header")
+                    endif()
+                    set(nw_probe_target "nw_cube_probe_${nw_probe_height}p")
+                    nw_add_cube_profile(${nw_probe_target} "${nw_probe_assets}")
+                    target_compile_definitions(${nw_probe_target} PRIVATE NW21_DIAGNOSTIC_VARIANTS=1)
+                endif()
+            endforeach()
+        endif()
         if(NW_GENERATED_PLAYER_AUDIO)
             target_compile_definitions(nw05_generated_player PRIVATE
                 NW_AUDIO_MEASURE_SYNTHESIS_ONLY=$<BOOL:${NW_AUDIO_MEASURE_SYNTHESIS_ONLY}>)

@@ -179,7 +179,7 @@ def test_frozen_nw07_material_remains_unmodified() -> None:
 
 def test_windows_ci_reuses_pinned_nw07_release_toolchain() -> None:
     workflow = (
-        REPO_ROOT / ".github" / "workflows" / "nw08-studio.yml"
+        REPO_ROOT / ".github" / "workflows" / "ci.yml"
     ).read_text(encoding="utf-8")
 
     assert "cmake --preset nw07-release -DNW_ENFORCE_PINNED_TOOLCHAIN=ON" in workflow

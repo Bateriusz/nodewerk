@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "current": "nw14.hotel_corridor.native",
+  "native": {
+    "nw14.hotel_corridor.native": {
+      "manifest": "fixtures/nw14/hotel_corridor.production.json",
+      "additional_inputs": [],
+      "graph_authority": "imported"
+    },
+    "nw15.latchkey": {
+      "manifest": "productions/nw15/latchkey.production.json",
+      "graph_authority": "imported",
+      "additional_inputs": [
+        {
+          "path": "productions/nw15/latchkey.cues.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/README.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/visual-reauthoring.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/production-gap-report.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/offline-audio.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/author.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/model.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/scores.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/latchkey.py",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "nw15.umbra": {
+      "manifest": "productions/nw15/umbra.production.json",
+      "graph_authority": "imported",
+      "additional_inputs": [
+        {
+          "path": "productions/nw15/umbra.cues.json",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/README.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/visual-reauthoring.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/production-gap-report.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "docs/nw15/offline-audio.md",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/author.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/model.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/scores.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "tools/nw15/umbra.py",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "scale.latchkey": {
+      "manifest": "fixtures/film-scale/latchkey.study.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "tools/film_fragments.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "fixtures/film-scale/fragment-source.v1.json",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "scale.umbra": {
+      "manifest": "fixtures/film-scale/umbra.study.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": [
+        {
+          "path": "tools/film_fragments.py",
+          "role": "reference-metadata"
+        },
+        {
+          "path": "fixtures/film-scale/fragment-source.v1.json",
+          "role": "reference-metadata"
+        }
+      ]
+    },
+    "detail.latchkey": {
+      "manifest": "fixtures/film-scale/detail-latchkey.study.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": []
+    },
+    "detail.umbra": {
+      "manifest": "fixtures/film-scale/detail-umbra.study.json",
+      "graph_authority": "derived-from-tracked-json",
+      "additional_inputs": []
+    }
+  },
+  "whole_film_fixture_inputs": [
+    "fixtures/whole_film/lantern.geometry.json",
+    "fixtures/whole_film/lantern.production.json",
+    "fixtures/whole_film/lantern.scene.json",
+    "fixtures/whole_film/arc.geometry.json",
+    "fixtures/whole_film/rings.nwgraph",
+    "fixtures/whole_film/arc.production.json",
+    "fixtures/whole_film/arc.scene.json",
+    "fixtures/whole_film/signal.nwgraph",
+    "fixtures/whole_film/signal.song.json",
+    "fixtures/whole_film/sopho-b-control-00.json"
+  ],
+  "reference_sources": [
+    "productions/nw24/README.md",
+    "productions/nw24/audition.v1.json",
+    "productions/nw24/build_score.py",
+    "productions/nw24/score/galloping_horse.song.json",
+    "productions/nw24/score/sopho-b-control-00.json",
+    "productions/nw24/score/sopho-b-control-01.json",
+    "productions/nw24/score/sopho-b-control-02.json",
+    "productions/nw24/score/sopho-b-control-03.json",
+    "productions/nw24/score/sopho-b-control-04.json",
+    "productions/nw24/score/sopho-b-control-05.json",
+    "productions/nw24/score/sopho-b-control-06.json",
+    "productions/nw24/score/sopho-b-control-07.json",
+    "productions/nw24/score/sopho-b-control-08.json",
+    "productions/nw24/score/sopho-b-control-09.json",
+    "productions/nw24/score/sopho-b-control-10.json",
+    "productions/nw24/verify_candidate.cpp",
+    "productions/nw24/verify_candidate.py",
+    "fixtures/audio/sync_flash.nwgraph",
+    "fixtures/graphs/invalid_bounded_resource.nwgraph",
+    "fixtures/graphs/invalid_clamp01_nonfinite_material.nwgraph",
+    "fixtures/graphs/invalid_clamp01_nonfinite_shader.nwgraph",
+    "fixtures/graphs/invalid_curve_malformed.nwgraph",
+    "fixtures/graphs/invalid_curve_nonfinite.nwgraph",
+    "fixtures/graphs/invalid_cycle.nwgraph",
+    "fixtures/graphs/invalid_dimension_mismatch.nwgraph",
+    "fixtures/graphs/invalid_expression.nwgraph",
+    "fixtures/graphs/invalid_frequency_transition.nwgraph",
+    "fixtures/graphs/invalid_history.nwgraph",
+    "fixtures/graphs/invalid_implicit_readback.nwgraph",
+    "fixtures/graphs/invalid_implicit_upload.nwgraph",
+    "fixtures/graphs/invalid_legacy_missing_explicit_seed.nwgraph",
+    "fixtures/graphs/invalid_legacy_residency.nwgraph",
+    "fixtures/graphs/invalid_legacy_seed_none.nwgraph",
+    "fixtures/graphs/invalid_malformed_profile.nwgraph",
+    "fixtures/graphs/invalid_missing_profile.nwgraph",
+    "fixtures/graphs/invalid_nonfinite_parameter.nwgraph",
+    "fixtures/graphs/invalid_operator_version.nwgraph",
+    "fixtures/graphs/invalid_profile_digest_mismatch.nwgraph",
+    "fixtures/graphs/invalid_schema_version.nwgraph",
+    "fixtures/graphs/invalid_texture_byte_budget.nwgraph",
+    "fixtures/graphs/invalid_type_mismatch.nwgraph",
+    "fixtures/graphs/invalid_unknown_input_node.nwgraph",
+    "fixtures/graphs/invalid_unknown_input_port.nwgraph",
+    "fixtures/graphs/invalid_unknown_operator.nwgraph",
+    "fixtures/graphs/invalid_unknown_output_port.nwgraph",
+    "fixtures/graphs/invalid_unknown_profile.nwgraph",
+    "fixtures/graphs/invalid_unsupported_seed.nwgraph",
+    "fixtures/graphs/nw03_math_noise.nwgraph",
+    "fixtures/graphs/valid_cache.nwgraph",
+    "fixtures/graphs/valid_clamp01.nwgraph",
+    "fixtures/graphs/valid_comma_vectors.nwgraph",
+    "fixtures/graphs/valid_curve_modes.nwgraph",
+    "fixtures/graphs/valid_explicit_seed.nwgraph",
+    "fixtures/graphs/valid_frequencies.nwgraph",
+    "fixtures/graphs/valid_legacy_v0.nwgraph",
+    "fixtures/graphs/valid_seed_sources.nwgraph",
+    "fixtures/graphs/valid_shader_composition.nwgraph",
+    "fixtures/graphs/valid_texture_byte_budget.nwgraph",
+    "fixtures/graphs/valid_typed_pipeline.nwgraph",
+    "fixtures/nw03/math_noise.nwgraph",
+    "fixtures/nw05/optimization_semantics.nwgraph",
+    "fixtures/nw05/procedural_export.nwgraph",
+    "fixtures/nw05/procedural_image.nwgraph",
+    "fixtures/nw06/noise_torus_instances.nwgraph",
+    "fixtures/nw06/procedural_scene.nwgraph",
+    "fixtures/nw07-test-demo/orbital_vortex.nwgraph",
+    "fixtures/nw07/production_loop.nwgraph",
+    "fixtures/nw08/linked-film/lens.nwgraph",
+    "fixtures/nw08/linked-film/sequence.nwgraph",
+    "fixtures/nw08/linked-film/tone.song.json",
+    "fixtures/nw08/shader_edit_probe.nwgraph",
+    "fixtures/nw09/feedback_rect.nwgraph",
+    "fixtures/nw09/particles_seeded.nwgraph",
+    "fixtures/nw10/restricted_intro.nwgraph",
+    "fixtures/nw13/geometry_operators.nwgraph",
+    "fixtures/nw13/geometry_room.json",
+    "fixtures/nw13/hotel_corridor.inspection.nwgraph",
+    "fixtures/nw13/hotel_corridor.inspection.production.json",
+    "fixtures/nw13/hotel_corridor.nwgraph",
+    "fixtures/nw13/hotel_corridor.production.json",
+    "fixtures/nw13/hotel_corridor.scene.json",
+    "fixtures/nw13/hotel_corridor.song.json",
+    "fixtures/nw13/solid-postlight-room.nwgraph",
+    "productions/nw20/the_cube.assembly.json",
+    "productions/nw20/the_cube.song.json",
+    "productions/nw20/c_break.song.json",
+    "productions/nw20/c_intro.song.json",
+    "productions/nw20/c_outro.song.json",
+    "productions/nw20/c_post_aa.song.json",
+    "productions/nw20/c_post_ab.song.json",
+    "productions/nw20/c_post_c.song.json",
+    "productions/nw20/c_post_d.song.json",
+    "productions/nw20/c_post_e.song.json",
+    "productions/nw20/c_pre_aa.song.json",
+    "productions/nw20/c_pre_ab.song.json",
+    "productions/nw20/c_pre_b.song.json",
+    "productions/nw20/c_pre_c.song.json",
+    "productions/nw20/c_pre_d.song.json",
+    "productions/nw20/c_pre_e.song.json",
+    "productions/nw20/c_pre_f.song.json",
+    "productions/nw25/README.md",
+    "productions/nw25/audition.v1.json",
+    "productions/nw25/gargantua.song.json",
+    "productions/nw25/sopho-b-control-00.json",
+    "productions/nw25/sopho-b-control-01.json",
+    "productions/nw25/sopho-b-control-02.json",
+    "productions/nw25/sopho-b-control-03.json",
+    "productions/nw25/sopho-b-control-04.json",
+    "productions/nw25/sopho-b-control-05.json",
+    "productions/nw25/sopho-b-control-06.json",
+    "productions/nw25/sopho-b-control-07.json",
+    "productions/nw25/sopho-b-control-08.json",
+    "productions/nw25/sopho-b-control-09.json",
+    "productions/nw25/sopho-b-control-10.json",
+    "productions/nw25/sopho-b-control-11.json",
+    "productions/nw25/sopho-b-control-12.json",
+    "productions/nw25/sopho-b-control-13.json",
+    "productions/nw25/sopho-b-control-14.json",
+    "productions/nw25/sopho-b-control-15.json",
+    "productions/nw25/sopho-b-control-16.json",
+    "productions/nw25/sopho-b-control-17.json",
+    "productions/nw25/sopho-b-control-18.json",
+    "productions/nw26/README.md",
+    "productions/nw26/audition.v1.json",
+    "productions/nw26/nw26.song.json",
+    "productions/nw26/sopho-b-control-00.json",
+    "productions/nw26/sopho-b-control-01.json",
+    "productions/nw26/sopho-b-control-02.json",
+    "productions/nw26/sopho-b-control-03.json",
+    "productions/nw26/sopho-b-control-04.json",
+    "productions/nw26/sopho-b-control-05.json",
+    "productions/nw26/sopho-b-control-06.json",
+    "productions/nw26/sopho-b-control-07.json",
+    "productions/nw26/sopho-b-control-08.json",
+    "productions/nw26/sopho-b-control-09.json",
+    "samples/candytron-opening/bunt.nwgraph"
+  ],
+  "whole_film": {
+    "id": "nw20.the_cube",
+    "graph": "productions/nw20/the_cube.nwgraph",
+    "profiles": [
+      "1080p",
+      "1440p",
+      "2160p"
+    ],
+    "shots": [
+      "productions/nw20/c_break.production.json",
+      "productions/nw20/c_intro.production.json",
+      "productions/nw20/c_outro.production.json",
+      "productions/nw20/c_post_aa.production.json",
+      "productions/nw20/c_post_ab.production.json",
+      "productions/nw20/c_post_c.production.json",
+      "productions/nw20/c_post_d.production.json",
+      "productions/nw20/c_post_e.production.json",
+      "productions/nw20/c_pre_aa.production.json",
+      "productions/nw20/c_pre_ab.production.json",
+      "productions/nw20/c_pre_b.production.json",
+      "productions/nw20/c_pre_c.production.json",
+      "productions/nw20/c_pre_d.production.json",
+      "productions/nw20/c_pre_e.production.json",
+      "productions/nw20/c_pre_f.production.json"
+    ],
+    "score": "productions/nw20/the_cube_b.song.json",
+    "titles": "productions/nw20/title-layers.json",
+    "outro_glyphs": "productions/nw20/outro-glyphs.json",
+    "evidence": [
+      "docs/nw20/playback.md",
+      "docs/nw20/score.md",
+      "docs/nw20/timeline.json",
+      "docs/nw20/native-resolution-profiles.md"
+    ]
+  }
+}

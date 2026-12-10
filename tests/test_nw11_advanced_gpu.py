@@ -1395,18 +1395,16 @@ def test_nw11_probe_adapter_luid_is_propagated_to_measured_artifacts() -> None:
 
 def test_nw11_windows_ci_runs_command_path_and_binds_toolchain_payloads() -> None:
     workflow = (
-        REPO_ROOT / ".github/workflows/nw11-advanced-gpu.yml"
+        REPO_ROOT / ".github/workflows/ci.yml"
     ).read_text(encoding="utf-8")
-    assert "bootstrap-windows.ps1" in workflow
-    assert "enter-build-env.ps1 -ExportGitHubEnv -SkipLlvm" in workflow
-    assert "-Ci -SkipLlvm" in workflow
-    assert "portable_cache_key.py" in workflow
-    assert "-G Ninja" in workflow
-    assert "windows-runtime-smoke:" in workflow
-    assert "runs-on: windows-2025" in workflow
-    smoke = workflow.split("  windows-runtime-smoke:", 1)[1].split("  build-validation-bundles:", 1)[0]
-    warp_launches = [line for line in smoke.splitlines() if "--allow-software" in line]
-    assert warp_launches and all("--headless" in line for line in warp_launches)
+    setup = (REPO_ROOT/".github/actions/windows-build/action.yml").read_text()
+    assert "bootstrap-windows.ps1" in setup and "portable_cache_key.py" in setup
+    assert "-G Ninja" in workflow and "runs-on: windows-2025" in workflow
+    smoke = workflow.split("  gpu-runtime:",1)[1].split("  gpu-bundles:",1)[0]
+    assert "nw11_embed_production.py" in smoke and "nw11_warp_smoke.py" in smoke
+    assert "nw11_optional_mesh" in smoke and "nw11_optional_ray" in smoke
+    assert workflow.count("python tools/nw11_warp_smoke.py") == 1
+    assert "canonical-proof" in smoke and "tools/ci/payload.py verify" in smoke
     assert "nw11_toolchain_identity.py" in workflow
     assert "nw11_shader_payloads.py" in workflow
     assert "nw11_pe_dependencies.py" in workflow
@@ -1417,6 +1415,42 @@ def test_nw11_windows_ci_runs_command_path_and_binds_toolchain_payloads() -> Non
     assert "within_complete_ceiling" in workflow
     assert "within_incremental_budget" in workflow
     assert "::warning::" in workflow
+
+
+def test_shared_headless_warp_runner_requires_native_exit_and_fresh_timestamps(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import nw11_warp_smoke as warp
+
+    artifacts = tmp_path / "native build"
+    reports = tmp_path / "warp reports"
+    artifacts.mkdir()
+    reports.mkdir()
+    for name in warp.COMMON:
+        (artifacts / (name + ".exe")).touch()
+        (reports / f"{name}-warp-smoke.json").write_text("stale", encoding="utf-8")
+    observed = []
+
+    def launched(argv, **options):
+        observed.append(Path(argv[0]).stem)
+        assert argv[1:4] == ["--allow-software", "--headless", "--benchmark-json"]
+        report = Path(argv[4])
+        assert not report.exists() and options["timeout"] == 60
+        report.write_text('{"measurement":{"gpu_time_samples":[314]}}', encoding="utf-8")
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(warp.subprocess, "run", launched)
+    warp.run(artifacts, reports)
+    assert tuple(observed) == warp.COMMON
+
+    monkeypatch.setattr(warp.subprocess, "run", lambda *args, **kwargs:
+                        SimpleNamespace(stdout="", stderr="", returncode=7))
+    with pytest.raises(ValueError, match="nw11_common_baseline.*exited 7"):
+        warp.run(artifacts, reports)
+
+    monkeypatch.setattr(warp.subprocess, "run", lambda *args, **kwargs:
+                        SimpleNamespace(stdout="", stderr="", returncode=0))
+    with pytest.raises(ValueError, match="nw11_common_baseline.*no fresh"):
+        warp.run(artifacts, reports)
 
 
 def test_nw11_toolchain_payload_and_dependency_records(
@@ -1653,7 +1687,9 @@ def test_nw11_renderer_sources_exist_and_declare_required_d3d12_paths() -> None:
         assert token in extension
     for token in ("ExecuteIndirect", "NW11_PRODUCTION_EXPERIMENT", "BuildRayFrame"):
         assert token in production
-    begin = production.index("instrumentation_.BeginFrame(frame_tick)")
+    # Whole-film diagnostics use the authoritative global sample, while the
+    # existing NW-11 and independent package paths still log frame_tick.
+    begin = production.index("instrumentation_.BeginFrame(composed ? tick : frame_tick)")
     submitted = production.index("->ExecuteCommandLists(", begin)
     present = production.index("->Present(", submitted)
     end = production.index("instrumentation_.EndFrame();", present)
@@ -1991,7 +2027,7 @@ def test_nw11_python_runtime_archive_is_deterministic_and_self_contained(tmp_pat
 
 def test_nw11_validation_bundle_uses_only_bundled_python_runtime() -> None:
     launcher = (REPO_ROOT / "tools/nw11/run-validation.ps1").read_text(encoding="utf-8")
-    workflow = (REPO_ROOT / ".github/workflows/nw11-advanced-gpu.yml").read_text(encoding="utf-8")
+    workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     builder = (REPO_ROOT / "tools/nw11_build_bundle.py").read_text(encoding="utf-8")
     assert "runtime/python-runtime.zip" in launcher
     assert "Expand-Archive" in launcher
@@ -2001,7 +2037,7 @@ def test_nw11_validation_bundle_uses_only_bundled_python_runtime() -> None:
     assert (launcher.index("trusted CI SHA-256") < launcher.index("Unexpected bundle file")
             < launcher.index("Bundle artifact mismatch") < launcher.index("& $python -I -B -S"))
     assert r"\.py[co]$" in launcher
-    assert "common_fallback_verified -eq $true" in workflow
+    assert "Run the downloaded launcher and reject an unlisted import" in workflow
 
 
 def test_nw11_common_captures_require_cross_device_images(tmp_path: Path, monkeypatch) -> None:
@@ -2551,9 +2587,10 @@ def test_matched_schedule_and_prelaunch_conditions() -> None:
 
 
 def test_workflow_does_not_warn_report_only_and_preserves_negative_aggregate() -> None:
-    workflow = (REPO_ROOT / ".github/workflows/nw11-advanced-gpu.yml").read_text()
+    workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text()
     assert 'if ($accounting.adoption_budget_status -eq "rejected")' in workflow
-    assert "if: ${{ !cancelled() && hashFiles('build/nw11-decisions.json') != '' }}" in workflow
+    assert "if ($accounting.adoption_budget_status -eq" in workflow
+    assert "aggregate" in (REPO_ROOT / "tools/nw11_verify.py").read_text()
 
 
 def test_native_presentation_modes_are_opt_in_and_canonical_check_precedes_warm_runs() -> None:

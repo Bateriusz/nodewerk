@@ -1,0 +1,42 @@
+name: RTX Artifacts
+'on':
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Full selected branch SHA, or original tested synthetic merge for redelivery
+        type: string
+        required: true
+      pr:
+        description: Open same-repository PR; use 0 for current main or historical redelivery
+        type: string
+        default: '0'
+      profile:
+        description: Offline hardware bundle; never starts an RTX runner
+        type: choice
+        options: [gpu, compact, work-graphs, film-native]
+        required: true
+      qualified_run:
+        description: Optional exact original PR qualification run; select main for redelivery
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  candidate:
+    if: inputs.qualified_run == ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      source: ${{ inputs.source }}
+      delivery: ${{ inputs.profile }}
+      candidate_delivery: true
+      candidate_pr: ${{ inputs.pr }}
+      native_cpu_reference: ${{ inputs.profile == 'film-native' }}
+  historical-redelivery:
+    if: inputs.qualified_run != ''
+    uses: ./.github/workflows/artifact-delivery.yml
+    with:
+      source: ${{ inputs.source }}
+      profile: ${{ inputs.profile }}
+      qualified_run: ${{ inputs.qualified_run }}

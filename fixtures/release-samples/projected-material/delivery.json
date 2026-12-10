@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "children": [
+    "moving-stock.nwgraph",
+    "normal-only.nwgraph",
+    "projected.nwgraph",
+    "stale-phase.nwgraph",
+    "static-v1.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [],
+  "evidence": []
+}

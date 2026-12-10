@@ -1,0 +1,243 @@
+# Candytron: editable raster opening and environment studies
+
+NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
+[original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
+as the structural reference. The authored half-open beat intervals and packed
+render targets are documented in the [29-interval work map](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7465418543).
+This editable draft is one stock Common composition with 14 scene sources,
+20 of those intervals, and one independently generated marker score. It ends
+at beat 216, tick 4,712,621 at 48 kHz (98.180 seconds). The complete demo is
+not implemented. There is no final audiovisual acceptance claim.
+
+## Open or compile
+
+Open `samples/candytron/candytron.nwgraph` in Nodewerk Studio. Keep the
+linked scene graphs and `neutral-clock.song.json` beside it. From the
+repository root, in the documented toolchain, use the standard commands:
+
+```powershell
+python tools/nodewerkc.py validate samples/candytron/candytron.nwgraph
+python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytron.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+```
+
+The Windows command is the ordinary [whole-film build path](../../docs/whole-film-export.md).
+Linux can export to NWP, not link or play the Windows executable. The
+ordinary Linux export and Studio round trip below cover the current 20-cue
+draft. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
+completed transport, but its visuals were rejected. That run does not
+qualify the current image or executable.
+
+The documented Windows helper uses only the ordinary compiler and stock
+player checks; pass the SDK root and a build directory outside the editable
+kit. From the repository root in the pinned Windows developer environment:
+
+```powershell
+.\samples\candytron\build.ps1 -SdkRoot . -OutputDirectory .\out\candytron
+```
+
+The generated `candytron.exe` and its export receipt are not checked into
+source. The offline asset/transport checks do not prove physical playback.
+
+## CI enrollment
+
+`delivery.json` opts into the shared
+[version 2 sample-local score contract](../../docs/ci/editable-release-samples.md)
+introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126).
+It declares the exact fourteen linked scene peers, this README, the source ledger, the build
+helper and the local marker score. The declared NWAS digest matches the
+master score node; the score and connected visual endpoint are both
+4,712,621 ticks. When editing the score, regenerate its compiled NWAS
+digest and keep both declarations and the connected endpoint in sync.
+The standard existing lane independently verifies source, score, package
+and ZIP; no sample helper is executed by CI. Enrollment is not qualified
+delivery, final music approval, visual acceptance or release promotion.
+The Bunt integration changes only the first child and its descriptive label; the other scene and score blobs remain unchanged.
+
+## Opening cue: procedural Bunt raster, beats 0–8
+
+The first child, `bunt.nwgraph`, is byte-identical to the editable leaf in
+[`samples/candytron-opening`](../candytron-opening/README.md). It replaces the
+earlier hollow-room approximation with the source-derived procedural raster
+graph from [PR #171](https://github.com/Bateriusz/nodewerk/pull/171). The existing
+master consumes it over `[0,174542)` at local start zero. Its later nineteen
+clip inputs, cuts, marker score and final endpoint are unchanged.
+
+The fifteen typed nodes retain the original two subdivision steps and their
+source ordering, signed box scale, nested SRT transforms, camera and point
+light. GPU initialization generates the mesh, six-GlowRect image, procedural
+`030` glyph image and eight mip levels. Frame execution performs the two
+ordered material passes, including camera-normal and camera-position UV
+inputs, followed by the inherited late RGB multiplier. The standard film
+linker relocates the child resources and keeps the ordinary global compositor
+and one final Present. No playback of a recorded reference is involved.
+
+The first cue uses the source 4:3 view centered in Full HD at
+`(240,0,1440,1080)`, with black side bars. This is a declared framing adaptation.
+The saved `030` glyph uses original polygon contours written for this
+reconstruction and fixed 4×4 coverage; it does not import Arial or claim exact
+font parity. The following environment children retain their existing framing.
+
+The late multiplier still follows the independently traced source color pass,
+including 1,930 step keys. Its 48 kHz tick maps to source sample
+`floor(147*t/160)`, then to the truncated 20,045-sample beat at 44.1 kHz. The
+five authored signed Q16 color knots use the original nonuniform cubic and
+endpoint tangents before conversion to RGB8. The 174,542 RGB triplets hash to
+`73d25f504aac4e4cbb36b425d1ff62549c14b50d047512f48d5741da0ddbba78`.
+The saved keys are editable; changing an original cubic control requires
+regenerating these keys. See the [source ledger](SOURCE-MAP.md) for source and
+consumer references.
+
+The shared opening's separate A/SDF/B/A fixture compares direct and linked
+output and includes a changed mesh/image variant and a repeated first scene.
+Its success must be observed on the actual candidate. A compiled shader,
+valid package or successful artifact upload alone is not native image proof.
+The full twenty-cue film additionally needs its own Windows delivery and
+physical playback assessment. No original-image parity or audiovisual
+acceptance is claimed for this draft.
+
+Derived from **fr-030: Candytron** by Farbrausch, pinned to
+`farbrausch/fr_public@8c8f82c2ae01133370e649bbc05916e7aceecadd`.
+The [project data](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE)
+carry CC BY 3.0; source-derived parameters have been translated to an editable
+Nodewerk graph. The separate [GenThree code](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/LICENSE.txt)
+uses BSD terms, with the topology adaptation's notice retained in
+`tools/nw06_raster_mesh.py`. No original font, bitmap, release executable or
+soundtrack is embedded.
+
+## `start004` return colors: three independent local phases
+
+The same editable room child serves the original `start004` intervals
+[8–24](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4201-L4208),
+[85.1875–86](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4443-L4450),
+and [87.4375–88](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4434-L4441).
+Each original branch restarts Spline 11 over its own interval. The child
+uses one editable stock step track in three disjoint local windows:
+
+| Master clip | Global 48 kHz interval | Child-local interval | RGB8 runs |
+|---|---:|---:|---:|
+| 02 | [174542, 523625) | [0, 349083) | 1510 |
+| 08 | [1858595, 1876322) | [349083, 366810) | 1313 |
+| 11 | [1907685, 1919957) | [366810, 379082) | 1250 |
+
+The child camera and scene are constant across these windows; only the
+color changes. The stock clip `local_start` binds each window. There are
+no extra cuts, copied scenes, alternate playback rate, or audio edits.
+Keeping the first local window for either short return would miss its
+original normalized phase.
+
+Use the same global 48 kHz → source 44.1 kHz → Q16 conversion described
+above. For each phase, subtract the interval's Q16 beat start before
+dividing by its own beat width. Divide before evaluating the
+[pinned four Spline 11 knots](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3541-L3547)
+using its authored tension `0x13600` and zero continuity/bias. Add the
+reset RGB `0xff00` from the original render loop and quantize/clamp as for
+the opening color. The layer uses the same white source and [rectangle
+following the original FXMerge](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2883-L2889).
+The three expanded modeled RGB8 byte stream digests, in master order, are:
+
+- `10c5fe1c029c634869202542a249f26b72305d4accf7b2df5419bf25b561f8e6`
+- `e6b86abc65d012b89f140d980b954122a81c90e0f5b69c27b71feb3061dd9082`
+- `91f667e2dc12e9c28d1e9d4bbb146dfd7a0cbe90509a10c8dae79702e3200ecb`
+
+Only the source diffuse factor is reconstructed. It multiplies the current
+stock scene at the existing output hook. The original actor, material,
+FXBlur8/FXWideBlur/FXColor/FXMerge, and framebuffer gamma and quantization
+are not recreated by this pass. In particular Spline 9 and 10 drive the
+[label 42 actor transform](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2837-L2851),
+not the room. No actor, substitute effect, texture, original media, engine
+or CI change is included here.
+
+## `start`: an editable camera path for beats 72–84.5
+
+The sixth clip's camera looks at a fixed point. Its eye, however, follows
+[Spline 16](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3567-L3572),
+added to the [reset position of viewport 47](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4468)
+at normalized time [within this cut](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4217-L4225).
+The saved `position_track` refines the old 33 uniform samples. The target,
+up vector, lens, carrier motion, geometry and master clock are untouched.
+This converts Farbrausch's [CC BY 3.0 project data](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE);
+it models the [spline evaluation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L429-L514)
+and [look-at mode](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genfx.cpp#L69-L129),
+not binary-identical legacy arithmetic or rendered pixels.
+
+**To regenerate the position keys:**
+
+1. Read the four signed-Q16 XYZ triplets and reset from the links above;
+   their Q16 time words are `0, 0x415f, 0xc791, 65536`. Use a cubic
+   Hermite interpolant in binary64 with zero tension, continuity and bias.
+   The slope at an interior knot is the secant **across both neighbours**
+   divided by their actual time interval. Each endpoint uses its adjacent
+   segment's secant. Multiply slopes by each segment's own width in the
+   Hermite evaluation. Add the reset, then scale XYZ by `(-0.1, 0.1, 0.1)`.
+2. Let `N = 272722`. Evaluate the ideal eye at phase `65536*t/N` for
+   each integer local tick. Anchor the exact four source values at nearest
+   local ticks **0, 69641, 212602, 272722**. The first three are visible;
+   the last is a stored interpolation endpoint, not an additional frame.
+3. For each adjacent pair of anchors, linearly interpolate their values.
+   Compare to the ideal eye at every enclosed tick using Euclidean distance
+   in scene units. When the largest distance exceeds **0.00045**, insert
+   the ideal value at the earliest tick attaining that maximum and repeat
+   on each side. The resulting 137 XYZ keys use stock linear interpolation;
+   moving a key in Studio changes the actual packed camera data.
+4. As a second check, convert each of the 272,722 *displayed* local ticks
+   to the original clock: `sample = floor((1570874+t)*147/160)`,
+   `beatQ = floor(sample*65536/20045)` and
+   `phaseQ = clamp(floor(2*(beatQ-72*65536)/25), 0, 65536)`.
+   The two interior knot crossings are the same ticks as in step 2.
+   Evaluate the same binary64 Hermite curve at `phaseQ` and compare
+   against decoded float32 key values and float32 linear interpolation.
+   This checks clock quantization separately from approximation of the
+   continuous curve. It is not a GPU execution or an x87 rounding model.
+
+| Maximum position error over the cut (scene units) | 33-key baseline | 137 keys |
+|---|---:|---:|
+| Authored keys against the ideal continuous-time curve | 0.028668 | 0.000445 |
+| Float32 interpolation model against the quantized-clock curve | 0.028875 | 0.000692 |
+
+The cue's NFS1 scene payload grows by 104 twenty-byte key records
+(7,348 to 9,428 bytes). `FilmPrepare` still uses one group and 1,280 bytes
+of cue scratch: one camera lane does at most eight binary-search iterations
+instead of five; this is not a per-pixel cost. The ordinary local FHD
+development packages have identical 61 DXIL blobs, root signatures,
+init/frame programs and audio. No new shader, operator, image claim,
+physical timing or `#146` projection capability is implied.
+
+## Known gaps
+
+- Apart from the first raster cue, the existing children contain bounded
+  environment geometry, camera/light roles and timing. The five following
+  opening environment children use the centered
+  unit-extents rule from
+  [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329):
+  tessellation counts are not dimensions. The cage correction changes no
+  scene transforms, tracks, lights, shots or material values. Subdivided
+  surface topology remains a separate comparison.
+- Beats 184–200 link the original route's moving enclosure and separate
+  foreground transform with independent stock panel geometry and three
+  light roles. Actor geometry, texture passes and post are not included.
+- Beats 200–216 use the same source `fx8_scene` environment with an independent
+  fixed viewport and independent enclosure/foreground tracks from
+  [Splines 67–69](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3826-L3838)
+  and the [second render chain](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2204-L2234).
+  The existing neutral geometry and lights are reused; the tracks use linear
+  interpolation between source knots (not a qualified legacy spline evaluator).
+  The two Layer2D passes, Crashzoom, textures and character remain absent.
+- Held-up-vector windows approximate continuous camera roll; marker
+  geometry and finite point proxies are not the original geometry or
+  directional lighting. Projected material sampling, actor and pose,
+  the remaining Layer2D passes, original post effects and original music are not
+  delivered for the later scenes. The first raster cue now represents its
+  camera-normal GlowRect material and second camera-position/glyph pass;
+  its fresh glyph contours, numerical compatibility and rendered appearance
+  remain explicit comparison boundaries.
+  No frequency reduction or ray clipping was used to replace the first cue’s
+  actual raster sampling.
+- No original media, geometry file, texture, font file or recording is
+  included. The separately licensed topology adaptation is identified above.
+  The marker score is authored for this test, not a reconstruction
+  of the original song. The graph's authored end and the intro executable's
+  source quit predicate are different boundaries.
+- The draft is technically enrolled under the new contract, but exact-head
+  CI qualification and independent archive verification must succeed before
+  calling any Windows delivery qualified. No physical RTX or audiovisual
+  acceptance result is claimed.

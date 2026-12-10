@@ -1,0 +1,89 @@
+name: Diagnostic Artifacts
+'on':
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Full source SHA, identical to the selected workflow branch
+        type: string
+        required: true
+      pr:
+        description: Open same-repository PR number; use 0 only for current main
+        type: string
+        default: '0'
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: nodewerk-diagnostics-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  diagnostic-build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+    - name: Authenticate exact selected branch before candidate code or cache access
+      id: authorize
+      uses: actions/github-script@v7
+      env:
+        EXPECTED_SOURCE: ${{ inputs.source }}
+        EXPECTED_PR: ${{ inputs.pr }}
+      with:
+        script: |
+          const source = process.env.EXPECTED_SOURCE;
+          const number = process.env.EXPECTED_PR;
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          if (context.eventName !== 'workflow_dispatch' || !/^[0-9a-f]{40}$/.test(source) ||
+              source !== context.sha || !context.ref.startsWith('refs/heads/') || !/^(0|[1-9][0-9]*)$/.test(number)) {
+            throw new Error('Select the source branch and its full SHA; provide its PR number or 0 for main');
+          }
+          let pr;
+          if (number === '0') {
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            if (context.ref !== 'refs/heads/main' || main.sha !== source) {
+              throw new Error('Main moved or a candidate branch was dispatched without its PR');
+            }
+          } else {
+            ({data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(number)}));
+            if (pr.state !== 'open' || pr.head.repo?.full_name !== repository || pr.base.ref !== 'main' ||
+                pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
+              throw new Error('Closed, foreign, stale or mismatched PR source');
+            }
+          }
+          core.setOutput('identity', JSON.stringify({role: 'diagnostic', repository,
+            source_sha: source, source_ref: context.ref, pr_number: pr?.number ?? 0,
+            head_sha: source, base_sha: pr?.base.sha ?? source,
+            run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify exact checkout before build setup
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: python tools/ci/development.py check
+    - uses: ./.github/actions/windows-build
+    - name: Build general developer diagnostics without GPU execution
+      shell: pwsh
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: |
+        python tools/ci/development.py build --diagnostic --output build/diagnostics
+        exit $LASTEXITCODE
+    - name: Publish exact-source diagnostic files
+      uses: actions/upload-artifact@v4
+      with:
+        name: nodewerk-diagnostics-${{ github.sha }}-${{ github.run_attempt }}
+        path: build/diagnostics/bundle
+        if-no-files-found: error
+        retention-days: 14
+    - name: Retain bounded build evidence on failure
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: diagnostic-failure-${{ github.sha }}-${{ github.run_attempt }}
+        path: build/diagnostics/build-receipt.json
+        if-no-files-found: warn
+        retention-days: 7

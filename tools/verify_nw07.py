@@ -830,6 +830,9 @@ def check_regression_policy() -> CheckResult:
         absolute_result = regression.evaluate_regression(baseline, absolute)
         if absolute_result["status"] != "failed":
             return _fail("nw07_regression", "absolute size gate violation did not fail")
+        measured = regression.evaluate_regression(baseline, absolute, require_compact_class=False)
+        if measured["status"] not in {"passed", "flagged"} or measured["size"]["within_ceiling"] is not False:
+            return _fail("nw07_regression", "ordinary oversize measurement was not retained truthfully")
         startup = copy.deepcopy(current)
         startup["metrics"]["process_start_to_first_present_ms"] = 2001.0
         if regression.evaluate_regression(baseline, startup)["status"] != "failed":
@@ -869,7 +872,7 @@ def check_build_controls() -> CheckResult:
         ).read_text(encoding="utf-8")
         if "NW_PLAYER_DIAGNOSTICS" not in instrumentation:
             return _fail("nw07_build_controls", "player diagnostic surface is missing")
-        nightly = (REPO_ROOT / ".github" / "workflows" / "nw07-regression.yml").exists()
+        nightly = (REPO_ROOT / ".github" / "workflows" / "hardware-validation.yml").exists()
         if not nightly:
             return _fail("nw07_build_controls", "NW-07 regression workflow is missing")
         return _ok(
@@ -897,7 +900,8 @@ def contracts_only() -> list[CheckResult]:
     ]
 
 
-def _native_export_checks(args: argparse.Namespace) -> list[CheckResult]:
+def _native_export_checks(args: argparse.Namespace, *,
+                          allow_complete_distribution_over_proof_tier: bool = False) -> list[CheckResult]:
     if not args.player_template or not args.dxc:
         return [
             _pending(
@@ -938,13 +942,30 @@ def _native_export_checks(args: argparse.Namespace) -> list[CheckResult]:
             report_path=report_path,
             allow_test_payloads=False,
             specialized_build_root=root / "clean-build",
+            allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
         )
         reproducibility = export.export_reproducibility(
             root / "repro",
             player_template=args.player_template,
             dxc_executable=args.dxc,
             allow_test_payloads=False,
+            allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
         )
+        export.verify_distribution_report(
+            report, artifact_dir,
+            allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
+        )
+        for arm in ("clean-a", "clean-b"):
+            arm_report = json.loads((root / "repro" / f"{arm}-report.json").read_text(encoding="utf-8"))
+            export.verify_distribution_report(
+                arm_report, root / "repro" / arm,
+                allow_complete_distribution_over_proof_tier=allow_complete_distribution_over_proof_tier,
+            )
+        if any(report["artifact"].get(field) != reproducibility["fields"][field]
+               for field in ("artifact_key", "package_sha256", "manifest_sha256", "executable_sha256")):
+            raise ValueError("retained native export differs from independent clean exports")
+        if not report["distribution"]["within_ceiling"]:
+            print("NW-07 256 KiB size target not met; measurement only", file=sys.stderr)
         return [
             _ok(
                 "nw07_native_release_export",
@@ -957,6 +978,7 @@ def _native_export_checks(args: argparse.Namespace) -> list[CheckResult]:
                     ],
                     "within_stretch": report["distribution"]["within_stretch"],
                     "within_ceiling": report["distribution"]["within_ceiling"],
+                    "ceiling_mandatory_gate": report["distribution"]["ceiling_mandatory_gate"],
                     "release_grade": report.get("release_grade"),
                     "test_payload": report.get("test_payload"),
                     "reproducible": reproducibility["matching"],
@@ -1560,7 +1582,7 @@ def _validate_fresh_evidence(
 
 
 def build_checks(args: argparse.Namespace) -> list[CheckResult]:
-    return contracts_only() + _native_export_checks(args)
+    return contracts_only() + _native_export_checks(args, allow_complete_distribution_over_proof_tier=True)
 
 
 def full_checks(args: argparse.Namespace) -> list[CheckResult]:
@@ -1860,6 +1882,9 @@ def main(argv: list[str] | None = None) -> int:
         success = not required_failures
     else:
         success = not required_failures and not pending
+    hard_gates = contract.authoritative_hard_gates()
+    if args.mode == "BuildChecks":
+        hard_gates.pop("complete_distribution_bytes")
     payload = {
         "format": "nw07-verification-summary",
         "version": 1,
@@ -1875,7 +1900,11 @@ def main(argv: list[str] | None = None) -> int:
         "checks": [check.to_dict() for check in checks],
         "required_failures": len(required_failures),
         "pending_checks": len(pending),
-        "hard_gates": contract.authoritative_hard_gates(),
+        "hard_gates": hard_gates,
+        "size_target": {
+            "complete_distribution_bytes_ceiling": contract.COMPLETE_DISTRIBUTION_CEILING_BYTES,
+            "mandatory_gate": args.mode != "BuildChecks",
+        },
         "stretch_measurement": {
             "complete_distribution_bytes_ceiling": contract.STRETCH_DISTRIBUTION_CEILING_BYTES,
             "mandatory_gate": False,

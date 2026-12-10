@@ -1,0 +1,254 @@
+{
+  "format": "nw13.production",
+  "version": 1,
+  "id": "nw15.latchkey",
+  "title": "Latchkey Protocol",
+  "implementation_base": "7e8191f069b463b7fee78fb3257a2a7eb081ca58",
+  "graph": "productions/nw15/latchkey.nwgraph",
+  "scene": "productions/nw15/latchkey.scene.json",
+  "geometry": "productions/nw15/latchkey.geometry.json",
+  "song": "productions/nw15/latchkey.song.json",
+  "rendering": {
+    "width": 1920,
+    "height": 1080,
+    "work_profile": "production-v1",
+    "samples": 1,
+    "max_steps": 44,
+    "max_distance": 48,
+    "epsilon": 0.002,
+    "shadows": true,
+    "reflection_bounces": 0,
+    "miss_radiance": [
+      0.028,
+      0.036,
+      0.053
+    ],
+    "tolerances": {
+      "max_abs_channel_error": 0.02,
+      "rmse": 0.01
+    },
+    "regions": [
+      {
+        "name": "center",
+        "rect": [
+          0.2,
+          0.2,
+          0.8,
+          0.8
+        ],
+        "minimum_luma": 0.008,
+        "maximum_luma": 1.5
+      }
+    ]
+  },
+  "particles": {
+    "emitter": {
+      "id": "ion_motes",
+      "seed": 7740,
+      "count": 88,
+      "origin": [
+        12,
+        -12,
+        30
+      ],
+      "direction": [
+        -0.52,
+        0.35,
+        -0.27
+      ],
+      "speed_min": 0.34,
+      "speed_max": 2.5,
+      "spread_degrees": 67,
+      "gravity": [
+        0,
+        -0.39,
+        0
+      ],
+      "drag": 0.23,
+      "lifetime_ticks": 36000,
+      "size_start": 0.027,
+      "size_end": 0.007,
+      "depth_bias": 0.003,
+      "material": "ion-teal",
+      "origin_track": {
+        "channel": "transform.position",
+        "value_type": "vec3",
+        "keys": [
+          {
+            "tick": 0,
+            "value": [
+              12,
+              -12,
+              30
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 612000,
+            "value": [
+              -1.04,
+              1.01,
+              -2.48
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 642240,
+            "value": [
+              12,
+              -12,
+              30
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 1304640,
+            "value": [
+              -0.7009685066681597,
+              0.8899399115473353,
+              -1.6644755923350567
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 1316640,
+            "value": [
+              12,
+              -12,
+              30
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 2404320,
+            "value": [
+              -0.190766193300289,
+              0.8989259777682225,
+              2.194242432328697
+            ],
+            "interpolation": "step"
+          },
+          {
+            "tick": 2419200,
+            "value": [
+              12,
+              -12,
+              30
+            ],
+            "interpolation": "step"
+          }
+        ]
+      }
+    }
+  },
+  "effects": {
+    "bloom": {
+      "threshold": 0.85,
+      "intensity": 0.12,
+      "radius": 2
+    },
+    "tonemap": {
+      "exposure": 1.21,
+      "gamma": 2.2,
+      "operator": "reinhard"
+    }
+  },
+  "fixed_ticks": [
+    5760,
+    259200,
+    470400,
+    626400,
+    835200,
+    1015200,
+    1063200,
+    1272000,
+    1298408,
+    1304648,
+    1528800,
+    1857600,
+    1968000,
+    2150400,
+    2280000,
+    2659208,
+    2668328,
+    2712008,
+    2976000,
+    3532800
+  ],
+  "transport_script": {
+    "freeze_at": 1872000,
+    "resume_at": 1982400,
+    "reverse_at": 2112000,
+    "forward_at": 2188800
+  },
+  "flash": {
+    "cue": "arc-contact",
+    "light": "pulse-reflection",
+    "duration_ticks": 9120
+  },
+  "audio_cue_bindings": {
+    "teleport-rise": "teleport-rise",
+    "teleport-lock": "teleport-lock",
+    "heel-contact": "heel-contact",
+    "door-kick": "door-kick",
+    "door-stop": "door-stop",
+    "arc-onset": "arc-onset",
+    "arc-contact": "arc-contact",
+    "red-agent-fall": "red-agent-fall",
+    "escape-first-step": "escape-first-step",
+    "escape-second-step": "escape-second-step",
+    "hall-step": "hall-step",
+    "draw-latch": "draw-latch",
+    "disruptor": "disruptor",
+    "disruptor-halo": "disruptor-halo",
+    "floor-contact": "floor-contact"
+  },
+  "optional_requests": [
+    "dxr_inline_ray_query"
+  ],
+  "presentation": {
+    "mode": "native-client"
+  },
+  "provenance": {
+    "clean_room": "Original editable procedural assets, score, sound design and shot composition.",
+    "farbrausch_code_copied": false,
+    "farbrausch_assets_copied": false
+  },
+  "native_evidence_markers": [
+    {
+      "id": "arc.muzzle",
+      "cue": "arc-onset",
+      "nominal_sample": 1298400,
+      "presentation_tick": 1298408,
+      "action_tick": 1298408
+    },
+    {
+      "id": "arc.solid-contact",
+      "cue": "arc-contact",
+      "nominal_sample": 1304640,
+      "presentation_tick": 1304648,
+      "action_tick": 1304648
+    },
+    {
+      "id": "disruptor.muzzle",
+      "cue": "disruptor",
+      "nominal_sample": 2659200,
+      "presentation_tick": 2659208,
+      "action_tick": 2395208
+    },
+    {
+      "id": "disruptor.solid-contact",
+      "cue": "disruptor-halo",
+      "nominal_sample": 2668320,
+      "presentation_tick": 2668328,
+      "action_tick": 2404328
+    },
+    {
+      "id": "fall.floor-contact",
+      "cue": "floor-contact",
+      "nominal_sample": 2712000,
+      "presentation_tick": 2712008,
+      "action_tick": 2448008
+    }
+  ]
+}

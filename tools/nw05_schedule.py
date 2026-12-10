@@ -503,7 +503,7 @@ def _usage_state(usage: str) -> str:
         return "NON_PIXEL_SHADER_RESOURCE"
     if usage in {"rtv", "rtv_srv"}:
         return "RENDER_TARGET"
-    if usage == "dsv":
+    if usage in ("dsv", "dsv_srv"):
         return "DEPTH_WRITE"
     if usage == "readback":
         return "COPY_DEST"
@@ -590,6 +590,10 @@ def build_logical_schedule(
     # transient alias pool.
     initialization_roots: set[int] = set()
     init_bound: dict[int, int] = {}
+    immutable_reads: set[int] = set()
+    retained_root = None
+    retained_bound: dict[int, str] = {}
+    root_by_id = {root.root_signature_id: root for root in package.root_signatures}
 
     for index, instruction in enumerate(package.initialization):
         initialization_order.append(instruction.opcode)
@@ -597,6 +601,10 @@ def build_logical_schedule(
         if opcode in {"init.set_root_signature", "init.set_graphics_root_signature"}:
             # A root-signature switch invalidates prior descriptor bindings.
             init_bound.clear()
+            immutable_reads.clear()
+            record = root_by_id.get(instruction.operands[0].value) if instruction.operands else None
+            retained_root = record if record and record.family in {"compute.nw06.retained_init", "graphics.nw06.retained_surface"} else None
+            retained_bound.clear()
         elif opcode in {
             "init.set_descriptor_table",
             "init.set_graphics_descriptor_table",
@@ -604,10 +612,31 @@ def build_logical_schedule(
             "init.set_graphics_root_constants",
         }:
             for resource_id in _resource_refs(instruction):
-                if resource_id in resources_by_id:
+                if resource_id not in resources_by_id:
+                    continue
+                if retained_root and opcode in {"init.set_descriptor_table", "init.set_graphics_descriptor_table"}:
+                    parameter = instruction.operands[0].value
+                    binding = next((b for b in retained_root.bindings if b.root_parameter == parameter), None)
+                    if binding:
+                        retained_bound[resource_id] = binding.usage
+                    continue
+                if opcode == "init.set_descriptor_table" and resources_by_id[resource_id].usage == "srv":
+                    immutable_reads.add(resource_id)
+                else:
                     init_bound[resource_id] = resource_id
         elif opcode == "init.dispatch":
             initialization_roots.update(init_bound)
+            for resource_id in sorted(immutable_reads):
+                access_by_id[resource_id].append(ResourceAccess(
+                    phase="initialization", index=index, opcode=opcode,
+                    access="read", state="NON_PIXEL_SHADER_RESOURCE"))
+            for rid, usage in retained_bound.items():
+                if usage == "uav":
+                    initialization_roots.add(rid)
+                access_by_id[rid].append(ResourceAccess("initialization", index, opcode,
+                    "write" if usage == "uav" else "read", _usage_state(usage)))
+        elif opcode == "init.set_render_targets":
+            initialization_roots.update(_resource_refs(instruction))
         elif opcode in {
             "init.upload_resource",
             "init.copy_buffer",
@@ -622,22 +651,30 @@ def build_logical_schedule(
         for resource_id in _resource_refs(instruction):
             if resource_id not in resources_by_id:
                 continue
-            access = "write" if opcode.startswith("init.") else "read"
+            usage = resources_by_id[resource_id].usage
+            access = "read" if opcode == "init.set_descriptor_table" and resource_id in immutable_reads else "write"
+            state = _usage_state(usage)
+            if opcode in {"init.set_graphics_descriptor_table", "init.set_descriptor_table"} and resource_id in retained_bound:
+                access, state = "read", _usage_state(retained_bound[resource_id])
+            elif opcode == "init.execute_indirect":
+                access, state = "read", "INDIRECT_ARGUMENT"
+            elif opcode == "init.set_indexed_mesh":
+                access = "read"
+                state = "VERTEX_AND_CONSTANT_BUFFER" if resource_id == instruction.operands[0].value else "INDEX_BUFFER"
+            elif opcode == "init.set_render_targets":
+                state = "RENDER_TARGET" if resource_id == instruction.operands[0].value else "DEPTH_WRITE"
             access_by_id[resource_id].append(
                 ResourceAccess(
                     phase="initialization",
                     index=index,
                     opcode=opcode,
                     access=access,
-                    state=_usage_state(resources_by_id[resource_id].usage),
+                    state=state,
                 )
             )
 
     # Descriptor tables and root constants bind resources for subsequent
     # dispatches in the same frame stream.  Track the current binding set.
-    root_by_id = {
-        root.root_signature_id: root for root in package.root_signatures
-    }
     active_root_signature_id: int | None = None
 
     def binding_usage(root_parameter: int) -> str | None:
@@ -654,10 +691,21 @@ def build_logical_schedule(
     # root parameter -> resource id -> binding usage
     bound_by_root: dict[int, dict[int, str]] = {}
     bound: dict[int, str] = {}
+    explicit_pipelines = {int(op.operands[0].value) for op in package.initialization
+                          if op.opcode == "init.create_graphics_pipeline_state" and len(op.operands) == 6}
+    explicit_pipeline = False
+    indexed_mesh: tuple[int, ...] = ()
+    attachments: tuple[int, ...] = ()
     for index, instruction in enumerate(package.frame):
         frame_order.append(instruction.opcode)
         opcode = instruction.opcode
-        if opcode in {
+        if opcode == "frame.select_cue":
+            bound_by_root.clear()
+            bound.clear()
+            active_root_signature_id = None
+            indexed_mesh = attachments = ()
+            explicit_pipeline = False
+        elif opcode in {
             "frame.set_root_signature",
             "frame.set_graphics_root_signature",
         }:
@@ -757,8 +805,12 @@ def build_logical_schedule(
             # Pipeline selection binds the raster shaders.  It consumes no
             # resource directly; the vertex/index/instance/material accesses
             # are attributed to the following frame.execute_indirect.
-            pass
+            explicit_pipeline = bool(instruction.operands and int(instruction.operands[0].value) in explicit_pipelines)
+        elif opcode == "frame.set_indexed_mesh":
+            indexed_mesh = tuple(_resource_refs(instruction))
         elif opcode == "frame.set_render_targets":
+            attachments = tuple(_resource_refs(instruction))
+            indexed_mesh = ()
             # Operand 0 is the colour RTV and operand 1 is the depth DSV.
             for operand_index, resource_id in enumerate(
                 _resource_refs(instruction)
@@ -803,7 +855,20 @@ def build_logical_schedule(
                         state="ALL_SHADER_RESOURCE",
                     )
                 )
-            for resource in package.resources:
+            if explicit_pipeline:
+                for at, resource_id in enumerate(indexed_mesh):
+                    if resource_id not in resources_by_id:
+                        continue
+                    access_by_id[resource_id].append(ResourceAccess(
+                        phase="frame", index=index, opcode=opcode, access="read",
+                        state="VERTEX_AND_CONSTANT_BUFFER" if at == 0 else "INDEX_BUFFER"))
+                for at, resource_id in enumerate(attachments):
+                    if resource_id not in resources_by_id:
+                        continue
+                    access_by_id[resource_id].append(ResourceAccess(
+                        phase="frame", index=index, opcode=opcode, access="write",
+                        state="RENDER_TARGET" if at == 0 else "DEPTH_WRITE"))
+            for resource in (() if explicit_pipeline else package.resources):
                 if resource.name == "vertices":
                     access_by_id[resource.resource_id].append(
                         ResourceAccess(

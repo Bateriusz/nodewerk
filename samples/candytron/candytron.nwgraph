@@ -1,0 +1,188 @@
+# Candytron master: connected experimental environments on a synthetic score.
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+  param rate 48000
+  param width 1920
+  param height 1080
+
+node clip_start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+
+node clip_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "01 bunt - source-derived raster opening"
+  param production "bunt.nwgraph"
+  param duration 174542
+  param local_start 0
+  input previous clip_start.out
+
+node clip_02 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "02 start004 - environment witness"
+  param production "start004.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_01.out
+
+node clip_03 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "03 start003 - environment witness"
+  param production "start003.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_02.out
+
+node clip_04 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "04 start01 - environment witness"
+  param production "start01.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_03.out
+
+node clip_05 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "05 start02 - environment witness"
+  param production "start02.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_04.out
+
+node clip_06 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "06 start - environment witness"
+  param production "start.nwgraph"
+  param duration 272722
+  param local_start 0
+  input previous clip_05.out
+
+node clip_07 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "07 start01 - environment witness"
+  param production "start01.nwgraph"
+  param duration 14999
+  param local_start 0
+  input previous clip_06.out
+
+node clip_08 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "08 start004 - environment witness"
+  param production "start004.nwgraph"
+  param duration 17727
+  param local_start 349083
+  input previous clip_07.out
+
+node clip_09 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "09 start003 - environment witness"
+  param production "start003.nwgraph"
+  param duration 14999
+  param local_start 0
+  input previous clip_08.out
+
+node clip_10 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "10 start01 - environment witness"
+  param production "start01.nwgraph"
+  param duration 16364
+  param local_start 0
+  input previous clip_09.out
+
+node clip_11 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "11 start004 - environment witness"
+  param production "start004.nwgraph"
+  param duration 12272
+  param local_start 366810
+  input previous clip_10.out
+
+node clip_12 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "12 start02 - environment witness"
+  param production "start02.nwgraph"
+  param duration 21818
+  param local_start 0
+  input previous clip_11.out
+
+node clip_13 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "13 walk_scene_fx1 - environment witness"
+  param production "walk_scene_fx1.nwgraph"
+  param duration 327265
+  param local_start 0
+  input previous clip_12.out
+
+node clip_14 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "14 walk_scene_fx2 - environment witness"
+  param production "walk_scene_fx2.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_13.out
+
+node clip_15 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "15 blau_raum_fxs - environment witness"
+  param production "blau_raum_fxs.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_14.out
+
+node clip_16 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "16 blau_raum_fx0 - environment witness"
+  param production "blau_raum_fx0.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_15.out
+
+node clip_17 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "17 rotate_josie_fx - environment witness"
+  param production "rotate_josie_fx.nwgraph"
+  param duration 598623
+  param local_start 0
+  input previous clip_16.out
+
+node clip_18 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "18 blau_raum_fx9 - environment witness"
+  param production "blau_raum_fx9.nwgraph"
+  param duration 99543
+  param local_start 0
+  input previous clip_17.out
+
+node clip_19 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "19 blau_raum_fx8 - environment witness"
+  param production "blau_raum_fx8.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_18.out
+
+node clip_20 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "20 blau_raum_fx8_2 - environment witness"
+  param production "blau_raum_fx8_2.nwgraph"
+  param duration 349083
+  param local_start 0
+  input previous clip_19.out
+
+node title_start nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source "neutral-clock.song.json"
+  param sha256 "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023"
+
+node compose nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clock clock.out
+  input clips clip_20.out
+  input titles title_start.out
+  input score score.out
+
+layout clock 0 0
+layout clip_start 0 110
+layout title_start 0 220
+layout score 0 330
+layout clip_01 222 110
+layout clip_02 444 110
+layout clip_03 666 110
+layout clip_04 888 110
+layout clip_05 1110 110
+layout clip_06 1332 110
+layout clip_07 1554 110
+layout clip_08 1776 110
+layout clip_09 1998 110
+layout clip_10 2220 110
+layout clip_11 2442 110
+layout clip_12 2664 110
+layout clip_13 2886 110
+layout clip_14 3108 110
+layout clip_15 3330 110
+layout clip_16 3552 110
+layout clip_17 3774 110
+layout clip_18 3996 110
+layout clip_19 4218 110
+layout clip_20 4440 110
+layout compose 4662 165

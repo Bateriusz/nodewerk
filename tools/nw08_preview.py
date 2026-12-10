@@ -21,13 +21,17 @@ import os
 import queue
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Protocol, Sequence
+
+if TYPE_CHECKING:
+    from nw20_composition import SourceDependency
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -400,6 +404,25 @@ class ReferencePreviewBackend:
         width: int,
         height: int,
     ) -> PreviewFrame:
+        film = next((node for node in nw03_compiler._reachable_shader_roots(document)
+                     if node.operator_id == "nw.shader.film"), None)
+        if film is not None:
+            import nw13_film
+            start = time.perf_counter()
+            try:
+                # A Studio viewport is presentation geometry, not a request
+                # to compile a different film raster or bypass its work budget.
+                width, height = nw13_film.resolve_dispatch(document, film).extent
+                image = nw13_film.reference_image(document, film, tick, width=width, height=height)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                raise PreviewError(f"film node {film.node_id}: {error}") from error
+            pixels = struct.pack(f"<{len(image)}f", *image)
+            return PreviewFrame(
+                tick=tick, width=width, height=height,
+                image_sha256=hashlib.sha256(pixels).hexdigest(), semantic_digest="",
+                image_data=pixels, backend=self.name, execution_kind="contract_reference",
+                pass_timings=PassTimings((PassTiming("film_reference", (time.perf_counter() - start) * 1000.0),)),
+            )
         timings: list[PassTiming] = []
         noise, torus, instances, materials = _procedural_inputs(document)
 
@@ -477,10 +500,39 @@ class PreviewExportBundle:
     binding_identity: str = ""
     node_shader_identities: Mapping[str, str] = field(default_factory=dict)
     export_report: Mapping[str, Any] = field(default_factory=dict)
+    audio_voice_budget: int | None = None
+    reconstruction_mode: str = "native"
+    composition_sources: tuple[SourceDependency, ...] | None = None
+
+    def sources_match(self, document: nw03_compiler.GraphDocument) -> bool:
+        if self.composition_sources is None:
+            return True
+        from nw20_composition import sources_match
+        return sources_match(document, self.composition_sources)
+
+
+def _preview_voice_budget(artifact: Any) -> int | None:
+    """Bind the standalone export's admitted peak to the exact package."""
+    payload = getattr(artifact.package, "audio_song", None)
+    if payload is None:
+        return None
+    import audio_song
+    decoded = audio_song.decode_song(payload)
+    if decoded["version"] != 3:
+        return None
+    declared = artifact.manifest.get("audio", {})
+    peak = audio_song.peak_voices(decoded)
+    if (declared.get("version") != 3 or
+            declared.get("song_sha256") != hashlib.sha256(payload).hexdigest() or
+            declared.get("song_bytes") != len(payload) or
+            type(declared.get("active_voice_budget")) is not int or
+            declared["active_voice_budget"] != peak or not 1 <= peak <= len(payload)//28):
+        raise PreviewError("invalid package-bound preview audio voice authorization")
+    return peak
 
 
 def _export_preview_identities(
-    artifact: Any,
+    package: Any, manifest: Mapping[str, Any],
 ) -> tuple[str, str, dict[str, str]]:
     """Derive the actual generated shader/binding identities of an export.
 
@@ -488,7 +540,6 @@ def _export_preview_identities(
     model: shader rows are the export manifest's compiled specializations and
     bindings are the emitted package resource/root-signature descriptors.
     """
-    manifest = getattr(artifact, "manifest", {}) or {}
     shader_rows = manifest.get("shaders") or []
     canonical_shaders: list[dict[str, Any]] = []
     node_entries: dict[str, list[str]] = {}
@@ -529,7 +580,6 @@ def _export_preview_identities(
             ),
         }
     )
-    package = getattr(artifact, "package", None)
     resources = (
         [resource.to_dict() for resource in package.resources]
         if package is not None
@@ -701,9 +751,9 @@ class RuntimePackageExporter:
         self.optimization = optimization
         self._export_function = export_function or nw05_export.export_graph
 
-    def selected_audio_payload(self) -> bytes | None:
+    def selected_audio_payload(self, document: nw03_compiler.GraphDocument) -> bytes | None:
         path = self.settings.audio_song_path
-        return nw05_export.read_audio_song(path) if path else None
+        return nw05_export.read_audio_song(path, film_document=document) if path else None
 
     def export(
         self,
@@ -714,7 +764,15 @@ class RuntimePackageExporter:
         height: int,
         audio_song_payload: bytes | None = None,
     ) -> PreviewExportBundle:
+        from nw20_composition import is_composition
+
         work_directory.mkdir(parents=True, exist_ok=True)
+        if is_composition(document):
+            if self.mode != "package-host" or audio_song_payload is not None:
+                raise PreviewError(
+                    "whole-film preview requires the native package host and the graph-authored score"
+                )
+            return self._export_composition(document, work_directory / "export")
         graph_path = work_directory / "edited-preview.nwgraph"
         graph_path.write_text(
             emit_graph_text(document), encoding="utf-8", newline="\n"
@@ -736,22 +794,29 @@ class RuntimePackageExporter:
             **({"audio_song_payload": audio_song_payload}
                if audio_song_payload is not None else {}),
         )
-        artifact = result.artifacts[nwp_package.COMMON_PROFILE_ID]
+        artifact = result.artifacts.get(nwp_package.COMMON_PROFILE_ID)
+        if artifact is None:
+            raise PreviewError("preview export did not produce the Common artifact")
         package_sha = hashlib.sha256(artifact.package_bytes).hexdigest()
         shader_identity, binding_identity, node_shader_identities = (
-            _export_preview_identities(artifact)
+            _export_preview_identities(artifact.package, artifact.manifest)
         )
         capture_width, capture_height = _package_capture_dimensions(
             artifact.package,
             fallback_width=width,
             fallback_height=height,
         )
+        reconstruction = artifact.manifest.get("reconstruction")
+        if reconstruction is not None:
+            capture_width, capture_height = reconstruction["output_extent"]
         if self.mode == "package-host":
             package_path = work_directory / "edited-preview.nwp"
             package_path.write_bytes(artifact.package_bytes)
             return PreviewExportBundle(
                 package_sha256=package_sha,
                 package_path=package_path,
+                audio_voice_budget=_preview_voice_budget(artifact),
+                reconstruction_mode=settings.reconstruction_mode,
                 capture_width=capture_width,
                 capture_height=capture_height,
                 shader_identity=shader_identity,
@@ -774,6 +839,72 @@ class RuntimePackageExporter:
             binding_identity=binding_identity,
             node_shader_identities=node_shader_identities,
             export_report=result.to_dict(),
+            reconstruction_mode=settings.reconstruction_mode,
+        )
+
+    def _export_composition(
+        self, document: nw03_compiler.GraphDocument, output_directory: Path,
+    ) -> PreviewExportBundle:
+        # The edited graph is already a private snapshot. Pass it directly to
+        # normal composition export so relative peers remain bound to its
+        # original project. Do not copy untrusted peers or reopen the old graph.
+        dependencies: dict[tuple[str, str], SourceDependency] = {}
+
+        def observe_source(dependency: SourceDependency) -> None:
+            key = dependency.name, dependency.suffix
+            if dependencies.setdefault(key, dependency) != dependency:
+                raise ValueError(f"composition source changed during preview: {dependency.name}")
+
+        result = nw05_export.export_film_composition(
+            document, output_directory, settings=self.settings,
+            observe_source=observe_source,
+            dxc_executable=self.dxc_executable, optimization=self.optimization,
+            cache_dir=self.cache_dir, allow_test_payloads=self.allow_test_payloads,
+        )
+        report = result.report
+        package_path = output_directory / report["package_file"]
+        try:
+            if output_directory.is_symlink() or package_path.is_symlink() or not package_path.is_file():
+                raise OSError("whole-film package is absent or not a regular local artifact")
+            with package_path.open("rb") as stream:
+                data = stream.read(nwp_package.MAX_PACKAGE_BYTES + 1)
+            digest = hashlib.sha256(data).hexdigest()
+            if (
+                len(data) > nwp_package.MAX_PACKAGE_BYTES
+                or report.get("format") != "nwgraph.film-composition-export"
+                or report.get("native_packages") != 1
+                or report.get("standalone_cue_builds") != 0
+                or report.get("package_bytes") != len(data)
+                or report.get("package_sha256") != digest
+                or result.common_artifact_key != digest
+            ):
+                raise ValueError("whole-film package disagrees with the export receipt")
+            package = nwp_package.decode_package(data)
+            if (
+                package.capability.profile_id != nwp_package.COMMON_PROFILE_ID
+                or not any(insn.opcode == "frame.select_cue" for insn in package.frame)
+                or not package.audio_song
+                or hashlib.sha256(package.audio_song).hexdigest() != report.get("score_sha256")
+            ):
+                raise ValueError("whole-film package is not the graph-authored Common production")
+            if not dependencies:
+                raise ValueError("whole-film preview captured no source dependencies")
+        except (OSError, ValueError) as exc:
+            raise PreviewError(
+                f"invalid whole-film preview artifact: {exc}", getattr(exc, "diagnostics", []),
+            ) from exc
+        shader_identity, binding_identity, node_shader_identities = (
+            _export_preview_identities(package, report)
+        )
+        capture_width, capture_height = _package_capture_dimensions(
+            package, fallback_width=0, fallback_height=0,
+        )
+        return PreviewExportBundle(
+            package_sha256=digest, package_path=package_path,
+            capture_width=capture_width, capture_height=capture_height,
+            shader_identity=shader_identity, binding_identity=binding_identity,
+            node_shader_identities=node_shader_identities, export_report=result.to_dict(),
+            composition_sources=tuple(dependencies.values()),
         )
 
 
@@ -818,6 +949,7 @@ class AuthoringRuntimeSession:
         self._stderr_lines: list[str] = []
         self._epoch = -1
         self._package_sha = ""
+        self._audio_voice_budget: int | None = None
         self._width = 0
         self._height = 0
         self._identity = HostDeviceIdentity.unavailable(
@@ -933,6 +1065,7 @@ class AuthoringRuntimeSession:
                     self._device_running = False
                     alive = False
                 if alive and self._package_sha == bundle.package_sha256:
+                    self._audio_voice_budget = bundle.audio_voice_budget
                     self._capture_dir = capture_dir
                     self._stats_path = stats_path
                     return self.device_epoch
@@ -976,6 +1109,7 @@ class AuthoringRuntimeSession:
                         # PackagePlayer/device.  Device epoch deliberately does
                         # not change: unchanged physical realizations remain live.
                         self._package_sha = bundle.package_sha256
+                        self._audio_voice_budget = bundle.audio_voice_budget
                         self._hot_reloads += 1
                         # A hot reload reruns initialization (including the
                         # initial History upload and simulation-counter
@@ -1013,6 +1147,7 @@ class AuthoringRuntimeSession:
                     height=height,
                     memory_budget_bytes=memory_budget_bytes,
                 )
+                self._audio_voice_budget = bundle.audio_voice_budget
                 self._device_running = True
                 self._just_reinitialized = False
                 return self.device_epoch
@@ -1093,7 +1228,13 @@ class AuthoringRuntimeSession:
             if not self._persistent or self._lost or not self._device_running:
                 raise RuntimeSessionError("audio requires a prepared native package-host session")
             try:
-                self._write(command)
+                request = command
+                if command.startswith("audio-start "):
+                    if len(command.split()) != 2:
+                        raise RuntimeSessionError("audio-start requires exactly one tick")
+                    if self._audio_voice_budget is not None:
+                        request += f" {self._package_sha} {self._audio_voice_budget}"
+                self._write(request)
                 response = self._read_response(timeout=30.0)
                 if response.get("event") != command.split()[0]:
                     raise RuntimeSessionError("unexpected audio transport response")
@@ -1115,6 +1256,7 @@ class AuthoringRuntimeSession:
         capture_dir: Path,
         stats_path: Path,
         command: Sequence[str] | None = None,
+        discontinuity: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
             if self._lost:
@@ -1123,7 +1265,8 @@ class AuthoringRuntimeSession:
                 )
             if self._persistent:
                 return self._render_session(
-                    tick=tick, capture_dir=capture_dir, stats_path=stats_path
+                    tick=tick, capture_dir=capture_dir, stats_path=stats_path,
+                    discontinuity=discontinuity,
                 )
             if command is None:
                 raise RuntimeSessionError(
@@ -1173,6 +1316,7 @@ class AuthoringRuntimeSession:
         tick: int,
         capture_dir: Path,
         stats_path: Path,
+        discontinuity: bool = False,
     ) -> dict[str, Any]:
         if (
             self._last_render_tick is not None
@@ -1206,7 +1350,8 @@ class AuthoringRuntimeSession:
                     + json.dumps(rewind_response, sort_keys=True)
                 )
         self._last_render_tick = tick
-        self._write(f"render {tick}")
+        action = "seek" if discontinuity else "render"
+        self._write(f"{action} {tick}")
         response = self._read_response(timeout=300.0)
         self._renders += 1
         response["tick"] = tick
@@ -1403,6 +1548,7 @@ class AuthoringRuntimeSession:
         process = self._process
         self._process = None
         self._device_running = False
+        self._audio_voice_budget = None
         if process is None:
             return
         try:
@@ -1534,6 +1680,19 @@ class WindowsRuntimePreviewBackend:
         self._prepared_key: str = ""
         self._prepared_export_duration_ms: float | None = None
         self._lock = threading.RLock()
+        self._seek_lock = threading.Lock()
+        self._seek_tick: int | None = None
+
+    def request_reconstruction_seek(self, tick: int) -> None:
+        with self._seek_lock:
+            self._seek_tick = tick
+
+    def _take_reconstruction_seek(self, tick: int) -> bool:
+        with self._seek_lock:
+            if self._seek_tick != tick:
+                return False
+            self._seek_tick = None
+            return True
 
     # -- device/session state --------------------------------------------
     @property
@@ -1580,9 +1739,12 @@ class WindowsRuntimePreviewBackend:
         height: int,
         audio_song_payload: bytes | None = None,
     ) -> str:
+        from nw20_composition import is_composition
+        source = document.source_name if is_composition(document) else ""
         return sha256_value(
             {
                 "domain": "nw08.preview.session-document.v1",
+                **({"composition_source": source} if source else {}),
                 **({"song_sha256": hashlib.sha256(audio_song_payload).hexdigest()}
                    if audio_song_payload is not None else {}),
                 "semantic_digest": editor_semantic_digest(document)[0],
@@ -1602,32 +1764,46 @@ class WindowsRuntimePreviewBackend:
         height: int,
     ) -> tuple[str, PreviewExportBundle, float]:
         try:
-            song = (self._exporter.selected_audio_payload()
+            song = (self._exporter.selected_audio_payload(document)
                     if isinstance(self._exporter, RuntimePackageExporter) else None)
         except (OSError, ValueError) as exc:
-            raise PreviewError(f"invalid audio song: {exc}") from exc
+            diagnostics = getattr(exc, "diagnostics", [])
+            detail = "; ".join(str(item) for item in diagnostics)
+            raise PreviewError(f"invalid audio song: {exc}" + (f": {detail}" if detail else ""),
+                               diagnostics) from exc
         key = self._document_key(document, width=width, height=height,
                                  audio_song_payload=song)
+        def runtime_key(bundle: PreviewExportBundle) -> str:
+            # One graph key can now describe successive packages as peer
+            # assets change. Force the native session to prepare new bytes.
+            return key if bundle.composition_sources is None else key + ":" + bundle.package_sha256
+
         existing = self._bundles.get(key)
-        if existing is not None:
-            return key, existing, 0.0
+        if existing is not None and existing.sources_match(document):
+            return runtime_key(existing), existing, 0.0
         if self._work_root is None:
             self._work_root = Path(
                 tempfile.mkdtemp(prefix=".nw08-preview-session-")
             )
-        work_directory = self._work_root / f"export-{len(self._bundles):04d}"
-        work_directory.mkdir(parents=True, exist_ok=True)
+        # Do not overwrite any export that the native host may still own.
+        work_directory = Path(tempfile.mkdtemp(prefix="export-", dir=self._work_root))
         export_start = time.perf_counter()
         try:
             bundle = self._exporter.export(
                 document, work_directory, width=width, height=height,
                 **({"audio_song_payload": song} if song is not None else {}),
             )
+            if not bundle.sources_match(document):
+                raise PreviewError("composition sources changed during export; retry Preview")
         except (nw05_export.ExportError, nw03_compiler.CompilerError) as exc:
+            shutil.rmtree(work_directory, ignore_errors=True)
             raise PreviewError(str(exc), getattr(exc, "diagnostics", [])) from exc
+        except PreviewError:
+            shutil.rmtree(work_directory, ignore_errors=True)
+            raise
         export_duration_ms = (time.perf_counter() - export_start) * 1000.0
         self._bundles[key] = bundle
-        return key, bundle, export_duration_ms
+        return runtime_key(bundle), bundle, export_duration_ms
 
     def prepare(
         self,
@@ -1850,11 +2026,14 @@ class WindowsRuntimePreviewBackend:
                 )
             ]
             start = time.perf_counter()
+            discontinuity = self._take_reconstruction_seek(tick)
+            uses_reconstruction = bundle.reconstruction_mode != "native"
             response = self._session.render(
                 tick=tick,
                 capture_dir=capture_dir,
                 stats_path=stats_path,
                 command=command,
+                **({"discontinuity": True} if discontinuity and uses_reconstruction else {}),
             )
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             timings.append(
@@ -1893,6 +2072,8 @@ class WindowsRuntimePreviewBackend:
                         }
                     ],
                 )
+            if not bundle.sources_match(document):
+                raise PreviewError("composition sources changed during rendering; retry Preview")
             image_sha = hashlib.sha256(data).hexdigest()
             stats = self._read_stats(stats_path)
             if not stats and isinstance(response, dict):
@@ -2279,9 +2460,13 @@ class PreviewPipeline:
                 self.queue.note_snapshot(self.session.semantic_digest)
             document = copy.deepcopy(self.session.document)
             token = self.queue.submit(semantic_digest=self.session.semantic_digest)
+            from nw20_composition import is_composition
+            preview_tick = self.session.timeline_tick if tick is None else int(tick)
+            if is_composition(document):
+                preview_tick = self.session.limit_timeline_tick(preview_tick)
             job = _PendingPreviewJob(
                 token=token,
-                tick=self.session.timeline_tick if tick is None else int(tick),
+                tick=preview_tick,
                 width=self.width,
                 height=self.height,
                 backend=backend or self.backend,

@@ -15,6 +15,7 @@ import nw04_fixture  # noqa: E402
 import nwp_package as nwp  # noqa: E402
 import nw07_contract as contract  # noqa: E402
 import nw07_export as export  # noqa: E402
+from schema_validator import SchemaValidationError, validate_instance  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -120,13 +121,60 @@ def test_export_reports_stretch_without_gating_it(tmp_path: Path) -> None:
 
 def test_complete_distribution_ceiling_fails_closed(tmp_path: Path) -> None:
     template = _template(tmp_path / "toolchain", size=262_144)
-    with pytest.raises(export.Nw07ExportError):
+    dxc = str(_mock_dxc(tmp_path / "toolchain"))
+    with pytest.raises(export.Nw07ExportError, match="complete distribution exceeds"):
         export.export_production(
             tmp_path / "artifact",
             player_template=template,
-            dxc_executable=str(_mock_dxc(tmp_path / "toolchain")),
+            dxc_executable=dxc,
             allow_test_payloads=True,
         )
+
+    # Existing explicit measurement-only path: preserve truthful classification,
+    # actual bytes and independent A/B equality. Do not mark the size class met.
+    report = export.export_reproducibility(
+        tmp_path / "measurement",
+        player_template=template,
+        dxc_executable=dxc,
+        allow_test_payloads=True,
+        allow_complete_distribution_over_proof_tier=True,
+    )
+    assert report["matching"] is True
+    assert report["release_grade"] is False
+    assert report["distribution"]["within_ceiling"] is False
+    assert report["distribution"]["ceiling_mandatory_gate"] is False
+    assert report["distribution"]["complete_distribution_bytes"] > 262144
+    assert report["artifact"]["size_accounting"]["within_ceiling"] is False
+
+    persisted = json.loads(
+        (tmp_path / "measurement" / "clean-a-report.json").read_text(encoding="utf-8")
+    )
+    schema = json.loads(export.EXPORT_REPORT_SCHEMA.read_text(encoding="utf-8"))
+    validate_instance(persisted, schema)
+    directory = tmp_path / "measurement" / "clean-a"
+    complete = export.verify_distribution_report(
+        persisted, directory, allow_complete_distribution_over_proof_tier=True,
+    )
+    assert complete == report["distribution"]["complete_distribution_bytes"]
+    with pytest.raises(ValueError, match="proof contract"):
+        export.verify_distribution_report(persisted, directory)
+    for record, field, wrong in (
+        (persisted["artifact"]["size_accounting"], "within_ceiling", True),
+        (persisted["distribution"], "within_stretch", True),
+        (persisted["distribution"], "complete_distribution_bytes", complete - 1),
+    ):
+        original = record[field]
+        record[field] = wrong
+        with pytest.raises(ValueError, match=field):
+            export.verify_distribution_report(persisted, directory, allow_complete_distribution_over_proof_tier=True)
+        record[field] = original
+    persisted["distribution"]["within_ceiling"] = True
+    with pytest.raises(SchemaValidationError):
+        validate_instance(persisted, schema)
+    persisted["distribution"]["within_ceiling"] = False
+    persisted["distribution"]["ceiling_mandatory_gate"] = True
+    with pytest.raises(SchemaValidationError):
+        validate_instance(persisted, schema)
 
 
 def test_failed_size_gate_leaves_previous_artifact_untouched(tmp_path: Path) -> None:

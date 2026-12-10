@@ -1,0 +1,708 @@
+"""One native film package from the ordinary editable composition graph.
+
+Clip inputs are lowered to immutable scene data and shader/program fragments
+inside one package transaction. No clip is built as a production, exported as
+an NWP, or linked as an executable. All entries share one display buffer,
+timeline, title pass and procedural score. Raster leaves retain their own
+typed initialization and stage roots; SDF entries share prepared scratch.
+"""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from hashlib import sha256
+import json
+from pathlib import Path
+import struct
+import tempfile
+import time
+
+import film_scene_table
+import film_surface_screen
+import nw03_compiler as compiler
+import nw13_film
+from nw21_partition import PARTITION_CLIPS, PHYSICAL_STACK, near_first_source, stack_tail_source
+import nwp_package as nwp
+
+ROOT=Path(__file__).resolve().parents[1]
+FAMILY=compiler.PASS_FAMILY
+WIDTH,HEIGHT=1920,1080
+RENDER_PROFILES={"1080p":(WIDTH,HEIGHT),"1440p":(2560,1440),"2160p":(3840,2160)}
+OBSERVER_EXTENT=(160,90)
+OUTPUT,PREPARED,ATLAS=2,7,8
+BINDINGS=(
+    nwp.RootBinding("params","cbv",0,0,0),
+    nwp.RootBinding("output","uav",0,0,1),
+    nwp.RootBinding("input","srv",0,0,2),
+    nwp.RootBinding("film_prepared","uav",1,0,3),
+)
+ATLAS_HEADER=struct.Struct("<7I")
+ATLAS_TITLE=struct.Struct("<7I2fI")
+ATLAS_MAGIC=0x31414643
+# Original Nodewerk credit is not a licensed reference title image. Keep the
+# authored text editable and rasterize with a small deterministic builtin face.
+# Rows are five bits, encoded as integers; lowercase forms are distinct.
+GLYPHS={
+ " ": (0,0,0,0,0,0,0), "A": (14,17,17,31,17,17,17), "B": (30,17,17,30,17,17,30),
+ "C": (15,16,16,16,16,16,15), "D": (30,17,17,17,17,17,30), "E": (31,16,16,30,16,16,31),
+ "F": (31,16,16,30,16,16,16), "G": (15,16,16,19,17,17,15), "H": (17,17,17,31,17,17,17),
+ "I": (14,4,4,4,4,4,14), "J": (7,2,2,2,18,18,12), "K": (17,18,20,24,20,18,17),
+ "L": (16,16,16,16,16,16,31), "M": (17,27,21,21,17,17,17), "N": (17,25,21,19,17,17,17),
+ "O": (14,17,17,17,17,17,14), "P": (30,17,17,30,16,16,16), "Q": (14,17,17,17,21,18,13),
+ "R": (30,17,17,30,20,18,17), "S": (15,16,16,14,1,1,30), "T": (31,4,4,4,4,4,4),
+ "U": (17,17,17,17,17,17,14), "V": (17,17,17,17,17,10,4), "W": (17,17,17,21,21,21,10),
+ "X": (17,17,10,4,10,17,17), "Y": (17,17,10,4,4,4,4), "Z": (31,1,2,4,8,16,31),
+ "a": (0,0,14,1,15,17,15), "b": (16,16,30,17,17,17,30), "c": (0,0,15,16,16,16,15),
+ "d": (1,1,15,17,17,17,15), "e": (0,0,14,17,31,16,15), "f": (3,4,4,14,4,4,4),
+ "g": (0,15,17,17,15,1,14), "h": (16,16,30,17,17,17,17), "i": (4,0,12,4,4,4,14),
+ "j": (2,0,6,2,2,18,12), "k": (16,16,18,20,24,20,18), "l": (12,4,4,4,4,4,14),
+ "m": (0,0,26,21,21,21,21), "n": (0,0,30,17,17,17,17), "o": (0,0,14,17,17,17,14),
+ "p": (0,30,17,17,30,16,16), "q": (0,15,17,17,15,1,1), "r": (0,0,22,25,16,16,16),
+ "s": (0,0,15,16,14,1,30), "t": (4,4,14,4,4,4,3), "u": (0,0,17,17,17,19,13),
+ "v": (0,0,17,17,17,10,4), "w": (0,0,17,17,21,21,10), "x": (0,0,17,10,4,10,17),
+ "y": (0,17,17,17,15,1,14), "z": (0,0,31,2,4,8,31),
+ "0": (14,17,19,21,25,17,14), "1": (4,12,4,4,4,4,14), "2": (14,17,1,2,4,8,31),
+ "3": (30,1,1,14,1,1,30), "4": (2,6,10,18,31,2,2), "5": (31,16,16,30,1,1,30),
+ "6": (14,16,16,30,17,17,14), "7": (31,1,2,4,8,8,8), "8": (14,17,17,14,17,17,14),
+ "9": (14,17,17,15,1,1,14), ".": (0,0,0,0,0,12,12), "-": (0,0,0,14,0,0,0),
+ ":": (0,12,12,0,12,12,0), "!": (4,4,4,4,4,0,4),
+}
+
+
+def reference_delivery(document):
+    """Preserve the historical directory ABI only for the in-tree reference project.
+
+    Never select a compatibility profile by user-assigned clip label or output name.
+    An external graph named the_cube.nwgraph is still an independent production.
+    """
+    from nw20_composition import GRAPH
+    return Path(document.source_name).resolve() == (ROOT / GRAPH).resolve()
+
+
+def wide_literal(text):
+    units = text.encode("utf-16-le")
+    return "L\"" + "".join(f"\\x{int.from_bytes(units[i:i+2], 'little'):04x}"
+                           for i in range(0, len(units), 2)) + "\""
+
+
+def require(condition,message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _require_observer(film, extent):
+    require(extent==OBSERVER_EXTENT==(film.width,film.height) and len(film.clips)==1
+            and not film.titles and film.credit is None
+            and film.clips[0].start==film.clips[0].local_start==0
+            and film.clips[0].end==film.end==film.score_end,
+            "expected one untitled 160x90 observer cue starting at zero")
+
+
+def credit_mask(text):
+    require(bool(text.strip()) and all(letter in GLYPHS for letter in text),
+            "the centered coda font supports letters, digits, spaces, and .-:!")
+    cells=6*len(text)-1
+    scale=min(6,WIDTH//cells)
+    require(scale>=1,"coda text exceeds the Full-HD canvas")
+    width=cells*scale
+    height=7*scale
+    mask=bytearray(width*height)
+    for col,letter in enumerate(text):
+        for row,bits in enumerate(GLYPHS[letter]):
+            for x in range(5):
+                if not bits & (1<<(4-x)): continue
+                start=(col*6+x)*scale
+                for y in range(row*scale,(row+1)*scale):
+                    mask[y*width+start:y*width+start+scale]=b"\xff"*scale
+    return ((WIDTH-width)//2,(HEIGHT-height)//2,width,height),bytes(mask)
+
+
+def overlay_atlas(film, render_extent=(WIDTH,HEIGHT), *, observer=False):
+    from nw20_composition import title_output_pixels
+
+    if observer:
+        _require_observer(film,render_extent)
+    else:
+        require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+    rows=[(t.start,t.end,t.fade_in,t.fade_out,*title_output_pixels(t,render_extent)) for t in film.titles]
+    if film.credit is not None:
+        require(render_extent==(WIDTH,HEIGHT),"expanded whole-film output requires the source outro, not a legacy coda")
+        rows.append((film.score_end,film.end,0.,1.,*credit_mask(film.credit)))
+    require(ATLAS_HEADER.size + ATLAS_TITLE.size * len(rows) <= nwp.MAX_BLOB_BYTES,
+            "composition title metadata exceeds the package format")
+    header=ATLAS_HEADER.pack(ATLAS_MAGIC,len(film.titles),film.score_end,film.end,
+                             len(film.titles),*render_extent)
+    base=(len(header)+len(rows)*ATLAS_TITLE.size)//4
+    # Keep every existing fitting atlas byte-identical. Large native profiles
+    # may reuse an earlier identical mask without changing the title rows or
+    # their independent timing, position and compositing operations.
+    unshared=base*4+sum((len(row[-1])+3)&~3 for row in rows)
+    share=(render_extent in (RENDER_PROFILES["1440p"], RENDER_PROFILES["2160p"])
+           and film.credit is None and unshared>nwp.MAX_BLOB_BYTES)
+    allocated={}
+    meta,bytes_ = [],bytearray()
+    for start,end,fade_in,fade_out,rect,mask in rows:
+        key=(rect[2],rect[3],bytes(mask)) if share else None
+        word=allocated.get(key) if share else None
+        if word is None:
+            word=base+len(bytes_)//4
+            bytes_.extend(mask)
+            bytes_.extend(bytes((-len(mask))%4))
+            if share:
+                allocated[key]=word
+        meta.append(ATLAS_TITLE.pack(start,end,*rect,word,
+                                     fade_in,fade_out,0))
+    payload=header+b"".join(meta)+bytes_
+    require(len(payload)<=nwp.MAX_BLOB_BYTES,"composition title atlas exceeds the existing package bound")
+    return payload
+
+
+def ins(op,*operands):
+    return nwp.Instruction(op,tuple(nwp.InstructionOperand(k,v) for k,v in operands))
+
+
+def root():
+    return ins("frame.set_root_signature",("root_signature_ref",1))
+
+
+def constants():
+    return ins("frame.set_root_constants",("u32",0),("resource_ref",1),("u32",4))
+
+
+def table(slot,resource):
+    return ins("frame.set_descriptor_table",("u32",slot),("string","cbv_srv_uav"),("resource_ref",resource))
+
+
+def barrier(resource):
+    return ins("frame.barrier",("u32",4),("resource_ref",resource))
+
+
+def dispatch(groups,shader_id):
+    return ins("frame.dispatch",*(("u32",v) for v in groups),("shader_ref",shader_id))
+
+
+def select(begin,end,local):
+    return ins("frame.select_cue",("u32",begin),("u32",end),("u32",local))
+
+
+def gpu_buffer(id_,name,format_,usage,size,slot=0):
+    return nwp.ResourceDescriptor(resource_id=id_,name=name,kind="buffer",
+            format=format_,usage=usage,pass_family=FAMILY,binding_slot=slot,binding_space=0,
+            size_bytes=size)
+
+
+def param(id_,name,type_,data,phase="initialization"):
+    return nwp.ParameterRecord(id_,name,type_,phase,len(data)//4,data)
+
+
+def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
+                  near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_scene=False,
+                  observer=False):
+    # Graph edges selected the admitted source below. Its specialized shader
+    # entries are components of this frame program, never export targets.
+    child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
+    require(child is not None and not issues,f"unusable linked clip: {clip.label}")
+    shader_roots=compiler._reachable_shader_roots(child)
+    require(len(shader_roots)==1 and shader_roots[0].operator_id==nw13_film.OPERATOR
+            and nw13_film.history.read_feedback(child) is None,
+            f"composition requires an ordinary stateless film input: {clip.label}")
+    film_root=shader_roots[0]
+    profile_extent=None if observer or render_extent==(WIDTH,HEIGHT) else render_extent
+    film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_scene=portable_scene)
+    _,recipes,bounds,scene,settings,particles=film
+    require(extent.extent==render_extent and extent.profile=="production-v1",
+            f"composition clip has unsupported output: {clip.label}")
+    require(particles is None,f"composition does not admit particle-history clips: {clip.label}")
+    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,portable_scene=portable_scene)
+    if len(generated)!=1 or issues:
+        raise compiler.CompilerError(f"whole-film clip {clip.label} requires one stateless native raster",issues)
+    main=generated[0]
+    names=["CSMain","FilmPrepare","FilmRefit"]
+    data=nw13_film.packed_scene(scene,recipes,bounds,settings["rendering"]["epsilon"],portable_scene=portable_scene)
+    scratch,groups=film_scene_table.prepared_layout_from_blob(data,False)
+    surface=scene.film_surfaces
+    if surface and surface["screen"]:
+        screen=surface["screen"]
+        names.extend(film_surface_screen.ordered_entries(screen["order"]))
+        scratch+=film_surface_screen.scratch_bytes(*render_extent,bool(screen["depth_of_field"]))
+    shaders=[replace(main,entry_point=name,specialization_id=f"cue_{ordinal:02d}.{name}")
+             for name in names]
+    # A clip label is editable independently of its linked production.
+    if (near_first and render_extent==RENDER_PROFILES["2160p"] and clip.label in PARTITION_CLIPS
+            and surface is not None and surface["partition"] is not None):
+        # Keep identical source for every non-primary entry, including
+        # preparation, AO, compositing, and all other resolution profiles.
+        primary=replace(shaders[0],hlsl=near_first_source(shaders[0].hlsl))
+        if partition_stack and PHYSICAL_STACK.get(clip.label)==(
+                ordinal,scene_resource,first_shader,primary.hlsl_sha256,sha256(data).hexdigest()):
+            primary=replace(primary,hlsl=stack_tail_source(primary.hlsl))
+        shaders[0]=primary
+    if height_cache and render_extent==RENDER_PROFILES["2160p"] and (ordinal,scene_resource,first_shader)==(8,24,127):
+        # Import only at the native whole-film lowering point: the probe/proof
+        # module can still reconstruct the pre-promotion cue without recursion.
+        from nw21_break_cache import canonical_cue, candidate_hlsl
+        if canonical_cue(clip):
+            require(names[:4]==["CSMain","FilmPrepare","FilmRefit","FilmSurfaceAO"] and tuple(groups)==(1,1,1),
+                    "c_break height-cache dispatch or scratch lifetime changed")
+            for i in (0,1):
+                shaders[i]=replace(shaders[i],hlsl=candidate_hlsl(shaders[i].hlsl))
+    frame=[select(clip.start,clip.end,clip.local_start),ins("frame.set_timeline",("u32",1),("u64",0)),
+           root(),constants(),table(1,OUTPUT),table(2,scene_resource)]
+    frame.extend(nwp.prepared_scene_commands(groups,first_shader+1,
+                 refit_groups=film_scene_table.refit_groups_from_blob(data,False)))
+    frame.append(dispatch(extent.groups,first_shader))
+    for i,name in enumerate(names[3:],first_shader+3):
+        frame.extend((barrier(OUTPUT),barrier(PREPARED),
+                      dispatch(film_surface_screen.entry_groups(name,*render_extent),i)))
+    if pre_height_cache and render_extent==RENDER_PROFILES["2160p"] and ordinal in (4,7):
+        # Promote only the four physically qualified DXIL slots. Other
+        # edited compositions retain their ordinary per-ray evaluation.
+        from nw21_pre_height_probe import admitted_cue, candidate, check_local_schedule
+        cue=admitted_cue(clip,ordinal,scene_resource,first_shader)
+        if cue is not None:
+            check_local_schedule(cue,data,scratch,frame)
+            for i in (0,1):
+                shaders[i]=replace(shaders[i],hlsl=candidate(shaders[i].hlsl,cue))
+    return data,scratch,shaders,frame
+
+
+def overlay_shader(render_extent=(WIDTH,HEIGHT), *, observer=False):
+    require(render_extent==OBSERVER_EXTENT if observer else render_extent in RENDER_PROFILES.values(),
+            "unsupported title-compositor raster")
+    source=(ROOT/"shaders/nw13/film_composition.hlsl").read_text(encoding="utf-8")
+    if render_extent!=(WIDTH,HEIGHT):
+        # The legacy source (and therefore the Full HD fingerprint) stays
+        # byte-identical. All three native shape checks must move together:
+        # dispatch clipping, row addressing and exact CFA1 atlas admission.
+        width,height=render_extent
+        for anchor,value in (
+            ("id.x>=1920u || id.y>=1080u",f"id.x>={width}u || id.y>={height}u"),
+            ("id.y*1920u+id.x",f"id.y*{width}u+id.x"),
+            ("titleAtlas[5]!=1920u || titleAtlas[6]!=1080u",
+             f"titleAtlas[5]!={width}u || titleAtlas[6]!={height}u"),
+        ):
+            require(source.count(anchor)==1,"title-compositor native shape anchor changed")
+            source=source.replace(anchor,value)
+    return compiler.GeneratedShader(specialization_id="film-composition", entry_point="FilmCompose",
+                target="cs_6_0",family=FAMILY,hlsl=source,
+                source_map=(),root_expression="whole-film overlay",root_node_ids=(),thread_group=(8,8,1))
+
+
+def uses_reference_lowering(document):
+    return (document.semantic_identity().digest == "sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
+                 or reference_delivery(document))
+
+
+def linked_overlay(film, extent, reference, *, observer=False):
+    overlay = overlay_shader(extent,observer=observer)
+    if not reference or len(film.titles) > 100:
+        # Keep the qualified reference shader byte-identical. The general
+        # compositor bounds the table against its actual SRV instead.
+        overlay = replace(overlay, hlsl=overlay.hlsl.replace("titles>100u",
+                             "titles>((words-7u)/10u)"))
+    return overlay
+
+
+def raster_inputs(film):
+    """Select the closed raster alternative from parsed child operators."""
+    from nw06_export import RENDER_OPERATORS
+
+    selected = {}
+    documents = {}
+    for i, clip in enumerate(film.clips):
+        if clip.graph not in documents:
+            child, issues = compiler.parse_graph_text(clip.graph, source_name=clip.target)
+            require(child is not None and not issues, f"unusable linked clip: {clip.label}")
+            documents[clip.graph] = child
+        child = documents[clip.graph]
+        if any(node.operator_id in RENDER_OPERATORS for node in child.nodes.values()):
+            selected[i] = child
+    return selected
+
+
+def program_roots(selected):
+    """Retain the historical single-root return value for all-SDF callers."""
+    return list(selected) if isinstance(selected, tuple) else [selected]
+
+
+def shader_root_ids(initialization):
+    """Read the typed pipeline relation, including both graphics stages."""
+    result = {}
+    for op in initialization:
+        if op.opcode == "init.create_pipeline":
+            pairs = ((op.operands[0].value, op.operands[1].value),)
+        elif op.opcode == "init.create_graphics_pipeline_state":
+            pairs = tuple((arg.value, op.operands[2].value) for arg in op.operands[:2])
+        else:
+            continue
+        for shader, root_id in pairs:
+            require(shader not in result, "linked shader has competing pipeline ownership")
+            result[shader] = root_id
+    return result
+
+
+def lower_program(document,film,atlas,render_extent,*,observer=False):
+    """Lower an ordinary whole film; preserve the all-SDF program literally."""
+    raster = raster_inputs(film)
+    if raster:
+        require(not observer, "stock observer requires one SDF scene")
+        require(render_extent in RENDER_PROFILES.values(),
+                "linked raster films require a supported FHD/QHD/UHD render profile")
+        return _lower_raster_program(document,film,atlas,render_extent,raster)
+    return _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
+
+
+def _lower_raster_program(document,film,atlas,render_extent,raster):
+    """Relocate typed leaf records, with only the clock/output aliases shared."""
+    from nw06_export import raster_backend
+    import nwp_retained
+    import nwp_raster_multipart as multipart
+
+    width,height=render_extent
+    resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
+               gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
+               gpu_buffer(ATLAS,"input","DXGI_FORMAT_R32_UINT","srv",len(atlas))]
+    parameters=[param(1,"time","uint",bytes(4),"frame"),
+                param(2,"nw05.present.width","uint",struct.pack("<I",width)),
+                param(3,"nw05.present.height","uint",struct.pack("<I",height)),
+                param(4,"nw13.film.duration_ticks","uint",struct.pack("<I",film.end)),
+                param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas)]
+    roots=[nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
+                                  nwp.make_root_signature_blob(FAMILY,BINDINGS),BINDINGS)]
+    generated,blocks,raster_init,legacy_shaders=[],[],[],[]
+    banks={}
+    # Keep the existing SDF resource identity for each occurrence. Raster
+    # allocations occupy a disjoint namespace independent of source-local IDs.
+    next_resource=16+len(film.clips)
+    maximum=0
+    for ordinal,clip in enumerate(film.clips):
+        if ordinal not in raster:
+            resource=16+ordinal
+            data,scratch,shaders,frame=scene_program(
+                clip,ordinal,resource,len(generated)+1,render_extent,
+                partition_stack=False,near_first=False,height_cache=False,
+                pre_height_cache=False,portable_scene=True)
+            resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
+            parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
+            maximum=max(maximum,scratch)
+            legacy_shaders.extend(range(len(generated)+1,len(generated)+len(shaders)+1))
+            generated.extend(shaders)
+            blocks.append(frame)
+            continue
+        key=(clip.graph,render_extent)
+        if key not in banks:
+            child=raster[ordinal]
+            leaf=raster_backend(child).lower_program(child, extent=render_extent)
+            require(leaf.parameters and leaf.parameters[0]==parameters[0]
+                    and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
+                    "linked raster leaf must use the shared first time parameter without a scalar bank")
+            local={r.resource_id:r for r in leaf.resources}
+            require(leaf.clock_id!=leaf.output_id
+                    and local.get(leaf.clock_id)==replace(resources[0],resource_id=leaf.clock_id)
+                    and local.get(leaf.output_id)==replace(resources[1],resource_id=leaf.output_id),
+                    "linked raster clock/output aliases differ from the master")
+            resource_ids={leaf.clock_id:1,leaf.output_id:OUTPUT}
+            for record in leaf.resources:
+                if record.resource_id in resource_ids:
+                    continue
+                resource_ids[record.resource_id]=next_resource
+                resources.append(replace(record,resource_id=next_resource))
+                next_resource+=1
+            root_ids={r.root_signature_id:len(roots)+i+1 for i,r in enumerate(leaf.roots)}
+            roots.extend(replace(r,root_signature_id=root_ids[r.root_signature_id]) for r in leaf.roots)
+            shader_ids={s.shader_id:len(generated)+i+1 for i,s in enumerate(leaf.shaders)}
+            generated.extend(replace(s.generated,specialization_id=f"cue_{ordinal:02d}.{s.generated.specialization_id}")
+                             for s in leaf.shaders)
+            parameter_ids={leaf.parameters[0].parameter_id:1}
+            for parameter in leaf.parameters[1:]:
+                if parameter.type == multipart.TYPE:
+                    wire = multipart
+                elif parameter.type == nwp_retained.TYPE:
+                    wire = nwp_retained
+                else:
+                    continue
+                table_id,payload=wire.relocate(parameter.value,resource_ids,root_ids,shader_ids)
+                parameter_ids[parameter.parameter_id]=table_id
+                parameters.append(replace(parameter,parameter_id=table_id,name=f"{wire.PREFIX}{table_id}",value=payload))
+            maps={"resource_ref":resource_ids,"root_signature_ref":root_ids,"shader_ref":shader_ids,
+                  "parameter_ref":parameter_ids}
+            def relocate(op):
+                args=[]
+                for arg in op.operands:
+                    mapping=maps.get(arg.type)
+                    require(mapping is None or arg.value in mapping,
+                            f"unowned typed reference in raster leaf: {op.opcode}")
+                    args.append(replace(arg,value=mapping[arg.value]) if mapping is not None else arg)
+                return replace(op,operands=tuple(args))
+            for op in leaf.initialization:
+                if (op.opcode=="init.create_resource" and op.operands[0].value in (leaf.clock_id,leaf.output_id)):
+                    continue
+                raster_init.append(relocate(op))
+            body=tuple(relocate(op) for op in leaf.frame_body)
+            require(body and body[0]==ins("frame.set_timeline",("u32",1),("u64",0))
+                    and not any(op.opcode=="frame.present" for op in body),
+                    "linked raster body must own its local clock and leave Present to the master")
+            banks[key]=(body,leaf.duration)
+        body,duration=banks[key]
+        require(0<=clip.local_start<clip.local_start+clip.end-clip.start<=duration,
+                "linked raster cue exceeds its source duration")
+        blocks.append([select(clip.start,clip.end,clip.local_start),*body])
+    legacy_resources=[r for r in resources if r.pass_family==FAMILY]
+    if any(p.type=="film_scene_v1" for p in parameters):
+        prepared=gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1)
+        resources.insert(2,prepared)
+        legacy_resources.insert(2,prepared)
+    generated.append(linked_overlay(film,render_extent,False))
+    legacy_shaders.append(len(generated))
+    init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in legacy_resources]
+    init.append(ins("init.create_root_signature",("root_signature_ref",1)))
+    init.extend(ins("init.upload_resource",("resource_ref",r.resource_id)) for r in legacy_resources
+                if r.resource_id not in (OUTPUT,PREPARED))
+    init.extend(ins("init.create_pipeline",("shader_ref",i),("root_signature_ref",1)) for i in legacy_shaders)
+    init.extend(raster_init)
+    if film.credit is not None:
+        blocks.append([select(film.score_end,film.end,0),ins("frame.set_timeline",("u32",1),("u64",0))])
+    titles=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,ATLAS),
+            barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
+            ins("frame.present",("resource_ref",OUTPUT))]
+    frame=[op for block in blocks for op in (*block,*titles)]
+    return resources,parameters,init,frame,tuple(roots),generated,maximum
+
+
+def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
+    """Deterministic ordinary scene and frame lowering, without invoking DXC."""
+    if observer:
+        require(atlas==overlay_atlas(film,render_extent,observer=True),"observer requires its empty CFA1 atlas")
+    width,height=render_extent
+    # Match the existing reference promotion and ordinary portable scene policy.
+    reference=uses_reference_lowering(document)
+    resources=[
+        gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
+        gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
+        gpu_buffer(ATLAS,"input","DXGI_FORMAT_R32_UINT","srv",len(atlas)),
+    ]
+    parameters=[
+        param(1,"time","uint",bytes(4),"frame"),
+        param(2,"nw05.present.width","uint",struct.pack("<I",width)),
+        param(3,"nw05.present.height","uint",struct.pack("<I",height)),
+        param(4,"nw13.film.duration_ticks","uint",struct.pack("<I",film.end)),
+        param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas),
+    ]
+    generated,blocks,maximum=[],[],0
+    for i,clip in enumerate(film.clips):
+        resource=16+i
+        # Only the ordinary whole-film exporter enables the shipping
+        # promotion; fixed-baseline diagnostic replays keep the old source.
+        # Ordinary films choose one portable scene encoding across build hosts;
+        # preserve the already qualified reference's native scene bytes.
+        data,scratch,shaders,frame=scene_program(
+            clip,i,resource,len(generated)+1,render_extent,partition_stack=reference,
+            near_first=reference,height_cache=reference,pre_height_cache=reference,portable_scene=not reference,
+            observer=observer)
+        resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
+        parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
+        maximum=max(maximum,scratch)
+        generated.extend(shaders)
+        blocks.append(frame)
+    resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
+    overlay = linked_overlay(film,render_extent,reference,observer=observer)
+    generated.append(overlay)
+
+    selected=nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
+                                     nwp.make_root_signature_blob(FAMILY,BINDINGS),BINDINGS)
+    init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in resources]
+    init.append(ins("init.create_root_signature",("root_signature_ref",1)))
+    init.extend(ins("init.upload_resource",("resource_ref",r.resource_id))
+                for r in resources if r.resource_id not in (OUTPUT,PREPARED))
+    init.extend(ins("init.create_pipeline",("shader_ref",i),("root_signature_ref",1))
+                for i in range(1,len(generated)+1))
+    if film.credit is not None:
+        blocks.append([select(film.score_end,film.end,0),ins("frame.set_timeline",("u32",1),("u64",0))])
+    titles=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,ATLAS),
+            barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
+            ins("frame.present",("resource_ref",OUTPUT))]
+    frame=[insn for block in blocks for insn in (*block,*titles)]
+
+    return resources,parameters,init,frame,selected,generated,maximum
+
+
+def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
+                  render_extent=(WIDTH,HEIGHT),stats=None,observer=False):
+    if observer:
+        _require_observer(film,render_extent)
+    else:
+        require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+    width,height=render_extent
+    resources,parameters,init,frame,selected,generated,maximum=lower_program(
+        document,film,atlas,render_extent,observer=observer)
+    roots=program_roots(selected)
+    root_ids=shader_root_ids(init)
+    binary=compiler.resolve_dxc(dxc)
+    if not binary:
+        raise compiler.CompilerError("whole-film export requires offline DXC")
+    version=compiler.query_dxc_version(binary)
+    pin=compiler.load_pinned_dxc_version(ROOT)
+    if not allow_unpinned_dxc and pin not in version:
+        raise compiler.CompilerError(f"DXC version {version!r} does not match pinned {pin!r}")
+    identity=document.semantic_identity()
+    if identity.is_test:
+        raise compiler.CompilerError("whole-film export requires the native canonical graph identity")
+    # A relocation does not change compiled content for the exact shipped
+    # graph. Historical regression/edit probes in its source project keep
+    # their existing qualification checks; independent projects use stock lowering.
+    reference = uses_reference_lowering(document)
+
+    # One compilation transaction; reusable identical entry/source pairs
+    # compile once, against a scoped deterministic DXC/cache identity.
+    keys=[(s.hlsl_sha256,s.entry_point,s.target) for s in generated]
+    fingerprint={
+        "graph":identity.digest,"dxil":version,"optimization":optimization,
+        "scenes":[c.sources for c in film.clips],
+        "shaders":keys,"overlay_sha256":sha256(atlas).hexdigest(),
+        "score_sha256":sha256(film.score).hexdigest(),
+    }
+    promoted=False
+    if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
+        import nw21_whole_uhd_promotion as measured
+        generated,promoted=measured.specialize(generated,fingerprint,frame,resources,parameters)
+        if promoted:
+            keys=[(s.hlsl_sha256,s.entry_point,s.target) for s in generated]
+            fingerprint["shaders"]=keys
+    unique={k:s for k,s in zip(keys,generated,strict=True)}
+    cache=compiler.ShaderCache(cache_dir)
+    def compile_entry(pair):
+        i,(key,shader)=pair
+        meta={"whole_film_shader_cache":1,"dxc":version,"optimization":optimization,"hlsl":key[0],
+              "entry":shader.entry_point,"target":shader.target}
+        stamp=sha256(nwp.canonical_json_bytes(meta)).hexdigest()
+        cached=cache.lookup(stamp,meta)
+        if cached is not None:
+            try:
+                status=compiler.validate_dxil_container(cached,reject_debug_reflection=True)
+                if status.get("shader_model")==shader.target and not status.get("is_test_container"):
+                    return key,cached,True
+            except Exception:
+                pass
+            cache.invalidate(stamp)
+        printed=compiler.compile_generated_shader(shader,stage/f"shader-{i}.dxil",dxc_executable=binary,
+               optimization=optimization,pinned_dxc_version=pin,allow_unpinned_dxc=allow_unpinned_dxc)
+        data=printed["blob"]
+        cache.store(stamp,data,meta)
+        return key,data,False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(compile_entry,enumerate(unique.items())))
+    compiled={key:blob for key,blob,_hit in results}
+    if stats is not None:
+        hits=sum(hit for _key,_blob,hit in results)
+        stats.update(shader_cache_hits=hits,shader_dxil_compiles=len(results)-hits,
+                     unique_shader_sources=len(results))
+    shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,compiled[key],root_ids[i],s.family,*s.thread_group)
+             for i,(s,key) in enumerate(zip(generated,keys,strict=True),1)]
+    cap=nwp.CapabilityRecord(**nwp.derive_capability_requirements(resources,init,frame,shaders,roots),
+                toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
+                compiler_fingerprint="sha256:v1:"+sha256(nwp.canonical_json_bytes(fingerprint)).hexdigest(),
+                emitted_shader_targets=tuple(sorted({s.target for s in generated})),
+                required_init_instructions=tuple(sorted({op.opcode for op in init})),
+                required_frame_instructions=tuple(sorted({op.opcode for op in frame})))
+    cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
+    release=pin in version
+    model=nwp.NwpPackage(cap,resources,init,frame,parameters,shaders,roots,
+                         audio_song=film.score,flags=(1 if release else 0)|nwp.AUDIO_EXTENSION_FLAG)
+    encoded=nwp.encode_package(model)
+    nwp.decode_package(encoded,allow_dev=not release)
+    if promoted and version==measured.REFERENCE_DXC:
+        measured.verify_compiled(model)
+        require(measured.digest(encoded)==measured.PROMOTED_NWP,
+                "native UHD output differs from the exact qualified Windows production package")
+    return encoded,len(unique),len(shaders),maximum
+
+
+def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
+           allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
+           generic_assets=False):
+    """Emit one native NWP and its resource build files through ordinary export."""
+    started=time.perf_counter()
+    require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
+            "select a supported whole-film render profile (1080p, 1440p, 2160p)")
+    render_extent=RENDER_PROFILES[render_profile]
+    import nw20_composition as composition
+    from nw05_export import _publish_directory
+
+    reference = not generic_assets and reference_delivery(document)
+    target = "nw20.the_cube" if reference else Path(document.source_name).stem
+    basename = "the_cube" if reference else "film"
+    asset_name = "cube_assets" if reference else "film_assets"
+    film=composition.read(document, observe_source=observe_source)
+    atlas=overlay_atlas(film,render_extent)
+    out=Path(output_directory)
+    require(not out.is_symlink() and not any(c in out.resolve().as_posix() for c in '"\r\n'),
+            "unsupported Windows resource output path")
+    out.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".whole-film-",dir=out.parent) as tmp:
+        stage=Path(tmp)/"artifact"
+        stage.mkdir()
+        scratch=Path(tmp)/"dxc"
+        scratch.mkdir()
+        stats={}
+        data,unique,shader_count,shared=compile_whole(document,film,atlas,dxc=dxc,cache_dir=cache_dir,
+                     optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,stage=scratch,
+                     render_extent=render_extent,stats=stats)
+        require(byte_ceiling is None or len(data)<=byte_ceiling,
+                f"whole-film package requires {len(data)} bytes (explicit ceiling {byte_ceiling})")
+        score_sha=sha256(film.score).hexdigest()
+        cue_rows=",\n".join(f"    {{100,{c.start},{c.end},{c.local_start},{json.dumps(c.label,ensure_ascii=True)}}}"
+                           for c in film.clips)
+        caption=wide_literal(film.credit or "")
+        end_caption = (f"#define NW20_END_CAPTION_ROW {len(film.titles)-1}u\n"
+                       if reference and film.credit is None and film.titles and film.titles[-1].text is not None else "")
+        native_extent = (f"#define NW21_RENDER_WIDTH {render_extent[0]}u\n"
+                         f"#define NW21_RENDER_HEIGHT {render_extent[1]}u\n"
+                         if render_profile!="1080p" else "")
+        header=f'''#pragma once
+{native_extent}{end_caption}struct Cue {{ int resource; unsigned begin,end,local_begin; const char* name; }};
+constexpr Cue cues[] = {{
+{cue_rows}
+}};
+constexpr unsigned scoreEnd={film.score_end};
+constexpr unsigned presentationEnd={film.end};
+constexpr unsigned titleCount={len(film.titles)};
+constexpr unsigned titleAtlasResource={ATLAS};
+constexpr char scoreSha256[]="{score_sha}";
+constexpr wchar_t credit[]={caption};
+'''
+        # Film package SHA and window title are compile-time linker inputs:
+        # runtime also decodes and cross-checks the actual RCDATA schedule/score.
+        if not reference:
+            header += (f"constexpr wchar_t filmWindowTitle[]={wide_literal(target)};\n"
+                       f'constexpr char filmPackageSha256[]="{sha256(data).hexdigest()}";\n')
+        (stage/(basename+".nwp")).write_bytes(data)
+        (stage/(asset_name+".h")).write_text(header,encoding="ascii",newline="\n")
+        receipt={
+            "format":"nwgraph.film-composition-export","version":1,"ok":True,"success":True,
+            "delivery_state":"whole-film-package","target":target,"source":Path(document.source_name).name,
+            "semantic_digest":film.digest,"package_bytes":len(data),"package_sha256":sha256(data).hexdigest(),
+            "render_profile":render_profile,"render_extent":list(render_extent),
+            "render_output_bytes":16*render_extent[0]*render_extent[1],
+            "executable_bytes":0,"clip_count":len(film.clips),"title_count":len(film.titles),
+            "score_sha256":score_sha,"score_end":film.score_end,"presentation_end":film.end,
+            "silent_frames":film.end-film.score_end,"title_sha256":sha256(atlas).hexdigest(),
+            "coda_title":film.credit,"standalone_cue_builds":0,"native_packages":1,
+            "mirrored_titles":[{"text":t.text,"begin":t.start,"end":t.end,"reference":t.asset["id"]}
+                               for t in film.titles if t.text is not None],
+            "shared_prepared_bytes":shared,"shader_specializations":shader_count,"unique_shader_sources":unique,
+            "clips":[{"label":c.label,"begin":c.start,"end":c.end,"local_begin":c.local_start,
+                      "source_sha256":c.sources} for c in film.clips],
+        }
+        receipt["package_file"] = basename+".nwp"
+        if not reference:
+            receipt["window_title"] = target
+        (stage/"composition.json").write_text(json.dumps(receipt,indent=2,sort_keys=True)+"\n",
+                                              encoding="utf-8",newline="\n")
+        (stage/(asset_name+".rc")).write_text(
+            '#pragma code_page(65001)\n'+f'100 RCDATA "{(out/(basename+".nwp")).resolve().as_posix()}"\n',
+            encoding="utf-8",newline="\n")
+        stats.update(render_profile=render_profile,export_seconds=round(time.perf_counter()-started,6))
+        (stage/("cube_profile_stats.json" if reference else "film_profile_stats.json")).write_text(json.dumps(stats,indent=2,sort_keys=True)+"\n",
+                                                   encoding="utf-8",newline="\n")
+        _publish_directory(stage,out)
+        return receipt

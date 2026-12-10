@@ -637,6 +637,11 @@ def test_semantic_digest_matches_nw02_canonical_cli() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert document.semantic_digest() == proc.stdout.strip()
+    if os.name == "nt":
+        assert compiler._NW02_WINDOWS_ROOT is not None
+        assert binary.parent == Path(compiler._NW02_WINDOWS_ROOT.name).resolve()
+        assert compiler._NW02_WINDOWS_SHA256 == hashlib.sha256(binary.read_bytes()).hexdigest()
+        assert compiler._ensure_nw02_digest_binary() == binary
 
 
 def test_semantic_digest_canonicalizes_numeric_spellings() -> None:
@@ -680,13 +685,14 @@ def test_failing_helper_cannot_masquerade_as_canonical_identity(
     monkeypatch.setattr(compiler, "_NW02_DIGEST_CACHE", {})
     dxc = make_mock_dxc(tmp_path)
     package_path = tmp_path / "failing-helper.nwp"
-    report = compiler.compile_package(
-        FIXTURE,
-        package_path,
-        dxc_executable=str(dxc),
-        allow_test_payloads=True,
-    )
-    assert report["package"]["release"] is False
-    assert report["toolchain"]["semantic_digest_test_identity"] is True
-    package = nwp.decode_package(package_path.read_bytes())
-    assert (package.flags & 1) == 0
+    # A running executable that violates the helper protocol is distinct from
+    # an unavailable helper or a structured source rejection. Even explicit
+    # test payload permission must not hide that malformed response.
+    with pytest.raises(compiler.CompilerError, match="malformed rejection response"):
+        compiler.compile_package(
+            FIXTURE,
+            package_path,
+            dxc_executable=str(dxc),
+            allow_test_payloads=True,
+        )
+    assert not package_path.exists()

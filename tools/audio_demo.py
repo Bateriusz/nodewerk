@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -258,30 +258,78 @@ def _story_specialization(story: dict[str, Any], finale: Path = FINALE):
             module.FIXED_SHADERS = original
 
 
-def _settings(template: Path | None, *, song: bool = False) -> export.ExportSettings:
+def _settings(template: Path | None, *, song: bool = False,
+              specialized_build_root: Path | None = None) -> export.ExportSettings:
     return export.ExportSettings(
         byte_ceiling=64 * 1024 * 1024, memory_budget=512 * 1024 * 1024,
         player_template=str(template) if template else "", include_optional_artifacts=False,
+        nw12a_fixed_probe=True,
+        specialized_build_root=str(specialized_build_root) if specialized_build_root else "",
         **({"audio_song_path": str(SCORE)} if song else {}),
     )
 
 
+def _template_snapshot(template: Path) -> tuple[str, str, dict[str, str]]:
+    # Resolve the original generated stock template, never a child export.
+    stock = template.resolve(strict=True)
+    configuration = export._template_build_configuration(stock)
+    cache = export._cmake_build_root_from_template(stock) / "CMakeCache.txt"
+    return sha256(stock.read_bytes()).hexdigest(), sha256(cache.read_bytes()).hexdigest(), (
+        export._specialized_tool_hashes(configuration)
+    )
+
+
+def _fresh_export_roots(root: Path, template: Path, output: Path) -> dict[str, Path]:
+    root = root.absolute()
+    if root.resolve() != root or os.path.lexists(root):
+        raise ValueError("NW12A specialized export root must be fresh and not aliased")
+    stock = export._cmake_build_root_from_template(template.resolve(strict=True)).resolve(strict=True)
+    for excluded in (stock, output.resolve()):
+        if root.is_relative_to(excluded) or excluded.is_relative_to(root):
+            raise ValueError("NW12A specialized roots must be isolated from template and output")
+    root.mkdir(mode=0o700)
+    products = {"neon-breach": root / "release-main",
+                **{name: root / name for name in CHAPTERS}}
+    if len(set(products.values())) != 4 or any(os.path.lexists(path) for path in products.values()):
+        raise ValueError("NW12A requires four fresh, distinct specialized build roots")
+    return products
+
+
 def _export_outputs(output: Path, *, score: Path, template: Path | None,
-                    dxc: str | None, test: bool = False, finale: Path = FINALE):
+                    dxc: str | None, test: bool = False, finale: Path = FINALE,
+                    specialized_root: Path | None = None):
     if (test and template is not None) or (not test and (template is None or dxc is None)):
         raise ValueError("release export needs the pinned Windows template and DXC; contract exports never stage EXEs")
+    if specialized_root is not None and (test or template is None):
+        raise ValueError("NW12A private roots require a real pinned template")
     story = load_story()
-    settings = _settings(template, song=True)
+    roots = _fresh_export_roots(specialized_root, template, output) if specialized_root else {}
+    stock_snapshot = _template_snapshot(template) if roots else None
+
+    def export_one(product: str, graph: Path, *, song: bool = False):
+        child = roots.get(product)
+        if child is None:
+            bounded = nullcontext()
+        else:
+            if os.path.lexists(child) or _template_snapshot(template) != stock_snapshot:
+                raise RuntimeError("NW12A private child root or stock template moved before export")
+            bounded = export.bounded_ci_native_build()
+        try:
+            with bounded:
+                args = {"audio_song_payload": song_payload(score, story)} if song else {}
+                result = export.export_graph(
+                    graph, output / product, settings=_settings(template, song=song, specialized_build_root=child),
+                    dxc_executable=dxc, allow_test_payloads=test, **args,
+                )
+        finally:
+            if child is not None and _template_snapshot(template) != stock_snapshot:
+                raise RuntimeError("NW12A exporter changed the stock template or its pinned tools")
+        return result.artifacts[nwp.COMMON_PROFILE_ID]
+
     with _story_specialization(story, finale):
-        result = export.export_graph(
-            GRAPH, output / "neon-breach", settings=settings, dxc_executable=dxc, allow_test_payloads=test,
-            audio_song_payload=song_payload(score, story),
-        )
-    artifacts = {"neon-breach": result.artifacts[nwp.COMMON_PROFILE_ID]}
-    for chapter, (name, _) in CHAPTERS.items():
-        result = export.export_graph(ASSETS / name, output / chapter, settings=_settings(template),
-                                     dxc_executable=dxc, allow_test_payloads=test)
-        artifacts[chapter] = result.artifacts[nwp.COMMON_PROFILE_ID]
+        artifacts = {"neon-breach": export_one("neon-breach", GRAPH, song=True)}
+    for name, (graph, _) in CHAPTERS.items():
+        artifacts[name] = export_one(name, ASSETS / graph)
     return artifacts
 
 
@@ -290,12 +338,13 @@ def cue_frames(story: dict[str, Any]) -> list[dict[str, Any]]:
              "output_frame": cue["tick"] // FRAME_TICKS} for cue in story["cues"]]
 
 
-def _fixed_probe(executable: Path, tick: int, *, pixel: bool = False) -> str:
+def _fixed_probe(executable: Path, tick: int, *, pixel: bool = False, invoke=None, role: str = "") -> str:
     args = [str(executable), "--headless", "--allow-software-adapter", "--tick", str(tick), "--emit-image-hash"]
     if pixel:
         args.extend(("--probe-first-pixel",))
-    completed = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", timeout=90, check=False)
+    completed = (invoke(role, args, timeout=90, tick=tick) if invoke else
+                 subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=90, check=False))
     if completed.returncode != 0:
         raise RuntimeError(f"headless probe at {tick} failed: {completed.stdout}\n{completed.stderr}")
     if f"NW05_EXPLICIT_TICK={tick}\n" not in completed.stdout or "NW05_LINK_MANIFEST_VERIFIED=1\n" not in completed.stdout:
@@ -315,24 +364,27 @@ def _distribution_hashes(directory: Path) -> str:
                    filename + "\n" for filename in sorted(required))
 
 
-def smoke_bundle(directory: Path) -> None:
+def smoke_bundle(directory: Path, *, invoke=None) -> None:
     if (directory / "SHA256SUMS.txt").read_text(encoding="ascii") != _distribution_hashes(directory):
         raise ValueError("Windows demo distribution checksum mismatch")
     story = load_story()
     player = (directory / "neon-breach.exe").resolve()
     for cue in cue_frames(story):
         for delta, rgb in ((-FRAME_TICKS, "00000000"), (0, "3f800000")):
-            text = _fixed_probe(player, cue["tick"] + delta, pixel=True)
+            phase = "before" if delta else "at"
+            args = {"invoke": invoke, "role": f"release:{cue['id']}:{phase}"} if invoke else {}
+            text = _fixed_probe(player, cue["tick"] + delta, pixel=True, **args)
             if f"NW05_FIRST_PIXEL={rgb},00000000,00000000,3f800000\n" not in text:
                 raise RuntimeError(f"{cue['id']}: native cue pixel does not match exact frame transition")
     for name, (_, tick) in CHAPTERS.items():
-        text = _fixed_probe((directory / "chapters" / (name + ".exe")).resolve(), tick)
+        args = {"invoke": invoke, "role": f"chapter:{name}"} if invoke else {}
+        text = _fixed_probe((directory / "chapters" / (name + ".exe")).resolve(), tick, **args)
         if name != "orbit-atlas" and f"NW05_HISTORY_SIMULATION_TICK={tick // 400}\n" not in text:
             raise RuntimeError(f"{name} did not execute native History ticks")
 
 
 def build_bundle(output: Path, *, template: Path, dxc: str, score: Path, smoke: bool = True,
-                 finale: Path = FINALE) -> None:
+                 finale: Path = FINALE, specialized_root: Path | None = None) -> None:
     if os.name != "nt":
         raise RuntimeError("standalone production build requires the pinned Windows environment")
     if output.exists():
@@ -349,7 +401,7 @@ def build_bundle(output: Path, *, template: Path, dxc: str, score: Path, smoke: 
         finale_snapshot = root / "finale.txt"
         finale_snapshot.write_bytes(finale_bytes)
         artifacts = _export_outputs(root / "builds", score=score_snapshot, template=template,
-                                    dxc=dxc, finale=finale_snapshot)
+                                    dxc=dxc, finale=finale_snapshot, specialized_root=specialized_root)
         stage = root / "stage"
         (stage / "chapters").mkdir(parents=True)
         for name, artifact in artifacts.items():
@@ -395,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
                        help="four original/authorized uppercase lines, at most 46 characters each")
     build.add_argument("--output", type=Path, required=True)
     build.add_argument("--build-only", action="store_true", help="defer native smoke to the Windows runtime job")
+    build.add_argument("--specialized-root", type=Path, help="fresh private root for the four controlled CI products")
     smoke = commands.add_parser("smoke", help="probe the exact staged bundle without window or audio device")
     smoke.add_argument("--bundle", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -402,7 +455,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(cue_frames(load_story()), indent=2))
     elif args.command == "build":
         build_bundle(args.output, template=args.player_template, dxc=args.dxc,
-                     score=args.score, finale=args.finale_text, smoke=not args.build_only)
+                     score=args.score, finale=args.finale_text, smoke=not args.build_only,
+                     specialized_root=args.specialized_root)
     else:
         smoke_bundle(args.bundle)
     return 0

@@ -1,0 +1,2761 @@
+{
+  "format": "nw13.scene",
+  "version": 1,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 384000,
+  "bounds": {
+    "minimum": [
+      -16,
+      -12,
+      -16
+    ],
+    "maximum": [
+      64,
+      12,
+      16
+    ]
+  },
+  "materials": [
+    {
+      "id": "ivory-copper-ceramic",
+      "base_color": [
+        0.57,
+        0.45,
+        0.32,
+        1
+      ],
+      "roughness": 0.37,
+      "metallic": 0.41,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "raw-copper-vanes",
+      "base_color": [
+        0.56,
+        0.24,
+        0.1,
+        1
+      ],
+      "roughness": 0.41,
+      "metallic": 0.68,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "canopy-glazed-oil",
+      "base_color": [
+        0.031,
+        0.17,
+        0.24,
+        1
+      ],
+      "roughness": 0.17,
+      "metallic": 0.38,
+      "specular": 0.34,
+      "emission": [
+        0.006,
+        0.036,
+        0.07
+      ]
+    },
+    {
+      "id": "interceptor-blued-titanium",
+      "base_color": [
+        0.095,
+        0.145,
+        0.23,
+        1
+      ],
+      "roughness": 0.34,
+      "metallic": 0.69,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "pursuit-polished-steel",
+      "base_color": [
+        0.31,
+        0.36,
+        0.43,
+        1
+      ],
+      "roughness": 0.33,
+      "metallic": 0.66,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "plasma-azure",
+      "base_color": [
+        0.13,
+        0.62,
+        0.84,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.14,
+        0.83,
+        1.42
+      ]
+    },
+    {
+      "id": "pursuer-turbine",
+      "base_color": [
+        0.92,
+        0.21,
+        0.11,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        1.25,
+        0.24,
+        0.09
+      ]
+    },
+    {
+      "id": "silicate-umber",
+      "base_color": [
+        0.31,
+        0.204,
+        0.143,
+        1
+      ],
+      "roughness": 0.91,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "fragment-magnetite",
+      "base_color": [
+        0.19,
+        0.22,
+        0.243,
+        1
+      ],
+      "roughness": 0.88,
+      "metallic": 0.11,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "variegated-lunar-silicate",
+      "base_color": [
+        0.39,
+        0.36,
+        0.29,
+        1
+      ],
+      "roughness": 0.92,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "hot-debris-core",
+      "base_color": [
+        0.96,
+        0.54,
+        0.18,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        1.77,
+        0.74,
+        0.18
+      ]
+    },
+    {
+      "id": "parallax-stars",
+      "base_color": [
+        0.42,
+        0.53,
+        0.68,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.51,
+        0.63,
+        0.81
+      ]
+    },
+    {
+      "id": "relay-titles",
+      "base_color": [
+        0.68,
+        0.84,
+        0.84,
+        1
+      ],
+      "roughness": 0.55,
+      "metallic": 0,
+      "specular": 0.34,
+      "emission": [
+        0.52,
+        0.72,
+        0.79
+      ]
+    },
+    {
+      "id": "detail-ivory-armor",
+      "base_color": [
+        0.59,
+        0.62,
+        0.6,
+        1
+      ],
+      "roughness": 0.33,
+      "metallic": 0.52,
+      "specular": 0.45,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-graphite",
+      "base_color": [
+        0.047,
+        0.062,
+        0.077,
+        1
+      ],
+      "roughness": 0.64,
+      "metallic": 0.38,
+      "specular": 0.35,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-titanium",
+      "base_color": [
+        0.27,
+        0.34,
+        0.4,
+        1
+      ],
+      "roughness": 0.29,
+      "metallic": 0.78,
+      "specular": 0.5,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-copper",
+      "base_color": [
+        0.48,
+        0.24,
+        0.095,
+        1
+      ],
+      "roughness": 0.37,
+      "metallic": 0.66,
+      "specular": 0.42,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-ceramic",
+      "base_color": [
+        0.76,
+        0.67,
+        0.48,
+        1
+      ],
+      "roughness": 0.48,
+      "metallic": 0.32,
+      "specular": 0.38,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-canopy",
+      "base_color": [
+        0.026,
+        0.105,
+        0.16,
+        1
+      ],
+      "roughness": 0.14,
+      "metallic": 0.55,
+      "specular": 0.57,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-hose",
+      "base_color": [
+        0.029,
+        0.038,
+        0.045,
+        1
+      ],
+      "roughness": 0.75,
+      "metallic": 0.06,
+      "specular": 0.28,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "detail-amber",
+      "base_color": [
+        0.84,
+        0.3,
+        0.055,
+        1
+      ],
+      "roughness": 0.38,
+      "metallic": 0.16,
+      "specular": 0.4,
+      "emission": [
+        0.25,
+        0.075,
+        0.008
+      ]
+    },
+    {
+      "id": "detail-ion",
+      "base_color": [
+        0.075,
+        0.44,
+        0.69,
+        1
+      ],
+      "roughness": 0.36,
+      "metallic": 0.1,
+      "specular": 0.4,
+      "emission": [
+        0.18,
+        0.75,
+        1.2
+      ]
+    },
+    {
+      "id": "detail-seal",
+      "base_color": [
+        0.093,
+        0.12,
+        0.13,
+        1
+      ],
+      "roughness": 0.63,
+      "metallic": 0.18,
+      "specular": 0.3,
+      "emission": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "id": "control_key",
+      "type": "point",
+      "position": [
+        2.7,
+        3.25,
+        3
+      ],
+      "color": [
+        1,
+        0.9,
+        0.76
+      ],
+      "intensity": 45,
+      "range": 11
+    },
+    {
+      "id": "control_fill",
+      "type": "point",
+      "position": [
+        -2.8,
+        1.15,
+        1.45
+      ],
+      "color": [
+        0.58,
+        0.78,
+        1
+      ],
+      "intensity": 28,
+      "range": 10
+    },
+    {
+      "id": "control_rim",
+      "type": "point",
+      "position": [
+        -0.45,
+        2.7,
+        -3.1
+      ],
+      "color": [
+        1,
+        0.65,
+        0.36
+      ],
+      "intensity": 36,
+      "range": 10
+    },
+    {
+      "id": "control_aft",
+      "type": "point",
+      "position": [
+        1.5,
+        0.3,
+        -3.9
+      ],
+      "color": [
+        0.58,
+        0.77,
+        1
+      ],
+      "intensity": 26,
+      "range": 9
+    },
+    {
+      "id": "detail_key",
+      "type": "point",
+      "position": [
+        50.7,
+        3.25,
+        3
+      ],
+      "color": [
+        1,
+        0.9,
+        0.76
+      ],
+      "intensity": 45,
+      "range": 11
+    },
+    {
+      "id": "detail_fill",
+      "type": "point",
+      "position": [
+        45.2,
+        1.15,
+        1.45
+      ],
+      "color": [
+        0.58,
+        0.78,
+        1
+      ],
+      "intensity": 28,
+      "range": 10
+    },
+    {
+      "id": "detail_rim",
+      "type": "point",
+      "position": [
+        47.55,
+        2.7,
+        -3.1
+      ],
+      "color": [
+        1,
+        0.65,
+        0.36
+      ],
+      "intensity": 36,
+      "range": 10
+    },
+    {
+      "id": "detail_aft",
+      "type": "point",
+      "position": [
+        49.5,
+        0.3,
+        -3.9
+      ],
+      "color": [
+        0.58,
+        0.77,
+        1
+      ],
+      "intensity": 26,
+      "range": 9
+    }
+  ],
+  "objects": [
+    {
+      "id": "control_silver_gannet_keel",
+      "parent": null,
+      "material": "ivory-copper-ceramic",
+      "geometry": "silver_gannet_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_silver_gannet_canopy",
+      "parent": "control_silver_gannet_keel",
+      "material": "canopy-glazed-oil",
+      "geometry": "silver_gannet_canopy",
+      "transform": {
+        "position": [
+          0,
+          0.325,
+          0.32
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_silver_gannet_radiators_and_emitter",
+      "parent": "control_silver_gannet_keel",
+      "material": "raw-copper-vanes",
+      "geometry": "silver_gannet_radiators_and_emitter",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "control_silver_gannet_propulsion",
+      "parent": "control_silver_gannet_keel",
+      "material": "plasma-azure",
+      "geometry": "silver_gannet_propulsion",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_keel",
+      "geometry": "geo_detail_keel",
+      "material": "detail-graphite",
+      "parent": null,
+      "transform": {
+        "position": [
+          48,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_dorsal_armor",
+      "geometry": "geo_detail_dorsal_armor",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_nose_ceramic",
+      "geometry": "geo_detail_nose_ceramic",
+      "material": "detail-ceramic",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_nose_sensor_bay",
+      "geometry": "geo_detail_nose_sensor_bay",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          -0.085,
+          1.08
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_nose_sensor_lens",
+      "geometry": "geo_detail_nose_sensor_lens",
+      "material": "detail-ion",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          -0.084,
+          1.247
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_canopy",
+      "geometry": "geo_detail_canopy",
+      "material": "detail-canopy",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.288,
+          0.32
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_canopy_sill",
+      "geometry": "geo_detail_canopy_sill",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.278,
+          0.32
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_canopy_arch_0",
+      "geometry": "geo_detail_canopy_arch_0",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_canopy_arch_1",
+      "geometry": "geo_detail_canopy_arch_1",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_canopy_arch_2",
+      "geometry": "geo_detail_canopy_arch_2",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_canopy_spine",
+      "geometry": "geo_detail_canopy_spine",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_dorsal_access_hatch",
+      "geometry": "geo_detail_dorsal_access_hatch",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.272,
+          -0.37
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_hatch_insert",
+      "geometry": "geo_detail_hatch_insert",
+      "material": "detail-seal",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.288,
+          -0.37
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_hatch_latch",
+      "geometry": "geo_detail_hatch_latch",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.316,
+          -0.37
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_aft_spine",
+      "geometry": "geo_detail_aft_spine",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.18,
+          -0.89
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_aft_spine_grille",
+      "geometry": "geo_detail_aft_spine_grille",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.262,
+          -0.89
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_wing_structure",
+      "geometry": "geo_detail_left_wing_structure",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.62,
+          -0.095,
+          -0.31
+        ],
+        "rotation": [
+          0,
+          -16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_wing_forward_plate",
+      "geometry": "geo_detail_left_wing_forward_plate",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.62,
+          -0.013,
+          -0.02
+        ],
+        "rotation": [
+          0,
+          -16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_wing_aft_plate",
+      "geometry": "geo_detail_left_wing_aft_plate",
+      "material": "detail-ceramic",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.7,
+          -0.009,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          -16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_wing_root_shoulder",
+      "geometry": "geo_detail_left_wing_root_shoulder",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.41,
+          0.055,
+          -0.26
+        ],
+        "rotation": [
+          0,
+          -9,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_leading_edge",
+      "geometry": "geo_detail_left_leading_edge",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_tip_nacelle",
+      "geometry": "geo_detail_left_tip_nacelle",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -1.16,
+          -0.075,
+          -0.3
+        ],
+        "rotation": [
+          0,
+          -12,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_tip_marker",
+      "geometry": "geo_detail_left_tip_marker",
+      "material": "detail-amber",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -1.18,
+          -0.033,
+          -0.18
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_radiator_base",
+      "geometry": "geo_detail_left_radiator_base",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.72,
+          0.025,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          -16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_radiator_heat_sink",
+      "geometry": "geo_detail_left_radiator_heat_sink",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.72,
+          0.045,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          -16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_radiator_fins",
+      "geometry": "geo_detail_left_radiator_fins",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.72,
+          0.087,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          -16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_radiator_manifold",
+      "geometry": "geo_detail_left_radiator_manifold",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_dorsal_service_panel",
+      "geometry": "geo_detail_left_dorsal_service_panel",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.255,
+          0.216,
+          0.66
+        ],
+        "rotation": [
+          0,
+          5,
+          -17
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_service_recess",
+      "geometry": "geo_detail_left_service_recess",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.259,
+          0.237,
+          0.59
+        ],
+        "rotation": [
+          0,
+          5,
+          -17
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_service_rails",
+      "geometry": "geo_detail_left_service_rails",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.259,
+          0.26,
+          0.59
+        ],
+        "rotation": [
+          0,
+          5,
+          -17
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_intake_housing",
+      "geometry": "geo_detail_left_intake_housing",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.46,
+          -0.105,
+          0.62
+        ],
+        "rotation": [
+          0,
+          -8,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_intake_dark",
+      "geometry": "geo_detail_left_intake_dark",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.48,
+          -0.093,
+          0.75
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_intake_vanes",
+      "geometry": "geo_detail_left_intake_vanes",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.48,
+          -0.093,
+          0.79
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_mount",
+      "geometry": "geo_detail_left_engine_mount",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -0.83
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_bell",
+      "geometry": "geo_detail_left_engine_bell",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -1.14
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_inner",
+      "geometry": "geo_detail_left_engine_inner",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -1.26
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_lip",
+      "geometry": "geo_detail_left_engine_lip",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -1.367
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_copper_ring",
+      "geometry": "geo_detail_left_engine_copper_ring",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -1.115
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_heat_bands",
+      "geometry": "geo_detail_left_engine_heat_bands",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -1.13
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_core",
+      "geometry": "geo_detail_left_engine_core",
+      "material": "detail-ion",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.45,
+          -0.045,
+          -1.224
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_engine_gusset",
+      "geometry": "geo_detail_left_engine_gusset",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_fuel_line",
+      "geometry": "geo_detail_left_fuel_line",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_return_hose",
+      "geometry": "geo_detail_left_return_hose",
+      "material": "detail-hose",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_hydraulic_cylinder",
+      "geometry": "geo_detail_left_hydraulic_cylinder",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_landing_pivot",
+      "geometry": "geo_detail_left_landing_pivot",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.4,
+          -0.22,
+          0.4
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_undercarriage_strut",
+      "geometry": "geo_detail_left_undercarriage_strut",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_left_landing_skid",
+      "geometry": "geo_detail_left_landing_skid",
+      "material": "detail-seal",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          -0.55,
+          -0.4,
+          0.43
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_wing_structure",
+      "geometry": "geo_detail_right_wing_structure",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.62,
+          -0.095,
+          -0.31
+        ],
+        "rotation": [
+          0,
+          16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_wing_forward_plate",
+      "geometry": "geo_detail_right_wing_forward_plate",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.62,
+          -0.013,
+          -0.02
+        ],
+        "rotation": [
+          0,
+          16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_wing_aft_plate",
+      "geometry": "geo_detail_right_wing_aft_plate",
+      "material": "detail-ceramic",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.7,
+          -0.009,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_wing_root_shoulder",
+      "geometry": "geo_detail_right_wing_root_shoulder",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.41,
+          0.055,
+          -0.26
+        ],
+        "rotation": [
+          0,
+          9,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_leading_edge",
+      "geometry": "geo_detail_right_leading_edge",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_tip_nacelle",
+      "geometry": "geo_detail_right_tip_nacelle",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          1.16,
+          -0.075,
+          -0.3
+        ],
+        "rotation": [
+          0,
+          12,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_tip_marker",
+      "geometry": "geo_detail_right_tip_marker",
+      "material": "detail-amber",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          1.18,
+          -0.033,
+          -0.18
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_radiator_base",
+      "geometry": "geo_detail_right_radiator_base",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.72,
+          0.025,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_radiator_heat_sink",
+      "geometry": "geo_detail_right_radiator_heat_sink",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.72,
+          0.045,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_radiator_fins",
+      "geometry": "geo_detail_right_radiator_fins",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.72,
+          0.087,
+          -0.54
+        ],
+        "rotation": [
+          0,
+          16,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_radiator_manifold",
+      "geometry": "geo_detail_right_radiator_manifold",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_dorsal_service_panel",
+      "geometry": "geo_detail_right_dorsal_service_panel",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.255,
+          0.216,
+          0.66
+        ],
+        "rotation": [
+          0,
+          -5,
+          17
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_service_recess",
+      "geometry": "geo_detail_right_service_recess",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.259,
+          0.237,
+          0.59
+        ],
+        "rotation": [
+          0,
+          -5,
+          17
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_service_rails",
+      "geometry": "geo_detail_right_service_rails",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.259,
+          0.26,
+          0.59
+        ],
+        "rotation": [
+          0,
+          -5,
+          17
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_intake_housing",
+      "geometry": "geo_detail_right_intake_housing",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.46,
+          -0.105,
+          0.62
+        ],
+        "rotation": [
+          0,
+          8,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_intake_dark",
+      "geometry": "geo_detail_right_intake_dark",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.48,
+          -0.093,
+          0.75
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_intake_vanes",
+      "geometry": "geo_detail_right_intake_vanes",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.48,
+          -0.093,
+          0.79
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_mount",
+      "geometry": "geo_detail_right_engine_mount",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -0.83
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_bell",
+      "geometry": "geo_detail_right_engine_bell",
+      "material": "detail-ivory-armor",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -1.14
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_inner",
+      "geometry": "geo_detail_right_engine_inner",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -1.26
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_lip",
+      "geometry": "geo_detail_right_engine_lip",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -1.367
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_copper_ring",
+      "geometry": "geo_detail_right_engine_copper_ring",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -1.115
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_heat_bands",
+      "geometry": "geo_detail_right_engine_heat_bands",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -1.13
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_core",
+      "geometry": "geo_detail_right_engine_core",
+      "material": "detail-ion",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.45,
+          -0.045,
+          -1.224
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_engine_gusset",
+      "geometry": "geo_detail_right_engine_gusset",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_fuel_line",
+      "geometry": "geo_detail_right_fuel_line",
+      "material": "detail-copper",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_return_hose",
+      "geometry": "geo_detail_right_return_hose",
+      "material": "detail-hose",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_hydraulic_cylinder",
+      "geometry": "geo_detail_right_hydraulic_cylinder",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_landing_pivot",
+      "geometry": "geo_detail_right_landing_pivot",
+      "material": "detail-graphite",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.4,
+          -0.22,
+          0.4
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_undercarriage_strut",
+      "geometry": "geo_detail_right_undercarriage_strut",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_right_landing_skid",
+      "geometry": "geo_detail_right_landing_skid",
+      "material": "detail-seal",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0.55,
+          -0.4,
+          0.43
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_ventral_sensor_keel",
+      "geometry": "geo_detail_ventral_sensor_keel",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          -0.253,
+          0.22
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_ventral_blue_strip",
+      "geometry": "geo_detail_ventral_blue_strip",
+      "material": "detail-ion",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          -0.326,
+          0.22
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_aft_antenna_pylon",
+      "geometry": "geo_detail_aft_antenna_pylon",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_aft_antenna_cross",
+      "geometry": "geo_detail_aft_antenna_cross",
+      "material": "detail-titanium",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "detail_aft_antenna_light",
+      "geometry": "geo_detail_aft_antenna_light",
+      "material": "detail-amber",
+      "parent": "detail_keel",
+      "transform": {
+        "position": [
+          0,
+          0.48,
+          -1.19
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "comparison",
+      "shots": [
+        {
+          "id": "control_forequarter",
+          "start_tick": 0,
+          "end_tick": 96000,
+          "position": [
+            2.0664,
+            1.107,
+            2.911
+          ],
+          "target": [
+            0,
+            0.035,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 39,
+            "near": 0.04,
+            "far": 12,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 0,
+                "value": [
+                  2.0664,
+                  1.107,
+                  2.911
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 96000,
+                "value": [
+                  1.353,
+                  1.2956,
+                  3.0504
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "control_aftquarter",
+          "start_tick": 96000,
+          "end_tick": 192000,
+          "position": [
+            -1.845,
+            0.861,
+            -2.747
+          ],
+          "target": [
+            0,
+            0.035,
+            -0.12
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 39,
+            "near": 0.04,
+            "far": 12,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 96000,
+                "value": [
+                  -1.845,
+                  0.861,
+                  -2.747
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 192000,
+                "value": [
+                  -1.23,
+                  1.1644,
+                  -2.7634
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "detail_forequarter",
+          "start_tick": 192000,
+          "end_tick": 288000,
+          "position": [
+            50.0664,
+            1.107,
+            2.911
+          ],
+          "target": [
+            48,
+            0.035,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 39,
+            "near": 0.04,
+            "far": 12,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 192000,
+                "value": [
+                  50.0664,
+                  1.107,
+                  2.911
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 288000,
+                "value": [
+                  49.353,
+                  1.2956,
+                  3.0504
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        },
+        {
+          "id": "detail_aftquarter",
+          "start_tick": 288000,
+          "end_tick": 384000,
+          "position": [
+            46.155,
+            0.861,
+            -2.747
+          ],
+          "target": [
+            48,
+            0.035,
+            -0.12
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "projection": {
+            "fov_degrees": 39,
+            "near": 0.04,
+            "far": 12,
+            "aspect": 1.7777777777777777
+          },
+          "position_track": {
+            "channel": "transform.position",
+            "value_type": "vec3",
+            "keys": [
+              {
+                "tick": 288000,
+                "value": [
+                  46.155,
+                  0.861,
+                  -2.747
+                ],
+                "interpolation": "smoothstep"
+              },
+              {
+                "tick": 384000,
+                "value": [
+                  46.77,
+                  1.1644,
+                  -2.7634
+                ],
+                "interpolation": "smoothstep"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "cuts": [
+    96000,
+    192000,
+    288000
+  ],
+  "cues": [],
+  "provenance": {
+    "authored": "Hero detail comparison for umbra",
+    "clean_room": "Original editable procedural modeling, using the existing nodewerk geometry operators and the prior study control."
+  }
+}

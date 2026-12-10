@@ -24,9 +24,15 @@ We standardize on **C++20** for `nodewerk-studio`, `nodewerkc`, and `nodewerk-pl
 
 ### 2. Toolchain Comparison & Selection: `clang-cl` + `lld-link` vs `MSVC` + `LTCG`
 
-We configure and maintain identical CMake/Ninja toolchain presets for **LLVM `clang-cl` 18.1.8 + `lld-link` 18.1.8** (ThinLTO `-flto=thin`, `/O1 /Os /Gw /Gy /GF /OPT:REF /OPT:ICF=4`) and **MSVC `cl.exe` 19.40.33821 + `link.exe` 14.40.33821.0** (`/O1 /Os /GL /Gw /Gy /GF /LTCG /OPT:REF /OPT:ICF=4`) across all three identical C++20 measurement fixtures:
+NW-51 changes the current pins to LLVM 20.1.8 and MSVC 19.44.35230 / link 14.44.35230.0.
+The existing MSVC/LTCG selection is provisional until fresh both-profile qualification.
+The following is historical NW-01 evidence, preserved at
+[the original pre-cutover revision](https://github.com/Bateriusz/nodewerk/tree/ca5a195b440340d4f51a3aa3f96e9880b7eb834f/benchmarks),
+not a measurement of the new pins.
 
-| Fixture | `clang-cl` + `lld-link` Ledger | `MSVC` + `LTCG` Ledger | Identical Import Closure | Current Measurement Status |
+NW-01 configured identical CMake/Ninja toolchain presets for **LLVM `clang-cl` 18.1.8 + `lld-link` 18.1.8** (ThinLTO `-flto=thin`, `/O1 /Os /Gw /Gy /GF /OPT:REF /OPT:ICF=4`) and **MSVC `cl.exe` 19.40.33821 + `link.exe` 14.40.33821.0** (`/O1 /Os /GL /Gw /Gy /GF /LTCG /OPT:REF /OPT:ICF=4`) across all three identical C++20 measurement fixtures:
+
+| Fixture | `clang-cl` + `lld-link` Ledger | `MSVC` + `LTCG` Ledger | Identical Import Closure | Historical NW-01 Measurement Status |
 | :--- | :--- | :--- | :---: | :--- |
 | `empty_player` | `empty-player-clang-cl-release.json` | `empty-player-msvc-ltcg-release.json` | Yes (`kernel32.dll`; no CRT DLL) | Verified: 155648 B clang-cl / 153088 B MSVC |
 | `clear_present` | `clear-present-clang-cl-release.json` | `clear-present-msvc-ltcg-release.json` | Yes (`kernel32.dll`, `user32.dll`, `d3d12.dll`, `dxgi.dll`; no CRT DLL) | Verified: 172544 B clang-cl / 168960 B MSVC |
@@ -37,7 +43,11 @@ We configure and maintain identical CMake/Ninja toolchain presets for **LLVM `cl
 2. It provides aggressive ThinLTO dead-stripping and identical-code folding (`/OPT:REF /OPT:ICF=4`) while preserving full CodeView PDB debugging compatibility and identical inbox Windows 11 import closure (`kernel32.dll`, `user32.dll`, `d3d12.dll`, `dxgi.dll`) with no CRT DLL dependency.
 3. Both toolchains are actively version-checked at CMake configure time in [`cmake/ToolchainManifest.cmake`](../../cmake/ToolchainManifest.cmake), and `tools/size_ledger.py` records and compares the exact PE byte ledgers when executed on a Windows 11 x64 toolchain host without ever claiming unmeasured byte counts.
 
-**The default is not a hardcoded winner.** `tools/size_ledger.py` selects the smaller aggregate distributed footprint among toolchains whose CodeView/PDB and two-clean-directory reproducibility evidence are both verified and whose three fixture byte counts are recorded. Selection is applied when measurements are recorded and is reconciled again by `generate_size_comparison_report`, so a measured MSVC/LTCG win updates `selected_toolchain`, its executable/linker metadata, and the per-fixture `status` fields instead of failing the comparison. The measured comparison selected MSVC/LTCG: 494080 B aggregate versus 503808 B for clang-cl/lld-link.
+**Current selection is authored, not mutated by a measurement.** The recorder
+updates measurement evidence, and the report refuses a contrary measured winner
+until an explicit reviewed disposition. Both toolchains must qualify for a complete
+comparison. The historical comparison selected MSVC/LTCG: 494080 B aggregate versus
+503808 B for clang-cl/lld-link.
 
 Full-mode verification builds **both** toolchains twice in independent clean directories (`build/repro-clean-a`/`b` for clang-cl and `build/msvc-release-ltcg-clean-a`/`b` for MSVC/LTCG) and records a separate reproducibility report for each (`benchmarks/reproducibility/release-build-reproducibility.json` and `benchmarks/reproducibility/msvc-ltcg-release-reproducibility.json`). It executes the identical clear/present and compute fixtures from **both** toolchains' clean builds before either can be selected; build hashes and PDB evidence alone are insufficient. It also compiles the `dev` profile with `/DEBUG:FULL` for each toolchain and verifies that every fixture PE contains an `RSDS` CodeView record resolving to an MSF PDB before either toolchain may be marked `verified`. A toolchain with byte measurements but missing reproducibility, execution, or CodeView/PDB evidence remains explicitly `unverified`.
 

@@ -18,6 +18,8 @@ The original NW-01…NW-12 decomposition also became part of the showcase experi
 
 See [`docs/README.md`](docs/README.md) for the full NW-01 Architecture Decision Records, dependency inventory, capability and toolchain manifests, size ledgers, and verification entry points.
 
+A complete Studio film and its procedural score can be [exported to one standalone Windows EXE](docs/whole-film-export.md) with the standard `nodewerkc export` command.
+
 ## NW-03 Compiler-to-Player Contract
 
 `nodewerkc` validates a typed graph, lowers reachable `ShaderExpr` DAGs to fused
@@ -245,3 +247,21 @@ See [`docs/nw09-temporal-state.md`](docs/nw09-temporal-state.md) and
 [ADR-0008](docs/architecture/0008-nw09-temporal-state.md). Windows D3D12
 execution/synchronization on representative Ada and Blackwell hardware remains
 separate physical evidence and `pending_unverified` until captured.
+
+### CI, playable artifacts and physical handoffs
+
+[Product CI and artifact delivery](docs/architecture/0011-product-ci.md) documents
+the exact-source integration verdict, downloadable production player, manual
+build-only hardware packages, and separately authorized physical execution.
+Before changing CI, read the [CI design contract](docs/ci/design-contract.md) and
+complete the [contributor preflight checklist](docs/ci/preflight.md).
+
+## NW-15 Original Procedural Films
+
+See [Latchkey Protocol and Umbra Relay](docs/nw15/README.md) for editable scene/score
+sources, separate Windows artifact roles, capture instructions and the NW-16
+production gap report.
+
+Native production scalability: [architecture decision](docs/architecture/0012-production-scale.md),
+[resource and compatibility register](docs/scalability/limit-register-v1.md),
+[short NW-15 studies and host measurements](docs/scalability/host-observations.md).

@@ -9,6 +9,7 @@ re-exported. These images are offline visual previews, not desktop/GPU evidence.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import binascii
 from hashlib import sha256
 import json
@@ -77,7 +78,7 @@ def embedded_identity(executable: bytes) -> tuple[bytes, bytes, dict[str, Any]]:
     return package_bytes, manifest_bytes, identity
 
 
-def build_capture(release: Path, template: Path, output: Path, build_root: Path) -> None:
+def build_capture(release: Path, template: Path, output: Path, build_root: Path, *, controlled_ci: bool = False) -> None:
     if os.name != "nt":
         raise RuntimeError("capture player linking requires the pinned Windows toolchain")
     configuration = export._template_build_configuration(template)
@@ -93,12 +94,24 @@ def build_capture(release: Path, template: Path, output: Path, build_root: Path)
         package_sha256=identity["package_sha256"],
         manifest_sha256=manifest["manifest_sha256"], manifest=manifest,
         memory_budget_bytes=int(manifest["link_metadata"]["memory_budget_bytes"]),
-        width=identity["width"], height=identity["height"],
+        width=identity["width"], height=identity["height"], nw12a_fixed_probe=True,
     )
-    player = export._build_specialized_player(
-        template, source, manifest, nwp.COMMON_PROFILE_ID,
-        build_root_override=build_root, frozen_embedded_specialization=False,
-    )
+    if controlled_ci:
+        from audio_demo import _template_snapshot
+        stock = export._cmake_build_root_from_template(template.resolve(strict=True)).resolve(strict=True)
+        if (os.path.lexists(build_root) or build_root.resolve() != build_root.absolute()
+                or build_root.absolute().is_relative_to(stock) or stock.is_relative_to(build_root.absolute())):
+            raise ValueError("NW12A diagnostic specialized root must be fresh and disjoint")
+        baseline = _template_snapshot(template)
+    try:
+        with export.bounded_ci_native_build() if controlled_ci else nullcontext():
+            player = export._build_specialized_player(
+                template, source, manifest, nwp.COMMON_PROFILE_ID,
+                build_root_override=build_root, frozen_embedded_specialization=False,
+            )
+    finally:
+        if controlled_ci and _template_snapshot(template) != baseline:
+            raise RuntimeError("NW12A diagnostic modified its read-only template or tools")
     diagnostic = export.embed_package(player, package_bytes, manifest_bytes)
     actual_package, actual_manifest, actual_identity = embedded_identity(diagnostic)
     if (actual_package, actual_manifest, actual_identity) != (package_bytes, manifest_bytes, identity):
@@ -220,7 +233,7 @@ def _runtime_environment() -> dict[str, str]:
     return environment
 
 
-def capture_bundle(bundle: Path, release: Path, output: Path) -> None:
+def capture_bundle(bundle: Path, release: Path, output: Path, *, invoke=None) -> None:
     output.mkdir(parents=True, exist_ok=False)
     report: dict[str, Any] = {
         "format": "nodewerk-demo-visual-preview", "version": 1, "status": "failed",
@@ -248,8 +261,10 @@ def capture_bundle(bundle: Path, release: Path, output: Path) -> None:
                        "--tick", "0", "--capture-dir", str(raw.resolve())]
             for tick in CAPTURE_TICKS:
                 command.extend(("--capture-tick", str(tick)))
-            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                                    errors="replace", check=False, timeout=600, env=_runtime_environment())
+            result = (invoke("diagnostic", command, timeout=600, tick=0, environment=_runtime_environment())
+                      if invoke else subprocess.run(
+                          command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          check=False, timeout=600, env=_runtime_environment()))
             (output / "capture.log").write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
             if result.returncode != 0:
                 raise RuntimeError(f"native diagnostic capture exited {result.returncode}; see capture.log")
@@ -294,13 +309,15 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--player-template", type=Path, required=True)
     build.add_argument("--output", type=Path, required=True)
     build.add_argument("--build-root", type=Path, required=True)
+    build.add_argument("--controlled-ci", action="store_true")
     capture = commands.add_parser("capture", help="capture and validate offline previews on Windows")
     capture.add_argument("--bundle", type=Path, required=True)
     capture.add_argument("--release", type=Path, required=True)
     capture.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "build":
-        build_capture(args.release, args.player_template, args.output, args.build_root)
+        build_capture(args.release, args.player_template, args.output, args.build_root,
+                      controlled_ci=args.controlled_ci)
     else:
         capture_bundle(args.bundle, args.release, args.output)
     return 0

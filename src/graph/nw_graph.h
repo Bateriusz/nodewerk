@@ -40,11 +40,19 @@ enum class LogicalType {
     TextureRecipe,
     BufferRecipe,
     MeshRecipe,
+    GeometryRecipe,
     Material,
     SceneTable,
     Camera,
     Light,
     RenderImage,
+    ViewDepth,
+    FilmClock,
+    FilmClips,
+    FilmTitles,
+    FilmScore,
+    FilmCoda,
+    FilmComposition,
 };
 
 std::string_view ToString(LogicalType type) noexcept;
@@ -196,6 +204,19 @@ struct CompilerSettings {
     std::string shader_model = "6_0";
     std::string frequency_policy = "strict";
     std::string shader_blob_policy = "stable";
+    // Authored raster override; omission must retain historical digests.
+    std::optional<std::uint32_t> output_width;
+    std::optional<std::uint32_t> output_height;
+    // Optional authored NW-06 declarations; absence preserves old identities.
+    std::optional<std::uint32_t> nw06_ticks_per_second;
+    std::optional<std::uint32_t> nw06_output_width;
+    std::optional<std::uint32_t> nw06_output_height;
+    std::optional<std::uint32_t> nw06_frames_in_flight;
+    std::optional<std::uint32_t> nw06_frame_step_numerator;
+    std::optional<std::uint32_t> nw06_frame_step_denominator;
+    // Independent presentation axes; an omitted axis retains the NW-07 default.
+    std::optional<std::uint32_t> nw07_output_width;
+    std::optional<std::uint32_t> nw07_output_height;
     QuantizationPolicy quantization;
 };
 

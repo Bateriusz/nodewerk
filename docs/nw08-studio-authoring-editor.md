@@ -54,6 +54,40 @@ Changing layout or selection leaves the canonical semantic digest unchanged.
 Under identical release inputs, editor additions do not change the pinned
 NW-07 build-input digest or the release distribution byte size.
 
+## Retime existing film keys (NW-16)
+
+Open a **scratch copy** of a production `.nwgraph`, then choose **Edit > Retime
+Film Keys…**. If the graph contains several film nodes, select the intended
+`nw.shader.film` node in the graph or inspector first. Use Ctrl or Shift to
+select exact rows (object ID, position/rotation channel, and action tick),
+enter a signed integer offset such as `+2000`, and choose **Retime Selection**.
+One **Edit > Undo** restores the whole operation; **Redo** reapplies it. Use
+**File > Save As…** to keep the edited graph separate. This does not rewrite
+the companion `.scene.json`, score, or production recipe. Reimporting the
+original recipe will therefore regenerate its original timing.
+
+The offset is on the scene's existing 48,000 Hz action timeline, not a
+presentation-time slip or a soundtrack offset. Destination ticks must be in
+`0..duration_ticks`. Each selected position or rotation key keeps its value
+and interpolation. Within a track, a destination may occupy a selected key's
+vacated tick but may not overwrite a stationary key. Distinct objects and
+channels may share a tick. Previously authored duplicate-tick identities are
+not selectable. Invalid, stale or colliding groups leave the scene, preview
+snapshot and Undo/Redo history untouched; zero is a validated no-op. No scale,
+light, camera, cut, cue or audio key is selected by this operation.
+
+| NW-15 production case | Previously | With NW-16 | Verification |
+| :--- | :--- | :--- | :--- |
+| Latchkey `brass_hinge`, coordinated actions ([gap report](nw15/production-gap-report.md), rank 1) | Locate and adjust two key ticks in scene JSON, then regenerate the graph. To undo, find and restore both ticks. | Select both `protagonist_left_boot`/`protagonist_right_boot` rotation keys at `986400`; apply `+2000` in one transaction. One Undo restores both. | The `heel-contact` cue remains at `996960`, but the evaluated local X rotations at that action tick change: left `8.218963° → 7.963540°`, right `13.722370° → 9.380175°`. Both boots' and the root's later exact world poses at `1015200` stay unchanged, as do the hinged leaf, cuts and score. |
+| Coordinated poses across tracks | Edit object position and rotation tracks individually. | Apply one validated offset across the selected tracks. | Mixed-track transaction and negative cases, save/reopen, seek and shared package export in `tests/test_nw08_film_retime.py`; actual widget operation and Undo in the existing Windows GUI integration receipt (`gui_window_interaction.film_retime`). |
+
+This is an authoring workflow over existing rigid-transform and action-time
+semantics. No operator, wire format, renderer or runtime change is needed. It
+is not skeletal animation/IK, fracture physics, a curve editor for time warp,
+sound editing, a material improvement, or an RTX/DLSS change. Those require
+separate production cases. Physical validation remains deferred until NW-19;
+the widget and deterministic export checks do not claim new hardware results.
+
 ## Incremental invalidation
 
 The editor mirrors the NW-02 dependency contract:
@@ -255,3 +289,42 @@ package-host real-preview evidence.
 Outstanding NW-07 hardware captures remain `pending_unverified`. They are not
 an implementation prerequisite for the editor and are never relabeled as
 verified by NW-08 contract tests.
+
+### Editing the source of a whole-film clip
+
+The version 1 `nw.film.clip@1.0.0` operator selects **one** visual source
+through its existing `production` parameter:
+
+| Sibling filename | Source of truth |
+| --- | --- |
+| `lens.nwgraph` | The saved UTF-8 Studio graph itself; its geometry operators and film node's scene/render settings are lowered directly. |
+| `lens.production.json` | The historical import: read the production, geometry and scene JSONs. An adjacent `lens.nwgraph`, if present, is not an input. |
+
+There is no discovery, fallback, or change of meaning based on which files
+happen to exist. For a graph-authored film, set the parent's clip parameter to
+the child filename once, then use **File → Open…** on that child to edit it.
+Use **File → Save As…** to save back to the **same filename**. Reopen, preview
+or export the parent. A second Studio session can keep the parent open; its
+next preview checks the bytes of its dependencies before reusing a package.
+An **unsaved** edit in the child session is not an export input. Saving under
+another name creates a separate graph; explicitly relink the parent to use it.
+
+The child must be a regular, non-symlink sibling with a portable filename
+(no paths). Its supported closure is one Common, stateless production film:
+geometry feeds one `nw.shader.film`, one `nw.render.film`, then one Present;
+all nodes must belong to that path. Its authored canvas must match the
+composition clock. Nested compositions, history/particles, extra render
+paths, and unresolved sources are rejected rather than silently flattened.
+The parent's ordered cuts, score (including score controller blocks, if used),
+titles, and output-profile selection remain authoritative. No child audio
+or private/captured media is imported. A direct clip's receipt entry is
+`source_sha256.graph`, the SHA-256 of the exact selected graph bytes. The parent
+semantic digest identifies the top-level graph; the package fingerprint also
+includes the consumed child identities. Legacy clip receipt keys are unchanged.
+
+Try the [minimal editable sequence](../fixtures/nw08/linked-film/sequence.nwgraph).
+Open its sibling `lens.nwgraph`, change the film scene's camera vertical FOV
+from 47 to 39, and save it under the same name. Export the unchanged
+`sequence.nwgraph` using ordinary `nodewerkc export sequence.nwgraph lens.nwp`.
+The camera value in the native scene table changes, while the sole 0–12,000
+sample cue and the procedural tone remain unchanged.

@@ -1,0 +1,573 @@
+"""Portable cached inverse and exact independent whole-film qualification."""
+from dataclasses import replace
+from decimal import localcontext
+import json
+from itertools import product
+import math
+from fractions import Fraction
+from pathlib import Path
+import struct
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "ci")]
+import film_scene_table as table
+import film_wire_transform as wire
+import nodewerkc
+import nw13_render
+import nw08_editor
+import nw13_scene as scene
+import nw20_composition
+import nw20_whole_film as whole
+import nwp_package
+import release_sample_delivery as delivery
+import release_samples as rs
+from test_nw20_cube_delivery import pe
+from test_nw29_whole_film import portable_dxc
+
+
+# Archived NW-27 exact Linux/Windows literals in cached [row=1,column=2].
+WITNESSES = (
+    ((-.80071, -.8, 49.33741), (0, 5, 46), (15.21977, 6.05308, 11.60092),
+     (-1.1329733617870904e-18, 2.2659467235741807e-18)),
+    ((354.97577, -.8, -52.17068), (0, 33, 34), (14.25748, 5.13074, 9.71455),
+     (0.0, -6.194883406814264e-18)),
+)
+
+
+# Exact time-zero controlled TRS from the two hosted NW-27 tracked rows.
+# The alternative cos(Z) values are the neighboring binary64 results that
+# independently replay the complete observed Windows/Linux cache matrix.
+TRACKED_WITNESSES = (
+    ((-.005311, 0., -.007966), 0.9999999903349225, 0.9999999903349226,
+     (0.0, 1.6543612251060553e-24)),
+    ((-.005311, 0., -.020358), 0.9999999368759355, 0.9999999368759354,
+     (-1.3234889800848443e-23, 0.0)),
+)
+IDENTITY_BYTES = struct.pack("<16f", *(float(i % 5 == 0) for i in range(16)))
+
+
+def tracked_identity_only(data):
+    """Expected writer delta in tests, not used by any native/ZIP reader."""
+    expected = bytearray(data)
+    h = table.HEADER.unpack_from(data)
+    for i in range(h[2]):
+        offset = h[7] + i*table.OBJECT.size
+        o = table.OBJECT.unpack_from(data,offset)
+        if o[13] or o[15] or o[17]:
+            expected[offset+76:offset+140] = IDENTITY_BYTES
+    return bytes(expected)
+
+
+def encoded(matrix):
+    return struct.pack("<16f", *(v for row in wire._pack_matrix(matrix) for v in row))
+
+
+def decoded_affine(values):
+    return tuple(tuple(values[r*4:r*4+4]) for r in range(4))
+
+
+def assert_inverse(forward, inverse):
+    for a, b in ((forward, inverse), (inverse, forward)):
+        m = scene.multiply_matrix(a,b)
+        # Float32 storage error scales with the operands, especially when
+        # a long translation cancels. This checks inverse algebra only; the
+        # separate archive comparison is still exact and rejects 1e-18 drift.
+        for r in range(4):
+            for c in range(4):
+                magnitude = sum(abs(a[r][k]*b[k][c]) for k in range(4))
+                assert abs(m[r][c] - (r == c)) <= 8*2.0**-24*magnitude + 1e-14
+
+
+@pytest.mark.parametrize("position,rotation,scale,legacy", WITNESSES, ids=("south", "north"))
+def test_archived_zero_roll_is_structural(position, rotation, scale, legacy):
+    assert struct.pack("<f", legacy[0]) != struct.pack("<f", legacy[1])
+    inverse = wire.inverse_local(position, rotation, scale)
+    assert inverse[1][2] == 0
+    assert encoded(inverse)[24:28] == bytes(4)
+    assert_inverse(scene.transform_matrix(position, rotation, scale),
+                   decoded_affine(struct.unpack("<16f", encoded(inverse))))
+
+
+def test_portable_affine_reflection_phase_and_not_snapped():
+    p, r, s = ((-.42, 4.23, .79), (-63.7, 404.3, 92.4), (-1.2, 1.7, .33))
+    packed = encoded(wire.inverse_local(p,r,s))
+    assert_inverse(scene.transform_matrix(p,r,s),decoded_affine(struct.unpack("<16f", packed)))
+    with localcontext() as ctx:
+        ctx.prec = 12  # Caller precision cannot change a package.
+        assert encoded(wire.inverse_local(p,r,s)) == packed
+    assert encoded(wire.inverse_local(p,(-270,540,720),s)) == encoded(wire.inverse_local(p,(90,180,0),s))
+    assert struct.unpack_from("<f",encoded(wire.inverse_local(p,(1e-18,0,0),s)),24)[0] > 0
+    with pytest.raises(ValueError,match="singular"):
+        wire.inverse_local(p,r,(1.0,0.,1.0))
+
+
+def test_cache_contracts_static_ancestors_but_stops_at_animation(monkeypatch):
+    rx = scene.TypedTrack("transform.rotation","vec3",(
+        scene.TrackKey(0,(6,17,50)), scene.TrackKey(60,(9,58,40))))
+    top = scene.SceneObject("top","geom","mat",None,position=(.7,.3,.2),
+                            rotation=(0,5,46),scale=(.75,1.3,2.4))
+    shared = scene.SceneObject("shared","geom","mat","top",position=(1.2,-.1,.4),
+                               rotation=(0,33,34),scale=(-1.5,2,.75))
+    moving = scene.SceneObject("moving","geom","mat","shared",tracks={"transform.rotation":rx})
+    anchor = scene.SceneObject("anchor","geom","mat","moving",position=(.7,.3,.2),
+                               rotation=(0,5,46),scale=(.75,1.3,2.4))
+    child = scene.SceneObject("child","geom","mat","anchor",position=(1.2,-.1,.4),
+                              rotation=(-34,56,89),scale=(-1.5,2,.75))
+    peer = scene.SceneObject("peer","geom","mat","shared",position=(.3,.1,-.4),
+                             rotation=(0,13,24),scale=(.8,1.1,1.25))
+    # Deliberately put the deepest records first; do not rely on file order.
+    objects = {o.id:o for o in (child,peer,anchor,moving,shared,top)}
+    ids = {n:i for i,n in enumerate(objects)}
+    src = SimpleNamespace(objects=objects)
+    args = (list(objects.values()),ids,{"mat":0},{"geom":0},src)
+    before, old_keys, _ = table._object_records(*args)
+    inverted=[]
+    def record_legacy(matrix):
+        inverted.append(matrix)
+        return nw13_render_inverse(matrix)
+    monkeypatch.setattr(nw13_render,"invert_matrix",record_legacy)
+    rows, curves, _ = table._object_records(*args,portable=True)
+    by_id = dict(zip(objects,table.OBJECT.iter_unpack(rows)))
+    assert set(wire.cached(src))=={"peer"}
+    # Anchor and top have equal source transforms. The static child below
+    # moving uses the analytic local inverse; only top is inverted here.
+    assert inverted==[top.local_matrix(0),shared.local_matrix(0),child.local_matrix(0)]
+    for name in objects:
+        i=ids[name]*table.OBJECT.size
+        if name=="moving":
+            assert rows[i:i+76]==before[i:i+76]
+            assert rows[i+76:i+140]==IDENTITY_BYTES
+        elif name!="peer":
+            assert rows[i:i+table.OBJECT.size]==before[i:i+table.OBJECT.size]
+    assert curves==old_keys
+    assert by_id["moving"][0]==ids["shared"] and by_id["shared"][18]==table.NONE
+    assert by_id["child"][0]==ids["anchor"] and by_id["child"][18]==ids["moving"]
+    assert by_id["anchor"][18]==ids["moving"] and by_id["peer"][18]==table.NONE
+    assert by_id["moving"][15] == 2 and list(table.KEY.iter_unpack(curves))[1][:4]==(60,9,58,40)
+    expected=scene.multiply_matrix(top.local_matrix(0),scene.multiply_matrix(shared.local_matrix(0),peer.local_matrix(0)))
+    assert_inverse(expected,decoded_affine(by_id["peer"][19:]))
+
+
+@pytest.mark.parametrize("rotation,linux,windows,residue", TRACKED_WITNESSES,
+                         ids=("dawn", "cloudburst"))
+def test_tracked_unused_cache_is_host_independent(monkeypatch,rotation,linux,windows,residue):
+    angle = math.radians(rotation[2])
+    assert math.nextafter(linux,windows)==windows
+    original_cos = math.cos
+    curve = scene.TypedTrack("transform.rotation","vec3",(
+        scene.TrackKey(0,rotation,"smoothstep"),scene.TrackKey(60,(13.5,0.,32.0),"smoothstep")))
+    parent = scene.SceneObject("parent","geom","mat",None,position=(.7,.3,.2),
+                               rotation=(0,5,46),scale=(.75,1.3,2.4))
+    moving = scene.SceneObject("moving","geom","mat","parent",position=(0.,0.,-0.),
+                               scale=(.99,1.,1.),tracks={"transform.rotation":curve})
+    child = scene.SceneObject("child","geom","mat","moving",position=(1.2,-.1,.4),
+                              rotation=(-34,56,89),scale=(-1.5,2,.75))
+    # Force the writer to resolve a static descendant before its tracked parent.
+    objects = {o.id:o for o in (child,moving,parent)}
+    ids = {n:i for i,n in enumerate(objects)}
+    start = table.OBJECT.size*ids["moving"]
+    all_wires=[]
+    for cos_z, legacy in zip((linux,windows),residue,strict=True):
+        monkeypatch.setattr(scene.math,"cos",lambda a:cos_z if a==angle else original_cos(a))
+        args = (list(objects.values()),ids,{"mat":0},{"geom":0},SimpleNamespace(objects=objects))
+        old,old_keys,_ = table._object_records(*args)
+        assert struct.unpack_from("<f",old,start+84)==(legacy,)
+        new,new_keys,_ = table._object_records(*args,portable=True)
+        assert bytes(new)==bytes(old[:start+76])+IDENTITY_BYTES+bytes(old[start+140:])
+        assert new_keys==old_keys
+        assert table.OBJECT.unpack_from(new)[18]==ids["moving"]
+        assert table.OBJECT.unpack_from(new,start)[0]==ids["parent"]
+        assert table.OBJECT.unpack_from(new,start)[15]==2
+        all_wires.append((new,new_keys))
+    assert all_wires[0]==all_wires[1]
+
+
+# Stable reference for dynamic parent tests, deliberately not the portable encoder.
+nw13_render_inverse = nw13_render.invert_matrix
+
+
+def test_native_fixture_verifier_rejects_archive_static_residue(tmp_path,portable_dxc):
+    target=rs.catalog(ROOT)[rs.FIXTURE]
+    folder=tmp_path/"source"
+    delivery.stage_sources(ROOT,target,folder)
+    author=delivery.composition(folder,rs.FIXTURE,target)
+    out=tmp_path/"producer"
+    assert nodewerkc.main(["export",str(folder/(rs.FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
+    report=json.loads((out/"composition.json").read_bytes())
+    raw=(out/"film.nwp").read_bytes()
+    model=nwp_package.decode_package(raw)
+    actual,=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    header=table.HEADER.unpack_from(actual)
+    assert header[2]==7
+    warm=header[7]+table.OBJECT.size
+    cool=warm+table.OBJECT.size
+    assert struct.unpack_from("<f",actual,warm+100)==(0.0,)
+    assert struct.unpack_from("<f",actual,cool+100)==(0.0,)
+    prior,_=_legacy_table(folder/"orb.nwgraph")
+    for i in (0,3,4,5,6):
+        offset=header[7]+i*table.OBJECT.size
+        if i in (0,5,6):
+            assert actual[offset:offset+76]==prior[offset:offset+76]
+            assert actual[offset+76:offset+140]==IDENTITY_BYTES
+        else:
+            assert actual[offset:offset+table.OBJECT.size]==prior[offset:offset+table.OBJECT.size]
+    # The same Chromatic Transit source consumed on Windows carries genuine animation at
+    # both archived time-zero angles, with different logical parent paths.
+    for i,(rotation,_,_,_) in zip((5,6),TRACKED_WITNESSES,strict=True):
+        row=table.OBJECT.unpack_from(actual,header[7]+i*table.OBJECT.size)
+        assert row[0]==(4 if i==5 else 0) and row[15]==2
+        tick,*v,mode=table.KEY.unpack_from(actual,header[11]+row[14]*table.KEY.size)
+        assert tick==0 and tuple(v)==tuple(map(wire.fp32,rotation)) and mode==2
+    # The animated globe reaches the last, world-static anchor; the attached
+    # bead jumps to the globe. This is the traversal Windows actually builds.
+    assert table.OBJECT.unpack_from(actual,header[7])[0]==4
+    assert table.OBJECT.unpack_from(actual,header[7]+3*table.OBJECT.size)[18]==0
+    image=pe(raw)
+    report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),
+                  delivery_state="whole-film-executable",native_assets_verified=True)
+    assert delivery.describe(rs.FIXTURE,target,author,image,report)["package_sha256"]==rs.sha(raw)
+
+    # Recreate an actual recorded residue in the same lane. The NFS1 shape is
+    # still valid and the payload is otherwise canonical; exact re-lowering
+    # must reject it even with regenerated EXE and package digests.
+    wrong=bytearray(actual)
+    struct.pack_into("<f",wrong,warm+100,WITNESSES[0][3][0])
+    assert table.validate(wrong)
+    model.parameters[:]=[replace(p,value=bytes(wrong)) if p.type=="film_scene_v1" else p for p in model.parameters]
+    other=nwp_package.encode_package(model)
+    forged=pe(other)
+    report.update(package_bytes=len(other),package_sha256=rs.sha(other),
+                  executable_bytes=len(forged),executable_sha256=rs.sha(forged))
+    with pytest.raises(ValueError,match="embedded scene differs"):
+        delivery.describe(rs.FIXTURE,target,author,forged,report)
+
+
+@pytest.mark.parametrize("turn,phase", ((2147483712,192),(360*2**25+90,90)), ids=("sol", "astra"))
+def test_admitted_large_turn_and_parent_cancellation_match_swept_leaves(
+        tmp_path, portable_dxc, turn, phase):
+    source=tmp_path/"source"
+    target=rs.catalog(ROOT)[rs.FIXTURE]
+    delivery.stage_sources(ROOT,target,source)
+    child=source/"orb.nwgraph"
+    edit=nw08_editor.GraphEditorSession.open(child)
+    doc=json.loads(edit.node("film").params["scene"][0])
+    doc["bounds"]["minimum"]=[-40000000,-6,-6]
+    doc["bounds"]["maximum"]=[40000000,6,6]
+    material=doc["objects"][0]["material"]
+    def object_record(name, **kwargs):
+        return dict(id=name,geometry="sphere",material=material,**kwargs)
+    doc["objects"]=[
+        object_record("long",transform=dict(rotation=[0,0,turn],scale=[20,.2,.2])),
+        object_record("far_parent",transform=dict(position=[33554432,0,0])),
+        object_record("near_child",parent="far_parent",transform=dict(position=[-33554431,0,0])),
+    ]
+    assert edit.set_parameter("film","scene",[json.dumps(doc)]).valid
+    edit.save(child)
+    author=delivery.composition(source,rs.FIXTURE,target)
+    out=tmp_path/"stock-export"
+    assert nodewerkc.main(["export",str(source/(rs.FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
+    data=(out/"film.nwp").read_bytes()
+    model=nwp_package.decode_package(data)
+    scene_data,=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    h=table.HEADER.unpack_from(scene_data)
+    objects=[table.OBJECT.unpack_from(scene_data,h[7]+i*table.OBJECT.size) for i in range(3)]
+    branches=list(table.BRANCH.iter_unpack(scene_data[h[10]:h[11]]))
+    assert h[2]==3 and len(branches)==5
+    leaves={row[-1]:row for row in branches if row[-1]!=table.NONE}
+    assert objects[2][0]==1 and objects[2][18]==table.NONE
+    assert objects[2][22]==-1.0  # Packed local inverse applies x-1, not x.
+    assert struct.pack("<16f",*objects[0][19:])==encoded(
+        wire.inverse_local((0,0,0),(0,0,phase),(20,.2,.2)))
+    assert turn%360==phase and wire.fp32(turn)%360!=phase
+    for i in (0,1,2):
+        matrix=decoded_affine(objects[i][19:])
+        forward=nw13_render_inverse(matrix)
+        branch=leaves[i]
+        # Check all associated field corners, not a single midpoint. Field
+        # records are the actual expanded SRV support clipped by the shader.
+        field=table.FIELD.unpack_from(scene_data,h[8]+objects[i][1]*table.FIELD.size)
+        import itertools
+        for corner in itertools.product(*zip(field[:3],field[3:6])):
+            point=scene.transform_point(forward,corner)
+            assert all(branch[j]<=v<=branch[j+4] for j,v in enumerate(point))
+    assert leaves[2][0] > .8 and leaves[2][4] < 1.2
+    # The independent consumer sees the very same strict bytes.
+    report=json.loads((out/"composition.json").read_bytes())
+    image=pe(data)
+    report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),
+                  delivery_state="whole-film-executable",native_assets_verified=True)
+    assert delivery.describe(rs.FIXTURE,target,author,image,report)["package_sha256"]==rs.sha(data)
+
+
+def test_packed_affine_envelope_rounds_outward():
+    matrix=((3.0,.5,0.0,1.0),(0.0,2.0,0.0,-.5),
+            (0.0,0.0,3.0,0.0),(0.0,0.0,0.0,1.0))
+    low,high=wire.static_bounds(((-1.,-1.,-1.),(1.,1.,1.)),matrix)
+    assert Fraction(low[0]) <= Fraction(-19,24) and Fraction(high[0]) >= Fraction(1,24)
+    assert Fraction(low[2]) <= Fraction(-1,3) and Fraction(high[2]) >= Fraction(1,3)
+
+
+def _edited_scene(tmp_path, change):
+    source=tmp_path/"source"
+    target=rs.catalog(ROOT)[rs.FIXTURE]
+    delivery.stage_sources(ROOT,target,source)
+    child=source/"orb.nwgraph"
+    edit=nw08_editor.GraphEditorSession.open(child)
+    doc=json.loads(edit.node("film").params["scene"][0])
+    change(doc,edit)
+    assert edit.set_parameter("film","scene",[json.dumps(doc)]).valid
+    edit.save(child)
+    return source, target
+
+
+def _scene_archive(tmp_path, source, target):
+    author=delivery.composition(source,rs.FIXTURE,target)
+    out=tmp_path/"stock-export"
+    assert nodewerkc.main(["export",str(source/(rs.FIXTURE+".nwgraph")),str(out),"--allow-unpinned-dxc"])==0
+    data=(out/"film.nwp").read_bytes()
+    model=nwp_package.decode_package(data)
+    scene_data,=[p.value for p in model.parameters if p.type=="film_scene_v1"]
+    h=table.HEADER.unpack_from(scene_data)
+    objects=[table.OBJECT.unpack_from(scene_data,h[7]+i*table.OBJECT.size) for i in range(h[2])]
+    branches=list(table.BRANCH.iter_unpack(scene_data[h[10]:h[11]]))
+    leaves={row[-1]:row for row in branches if row[-1]!=table.NONE}
+    fields=[r for r in table.FIELD.iter_unpack(scene_data[h[8]:h[9]])]
+    keys=list(table.KEY.iter_unpack(scene_data[h[11]:h[12]]))
+    report=json.loads((out/"composition.json").read_bytes())
+    image=pe(data)
+    report.update(executable_sha256=rs.sha(image),executable_bytes=len(image),
+                  delivery_state="whole-film-executable",native_assets_verified=True)
+    assert delivery.describe(rs.FIXTURE,target,author,image,report)["package_sha256"]==rs.sha(data)
+    return objects,leaves,fields,keys
+
+
+def _legacy_table(graph_path):
+    document=whole.compiler.load_graph(graph_path)
+    root=whole.compiler._reachable_shader_roots(document)[0]
+    film,_,work=whole.nw13_film.admit_film(document,root)
+    _,recipes,bounds,source,settings,_=film
+    eps=settings["rendering"]["epsilon"]
+    # Reproduce NW-34: portable BVH wire ordering, historical inverse/sweep.
+    source.film_tree=whole.nw13_film._bounds_tree(source,bounds,eps,portable=True)
+    return whole.nw13_film.packed_scene(source,recipes,bounds,eps),work
+
+
+def _embedded_scene(path):
+    archive=nwp_package.decode_package(path.read_bytes())
+    data,=[p.value for p in archive.parameters if p.type=="film_scene_v1"]
+    return data
+
+
+@pytest.mark.parametrize("scale", (1.0,3.7), ids=("unit-exact","nonunit-roundoff"))
+def test_mixed_animated_ancestry_preserves_legacy_bytes(tmp_path,portable_dxc,scale):
+    def edit(doc,_):
+        doc["bounds"]["minimum"]=[-40000000,-6,-6]
+        doc["bounds"]["maximum"]=[40000000,6,6]
+        m=doc["objects"][0]["material"]
+        doc["objects"]=[
+            dict(id="animated",geometry="sphere",material=m,transform=dict(scale=[scale,1,1]),tracks=[
+                dict(channel="transform.position",keys=[dict(tick=0,value=[33554433,0,0]),
+                                                        dict(tick=12000,value=[33554433,1,0])])]),
+            dict(id="attached",geometry="sphere",material=m,parent="animated",
+                 transform=dict(position=[-33554433/scale,0,0])),
+        ]
+    source,target=_edited_scene(tmp_path,edit)
+    objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
+    prior,_=_legacy_table(source/"orb.nwgraph")
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
+    assert keys[0][1] == keys[1][1] == 33554432
+    assert objects[1][18]==0 and objects[0][9]==wire.fp32(scale)
+    if scale==1.:
+        field=fields[objects[1][1]]
+        assert -.1<leaves[1][0]<=field[0] and field[3]<=leaves[1][4]<.1
+
+
+@pytest.mark.parametrize("scale,edge,valid", ((25.,3.125,True),(10.,1.24999999,False)),
+                         ids=("closed-author-boundary","outside-author-boundary"))
+def test_author_scene_declaration_is_not_wire_bvh_admission(tmp_path, portable_dxc, scale, edge, valid):
+    def edit(doc,session):
+        doc["bounds"]["minimum"]=[-edge,-6,-6]
+        doc["bounds"]["maximum"]=[edge,6,6]
+        m=doc["objects"][0]["material"]
+        doc["objects"]=[dict(id="globe",geometry="sphere",material=m,transform=dict(scale=[scale,1,1]))]
+        assert session.set_parameter("sphere","radius",["0.125"]).valid
+    source,target=_edited_scene(tmp_path,edit)
+    if not valid:
+        # The original authored sphere reaches 1.25, even though its rounded
+        # wire inverse would yield an envelope slightly narrower than that.
+        assert .125/wire.fp32(1/scale)<edge
+        with pytest.raises(ValueError,match="world-space extents exceed scene bounds"):
+            whole.nw13_film.admit_film(
+                (g:=whole.compiler.load_graph(source/"orb.nwgraph")),whole.compiler._reachable_shader_roots(g)[0],
+                portable_scene=True)
+        assert nodewerkc.main(["export",str(source/(rs.FIXTURE+".nwgraph")),
+                               str(tmp_path/"must-not-publish"),"--allow-unpinned-dxc"]) != 0
+        assert not (tmp_path/"must-not-publish").exists()
+        return
+    objects,leaves,fields,_=_scene_archive(tmp_path,source,target)
+    assert abs(.125/objects[0][19]) > edge
+    assert leaves[0][4] >= fields[0][3]/objects[0][19]
+    assert leaves[0][0] <= fields[0][0]/objects[0][19]
+
+
+@pytest.mark.parametrize("scale,roll,count,gap,base,budget,shadows,max_units", (
+    ((1e4,1,1),0,2,(0,20,0),(0,0,0),40,False,40),
+    ((1e8,1,1),0,5,(0,100,0),(0,0,0),None,False,100),
+    ((2,.02,1),45,3,(100,0,0),(-100,0,0),60,True,60),
+    ((1e7,1,1),0,1,(0,0,0),(1e28,0,0),None,False,40),
+),ids=("disjoint-diagonal","extreme-diagonal","disjoint-rotated","finite-distant"))
+def test_animated_wire_envelope_preserves_spatial_admission(
+        tmp_path,portable_dxc,scale,roll,count,gap,base,budget,shadows,max_units):
+    def edit(doc,session):
+        x=max(400,abs(base[0])*2,scale[0])
+        y=max(6,count*gap[1]+2)
+        doc["bounds"].update(minimum=[-x,-y,-6],maximum=[x,y,6])
+        m=doc["objects"][0]["material"]
+        def obj(i):
+            p=[a+i*b for a,b in zip(base,gap)]
+            return dict(id=f"moving_{i}",geometry="sphere",material=m,
+                        transform=dict(scale=scale,rotation=[0,0,roll]),tracks=[
+                            dict(channel="transform.position",keys=[dict(tick=0,value=p),
+                            dict(tick=12000,value=[p[0],p[1]+1,p[2]])])])
+        doc["objects"]=[obj(i) for i in range(count)]
+        settings=json.loads(session.node("film").params["production"][0])
+        settings["rendering"]["shadows"]=shadows
+        if budget is not None:
+            settings["rendering"]["resource_budget"]={"max_pixel_iterations":budget}
+        assert session.set_parameter("film","production",[json.dumps(settings)]).valid
+    source,target=_edited_scene(tmp_path,edit)
+    objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
+    prior,_=_legacy_table(source/"orb.nwgraph")
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
+    document=whole.compiler.load_graph(source/"orb.nwgraph")
+    film_root=whole.compiler._reachable_shader_roots(document)[0]
+    _,_,work=whole.nw13_film.admit_film(document,film_root,portable_scene=True)
+    assert work["work_units"]<=max_units
+    if budget is not None:
+        assert work["work_limit"]==budget
+    assert len(leaves)==count and all(math.isfinite(v) for row in leaves.values() for v in row)
+    field=fields[objects[0][1]]
+    # Decode packed positions, rotations and scales and check the inverse
+    # law on the actual field corners, including perturbed sincos outputs
+    # permitted by the shader contract (an arithmetic test, not GPU pixels).
+    for i,rec in enumerate(objects):
+        position=keys[rec[12]][1:4]
+        leaf=leaves[i]
+        for ds,dc in (product((-.0008,.0008),repeat=2) if roll else [(0.,0.)]):
+            theta=wire.fp32(-wire.fp32(math.radians(1.0))*rec[8])
+            sn=wire.fp32(math.sin(theta)+ds)
+            cs=wire.fp32(math.cos(theta)+dc)
+            rows=tuple(tuple(wire.fp32(v/rec[9+j]) for v in r)
+                       for j,r in enumerate(((cs,-sn,0),(sn,cs,0),(0,0,1))))
+            for t in (0.,.5,1.):
+                p=(position[0],position[1]+t,position[2])
+                matrix=tuple((*r,-wire.fp32(sum(wire.fp32(v*b) for v,b in zip(r,p)))) for r in rows)
+                inverse=nw13_render_inverse((*matrix,(0.,0.,0.,1.)))
+                for corner in product(*zip(field[:3],field[3:6])):
+                    world=scene.transform_point(inverse,corner)
+                    assert all(leaf[j]<=v<=leaf[j+4] for j,v in enumerate(world))
+    if count>1:
+        axis=0 if roll else 1
+        assert all(leaves[i][axis+4]+16 < leaves[i+1][axis] for i in range(count-1))
+        assert all(abs(leaf[2])<20 and abs(leaf[6])<20 for leaf in leaves.values())
+
+
+@pytest.mark.parametrize("positions,camera,low_scale,budget,expected", (
+    ((-10,10),0,1e-7,40,33),
+    ((99900,100000,100100),100000,.001,60,35),
+),ids=("astra-near","sol-distant"))
+def test_varying_nonunit_scale_preserves_spatial_admission(
+        tmp_path,portable_dxc,positions,camera,low_scale,budget,expected):
+    def edit(doc,session):
+        doc["bounds"].update(minimum=[camera-400,-6,-6],maximum=[camera+400,6,6])
+        shot=doc["cameras"][0]["shots"][0]
+        shot["position"][0]=camera
+        shot["target"][0]=camera
+        m=doc["objects"][0]["material"]
+        doc["objects"]=[
+            dict(id=f"scaled_{i}",geometry="sphere",material=m,transform=dict(position=[x,0,0]),tracks=[
+                 dict(channel="transform.scale",keys=[dict(tick=0,value=[low_scale,1,1]),
+                                                       dict(tick=12000,value=[1,1,1])])])
+            for i,x in enumerate(positions)]
+        settings=json.loads(session.node("film").params["production"][0])
+        settings["rendering"]["resource_budget"]={"max_pixel_iterations":budget}
+        assert session.set_parameter("film","production",[json.dumps(settings)]).valid
+    source,target=_edited_scene(tmp_path,edit)
+    objects,leaves,fields,keys=_scene_archive(tmp_path,source,target)
+    prior,old_work=_legacy_table(source/"orb.nwgraph")
+    assert _embedded_scene(tmp_path/"stock-export/film.nwp")==tracked_identity_only(prior)
+    assert old_work["work_units"]==expected and old_work["work_limit"]==budget
+    if camera:
+        assert leaves[1][0]==99999.71875 and leaves[1][4]==100000.28125
+    assert all(leaves[i][4]+16<leaves[i+1][0] for i in range(len(objects)-1))
+    # Bound actual decoded diagonal transform at narrow, middle and wide
+    # poses; the verifier above checks identical entire typed package data.
+    for i,rec in enumerate(objects):
+        x=rec[3]
+        f=fields[rec[1]]
+        for k in (0,1,6000,11999,12000):
+            lo,hi=keys[rec[16]:rec[16]+2]
+            alpha=wire.fp32(k/12000)
+            scale=wire.fp32(lo[1]+wire.fp32((hi[1]-lo[1])*alpha))
+            inv=wire.fp32(1/scale)
+            translation=wire.fp32(inv*x)
+            assert all(leaves[i][0] <= (f[j]+translation)/inv <= leaves[i][4] for j in (0,3))
+
+
+def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
+    author=nw20_composition.read(whole.compiler.load_graph(ROOT/"fixtures/whole_film/signal.nwgraph"))
+    clip=author.clips[0]
+    direct=whole.scene_program(clip,0,16,1)[0]
+    monkeypatch.setattr(wire,"inverse_local",lambda *a: pytest.fail("historical path selected portable inverse"))
+    assert whole.scene_program(clip,0,16,1)[0]==direct
+
+
+def test_portable_tripod_rods_follow_animated_parent_with_exact_local_inverse(monkeypatch):
+    graph = whole.compiler.load_graph(ROOT / "samples/theta/tripod_array.nwgraph")
+    film_root = whole.compiler._reachable_shader_roots(graph)[0]
+    film, _, _ = whole.nw13_film.admit_film(graph, film_root, portable_scene=True)
+    objects = film[3].objects
+    ids = {name: i for i, name in enumerate(objects)}
+    geometry = {obj.geometry: 0 for obj in objects.values()}
+    materials = {obj.material: 0 for obj in objects.values()}
+    rods = [f"edge_{group}_{edge}" for group in range(3) for edge in ("01", "02")]
+
+    def rows(y):
+        changed = dict(objects)
+        for name in rods:
+            obj = objects[name]
+            x, orig_y, z = obj.rotation
+            assert x == 19.01280518072315 and orig_y == 0 and abs(z) == 147.93805631718644
+            assert obj.scale == (1, 1, 1) and not obj.tracks
+            changed[name] = replace(obj, rotation=(x, y, z))
+        data, curves, _ = table._object_records(
+            list(changed.values()), ids, materials, geometry, SimpleNamespace(objects=changed), portable=True)
+        for name in rods:
+            parent = ids[objects[name].parent]
+            parent_row = table.OBJECT.unpack_from(data, parent * table.OBJECT.size)
+            first, count = parent_row[14:16]
+            assert count > 1 and parent_row[18] == table.NONE
+            assert struct.pack("<16f", *parent_row[19:]) == IDENTITY_BYTES
+            keys = [table.KEY.unpack_from(curves, (first + i) * table.KEY.size) for i in range(count)]
+            assert keys[0][0] == 0 and keys[-1][0] > 0 and keys[0][1:4] != keys[-1][1:4]
+
+            child_row = table.OBJECT.unpack_from(data, ids[name] * table.OBJECT.size)
+            assert child_row[0] == child_row[18] == parent
+            assert not any(child_row[i] for i in (13, 15, 17))
+            expected = bytes(4) if y == 0 else struct.pack("<f", -math.sin(math.radians(y)))
+            assert struct.pack("<f", child_row[21]) == expected
+        return bytes(data), bytes(curves)
+
+    angle = math.radians(147.93805631718644)
+    host_cos = math.cos
+    def alternate_cos(a):
+        return math.nextafter(host_cos(a), math.inf) if abs(a) == angle else host_cos(a)
+    for y in (0., 1e-14, -1e-14):
+        expected = rows(y)
+        with monkeypatch.context() as alternate:
+            alternate.setattr(math, "cos", alternate_cos)
+            assert rows(y) == expected

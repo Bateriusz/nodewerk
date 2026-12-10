@@ -27,6 +27,10 @@
 #define NW09_FORCE_STATEFUL_PACKAGE_MODEL 0
 #endif
 
+#ifndef NW13_NATIVE_UHD_READER
+#define NW13_NATIVE_UHD_READER 1
+#endif
+
 #ifndef NW_PACKAGE_AUDIO
 #define NW_PACKAGE_AUDIO (!NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL)
 #endif
@@ -87,6 +91,13 @@ inline constexpr std::uint32_t kMaxTextureArraySize = 2048u;
 inline constexpr std::uint32_t kMaxMipLevels = 15u;
 inline constexpr std::uint64_t kMaxBufferBytes = 64ull * 1024ull * 1024ull;
 inline constexpr std::uint32_t kSwapChainBufferCount = 2u;
+
+// Additive raster-state instruction. Existing graphics-pipeline state is unchanged.
+constexpr bool ValidRasterPipelineState(std::uint32_t state) noexcept {
+    return (state & ~0x3fu) == 0u && (state & 3u) <= 1u &&
+           ((state >> 4u) & 3u) != 3u &&
+           ((state & 8u) == 0u || (state & 4u) != 0u);
+}
 
 inline constexpr std::size_t kMaxPackageBytes = 64u * 1024u * 1024u;
 inline constexpr std::size_t kMaxSectionBytes = 16u * 1024u * 1024u;
@@ -159,6 +170,40 @@ struct CapabilityRecord {
 };
 
 std::string ComputeProfileFingerprint(const CapabilityRecord& capability);
+
+inline constexpr std::string_view kRetainedInit = "compute.nw06.retained_init";
+inline constexpr std::string_view kRetainedSurface = "graphics.nw06.retained_surface";
+inline constexpr std::string_view kRetainedOutput = "compute.nw06.retained_output";
+inline constexpr std::string_view kRetainedDrawsType = "retained_draws_v1";
+inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {
+    "init.set_render_targets", "init.set_viewport_scissor", "init.set_indexed_mesh",
+    "init.set_graphics_root_signature", "init.set_graphics_descriptor_table",
+    "init.set_graphics_pipeline", "init.execute_indirect",
+};
+
+inline constexpr bool IsRetainedInitGraphics(std::string_view opcode) noexcept {
+    for (const auto allowed : kRetainedInitGraphics) if (opcode == allowed) return true;
+    return false;
+}
+
+inline constexpr std::uint32_t kMaxRetainedDraws = 80u;
+inline constexpr std::uint32_t kMaxRetainedDrawBytes = 16u + 128u * kMaxRetainedDraws;
+
+enum class RetainedState : std::uint32_t {
+    Opaque = 0x100u,
+    Cutout = 0x101u,
+    Darken = 0x102u,
+    Shadow = 0x103u,
+    Ambient = 0x104u,
+    Light = 0x105u,
+    Postlight = 0x106u,
+};
+
+inline constexpr bool ValidRetainedState(std::uint32_t state) noexcept {
+    return state >= static_cast<std::uint32_t>(RetainedState::Opaque) &&
+           state <= static_cast<std::uint32_t>(RetainedState::Postlight);
+}
+
 
 struct ResourceDescriptor {
     std::uint32_t resource_id = 0;
@@ -255,6 +300,8 @@ struct ShaderRecord {
 // frozen fixtures explicitly force the full model so every translation unit on
 // that fixture boundary uses the same Package ABI as the full decoder.
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
+inline constexpr std::string_view kSampledSceneHistoryType = "nw.feedback.scene_image.v1";
+
 struct HistoryRecord {
     std::uint32_t state_id = 0;
     std::string node_id;
@@ -309,6 +356,22 @@ struct Package {
 #endif
     std::uint32_t flags = 1u;
 };
+
+inline constexpr std::string_view kRasterPartsType = "raster_parts_v2";
+
+struct RasterDrawArguments {
+    std::uint32_t vertex_shader, argument_resource;
+};
+
+// Draw binding projection of immutable part tables. Callers must already
+// have validated the package or authenticated its generated embedded bytes.
+std::optional<std::vector<RasterDrawArguments>> RasterArgumentBindings(const Package& package);
+struct RetainedDrawBinding {
+    std::uint32_t phase, shader, arguments, vertex, index, root, color, depth;
+};
+
+// Draw binding projection from a validated package or its authenticated frozen copy.
+std::optional<std::vector<RetainedDrawBinding>> ReadRetainedDrawBindings(const Package& package);
 
 // Encoding validates the model first.  On failure no package bytes are
 // returned and diagnostics describe every detected defect.

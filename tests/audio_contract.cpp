@@ -41,6 +41,7 @@ int main() {
     Song song{};
     song.duration_ticks = 2000;
     song.count = 1;
+    song.events.resize(1);
     song.events[0] = {100, 300, 440000, 12000};
     std::array<std::int16_t, 1000> complete{}, chunked{};
     CHECK(RenderPcm(song, {}, 0, complete.data(), complete.size()));
