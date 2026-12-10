@@ -56,6 +56,35 @@ These schemas extend the existing NW-02 typed graph contracts. No new graph
 model, runtime graph interpreter, player, package format, per-demo main, or
 GPU-model-based target selector is introduced.
 
+## Source settings and ordinary export
+
+The six typed optional `nw06_*` settings are specified in
+[the graph format](nwgraph-format-v1.md#nw-06-compiler-settings). For a retained
+NW-06 raster route, output resolution follows the existing NW-07 override,
+then an explicitly authored NW-06 width/height pair, then the reachable texture
+dimensions, then the existing NW-05/default resolution fallback. An NW-06 pair
+does not change another renderer's resolution rules. Both effective raster
+axes must be integers from 2 through 8192; the lower bound keeps the fixed
+half-resolution bloom extent nonzero. A 320x180 output can therefore retain a
+256x256 procedural material without using material dimensions as render size.
+
+The route uses 48,000 ticks/second and two frames in flight. Authoring any other
+rate or frame count fails source validation. Passing a contradictory outer
+`ExportSettings.frames_in_flight` also fails before export allocation or shader
+compilation. Numerator and denominator are exact independent unsigned integer
+fields; omission means 1/1 for this route in both the package and Studio.
+Generic Studio graphs retain their prior 800/1 transport default. For example,
+the authored 8008/10 step yields frame index
+`(tick * 10) // 8008` without floating-point rounding.
+
+The ordinary `tools/nodewerkc.py export` command and Studio export action use
+the existing optimizer and specialized NW-06 package route. The canonical
+source helper is used for source validation and canonical identity; it is not
+a new prerequisite for the separate optimized IR export identity. All six
+fields now participate in native canonical encoding, text emission, CLI JSON,
+and the parsed-document schema. Omitted fields leave previous canonical bytes
+unchanged.
+
 ## Initialization and frame partitioning
 
 The optimizer places the texture recipe, torus recipe, instance recipe, and
@@ -191,6 +220,35 @@ layouts, topology, instance/material tables, timeline/event semantics,
 capability requirements, generated link closure, deterministic package and
 manifest identity, and evidence schema. Contract-only success does not imply
 hardware acceptance.
+
+The existing Windows authoring integration also contains one bounded NW-06
+saved-source GUI/CLI export pair. It edits the stock scene to 320x180 with an
+8008/10 frame step, retains the 256x256 material, checks source edit/restoration
+identity and save/reopen, then exports the saved file through the actual GUI
+action layer and a separate ordinary CLI process with the activated pinned DXC
+and real player template. It compares `.nwp` and executable bytes and records
+the source, IR, materialized, artifact, and tool identities. Independent package
+decoding checks the nine shader entries, procedural initialization, vertex and
+index storage, indexed indirect draw, color/depth/bloom/Present sizes, exact
+timeline parameters, and the delivered two-frame schedule.
+Every initialization and post dispatch resolves its shader reference to the
+decoded entry point and checks work dimensions derived from the independent
+source recipe and decoded resource counts. The graphics pipeline binds the
+selected SceneVS/ScenePS pair. Tests re-encode valid containers with exchanged
+post shader IDs or incorrect dispatch work and require rejection; consistently
+renumbering all shader references preserves their semantic bindings.
+
+The aggregate `gui_cli_export_equivalence` check passes in an ordinary run only
+when both the existing NW-07 pair and this NW-06 pair pass. Missing, failed, or
+unverified NW-06 results fail that aggregate. The existing private helper trial
+retains its exact legacy two-export lease and reports a separate legacy scope;
+it does not execute or qualify the new NW-06 case. The addition uses the existing
+authoring job and adds two exports: 18 DXC invocations and four player links
+(preliminary and final for each export). It adds no GPU readback pass or new CI
+job. Portable tests exercise the decoder's rejection predicates with explicitly
+marked development containers; those tests do not establish native Windows or
+hardware acceptance. A genuine ordinary Windows receipt is required for the
+new export pair.
 
 Hardware evidence remains `pending_unverified` until the identical common
 artifact is captured at fixed ticks on representative desktop Ada and Blackwell

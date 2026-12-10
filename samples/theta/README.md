@@ -1,0 +1,99 @@
+# NW-43: Theta editable source study
+
+This draft authors the first 288 source beats (125.217 s) on a single 48 kHz
+clock. Open `theta.nwgraph` in Nodewerk Studio, with the ten editable
+Common scene graphs and JSON peers beside it. The soundtrack is an original
+procedural timing-marker sequence, not a reconstruction of the music.
+
+The saved `wormhole.nwgraph` supplies samples 333914 through 834782. It
+generates two displaced 255-cell face-grid bands, bends and centers the
+actual pair, draws 26 affine instances, then draws a separate flash grid.
+Source material and camera timing use the same sampled clock. The output
+adds the masked Theta layer before subtracting the FR layer, with RGB
+saturation at each step. The masks use fresh editable rectangle shapes.
+The master retains its opening white overlay and resumes Generation 11 at
+local sample 834783.
+
+The height lookup uses periodic wide-truncated Q16 coordinates. The original
+signed overflow result at large coordinates remains unknown. The source
+mapping and other open reference-fidelity items are in `timeline.json`.
+
+## Build the authored graph
+
+From the repository root with the documented pinned Nodewerk toolchain:
+
+```sh
+python tools/nodewerkc.py validate samples/theta/theta.nwgraph
+python tools/nodewerkc.py compile-package samples/theta/theta.nwgraph theta.nwp --dxc "$DXC"
+```
+
+With the normal Windows release build toolchain, the same source can be
+submitted to the ordinary standalone export command:
+
+```powershell
+python tools/nodewerkc.py export samples/theta/theta.nwgraph theta.exe --dxc (Get-Command dxc.exe -ErrorAction Stop).Source
+```
+
+## Editable film CI delivery
+
+This draft opts into the existing [version 2 editable film delivery contract](../../docs/ci/editable-release-samples.md)
+with [`delivery.json`](delivery.json). It declares the exact master, ten
+child graphs, one master title asset, local procedural marker score, manual tools
+and nonruntime timeline evidence. The score SHA-256 is the compiled NWAS
+digest, not the JSON file hash. Update the manifest and master score digest
+alongside any score or peer change; the connected visual end must equal the
+score duration with no silent coda.
+
+The existing planner, `windows-release-samples` and independent `ci-verdict`
+own qualification. After successful exact-source CI, the expected named
+archive is `theta-fhd.zip`, with one standalone FHD EXE and editable sources.
+Enrollment alone does not establish a successful build, native playback,
+physical RTX performance, soundtrack or original reference fidelity, final
+production acceptance, or merge readiness. No shared workflow is changed.
+
+## Repeatable source-clock checks
+
+Run the sample-owned manual witness from the repository root:
+
+```sh
+python -B samples/theta/verify_source.py --negative-controls
+```
+
+It uses the ordinary Nodewerk parser/composer, including actual procedural
+score compilation, and compares its admitted clip order, exact half-open beat
+windows, title order and placement intervals, score hash and observed source
+peers against the independent authoring ledger. The report separates the
+authored prefix from the full reference timeline. Negative controls mutate
+in-memory admitted records (one-tick clip/title drift, stale score identity,
+missing peer and reordered clips); they check the witness, not the compiler.
+They do not change the saved graphs or authoring ledger.
+
+On Windows the optional sample helper runs the same check, then invokes the
+ordinary standalone export. Use an output path outside the source project:
+
+```powershell
+powershell -NoProfile -File samples/theta/build.ps1 -Output C:\Temp\theta-study.exe
+```
+
+For relocated editable sources, pass `--nodewerk-root` to the Python witness
+or `-NodewerkRoot` to the PowerShell helper, pointing at a compatible checkout.
+Use the normal pinned toolchain; the helper does not install or substitute
+tools. These are sample-owned manual authoring helpers, not CI entry points
+or new required checks. They do not replace the manifest or independent ZIP verification,
+and do not qualify native playback, hardware performance, or original
+reference fidelity.
+
+## Source and coverage
+
+[Issue #112](https://github.com/Bateriusz/nodewerk/issues/112) and
+[`timeline.json`](timeline.json) record the source graph identity and portions
+authored, approximated and still absent. The camera, presentation and audio
+share the source beat mapping; ordinary authored substitutes do not claim
+reference pixel, engine-semantic or soundtrack fidelity. Neither source music
+nor the photograph, original fonts, meshes, code, captures, compiled NWP or
+executables are included. The generation8 roads, two independent moving streams, and camera are an
+authored stock scene. Its separate photographic landmark is intentionally
+unfilled. No alternate landmark, faithful source particles, or original
+Gen8 entry/exit color effects are part of this stop. A wider rights/visual
+decision, original title glyph fidelity, the distinct scene-material targets and later retained surface, and
+remaining beats all stay open.

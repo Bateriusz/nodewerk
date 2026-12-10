@@ -195,6 +195,582 @@
       ],
       "lowering": "nw.lower.hlsl.post",
       "produces_resource": true
-    }
+    },
+    {
+      "operator_id": "nw.mesh.box",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "mesh_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "tessellation",
+          "type": "int3",
+          "required": true
+        },
+        {
+          "name": "scale",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "translation",
+          "type": "vec3",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.mesh.subdivide",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "mesh",
+          "logical_type": "mesh_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "mesh_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "iterations",
+          "type": "int",
+          "required": true
+        },
+        {
+          "name": "alpha",
+          "type": "float",
+          "required": true
+        },
+        {
+          "name": "normals",
+          "type": "enum",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.layered",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "recipe",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.scene.affine",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "scene_table",
+          "residency": "cpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "transforms",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.camera.fixed",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization",
+        "frame"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "camera",
+          "residency": "cpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "position",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "euler_radians",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "projection_scale",
+          "type": "vec2",
+          "required": true
+        },
+        {
+          "name": "near",
+          "type": "float",
+          "required": true
+        },
+        {
+          "name": "far",
+          "type": "float",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.camera",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.light.point",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization",
+        "frame"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "light",
+          "residency": "cpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "position",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "diffuse",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "ambient",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "range",
+          "type": "float",
+          "required": true
+        },
+        {
+          "name": "amplitude",
+          "type": "float",
+          "required": true
+        },
+        {
+          "name": "attenuation",
+          "type": "vec3",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.light",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.material.raster_pass",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization",
+        "frame"
+      ],
+      "inputs": [
+        {
+          "port": "texture",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "previous",
+          "logical_type": "material",
+          "residency": "cpu",
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "material",
+          "residency": "cpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "coordinates",
+          "type": "enum",
+          "required": true
+        },
+        {
+          "name": "uv_scale",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "uv_rotation",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "uv_translation",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "diffuse",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "ambient",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "emissive",
+          "type": "vec3",
+          "required": true
+        },
+        {
+          "name": "blend",
+          "type": "enum",
+          "required": true
+        },
+        {
+          "name": "depth",
+          "type": "enum",
+          "required": true
+        },
+        {
+          "name": "cull",
+          "type": "enum",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.material",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.render.raster_passes",
+      "operator_version": "1.0.0",
+      "kind": "gpu_pass",
+      "frequencies": [
+        "initialization",
+        "frame"
+      ],
+      "inputs": [
+        {
+          "port": "mesh",
+          "logical_type": "mesh_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "scene",
+          "logical_type": "scene_table",
+          "residency": "gpu"
+        },
+        {
+          "port": "material",
+          "logical_type": "material",
+          "residency": "cpu"
+        },
+        {
+          "port": "camera",
+          "logical_type": "camera",
+          "residency": "cpu"
+        },
+        {
+          "port": "light",
+          "logical_type": "light",
+          "residency": "cpu"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "image",
+          "logical_type": "render_image",
+          "residency": "gpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "duration_ticks",
+          "type": "int",
+          "required": true
+        },
+        {
+          "name": "content_aspect",
+          "type": "int2",
+          "required": true
+        },
+        {
+          "name": "screen_layers",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "lowering": "nw.lower.hlsl.render",
+      "produces_resource": true
+    },
+    {
+      "operator_id": "nw.texture.channels15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "recipe",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.mesh.displaced_pair",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "height",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "mesh_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "recipe",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.scene.repeated_affine",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "scene_table",
+          "residency": "cpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "recipe",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.camera.tracked",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization",
+        "frame"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "camera",
+          "residency": "cpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "recipe",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.render.multipart",
+      "operator_version": "1.0.0",
+      "kind": "gpu_pass",
+      "frequencies": [
+        "initialization",
+        "frame"
+      ],
+      "inputs": [
+        {
+          "port": "mesh",
+          "logical_type": "mesh_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "scene",
+          "logical_type": "scene_table",
+          "residency": "gpu"
+        },
+        {
+          "port": "camera",
+          "logical_type": "camera",
+          "residency": "cpu"
+        },
+        {
+          "port": "image0",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "image1",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "image2",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "image3",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "image4",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        },
+        {
+          "port": "image5",
+          "logical_type": "texture_recipe",
+          "residency": "gpu"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "image",
+          "logical_type": "render_image",
+          "residency": "gpu"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "duration_ticks",
+          "type": "int",
+          "required": true
+        },
+        {
+          "name": "content_aspect",
+          "type": "int2",
+          "required": true
+        },
+        {
+          "name": "clock",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "parts",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "layers",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "checker_motion",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "lowering": "nw.lower.hlsl.render",
+      "produces_resource": true
+    },
+    {"operator_id": "nw.mesh.assembly", "operator_version": "1.0.0", "kind": "cpu_control", "frequencies": ["initialization"], "inputs": [], "outputs": [{"port": "out", "logical_type": "mesh_recipe", "residency": "logical"}], "parameters": [{"name": "recipe", "type": "string", "required": true}], "lowering": "nw.lower.cpu.recipe", "produces_resource": false},
+    {"operator_id": "nw.mesh.fragments", "operator_version": "1.0.0", "kind": "cpu_control", "frequencies": ["initialization"], "inputs": [], "outputs": [{"port": "out", "logical_type": "mesh_recipe", "residency": "logical"}], "parameters": [{"name": "recipe", "type": "string", "required": true}], "lowering": "nw.lower.cpu.recipe", "produces_resource": false},
+    {"operator_id": "nw.texture.render_once", "operator_version": "1.0.0", "kind": "cpu_control", "frequencies": ["initialization"], "inputs": [{"port": "mesh", "logical_type": "mesh_recipe", "residency": "logical"}], "outputs": [{"port": "out", "logical_type": "texture_recipe", "residency": "logical"}], "parameters": [{"name": "materials", "type": "string", "required": true}, {"name": "camera", "type": "string", "required": true}, {"name": "mips", "type": "enum", "required": true}], "lowering": "nw.lower.cpu.recipe", "produces_resource": false},
+    {"operator_id": "nw.render.retained_passes", "operator_version": "1.0.0", "kind": "gpu_pass", "frequencies": ["initialization", "frame"], "inputs": [{"port": "texture", "logical_type": "texture_recipe", "residency": "logical"}, {"port": "mesh", "logical_type": "mesh_recipe", "residency": "logical"}, {"port": "texture_aux", "logical_type": "texture_recipe", "residency": "logical", "optional": true}], "outputs": [{"port": "image", "logical_type": "render_image", "residency": "gpu"}], "parameters": [{"name": "duration_ticks", "type": "int", "required": true}, {"name": "content_aspect", "type": "int2", "required": true}, {"name": "camera", "type": "string", "required": true}, {"name": "lights", "type": "string", "required": true}, {"name": "grade", "type": "string", "required": true}, {"name": "output_view", "type": "enum", "required": true}, {"name": "observed_image", "type": "int", "required": true}], "lowering": "nw.lower.hlsl.render", "produces_resource": true}
   ]
 }

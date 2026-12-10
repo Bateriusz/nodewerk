@@ -1,0 +1,39 @@
+name: PR Build
+'on':
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: nodewerk-pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  pr-build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify the exact synthetic merge before build setup
+      run: python tools/ci/development.py check
+    - uses: ./.github/actions/windows-build
+    - name: Compile compiler, player and Studio on the exact PR merge
+      shell: pwsh
+      run: |
+        python tools/ci/development.py build --output build/pr-build
+        exit $LASTEXITCODE
+    - name: Retain the bounded build result
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: pr-build-${{ github.event.pull_request.number }}-${{ github.sha }}-${{ github.run_attempt }}
+        path: build/pr-build/build-receipt.json
+        if-no-files-found: warn
+        retention-days: 7

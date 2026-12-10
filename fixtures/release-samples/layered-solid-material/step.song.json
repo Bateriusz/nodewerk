@@ -1,0 +1,40 @@
+{
+  "format": "nw13.instrument-sequence",
+  "version": 2,
+  "tick_rate_hz": 48000,
+  "duration_ticks": 12000,
+  "instruments": [
+    {
+      "id": "tone",
+      "waveform": "sine",
+      "seed": 4,
+      "gain": 0.4,
+      "pan": 0,
+      "envelope": {
+        "attack_ticks": 24,
+        "decay_ticks": 0,
+        "sustain": 1,
+        "release_ticks": 48
+      },
+      "filter": {
+        "type": "one_pole_lowpass",
+        "cutoff_hz": 8000
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": "tone",
+      "bus": "music",
+      "notes": [
+        {
+          "tick": 0,
+          "duration": 6000,
+          "frequency_millihz": 261626,
+          "velocity": 0.4,
+          "instrument": "tone"
+        }
+      ]
+    }
+  ]
+}
