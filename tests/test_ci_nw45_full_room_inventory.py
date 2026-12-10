@@ -103,11 +103,12 @@ def test_full_inputs_are_distinct_from_the_wall_artifact():
 
 def test_rederive_full_observers_instead_of_one_wall():
     before, after = inv.nw.source_pair(ROOT, "HEAD")
-    graphs, _ = inv.graphs_from(before, after)
-    assert list(graphs) == list(inv.ARMS)
-    assert inv.nw.digest(graphs["swatches"]) == "3ffeec12cbf504879d66ecafa5508f72e991951bbc49a295e972e59370b85688"
-    for arm in inv.ARMS[1:]:
-        _, _, scene, production = inv.nw.parsed(graphs[arm])
+    control, _ = inv.paired_swatches(before, after)
+    assert inv.nw.digest(control) == "3ffeec12cbf504879d66ecafa5508f72e991951bbc49a295e972e59370b85688"
+    for name, original in (("before", before), ("after", after)):
+        graph = inv.nw.room_observer(original)
+        inv.check_room_pin(name, graph)
+        _, _, scene, production = inv.nw.parsed(graph)
         assert (len(scene["objects"]), len(scene["lights"])) == (200, 6)
         cam, = scene["cameras"][0]["shots"]
         assert cam["position"] == [-26, 4.2, -5.7] and cam["target"] == [-26, 4.2, -7.76]
@@ -139,12 +140,12 @@ def inert_reader(tmp_path, monkeypatch):
     # native/compiler results: the public CLI always uses fixed real pins.
     revision = inv.git_read(ROOT, "rev-parse", "HEAD").decode().strip()
     before, after = inv.nw.source_pair(ROOT, revision)
-    graphs, rows = inv.graphs_from(before, after)
+    control, rows = inv.paired_swatches(before, after)
     outputs = {name: b"inert:" + name.encode() for name in inv.DERIVED}
     outputs[inv.PE] = b"x" * 819200
     files = {"reader/" + name: body for name, body in outputs.items()}
     files.update({"room-original-before.nwgraph": before, "room-original-after.nwgraph": after,
-                  "swatches/swatches.nwgraph": graphs["swatches"], "swatch-intervals.json": inv.nw.encode(rows).encode()})
+                  "swatches/swatches.nwgraph": control, "swatch-intervals.json": inv.nw.encode(rows).encode()})
     spec = replace(inv.STOCK, role="inert-stock-unit")
     receipt = {"role": spec.role, "workflow_run": spec.run, "workflow_attempt": "1", "source_commit": spec.commit,
                "source_tree": spec.tree, "arm_order": list(inv.ARMS), "extent": [160, 90],
@@ -225,3 +226,52 @@ def test_unreadable_archive_is_not_divergent_and_cannot_mask_wrong_peer(tmp_path
         assert row == {"status": "UNAVAILABLE", "unavailable": [inv.HISTORY.role, inv.STOCK.role]}
     else:
         assert row == {"status": "INVALID", "reason": inv.STOCK.role + ": service ZIP mismatch"}
+
+
+@pytest.mark.parametrize("missing", ["before", "after"])
+@pytest.mark.parametrize("contradiction", [False, True])
+def test_one_missing_original_cannot_mask_other_derived_pin(inert_reader, tmp_path, capsys, monkeypatch,
+                                                            missing, contradiction):
+    revision, stock = inert_reader
+    role = "after" if missing == "before" else "before"
+    unavailable = (("cat-file", "blob", inv.nw.BEFORE_BLOB) if missing == "before"
+                   else ("show", revision + ":" + inv.nw.SOURCE))
+    git_read, read_bytes, observe = inv.git_read, inv.ordinary_bytes, inv.nw.room_observer
+    def read(root, *args):
+        if args == unavailable:
+            raise subprocess.CalledProcessError(128, ["git"])
+        return git_read(root, *args)
+    def checkout(path):
+        if missing == "after" and path == ROOT/inv.nw.SOURCE:
+            raise FileNotFoundError("missing after checkout")
+        return read_bytes(path)
+    calls = []
+    def room(raw):
+        assert inv.nw.digest(raw) == inv.nw.ISOLATED_ORIGINAL[role]
+        calls.append(role)
+        return observe(raw) + (b"\n" if contradiction else b"")
+    monkeypatch.setattr(inv, "git_read", read)
+    monkeypatch.setattr(inv, "ordinary_bytes", checkout)
+    monkeypatch.setattr(inv.nw, "room_observer", room)
+    monkeypatch.setattr(inv, "paired_swatches", lambda *_: pytest.fail("paired transform without both originals"))
+    only_git(monkeypatch, revision)
+    assert inv.main(["--full-archive", str(tmp_path/"absent"), "--reader-archive", str(stock)]) == (
+        1 if contradiction else 2)
+    result = json.loads(capsys.readouterr().out)
+    assert calls == [role]
+    if contradiction:
+        assert result == {"status": "INVALID", "reason": "wrong full near-camera room: " + role}
+    else:
+        assert result["status"] == "UNAVAILABLE" and f"original {missing} Git blob" in result["unavailable"]
+
+
+@pytest.mark.parametrize("role", ["before", "after"])
+def test_room_must_match_its_own_archived_full_graph(role):
+    before, after = inv.nw.source_pair(ROOT, "HEAD")
+    source = {"before": before, "after": after}[role]
+    arm = "room-" + role
+    full = {f"{arm}/{arm}.nwgraph": inv.nw.room_observer(source)}
+    inv.check_room(role, source, {inv.HISTORY.role: (full, {})})
+    full[f"{arm}/{arm}.nwgraph"] += b"\n"
+    with pytest.raises(ValueError, match=arm + ": wrong full derived graph"):
+        inv.check_room(role, source, {inv.HISTORY.role: (full, {})})

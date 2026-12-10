@@ -151,16 +151,23 @@ def reader_closure(root, revision, gaps):
     nw.need({"files": len(index), "sha256": digest} == CLOSURE, "current reader source closure changed")
 
 
-def graphs_from(before, after):
+def check_room_pin(name, graph):
+    nw.need(nw.digest(graph) == nw.ISOLATED_NEAR[name], "wrong full near-camera room: " + name)
+    _, _, scene, _ = nw.parsed(graph)
+    nw.need((len(scene["objects"]), len(scene["lights"])) == (200, 6), "wrong full room topology: " + name)
+
+
+def check_room(name, original, loaded):
+    graph = nw.room_observer(original)
+    check_room_pin(name, graph)
+    if HISTORY.role in loaded:
+        arm = "room-" + name
+        nw.need(loaded[HISTORY.role][0][f"{arm}/{arm}.nwgraph"] == graph, f"{arm}: wrong full derived graph")
+
+
+def paired_swatches(before, after):
     control, old_course = nw.swatch_source(before, after)
-    graphs = {"swatches": control}
-    for arm, original in zip(ARMS[1:], (before, after), strict=True):
-        graph = nw.room_observer(original)
-        _, _, scene, _ = nw.parsed(graph)
-        nw.need(nw.digest(graph) == nw.ISOLATED_NEAR[arm.removeprefix("room-")] and
-                (len(scene["objects"]), len(scene["lights"])) == (200, 6), "not the full near-camera room")
-        graphs[arm] = graph
-    return graphs, nw.intervals(control, old_course)
+    return control, nw.intervals(control, old_course)
 
 
 def historical_package(raw, source, arm, receipt, version):
@@ -229,7 +236,10 @@ def inspect(full_zip, reader_zip):
             package = full[f"{arm}/input.nwp"]
             nw.need((len(package), nw.digest(package)) == FULL_NWP[arm] and
                     history["arms"][arm]["package"] == identity(package), f"{arm}: wrong full package")
-            packages[arm] = historical_package(package, full[f"{arm}/{arm}.nwgraph"], arm,
+            graph = full[f"{arm}/{arm}.nwgraph"]
+            if arm != "swatches":
+                check_room_pin(arm.removeprefix("room-"), graph)
+            packages[arm] = historical_package(package, graph, arm,
                                                history["arms"][arm], history["dxc_version"])
         result["historical_full_package_inventory"] = packages
 
@@ -244,10 +254,15 @@ def inspect(full_zip, reader_zip):
             nw.need(nw.digest(body) == nw.ISOLATED_ORIGINAL[name], "unexpected original " + name)
             for files, _ in loaded.values():
                 nw.need(files[f"room-original-{name}.nwgraph"] == body, "wrong original " + name)
+    # Each full room is a one-input transform. The pinned checkout can also
+    # substantiate the after derivation, but does not replace a missing Git object.
+    for name, body in (("before", before), ("after", after if after is not None else checkout)):
+        if body is not None:
+            gaps.read("portable room derivation: " + name, check_room, name, body, loaded)
     if before is not None and after is not None:
-        derived = gaps.read("portable graph derivation", graphs_from, before, after)
+        derived = gaps.read("paired swatch derivation", paired_swatches, before, after)
         if derived is not None:
-            compare_graphs(loaded, *derived)
+            compare_swatches(loaded, *derived)
     if HISTORY.role in loaded and STOCK.role in loaded:
         nw.need(history["dxc"] == current["dxc"] and history["dxc_version"] == current["dxc_version"],
                 "historical and reader compiler identities differ")
@@ -258,15 +273,11 @@ def inspect(full_zip, reader_zip):
                                                    "independent current pinned Windows DXIL replay"]}
 
 
-def compare_graphs(loaded, graphs, intervals):
+def compare_swatches(loaded, control, intervals):
     for files, _ in loaded.values():
-        nw.need(files["swatches/swatches.nwgraph"] == graphs["swatches"] and
+        nw.need(files["swatches/swatches.nwgraph"] == control and
                 json.loads(files["swatch-intervals.json"]) == json.loads(nw.encode(intervals)),
                 "wrong swatch or intervals")
-    if HISTORY.role in loaded:
-        full, _ = loaded[HISTORY.role]
-        for arm in ARMS[1:]:
-            nw.need(full[f"{arm}/{arm}.nwgraph"] == graphs[arm], f"{arm}: wrong full derived graph")
 
 
 def main(argv=None):
