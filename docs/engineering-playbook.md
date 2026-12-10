@@ -70,16 +70,21 @@ expansion, make it an explicit owner/authorized-engineering decision.
 
 **Validation / closure**
 
+Use the existing PR Conversation for the
+[integration decision](engineering-process.md#integration-and-disposition).
+Link evidence already recorded; omit irrelevant fields rather than
+repeating separate receipts.
+
 ```text
-Approved exact head / CI-tested merge and tree / required jobs and status:
-Artifact actual byte/source/toolchain identities; run+attempt and verifier:
+Before integration: exact current base/head; applicable tested merge/tree;
+independent final Astra and Sol dispositions; required CI jobs/run/attempt;
+claimed artifact/acceptance with identity and verifier; outstanding findings;
+effective owner decision (scope, action, conditions) and proposed issue state.
 Local/reference / hosted / real hardware / owner acceptance (separate):
-Compatibility or pending evidence; exact authorization and requested end state:
 If owner waived/deferred a task condition: decision link, exact task/head/artifact,
 condition and reason, retained observations, residual/forbidden claims, unaffected
 gates, and one-disposition scope or deferred owner/deadline/reopening trigger.
-Before integration: current base/head and required exact evidence.
-After integration: resulting main and issue state, linked proof and residual work.
+After integration: verified resulting main, actual issue state and residual work.
 ```
 
 **For the NW-40 final exact-head review only:** check that AGENTS directs
@@ -250,3 +255,16 @@ the question only if a later decision needs the aggregate claim or new
 evidence changes risk. Required CI, independent exact reviews and identity
 are unaffected. This is a worked historical example, not authorization
 for any current exception.
+
+### H — Resume coordination and decide what is still qualified
+
+These examples apply the existing gates; they are not extra sign-offs.
+
+| Situation | Evidence to carry forward and next action |
+| --- | --- |
+| Dot stops without a handoff | The owner-authorized coordinator reads current main, issue scope and latest decision, then the live PR and its exact evidence. Recover blockers and the next permitted action without relying on Dot's session or private working notes. |
+| A reviewer, connector or build environment is unavailable | Name the missing role or capability and the affected exit. Continue unrelated work. Do not assign yourself the missing verdict, claim a blocked action succeeded or bypass access. |
+| The coordinator changes but the candidate does not | Reuse both applicable final dispositions on that exact head and still-applicable CI and artifact evidence. The coordinator change is not a reason to run them again. |
+| Main adds a fixture missing from the PR head | A successful synthetic merge alone cannot qualify delivery from missing head inputs. Check the actual selected source closure and reconcile what changed. If another draft's relevant inputs and proof are unaffected, leave it alone. A new head still needs exact-head reviews to merge. |
+| The owner authorizes merge if no findings remain, but only a draft review is visible | Record the grant and its condition. Hold integration for the missing final independent reviews; neither an approval of the design nor silence establishes them. A qualification or status note is not a grant. |
+| A Windows producer succeeds; the independent verifier rejects a selected proof | The overall result remains red. Retain the actual failing check and any separately verified, intact peer proof. Report which claim failed without certifying the producer's output or retrying unchanged CI. |

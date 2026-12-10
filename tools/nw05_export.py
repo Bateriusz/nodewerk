@@ -13,6 +13,7 @@ code, shaders, dependencies, or budget accounting.
 
 from __future__ import annotations
 
+import nw06_raster_contract as raster_contract
 import hashlib
 import json
 import math
@@ -1045,6 +1046,7 @@ def generate_player_source(
     )
     nw06_runtime = not temporal_fixed_step and (
         "player.nw06.absolute-tick-camera" in runtime_implementations
+        or bool(raster_contract.RENDER_OPERATORS.intersection(retained.get("code", ())))
     )
     timeline = manifest.get("timeline", {})
     ticks_per_second = int(timeline.get("ticks_per_second", 48_000))
@@ -1719,6 +1721,12 @@ def _pe_runtime_dependencies(executable: bytes) -> list[str]:
     return dependencies
 
 
+_SPECIALIZED_TOOL_KEYS = (
+    "CMAKE_COMMAND", "CMAKE_CXX_COMPILER", "CMAKE_LINKER",
+    "CMAKE_TOOLCHAIN_FILE", "CMAKE_MAKE_PROGRAM", "NW_DXC_EXECUTABLE",
+)
+
+
 def _template_build_configuration(template_path: Path) -> dict[str, str]:
     """Read the exact toolchain/profile settings from the template build tree.
 
@@ -1735,10 +1743,10 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
         key_type, value = line.split("=", 1)
         key = key_type.split(":", 1)[0].strip()
         if key in {
-            "CMAKE_TOOLCHAIN_FILE",
+            *_SPECIALIZED_TOOL_KEYS,
             "CMAKE_BUILD_TYPE",
             "CMAKE_GENERATOR",
-            "CMAKE_MAKE_PROGRAM",
+            "NW_ACTIVE_TOOLCHAIN_ID",
             "NW_BUILD_PROFILE",
             "NW_ENFORCE_PINNED_TOOLCHAIN",
             "NW_ENABLE_CRT_ELIMINATION_EXPERIMENT",
@@ -1754,7 +1762,20 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
             "the frozen toolchain",
             dependency_path=["specialized_player", "toolchain_enforcement"],
         )
+    for key in _SPECIALIZED_TOOL_KEYS:
+        path = Path(values.get(key, ""))
+        if not path.is_absolute() or not path.is_file():
+            raise ExportError(f"release template has no resolved {key}; rebuild it with the pinned toolchain")
+        values[key] = str(path.resolve())
     return values
+
+
+def _specialized_tool_hashes(configuration: Mapping[str, str]) -> dict[str, str]:
+    hashes = {}
+    for key in _SPECIALIZED_TOOL_KEYS:
+        with Path(configuration[key]).open("rb") as stream:
+            hashes[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashes
 
 
 CI_NATIVE_BUILD_JOBS = 2
@@ -1802,11 +1823,19 @@ def _build_specialized_player(
     if parallelism is not None and (build_root_override is None or build_root.resolve() == template_root.resolve()):
         raise ExportError("bounded native export requires a private specialized build root")
     build_root.mkdir(parents=True, exist_ok=True)
-    inherited = (
-        _template_build_configuration(template_path)
-        if build_root.resolve() != template_root.resolve()
-        else {}
-    )
+    inherited = _template_build_configuration(template_path)
+    inherited_hashes = _specialized_tool_hashes(inherited)
+    if build_root.resolve() != template_root.resolve() and (build_root / "CMakeCache.txt").exists():
+        # Reject a reused child cache that already belongs to a different
+        # toolchain. Do not silently repair it during configure.
+        child_entries = (build_root / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+        for line in child_entries:
+            if ":" not in line or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.split(":", 1)[0]
+            if key in _SPECIALIZED_TOOL_KEYS and Path(value).resolve() != Path(inherited[key]):
+                raise ExportError(f"stale specialized build cache for {key}; use a fresh build directory")
     generated_dir = build_root / "nw05-generated-src"
     generated_dir.mkdir(parents=True, exist_ok=True)
     source_path = generated_dir / f"{_profile_file_stem(profile_id)}.cpp"
@@ -1823,7 +1852,7 @@ def _build_specialized_player(
         ),
         **_specialized_implementation_flags(manifest),
     }
-    configure = ["cmake"]
+    configure = [inherited["CMAKE_COMMAND"]]
     if inherited.get("CMAKE_GENERATOR"):
         configure.extend(["-G", inherited["CMAKE_GENERATOR"]])
     configure.extend(
@@ -1841,8 +1870,11 @@ def _build_specialized_player(
     )
     for name in (
         "CMAKE_TOOLCHAIN_FILE",
+        "CMAKE_CXX_COMPILER",
+        "CMAKE_LINKER",
         "CMAKE_BUILD_TYPE",
         "CMAKE_MAKE_PROGRAM",
+        "NW_DXC_EXECUTABLE",
         "NW_BUILD_PROFILE",
         "NW_ENFORCE_PINNED_TOOLCHAIN",
         "NW_ENABLE_CRT_ELIMINATION_EXPERIMENT",
@@ -1866,10 +1898,16 @@ def _build_specialized_player(
     configure.append("-DNW_ENABLE_DLSS:BOOL=" + ("ON" if streamline_include_dir else "OFF"))
     if streamline_include_dir:
         configure.append(f"-DNW_STREAMLINE_INCLUDE_DIR:PATH={Path(streamline_include_dir).resolve()}")
-    build = ["cmake", "--build", str(build_root), "--target", "nw05_generated_player"]
+    build = [inherited["CMAKE_COMMAND"], "--build", str(build_root), "--target", "nw05_generated_player"]
     if parallelism is not None:
         build.extend(("--parallel", str(parallelism)))
     for command in (configure, build):
+        if command is build:
+            # CMake may ignore a command-line compiler override in a toolchain
+            # file. Inspect its effective cache before starting native linking.
+            configured = _template_build_configuration(build_root / "staging/procedural_image_player/nw_procedural_image_player.exe")
+            if configured != inherited or _specialized_tool_hashes(configured) != inherited_hashes:
+                raise ExportError("specialized player effective toolchain/profile differs from its verified template")
         completed = subprocess.run(
             command,
             cwd=str(REPO_ROOT),
@@ -1988,15 +2026,21 @@ def _graph_render_dimensions(
        NW-07 default (1920x1080); axes are never mixed with the material
        texture size.  This is what lets a 256x256 procedural material render
        into the certified 1920x1080 production surface.
-    2. Otherwise the first reachable NW-06 ``nw.texture.procedural`` or
+    2. For the actual NW-06 raster path, an authored complete NW-06 output
+       pair sets the raster independently of the material texture.
+    3. Otherwise the first reachable NW-06 ``nw.texture.procedural`` or
        ``nw.texture.noise2d`` texture supplies both dimensions.  This preserves
        the NW-06 proof's 256x256 output semantics.
-    3. Otherwise explicit NW-05 output settings apply, defaulting to 256x256.
+    4. Otherwise explicit NW-05 output settings apply, defaulting to 256x256.
 
     Keys are matched exactly.  A misspelled or newly introduced dimension key
     deliberately does not opt into presentation-sized output, so an accidental
     graph-pass rename cannot silently change the certified artifact size.
     """
+
+    if any(node.operator_id in raster_contract.RENDER_OPERATORS for node in optimized.nodes):
+        import nw06_raster
+        return nw06_raster.effective_render_extent(document)
 
     film_roots = [document.nodes[node.node_id] for node in optimized.nodes
                   if node.operator_id == "nw.shader.film"]
@@ -2027,6 +2071,12 @@ def _graph_render_dimensions(
             setting_dimension(NW07_OUTPUT_WIDTH_SETTING, NW07_DEFAULT_OUTPUT_WIDTH),
             setting_dimension(NW07_OUTPUT_HEIGHT_SETTING, NW07_DEFAULT_OUTPUT_HEIGHT),
         )
+
+    if nw06_export.uses_nw06(optimized):
+        nw06_settings = nw03.normalise_nw06_settings(document.settings)
+        if "nw06_output_width" in nw06_settings:
+            return (int(nw06_settings["nw06_output_width"]),
+                    int(nw06_settings["nw06_output_height"]))
 
     reachable = set(optimized.reachable_node_ids) | set(
         optimized.constants_folded
@@ -4169,6 +4219,10 @@ def export_graph(
                 ).encode("utf-8"),
             )
         raise failure from exc
+
+    if nw06_export.uses_nw06(optimized) and settings.frames_in_flight != 2:
+        raise ExportError("NW-06 raster export requires exactly two frames in flight",
+                          dependency_path=["settings", "frames_in_flight"])
 
     output_directory.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(

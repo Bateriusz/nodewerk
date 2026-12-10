@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterable, Sequence
 
 import nw03_oracle
@@ -77,6 +78,10 @@ OUTPUT_BUFFER_BYTES = OUTPUT_ELEMENT_COUNT * 16
 
 _NW02_DIGEST_BINARY: Path | None | bool = None
 _NW02_DIGEST_CACHE: dict[str, str] = {}
+_NW02_WINDOWS_ROOT = None
+_NW02_WINDOWS_IDENTITY = None
+_NW02_WINDOWS_SHA256 = None
+_NW02_WINDOWS_LOCK = Lock()
 _PARALLEL_DIGEST_HELPER = ContextVar("nw02-verified-parallel-helper", default=None)
 
 
@@ -96,6 +101,10 @@ class CompilerError(RuntimeError):
     def __init__(self, message: str, diagnostics: Sequence[dict[str, Any]] | None = None):
         super().__init__(message)
         self.diagnostics = list(diagnostics or [])
+
+
+class CanonicalSourceRejected(CompilerError):
+    """The available NW-02 helper rejected source in its canonical schema."""
 
 
 # ---------------------------------------------------------------------------
@@ -891,6 +900,17 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
+import nw06_raster_contract as _raster_contract
+KNOWN_OPERATORS.update(_raster_contract.RASTER_OPERATORS)
+for _op, (_type, _residency, _inputs, _params) in _raster_contract.OPERATORS.items():
+    OPERATOR_INPUTS[_op] = set(_inputs)
+    _out = "image" if _op in _raster_contract.RENDER_OPERATORS else "out"
+    OUTPUT_PORTS[_op] = {_out}
+    PORT_SPECS[_op] = {
+        "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},
+        "outputs": {_out: (_type, 1, _residency)},
+    }
+
 SHADER_SEED_BEHAVIORS = {
     "nw.control.seed": {"explicit", "derived-from-graph", "node-id", "derived"},
     "nw.proc.hash_noise": {"explicit", "derived", "derived-from-upstream"},
@@ -991,7 +1011,12 @@ class GraphDocument:
         return [self.nodes[node_id] for node_id in self.nodes]
 
     def semantic_identity(self) -> SemanticIdentity:
-        native = _native_nw02_digest(self)
+        try:
+            native = _native_nw02_digest(self)
+        except CanonicalSourceRejected:
+            if _PARALLEL_DIGEST_HELPER.get() is not None or os.environ.get("NODEWERK_NW03_TEST_DIGEST") != "1":
+                raise
+            native = None  # Retain the existing explicit, test-only identity.
         if native is not None:
             return SemanticIdentity(native, "nw02")
         if _PARALLEL_DIGEST_HELPER.get() is None and os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
@@ -1043,6 +1068,94 @@ def _diagnostic(
     return result
 
 
+NW06_SETTING_BOUNDS = {
+    "nw06_ticks_per_second": (48_000, 48_000),
+    "nw06_output_width": (2, 8192),
+    "nw06_output_height": (2, 8192),
+    "nw06_frames_in_flight": (2, 2),
+    "nw06_frame_step_numerator": (1, 0xFFFFFFFF),
+    "nw06_frame_step_denominator": (1, 0xFFFFFFFF),
+}
+
+
+def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
+    minimum, maximum = NW06_SETTING_BOUNDS[name]
+    token = str(raw)
+    # Match the native unsigned ASCII-decimal grammar, including leading zeros.
+    # Bound before int() so arbitrarily many leading zeros need no big integer.
+    digits = token.lstrip("0") or "0"
+    if (re.fullmatch(r"[0-9]+", token) is None or len(digits) > 10
+            or not minimum <= int(digits) <= maximum):
+        message = f"{name} must be an unsigned ASCII-decimal integer in {minimum}..{maximum}"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message, line=line)])
+    return str(int(digits))
+
+
+def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
+    """Validate the six authored values; preserve all other keys and absence."""
+    result = dict(settings)
+    for name in NW06_SETTING_BOUNDS:
+        if name in result:
+            result[name] = _normalise_nw06_setting(name, result[name])
+    if ("nw06_output_width" in result) != ("nw06_output_height" in result):
+        message = "nw06_output_width and nw06_output_height must be authored together"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message)])
+    return result
+
+
+def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
+    """Use native quote/escape tokenization only for the six NW06 directives."""
+    tokens: list[str] = []
+    token = ""
+    quoted = started = False
+    legacy_known = len(legacy) >= 2 and legacy[0] == "setting" and legacy[1] in NW06_SETTING_BOUNDS
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if quoted:
+            if character == "\\" and index + 1 < len(line):
+                index += 1
+                escaped = line[index]
+                if escaped == "x" and re.fullmatch(r"[0-9a-fA-F]{2}", line[index + 1:index + 3]):
+                    token += chr(int(line[index + 1:index + 3], 16))
+                    index += 2
+                else:
+                    token += {"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped)
+            elif character == '"':
+                quoted = False
+            else:
+                token += character
+        elif character == "#":
+            break
+        elif character == '"':
+            quoted = started = True
+        elif character in " \t\n\r\v\f":
+            if started or token:
+                tokens.append(token)
+                token, started = "", False
+                if not legacy_known and (tokens[0] != "setting" or
+                        len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                    return legacy, ""
+        else:
+            token += character
+            started = True
+        index += 1
+    candidate = tokens + ([token] if started or token else [])
+    def known(row: list[str]) -> bool:
+        return len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+
+    unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
+                        and any(candidate[1].startswith(name + separator)
+                                for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
+    if not (known(candidate) or known(legacy) or unterminated_key):
+        return legacy, ""
+    if quoted:
+        return candidate, "unterminated quoted string"
+    if known(legacy) and not known(candidate):
+        return candidate, "NW06 setting directive requires native ASCII token separators"
+    return candidate, ""
+
+
 def _tokenize_line(line: str) -> list[str]:
     tokens: list[str] = []
     current: list[str] = []
@@ -1091,17 +1204,24 @@ def parse_graph_text(
     source_name: str = "<memory>",
 ) -> tuple[GraphDocument | None, list[dict[str, Any]]]:
     diagnostics: list[dict[str, Any]] = []
-    lines = text.splitlines()
     schema_version = 1
     seen_header = False
     profile_id = ""
     requirements_digest = ""
     settings: dict[str, str] = {}
+    setting_lines: dict[str, int] = {}
     nodes: dict[str, GraphNode] = {}
     layout: dict[str, tuple[float, float]] = {}
     current: GraphNode | None = None
-    for line_number, raw_line in enumerate(lines, start=1):
+    # Match the native reader's physical LF lines. CR/VT/FF are inline token
+    # whitespace, and Unicode separators cannot end a directive or comment.
+    # Keep the existing token grammar for directives outside the six settings.
+    for line_number, raw_line in enumerate(text.split("\n"), start=1):
         tokens = _tokenize_line(raw_line)
+        tokens, setting_lex_error = _nw06_setting_tokens(raw_line, tokens)
+        if setting_lex_error:
+            diagnostics.append(_diagnostic("parse_error", setting_lex_error, line=line_number))
+            continue
         if not tokens:
             continue
         keyword = tokens[0]
@@ -1149,7 +1269,17 @@ def parse_graph_text(
                     )
                 )
                 continue
-            settings[tokens[1]] = " ".join(tokens[2:])
+            name, value = tokens[1], " ".join(tokens[2:])
+            if name in NW06_SETTING_BOUNDS:
+                try:
+                    value = _normalise_nw06_setting(name, value, line=line_number)
+                except CompilerError as exc:
+                    diagnostics.extend(exc.diagnostics)
+                    continue
+            # Every occurrence is checked above; valid duplicates retain the
+            # native last-value behavior without hiding an earlier bad token.
+            settings[name] = value
+            setting_lines[name] = line_number
             current = None
             continue
         if keyword == "node":
@@ -1167,7 +1297,8 @@ def parse_graph_text(
             operator_id, version = tokens[2].split("@", 1)
             film_composition = operator_id in FILM_COMPOSITION_OPERATORS
             frequency = "initialization" if film_composition else "frame"
-            residency = "logical" if film_composition else "cpu"
+            residency = (_raster_contract.OPERATORS[operator_id][1] if operator_id in _raster_contract.OPERATORS
+                         else "logical" if film_composition else "cpu")
             film_seed: str | None = None
             for attribute in tokens[3:]:
                 if attribute.startswith("frequency="):
@@ -1352,6 +1483,12 @@ def parse_graph_text(
                 "graph is missing a complete profile identity",
             )
         )
+    if ("nw06_output_width" in settings) != ("nw06_output_height" in settings):
+        diagnostics.append(_diagnostic(
+            "invalid_compiler_setting",
+            "nw06_output_width and nw06_output_height must be authored together",
+            line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
+        ))
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)
@@ -1382,8 +1519,70 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
         "quantization_bits": "0",
         "quantization_step": "0",
     }
-    result.update(settings)
+    result.update(normalise_nw06_settings(settings))
     return result
+
+
+def _quote_graph_token(value: str) -> str:
+    if not value:
+        return '""'
+    if any(character.isspace() or character in {'#', '"', "\\"} for character in value):
+        escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
+                   .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        return f'"{escaped}"'
+    return value
+
+
+def emit_semantic_graph_text(document: GraphDocument) -> str:
+    """The existing editor's source writer, shared with canonical model binding."""
+    settings = normalise_nw06_settings(document.settings)
+    implicit_recipes: dict[str, str] = {}
+    for line in document.source_text.split("\n"):
+        tokens = _tokenize_line(line)
+        if (len(tokens) >= 3 and tokens[0] == "node"
+                and tokens[2].split("@", 1)[0] in {"nw.texture.noise2d", "nw.mesh.torus"}
+                and not any(token.startswith("residency=") for token in tokens[3:])):
+            implicit_recipes[tokens[1]] = tokens[2]
+    lines = [f"nwgraph {document.schema_version}",
+             f"profile {document.profile_id} {document.requirements_digest}"]
+    lines.extend(f"setting {key} {settings[key]}" for key in sorted(settings))
+    for node_id in sorted(document.nodes):
+        node = document.nodes[node_id]
+        # Preserve these two source omissions: the canonical registry infers
+        # logical recipes, while historical Python IR retains its CPU default.
+        # An explicit or changed residency is always emitted truthfully.
+        residency = "" if (implicit_recipes.get(node_id) == node.operator_key and node.residency == "cpu") else f" residency={node.residency}"
+        lines.append(f"node {node.node_id} {node.operator_id}@{node.version} "
+                     f"frequency={node.frequency}{residency}")
+        for name in sorted(node.params):
+            if name != "__seed__":
+                joined = " ".join(_quote_graph_token(str(token)) for token in node.params[name])
+                lines.append(f"  param {name} {joined}".rstrip())
+        if node.params.get("__seed__"):
+            lines.append("  seed " + " ".join(str(token) for token in node.params["__seed__"]))
+        if node.history is not None:
+            lines.append("  history "
+                         f"state-type {_quote_graph_token(node.history.state_type)} "
+                         f"initial {_quote_graph_token(node.history.initial_value)} "
+                         f"reset {_quote_graph_token(node.history.reset_policy)} "
+                         f"step-rate {node.history.step_rate_hz}")
+        for port in sorted(node.inputs):
+            source_node, source_port = node.inputs[port]
+            lines.append(f"  input {port} {source_node}.{source_port}")
+    return "\n".join(lines) + "\n"
+
+
+def _canonical_source_text(document: GraphDocument) -> str:
+    """Retain parsed raw bytes, but never hash stale text for a changed model."""
+    settings = normalise_nw06_settings(document.settings)
+    parsed, diagnostics = parse_graph_text(document.source_text, source_name=document.source_name)
+    if (parsed is not None and not any(row.get("severity") == "error" for row in diagnostics)
+            and parsed.schema_version == document.schema_version
+            and parsed.profile_id == document.profile_id
+            and parsed.requirements_digest == document.requirements_digest
+            and parsed.settings == settings and parsed.nodes == document.nodes):
+        return document.source_text
+    return emit_semantic_graph_text(document)
 
 
 def _is_wellformed_profile_id(value: str) -> bool:
@@ -1486,9 +1685,109 @@ def _compile_nw02_digest_binary(compiler: str, sources: list[Path], executable: 
     return result.returncode == 0 and executable.is_file()
 
 
+def _active_windows_digest_tools():
+    """Resolve the actual owned x64 cl/link pair and the activated input context."""
+    manifest = json.loads((REPO_ROOT / "benchmarks/toolchain-manifest.v1.json").read_text(encoding="utf-8"))
+    sources = json.loads((REPO_ROOT / "tools/nw01/toolchain-sources.json").read_text(encoding="utf-8"))
+    pin = next(t for t in manifest["evaluated_toolchains"] if t["toolchain_id"] == "msvc-ltcg")
+    package = sources["visual_studio"]["msvc_toolset_package"]
+    sdk_version = manifest["pinned_dependencies"]["windows_sdk_version"]
+    vc = Path(os.environ.get("VCToolsInstallDir", ""))
+    install = Path(os.environ.get("VCINSTALLDIR", ""))
+    sdk = Path(os.environ.get("WindowsSdkDir", ""))
+    if (not all(p.is_absolute() and p.is_dir() for p in (vc, install, sdk))
+            or vc.resolve() != (install / "Tools/MSVC" / package).resolve()
+            or os.environ.get("VCToolsVersion", "").rstrip("\\/") != package
+            or os.environ.get("WindowsSDKVersion", "").rstrip("\\/") != sdk_version):
+        return None
+    owned = vc / "bin/Hostx64/x64"
+    tools = []
+    for name in ("cl.exe", "link.exe"):
+        selected = shutil.which(name)
+        expected = owned / name
+        if not selected or not expected.is_file() or Path(selected).resolve() != expected.resolve():
+            return None
+        tools.append(expected.resolve())
+    # Check first-match build inputs using the existing SDK search rule.
+    from ci.film_toolchain import SDK, sdk_file
+    try:
+        for name, spec in SDK.items():
+            sdk_file(os.environ, sdk, sdk_version, name, *spec)
+        for key, name, expected in (
+            ("INCLUDE", "yvals_core.h", vc / "include/yvals_core.h"),
+            ("INCLUDE", "vcruntime.h", vc / "include/vcruntime.h"),
+            ("LIB", "libcmt.lib", vc / "lib/x64/libcmt.lib"),
+            ("LIB", "libcpmt.lib", vc / "lib/x64/libcpmt.lib"),
+        ):
+            actual = next((Path(p.strip().strip('"')) / name
+                           for p in os.environ[key].split(";")
+                           if p.strip() and (Path(p.strip().strip('"')) / name).is_file()), None)
+            if actual is None or actual.resolve() != expected.resolve() or not expected.is_file():
+                return None
+    except (OSError, KeyError, ValueError):
+        return None
+    return (tools[0], tools[1], pin["compiler_version"], pin["linker_version"],
+            sdk_version, os.environ.get("INCLUDE"), os.environ.get("LIB"))
+
+
+def _ensure_windows_nw02_digest_binary() -> Path | None:
+    global _NW02_DIGEST_BINARY, _NW02_WINDOWS_ROOT, _NW02_WINDOWS_IDENTITY, _NW02_WINDOWS_SHA256
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1" or _NW02_DIGEST_BINARY is False:
+        return None
+    with _NW02_WINDOWS_LOCK:
+        identity = _active_windows_digest_tools()
+        if identity is None:
+            return None
+        if _NW02_DIGEST_BINARY is not None:
+            executable = _NW02_DIGEST_BINARY
+            if (identity != _NW02_WINDOWS_IDENTITY or _NW02_WINDOWS_ROOT is None
+                    or executable.is_symlink() or not executable.is_file()
+                    or hashlib.sha256(executable.read_bytes()).hexdigest() != _NW02_WINDOWS_SHA256):
+                raise CompilerError("stale or foreign private Windows NW-02 helper; enter the pinned build environment and restart the process")
+            return executable
+        cl, link, cl_version, link_version, *_ = identity
+        for tool, version in ((cl, cl_version), (link, link_version)):
+            probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
+            if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
+                return None
+        sources = _nw02_digest_sources()
+        if not all(path.is_file() for path in sources):
+            return None
+        private = tempfile.TemporaryDirectory(prefix="nw03-nw02-windows-")
+        root = Path(private.name).resolve()
+        executable = root / "nw_graph_cli.exe"
+        try:
+            # Compile in a fresh private root; invoke the admitted linker
+            # explicitly rather than allowing a driver to resolve ambient link.exe.
+            compile_result = subprocess.run(
+                [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
+                 "/I", str(sources[0].parent), *map(str, sources)],
+                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+            if compile_result.returncode:
+                raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compile_result.stderr)
+            link_result = subprocess.run(
+                [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
+                 *[str(root / (source.stem + ".obj")) for source in sources]],
+                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+            if link_result.returncode or not executable.is_file():
+                raise CompilerError("pinned MSVC could not link NW-02 helper: " + link_result.stderr)
+            with _verified_nw02_executable(executable, root) as (_, digest):
+                pass
+        except BaseException:
+            private.cleanup()
+            raise
+        _NW02_WINDOWS_ROOT = private
+        _NW02_WINDOWS_IDENTITY = identity
+        _NW02_WINDOWS_SHA256 = digest
+        _NW02_DIGEST_BINARY = executable
+        return executable
+
+
 def _ensure_nw02_digest_binary() -> Path | None:
     """Build the authoritative NW-02 digest CLI once when a compiler exists."""
     global _NW02_DIGEST_BINARY
+    if os.name == "nt":
+        return _ensure_windows_nw02_digest_binary()
     if _NW02_DIGEST_BINARY is not None:
         return _NW02_DIGEST_BINARY or None  # type: ignore[return-value]
     compiler = _nw02_digest_compiler()
@@ -1552,44 +1851,60 @@ def verified_parallel_digest_helper(build, *, temporary_root=None):
 
 
 def _native_nw02_digest(document: GraphDocument) -> str | None:
-    key = hashlib.sha256(document.source_text.encode("utf-8")).hexdigest()
+    source_text = _canonical_source_text(document)
+    key = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
     scoped = _PARALLEL_DIGEST_HELPER.get()
     cache = scoped[1] if scoped is not None else _NW02_DIGEST_CACHE
-    cached = cache.get(key)
-    if cached is not None:
-        return cached
     executable = scoped[0] if scoped is not None else _ensure_nw02_digest_binary()
     if executable is None:
         return None
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
     temporary = None
     try:
         fd, raw_path = tempfile.mkstemp(
             prefix="nw02-digest-", suffix=".nwgraph",
-            dir=executable.parent if scoped is not None else None,
+            dir=executable.parent if scoped is not None or os.name == "nt" else None,
         )
         temporary = Path(raw_path)
         with os.fdopen(fd, "wb") as stream:
-            stream.write(document.source_text.encode("utf-8"))
+            stream.write(source_text.encode("utf-8"))
         process = subprocess.run(
             [str(executable), "digest", str(temporary)],
             capture_output=True,
             text=True,
             check=False,
-            cwd=executable.parent if scoped is not None else None,
+            cwd=executable.parent if scoped is not None or os.name == "nt" else None,
             timeout=30,
         )
         if process.returncode != 0:
-            return None
-        for line in reversed(process.stdout.splitlines()):
-            value = line.strip()
-            valid = (value.startswith("sha256:v1:") and len(value) == 74) if scoped is None else (
-                re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is not None
-            )
-            if valid:
-                cache[key] = value
-                return value
-        return None
-    except Exception:
+            try:
+                response = json.loads(process.stdout)
+            except ValueError:
+                response = None
+            rows = response.get("diagnostics") if isinstance(response, dict) else None
+            if (isinstance(response, dict) and response.get("valid") is False
+                    and isinstance(rows, list) and rows
+                    and all(isinstance(row, dict) and isinstance(row.get("code"), str)
+                            and isinstance(row.get("message"), str)
+                            and row.get("severity") in {"error", "warning"} for row in rows)
+                    and any(row["severity"] == "error" for row in rows)):
+                diagnostics = []
+                for row in rows:
+                    linked = dict(row)
+                    linked["category"] = "canonical_source_validation"
+                    linked["source"] = {key: row.get(key, "" if key.endswith("_id") else 0)
+                                        for key in ("node_id", "operator_id", "port_id", "line", "column")}
+                    diagnostics.append(linked)
+                raise CanonicalSourceRejected("NW-02 canonical source validation rejected the graph", diagnostics)
+            raise CompilerError("NW-02 canonical helper returned a malformed rejection response")
+        value = process.stdout.strip()
+        if re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is None:
+            raise CompilerError("NW-02 canonical helper returned a malformed digest response")
+        cache[key] = value
+        return value
+    except (OSError, subprocess.TimeoutExpired):
         return None
     finally:
         if temporary is not None:
@@ -1669,6 +1984,14 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if node.operator_id in _raster_contract.RASTER_OPERATORS:
+        import nw06_raster
+        try:
+            nw06_raster.node_values(node)
+            return []
+        except (ValueError, TypeError, OverflowError) as exc:
+            return [_diagnostic("invalid_raster_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
     if node.operator_id in FILM_COMPOSITION_OPERATORS:
         return _validate_film_composition_params(node)
     diagnostics: list[dict[str, Any]] = []
@@ -1998,6 +2321,10 @@ def history_declarations(
 
 def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
+    try:
+        normalise_nw06_settings(document.settings)
+    except CompilerError as exc:
+        diagnostics.extend(exc.diagnostics)
     if document.schema_version != 1:
         diagnostics.append(
             _diagnostic(
@@ -2163,6 +2490,7 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
         required_inputs = set(input_specs)
+        required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):
@@ -2333,6 +2661,12 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
+    if not diagnostics and any(n.operator_id in _raster_contract.RASTER_OPERATORS for n in document.nodes.values()):
+        import nw06_raster
+        try:
+            nw06_raster.read(document)
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            diagnostics.append(_diagnostic("invalid_raster_source", str(exc)))
     return diagnostics
 
 
@@ -2540,8 +2874,15 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             dispatch_groups=dispatch_groups, width=image_width, height=image_height,
             composition_extent=composition_extent, portable_scene=portable_scene,
         )
-        if target != SHADER_TARGET and nw13_film.film_solid_surface.MARKER in hlsl:
+        if target != SHADER_TARGET and nw13_film.film_projected_surface_hlsl.MARKER in hlsl:
+            raise ValueError("projected_surface fields require the Common cs_6_0 film target")
+        if target != SHADER_TARGET and (
+            nw13_film.film_solid_surface.MARKER in hlsl
+            or nw13_film.film_solid_surface.POSTLIGHT_MARKER in hlsl
+        ):
             raise ValueError("solid-surface fields require the Common cs_6_0 film target")
+        if target != SHADER_TARGET and nw13_film.film_screen_layers_hlsl.MARKER in hlsl:
+            raise ValueError("screen_layers requires the Common cs_6_0 film target")
     except (KeyError, ValueError, TypeError, OSError) as error:
         diagnostics = getattr(error, "diagnostics", []) or [
             _diagnostic("invalid_film", str(error), node_id=root.node_id, operator_id=root.operator_id)
@@ -3695,6 +4036,40 @@ def compile_package(
         except (KeyError, ValueError, TypeError, OSError) as exc:
             raise CompilerError(f"whole-film package admission failed: {exc}",
                                 getattr(exc, "diagnostics", ())) from exc
+    if any(n.operator_id in _raster_contract.RENDER_OPERATORS for n in document.nodes.values()):
+        # The public package-only CLI uses the same typed raster backend as
+        # ordinary standalone export. Authored dimensions remain authoritative;
+        # generic ShaderExpr/identity/dispatch overrides cannot replace a role.
+        if film_reconstruction or any(value is not None for value in (
+                dev_sidecar_path,semantic_digest_override,semantic_digest_test_identity,
+                shader_thread_group,dispatch_groups,image_width,image_height,generated_shaders_override)):
+            raise CompilerError("procedural raster compilation requires authored dimensions and has no shader or identity overrides")
+        import nw05_optimizer
+        import nw06_export
+        import nw06_raster
+        try:
+            identity=document.semantic_identity()
+            if identity.is_test and not allow_test_payloads:
+                raise CompilerError("procedural raster release compilation requires the native canonical source identity")
+            optimized=nw05_optimizer.optimize_graph(document)
+            materialized=optimized.materialize_document(apply_accepted_fusions=False)
+            scene=nw06_raster.read(materialized)
+            output_path.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".nw03-raster-",dir=output_path.parent) as temp:
+                payload,package,report=nw06_export.compile_profile_package(optimized,materialized,Path(temp)/"raster.nwp",
+                    dxc_executable=dxc_executable,optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,
+                    allow_test_payloads=allow_test_payloads,width=scene.width,height=scene.height)
+                if package.flags&1:
+                    leakage=nwp_package.check_release_leakage(payload)
+                    if leakage:raise CompilerError("release package leakage check failed: "+"; ".join(leakage))
+                report["source_graph"]["canonical_semantic_digest"]=identity.digest
+                report["source_graph"]["semantic_digest_test_identity"]=identity.is_test
+                _atomic_write(output_path,payload)
+            if report_path is not None:
+                _atomic_write(Path(report_path),(json.dumps(report,indent=2,sort_keys=True)+"\n").encode())
+            return report
+        except (KeyError,ValueError,TypeError,OSError) as exc:
+            raise CompilerError(f"procedural raster package admission failed: {exc}",getattr(exc,"diagnostics",())) from exc
     film_dispatch = None
     film_workload = None
     film_roots = [root for root in _reachable_shader_roots(document) if root.operator_id == "nw.shader.film"]
@@ -3711,6 +4086,8 @@ def compile_package(
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
             if film_data[3].film_solid_surfaces:
                 raise ValueError("solid-surface fields require the ordinary linked-film export")
+            if film_data[3].film_screen_layers:
+                raise ValueError("screen_layers requires the ordinary linked-film export")
             feedback = nw13_film.history.read_feedback(document)
             if generated_shaders_override is None:
                 if feedback is not None:

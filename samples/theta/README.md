@@ -1,9 +1,22 @@
 # NW-43: Theta editable source study
 
 This draft authors the first 288 source beats (125.217 s) on a single 48 kHz
-clock. Open `theta.nwgraph` in Nodewerk Studio, with the nine editable
+clock. Open `theta.nwgraph` in Nodewerk Studio, with the ten editable
 Common scene graphs and JSON peers beside it. The soundtrack is an original
 procedural timing-marker sequence, not a reconstruction of the music.
+
+The saved `wormhole.nwgraph` supplies samples 333914 through 834782. It
+generates two displaced 255-cell face-grid bands, bends and centers the
+actual pair, draws 26 affine instances, then draws a separate flash grid.
+Source material and camera timing use the same sampled clock. The output
+adds the masked Theta layer before subtracting the FR layer, with RGB
+saturation at each step. The masks use fresh editable rectangle shapes.
+The master retains its opening white overlay and resumes Generation 11 at
+local sample 834783.
+
+The height lookup uses periodic wide-truncated Q16 coordinates. The original
+signed overflow result at large coordinates remains unknown. The source
+mapping and other open reference-fidelity items are in `timeline.json`.
 
 ## Build the authored graph
 
@@ -24,8 +37,8 @@ python tools/nodewerkc.py export samples/theta/theta.nwgraph theta.exe --dxc (Ge
 ## Editable film CI delivery
 
 This draft opts into the existing [version 2 editable film delivery contract](../../docs/ci/editable-release-samples.md)
-with [`delivery.json`](delivery.json). It declares the exact master, nine
-child graphs, two title assets, local procedural marker score, manual tools
+with [`delivery.json`](delivery.json). It declares the exact master, ten
+child graphs, one master title asset, local procedural marker score, manual tools
 and nonruntime timeline evidence. The score SHA-256 is the compiled NWAS
 digest, not the JSON file hash. Update the manifest and master score digest
 alongside any score or peer change; the connected visual end must equal the
@@ -82,5 +95,5 @@ executables are included. The generation8 roads, two independent moving streams,
 authored stock scene. Its separate photographic landmark is intentionally
 unfilled. No alternate landmark, faithful source particles, or original
 Gen8 entry/exit color effects are part of this stop. A wider rights/visual
-decision, the signed title path, the distinct scene-material targets and later retained surface, and
+decision, original title glyph fidelity, the distinct scene-material targets and later retained surface, and
 remaining beats all stay open.

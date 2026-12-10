@@ -686,6 +686,8 @@ int main(int argc, char** argv) {
         Usage();
         return 2;
     }
+    const bool report_capture_fence_timeout =
+        options.headless && !options.session && !options.capture_dir.empty();
     nw::player::PlayerConfig config;
     config.allow_audio_package = true; // explicit authoring/capture consumer
     config.width = options.width;
@@ -707,6 +709,9 @@ int main(int argc, char** argv) {
     const nw::player::ExitCode initialized =
         player.initializeFromFile(options.package_path.c_str());
     if (initialized != nw::player::ExitCode::Success) {
+        if (report_capture_fence_timeout && initialized == nw::player::ExitCode::ExecutionFenceTimeout) {
+            std::fputs("NW_STUDIO_CAPTURE_FENCE_TIMEOUT=initialize\n", stderr);
+        }
         for (const auto& diagnostic : player.diagnostics()) {
             std::fprintf(stderr, "%s: %s (%s)\n", diagnostic.code.c_str(),
                          diagnostic.required_value.c_str(), diagnostic.message.c_str());
@@ -723,6 +728,9 @@ int main(int argc, char** argv) {
     }
     const nw::player::ExitCode rendered = player.renderAtTick(options.tick);
     if (rendered != nw::player::ExitCode::Success) {
+        if (report_capture_fence_timeout && rendered == nw::player::ExitCode::ExecutionFenceTimeout) {
+            std::fputs("NW_STUDIO_CAPTURE_FENCE_TIMEOUT=render\n", stderr);
+        }
         const TimingSnapshot timing = CaptureTimings(player);
         (void)WriteStats(options.stats_path, player, player.allocation_stats(),
                          player.using_aliased_plan(), player.width(),

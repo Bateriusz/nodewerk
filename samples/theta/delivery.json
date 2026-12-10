@@ -9,10 +9,10 @@
     "long_runway.nwgraph",
     "orbital_transit.nwgraph",
     "red_wells.nwgraph",
-    "tripod_array.nwgraph"
+    "tripod_array.nwgraph",
+    "wormhole.nwgraph"
   ],
   "titles": [
-    "author_marks.json",
     "white_flash.json"
   ],
   "docs": [

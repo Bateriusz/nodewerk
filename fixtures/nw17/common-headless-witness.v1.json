@@ -1,0 +1,25 @@
+{
+  "format": "nw17.common-headless-witness.v1",
+  "source": {
+    "graph": "productions/nw15/latchkey.nwgraph",
+    "sha256": "cec14b350d4766b94f9e9b18f155eaf14461f99bc609a8b6d508fce11416aecb",
+    "extent": [1920, 1080],
+    "common_hlsl_sha256": "6366a53edef3d24272ae562fad627d052e8f1e38f6b1d47b7118af332c2942f6"
+  },
+  "witness": {
+    "extent": [48, 27],
+    "graph_sha256": "a01461389a3318306809c6645481ad72c5053efb7fa2f7d3e09d8467e65e4496",
+    "common_hlsl_sha256": "3dd42fcd23f775d58548743bbb37755be424a205ee642e7d509af6621c62fc6e",
+    "scene_sha256": "158bd00bfed87d8fdc04f0816b890b7724f550f6f9b7d3b00d8121750f0597ed",
+    "tick": 800,
+    "foreign_tick": 96000,
+    "history_predecessor": null,
+    "layout": "graph-present-rgba32f-le",
+    "process_timeout_seconds": 30
+  },
+  "rgb_error_ceiling": {
+    "max_abs": 0.0625,
+    "rmse": 0.0125
+  },
+  "rationale": "Normalized post-effect RGB: 1/16 limits a localized silhouette error and 1/80 limits aggregate drift. The independent bounded same-shape wrong-clock control has max error greater than 0.5 and RGB RMSE greater than 0.04. These ceilings are predeclared for functional evidence only; a real positive must satisfy both, not be used to increase them. Alpha must be exactly 1. The 30-second watchdog bounds the complete fixture child lifetime, following the bounded NW-23 witness precedent; the native 5-second waits are unchanged."
+}

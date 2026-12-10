@@ -12,61 +12,13 @@ setting quantization_policy none
 setting quantization_step 0
 setting shader_blob_policy stable
 setting shader_model 6_0
-node bright_trace_hold nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 459131
-  param end 751305
-  param fade_in 0.0
-  param fade_out 1.0
-  param layer bright_trace
-  param source author_marks.json
-  input previous bright_trace_rise.out
-node bright_trace_return nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 751305
-  param end 834783
-  param fade_in 0.0
-  param fade_out 0.0
-  param layer bright_trace
-  param source author_marks.json
-  input previous bright_trace_hold.out
-node bright_trace_rise nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 396522
-  param end 459131
-  param fade_in 1.0
-  param fade_out 1.0
-  param layer bright_trace
-  param source author_marks.json
-  input previous titles.out
 node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
 node counterorbit nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 333913
   param label Counter-orbit
   param local_start 0
   param production counterorbit.nwgraph
-  input previous generation11.out
-node dark_trace_proxy_hold nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 417392
-  param end 709566
-  param fade_in 0.0
-  param fade_out 1.0
-  param layer dark_trace_proxy
-  param source author_marks.json
-  input previous dark_trace_proxy_rise.out
-node dark_trace_proxy_return nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 709566
-  param end 793044
-  param fade_in 0.0
-  param fade_out 0.0
-  param layer dark_trace_proxy
-  param source author_marks.json
-  input previous dark_trace_proxy_hold.out
-node dark_trace_proxy_rise nw.film.title@1.0.0 frequency=initialization residency=logical
-  param begin 333914
-  param end 417392
-  param fade_in 1.0
-  param fade_out 1.0
-  param layer dark_trace_proxy
-  param source author_marks.json
-  input previous bright_trace_return.out
+  input previous generation11_return.out
 node flash_cross_cut nw.film.title@1.0.0 frequency=initialization residency=logical
   param begin 876522
   param end 1085218
@@ -82,13 +34,25 @@ node flash_opening_release nw.film.title@1.0.0 frequency=initialization residenc
   param fade_out 0
   param layer uniform_screen_white
   param source white_flash.json
-  input previous dark_trace_proxy_return.out
+  input previous titles.out
 node generation11 nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 1001740
+  param duration 333914
   param label "Generation 11"
   param local_start 0
   param production generation11.nwgraph
   input previous start.out
+node wormhole nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 500869
+  param label "Wormhole bands and titles"
+  param local_start 0
+  param production wormhole.nwgraph
+  input previous generation11.out
+node generation11_return nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 166957
+  param label "Generation 11 return"
+  param local_start 834783
+  param production generation11.nwgraph
+  input previous wormhole.out
 node grid_cascade nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 333913
   param label "Grid cascade"

@@ -14,12 +14,11 @@ def build_key(toolchain_path: Path, sources_path: Path, runner_os: str, runner_a
     toolchain = json.loads(toolchain_path.read_text(encoding="utf-8"))
     sources = json.loads(sources_path.read_text(encoding="utf-8"))
     deps = toolchain["pinned_dependencies"]
-    llvm = next(item for item in toolchain["evaluated_toolchains"] if item["toolchain_id"] == "clang-cl-lld")["compiler_version"]
     return "-".join([
-        "nw01-portable-v1", runner_os.lower(), runner_arch.lower(),
+        "nw01-portable-v2", runner_os.lower(), runner_arch.lower(),
         f"tc-{sha(toolchain_path)}", f"src-{sha(sources_path)}",
         f"cmake-{deps['cmake_version']}-{sources['cmake']['sha256']}",
-        f"llvm-{llvm}-{sources['llvm']['sha256']}",
+        f"ninja-{deps['ninja_version']}-{sources['ninja']['sha256']}",
         f"dxc-{deps['dxc_version']}-{sources['dxc']['sha256']}",
     ])
 

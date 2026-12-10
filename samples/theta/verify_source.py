@@ -36,9 +36,9 @@ def check_source(film, document, ledger, reads):
         start, end = row["beat_start"], row["beat_end"]
         require(start == cursor and tick(start) < tick(end), "ledger clip gap or overlap")
         target = row["child"] + ".nwgraph"
-        require((clip.node, clip.target, clip.label) == (row["child"], target, row["label"]),
+        require((clip.node, clip.target, clip.label) == (row.get("node", row["child"]), target, row["label"]),
                 f"clip identity or order differs: {row['child']}")
-        require((clip.start, clip.end, clip.local_start) == (tick(start), tick(end), 0),
+        require((clip.start, clip.end, clip.local_start) == (tick(start), tick(end), row.get("local_start", 0)),
                 f"clip clock differs: {row['child']}")
         peers.add(target)
         cursor = end

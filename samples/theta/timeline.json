@@ -3,10 +3,24 @@
   "cap": "three full-frame atlas masks plus existing small sigils fit 8 MiB; fourth full-frame mask would exceed it. Terminal bright panel is authored scene geometry, not a bypass, equivalence or generalized proposal.",
   "clips": [
     {
-      "beat_end": 48,
+      "beat_end": 16,
       "beat_start": 0,
       "child": "generation11",
       "label": "Generation 11"
+    },
+    {
+      "beat_start": 16,
+      "beat_end": 40,
+      "child": "wormhole",
+      "label": "Wormhole bands and titles"
+    },
+    {
+      "beat_start": 40,
+      "beat_end": 48,
+      "child": "generation11",
+      "node": "generation11_return",
+      "local_start": 834783,
+      "label": "Generation 11 return"
     },
     {
       "beat_end": 64,
@@ -85,13 +99,13 @@
       "end": 40,
       "scene": "wormhole/title overlap",
       "start": 16,
-      "status": "existing ring/tangent and six independent title phase rows preserved on absolute source clock; original signed titles and exact Bend2 unresolved"
+      "status": "Displaced face grids and flash plane with source affine repetitions, animated root, tracked camera, unlit material images and ordered functional title masks. The existing white master overlay runs through sample 417391."
     },
     {
       "end": 48,
       "scene": "generation11/wormhole lead-out",
       "start": 40,
-      "status": "authored without a camera cut: scale overshoot and collapse, emitter stops 44, ring retires 46, white ramp/hold/cross-cut release; source mesh/curve, black-multiply, and fade slope are not fidelity claims"
+      "status": "Generation 11 resumes from its original local sample 834783. The authored lead-out and white transition remain approximations."
     },
     {
       "end": 64,
@@ -223,11 +237,17 @@
       "scene": "generation12 closing + endscroller",
       "start": 512,
       "status": "unbuilt; independently authored/cleared credit glyphs and scroll/early ending transition"
+    },
+    {
+      "start": 592,
+      "end": 609,
+      "scene": "source sound end",
+      "status": "Unbuilt interval to the 609-beat SoundEnd in the final project."
     }
   ],
   "duration_ticks": 6010435,
   "reference": "b9b6450921937993ee33c138ebab43a6faea788a",
-  "reference_end_beat": 592,
+  "reference_end_beat": 609,
   "rights_focus": {
     "caveat": "gen9rt structurally reachable through generation8 Select input 923, but its event remains inactive until b288; not a new [224,288) live-target dependency",
     "chain": [
@@ -559,60 +579,6 @@
   ],
   "titles": [
     {
-      "asset": "author_marks.json",
-      "end": 459131,
-      "fi": 1.0,
-      "fo": 1.0,
-      "layer": "bright_trace",
-      "name": "bright_trace_rise",
-      "start": 396522
-    },
-    {
-      "asset": "author_marks.json",
-      "end": 751305,
-      "fi": 0.0,
-      "fo": 1.0,
-      "layer": "bright_trace",
-      "name": "bright_trace_hold",
-      "start": 459131
-    },
-    {
-      "asset": "author_marks.json",
-      "end": 834783,
-      "fi": 0.0,
-      "fo": 0.0,
-      "layer": "bright_trace",
-      "name": "bright_trace_return",
-      "start": 751305
-    },
-    {
-      "asset": "author_marks.json",
-      "end": 417392,
-      "fi": 1.0,
-      "fo": 1.0,
-      "layer": "dark_trace_proxy",
-      "name": "dark_trace_proxy_rise",
-      "start": 333914
-    },
-    {
-      "asset": "author_marks.json",
-      "end": 709566,
-      "fi": 0.0,
-      "fo": 1.0,
-      "layer": "dark_trace_proxy",
-      "name": "dark_trace_proxy_hold",
-      "start": 417392
-    },
-    {
-      "asset": "author_marks.json",
-      "end": 793044,
-      "fi": 0.0,
-      "fo": 0.0,
-      "layer": "dark_trace_proxy",
-      "name": "dark_trace_proxy_return",
-      "start": 709566
-    },
-    {
       "asset": "white_flash.json",
       "end": 417392,
       "fi": 0,
@@ -639,5 +605,51 @@
       "name": "white_transit_to_runway",
       "start": 4173914
     }
-  ]
+  ],
+  "wormhole_source": {
+    "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "project": "werkkzeug3/data/theta/theta_final.k",
+    "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "geometry": [
+      1427,
+      1433,
+      1438,
+      1443,
+      1450,
+      1421,
+      1420,
+      1431,
+      1436,
+      1440,
+      1447,
+      1442,
+      1455,
+      1467
+    ],
+    "surface_parts": [
+      412,
+      415,
+      430
+    ],
+    "title_order": [
+      541,
+      540
+    ],
+    "image_inputs": [
+      1432,
+      404,
+      407,
+      428,
+      464,
+      467,
+      409
+    ],
+    "geometry_convention": "Functional periodic wide-truncated Q16 from binary32 texel positions. Historical out-of-range signed narrowing is unknown. Normals are finite per-face area sums.",
+    "title_masks": "Fresh editable rectangle shapes replace the unqualified Droid and Arial source masks.",
+    "excluded_branches": [
+      542,
+      544,
+      543
+    ]
+  }
 }
