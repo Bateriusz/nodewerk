@@ -14,7 +14,7 @@ ordinary change planner, product matrix and CI verdict remain authoritative.
 
 ## Opt in with an actual editable project
 
-Three sample identities may enroll: `samples/galloping-horse/`,
+Three existing v1 sample identities may enroll: `samples/galloping-horse/`,
 `samples/black-hole-gargantua/`, `samples/in-walks-barbarella/`. An absent
 directory is not enrolled and never creates a selected role. A partial,
 unknown, unregistered or wholly removed runnable fails closed. Removing a previously declared local peer is allowed only if its authenticated base Git tree proves the same still-enrolled owner; the changed sample must still build. Commit the actual files
@@ -25,16 +25,45 @@ and `delivery.json` in the same sample PR. Example:
  "tools":["build.ps1","project.py"],"evidence":["evidence/motion.gif","evidence/capture.json"]}
 ```
 
+Four additional explicitly authorized roots may opt into version 2:
+`samples/theta/`, `samples/nw45-stairwell/`,
+`samples/debris-village-study/`, and `samples/candytron/`.
+Use the same role fields but set `"version":2` and add
+`"score":{"source":"local.song.json","sha256":"<lowercase NWAS SHA-256>"}`.
+The score is an ordinary editable `nw13.instrument-sequence` version 2
+with explicit integer 48000 Hz clock and duration; no external control
+peers or legacy trajectory format on this route. Compile its exact source
+with the ordinary compiler, put the actual compiled NWAS digest in both
+the parent score node and enrollment, and keep score and connected visual
+end identical (no silent coda). The digest may change with authored content;
+this qualifies technical identity, not final music, release or art approval.
+V1 and v2 authority are disjoint, and the original three approved score
+identities and all fixtures retain their v1 contracts. Unknown/partial roots
+still fail closed. For ordinary PRs the authenticated actual base catalog
+must retain every previously enrolled v2 root in the tested merge, even if
+the changed-path diff is unavailable. An ancestry or base-catalog failure
+fails planning, not comprehensive fallback. A main snapshot is not proof
+of historic continuity; retirement is a separate authorized operation.
+The existing NWP audio section limit is checked before materializing
+unrepresentable repeated notes and before encoding, in preflight, ordinary
+export and independent readback. The counted repeat plan and normalized
+instrument, bus and automation metadata select the same exact header, row
+and curve sizes as the encoder; the encoder still independently checks
+the normalized sequence and resulting byte length. This is a package wire
+bound, not an artistic duration/event cap; standalone audio defaults remain
+unchanged.
+
 The parent is always `<slug>.nwgraph`. List every other sample-owned file in
 its appropriate role. Only the two exact repository metadata files
 `.gitattributes` and `.gitignore` have implicit metadata roles. Use simple
 portable names, no traversal, case collisions, wildcards, links or
 executables. A role is not a license to include recordings or external art:
 evidence may contain only original, authorized project captures/receipts.
-Do not place audio source media in the project or evidence. The score is
+Do not place audio source media in the project or evidence. For v1 production samples the score is
 compiled strictly from its existing NW-24, NW-25 or NW-26 approved authoring
-manifest and exact numbered control peers; never add a duplicate recording
-or committed build product. Contributors align the manifest with the edited
+manifest and exact numbered control peers. For v2 it is compiled from the
+declared local score sibling; never add a duplicate recording or committed
+build product. Contributors align the manifest with the edited
 graph. An unused/fabricated dependency as well as a missing peer fails the
 standard composer read-set comparison. The shipping job **never calls sample
 Python/PowerShell helpers**; they are editable documentation/source only.
@@ -71,7 +100,9 @@ small original `chromatic-transit` fixture under `fixtures/release-samples/`.
 Its two isolated zero-roll ellipsoids exercise the portable cached TRS
 transforms. Its animated sphere, motion anchor and attached bead exercise
 the retained historical animated path through both Windows build and
-independent Linux scene re-lowering. No scene byte has a tolerance.
+independent Linux scene re-lowering. The shared regression also selects the
+original `solid-surface` fixture (two surface consumers, with same-scene
+shader counterparts in one EXE). No scene byte has a tolerance.
 Explicit historical delivery profiles do not start film delivery; their
 original required gates remain intact. No sample causes CPU frame-generation
 or physical GPU probes to run by default.
@@ -98,7 +129,28 @@ parent can be opened **offline** in a compatible Nodewerk Studio. `OPEN.md`
 shows the ordinary SDK editing/build command. Raw source recordings,
 toolchains, caches and temporary exports are not shipped. The immutable
 `receipt.json` and compiler `composition.json` bind the actual PE package,
-render raster, score, timeline, inbox DLL imports and toolchain. The verifier regenerates the visual scene buffers from the actual editable child graphs as ordinary typed data; it neither recompiles DXIL nor links another EXE. A GitHub artifact ID is assigned
+render raster, score, timeline, inbox DLL imports and toolchain. The verifier regenerates the visual scene buffers from the actual editable
+child graphs as ordinary typed data. For an ordinary unpatterned or
+historical delivery it neither recompiles DXIL nor links another EXE.
+
+**Patterned Common exception.** When the authenticated editable child uses
+a live `solid_surface` field, the existing independent Linux verifier
+checks the actual scheduled primary in the sealed PE. It regenerates the
+program from a separate checkout of the exact **shipping** source and the
+verified Git peer blobs, checks the complete scene/dispatch/root/resource
+contract, and recompiles only the distinct requested primary inputs using
+the official digest-pinned Linux DXC archive. No second EXE, Windows
+producer, job dependency or Linux DXC work for unpatterned samples.
+Windows/Linux share compiler commit `416fab6b5` but do not produce
+identical signed bytes. Both original containers must validate without a
+change, match the exact expected structural envelope, and agree on every
+program semantic and binding. Only the recomputed HASH display and the
+isolated allowlisted compiler identity leaf may be normalized. Unexpected
+differences fail; producer-reported source/shader hashes cannot qualify an
+embedded program. The fixture checks actual Windows color, bump, stale
+and wrong-entry shader alternatives at unchanged scene and dispatch.
+The receipt records exact original shader digests and replay work;
+shader verification does not observe GPU rendering. A GitHub artifact ID is assigned
 *after* upload and therefore belongs to the CI producer output/download
 receipt, not inside the already sealed ZIP.
 

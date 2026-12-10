@@ -27,6 +27,11 @@ WHOLE_FILM_JOB = "windows-whole-film-proof"
 WHOLE_FILM_ROLE = "whole-film-signal.v1"
 FILM_DXR_ROLE = "whole-film-rings-inline-dxr.v1"
 WHOLE_FILM_GRAPH = "fixtures/whole_film/signal.nwgraph"
+NW45_ROUNDED_RECT_SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
+NW45_OBSERVER_INPUTS = (NW45_ROUNDED_RECT_SOURCE, "tools/ci/nw45_rounded_rect_native.py",
+                        "tests/test_ci_nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
+                        release_samples.JOINT_NATIVE_HELPER,
+                        "tools/nw11_toolchain_identity.py", ".github/workflows/ci.yml", *release_samples.SHARED)
 SECTION_LOFT_ROLE = "whole-film-closed-sections.v1"
 SECTION_LOFT_INPUTS = ("fixtures/section_loft/**","tools/section_loft*.py","tests/test_nw29_section_loft*.py",
                        WHOLE_FILM_GRAPH,"fixtures/whole_film/signal.song.json","fixtures/whole_film/sopho-b-control-00.json",
@@ -209,6 +214,10 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
     release_template=any(groups[k] for k in ("canonical","studio","geometry","compact","film","inspection","native","reconstruction"))
     groups["release"] = release_template or cube_player
     jobs = {j:any(groups[k] for k in keys) for j,keys in JOBS.items()}
+    nw45_rounded_rect = (not (event=="workflow_dispatch" and profile!="none") and
+        NW45_ROUNDED_RECT_SOURCE in release_catalog.get("nw45-stairwell", {}).get("inputs", {}) and
+        (all_samples or any(_matches(path,NW45_OBSERVER_INPUTS) for path in paths)))
+    jobs["windows-native-proofs"] |= nw45_rounded_rect
     if nw23_head is not None and (event!="pull_request" or not SHA.fullmatch(nw23_head)):
         raise ValueError("invalid NW-23 comparison head")
     comparison={"role":NW23_PLAN_ROLE,"head":nw23_head} if (
@@ -221,6 +230,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
               "nw20_reference":nw20_reference,"cube_player":cube_player,
               "cube_target":cube if cube_player else None,"release_template":release_template,
               "section_loft_proof":whole_film and (fallback or any(_matches(p,SECTION_LOFT_INPUTS + NW20_CUBE_SHARED) for p in paths)),
+              "nw45_rounded_rect_proof":nw45_rounded_rect,
               "nw23_comparison":comparison,"release_samples":film_samples,
               "routing_error":bad_diff or ("impact map unavailable; comprehensive safety fallback" if result.error else None)}
     record["id"]=digest(record)
@@ -261,7 +271,18 @@ def facts():
         base=head=None;profile="none"
         if event=="pull_request":
             pr=raw["pull_request"];base=pr["base"]["sha"];head=pr["head"]["sha"]
-            if raw.get("action")=="labeled":profile=raw.get("label",{}).get("name","none")
+            if raw.get("action")=="ready_for_review":
+                # Selection is data on the explicit qualification event. Label
+                # changes themselves never start the integration workflow.
+                labels=[item.get("name","") if isinstance(item,dict) else item
+                        for item in pr.get("labels",[])]
+                deliveries=[label for label in labels if isinstance(label,str) and label.startswith("deliver:")]
+                if len(deliveries)>1 or any(label.removeprefix("deliver:") not in PROFILES[1:] for label in deliveries):
+                    raise ValueError("select at most one known delivery label before requesting integration")
+                if deliveries:profile=deliveries[0]
+            elif raw.get("action")=="labeled":
+                # Retain deterministic reconstruction of historical run plans.
+                profile=raw.get("label",{}).get("name","none")
         elif event=="workflow_dispatch":
             inputs=raw.get("inputs") or {}
             expected=inputs.get("source") or expected
@@ -301,17 +322,16 @@ def observed(context, *, conservative=False):
                         or parents!=[rev,base,head]):
                     raise ValueError("NW-23 comparison requires an authenticated exact two-parent PR merge")
                 observed_nw23=head
+        # Ancestry and enrolled-root continuity are independent of diff
+        # availability. A failure here must not turn into a successful plan.
+        base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
+        release_samples.require_local_continuity(production_targets.ROOT,base,rev)
         try:
-            if observed_nw23 is None:
-                if not base or not SHA.fullmatch(base) or (head and head!=git("rev-parse","HEAD^2")):
-                    raise ValueError("merge parent mismatch")
-                if base!=git("rev-parse","HEAD^1"):
-                    base=release_samples.authenticated_pr_base(production_targets.ROOT,rev,base,head,event=raw)
             if conservative:
                 raise ValueError("conservative diff")
             paths=impact.git_changed_paths(base,rev)
         except (ValueError,RuntimeError,OSError,subprocess.CalledProcessError):
-            # A diff failure after authentication keeps the required proof.
+            # Only a diff failure after authentication/continuity keeps the required proof.
             err=DIFF_FALLBACK
     return make(event,paths,rev,tree,base if base and SHA.fullmatch(base) else None,profile,
                 bad_diff=err,nw23_head=observed_nw23)
@@ -357,6 +377,8 @@ def require_job(plan,needs,name):
         if plan.get("section_loft_proof") is True:payloads.append(("loft","loft_id"))
     elif name==release_samples.JOB:
         payloads.append(("samples","samples_id"))
+    elif name=="windows-native-proofs" and plan.get("nw45_rounded_rect_proof") is True:
+        payloads.append(("isolated_wall","isolated_wall_id"))
     for binding,identifier in payloads:
         sha=outputs.get(binding)
         exact_id=outputs.get(identifier) if identifier else None
@@ -442,6 +464,8 @@ def main():
                       f'score `{target["score_sha256"]}` / {target["end"]} frames. Hosted offline checks only.',file=f)
             if plan["jobs"][WHOLE_FILM_JOB]:
                 print(f'- Whole-film proof: native exports of `{WHOLE_FILM_GRAPH}` ({WHOLE_FILM_ROLE}) and Rings ({FILM_DXR_ROLE}); hosted software only',file=f)
+            if plan["nw45_rounded_rect_proof"]:
+                print('- NW-45 Common observation: sixteen rounded-rectangle swatches and both isolated north-wall ray views at 160×90.',file=f)
             if plan["cube_player"]:
                 print(f'- Cube: one whole-film target `{plan["cube_target"]["id"]}`; zero standalone Cube roles',file=f)
                 if 'profiles' in plan['cube_target']:

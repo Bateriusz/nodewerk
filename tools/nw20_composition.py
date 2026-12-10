@@ -65,6 +65,40 @@ def authored_duration(document):
     return None
 
 
+def release_sample_end(document):
+    """Strict connected clip extent for SDK-free release preflight."""
+    roots=[n for n in document.nodes.values() if n.operator_id==PREFIX+"compose"]
+    require(len(roots)==1,"release sample requires one composition")
+    root=roots[0]
+    require("coda" not in root.inputs,"release sample cannot have a silent coda")
+    require(document.profile_id==nwp.COMMON_PROFILE_ID
+            and document.requirements_digest==nwp.COMMON_REQUIREMENTS_DIGEST,
+            "release sample requires Common")
+    def source(node, port, kind=None):
+        name,output=node.inputs[port]
+        result=document.nodes[name]
+        require(output=="out" and (kind is None or result.operator_id==PREFIX+kind),
+                "invalid connected release sample input")
+        return result
+    clock=source(root,"clock","clock")
+    require(tuple(int(_param(clock,k,d)) for k,d in
+                  zip(("rate","width","height"),(RATE,*CANVAS),strict=True))==(RATE,*CANVAS),
+            "release sample requires 48 kHz and Full HD")
+    source(root,"score","score")
+    node=source(root,"clips");seen=set();end=0
+    while node.operator_id==PREFIX+"clip":
+        require(node.node_id not in seen,"cyclic release sample clip lane")
+        seen.add(node.node_id)
+        length=int(_param(node,"duration"))
+        require(length>0 and end+length<=END_MAX,"invalid release sample clip duration")
+        end+=length
+        node=source(node,"previous")
+    require(node.operator_id==PREFIX+"clip_begin" and end>0
+            and seen=={n.node_id for n in document.nodes.values() if n.operator_id==PREFIX+"clip"},
+            "invalid or disconnected release sample clip lane")
+    return end
+
+
 def _param(node, name, default=None):
     values = node.params.get(name, ())
     if not values and default is not None:
@@ -143,6 +177,14 @@ def _linked_graph(read_peer, name, width, height):
             raise ValueError("expected one Present output")
         present = presents[0]
         render = child.nodes[present.inputs["image"][0]]
+        import nw06_export
+        if render.operator_id in nw06_export.RENDER_OPERATORS:
+            # This is the same closed, stateless typed leaf admitted by
+            # ordinary NW06 export. It has no peer reader or child player.
+            scene = nw06_export.raster_backend(child).read(child)
+            require((scene.width, scene.height) == (width, height),
+                    "raster clip must use the composition's authored canvas")
+            return name, text, scene.duration, {"graph": sha256(data).hexdigest()}
         if render.operator_id != "nw.render.film":
             raise ValueError("Present must be fed by a stateless film render")
         root = child.nodes[render.inputs["shader"][0]]
@@ -166,6 +208,7 @@ def _source_graph(read_peer, name, width, height):
         return _linked_graph(read_peer, name, width, height)
     original = read_peer(name, ".production.json")
     spec = _json(original)
+    spec = nw13_film.film_projected_surface.authored_production(original,spec)
     stem = name.removesuffix(".production.json")
     identifier = spec.get("id", "")
     require(spec.get("format") == "nw13.production" and spec.get("version") == 1
@@ -327,7 +370,7 @@ def read(document, *, observe_source=None):
         score = audio_trajectory.compile_authored(
             song, lambda name, limit: _json(read_peer(name, ".json", max_bytes=limit)))
     else:
-        score = nw13_audio.compile_to_nwas(song)
+        score = nw13_audio.compile_to_nwas(song, max_encoded_bytes=nwp.MAX_SECTION_BYTES)
     require(sha256(score).hexdigest() == _param(audio, "sha256")
             and audio_song.decode_song(score)["duration_ticks"] == cursor,
             "procedural score fails the authored content identity")

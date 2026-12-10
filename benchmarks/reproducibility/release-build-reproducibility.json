@@ -3,57 +3,59 @@
   "report_id": "nw01-clang-cl-release-reproducibility-v1",
   "toolchain_manifest_ref": "benchmarks/toolchain-manifest.v1.json",
   "build_profile": "release",
-  "directory_a": "C:\\Users\\micha\\Desktop\\nodewerk\\build\\repro-clean-a",
-  "directory_b": "C:\\Users\\micha\\Desktop\\nodewerk\\build\\repro-clean-b",
-  "verification_status": "verified",
-  "all_artifacts_match": true,
+  "directory_a": "pending clean build A",
+  "directory_b": "pending clean build B",
+  "verification_status": "unverified",
+  "all_artifacts_match": false,
   "missing_files": [],
   "artifacts": [
     {
       "artifact_name": "nw_empty_player.exe",
       "fixture_id": "empty_player",
-      "size_bytes_a": 155648,
-      "size_bytes_b": 155648,
-      "sha256_a": "5f89bef3edcca76fb701163dc968f9b6d5f39b1bdb284925bebc32057f507ca9",
-      "sha256_b": "5f89bef3edcca76fb701163dc968f9b6d5f39b1bdb284925bebc32057f507ca9",
-      "hash_match": true,
-      "time_date_stamp_a": 887328,
-      "time_date_stamp_b": 887328,
-      "time_date_stamp_identical": true
+      "size_bytes_a": null,
+      "size_bytes_b": null,
+      "sha256_a": null,
+      "sha256_b": null,
+      "hash_match": null,
+      "time_date_stamp_a": null,
+      "time_date_stamp_b": null,
+      "time_date_stamp_identical": null
     },
     {
       "artifact_name": "nw_clear_present_fixture.exe",
       "fixture_id": "clear_present",
-      "size_bytes_a": 172544,
-      "size_bytes_b": 172544,
-      "sha256_a": "840c6de694467530986b06920eca4845254629fe5079d3dfd4c988700cf69689",
-      "sha256_b": "840c6de694467530986b06920eca4845254629fe5079d3dfd4c988700cf69689",
-      "hash_match": true,
-      "time_date_stamp_a": 3132096744,
-      "time_date_stamp_b": 3132096744,
-      "time_date_stamp_identical": true
+      "size_bytes_a": null,
+      "size_bytes_b": null,
+      "sha256_a": null,
+      "sha256_b": null,
+      "hash_match": null,
+      "time_date_stamp_a": null,
+      "time_date_stamp_b": null,
+      "time_date_stamp_identical": null
     },
     {
       "artifact_name": "nw_compute_shader_fixture.exe",
       "fixture_id": "compute_shader",
-      "size_bytes_a": 175616,
-      "size_bytes_b": 175616,
-      "sha256_a": "91b8c8647870f61890ac53fe452d5e768eab89a6864e1a69114e26b0f8b5d9c0",
-      "sha256_b": "91b8c8647870f61890ac53fe452d5e768eab89a6864e1a69114e26b0f8b5d9c0",
-      "hash_match": true,
-      "time_date_stamp_a": 3451240640,
-      "time_date_stamp_b": 3451240640,
-      "time_date_stamp_identical": true
+      "size_bytes_a": null,
+      "size_bytes_b": null,
+      "sha256_a": null,
+      "sha256_b": null,
+      "hash_match": null,
+      "time_date_stamp_a": null,
+      "time_date_stamp_b": null,
+      "time_date_stamp_identical": null
     }
   ],
   "mismatch_investigation": {
     "mismatches_found": 0,
-    "root_causes_investigated": [
-      "PE COFF header TimeDateStamp determinism achieved via /Brepro on both clang-cl/lld-link and MSVC; deterministic zero and deterministic hash-derived timestamps are both accepted.",
-      "Embedded absolute build-directory PDB paths mitigated via /PDBALTPATH:%_PDB%.",
-      "Compiler __FILE__ and debug prefix paths normalized via -ffile-prefix-map=${CMAKE_SOURCE_DIR}=."
-    ],
-    "remediation_applied": "All artifacts matched bit-for-bit across independent clean directories."
+    "root_causes_investigated": [],
+    "remediation_applied": "No current reproducibility run performed."
   },
-  "unavailable_measurements": []
+  "unavailable_measurements": [
+    {
+      "metric": "artifacts",
+      "reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
+    }
+  ],
+  "unverified_reason": "NW-51 current toolchain migration: fresh qualification has not yet been measured. Historical NW-01 evidence remains at ca5a195b440340d4f51a3aa3f96e9880b7eb834f."
 }

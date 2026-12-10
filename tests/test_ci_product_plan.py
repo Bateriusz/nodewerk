@@ -21,8 +21,48 @@ def states(p):
     needs["windows-nw23-proof"]["outputs"].update(comparison="2"*64,comparison_id="102")
     needs[pp.WHOLE_FILM_JOB]["outputs"].update(signal="3"*64,signal_id="103",rings="5"*64,rings_id="105")
     if p.get("section_loft_proof"):needs[pp.WHOLE_FILM_JOB]["outputs"].update(loft="6"*64,loft_id="106")
+    if p.get("nw45_rounded_rect_proof"):
+        needs["windows-native-proofs"]["outputs"].update(isolated_wall="7"*64,isolated_wall_id="107")
     needs[pp.release_samples.JOB]["outputs"].update(samples="4"*64,samples_id="104")
     return needs
+
+def test_nw45_proof_routes_source_only_and_requires_its_artifact():
+    job = "windows-native-proofs"
+    source = plan([pp.NW45_ROUNDED_RECT_SOURCE])
+    assert source["nw45_rounded_rect_proof"] and source["jobs"][job]
+    assert not source["groups"]["core"] and not source["jobs"]["generated-runtime"]
+    assert source["release_samples"].keys() == {"nw45-stairwell"}
+    for path in ("tools/film_solid_postlight.py", "tools/nw03_compiler.py", "src/studio/nw_studio_preview_host.cpp",
+                 "tools/ci/nw45_rounded_rect_native.py", "fixtures/nw13/nw45-isolated-wall-roi.json",
+                 "src/package/nwp_format.cpp"):
+        assert plan([path])["nw45_rounded_rect_proof"], path
+    for path in ("docs/architecture/contract.md", "samples/nw45-stairwell/README.md",
+                 "fixtures/nw14/hotel_corridor.production.json"):
+        assert not plan([path])["nw45_rounded_rect_proof"], path
+    assert plan([], event="schedule")["nw45_rounded_rect_proof"]
+    assert not plan([], event="workflow_dispatch", profile="audio")["nw45_rounded_rect_proof"]
+
+    peer = states(source)
+    pp.verdict(source, peer)
+    output = peer[job]["outputs"]
+    complete = output["receipt"]
+    output.update(rounded_rect=output.pop("isolated_wall"),rounded_rect_id=output.pop("isolated_wall_id"))
+    with pytest.raises(ValueError, match="malformed isolated_wall payload receipt"):
+        pp.verdict(source, peer)
+    output.update(isolated_wall=output["rounded_rect"],isolated_wall_id="forged")
+    with pytest.raises(ValueError, match="malformed isolated_wall payload receipt"):
+        pp.verdict(source, peer)
+    output.update(isolated_wall_id=output["rounded_rect_id"],receipt="0"*64)
+    with pytest.raises(ValueError, match="stale completion receipt"):
+        pp.verdict(source, peer)
+    output["receipt"] = complete
+    pp.verdict(source,peer)
+    mixed = plan([pp.NW45_ROUNDED_RECT_SOURCE,"src/player/package_player.cpp"])
+    assert mixed["jobs"][job] and mixed["jobs"]["generated-runtime"]
+    assert mixed["jobs"][pp.release_samples.JOB] and mixed["nw45_rounded_rect_proof"]
+    peer[job]["result"] = "failure"
+    with pytest.raises(ValueError, match="windows-native-proofs: required=True, actual=failure"):
+        pp.verdict(source, peer)
 
 def test_owned_plans():
     d=plan(["docs/architecture/contract.md"]); assert d["docs_only"] and not any(d["jobs"].values())
@@ -286,6 +326,7 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
     def git(*args):
         return subprocess.check_output(["git",*args],cwd=checkout,env=local_git,text=True).strip()
     base=git("rev-parse","HEAD")
+    git("update-ref","refs/remotes/origin/main",base)
     git("-c","core.autocrlf=false","checkout","-q","--detach",base)
     for i,(path,ordinary) in enumerate((
         ("productions/nw20/the_cube.nwgraph",False),
@@ -302,7 +343,7 @@ def test_nw20_exact_pull_request_selects_whole_graph_and_preserves_shared_engine
         output=tmp_path/f"output-{i}.txt"
         summary=tmp_path/f"summary-{i}.md"
         event.write_text(json.dumps({"action":"synchronize","number":74,"repository":{"full_name":"Bateriusz/nodewerk"},
-                        "pull_request":{"number":74,"base":{"sha":base,"ref":"main"},
+                        "pull_request":{"number":74,"base":{"sha":base,"ref":"main","repo":{"full_name":"Bateriusz/nodewerk"}},
                             "head":{"sha":head,"ref":"nw23/whole-film-inline-dxr","repo":{"full_name":"Bateriusz/nodewerk"}}}}),
                         encoding="utf-8")
         env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
@@ -359,6 +400,7 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     reverse=git("commit-tree",tree,"-p",head,"-p",base,"-m","reversed parents")
     triple=git("commit-tree",tree,"-p",base,"-p",head,"-p",origin,"-m","unexpected third parent")
     git("branch","event-merge",merge)
+    git("update-ref","refs/remotes/origin/main",base)
     shallow=tmp_path/"shallow"
     subprocess.run(["git","clone","-q","--no-local","--depth","1","--branch","event-merge",
                     str(checkout),str(shallow)],check=True,env=local_git)
@@ -369,7 +411,7 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     output=tmp_path/"output.txt"
     summary=tmp_path/"summary.md"
     policy={"action":"synchronize","number":74,"repository":{"full_name":repo},
-            "pull_request":{"number":74,"base":{"sha":base,"ref":"main"},
+            "pull_request":{"number":74,"base":{"sha":base,"ref":"main","repo":{"full_name":"Bateriusz/nodewerk"}},
                             "head":{"sha":head,"ref":"nw23/whole-film-inline-dxr","repo":{"full_name":repo}}}}
 
     def invoke(verb,revision,policy=policy,*,cwd=checkout,record=None,needs=None):
@@ -402,15 +444,16 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
             result=invoke(verb,revision,cwd=cwd,record=waived,needs=states(waived))
             assert result.returncode!=0 and refusal in result.stderr
 
-    # A fork must retain the ordinary comprehensive fallback, never acquire
-    # owner-only comparison authority through a matching branch label/PR.
+    # A valid equal-base fork cannot acquire owner-only comparison authority;
+    # a shallow fork without authenticated ancestry is now rejected.
     fork=deepcopy(policy);fork["pull_request"]["head"]["repo"]["full_name"]="fork/nodewerk"
-    record=plan_output(merge,fork,cwd=shallow)
-    assert record["routing_error"]==pp.DIFF_FALLBACK and record["cube_player"]
-    assert record["nw23_comparison"] is None and not record["jobs"]["windows-nw23-proof"]
-    assert invoke("verdict",merge,fork,cwd=shallow,record=record,needs=states(record)).returncode==0
-
+    rejected=invoke("plan",merge,fork,cwd=shallow)
+    assert rejected.returncode and "authenticated PR" in rejected.stderr and not output.exists()
     git("-c","core.autocrlf=false","checkout","-q","--detach",merge)
+    record=plan_output(merge,fork)
+    assert record["routing_error"] is None and record["cube_player"]
+    assert record["nw23_comparison"] is None and not record["jobs"]["windows-nw23-proof"]
+    assert invoke("verdict",merge,fork,record=record,needs=states(record)).returncode==0
     for bad_sha in ("a"*40,"not-a-sha"):
         bad_event=deepcopy(policy);bad_event["pull_request"]["head"]["sha"]=bad_sha
         result=invoke("plan",merge,bad_event)
@@ -426,7 +469,16 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
     diff=subprocess.run(["git","diff","--name-only",base,merge],cwd=checkout,
                         env=local_git,capture_output=True)
     assert diff.returncode!=0
-    repaired=plan_output(merge)
+    rejected=invoke("plan",merge)
+    assert rejected.returncode and not output.exists()
+    base_object.write_bytes(stored)
+    # Force only the diff fallback with a valid inspected base tree.
+    event.write_text(json.dumps(policy),encoding="utf-8")
+    env={**local_git,"GITHUB_ACTIONS":"true","GITHUB_EVENT_NAME":"pull_request",
+         "GITHUB_SHA":merge,"GITHUB_EVENT_PATH":str(event)}
+    code=("import sys,json; sys.path[:0]=['tools/ci','tools']; import product_plan as p;"
+          "print(json.dumps(p.observed(p.facts(),conservative=True)))")
+    repaired=json.loads(subprocess.check_output([sys.executable,"-c",code],cwd=checkout,env=env,text=True))
     assert repaired["routing_error"]==pp.DIFF_FALLBACK and repaired["paths"]==[]
     assert repaired["nw23_comparison"]=={"role":pp.NW23_PLAN_ROLE,"head":head}
     assert repaired["jobs"]["windows-nw23-proof"]
@@ -439,9 +491,8 @@ def test_nw23_real_planner_fails_bad_merge_but_retains_proof_on_diff_only_failur
         result=invoke(verb,merge,record=waived,needs=states(waived))
         assert result.returncode!=0 and "plan disagrees" in result.stderr
 
-    # The canonical conservative envelope remains checkable if Git's diff
-    # failure recovered before consumers started; no skipped-proof exception.
-    base_object.write_bytes(stored)
+    # The canonical conservative envelope remains independently checkable
+    # with a valid base, with no skipped-proof exception.
     assert invoke("check",merge,record=repaired).returncode==0
     result=invoke("verdict",merge,record=repaired,needs=states(repaired))
     assert result.returncode==0,result.stderr
@@ -500,6 +551,10 @@ def test_exact_work_group_manifest_and_revision(monkeypatch):
     p=plan(["unknown"])
     monkeypatch.setattr(pp,"facts",lambda:("pull_request","a"*40,"c"*40,"d"*40,"none"))
     monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    # This unit tests reconstruction and verdict tampering, not Git ancestry;
+    # real synthetic merge tests exercise the authentication/continuity boundary.
+    monkeypatch.setattr(pp.release_samples,"authenticated_pr_base",lambda root,rev,base,head,**kw:base)
+    monkeypatch.setattr(pp.release_samples,"require_local_continuity",lambda *a:None)
     monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
     pp.check(p);p["groups"]["gpu"]=False
     with pytest.raises(ValueError):pp.check(p)
@@ -917,6 +972,10 @@ def test_forged_plan_with_resigned_digest_cannot_skip_required_jobs(monkeypatch)
     p=plan(["unknown"]);context=("pull_request","a"*40,"c"*40,"d"*40,"none")
     monkeypatch.setattr(pp,"facts",lambda:context)
     monkeypatch.setattr(pp,"git",lambda *args:{"HEAD":"a","HEAD^{tree}":"b","HEAD^1":"c","HEAD^2":"d"}[args[-1]]*40)
+    # This unit tests reconstruction and verdict tampering, not Git ancestry;
+    # real synthetic merge tests exercise the authentication/continuity boundary.
+    monkeypatch.setattr(pp.release_samples,"authenticated_pr_base",lambda root,rev,base,head,**kw:base)
+    monkeypatch.setattr(pp.release_samples,"require_local_continuity",lambda *a:None)
     monkeypatch.setattr(pp.impact,"git_changed_paths",lambda base,rev:["unknown"])
     pp.check(p)
     for field,subkey,value in (("jobs","windows-production",False),("groups","portable",False),("groups","cpu",1),
@@ -1029,7 +1088,8 @@ def test_parallel_production_lanes_have_unique_owners_and_required_receipts():
     assert "wait_oracle.py canonical" in authoring
     for name, lane in (("windows-authoring",authoring),("windows-film",film)):
         assert "wait_oracle.py release-template" in lane and "release_inputs.py install" in lane
-        assert lane.split("runs-on:")[0].count("    - ")==1
+        deps=("plan","cpu-reference") if name=="windows-film" else ("plan",)
+        assert tuple(re.findall(r"(?m)^    - ([a-z-]+)$",lane.split("runs-on:")[0]))==deps
         assert "    - "+name in block("ci-verdict")
         assert "receipt --job "+name in lane
     full=plan(["tools/ci/product_plan.py"])
@@ -1118,3 +1178,333 @@ def test_derived_target_rejects_tracked_graph_shadow(tmp_path):
     git("add",".");git("commit","-qm","shadow derived graph")
     with pytest.raises(ValueError,match="derived graph"):
         select([],tmp_path)
+
+
+def _cpu_transfer_workflow_step(job, name):
+    """Execute the actual workflow implementation, not a second verifier."""
+    import textwrap
+    text=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    block=text.split("\n  "+job+":\n",1)[1]
+    step=block.split("\n    - name: "+name+"\n",1)[1].split("\n    - ",1)[0]
+    return compile(textwrap.dedent(step.split("python - <<'PY'\n",1)[1].split("        PY",1)[0]),
+                   f"<{job}:{name}>","exec")
+
+
+def _cpu_transfer_fixture(tmp_path,monkeypatch,trigger="pull_request"):
+    import hashlib
+    import io
+    import struct
+    import zipfile
+    import cpu_reference
+    source,tree="a"*40,"b"*40
+    controller="c"*40 if trigger=="workflow_dispatch" else source
+    head_sha="d"*40 if trigger=="pull_request" else controller
+    head_repo=84 if trigger=="pull_request" else 42
+    p=pp.make(trigger,[".github/workflows/ci.yml"] if trigger=="pull_request" else [],
+              source,tree,"e"*40 if trigger=="pull_request" else None,
+              "film-small" if trigger=="workflow_dispatch" else "none")
+    event={"repository":{"id":42}}
+    if trigger=="pull_request":
+        event["pull_request"]={"head":{"sha":head_sha,"repo":{"id":head_repo}}}
+    else:
+        event["inputs"]={"source":source,"profile":"film-small"}
+    run_id=9007199254740993
+    artifact_id=9007199254740995  # Deliberately above a JSON/JS safe integer.
+    monkeypatch.chdir(tmp_path)
+    event_path=tmp_path/"event.json"; event_path.write_text(json.dumps(event))
+    fixture=Path("fixtures/nw13/hotel_corridor.production.json")
+    fixture.parent.mkdir(parents=True)
+    fixture.write_text(json.dumps({"rendering":{"width":1,"height":1},"fixed_ticks":[7]}))
+    staging=Path("producer"); staging.mkdir()
+    pixels=struct.pack("<4d",.125,.25,.5,1.0)
+    monkeypatch.setattr(cpu_reference.nw08_editor,"emit_graph_text",lambda graph:graph)
+    graph="fixed test graph"
+    row={"file":"frame-7.f64le","sha256":hashlib.sha256(pixels).hexdigest(),
+         "tick":7,"size":[1,1],"graph":cpu_reference.key(graph,7,(1,1))[0]}
+    (staging/row["file"]).write_bytes(pixels)
+    (staging/"oracle.json").write_text(json.dumps({"revision":source,"frames":[row],"format":"graph-cpu-f64le-v1"}))
+    record=payload.bind(staging,p,"cpu-oracle")
+    seal=pp.digest(record)
+    (staging/"ci-payload.json").write_text(json.dumps(record))
+    def archive(extra=None, replace=None):
+        output=io.BytesIO()
+        with zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED) as z:
+            for file in sorted(staging.iterdir()):
+                data=file.read_bytes() if replace is None or replace[0]!=file.name else replace[1]
+                z.writestr(file.name,data)
+            if extra is not None:z.writestr(extra,b"not a selected frame")
+        return output.getvalue()
+    raw=archive()
+    sha=hashlib.sha256(raw).hexdigest()
+    outputs=tmp_path/"step-output"
+    env={"PLAN":json.dumps(p),"ORACLE_ID":str(artifact_id),"ORACLE_SEAL":seal,"ARCHIVE_SHA":sha,
+         "GITHUB_OUTPUT":str(outputs),"GITHUB_RUN_ID":str(run_id),"GITHUB_RUN_ATTEMPT":"1",
+         "GITHUB_EVENT_PATH":str(event_path),"GITHUB_EVENT_NAME":trigger,"GITHUB_SHA":controller,
+         "GITHUB_REPOSITORY":"owner/project","GITHUB_REPOSITORY_ID":"42","GH_TOKEN":"fixture-read-token",
+         "CPU_RESULT":"success"}
+    with monkeypatch.context() as m:
+        for k,v in env.items():m.setenv(k,v)
+        exec(_cpu_transfer_workflow_step("cpu-reference","Record typed CPU oracle transfer"),{})
+    env["CPU_TRANSFER"]=outputs.read_text().split("=",1)[1].strip()
+    transfer=json.loads(env["CPU_TRANSFER"])
+    assert transfer["run"]==str(run_id) and transfer["artifact"]==str(artifact_id)
+    assert transfer["source"]==source and all(type(v) is str for v in transfer.values())
+    metadata={"id":artifact_id,"expired":False,"name":f"cpu-oracle-1-{p['id']}-{seal}",
+              "digest":"sha256:"+sha,"size_in_bytes":len(raw),
+              "workflow_run":{"id":run_id,"head_repository_id":head_repo,"repository_id":42,
+                              "head_sha":head_sha}}
+    consumer={}
+    exec(_cpu_transfer_workflow_step("windows-film","Authenticate exact same-attempt CPU oracle archive by ID"),consumer)
+    def opener(meta,body):
+        class Service:
+            calls=[]
+            def open(self,req,timeout):
+                assert req.unredirected_hdrs.get("Authorization")=="Bearer fixture-read-token"
+                assert not req.headers.get("Authorization")
+                assert 0<timeout<=20
+                self.calls.append(req.full_url)
+                if req.full_url.endswith("/zip"):return io.BytesIO(body)
+                return io.BytesIO(json.dumps(meta).encode())
+        return Service()
+    return consumer,env,transfer,metadata,raw,archive,opener,p,record,graph
+
+
+@pytest.mark.parametrize("event",("pull_request","workflow_dispatch"))
+def test_cpu_transfer_actual_blocks_preserve_exact_head_and_historical_source(tmp_path,monkeypatch,event):
+    from urllib.request import Request
+    import cpu_reference
+    f,env,transfer,meta,raw,_,opener,p,record,graph=_cpu_transfer_fixture(tmp_path,monkeypatch,event)
+    # None of this consumes a display name or a jobs listing. Both live
+    # representations can accompany the same exact typed output.
+    captured_literal="Ready cpu-oracle ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_oracle.outputs.artifact-id }} ${{ steps.oracle.outputs.digest }}"
+    captured_expanded=f"Ready cpu-oracle {transfer['plan']} {transfer['artifact']} {transfer['seal']}"
+    for marker in (captured_literal,captured_expanded):
+        assert f["verify_transfer"]({**env,"DIAGNOSTIC_MARKER":marker})[0]==transfer
+    assert meta["workflow_run"]["head_sha"]!=transfer["source"]
+    service=opener(meta,raw)
+    assert f["fetch"](env,service)==transfer
+    assert service.calls==[f"https://api.github.com/repos/owner/project/actions/artifacts/{transfer['artifact']}",
+                           f"https://api.github.com/repos/owner/project/actions/artifacts/{transfer['artifact']}/zip"]
+    path=Path("build/cpu-oracle")
+    assert payload.bind(path,p,"cpu-oracle")==record
+    assert json.loads((path/"ci-payload.json").read_bytes())==record
+    assert [list(frame) for frame in cpu_reference.load(path,graph,[7],[1,1],p["revision"]).values()]==[[.125,.25,.5,1.0]]
+    (path/"frame-7.f64le").write_bytes(b"changed")
+    assert pp.digest(payload.bind(path,p,"cpu-oracle"))!=transfer["seal"]
+    with pytest.raises(ValueError,match="CPU pixels corrupt"):
+        cpu_reference.load(path,graph,[7],[1,1],p["revision"])
+    with pytest.raises(ValueError,match="destination is not fresh"):f["fetch"](env,opener(meta,raw))
+    redirect=f["HTTPSArchiveRedirect"]()
+    req=Request(service.calls[-1]);req.add_unredirected_header("Authorization","Bearer fixture-read-token")
+    redirected=redirect.redirect_request(req,None,302,"",{},"https://store.example.invalid/exact")
+    assert not redirected.has_header("Authorization")
+    with pytest.raises(ValueError,match="redirect"):
+        redirect.redirect_request(req,None,302,"",{},"http://store.example.invalid/exact")
+
+
+def test_cpu_transfer_rejects_stale_failed_and_ambiguous_producers_before_io(tmp_path,monkeypatch):
+    f,env,transfer,meta,raw,_,opener,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    service=opener(meta,raw)
+    for result in ("failure","cancelled","skipped",""):
+        with pytest.raises(ValueError,match="successful CPU producer"):
+            f["fetch"]({**env,"CPU_RESULT":result},service)
+    for key,value in (("role","gpu"),("version","2"),("plan","1"*64),("source","2"*40),
+                      ("tree","2"*40),("run","2"),("attempt","2"),("artifact","05"),
+                      ("artifact",1),("seal","X"*64),("archive_sha256","lost")):
+        with pytest.raises(ValueError):f["fetch"]({**env,"CPU_TRANSFER":json.dumps({**transfer,key:value})},service)
+    with pytest.raises(ValueError,match="failed-only retry"):
+        f["fetch"]({**env,"GITHUB_RUN_ATTEMPT":"2"},service)
+    with pytest.raises(ValueError,match="ambiguous"):
+        f["fetch"]({**env,"CPU_TRANSFER":env["CPU_TRANSFER"][:-1]+',"attempt":"2"}'},service)
+    with pytest.raises((ValueError,TypeError)):
+        f["fetch"]({**env,"CPU_TRANSFER":""},service)
+    assert not service.calls and not Path("build").exists()
+
+
+def test_cpu_transfer_rejects_invalid_service_identity_and_corrupt_or_unconfined_zip(tmp_path,monkeypatch):
+    import hashlib
+    f,env,transfer,meta,raw,archive,opener,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    for field,value in (("id",1),("expired",True),("name","unrelated"),("digest","sha256:"+"b"*64)):
+        service=opener({**meta,field:value},raw)
+        with pytest.raises(ValueError,match="service identity"):f["fetch"](env,service)
+        assert len(service.calls)==1
+    for field,value in (("id",1),("repository_id",3),("head_repository_id",42),("head_sha",transfer["source"])):
+        service=opener({**meta,"workflow_run":{**meta["workflow_run"],field:value}},raw)
+        with pytest.raises(ValueError,match="service identity"):f["fetch"](env,service)
+        assert len(service.calls)==1
+    for bad,match in ((raw[:-1],"truncated"),(raw+b"a","excess"),(bytes([raw[0]^1])+raw[1:],"ZIP digest")):
+        with pytest.raises(ValueError,match=match):f["fetch"](env,opener(meta,bad))
+    for bad in (archive(extra="../outside.json"),archive(extra="frame-8.f64le"),
+                archive(replace=("frame-7.f64le",b"not one RGBA sample"))):
+        sha=hashlib.sha256(bad).hexdigest()
+        changed={**env,"CPU_TRANSFER":json.dumps({**transfer,"archive_sha256":sha})}
+        service=opener({**meta,"digest":"sha256:"+sha,"size_in_bytes":len(bad)},bad)
+        with pytest.raises(ValueError,match="unexpected CPU oracle archive members"):
+            f["fetch"](changed,service)
+    assert not Path("build/cpu-oracle").exists() and not Path("outside.json").exists()
+
+
+def test_cpu_transfer_adds_only_the_existing_film_dependency_and_keeps_verdict():
+    text=(ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
+    def block(job):
+        return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",text.split("\n  "+job+":\n",1)[1],maxsplit=1)[0]
+    assert block("windows-film").split("if:",1)[0]=="    needs:\n    - plan\n    - cpu-reference\n    "
+    assert "needs.cpu-reference.result == 'success'" in block("windows-film")
+    film=block("windows-film")
+    assert film.index("Authenticate exact same-attempt CPU oracle archive by ID")<film.index("./.github/actions/windows-build")
+    transport=film.split("Authenticate exact same-attempt CPU oracle archive by ID",1)[1].split("\n    - name:",1)[0]
+    assert "timeout-minutes: 10" in transport  # Actions kills even a blocked read, redirect, or cleanup.
+    assert "payload.py verify cpu-oracle" in film and "NW_CI_CPU_REFERENCE: build/cpu-oracle" in film
+    assert "wait_oracle.py\n" not in film and "wait_oracle.py local-capability-probe" in film
+    assert "if: always()" in block("ci-verdict") and "    - cpu-reference\n" in block("ci-verdict")
+    for p in (plan([".github/workflows/ci.yml"]),plan([],event="schedule"),
+              plan([],event="workflow_dispatch",profile="film-small"),
+              plan(["docs/architecture/contract.md"]),
+              plan(["fixtures/nw14/hotel_corridor.production.json"]),
+              plan([],event="workflow_dispatch",profile="film-inspection"),
+              plan(["src/player/package_player.cpp","fixtures/nw14/hotel_corridor.production.json"])):
+        assert p["jobs"]["cpu-reference"]==p["jobs"]["windows-film"]
+        if p["jobs"]["cpu-reference"]:
+            needs=states(p)
+            needs["cpu-reference"]["result"]="failure"
+            needs["windows-film"]["result"]="skipped"
+            with pytest.raises(ValueError,match="cpu-reference: required=True, actual=failure"):
+                pp.verdict(p,needs)
+
+
+def _cpu_transfer_clock():
+    class Clock:
+        elapsed=0
+        delays=[]
+        def monotonic(self):
+            return self.elapsed
+        def time(self):
+            return 1760000000+self.elapsed
+        def sleep(self,delay):
+            self.delays.append(delay)
+            self.elapsed+=delay
+    return Clock()
+
+
+def _cpu_scripted_service(metadata,archive):
+    import io
+    from urllib.error import HTTPError
+    class Service:
+        def __init__(self):
+            self.calls=[]
+        def open(self,req,timeout):
+            assert 0<timeout<=20
+            assert req.unredirected_hdrs.get("Authorization")=="Bearer fixture-read-token"
+            assert "Authorization" not in req.headers
+            url=req.full_url
+            self.calls.append(url)
+            item=(archive if url.endswith("/zip") else metadata).pop(0)
+            if isinstance(item,tuple):
+                code,headers=item
+                raise HTTPError(url,code,"fixture HTTP error",headers,io.BytesIO(b""))
+            if isinstance(item,bytes):return io.BytesIO(item)
+            return item
+    return Service()
+
+
+def test_cpu_transfer_retries_only_the_same_typed_artifact_after_transient_delivery(tmp_path,monkeypatch):
+    import io
+    from http.client import RemoteDisconnected
+    f,env,transfer,meta,raw,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    clock=_cpu_transfer_clock()
+    f["time"]=clock
+    class DisconnectAfterPartial(io.BytesIO):
+        def read1(self,count):
+            if self.tell():raise RemoteDisconnected("fixture transport interrupted")
+            return super().read1(min(count,11))
+    service=_cpu_scripted_service([(404,{}),(503,{"Retry-After":"4"}),json.dumps(meta).encode()],
+                                  [(429,{"Retry-After":"3"}),DisconnectAfterPartial(raw),raw])
+    assert f["fetch"](env,service,budget=30)==transfer
+    url=f"https://api.github.com/repos/owner/project/actions/artifacts/{transfer['artifact']}"
+    assert service.calls==[url]*3+[url+"/zip"]*3
+    assert clock.delays==[1,4,3,2]
+    assert (Path("build/cpu-oracle")/"frame-7.f64le").stat().st_size==32
+
+
+def test_cpu_transfer_never_retries_access_integrity_or_expired_identity(tmp_path,monkeypatch):
+    f,env,transfer,meta,raw,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    clock=_cpu_transfer_clock()
+    f["time"]=clock
+    visible_peer=Path("build/ci-release-template/peer")
+    visible_peer.parent.mkdir(parents=True)
+    visible_peer.write_bytes(b"independent exact peer")
+    trusted=json.dumps(meta).encode()
+    for failure in ((401,{}),(403,{}),(410,{})):
+        service=_cpu_scripted_service([failure,trusted],[raw])
+        with pytest.raises(ValueError,match=f"HTTP {failure[0]}"):
+            f["fetch"](env,service)
+        assert len(service.calls)==1
+    for metadata,archive,match,total in (
+        ([trusted],[(404,{}),raw],"HTTP 404",2),  # Storage miss is not registry publication lag.
+        ([json.dumps({**meta,"id":2}).encode(),trusted],[raw],"service identity",1),
+        ([trusted],[bytes([raw[0]^1])+raw[1:],raw],"ZIP digest",2),
+        ([b"x"*(f["MAX_METADATA_BYTES"]+1),trusted],[raw],"metadata exceeds",1),
+        ([trusted],[raw[:-1],raw],"truncated",2),
+    ):
+        service=_cpu_scripted_service(metadata,archive)
+        with pytest.raises(ValueError,match=match):
+            f["fetch"](env,service)
+        assert len(service.calls)==total
+    service=_cpu_scripted_service([(404,{})]*f["MAX_DELIVERY_TRIES"],[])
+    with pytest.raises(ValueError,match="retries exhausted"):f["fetch"](env,service)
+    assert len(service.calls)==f["MAX_DELIVERY_TRIES"]
+    assert clock.delays==[1,2,4,8,16,32]
+    assert visible_peer.read_bytes()==b"independent exact peer"
+    assert not Path("build/cpu-oracle").exists()
+
+
+def test_cpu_transfer_slow_metadata_and_cleanup_cannot_emit_a_successful_receipt(tmp_path,monkeypatch):
+    import io
+    import tempfile
+    import time
+    from types import SimpleNamespace
+    f,env,transfer,meta,raw,*_=_cpu_transfer_fixture(tmp_path,monkeypatch)
+    trusted=json.dumps(meta).encode()
+    class SlowRead(io.BytesIO):
+        def read1(self,count):
+            time.sleep(.04)
+            return super().read1(count)
+    service=_cpu_scripted_service([SlowRead(trusted)],[raw])
+    with pytest.raises(ValueError,match="transfer deadline"):
+        f["fetch"](env,service,budget=.02)
+    assert len(service.calls)==1 and not Path("build").exists()
+
+    clock=_cpu_transfer_clock()
+    f["time"]=clock
+    class LateZipEOF(io.BytesIO):
+        def read1(self,count):
+            result=super().read1(count)
+            if not result:clock.elapsed+=601
+            return result
+    service=_cpu_scripted_service([trusted],[LateZipEOF(raw)])
+    with pytest.raises(ValueError,match="transfer deadline"):
+        f["fetch"](env,service)
+    assert len(service.calls)==2
+    assert not Path("build/cpu-oracle").exists() and list(Path("build").iterdir())==[]
+
+    class LateCleanup:
+        def __init__(self,*args,**kwargs):
+            self.temp=tempfile.TemporaryDirectory(*args,**kwargs)
+        def __enter__(self):
+            return self.temp.__enter__()
+        def __exit__(self,*args):
+            result=self.temp.__exit__(*args)
+            clock.elapsed+=601
+            return result
+    f["tempfile"]=SimpleNamespace(TemporaryDirectory=LateCleanup)
+    service=_cpu_scripted_service([trusted],[raw])
+    with pytest.raises(ValueError,match="transfer deadline"):f["fetch"](env,service)
+    assert len(service.calls)==2
+    assert not Path("build/cpu-oracle").exists() and list(Path("build").iterdir())==[]
+
+    # Honor an explicit transient rate limit, but do not sleep beyond the
+    # single overall budget or make any other immutable-ID request.
+    service=_cpu_scripted_service([(403,{"Retry-After":"601"}),trusted],[raw])
+    with pytest.raises(ValueError,match="retry exceeds the transfer deadline"):
+        f["fetch"](env,service)
+    assert len(service.calls)==1 and clock.delays==[]

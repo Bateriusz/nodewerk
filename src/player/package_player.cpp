@@ -202,7 +202,7 @@ bool ResourceNeedsCbvSrvUavDescriptor(
     const package::ResourceDescriptor& resource) {
 #if NW06_COMPILE_ANY_RUNTIME
     if (resource.usage == "srv" || resource.usage == "uav" ||
-        resource.usage == "uav_srv" || resource.usage == "rtv_srv") {
+        resource.usage == "uav_srv" || resource.usage == "rtv_srv" || resource.usage == "dsv_srv") {
         return true;
     }
     if (resource.usage != "cbv") return false;
@@ -390,7 +390,7 @@ std::size_t CountCbvSrvUavDescriptors(const package::Package& pkg) {
 #if NW06_COMPILE_ANY_RUNTIME
         if (resource.usage == "uav_srv") {
             count += 2u;
-        } else if (resource.usage == "rtv_srv") {
+        } else if (resource.usage == "rtv_srv" || resource.usage == "dsv_srv") {
             ++count;
         } else
 #endif
@@ -465,7 +465,7 @@ bool BarrierStateCodeCompatibleWithUsage(std::uint32_t code,
         return incompatible(
             "RENDER_TARGET requires an RTV-capable package resource");
     }
-    if ((code == 5u || code == 6u) && usage != "dsv") {
+    if ((code == 5u || code == 6u) && usage != "dsv" && usage != "dsv_srv") {
         return incompatible(
             "DEPTH_WRITE/DEPTH_READ require a DSV-capable package resource");
     }
@@ -818,6 +818,9 @@ struct PlatformState {
     struct PipelineSlot {
         std::uint32_t shader_id = 0u;
         ID3D12PipelineState* pipeline_state = nullptr;
+        bool explicit_indexed_mesh = false;
+        std::uint32_t color_resource = 0u;
+        std::uint32_t depth_resource = 0u;
     };
 
     struct FrameSlot {
@@ -888,6 +891,10 @@ struct PlatformState {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     ID3D12CommandSignature* indirect_signature = nullptr;
     std::uint32_t graphics_pipeline_shader = 0u;
+    std::uint32_t indexed_vertices = 0u;
+    std::uint32_t indexed_indices = 0u;
+    std::uint32_t bound_color = 0u;
+    std::uint32_t bound_depth = 0u;
 #endif
     std::vector<FrameSlot> frames;
 
@@ -1237,7 +1244,8 @@ D3D12_RESOURCE_DESC MakeResourceDesc(
         desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(
             desc.Flags | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
     }
-    if (resource.usage == "dsv") {
+    if (resource.usage == "dsv_srv") desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    if (resource.usage == "dsv" || resource.usage == "dsv_srv") {
         desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(
             desc.Flags | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
     }
@@ -1760,6 +1768,31 @@ bool PackagePlayer::BindWholeFilmDxrOps() {
 
 #endif
 bool PackagePlayer::BuildFrameInstructionPlan() {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    const auto raster_arguments = package::RasterArgumentBindings(package_);
+    if (!raster_arguments) return false;
+    std::uint32_t graphics_shader = 0u;
+    auto bind_raster_part = [&](FrameOp& draw) {
+        const auto part = std::find_if(raster_arguments->begin(), raster_arguments->end(),
+            [&](const auto& entry) { return entry.vertex_shader == graphics_shader; });
+        if (part == raster_arguments->end()) return true; // legacy indirect draw
+        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u) return false;
+        draw.resource_a = part->argument_resource;
+        draw.shader_id = part->vertex_shader;
+        return true;
+    };
+    const auto retained_draws = package::ReadRetainedDrawBindings(package_);
+    if (!retained_draws) return false;
+    auto bind_retained_draw = [&](FrameOp& op) {
+        const auto row = std::find_if(retained_draws->begin(), retained_draws->end(),
+            [&](const auto& draw) { return draw.shader == graphics_shader; });
+        if (row == retained_draws->end()) return true;
+        if (row->phase != 1u || row->arguments != op.resource_a || op.max_draw_count != 1u) return false;
+        op.shader_id = row->shader;
+        op.resource_a = row->arguments;
+        return true;
+    };
+#endif
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
     // The generated NW-07 release has already verified the exact embedded
     // package SHA-256 and the exporter ran the full semantic validator over
@@ -1830,6 +1863,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
 #endif
@@ -1944,6 +1980,19 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
         } else if (instruction.opcode == "frame.set_graphics_pipeline") {
             op.type = FrameOp::Type::SetGraphicsPipeline;
             op.shader_id = operands[0].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            graphics_shader = op.shader_id;
+#endif
+        } else if (instruction.opcode == "frame.set_indexed_mesh") {
+            op.type = FrameOp::Type::SetIndexedMesh;
+            op.resource_a = operands[0].u32;
+            op.resource_b = operands[1].u32;
+        } else if (instruction.opcode == "frame.set_viewport_scissor") {
+            op.type = FrameOp::Type::SetViewportScissor;
+            op.viewport_x = operands[0].u32;
+            op.viewport_y = operands[1].u32;
+            op.viewport_width = operands[2].u32;
+            op.viewport_height = operands[3].u32;
         } else if (instruction.opcode == "frame.set_render_targets") {
             op.type = FrameOp::Type::SetRenderTargets;
             op.color_resource = operands[0].u32;
@@ -1952,6 +2001,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.type = FrameOp::Type::ExecuteIndirect;
             op.resource_a = operands[0].u32;
             op.max_draw_count = operands[1].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (!bind_raster_part(op) || !bind_retained_draw(op)) return false;
+#endif
         } else if (instruction.opcode == "frame.copy_buffer") {
             op.type = FrameOp::Type::CopyBuffer;
             op.resource_a = operands[0].u32;
@@ -2096,6 +2148,10 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             type = FrameOp::Type::SetGraphicsDescriptorTable;
         } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_graphics_pipeline")) {
             type = FrameOp::Type::SetGraphicsPipeline;
+        } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_indexed_mesh")) {
+            type = FrameOp::Type::SetIndexedMesh;
+        } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_viewport_scissor")) {
+            type = FrameOp::Type::SetViewportScissor;
         } else if (NW06_IF_RASTER(instruction.opcode == "frame.set_render_targets")) {
             type = FrameOp::Type::SetRenderTargets;
         } else if (NW06_IF_RASTER(instruction.opcode == "frame.execute_indirect")) {
@@ -2264,6 +2320,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 });
 #endif
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
@@ -2406,8 +2465,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                       (binding->usage == "uav" ||
                        binding->usage == "srv")) ||
                      (resource->usage == "rtv_srv" &&
-                      (binding->usage == "rtv" ||
-                       binding->usage == "srv")));
+                      (binding->usage == "rtv" || binding->usage == "srv")) ||
+                     (resource->usage == "dsv_srv" && binding->usage == "srv"));
                 allow_nw06_combined_binding = nw06_family && combined_compatible;
 #endif
                 if (!allow_nw06_combined_binding) {
@@ -2665,6 +2724,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 return false;
             }
             op.shader_id = instruction.operands[0].u32;
+            graphics_shader = op.shader_id;
             const package::ShaderRecord* shader = nullptr;
             for (const auto& candidate : package_.shaders) {
                 if (candidate.shader_id == op.shader_id) {
@@ -2681,6 +2741,37 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                      "frame.set_graphics_pipeline requires a vertex shader");
                 return false;
             }
+#endif
+        } else if (NW06_IF_RASTER(type == FrameOp::Type::SetIndexedMesh)) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (instruction.operands.size() != 2u ||
+                instruction.operands[0].type != package::OperandType::ResourceRef ||
+                instruction.operands[1].type != package::OperandType::ResourceRef) return false;
+            op.resource_a = instruction.operands[0].u32;
+            op.resource_b = instruction.operands[1].u32;
+            const auto* vertices = FindPackageResource(package_, op.resource_a);
+            const auto* indices = FindPackageResource(package_, op.resource_b);
+            if (vertices == nullptr || indices == nullptr || vertices == indices ||
+                vertices->kind != "buffer" || indices->kind != "buffer" ||
+                vertices->format != "DXGI_FORMAT_R32G32B32A32_FLOAT" ||
+                indices->format != "DXGI_FORMAT_R32_UINT" ||
+                vertices->size_bytes < 96u || vertices->size_bytes % 32u != 0u ||
+                indices->size_bytes < 12u || indices->size_bytes % 12u != 0u) {
+                Fail(ExitCode::PackageValidationFailed, "package_validation", "package_indexed_mesh",
+                     "mesh", "32-byte vertices and uint32 triangles", "invalid", "frame_plan",
+                     "explicit indexed mesh violates its checked ABI");
+                return false;
+            }
+#endif
+        } else if (NW06_IF_RASTER(type == FrameOp::Type::SetViewportScissor)) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (instruction.operands.size() != 4u || !std::all_of(
+                    instruction.operands.begin(), instruction.operands.end(),
+                    [](const auto& operand) { return operand.type == package::OperandType::U32; })) return false;
+            op.viewport_x = instruction.operands[0].u32;
+            op.viewport_y = instruction.operands[1].u32;
+            op.viewport_width = instruction.operands[2].u32;
+            op.viewport_height = instruction.operands[3].u32;
 #endif
         } else if (NW06_IF_RASTER(type == FrameOp::Type::SetRenderTargets)) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -2703,7 +2794,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 FindPackageResource(package_, op.depth_resource);
             if (color == nullptr || depth == nullptr ||
                 (color->usage != "rtv" && color->usage != "rtv_srv") ||
-                depth->usage != "dsv") {
+                (depth->usage != "dsv" && depth->usage != "dsv_srv")) {
                 Fail(ExitCode::PackageValidationFailed, "package_validation",
                      "package_render_targets", "render_targets",
                      "RTV texture and DSV texture", "invalid", "frame_plan",
@@ -2725,6 +2816,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             }
             op.resource_a = instruction.operands[0].u32;
             op.max_draw_count = instruction.operands[1].u32;
+            if (!bind_raster_part(op) || !bind_retained_draw(op)) return false;
             const package::ResourceDescriptor* args =
                 FindPackageResource(package_, op.resource_a);
             if (args == nullptr || args->kind != "buffer" ||
@@ -3580,7 +3672,7 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
     for (const auto& resource : package_.resources) {
         if (resource.usage == "rtv" || resource.usage == "rtv_srv") {
             ++package_rtv_count;
-        } else if (resource.usage == "dsv") {
+        } else if (resource.usage == "dsv" || resource.usage == "dsv_srv") {
             ++package_dsv_count;
         }
     }
@@ -3662,6 +3754,11 @@ ExitCode PackagePlayer::CreateSwapChainAndFrames() {
                 slot.has_srv_descriptor = true;
                 slot.rtv_descriptor_index = package_rtv_index++;
                 slot.has_rtv_descriptor = true;
+            } else if (descriptor.usage == "dsv_srv") {
+                slot.srv_descriptor_index = slot.descriptor_index;
+                slot.has_srv_descriptor = true;
+                slot.dsv_descriptor_index = package_dsv_index++;
+                slot.has_dsv_descriptor = true;
             }
         } else if (descriptor.usage == "rtv") {
             slot.rtv_descriptor_index = package_rtv_index++;
@@ -4081,14 +4178,32 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
     };
 #if NW06_COMPILE_GPU_INITIALIZATION
     ID3D12RootSignature* init_root_signature = nullptr;
+    const package::RootSignatureRecord* init_root_record = nullptr;
+    bool init_raster = false;
     std::array<std::uint32_t, package::kMaxRootSignatureDwordCost>
         init_constants{};
     std::uint32_t init_constant_count = 0u;
     std::vector<std::pair<std::uint32_t, D3D12_GPU_DESCRIPTOR_HANDLE>>
         init_tables;
-    std::vector<std::uint32_t> init_bound_resources;
+    std::vector<std::pair<std::uint32_t, D3D12_RESOURCE_STATES>> init_bound_resources;
+#endif
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#include "package_player_retained_init.inl"
 #endif
     for (const auto& instruction : package_.initialization) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        if (package::IsRetainedInitGraphics(instruction.opcode)) {
+            if (!record_retained_draw(instruction)) {
+                if (last_exit_ != ExitCode::Success) return last_exit_;
+                return Fail(ExitCode::CommandListRecordingFailed, "command_list", "retained_init_draw_failed",
+                            "record", "owned graphics command", instruction.opcode, "init.execute",
+                            "could not record the declared retained producer draw");
+            }
+            continue;
+        }
+        const ExitCode draw_status = submit_retained_draws();
+        if (draw_status != ExitCode::Success) return draw_status;
+#endif
         if (instruction.opcode == "init.create_resource") {
             if (!require_operands(instruction, 1u)) {
                 return last_exit_;
@@ -4221,7 +4336,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             // D3D12 requires a raw UAV: R32_TYPELESS with the
                             // RAW flag and a zero structure stride.  A typed or
                             // UNKNOWN-format structured view is invalid.
-                            view.Format = DXGI_FORMAT_R32_TYPELESS;
+                            const bool raster_uint = (placement->descriptor.pass_family == "compute.nw06.raster_init" ||
+                                placement->descriptor.pass_family == package::kRetainedInit ||
+                                placement->descriptor.pass_family == package::kRetainedOutput) &&
+                                placement->descriptor.format == "DXGI_FORMAT_R32_UINT";
+                            view.Format = raster_uint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_TYPELESS;
                             view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
                             view.Buffer.FirstElement = 0u;
                             view.Buffer.NumElements = static_cast<UINT>(
@@ -4229,10 +4348,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                 sizeof(std::uint32_t));
                             view.Buffer.StructureByteStride = 0u;
                             view.Buffer.CounterOffsetInBytes = 0u;
-                            view.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+                            view.Buffer.Flags = raster_uint ? D3D12_BUFFER_UAV_FLAG_NONE : D3D12_BUFFER_UAV_FLAG_RAW;
                         } else if (placement->descriptor.kind == "texture2d") {
-                            view.Format =
-                                MapFormat(placement->descriptor.format);
+                            view.Format = MapFormat(placement->descriptor.format);
                             if (placement->descriptor.array_size > 1u) {
                                 view.ViewDimension =
                                     D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
@@ -4262,6 +4380,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     } else if (placement->descriptor.usage == "srv"
 #if NW06_COMPILE_COMBINED_BINDINGS
                                || placement->descriptor.usage == "rtv_srv"
+                               || placement->descriptor.usage == "dsv_srv"
 #endif
                     ) {
                         D3D12_SHADER_RESOURCE_VIEW_DESC view{};
@@ -4278,8 +4397,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                     1u, BytesPerElement(
                                             placement->descriptor.format)));
                         } else if (placement->descriptor.kind == "texture2d") {
-                            view.Format =
-                                MapFormat(placement->descriptor.format);
+                            view.Format = placement->descriptor.usage == "dsv_srv"
+                                ? DXGI_FORMAT_R32_FLOAT : MapFormat(placement->descriptor.format);
                             if (placement->descriptor.array_size > 1u) {
                                 view.ViewDimension =
                                     D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
@@ -4319,7 +4438,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         static_cast<UINT64>(slot->descriptor_index) *
                         state->cbv_srv_uav_increment;
 #if NW06_COMPILE_COMBINED_BINDINGS
-                    if (placement->descriptor.usage == "rtv_srv" &&
+                    if ((placement->descriptor.usage == "rtv_srv" || placement->descriptor.usage == "dsv_srv") &&
                         slot->has_srv_descriptor) {
                         slot->srv_cpu_handle = handle;
                         slot->srv_gpu_handle = slot->gpu_handle;
@@ -4392,8 +4511,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 handle.ptr +=
                     static_cast<SIZE_T>(slot->dsv_descriptor_index) *
                     state->package_dsv_increment;
-                state->device->CreateDepthStencilView(slot->resource, nullptr,
-                                                      handle);
+                D3D12_DEPTH_STENCIL_VIEW_DESC view{};
+                view.Format = DXGI_FORMAT_D32_FLOAT;
+                view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+                state->device->CreateDepthStencilView(slot->resource,
+                    placement->descriptor.usage == "dsv_srv" ? &view : nullptr, handle);
                 slot->dsv_cpu_handle = handle;
                 slot->cpu_handle = handle;
             }
@@ -4607,9 +4729,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
 #endif
             state->pipelines.push_back(pipeline);
-        } else if (NW06_IF_RASTER(instruction.opcode == "init.create_graphics_pipeline")) {
+        } else if (NW06_IF_RASTER(instruction.opcode == "init.create_graphics_pipeline" ||
+                                 instruction.opcode == "init.create_graphics_pipeline_state")) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-            if (!require_operands(instruction, 3u)) {
+            const bool explicit_state = instruction.opcode == "init.create_graphics_pipeline_state";
+            if (!require_operands(instruction, explicit_state ? 6u : 3u)) {
                 return last_exit_;
             }
             if (instruction.operands[0].type !=
@@ -4624,6 +4748,30 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "shader_ref,shader_ref,root_signature_ref",
                             "invalid", "init.execute",
                             "init.create_graphics_pipeline operand types are invalid");
+            }
+            const package::ResourceDescriptor* color_descriptor = nullptr;
+            const package::ResourceDescriptor* depth_descriptor = nullptr;
+            std::uint32_t raster_state = 0x0cu;
+            if (explicit_state) {
+                if (instruction.operands[3].type != package::OperandType::ResourceRef ||
+                    instruction.operands[4].type != package::OperandType::ResourceRef ||
+                    instruction.operands[5].type != package::OperandType::U32) return ExitCode::PackageValidationFailed;
+                raster_state = instruction.operands[5].u32;
+                color_descriptor = FindPackageResource(package_, instruction.operands[3].u32);
+                depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
+                const bool retained = color_descriptor != nullptr && color_descriptor->pass_family == package::kRetainedSurface;
+                const bool valid_state = retained ? package::ValidRetainedState(raster_state) : package::ValidRasterPipelineState(raster_state);
+                if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
+                    color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
+                        !(retained && color_descriptor->usage == "rtv")) ||
+                    color_descriptor->format != "DXGI_FORMAT_R8G8B8A8_UNORM" || depth_descriptor->kind != "texture2d" ||
+                    (depth_descriptor->usage != "dsv" && !(retained && depth_descriptor->usage == "dsv_srv")) ||
+                    depth_descriptor->format != "DXGI_FORMAT_D32_FLOAT" ||
+                    color_descriptor->width != depth_descriptor->width || color_descriptor->height != depth_descriptor->height) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "package_raster_pipeline_state",
+                                "pipeline", "legal LDR state and RGBA8/D32 pair", "invalid", "init.execute",
+                                "explicit raster pipeline has unsupported state or attachments");
+                }
             }
             const std::uint32_t vertex_id = instruction.operands[0].u32;
             const std::uint32_t pixel_id = instruction.operands[1].u32;
@@ -4677,25 +4825,59 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             desc.InputLayout.NumElements =
                 static_cast<UINT>(std::size(input_layout));
             desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-            desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+            desc.RasterizerState.CullMode = (raster_state & 0x30u) == 0x10u ? D3D12_CULL_MODE_FRONT :
+                (raster_state & 0x30u) == 0x20u ? D3D12_CULL_MODE_NONE : D3D12_CULL_MODE_BACK;
             desc.RasterizerState.FrontCounterClockwise = FALSE;
             desc.RasterizerState.DepthClipEnable = TRUE;
-            desc.DepthStencilState.DepthEnable = TRUE;
-            desc.DepthStencilState.DepthWriteMask =
-                D3D12_DEPTH_WRITE_MASK_ALL;
+            desc.DepthStencilState.DepthEnable = (raster_state & 4u) != 0u;
+            desc.DepthStencilState.DepthWriteMask = (raster_state & 8u) != 0u ?
+                D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
             desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
             desc.DepthStencilState.StencilEnable = FALSE;
-            desc.BlendState.RenderTarget[0].RenderTargetWriteMask =
-                D3D12_COLOR_WRITE_ENABLE_ALL;
+            auto& blend = desc.BlendState.RenderTarget[0];
+            blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+            if (package::ValidRetainedState(raster_state)) {
+                using State = package::RetainedState;
+                const auto kind = static_cast<State>(raster_state);
+                const bool equal = kind == State::Light || kind == State::Postlight;
+                const bool darken = kind == State::Darken;
+                desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                desc.DepthStencilState.DepthEnable = TRUE;
+                desc.DepthStencilState.DepthWriteMask = equal || darken ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthFunc = equal ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                if (kind == State::Shadow) blend.RenderTargetWriteMask = 0u;
+                if (equal || darken) {
+                    blend.BlendEnable = TRUE;
+                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
+                    blend.DestBlend = darken || kind == State::Postlight ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.BlendOp = D3D12_BLEND_OP_ADD;
+                    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                }
+            } else if (explicit_state && (raster_state & 3u) == 1u) {
+                blend.BlendEnable = TRUE;
+                blend.SrcBlend = D3D12_BLEND_ONE;
+                blend.DestBlend = D3D12_BLEND_ONE;
+                blend.BlendOp = D3D12_BLEND_OP_ADD;
+                blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+                blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            }
             desc.SampleMask = UINT_MAX;
             desc.PrimitiveTopologyType =
                 D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
             desc.NumRenderTargets = 1u;
-            desc.RTVFormats[0] = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            desc.RTVFormats[0] = explicit_state ? MapFormat(color_descriptor->format) : DXGI_FORMAT_R32G32B32A32_FLOAT;
             desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
             desc.SampleDesc.Count = 1u;
             PlatformState::PipelineSlot pipeline{};
             pipeline.shader_id = vertex_id;
+            pipeline.explicit_indexed_mesh = explicit_state;
+            if (explicit_state) {
+                pipeline.color_resource = color_descriptor->resource_id;
+                pipeline.depth_resource = depth_descriptor->resource_id;
+            }
 #if defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT
 #if NW11_VARIANT_RAY
             desc.PS = ::nw11::production::Code(::kNw11SceneRayQueryDxil);
@@ -4763,6 +4945,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             init_tables.clear();
             init_bound_resources.clear();
+            init_root_record = FindRootSignatureRecord(package_, instruction.operands[0].u32);
+            init_raster = init_root_record != nullptr && (init_root_record->family == "compute.nw06.raster_init" ||
+                          init_root_record->family == package::kRetainedInit);
+            if (init_raster) init_constant_count = 0u;
             if (init_root_signature == nullptr) {
                 return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
                             "root_signature_missing", "root_signature",
@@ -4804,6 +4990,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const std::size_t byte_limit =
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1") continue;
 #endif
@@ -4841,12 +5030,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             }
             D3D12_GPU_DESCRIPTOR_HANDLE handle{};
             const std::uint32_t resource_id = instruction.operands[2].u32;
+            const auto parameter = instruction.operands[0].u32;
+            const auto* binding = init_raster ? FindRootBinding(*init_root_record, parameter) : nullptr;
+            const bool read_srv = binding != nullptr && binding->usage == "srv";
             for (const auto& candidate : state->resources) {
                 if (candidate.resource_id != resource_id ||
                     !candidate.has_descriptor) {
                     continue;
                 }
                 handle = candidate.gpu_handle;
+#if NW06_COMPILE_COMBINED_BINDINGS
+                if (read_srv && candidate.has_srv_descriptor) handle = candidate.srv_gpu_handle;
+#endif
                 break;
             }
             if (handle.ptr == 0u) {
@@ -4857,8 +5052,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "init.set_descriptor_table",
                             "initialization descriptor target has no descriptor");
             }
-            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+            const auto usage_state = read_srv
+                ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #endif
         } else if (NW06_IF_GPU_INITIALIZATION(instruction.opcode == "init.dispatch")) {
 #if NW06_COMPILE_GPU_INITIALIZATION
@@ -4918,27 +5115,21 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             ID3D12GraphicsCommandList* list = frame.command_list;
             ID3D12DescriptorHeap* heaps[1] = {state->cbv_srv_uav_heap};
             list->SetDescriptorHeaps(1u, heaps);
-            for (const std::uint32_t resource_id :
-                 init_bound_resources) {
+            for (const auto& [resource_id, usage_state] : init_bound_resources) {
                 for (auto& slot : state->resources) {
                     if (slot.resource_id != resource_id ||
                         slot.resource == nullptr) {
                         continue;
                     }
-                    if (slot.state !=
-                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+                    if (slot.state != usage_state) {
                         D3D12_RESOURCE_BARRIER barrier{};
-                        barrier.Type =
-                            D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
                         barrier.Transition.pResource = slot.resource;
                         barrier.Transition.StateBefore = slot.state;
-                        barrier.Transition.StateAfter =
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-                        barrier.Transition.Subresource =
-                            D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                        barrier.Transition.StateAfter = usage_state;
+                        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
                         list->ResourceBarrier(1u, &barrier);
-                        slot.state =
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                        slot.state = usage_state;
                     }
                 }
             }
@@ -4954,6 +5145,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             list->Dispatch(instruction.operands[0].u32,
                            instruction.operands[1].u32,
                            instruction.operands[2].u32);
+            if (init_raster) {
+                for (const auto& [resource_id, usage_state] : init_bound_resources) {
+                    if (usage_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) continue;
+                    for (const auto& slot : state->resources) {
+                        if (slot.resource_id != resource_id || slot.resource == nullptr) continue;
+                        D3D12_RESOURCE_BARRIER barrier{};
+                        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                        barrier.UAV.pResource = slot.resource;
+                        list->ResourceBarrier(1u, &barrier);
+                    }
+                }
+            }
             if (FAILED(list->Close())) {
                 return Fail(ExitCode::CommandListRecordingFailed,
                             "command_list", "command_list_close_failed",
@@ -5186,18 +5389,30 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             }
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            const package::ParameterRecord* immutable_payload = nullptr;
+            const auto& upload_target = placement->descriptor;
+            const bool raster_table = upload_target.pass_family == "compute.nw06.raster_init" &&
+                upload_target.binding_slot == 8u && upload_target.usage == "srv";
+            const bool retained_table = upload_target.pass_family == package::kRetainedInit && upload_target.usage == "srv";
+            if (raster_table || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-            const package::ParameterRecord* cue_payload = nullptr;
-            if (!state->cues.empty() && placement->descriptor.usage == "srv") {
+                || (!state->cues.empty() && upload_target.usage == "srv")
+#endif
+            ) {
                 const auto name = "nw.buffer.init." + std::to_string(resource_id);
                 const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
-                    [&](const auto& p) { return p.name == name &&
-                        (p.type == "film_scene_v1" || p.type == "film_overlay_v1"); });
+                    [&](const auto& p) {
+                        if (p.name != name) return false;
+                        if (raster_table) return p.type == package::kRasterPartsType;
+                        if (retained_table) return p.type == package::kRetainedDrawsType;
+                        return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
+                    });
                 if (found == package_.parameters.end() || found->value.size() != upload_bytes)
                     return Fail(ExitCode::PackageValidationFailed, "package_validation",
-                                "invalid_cue_payload", "resource", name, "missing or wrong size",
-                                "init.upload_resource", "immutable cue table does not match the SRV");
-                cue_payload = &*found;
+                                "invalid_immutable_payload", "resource", name, "missing or wrong size",
+                                "init.upload_resource", "immutable initialization payload does not match the SRV");
+                immutable_payload = &*found;
             }
 #endif
             if (state->frames.empty() || state->frames[0].upload == nullptr ||
@@ -5241,9 +5456,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             "per-frame upload ring Map failed");
             }
             std::memset(mapped, 0, static_cast<std::size_t>(upload_bytes));
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-            if (cue_payload != nullptr) {
-                std::memcpy(mapped, cue_payload->value.data(), cue_payload->value.size());
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (immutable_payload != nullptr) {
+                std::memcpy(mapped, immutable_payload->value.data(), immutable_payload->value.size());
             } else
 #endif
 #if NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
@@ -5340,6 +5555,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 {
                     std::size_t offset = 0u;
                     for (const auto& parameter : package_.parameters) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                        if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1") continue;
 #endif
@@ -5431,6 +5649,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             frame.fence_value = fence_value;
         }
     }
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    const ExitCode draw_status = submit_retained_draws();
+    if (draw_status != ExitCode::Success) return draw_status;
+#endif
     // Initialization is complete only when the ordered upload/copy submissions
     // have retired.  This also releases upload-ring ownership to the frame
     // ring before the first render tick.
@@ -6448,9 +6670,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
             case FrameOp::Type::SetGraphicsPipeline: {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                 ID3D12PipelineState* pipeline = nullptr;
+                bool explicit_mesh = false;
                 for (const auto& candidate : state->pipelines) {
                     if (candidate.shader_id == op.shader_id) {
                         pipeline = candidate.pipeline_state;
+                        explicit_mesh = candidate.explicit_indexed_mesh;
                         break;
                     }
                 }
@@ -6465,7 +6689,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
 #if !(defined(NW11_PRODUCTION_EXPERIMENT) && NW11_PRODUCTION_EXPERIMENT && NW11_VARIANT_MESH)
                 list->IASetPrimitiveTopology(
                     D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                for (auto& slot : state->resources) {
+                if (!explicit_mesh) for (auto& slot : state->resources) {
                     const package::ResourceDescriptor* descriptor =
                         FindPackageResource(package_, slot.resource_id);
                     if (descriptor == nullptr || slot.resource == nullptr) {
@@ -6493,6 +6717,66 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 state->graphics_pipeline_shader = op.shader_id;
                 break;
 #endif
+            }
+            case FrameOp::Type::SetIndexedMesh: {
+                PlatformState::ResourceSlot* vertices = nullptr;
+                PlatformState::ResourceSlot* indices = nullptr;
+                for (auto& slot : state->resources) {
+                    if (slot.resource_id == op.resource_a) vertices = &slot;
+                    if (slot.resource_id == op.resource_b) indices = &slot;
+                }
+                const auto* vertex_desc = FindPackageResource(package_, op.resource_a);
+                const auto* index_desc = FindPackageResource(package_, op.resource_b);
+                if (vertices == nullptr || indices == nullptr || vertices->resource == nullptr ||
+                    indices->resource == nullptr || vertex_desc == nullptr || index_desc == nullptr) {
+                    return Fail(ExitCode::ResourceAllocationFailed, "resource", "indexed_mesh_missing",
+                                "mesh", "created", "missing", "renderAtTick", "explicit indexed mesh is unavailable");
+                }
+                auto transition = [&](PlatformState::ResourceSlot* slot, D3D12_RESOURCE_STATES after) {
+                    if (slot->state == after) return;
+                    D3D12_RESOURCE_BARRIER barrier{};
+                    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                    barrier.Transition.pResource = slot->resource;
+                    barrier.Transition.StateBefore = slot->state;
+                    barrier.Transition.StateAfter = after;
+                    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                    list->ResourceBarrier(1u, &barrier);
+                    slot->state = after;
+                };
+                transition(vertices, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+                transition(indices, D3D12_RESOURCE_STATE_INDEX_BUFFER);
+                D3D12_VERTEX_BUFFER_VIEW vb{};
+                vb.BufferLocation = vertices->resource->GetGPUVirtualAddress();
+                vb.SizeInBytes = static_cast<UINT>(vertex_desc->size_bytes);
+                vb.StrideInBytes = 32u;
+                D3D12_INDEX_BUFFER_VIEW ib{};
+                ib.BufferLocation = indices->resource->GetGPUVirtualAddress();
+                ib.SizeInBytes = static_cast<UINT>(index_desc->size_bytes);
+                ib.Format = DXGI_FORMAT_R32_UINT;
+                list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                list->IASetVertexBuffers(0u, 1u, &vb);
+                list->IASetIndexBuffer(&ib);
+                state->indexed_vertices = op.resource_a;
+                state->indexed_indices = op.resource_b;
+                break;
+            }
+            case FrameOp::Type::SetViewportScissor: {
+                const auto* color = FindPackageResource(package_, state->bound_color);
+                if (color == nullptr || op.viewport_width == 0u || op.viewport_height == 0u ||
+                    op.viewport_x > color->width || op.viewport_y > color->height ||
+                    op.viewport_width > color->width - op.viewport_x ||
+                    op.viewport_height > color->height - op.viewport_y) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "package_viewport_scissor",
+                                "viewport", "inside bound attachment", "invalid", "renderAtTick",
+                                "viewport/scissor exceeds the bound color attachment");
+                }
+                const D3D12_VIEWPORT viewport{static_cast<float>(op.viewport_x), static_cast<float>(op.viewport_y),
+                    static_cast<float>(op.viewport_width), static_cast<float>(op.viewport_height), 0.0f, 1.0f};
+                const D3D12_RECT scissor{static_cast<LONG>(op.viewport_x), static_cast<LONG>(op.viewport_y),
+                    static_cast<LONG>(op.viewport_x + op.viewport_width), static_cast<LONG>(op.viewport_y + op.viewport_height)};
+                list->RSSetViewports(1u, &viewport);
+                list->RSSetScissorRects(1u, &scissor);
+                break;
             }
             case FrameOp::Type::SetRenderTargets: {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -6537,6 +6821,10 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 D3D12_CPU_DESCRIPTOR_HANDLE rtv = color->cpu_handle;
                 D3D12_CPU_DESCRIPTOR_HANDLE dsv = depth->cpu_handle;
                 list->OMSetRenderTargets(1u, &rtv, FALSE, &dsv);
+                state->bound_color = op.color_resource;
+                state->bound_depth = op.depth_resource;
+                state->indexed_vertices = 0u;
+                state->indexed_indices = 0u;
                 // D3D12 does not initialize render targets.  Clear both
                 // targets when the render pass is bound so captures are
                 // deterministic and the LESS_EQUAL depth test starts from a
@@ -6575,6 +6863,20 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                                 "renderAtTick",
                                 "frame.execute_indirect requires an active "
                                 "graphics pipeline");
+                }
+                if (op.shader_id && op.shader_id != state->graphics_pipeline_shader) {
+                    return Fail(ExitCode::PackageValidationFailed, "package_validation", "indirect_draw_pipeline",
+                                "draw", "declared draw pipeline", "foreign", "renderAtTick",
+                                "typed indirect arguments require their declared graphics pipeline");
+                }
+                for (const auto& pipeline : state->pipelines) {
+                    if (pipeline.shader_id != state->graphics_pipeline_shader || !pipeline.explicit_indexed_mesh) continue;
+                    if (state->indexed_vertices == 0u || state->indexed_indices == 0u ||
+                        pipeline.color_resource != state->bound_color || pipeline.depth_resource != state->bound_depth) {
+                        return Fail(ExitCode::PackageValidationFailed, "package_validation", "raster_draw_binding",
+                                    "draw", "explicit mesh and matching attachments", "missing or foreign", "renderAtTick",
+                                    "new-state draw requires its explicit mesh and declared attachments");
+                    }
                 }
                 if (state->indirect_signature == nullptr) {
                     return Fail(ExitCode::PipelineStateCreationFailed,

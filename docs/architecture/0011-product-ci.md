@@ -1,14 +1,22 @@
 # ADR 0011: CI owns product contracts, not milestone histories
 
-Implementation base: `f737765aabffae7c6939c351d08933295bf70ef4`, tree
+Original integration implementation base: `f737765aabffae7c6939c351d08933295bf70ef4`, tree
 `f43f5be09f34372154c786a1258952661f30c66c`. This supersedes the *workflow topology*
 of NW-10A, not historical evidence or hardware adoption decisions.
 
-One Actions plan owns the PR synthetic merge SHA/tree. Hosted pushes to main,
-scheduled and manual regression run comprehensive coverage. Unknown files or
-unavailable diffs select comprehensive coverage. The only automatic verdict to
-require is **ci-verdict**. It consumes native Actions job outcomes and source-bound
-receipts. Do not infer a physical PASS from a hosted export or WARP result.
+The [development/integration/delivery separation](../ci/workflow-separation.md)
+amends execution cadence from baseline `7577edffcc455b11826f9ccaf5b4a344cf113f13`
+without erasing the evidence or proof responsibilities below. Ordinary PR
+open/reopen/synchronize events run **PR Build** (`pr-build`) for real compiler,
+player and Studio compilation. Explicit PR **Ready for review** starts
+`ci.yml` integration on its synthetic merge SHA/tree. Only **ci-verdict**
+supplies required PR integration qualification; the fast result does not.
+Manual and weekly comprehensive regression remain separate evidence. Main
+updates run the new production distribution workflow, not broad integration.
+Unknown files or unavailable diffs still select conservative comprehensive
+coverage when integration is requested. The verdict consumes native Actions
+job outcomes and source-bound receipts. Do not infer a physical PASS from a
+hosted export or WARP result.
 All workflow changes must follow the [CI design contract](../ci/design-contract.md)
 and [CI preflight checklist](../ci/preflight.md).
 
@@ -20,12 +28,23 @@ and [CI preflight checklist](../ci/preflight.md).
 | Presentation | Geometry and size policy | Generic/frozen native fixtures; exported aspect cases exercised at three window sizes, not fabricated matrices |
 | Compact | Codec, deterministic A/B evidence regeneration, parser, stripping | Decoder-ON and decoder-OFF distinct; shared canonical A/B, intro, packaged decoder fuzz/parity, closure/PE ledger; hardware transfer profiles only on demand |
 | GPU | Schema, capability, graph/cost and stripping contracts | Two independently configured variant builds; exact canonical package binding; one WARP group for common/fallback/optional commands; absent optional capability is not a PASS on hardware |
-| Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds; native CPU crops run only on manual Artifact Delivery. Work Graphs remains a rejected isolated experiment, never a production lowering |
+| Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds; native CPU crops run only on explicit manual RTX Artifacts or the historical Artifact Delivery route. Work Graphs remains a rejected isolated experiment, never a production lowering |
+
+The GPU and Film rows describe the existing plan, not an assertion that a
+particular hosted run selected WARP or executed an optional feature. For
+each claim use the [CI eligibility and transfer rules](../ci/design-contract.md#decide-by-claim-not-by-fixture-size).
+Small raster size and offline export do not qualify a driver-dependent
+physical operation; existing required checks remain binding until their
+reviewed replacement is adopted.
 
 See `ci/test-ownership.v1.json` for file ownership, the portable collection artifact
 for actual node IDs and dispositions, and the workflow's native commands for exact
 node/mode selections. Common CUDA/GPU caches or copied VS/CMake directories are
-not inputs. The full regression has four independent provisioned Windows lanes: release/canonical and native delivery, authoring/geometry/compact, small-film WARP, and native proofs. A native-only iteration provisions only the release/native owner.
+not inputs. Full integration has independent release/canonical/native delivery,
+authoring/geometry/compact, release-sample, whole-film, small-film and native-proof
+owners, plus selected runtime roles. Use the actual plan for its selected jobs
+and count setup and runtime owners separately; the original four-lane count
+is historical. A normal development push instead provisions one PR Build owner.
 PRs use only hosted machines and read-only repository access. Full toolchain
 archives are hash-verified on cache hits as well as downloads. GPU-specific
 optional approvals and physical evidence remain separate.
@@ -34,30 +53,79 @@ requested handoff from a detached, pristine worktree at the tested commit and
 tree. Core BuildChecks can write benchmark evidence in the shared checkout;
 those writes are preserved there but do not enter Work Graphs provenance.
 
-## Developing the next production
+## Development and postmerge production downloads
 
-Edit graph/song/production sources; an ordinary native-only production iteration
-selects one Windows provisioning and exports the actual specialized standalone player.
+Edit graph/song/production sources in a Draft PR and use the automatic native
+build result for the iteration loop. Request existing focused tests on the
+exact current PR branch when needed. Dedicated manual workflows own general
+diagnostics, qualification material and RTX packages; preparing any of them
+does not imply physical execution or required PR integration success.
+
+When the intended candidate is ready, use the explicit draft-to-ready
+transition to request integration. A PR opened directly as ready still needs
+that transition. Ordinary updates and labels do not invoke broad integration;
+after a relevant head/base change, qualify the changed merge explicitly.
+Keep full portable and selected native/runtime/readback coverage until its
+separately reviewed replacement is adopted.
+
+After integration to main, the production workflow plans the registered native
+demos, Cube and non-fixture editable release samples at the exact current main.
+Each demo has one download containing FHD 1920x1080, QHD 2560x1440 and UHD
+3840x2160. It uses the new `production-distribution.v2` shipping role with
+independent source/semantic/package/PE verification of every profile; historical
+FHD qualification is unchanged. The source must still be current main before
+publication. A failed demo leaves the run failed without suppressing peers
+that independently qualified. This offline download is not a hardware or
+visual-fidelity acceptance receipt.
+
+## Integration artifacts and source authority
+
+An explicitly requested native-only integration plan selects its native release
+owner and exports the actual specialized standalone player.
 Download `current-production-<tested SHA>` after **ci-verdict** succeeds. Verify
 its file hashes against `ci-payload.json`; `build.json` identifies the graph, song,
 render extent and independent arms. The ordinary download retains the independently exported Common, Fallback and DXR PE/package/manifest sets. Its `build.json` explicitly reports `native_independent_builds_no_cpu_reference`; it is runnable, but is not a crop-qualified physical handoff. Size for this general production is informational.
 Register new native manifests by their production ID in `ci/production-targets.v1.json`. A plan selects every independently edited native target and every consumer of a shared source; comprehensive plans select every registered native program. Each declared graph, song, scene, geometry and additional input is bound by Git blob identity and has an explicit role, including sources under documentation paths (never a docs-only skip). For `graph_authority: imported` final admission regenerates the editable graph from the packaged scene, geometry and manifest and requires exact agreement. For genuinely hand-authored graphs declare `authored-graph-with-reference-only-scene-and-geometry`: then the graph and song are runtime inputs; external scene/geometry and any additional `reference-metadata` are not claimed to affect the executable. Shared infrastructure mixed with any authored edit still tests all affected native programs. Each selected manifest is exported independently in `targets/<production-id>/`; `production-index.json` records all roles and digests. The root launcher is the registered current target when selected, otherwise first by ID. The final job verifies every required target, its pinned sources, each arm and embedded payload rather than trusting a single default player. A full reference run additionally verifies every required crop. New unowned production declarations fail explicitly. Classify non-production example sources as references, not as a new runnable target.
 
-For an offline inspection or hardware package, dispatch **Artifact Delivery** on
+For selected candidate qualification or hardware material, use the dedicated
+**Qualification Artifacts** or **RTX Artifacts** workflow on the exact selected
+source branch. Candidate mode validates the open same-repository PR, base main,
+current branch and full source SHA before execution. Its workflow identity and
+receipt are separate from integration. Never dispatch on main and then execute
+unreviewed PR code. Before physical handoff, the coordinator still checks exact
+required CI, both independent reviews and the applicable artifact/role gates.
+
+For historical/offline redelivery, dispatch **Artifact Delivery** on
 trusted main, choose a profile and an exact reviewed commit reachable from main (40 hex characters).
 The trusted control checkout rejects revisions that predate the product-CI v1 marker or lack its producer files. For pre-migration sources, use their original run and immutable artifact; do not mix old source with an incompatible verifier.
-For a candidate not on main, run normal PR CI with the appropriate `deliver:<profile>` label (except native CPU reference delivery, below). All integration gates for the changed source still apply. After its green verdict, dispatch Artifact Delivery **on main** with that run ID, profile, and its **tested synthetic merge SHA** from the plan, not just the topic head. The trusted job executes no candidate code. It binds API run, attempt, the exact successful verdict step naming the tested merge SHA and tree, and same-repository PR parents, streams/verifies each GitHub artifact archive against its service-issued SHA-256 digest, and links the original immutable download(s) with a receipt.
+For the compatible legacy candidate route, select the appropriate
+`deliver:<profile>` label before explicitly marking the PR ready for review
+(except native CPU reference delivery, below). Adding a label does not start
+work; conflicting or unknown delivery labels fail at the explicit transition.
+All integration gates for the changed source still apply. After its green
+verdict, dispatch Artifact Delivery **on main** with that run ID, profile, and
+its **tested synthetic merge SHA** from the plan, not just the topic head. The
+trusted job executes no candidate code. It binds API run, attempt, the exact
+successful verdict step naming the tested merge SHA and tree, and
+same-repository PR parents, streams/verifies each GitHub artifact archive
+against its service-issued SHA-256 digest, and links the original immutable
+download(s) with a receipt. A new candidate dispatch is not this historical
+PR qualification record and cannot be passed off as one.
 ### Manual native CPU reference
 
-Native production CPU crops are generated only by the manually dispatched
-**Artifact Delivery** workflow with `profile=film-native` and no
-`qualified_run`. Select the exact source branch in the workflow UI and pass
-its full HEAD SHA. The dispatch rejects a moved or mismatched revision.
+Native production CPU crops are generated only by explicit manual delivery
+with `profile=film-native` and no `qualified_run`. Prefer **RTX Artifacts**:
+select the exact source branch, pass its full HEAD SHA and the open
+same-repository PR number (`pr=0` is reserved for current main). The dispatch
+rejects a closed, foreign, moved or mismatched PR before checkout or cache use.
 For example, before merging a same-repository PR:
 
 ```sh
-gh workflow run artifact-delivery.yml --ref <source-branch> -f source=<full-head-sha> -f profile=film-native
+gh workflow run rtx-artifacts.yml --ref <source-branch> -f source=<full-head-sha> -f pr=<number> -f profile=film-native
 ```
+
+The historical `artifact-delivery.yml` exact-branch native-reference entry
+point remains available with its original source identity contract.
 
 This run rebuilds the same independent arms, generates all planned native Full
 HD CPU crops, verifies them, and packages the crop-bearing physical handoff.
@@ -81,11 +149,22 @@ remain available offline. No new Ada/Blackwell run is required by this migration
 ## Required-check migration and benchmarking
 
 Before merging, compare **ci-verdict** with the old required checks in branch
-protection/rulesets and the owner's pAIrallel repository configuration. An
-administration read returned 403; absence of an external rule is not established.
+protection/rulesets and the owner's pAIrallel repository configuration. The
+2026-12-10 baseline API observation reports main as unprotected and an empty
+repository ruleset list. This does not establish the external coordinator
+configuration or remove any required process gate. The original administration
+403 was an earlier observation, not the current repository setting.
 Do not retire a required name in settings, bypass protection, or consider this
 migration accepted until the owner has verified continuity. A newly added manual
 workflow may not be dispatchable until GitHub registers it on the default branch.
+
+The cadence amendment requires actual automatic PR Build and explicit PR
+integration evidence before adoption. Verify the final current head/base/tested
+merge/tree and run attempt, including the absence of a false green check from
+unrelated labels. Observe the first actual postmerge current-main production
+run and its three-resolution downloads; a premerge simulation cannot establish
+that event or publication. Record unexecuted Windows or postmerge checks as
+pending. Independent design approval is not final code approval or owner adoption.
 
 Baseline: final R9 of PR #53, seven green workflows, 28 non-skipped jobs,
 nine bootstrap calls (about 46.3 runner-minutes), total about 114.2 runner-minutes,
@@ -97,9 +176,9 @@ report nested CMake, DXC and WARP durations separately. A restricted run is not
 a like-for-like comprehensive benchmark. Preserve equivalent proof coverage;
 timing is a measured comparison, not a numeric acceptance gate for NW-18.
 
-The native build lanes remain independent. The former two-lane full regression serialized Studio, geometry, compact, film and native delivery in one job (observed R4 36m48s by log timestamps). The authoring and film jobs now provision concurrently, consume the authenticated release template plus two generated shader headers from the release owner, and configure their own local CMake root; no foreign CMake tree or object cache is transferred. Compact consumes the same early canonical A/B proof. Film consumes the existing independently rebuilt GPU probe or a single locally produced release-owner probe, plus the independent CPU oracle. All selected lanes return source-bound completion receipts and the final verdict still requires every selected gate. Full HD build and delivery no longer wait on the expensive 48x27 hosted WARP proof. Benchmark the resulting critical path and the added provisioning runner-minutes; no latency target is claimed without hosted results. GitHub Actions has job-end dependencies but no native step-completion dependency. Two small **hosted Linux** readiness jobs (`generated-ready`, `gpu-ready`; only if selected) wait for their own immutable uploads, not producer completion. They check current run/attempt, a successful SHA/tree/plan-bound producer step naming the artifact ID and content digest, and GitHub’s archive identity. Each Windows runtime then downloads by exact ID using the official download-artifact v4.3.0 SHA, verifies every file against its producer receipt, and only then executes. A failure before publication blocks that runtime; a later unrelated producer failure still fails the comprehensive verdict. No physical runner, external workflow dispatch, extra Windows install, or extra copy of the runtime payload is involved. Include the extra Linux readiness runner-minutes, upload-to-runtime scheduling overhead, and any cost/latency trade-off in the benchmark; this is not an unmeasured performance claim.
+The native build lanes remain independent. The former two-lane full regression serialized Studio, geometry, compact, film and native delivery in one job (observed R4 36m48s by log timestamps). The authoring and film jobs consume the authenticated release template plus two generated shader headers from the release owner and configure their own local CMake root; no foreign CMake tree or object cache is transferred. Compact consumes the same early canonical A/B proof. Film consumes the existing independently rebuilt GPU probe or a single locally produced release-owner probe, plus the independent CPU oracle. All selected lanes return source-bound completion receipts and the final verdict still requires every selected gate. Full HD build and delivery no longer wait on the expensive 48x27 hosted WARP proof. Benchmark the resulting critical path and the added provisioning runner-minutes; no latency target is claimed without hosted results. GitHub Actions has job-end dependencies but no native step-completion dependency. Two small **hosted Linux** readiness jobs (`generated-ready`, `gpu-ready`; only if selected) wait for their own immutable uploads, not producer completion. They check current run/attempt, a successful SHA/tree/plan-bound producer step naming the artifact ID and content digest, and GitHub’s archive identity. Each Windows runtime then downloads by exact ID using the official download-artifact v4.3.0 SHA, verifies every file against its producer receipt, and only then executes. A failure before publication blocks that runtime; a later unrelated producer failure still fails the comprehensive verdict. No physical runner, external workflow dispatch, extra Windows install, or extra copy of the runtime payload is involved. Include the extra Linux readiness runner-minutes, upload-to-runtime scheduling overhead, and any cost/latency trade-off in the benchmark; this is not an unmeasured performance claim.
 
-Native-only dispatches omit unrelated small-film CPU controls. When film and GPU scope overlap, the independently reproduced capability probe is transferred to the first film consumer rather than configuring a third same-contract build. A partial failed-jobs-only retry without an active exact-attempt producer fails immediately with `Re-run all jobs` instructions. The CPU oracle no longer gates Windows provisioning: the first WARP comparison opens a bounded rendezvous for its current attempt’s plan/digest-named immutable artifact, verifies its payload and exact graph semantics, and fails if it cannot be admitted; final verdict independently requires the originating CPU job to have passed.
+Native-only dispatches omit unrelated small-film CPU controls. When film and GPU scope overlap, the independently reproduced capability probe is transferred to the first film consumer rather than configuring a third same-contract build. A partial failed-jobs-only retry without an active exact-attempt producer fails immediately with `Re-run all jobs` instructions. Windows film provisioning now follows a successful CPU reference job. The film lane validates a direct, typed predecessor receipt bound to this run, the producer's actual attempt, and the independently checked plan/source/tree. It verifies GitHub's immutable artifact identity and hashes the ZIP before confined extraction; the existing payload and exact graph checks still apply. The transfer's ten-minute wall-clock budget includes metadata, redirects, reads, extraction and cleanup. Only explicit transient delivery errors may retry the same attested artifact ID within that budget. An earlier successful producer cannot qualify a failed-jobs-only retry. Other readiness roles and the final verdict are unchanged. Measure the CPU job's completion and queue effect separately from Windows setup; no run-time improvement is assumed.
 
 Readiness checks use one conditional, ETag-aware attempt job-list request per polling cycle, jitter/backoff while producer state is unchanged, and one direct artifact-ID lookup after its successful marker rather than repeatedly listing archives. Transient network/server failures are retried within the original deadline; GitHub rate-limit reset and Retry-After are respected, while permission/identity errors fail closed. See [GitHub REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api).
 

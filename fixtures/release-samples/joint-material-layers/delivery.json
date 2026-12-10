@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "children": [
+    "both.nwgraph",
+    "donor.nwgraph",
+    "layers.nwgraph",
+    "projected.nwgraph",
+    "stock.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [],
+  "evidence": []
+}

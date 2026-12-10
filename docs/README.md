@@ -19,6 +19,14 @@ The [historical audit](engineering-audit.md), [task inventory](engineering-inven
 and [PR evidence ledger](engineering-history.md) explain the origins of the
 process. They are historical records, not policy.
 
+## Reference capability audit
+
+[NW-41 capability audit](nw41-capability-audit.md) and its
+[pinned reference traces and plans](nw41-reference-plans.md) record the
+source-backed findings, remaining uncertainties, and recommended next
+investigations. They are evidence and a planning reference, not policy,
+license clearance, or authorization to start a production.
+
 ## Index
 
 1. [ADR-0001: Three-Product Architecture, Data Flow & Backend-Neutral Compiler IR](architecture/0001-three-product-architecture.md)
