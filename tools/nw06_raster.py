@@ -14,6 +14,7 @@ import struct
 import film_screen_layers
 import nw06_raster_contract as contract
 import nw06_raster_mesh as mesh
+import nw06_raster_projection as projection
 
 
 def fail(label, message):
@@ -273,8 +274,13 @@ def _admit_geometry(scene):
             if max(map(abs,view)) > 128: fail("camera", "view position outside [-128,128]")
             for pas in scene.passes:
                 if pas["coordinates"] == "camera_position":
-                    uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=pas["uv_translation"]), 0)
-                    if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
+                    translation = pas["uv_translation"]
+                    extrema = (translation,)
+                    if projection.FIELD in pas:
+                        extrema += ((projection.END_X / projection.Q, *translation[1:]),)
+                    for shift in extrema:
+                        uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
+                        if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
     for a,b in zip(*ends,strict=True):
         delta, direction = mesh.sub(a,scene.light["position"]), mesh.sub(b,a)
@@ -370,7 +376,7 @@ def read(document):
         if "previous" not in current.inputs: break
         current=source(current,"previous","nw.material.raster_pass")
     textures=[];passes=[]
-    for node in reversed(chain):
+    for index,node in enumerate(reversed(chain)):
         pas=values[node.node_id].copy()
         tg=source(node,"texture","nw.residency.generate_texture");tex=source(tg,"texture","nw.texture.layered")
         textures.append(texture_recipe(strict_json(values[tex.node_id]["recipe"],tex.node_id),tex.node_id))
@@ -379,6 +385,13 @@ def read(document):
             pas[key]=vector(pas[key],3,-bound,bound,node.node_id+"."+key)
         for key,choices in (("coordinates",("camera_normal","camera_position")),("blend",("replace","add")),("depth",("off","read","read_write")),("cull",("back","front","none"))):
             if pas[key] not in choices: fail(node.node_id+"."+key,"unsupported value")
+        if projection.FIELD in pas:
+            label = node.node_id + "." + projection.FIELD
+            if (index != 1 or pas["coordinates"] != "camera_position" or pas["blend"] != "add"
+                    or pas["uv_translation"][0] != projection.RESET_X / projection.Q):
+                fail(label, "requires additive camera-position pass 1 and exact authored reset X")
+            pas[projection.FIELD] = projection.read_track(
+                strict_json(pas[projection.FIELD], label), duration, label)
         passes.append(pas)
     layers=film_screen_layers.parse(strict_json(rv["screen_layers"],"screen_layers"),duration) if "screen_layers" in rv else ()
     if len(layers)>1 or any(l.blend!="multiply" for l in layers): fail("screen_layers","at most one multiply layer")
@@ -498,7 +511,8 @@ def lower_program(document, extent=None):
     graphics_root=root(contract.SURFACE_FAMILY,[("time","cbv",0),*((f"image{i}","srv",i) for i in range(len(scene.textures))),("instance","srv",2)],True)
     vertex=shaders.vertex(scene)
     for i,pas in enumerate(scene.passes):
-        vs=role(graphics_root,"RasterVS","vs_6_0",contract.SURFACE_FAMILY,vertex,(1,1,1))
+        surface_vertex=shaders.vertex(scene, tracked_pass=True) if projection.FIELD in pas else vertex
+        vs=role(graphics_root,"RasterVS","vs_6_0",contract.SURFACE_FAMILY,surface_vertex,(1,1,1))
         ps=role(graphics_root,"RasterPS","ps_6_0",contract.SURFACE_FAMILY,shaders.pixel(scene,i),(1,1,1))
         state={"replace":0,"add":1}[pas["blend"]]|{"off":0,"read":4,"read_write":12}[pas["depth"]]|{"back":0,"front":16,"none":32}[pas["cull"]]
         pipelines.append(ins("init.create_graphics_pipeline_state",("shader_ref",vs),("shader_ref",ps),("root_signature_ref",graphics_root),("resource_ref",20),("resource_ref",21),("u32",state)))

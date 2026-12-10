@@ -9,6 +9,7 @@ import struct
 
 import film_screen_layers_hlsl
 from nw06_raster import mip_layout, rotation
+import nw06_raster_projection as projection
 
 
 def bits(v):return struct.unpack("<I",struct.pack("<f",v))[0]
@@ -196,7 +197,7 @@ _INTERPOLANTS="""struct RasterVarying {
 def _matrix(rows):return "float3x3("+",".join(f(x) for row in rows for x in row)+")"
 
 
-def vertex(scene):
+def vertex(scene, *, tracked_pass=False):
     clock=scene.clock;n,d,s,b=(clock[x] for x in ("numerator","denominator","samples_per_beat","event_beats"))
     transforms=[]
     for i,stage in enumerate(scene.stages):
@@ -211,11 +212,17 @@ def vertex(scene):
     camera=scene.camera;camrot=_matrix(rotation(camera["euler_radians"],False))
     near,far=camera["near"],camera["far"]
     materials=[]
+    clock_shader = ""
     for i,pas in enumerate(scene.passes):
         coord="cameraNormal" if pas["coordinates"]=="camera_normal" else "view"
-        materials.append(f"outv.uv{i}=(mul({coord}*{v(pas['uv_scale'])},{_matrix(rotation(pas['uv_rotation']))})+{v(pas['uv_translation'])}).xy;")
+        shift = v(pas["uv_translation"])
+        if tracked_pass and projection.FIELD in pas:
+            clock_shader = projection.hlsl(pas[projection.FIELD], f(pas["uv_translation"][0]))
+            y,z=pas["uv_translation"][1:]
+            shift = f"float3(ProjectionTranslationX(Tick),{f(y)},{f(z)})"
+        materials.append(f"outv.uv{i}=(mul({coord}*{v(pas['uv_scale'])},{_matrix(rotation(pas['uv_rotation']))})+{shift}).xy;")
         materials.append(f"outv.color{i}=saturate({v(pas['emissive'])}+inRange*{f(scene.light['amplitude'])}*({v(pas['ambient'])}*{v(scene.light['ambient'])}+lambert*{v(pas['diffuse'])}*{v(scene.light['diffuse'])}));")
-    return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
+    return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+clock_shader+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
 float4 InstanceRow(uint row){uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}
 RasterVarying RasterVS(RasterVertex input){
     RasterVarying outv=(RasterVarying)0;

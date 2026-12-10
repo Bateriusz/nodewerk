@@ -497,6 +497,11 @@
           "name": "cull",
           "type": "enum",
           "required": true
+        },
+        {
+          "name": "projection_translation_track",
+          "type": "string",
+          "required": false
         }
       ],
       "lowering": "nw.lower.cpu.material",

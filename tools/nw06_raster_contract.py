@@ -17,7 +17,8 @@ OPERATORS = {
         "texture": ("texture", "gpu"), "previous": ("material", "cpu")}, {
         "coordinates": "enum", "uv_scale": "vec3", "uv_rotation": "vec3",
         "uv_translation": "vec3", "diffuse": "vec3", "ambient": "vec3",
-        "emissive": "vec3", "blend": "enum", "depth": "enum", "cull": "enum"}),
+        "emissive": "vec3", "blend": "enum", "depth": "enum", "cull": "enum",
+        "projection_translation_track": "string"}),
     "nw.render.raster_passes": ("image", "gpu", {
         "mesh": ("mesh", "gpu"), "scene": ("scene", "gpu"),
         "material": ("material", "cpu"), "camera": ("camera", "cpu"),
@@ -36,7 +37,10 @@ OPERATORS.update({
         "duration_ticks": "int", "content_aspect": "int2", "clock": "string",
         "parts": "string", "layers": "string", "checker_motion": "string"}),
 })
-OPTIONAL_PARAMETERS = {"nw.render.raster_passes": frozenset({"screen_layers"})}
+OPTIONAL_PARAMETERS = {
+    "nw.render.raster_passes": frozenset({"screen_layers"}),
+    "nw.material.raster_pass": frozenset({"projection_translation_track"}),
+}
 OPTIONAL_INPUTS = {"nw.material.raster_pass": frozenset({"previous"})}
 INITIALIZATION_ONLY = frozenset({
     "nw.mesh.box", "nw.mesh.subdivide", "nw.texture.layered", "nw.scene.affine",

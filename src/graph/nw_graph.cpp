@@ -1803,7 +1803,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(VectorParam("emissive", ParamType::Vec3)),
             RequiredParam(EnumParam("blend", "", {"replace", "add"})),
             RequiredParam(EnumParam("depth", "", {"off", "read", "read_write"})),
-            RequiredParam(EnumParam("cull", "", {"back", "front", "none"}))};
+            RequiredParam(EnumParam("cull", "", {"back", "front", "none"})),
+            OptionalAuthoredParam(StringParam("projection_translation_track", ""))};
         registry.Register(std::move(schema));
     }
     {
