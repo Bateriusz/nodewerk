@@ -830,8 +830,11 @@ def test_theta_release_cut_sources_and_exact_overlay():
     assert theta.check_sources(film)=={r:native.filehash(master.parent/n) for r,n in theta.SOURCE_FILES.items()}
     row=film.titles[0]
     for wrong in (replace(row,node="other"),replace(row,fade_in=.1),replace(row,end=row.end-1)):
-        with pytest.raises(ValueError,match="entry overlay"):
+        with pytest.raises(ValueError,match="overlay timing"):
             theta.check_sources(replace(film,titles=(wrong,*film.titles[1:])))
+    cross=film.titles[1]
+    with pytest.raises(ValueError,match="overlay timing"):
+        theta.check_sources(replace(film,titles=(row,replace(cross,fade_out=.4),*film.titles[2:])))
     clips=tuple(replace(c,local_start=0) if c.node=="generation11_return" else c for c in film.clips)
     with pytest.raises(ValueError,match="local tick"):
         theta.check_sources(replace(film,clips=clips))
@@ -856,9 +859,9 @@ def test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure(tm
     for r,p in packages.items():p.write_text(r)
     hashes={r:native.filehash(p) for r,p in packages.items()}
     observer=tmp_path/"observer";observer.write_bytes(b"protocol-test-only")
-    data={("generation11",333913):.25,("generation11",834783):.5,("wormhole",0):0,
-          ("wormhole",146086):.75,("wormhole",500868):.0625}
-    linked={t:(1 if t==333914 else data[r,l]) for t,r,l in theta.PAIRS}
+    data={("generation11",333913):.25,("generation11",960000):.5,("wormhole",0):0,
+          ("wormhole",500869):.75,("wormhole",626085):.0625}
+    linked={t:(1 if t in (333914,959999,960000) else data[r,l]) for t,r,l in theta.PAIRS}
     def fake(reader,package,ticks,folder,body,on_frame,*,frame_limit):
         folder.mkdir()
         role=package.stem
@@ -885,7 +888,10 @@ def test_theta_release_compares_both_cut_sides_and_overlay_with_first_failure(tm
         result=theta.check_capture(body,hashes,native.filehash(observer))
         assert result["frames"]==10 and result["direct_linked_comparisons"]==5
         for wrong in (
-            lambda b:b["comparisons"][3].update(direct=["wormhole",500869]),
+            lambda b:b["comparisons"][2].update(direct=["generation11",834783]),
+            lambda b:b["comparisons"][3].update(overlay=None),
+            lambda b:b["comparisons"][4].update(direct=["generation11",0]),
+            lambda b:b["sessions"][-1]["captures"][3].update(sha256=theta.uniform_hash(0)),
             lambda b:b["comparisons"][1].update(overlay=None),
             lambda b:b["sessions"][-1]["captures"][1].update(sha256=theta.uniform_hash(0)),
             lambda b:b["eligibility"].update(checked_before_next_render=False),

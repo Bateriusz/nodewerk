@@ -323,7 +323,7 @@ def test_multipart_ranges_linked_relocation_and_plan(monkeypatch):
             assert getattr(before, field) != getattr(after, field), field
     cues = [tuple(o.value for o in instruction.operands) for instruction in linked.frame
             if instruction.opcode == "frame.select_cue"]
-    assert cues[:3] == [(0, 333914, 0), (333914, 834783, 0), (834783, 1001740, 834783)]
+    assert cues[:3] == [(0, 333914, 0), (333914, 960000, 0), (960000, 1001740, 960000)]
 
 
 def test_public_raster_decoders_reject_closed_schedule_mutations(monkeypatch):

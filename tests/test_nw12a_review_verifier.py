@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import io
 import json
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import zipfile
 
@@ -37,19 +39,28 @@ def _frames(output, authored):
     output.mkdir()
     frames, thumbs = [], []
     for index, tick in enumerate(facts._TICKS):
-        border = (126, 43+index, 201)
-        stripe = (25+index, 172, 75)
+        # Distinct authenticated ticks 0 and 1 deliberately repeat exactly
+        # the same synthetic pixels; other frames have different interiors.
+        phase = 0 if index == 1 else index
+        border = (126, 43+phase, 201)
+        stripe = (25+phase, 172, 75)
         row = bytes(border)*380 + bytes(stripe)*1540
         rgb = row*1080
+        packed = [struct.pack("<4f", *(v / 255 for v in color), 1.0) for color in (border, stripe)]
+        raw_row = packed[0]*380 + packed[1]*1540
+        raw_hash = hashlib.sha256()
+        for _ in range(1080):
+            raw_hash.update(raw_row)
+        extrema = [v for color in packed for v in struct.unpack("<4f", color)[:3]]
         # Exact independent metric sample, with truthful synthetic values.
         points = [int(1920 * (0.05 + 0.90 * (sx + 0.5) / 128)) for sx in range(128)]
         interior = b"".join(bytes(border if x < 380 else stripe) for x in points)*72
         name = f"frame-{tick:07d}.png"
         capture.write_png(output / name, rgb, 1920, 1080)
         frame = {"tick":tick, "seconds":tick/48000, "png":name, "width":1920, "height":1080,
-                 "rgba32f_sha256":facts.sha(f"inert raw receipt {index}".encode()), "finite_rgba32f":True,
+                 "rgba32f_sha256":raw_hash.hexdigest(), "finite_rgba32f":True,
                  "png_sha256":facts.sha((output / name).read_bytes()), "rgb8_sha256":facts.sha(rgb),
-                 "rgb_min":min(*border,*stripe)/255, "rgb_max":max(*border,*stripe)/255,
+                 "rgb_min":min(extrema), "rgb_max":max(extrema),
                  "interior_distinct_colors":2, "interior_sha256":facts.sha(interior)}
         frames.append(frame)
         thumb, height = capture.thumbnail(rgb, 1920, 1080)
@@ -273,6 +284,10 @@ assert "audio_demo" not in sys.modules and "nw05_export" not in sys.modules
     assert result.returncode == 0, result.stderr
     assert {p.name for p in evidence.iterdir()} == {"generated.zip","runtime.zip","release.zip","preview.zip"}
     assert "independently decoded both explicit archives" in result.stdout
+    a, b = runtime["preview_frames"][:2]
+    assert a["tick"] != b["tick"] and a["png"] != b["png"]
+    assert preview[a["png"]] == preview[b["png"]]
+    assert all(a[k] == b[k] for k in ("rgba32f_sha256","rgb8_sha256","png_sha256","interior_sha256"))
 
 
 def test_full_service_rejects_rest_inventory_vs_upload_mark_and_stream_digest(
@@ -321,7 +336,7 @@ def test_no_delivery_uses_exact_frame_receipt_not_pixel_claim_and_refuses_reseal
         verdict.verify_live(ROOT, tmp_path/"none-verify", spec["env"])
     assert {p.name for p in (tmp_path/"none-verify").iterdir()} == {"generated.zip","runtime.zip"}
     monkeypatch.setattr(facts,"_tracked_calibration",lambda _:{"runtime_seconds":90})
-    for fault in ("uniform", "unchanged", "reused-png", "reused-rgb", "reused-raw", "omit",
+    for fault in ("uniform", "unchanged", "omit",
                   "wrong-tick", "wrong-name", "wrong-dim", "bad-minmax", "bad-seconds",
                   "bad-color-type", "bad-color-range", "bad-hash", "duplicate-name",
                   "invented-metric", "extra-frame"):
@@ -333,11 +348,6 @@ def test_no_delivery_uses_exact_frame_receipt_not_pixel_claim_and_refuses_reseal
         elif fault == "unchanged":
             for row in changed["preview_frames"]:
                 row["interior_sha256"] = a["interior_sha256"]
-        elif fault in ("reused-png","reused-rgb","reused-raw"):
-            key = {"reused-png":"png_sha256","reused-rgb":"rgb8_sha256","reused-raw":"rgba32f_sha256"}[fault]
-            b[key] = a[key]
-            if fault == "reused-png":
-                changed["preview_members"][b["png"]] = b[key]
         elif fault == "omit":
             changed["preview_frames"].pop()
         elif fault == "wrong-tick":
@@ -366,6 +376,76 @@ def test_no_delivery_uses_exact_frame_receipt_not_pixel_claim_and_refuses_reseal
             changed["preview_frames"].append(dict(b))
         with pytest.raises(ValueError, match="preview"):
             facts.verify_cases(inputs, changed, context, generated, snapshot=ROOT)
+
+
+def test_full_no_delivery_allows_exact_repeated_content_but_not_sealed_role_replay(
+    tmp_path, parser_product, monkeypatch
+):
+    inputs, runtime, context, generated, release, preview = parser_product
+    first, repeat = runtime["preview_frames"][:2]
+    assert first["tick"] != repeat["tick"] and first["png"] != repeat["png"]
+    assert preview[first["png"]] == preview[repeat["png"]]
+    assert all(first[k] == repeat[k] for k in ("rgba32f_sha256","rgb8_sha256","png_sha256","interior_sha256"))
+    assert len({f["interior_sha256"] for f in runtime["preview_frames"]}) > 1
+    assert runtime["observations"]["diagnostic"]["capture_ticks"] == list(facts._TICKS)
+
+    for case, error in ((None,None), ("row-alias","preview tick"), ("child-ack-replay","same-process role"),
+                        ("old-attempt","exact transferred original inputs")):
+        mutated = copy.deepcopy(runtime)
+        if case == "row-alias":
+            mutated["preview_frames"][1] = dict(mutated["preview_frames"][0])
+        elif case == "child-ack-replay":
+            observations = mutated["observations"]["diagnostic"]["capture_ticks"]
+            observations[1] = observations[0]
+        elif case == "old-attempt":
+            mutated["context"]["attempt"] = 2
+        _verify_sealed_no_delivery(tmp_path, monkeypatch, case or "repeat", error,
+                                  (inputs,mutated,context,generated,release,preview))
+
+
+def test_full_no_delivery_rejects_resealed_interior_cardinality_and_quantized_extrema(
+    tmp_path, parser_product, monkeypatch
+):
+    inputs, runtime, context, generated, release, preview = parser_product
+    for case, error in (("same-digest-different-count","contradictory color counts"),
+                        ("one-quantized-color","quantized RGB8 bound"),
+                        ("two-quantized-values-per-channel","quantized RGB8 bound")):
+        mutated = copy.deepcopy(runtime)
+        frame = mutated["preview_frames"][1]
+        if case == "same-digest-different-count":
+            assert frame["interior_sha256"] == mutated["preview_frames"][0]["interior_sha256"]
+            frame["interior_distinct_colors"] = 3
+        elif case == "one-quantized-color":
+            # 0.5 × 255 is the even-rounding tie 127.5 -> 128; despite
+            # strict increase, this entire interval still maps to only 128.
+            frame["rgb_min"], frame["rgb_max"] = 0.5, 0.5 + 2**-16
+            assert frame["rgb_min"] < frame["rgb_max"]
+            assert round(frame["rgb_min"]*255) == round(frame["rgb_max"]*255) == 128
+        else:
+            frame["rgb_min"], frame["rgb_max"] = 0.5, 0.5 + 2**-7
+            assert round(frame["rgb_min"]*255) == 128 and round(frame["rgb_max"]*255) == 129
+            frame["interior_distinct_colors"] = 9  # 2^3 = 8 maximum
+        _verify_sealed_no_delivery(tmp_path, monkeypatch, case, error,
+                                  (inputs,mutated,context,generated,release,preview))
+
+
+def _verify_sealed_no_delivery(tmp_path, monkeypatch, name, error, product):
+    directory = tmp_path / f"service-{name}"
+    evidence = tmp_path / f"verification-{name}"
+    spec = _service_fixture(directory, product, delivery="none")
+    assert {p.name for p in directory.iterdir()} == {"70.zip","71.zip"}
+    with monkeypatch.context() as patch:
+        patch.setattr(verdict,"Api",verdict.Api)
+        patch.setattr(verdict,"build_opener",verdict.build_opener)
+        patch.setattr(facts,"_tracked_calibration",facts._tracked_calibration)
+        patch.setattr(facts,"preview_decodes",lambda *a, **kw: pytest.fail("none cannot decode preview pixels"))
+        _intercept_service(verdict, facts, spec, directory)
+        if error is None:
+            verdict.verify_live(ROOT, evidence, spec["env"])
+        else:
+            with pytest.raises(ValueError, match=error):
+                verdict.verify_live(ROOT, evidence, spec["env"])
+    assert {p.name for p in evidence.iterdir()} == {"generated.zip","runtime.zip"}
 
 
 def test_independent_full_authored_commitments_reject_same_shape_resealed_side_claims(parser_product):

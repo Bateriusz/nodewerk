@@ -168,8 +168,8 @@ def _verify_preview_frames(frames, hashes):
             or type(hashes) is not dict or set(hashes) != set(PREVIEW)
             or any(type(h) is not str or not _HEX.fullmatch(h) for h in hashes.values())):
         raise ValueError("runtime did not retain exact NW12A preview member inventory")
-    unique = {key: set() for key in ("png_sha256", "rgb8_sha256", "rgba32f_sha256")}
-    interior = set()
+    digests = ("png_sha256", "rgb8_sha256", "rgba32f_sha256", "interior_sha256")
+    interior_colors = {}
     visible = False
     for tick, frame in zip(_TICKS, frames, strict=True):
         name = f"frame-{tick:07d}.png"
@@ -181,22 +181,26 @@ def _verify_preview_frames(frames, hashes):
                 or type(frame["height"]) is not int or frame["height"] != 1080
                 or frame["finite_rgba32f"] is not True
                 or not all(type(frame[x]) is str and _HEX.fullmatch(frame[x])
-                           for x in (*unique, "interior_sha256"))):
+                           for x in digests)):
             raise ValueError("wrong exact NW12A preview tick, FHD shape, member or frame receipt")
         low, high = frame["rgb_min"], frame["rgb_max"]
         colors = frame["interior_distinct_colors"]
         if (any(type(v) not in (int, float) or abs(v) > 3.4028234663852886e38 or not math.isfinite(v)
                 for v in (low, high))
-                or low > high or type(colors) is not int or not 1 <= colors <= 128*72
-                or (low == high and colors != 1)):
+                or low > high or type(colors) is not int):
             raise ValueError("invalid bounded NW12A preview metrics")
-        if any(frame[k] in seen for k, seen in unique.items()):
-            raise ValueError("reused NW12A preview frame digest")
-        for k, seen in unique.items():
-            seen.add(frame[k])
-        interior.add(frame["interior_sha256"])
+        # Match the sanctioned producer's clamp and nearest-even round. An
+        # interval mapping to n RGB8 channel values can yield at most n**3 colors.
+        qmin, qmax = (round(min(1.0, max(0.0, v)) * 255) for v in (low, high))
+        if not 1 <= colors <= min(128 * 72, (qmax - qmin + 1) ** 3):
+            raise ValueError("NW12A preview interior colors exceed the quantized RGB8 bound")
+        # Two separately authenticated tick/member records can have identical
+        # pixels. Repeated interior bytes cannot have different color counts.
+        same = interior_colors.setdefault(frame["interior_sha256"], colors)
+        if same != colors:
+            raise ValueError("NW12A preview interior digest has contradictory color counts")
         visible |= colors > 1
-    if not visible or len(interior) < 2:
+    if not visible or len(interior_colors) < 2:
         raise ValueError("uniform or unchanged NW12A preview interiors")
 
 
