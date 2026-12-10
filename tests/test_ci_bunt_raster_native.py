@@ -90,11 +90,14 @@ package=Path(sys.argv[sys.argv.index("--package")+1])
 ready=dict(event="ready",package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
  adapter_identity_queried=True,adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
  adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="unit-test-only",windows_build_number=1)
+validation="--validation" in sys.argv
+print("validation="+str(validation),file=sys.stderr,flush=True)
 print(json.dumps(ready),flush=True)
 for line in sys.stdin:
  print(line.strip(),file=sys.stderr,flush=True)
  if line.startswith("render "):
-  print(json.dumps(dict(event="render-failed",ok=False,tick=int(line.split()[1]),exit_code=7)),flush=True)
+  if validation:print("UNIT-ONLY D3D12 diagnostic survives the stopped session",file=sys.stderr,flush=True)
+  print(json.dumps(dict(event="render-failed",ok=False,tick=int(line.split()[1]),exit_code=50)),flush=True)
  elif line.strip()=="quit":
   break
 ''', encoding="utf-8")
@@ -103,10 +106,18 @@ for line in sys.stdin:
     real_popen = subprocess.Popen
     monkeypatch.setattr(native.subprocess, "Popen",
                         lambda argv, **kwargs: real_popen([sys.executable, *argv], **kwargs))
-    receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
-    folder = tmp_path / "capture"
-    with pytest.raises(ValueError, match="native frame stopped"):
-        native.capture_session(reader, package, native.TICKS, folder, receipt, time.monotonic() + 10, source=True)
-    assert receipt["frames_submitted"] == 1 and receipt["frames_captured"] == 0
-    assert (folder / "stderr.log").read_text().splitlines() == ["render 0", "quit"]
-    assert json.loads((folder / "events.json").read_bytes())[-1]["event"] == "render-failed"
+    for source, validation, ticks in ((True, False, native.TICKS), (False, True, (40000,))):
+        receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
+        folder = tmp_path / ("source" if source else "diagnostic")
+        with pytest.raises(ValueError, match="native frame stopped"):
+            native.capture_session(reader, package, ticks, folder, receipt, time.monotonic() + 10,
+                                   source=source, validation=validation)
+        assert receipt["frames_submitted"] == 1 and receipt["frames_captured"] == 0
+        session = receipt["sessions"][0]
+        assert session["d3d12_debug_layer_requested"] is validation
+        assert ("--validation" in session["command"]) is validation
+        expected = ["validation="+str(validation), "render "+str(ticks[0])]
+        if validation:
+            expected.append("UNIT-ONLY D3D12 diagnostic survives the stopped session")
+        assert (folder / "stderr.log").read_text().splitlines() == [*expected, "quit"]
+        assert json.loads((folder / "events.json").read_bytes())[-1]["exit_code"] == 50
