@@ -303,10 +303,11 @@ CPP = [('tap',
   '        return Fail(ExitCode::GpuSubmissionFailed, "readback",\n'
   '                    "readback_signal_failed", "signal", "succeeded", "failed",\n',
   '    if (!nw154_owner_ || !(nw154_owner_->before_execute(*state, frame, '
-  'd4tap::lifetime::Site::output_copy, next_fence_value_, readback)))\n'
+  'd4tap::lifetime::Site::output_copy, next_fence_value_, readback))) {\n'
+  '        release_now(); // its fault boundary precedes this local release\n'
   '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "copy_submission_admission",\n'
-  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
-  'refused");\n'),
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard refused");\n'
+  '    }\n'),
  ('copy_signal_failure',
   '',
   '        defer_release();\n'
@@ -324,10 +325,11 @@ CPP = [('tap',
   '        return wait;\n'
   '    }\n'
   '    void* mapped = nullptr;\n',
-  '    if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true)))\n'
+  '    if (!nw154_owner_ || !(nw154_owner_->signal(*state, frame, fence_value, true))) {\n'
+  '        release_now(); // its fault boundary precedes this local release\n'
   '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "signal_binding_refused",\n'
-  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
-  'refused");\n'),
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard refused");\n'
+  '    }\n'),
  ('whole_ray_refusal',
   '',
   '        state->queue->ExecuteCommandLists(1,commands);\n'
@@ -442,10 +444,11 @@ CPP = [('tap',
   '        release_now();\n'
   '        return Fail(ExitCode::CommandListRecordingFailed, "readback",\n'
   '                    "readback_reset_failed", "reset", "succeeded", "failed",\n',
-  '    if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame)))\n'
+  '    if (!nw154_owner_ || !(nw154_owner_->recording(*state, frame))) {\n'
+  '        release_now(); // its fault boundary precedes this local release\n'
   '        return Fail(ExitCode::GpuSubmissionFailed, "nw154_lifetime", "reset_generation_not_retired",\n'
-  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard '
-  'refused");\n'),
+  '                    "ownership", "admitted", "refused", "N3-L1", "native ownership guard refused");\n'
+  '    }\n'),
  ('descriptor_a_a',
   '',
   '                    state->device->CreateSampler(&sampler, handle);\n'
@@ -547,7 +550,8 @@ CPP = [('tap',
   '            readback = nullptr;\n'
   '        }\n'
   '        // Keep accounting live until the deferred release actually happens.\n',
-  '        if (nw154_owner_->failed()) nw154_owner_->failure_boundary("copy_local_owner_release");\n'),
+  '        if (nw154_owner_ && nw154_owner_->failed()) '
+  'nw154_owner_->failure_boundary("copy_local_owner_release");\n'),
  ('remember',
   '',
   '    // NW08 overlay insertion point: per-frame pass timing begins here.\n'

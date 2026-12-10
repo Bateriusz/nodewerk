@@ -719,7 +719,30 @@ struct Fixture {
     }
 };
 
+// Test-only enum and diagnostic boundary; native interfaces below are inert.
+// Actual generated release lambda + three exact authored guard blocks are
+// inserted by the Python test, so losing a local cleanup call is observable.
+enum class ExitCode { Success, GpuSubmissionFailed };
+template<class... Args> ExitCode Fail(ExitCode code, Args...) { return code; }
+namespace d4tap = nw::d4tap;
+/* EXTRACTED_COPY_GUARD_ADAPTERS */
+
 int main(int argc, char** argv) {
+    if(argc==2 && (std::strncmp(argv[1],"copy_pending_",13)==0 ||
+                  std::strncmp(argv[1],"copy_unfenced_",14)==0)) {
+        Fixture x;
+        const bool pending=std::strncmp(argv[1],"copy_pending_",13)==0;
+        const int guard=std::atoi(argv[1]+(pending?13:14));
+        if(pending)x.issue(0,1);
+        else {
+            assert(x.owner.recording(x.state,x.state.frames[0]));
+            assert(x.owner.before_execute(x.state,x.state.frames[0],Site::render,1));
+            assert(!x.owner.signal(x.state,x.state.frames[0],1,false));
+        }
+        unsigned removed=0;
+        (void)copy_guard(guard,x,removed);
+        return 1;
+    }
     if(argc==2 && std::strncmp(argv[1],"unfenced_",9)==0) {
         Fixture x;
         const char* role=argv[1]+9;
@@ -781,6 +804,15 @@ int main(int argc, char** argv) {
     test("duplicate reserved target denied before a second Execute",[]{Fixture x;x.issue(0,3);assert(x.owner.recording(x.state,x.state.frames[1]));assert(!x.owner.before_execute(x.state,x.state.frames[1],Site::init_history,3));x.fence.completed=3;assert(x.owner.cleanup_after_failure());});
     test("frame pointer generation mismatch refuses",[]{Fixture x;Frame impostor=x.state.frames[0];assert(!x.owner.recording(x.state,impostor));});
     test("ordinary repeated wait for retired stock target remains valid",[]{Fixture x;x.issue(0,1);x.complete(1,1);x.complete(1,1);assert(!x.owner.failed());});
+    test("extracted copy refusal releases local readback and accounting exactly once",[]{
+        for(int guard=0;guard<3;++guard) {
+            Fixture x;unsigned removed=0;
+            assert(copy_guard(guard,x,removed)==ExitCode::GpuSubmissionFailed);
+            assert(x.owner.failed()&&x.transient.references==0&&removed==1);
+            assert(fake_releases==1);x.owner.release();
+            assert(fake_releases==2);x.owner.release();assert(fake_releases==2);
+        }
+    });
     test("actual native closure capacity refuses before arming",[]{
         Fixture x;ID3D12Resource extra[40];
         for(auto& object:extra)x.state.resources.push_back({&object});
@@ -828,8 +860,28 @@ class NativeLifetimeDoubleTest(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         folder = Path(cls.folder.name)
         (folder/"d3d12.h").write_text(API_DOUBLE_HEADER)
+        ordinary = folder/"ordinary"
+        m.stock.generate(ROOT,ordinary)
+        cpp = m.derived({name:(ordinary/name).read_bytes() for name in m.PINS})["package_player.cpp"].decode()
+        copy = cpp.split("ExitCode PackagePlayer::ReadbackOutputBuffer(",1)[1]
+        copy = copy.split("ExitCode PackagePlayer::readbackDisplayOutput(",1)[0]
+        release = copy[copy.index("    auto release_now = [&]() {"):copy.index("    auto defer_release = [&]() {")]
+        guards = {name:body for name,left,right,body in m.CPP}
+        adapters=[]
+        for i,name in enumerate(("output_reset_a","copy_execute","copy_signal_success")):
+            adapters.append("ExitCode copy_guard_"+str(i)+"(Fixture& x, unsigned& removed) {\n"
+                " auto* nw154_owner_=&x.owner; auto* state=&x.state; Frame frame=x.state.frames[0];\n"
+                " [[maybe_unused]] const std::uint64_t next_fence_value_=2, fence_value=2;\n"
+                " auto* readback=&x.transient; struct { std::uint64_t SizeInBytes=1024; } readback_allocation;\n"
+                " auto RemoveEngineResourceAllocation=[&](std::uint64_t bytes){assert(bytes==1024);++removed;};\n"+
+                release+guards[name]+" return ExitCode::Success;\n}")
+        adapters.append("ExitCode copy_guard(int which, Fixture& x, unsigned& removed) {\n"
+                        " if(which==0)return copy_guard_0(x,removed);\n"
+                        " if(which==1)return copy_guard_1(x,removed);\n"
+                        " return copy_guard_2(x,removed);\n}")
+        native = NATIVE_ADAPTER_CPP.replace("/* EXTRACTED_COPY_GUARD_ADAPTERS */", "\n".join(adapters))
         cls.programs = {}
-        for name, body in (("ledger", LEDGER_POLICY_CPP), ("adapter", NATIVE_ADAPTER_CPP)):
+        for name, body in (("ledger", LEDGER_POLICY_CPP), ("adapter", native)):
             source, output = folder/(name+".cpp"), folder/name
             source.write_text(body)
             command = [compiler,"-std=c++20","-Wall","-Wextra","-Wpedantic","-Werror",
@@ -850,14 +902,16 @@ class NativeLifetimeDoubleTest(unittest.TestCase):
     def test_actual_header_native_adapter_on_inert_interfaces(self):
         result = subprocess.run([self.programs["adapter"]], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual(len(re.findall(r"^PASS ",result.stdout,re.M)),21)
-        self.assertIn("21 native-adapter API-double cases passed",result.stdout)
+        self.assertEqual(len(re.findall(r"^PASS ",result.stdout,re.M)),22)
+        self.assertIn("22 native-adapter API-double cases passed",result.stdout)
 
     def test_unresolved_paths_reach_boundary_before_any_release(self):
         cases = {"unfenced_"+site:"unfenced_before_unwind" for site in m.ACTIVE_SITES}
         cases.update(older_pending="older_pending_survives_refusal",
                      removed="real_removal_has_no_teardown_proof",
                      sentinel="sentinel_cannot_be_repaired_by_number")
+        cases.update({f"copy_{phase}_{i}":"copy_local_owner_release"
+                      for phase in ("pending","unfenced") for i in range(3)})
         for arm,reason in cases.items():
             with self.subTest(arm=arm):
                 result = subprocess.run([self.programs["adapter"],arm], capture_output=True,text=True,timeout=10)
