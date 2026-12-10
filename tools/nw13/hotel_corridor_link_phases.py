@@ -169,23 +169,8 @@ def _read_span(x, compiled, raw, sections, expect):
           and raw[x.file_offset:x.file_offset+x.size] == expect)
 
 
-def _raw_boundary(image):
-    """Call only after pe._sections validated all headers/sections.
-
-    The closed model can prove EOF at the last *physical* section (including
-    raw padding and non-readonly sections). An unmodeled, unrecognized tail
-    might be legitimate linker data; do not certify its provenance. Look for
-    package/footer framing only outside that boundary, never in mapped data.
-    """
-    # A fully authenticated stock overlay is never a raw link, even if a
-    # misleading section extent purports to encompass it. Failure to extract
-    # is not positive evidence: continue with the physical boundary below.
-    try:
-        nw05_export.extract_embedded_package(image)
-    except nw05_export.ExportError:
-        pass
-    else:
-        raise ValueError("stock delivered envelope in place of a raw linkage")
+def _physical_end(image):
+    """Last physical byte (including section padding); headers and intervals already checked."""
     nt, = struct.unpack_from("<I", image, 0x3c)
     count, = struct.unpack_from("<H", image, nt+6)
     optional_size, = struct.unpack_from("<H", image, nt+20)
@@ -195,6 +180,56 @@ def _raw_boundary(image):
         size, start = struct.unpack_from("<II", image, table+40*i+16)
         if size:
             end = max(end, start+size)
+    return end
+
+
+def _delivery_framing(image, package, manifest):
+    """Recognize delivery framing independently of PE-declared physical extents.
+
+    Two stock byte anchors suffice even when the version, lengths or checksums
+    disagree: a complete known package+manifest at the footer, or an NWP
+    signature and a delimited JSON object at the two declared body offsets.
+    A mapped NWEMB1 string in a stock reader is not a delivery. Check all
+    occurrences; later mapped padding or another literal does not erase one.
+    """
+    footer = nw05_export.EMBED_MAGIC
+    known = (type(package) is bytes and package.startswith(nwp_package.MAGIC)
+             and type(manifest) is bytes and manifest.startswith(b"{"))
+    def known_pair_at(end):
+        return (known and end >= len(package)+len(manifest) and image.endswith(manifest, 0, end)
+                and image.endswith(package, 0, end-len(manifest)))
+
+    # At EOF even a lost/truncated footer can leave both exact bodies adjacent.
+    # An isolated NWP signature or embedded reader constant is not this pair.
+    for prefix in range(len(footer)):
+        if image.endswith(footer[:prefix]) and known_pair_at(len(image)-prefix):
+            return True
+
+    i = image.find(footer)
+    while i != -1:
+        if known_pair_at(i):
+            return True
+        sizes_offset = i+len(footer)+4  # version is not an authenticity signal
+        if sizes_offset+16 <= len(image):
+            n, m = struct.unpack_from("<QQ", image, sizes_offset)
+            if (n >= len(nwp_package.MAGIC) and m >= 2 and n+m <= i
+                    and image.startswith(nwp_package.MAGIC, i-n-m)
+                    and image[i-m:i-m+1] == b"{" and image[i-1:i] == b"}"):
+                return True
+        i = image.find(footer, i+len(footer))
+    return False
+
+
+def _raw_boundary(image, package, manifest):
+    """Call only after pe._sections validated the headers and sections."""
+    try:
+        nw05_export.extract_embedded_package(image)
+    except nw05_export.ExportError:
+        pass
+    else:
+        raise ValueError("stock delivered envelope in place of a raw linkage")
+    _need(not _delivery_framing(image, package, manifest))
+    end = _physical_end(image)
     tail = image[end:]
     if not tail:
         return True
@@ -250,7 +285,7 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
             used.add(link.compile_receipt)
             sections = pe._sections(link.raw, len(link.raw))
             # Always classify each return, even after an unknown tail.
-            raw_proven = _raw_boundary(link.raw) and raw_proven
+            raw_proven = _raw_boundary(link.raw, trace.delivery.nwp, trace.delivery.manifest) and raw_proven
             _need(pe._hex(link.recipe, 64) and (phase != "final" or link.recipe == enrollment.final_recipe))
             off = link.bounds.object_offset
             bounds = c.obj[off:off+408]
@@ -278,7 +313,13 @@ def observe(enrollment: Authority, trace: Trace, reference: Reference | None,
         shader = references[final.compile_receipt].dxil
         seen = pe.observe(enrollment.pins, pe.Arm(scope.key, scope.origin, d.pe, d.nwp, d.manifest), shader)
         _need(seen.status is pe.Status.PINNED_DXIL_PRESENT_ONLY and seen.rva == final.shader.rva)
-        lower = json.loads(d.manifest)["film_lowering"]
+        metadata = json.loads(d.manifest)
+        # Stock specializes the delivered manifest from the preliminary ordinary
+        # library list; final ordinary names have already matched it. Neither
+        # these names nor their provenance label is the full reference inventory.
+        _need(metadata["dependencies_source"] == "specialized-pe-imports"
+              and metadata["retained"]["dependencies"] == ordinary_dependencies[0])
+        lower = metadata["film_lowering"]
         _need(lower["payload_sha256"] == "sha256:"+enrollment.header_digest
               and lower["inline_shader_bytes"] == len(shader) and lower["bounds_count"] == 17)
         if reference is None or archive is None or not raw_proven:

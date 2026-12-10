@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 import struct
+import json
 import re
 import sys
 
@@ -51,10 +52,19 @@ def model(source, original, slot="a", *, equal=False, recompile=False):
     shared_output[:] = shipped.pe[:n]
     final = replace(pre, sequence=3, phase="final", prior_link=m.stamp(pre),
                     compile_receipt=m.stamp(compiles[-1]), raw=bytes(shared_output),recipe=final_recipe)
-    delivered = m.Delivery(p, m.stamp(final), shipped.pe, shipped.nwp, shipped.manifest)
+    # As in stock export_graph, specialize the ordinary dependency list after
+    # the preliminary link and serialize using the stock manifest writer.
+    metadata = json.loads(shipped.manifest)
+    metadata["retained"]["dependencies"] = nw05_export._pe_runtime_dependencies(pre.raw)
+    metadata["dependencies_source"] = "specialized-pe-imports"
+    nw05_export._refresh_manifest_sha256(metadata)
+    manifest = nw05_export.optimizer.manifest_bytes(metadata)
+    embedded = nw05_export.embed_package(final.raw, shipped.nwp, manifest)
+    delivered = m.Delivery(p, m.stamp(final), embedded, shipped.nwp, manifest)
+    pins = replace(e.pins, pe_sha256=m.digest(embedded), manifest_sha256=m.digest(manifest))
     trace = m.Trace(compiles, pre, final, delivered)
     archive = retain(p, trace)
-    enrolled = m.Authority(e.pins, c.tool, c.argv, m.digest(original.header),
+    enrolled = m.Authority(pins, c.tool, c.argv, m.digest(original.header),
                            final_recipe, e.reference_origin, m.stamp(reference), m.stamp(archive))
     return enrolled, trace, reference, archive
 
@@ -203,16 +213,18 @@ def test_ordered_pair_needs_both_origins_and_same_attempt(case, source, original
     assert m.observe_pair(a,(replace(e,pins=same),t,r,None)) is m.Result.INVALID
 
 
-def _retained_case(e, t, r, *, pre=None, final=None, compiles=None):
+def _retained_case(e, t, r, *, pre=None, final=None, compiles=None, manifest=None):
     """Refresh dependent fixture receipts, not the independent reference under test."""
     pre = t.preliminary if pre is None else pre
     final = replace(t.final if final is None else final, prior_link=m.stamp(pre))
-    shipped = nw05_export.embed_package(final.raw, t.delivery.nwp, t.delivery.manifest)
-    delivery = replace(t.delivery, pe=shipped, final_receipt=m.stamp(final))
+    manifest = t.delivery.manifest if manifest is None else manifest
+    shipped = nw05_export.embed_package(final.raw, t.delivery.nwp, manifest)
+    delivery = replace(t.delivery, pe=shipped, manifest=manifest, final_receipt=m.stamp(final))
     trace = replace(t, preliminary=pre, final=final, delivery=delivery,
                     compiles=t.compiles if compiles is None else compiles)
     archive = retain(delivery.scope, trace)
-    return (replace(e, pins=replace(e.pins,pe_sha256=m.digest(shipped)),archive_id=m.stamp(archive)),
+    return (replace(e, pins=replace(e.pins,pe_sha256=m.digest(shipped),
+                    manifest_sha256=m.digest(manifest)),archive_id=m.stamp(archive)),
             trace,r,archive)
 
 
@@ -303,3 +315,61 @@ def test_delay_library_is_final_reference_not_stock_ordinary_dll_set(case):
     assert m.imp.decode(change(f.raw)).delay != r.inventory.delay
     assert m.observe(*_retained_case(e,t,r,pre=replace(p,raw=change(p.raw)))) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
     assert m.observe(*_retained_case(e,t,r,final=replace(f,raw=change(f.raw)))) is m.Result.INVALID
+
+@pytest.mark.parametrize("phase", ["preliminary", "final"])
+def test_checksum_disagreement_precedes_extent_and_missing_inputs(case, phase, monkeypatch):
+    e,t,r,_ = case
+    role = getattr(t, phase)
+    delivered = nw05_export.embed_package(role.raw, t.delivery.nwp, t.delivery.manifest)
+    # Substitute a boundary reading in the abstract model, not an edited PE section header.
+    monkeypatch.setattr(m, "_physical_end", len)
+    ee,tt,rr,aa = _retained_case(e,t,r,**{"pre" if phase == "preliminary" else "final":
+                        replace(role,raw=delivered[:-1]+bytes([delivered[-1]^1]))})
+    assert m.observe(ee,tt,rr,aa) is m.Result.INVALID
+    assert m.observe(ee,tt,None,None) is m.Result.INVALID
+    assert m.observe(*case) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+
+
+def test_footer_shape_uses_two_body_anchors_not_just_a_mapped_string(case):
+    _,t,_,_ = case
+    package, manifest = t.delivery.nwp,t.delivery.manifest
+    # Pure data layout, no PE: section positions and EOF are not inputs here.
+    framed = nw05_export.embed_package(b"",package,manifest)
+    assert m._delivery_framing(framed+b"padding",b"unknown",b"unknown")
+    assert m._delivery_framing(framed[:-5],package,manifest)
+    assert m._delivery_framing(package+manifest,package,manifest)
+    assert m._delivery_framing(package+manifest+nw05_export.EMBED_MAGIC[:3],package,manifest)
+    assert m._delivery_framing(framed[:-32],b"unknown",b"unknown")
+    assert not m._delivery_framing(nw05_export.EMBED_MAGIC+b"ordinary mapped bytes"*6,package,manifest)
+    assert not m._delivery_framing(package,package,manifest)
+
+
+def test_stock_specialized_manifest_has_exact_ordinary_names_and_source(case):
+    _,t,r,_ = case
+    d = json.loads(t.delivery.manifest)
+    assert d["retained"]["dependencies"] == ["static"]  # no delay-only name, symbol or extension
+    assert d["retained"]["dependencies"] == nw05_export._pe_runtime_dependencies(t.preliminary.raw)
+    assert d["retained"]["dependencies"] == nw05_export._pe_runtime_dependencies(t.final.raw)
+    assert d["dependencies_source"] == "specialized-pe-imports"
+    assert r.inventory.delay and m.observe(*case) is m.Result.ABSTRACT_PHASE_MODEL_ONLY
+
+
+@pytest.mark.parametrize("change", ["wrong-list", "wrong-origin", "duplicate-name", "missing-origin"])
+def test_resealed_manifest_cannot_override_stock_observations(case, change):
+    e,t,r,_ = case
+    metadata = json.loads(t.delivery.manifest)
+    if change == "wrong-list":
+        metadata["retained"]["dependencies"] = ["delay"]
+    elif change == "wrong-origin":
+        metadata["dependencies_source"] = "package-phase-requirements"
+    elif change == "duplicate-name":
+        metadata["retained"]["dependencies"] *= 2
+    else:
+        del metadata["dependencies_source"]
+    nw05_export._refresh_manifest_sha256(metadata)
+    manifest = nw05_export.optimizer.manifest_bytes(metadata)
+    ee,tt,rr,aa = _retained_case(e,t,r,manifest=manifest)
+    assert nw05_export.extract_embedded_package(tt.delivery.pe) == (tt.delivery.nwp,manifest)
+    assert rr.inventory == m.imp.decode(tt.final.raw)
+    assert m.observe(ee,tt,rr,aa) is m.Result.INVALID
+    assert m.observe(ee,tt,None,None) is m.Result.INVALID
