@@ -50,7 +50,9 @@ def _error_payload(message: str, diagnostics: object | None = None) -> dict[str,
 
 def command_validate(args: argparse.Namespace) -> int:
     try:
-        text = Path(args.graph).read_text(encoding="utf-8")
+        # Preserve physical LF/CRLF bytes just as load_graph and the native
+        # source helper do; universal-newline conversion changes directives.
+        text = Path(args.graph).read_bytes().decode("utf-8")
     except OSError as exc:
         _emit(_error_payload(f"cannot read graph '{args.graph}': {exc}"))
         return 1

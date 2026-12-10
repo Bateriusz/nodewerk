@@ -1777,7 +1777,7 @@ def lower_typed_graph(
     fusion_measurements: Mapping[str, Any] | None = None,
 ) -> OptimizedGraph:
     """Lower a validated NW-02 document into the deterministic NW-05 IR."""
-    active = dict(settings if settings is not None else document.settings)
+    active = nw03.normalise_nw06_settings(settings if settings is not None else document.settings)
     if quantized is not None:
         document = quantized.document
         decisions = quantized.decisions
@@ -1940,7 +1940,7 @@ def optimize_graph(
     fusion_measurements: Mapping[str, Any] | None = None,
 ) -> OptimizedGraph:
     """Convenience entry point: quantize (if configured) then lower the graph."""
-    active = dict(settings if settings is not None else document.settings)
+    active = nw03.normalise_nw06_settings(settings if settings is not None else document.settings)
     quantized = quantize_document(
         document,
         active,
@@ -2139,7 +2139,7 @@ def quantize_document(
     tolerance_override: float | None = None,
 ) -> QuantizedGraph:
     """Quantize selected parameter fields while retaining full-precision values."""
-    active = dict(settings if settings is not None else document.settings)
+    active = nw03.normalise_nw06_settings(settings if settings is not None else document.settings)
     policy = parse_quantization_policy(
         active, tolerance_override=tolerance_override
     )
