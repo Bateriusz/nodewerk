@@ -331,7 +331,9 @@ def parse_ownership(package, other=None):
         c, d = resource(color, 0, SURFACE), resource(depth, 0, SURFACE)
         require((c.name, d.name) == ("color", "depth") and (c.width, c.height) == (d.width, d.height)
                 and output.size_bytes == 16 * c.width * c.height, "attachment pair or output canvas mismatch")
-        if cue_starts: require((c.width, c.height) == (1920, 1080), "mixed raster film requires 1920x1080")
+        if cue_starts:
+            require((c.width, c.height) in ((1920, 1080), (2560, 1440), (3840, 2160)),
+                    "mixed raster film requires a supported FHD/QHD/UHD extent")
         x, y, width, height = _args(body[2], "frame.set_viewport_scissor", ("u32",) * 4)
         require(width and height and x <= c.width and y <= c.height and width <= c.width - x and height <= c.height - y,
                 "raster viewport outside current attachments")

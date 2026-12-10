@@ -114,6 +114,8 @@ MAX_TEXTURE_2D_DIMENSION = 8192
 MAX_TEXTURE_ARRAY_SIZE = 2048
 MAX_MIP_LEVELS = 15
 MAX_BUFFER_BYTES = 64 * 1024 * 1024
+NATIVE_UHD_EXTENT = (3840, 2160)
+NATIVE_UHD_SURFACE_BYTES = 16 * 3840 * 2160
 # These two GPU allocations are descriptors, not serialized payloads. The
 # early reader can only check absolute ceilings; validate_package_model then
 # proves each exact allocation and all cue dispatches from the CFA1/NFS data.
@@ -130,7 +132,25 @@ def _advertises_cue_buffers(cap):
             and not cap.optional_profile_id and "frame.select_cue" in cap.required_frame_instructions)
 
 
-def _buffer_limit(resource, extended):
+def _advertises_native_uhd_buffers(cap):
+    # Bounded preparse candidate; the complete native program is proved later.
+    return (cap.profile_id == COMMON_PROFILE_ID and cap.requirements_digest == COMMON_REQUIREMENTS_DIGEST
+            and not cap.optional_profile_id and not cap.optional_requirements_digest
+            and cap.limit_max_buffer_bytes == NATIVE_UHD_SURFACE_BYTES
+            and "frame.present" in cap.required_frame_instructions
+            and "frame.dispatch" in cap.required_frame_instructions
+            and not {"frame.select_cue", "frame.global_clock"}.intersection(cap.required_frame_instructions))
+
+
+def _buffer_limit(resource, extended, native_uhd=False):
+    if (native_uhd and resource.kind == "buffer" and resource.binding_space == 0
+            and resource.pass_family == "compute.math_noise" and resource.flags == 0):
+        if (resource.resource_id, resource.name, resource.format, resource.usage, resource.binding_slot) in {
+                (2, "output", "DXGI_FORMAT_R32_UINT", "uav", 0),
+                (3, "film_previous", "DXGI_FORMAT_R32_UINT", "srv", 2),
+                (4, "film_current", "DXGI_FORMAT_R32_UINT", "srv", 1),
+                (5, "output", "DXGI_FORMAT_R32G32B32A32_FLOAT", "uav", 0)}:
+            return NATIVE_UHD_SURFACE_BYTES
     if (extended and resource.kind == "buffer" and resource.usage == "uav"
             and resource.format == "DXGI_FORMAT_R32_UINT" and resource.binding_space == 0
             and resource.pass_family == "compute.math_noise" and resource.flags == 0):
@@ -2174,6 +2194,7 @@ def _validate_capability(
     *,
     release: bool = True,
     extended_cue_buffers: bool = False,
+    native_uhd_buffers: bool = False,
     resources: Sequence[ResourceDescriptor] | None = None,
     initialization: Sequence[Instruction] | None = None,
     frame: Sequence[Instruction] | None = None,
@@ -2235,7 +2256,8 @@ def _validate_capability(
         > MAX_TEXTURE_2D_DIMENSION
         or capability.limit_max_compute_threads_per_group
         > MAX_COMPUTE_THREADS_PER_GROUP
-        or capability.limit_max_buffer_bytes > (_MAX_CUE_PREPARED if extended_cue_buffers else MAX_BUFFER_BYTES)
+        or capability.limit_max_buffer_bytes > (_MAX_CUE_PREPARED if extended_cue_buffers else
+                                                NATIVE_UHD_SURFACE_BYTES if native_uhd_buffers else MAX_BUFFER_BYTES)
         or capability.limit_swap_chain_buffer_count
         > SWAP_CHAIN_BUFFER_COUNT
     ):
@@ -2310,7 +2332,7 @@ def _validate_capability(
 
 def _validate_resources(
     resources: Sequence[ResourceDescriptor], diagnostics: list[dict[str, Any]], *, extended_cue_buffers=False,
-    raster_owned=frozenset(), defer_raster_bindings=False
+    native_uhd_buffers=False, raster_owned=frozenset(), defer_raster_bindings=False
 ) -> None:
     seen_ids: set[int] = set()
     seen_bindings: set[tuple[str, str, int, int]] = set()
@@ -2367,7 +2389,7 @@ def _validate_resources(
                     "package_resource_dimensions",
                     f"buffer resource '{resource.name}' must not declare texture dimensions",
                 )
-            ceiling = _buffer_limit(resource, extended_cue_buffers)
+            ceiling = _buffer_limit(resource, extended_cue_buffers, native_uhd_buffers)
             if not 0 < resource.size_bytes <= ceiling:
                 error(
                     "package_resource_dimensions",
@@ -3907,22 +3929,38 @@ def _film_overlay_clock(blob):
     cursor = _FILM_ATLAS_HEADER.size + rows * _FILM_ATLAS_ROW.size
     if cursor > len(blob):
         return None
+    unshared = cursor
+    allow_alias = width > 1920 and end == score_end
+    allocated = {}
+    aliased = False
     for index in range(rows):
         begin, stop, x, y, w, h, word, fade_in, fade_out, reserved = _FILM_ATLAS_ROW.unpack_from(
             blob, _FILM_ATLAS_HEADER.size + index * _FILM_ATLAS_ROW.size)
         if (not 0 < w <= width or not 0 < h <= height or x > width - w or y > height - h
-                or word * 4 != cursor or reserved or not 0 <= fade_in <= fade_out <= 1):
+                or reserved or not 0 <= fade_in <= fade_out <= 1):
             return None
         if index == coda:
             if (begin, stop, fade_in, fade_out) != (score_end, end, 0, 1):
                 return None
         elif not begin < stop <= score_end:
             return None
+        unshared += (w * h + 3) & ~3
+        offset = word * 4
+        if offset != cursor:
+            # Only a complete, earlier physical allocation of the same shape
+            # may be shared. This never grants access to metadata or padding.
+            if not allow_alias or allocated.get(offset) != (w, h):
+                return None
+            aliased = True
+            continue
         stop_mask = cursor + w * h
         cursor = (stop_mask + 3) & ~3
         if cursor > len(blob) or any(blob[stop_mask:cursor]):
             return None
-    return (score_end, end, width, height) if cursor == len(blob) else None
+        if allow_alias:
+            allocated[offset] = (w, h)
+    return ((score_end, end, width, height)
+            if cursor == len(blob) and (not aliased or unshared > MAX_BLOB_BYTES) else None)
 
 
 def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
@@ -3984,7 +4022,8 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or len(starts) < 1 + (clock[1] > clock[0])
             or (observer and len(starts) != 1)
             or starts[0] != 0 or (not scene_tables and raster_ownership is None) or package.history or package.release_checkpoints
-            or (raster_ownership is not None and (width, height) != (1920, 1080))
+            or (raster_ownership is not None and ((width, height) not in _CUE_EXTENTS
+                or any((bank.width, bank.height) != (width, height) for bank in raster_ownership.banks)))
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(cue_roots) != 1 or cue_roots[0].root_signature_id != 1
             or len(params) != 5 + len(scene_tables)
@@ -4156,6 +4195,122 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     return extended
 
 
+def _native_uhd_program(package: NwpPackage) -> bool:
+    """Prove the two completed native NFS1 ABIs, never a shader-only intermediate."""
+    if not _advertises_native_uhd_buffers(package.capability) or not package.flags & 1:
+        return False
+    import film_scene_table as scene
+    family = "compute.math_noise"
+    sampled = bool(package.history)
+    if len({p.name for p in package.parameters}) != len(package.parameters):
+        return False
+    def parameter(name, value, *, identifier=None, phase="initialization"):
+        rows = [p for p in package.parameters if p.name == name]
+        return (len(rows) == 1 and rows[0] == ParameterRecord(
+            rows[0].parameter_id if identifier is None else identifier, name, "uint", phase, 1,
+            struct.pack("<I", value)))
+    if (not parameter("time", 0, identifier=1, phase="frame")
+            or not parameter("nw05.present.width", 3840) or not parameter("nw05.present.height", 2160)):
+        return False
+    tables = [p for p in package.parameters if p.type == "film_scene_v1"]
+    if (len(tables) != 1 or tables[0].name != "nw.buffer.init.6" or tables[0].phase != "initialization"
+            or tables[0].component_count * 4 != len(tables[0].value) or not scene.validate(tables[0].value)):
+        return False
+    raw = tables[0].value
+    if len(raw) < 120:
+        return False
+    shot_base, shot_count = struct.unpack_from("<II", raw, 80)
+    if not shot_count or shot_base + shot_count * scene.SHOT.size > len(raw):
+        return False
+    duration, = struct.unpack_from("<I", raw, shot_base + (shot_count-1) * scene.SHOT.size + 4)
+    if not 1 <= duration <= 0xfffffffe or (sampled and not parameter("nw13.film.duration_ticks", duration)):
+        return False
+    particles = struct.unpack_from("<I", raw, 68)[0] > 0
+    try:
+        prepared_bytes, groups = scene.prepared_layout_from_blob(raw, sampled, refit=True, particles=particles)
+        refit = scene.refit_groups_from_blob(raw, sampled)
+        particle = scene.particle_groups_from_blob(raw, sampled) if particles else None
+    except ValueError:
+        return False
+    if not 0 < prepared_bytes <= MAX_BUFFER_BYTES or any(not 1 <= n <= 65535 for n in (*groups, *refit, *(particle or ()))):
+        return False
+    def buffer(identifier, name, usage, size, slot=0, fmt="DXGI_FORMAT_R32_UINT"):
+        return ResourceDescriptor(identifier, name, "buffer", fmt, usage, family,
+                                  binding_slot=slot, size_bytes=size)
+    resources = [buffer(1, "params", "cbv", 64 if sampled else 256, fmt="DXGI_FORMAT_R32G32B32A32_FLOAT"),
+                 buffer(2, "output", "uav", NATIVE_UHD_SURFACE_BYTES)]
+    if sampled:
+        resources.extend((buffer(3, "film_previous", "srv", NATIVE_UHD_SURFACE_BYTES, 2),
+                          buffer(4, "film_current", "srv", NATIVE_UHD_SURFACE_BYTES, 1),
+                          buffer(5, "output", "uav", NATIVE_UHD_SURFACE_BYTES, fmt="DXGI_FORMAT_R32G32B32A32_FLOAT")))
+    resources.extend((buffer(6, "input", "srv", len(raw)), buffer(7, "film_prepared", "uav", prepared_bytes, 1)))
+    if list(package.resources) != resources:
+        return False
+    base = (RootBinding("params", "cbv", 0, 0, 0), RootBinding("output", "uav", 0, 0, 1),
+            RootBinding("input", "srv", 0, 0, 2), RootBinding("film_prepared", "uav", 1, 0, 3))
+    def root(identifier, bindings):
+        return RootSignatureRecord(identifier, family, "compute.math_noise.v1", 1 + 2*len(bindings),
+                                   make_root_signature_blob(family, bindings), bindings)
+    # Preserve the existing compiler's versioned 7/9-DWORD ABI records.
+    roots = [replace(root(1, base), dword_cost=7)]
+    if sampled:
+        feedback = base[:3] + (RootBinding("film_current", "srv", 1, 0, 3),
+                              RootBinding("film_previous", "srv", 2, 0, 4),
+                              RootBinding("film_prepared", "uav", 1, 0, 5))
+        roots.append(replace(root(2, feedback), dword_cost=9))
+    if list(package.root_signatures) != roots:
+        return False
+    entries = (["FilmSample", "FilmFeedback"] if sampled else ["CSMain"]) + ["FilmPrepare", "FilmRefit"]
+    if particles:
+        entries.append("FilmParticles")
+    if len(package.shaders) != len(entries):
+        return False
+    for identifier, (shader, entry) in enumerate(zip(package.shaders, entries), 1):
+        if shader != ShaderRecord(identifier, entry, "cs_6_0", shader.blob,
+                                  2 if sampled and identifier == 2 else 1, family, 8, 8, 1):
+            return False
+    def ins(code, *args):
+        return Instruction(code, tuple(InstructionOperand(k, v) for k, v in args))
+    create = [ins("init.create_resource", ("resource_ref", r.resource_id)) for r in resources]
+    create += [ins("init.create_root_signature", ("root_signature_ref", r.root_signature_id)) for r in roots]
+    create.append(ins("init.upload_resource", ("resource_ref", 1)))
+    upload_scene = ins("init.upload_resource", ("resource_ref", 6))
+    if not sampled:
+        create.append(upload_scene)
+    create += [ins("init.create_pipeline", ("shader_ref", s.shader_id), ("root_signature_ref", s.root_signature_id))
+               for s in package.shaders]
+    if sampled:
+        create.append(upload_scene)
+    if list(package.initialization) != create:
+        return False
+    if sampled:
+        if len(package.history) != 1 or package.release_checkpoints:
+            return False
+        h = package.history[0]
+        if (h.state_id != 1 or not h.node_id or h.operator_id != "nw.feedback.scene_image"
+                or h.state_type != SAMPLED_SCENE_HISTORY_TYPE or h.initial_value != "rebuild-previous-sample"
+                or h.reset_policy != "on-seek" or h.step_rate_hz != 120 or h.frames_in_flight != 2
+                or h.values_per_element != 4 or h.element_count != 3840*2160
+                or h.current_resource_id != 2 or h.previous_resource_id != 3 or h.initial_state or h.flags):
+            return False
+        frame = sampled_scene_frame(3840, 2160, 1, 1, scene_table=True, prepared_groups=groups,
+                                    refit_groups=refit, particle_groups=particle)
+    else:
+        if package.release_checkpoints:
+            return False
+        table = lambda index, resource: ins("frame.set_descriptor_table", ("u32", index),
+                                           ("string", "cbv_srv_uav"), ("resource_ref", resource))
+        barrier = ins("frame.barrier", ("u32", 4), ("resource_ref", 2))
+        frame = (ins("frame.set_timeline", ("u32", 1), ("u64", 0)),
+                 ins("frame.set_root_signature", ("root_signature_ref", 1)),
+                 ins("frame.set_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 4)),
+                 table(1, 2), table(2, 6),
+                 *prepared_scene_commands(groups, 2, refit_groups=refit, particle_groups=particle),
+                 barrier, ins("frame.dispatch", ("u32", 480), ("u32", 270), ("u32", 1), ("shader_ref", 1)),
+                 barrier, ins("frame.present", ("resource_ref", 2)))
+    return tuple(package.frame) == tuple(frame)
+
+
 def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     """Validate a package model and return package-validation diagnostics."""
     diagnostics: list[dict[str, Any]] = []
@@ -4188,11 +4343,16 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics, raster_ownership=raster_ownership))
     dormant_film_prepared = (cue_film and raster_ownership is not None and not scene_tables
         and len(diagnostics) == before_cue and not any(r.resource_id == 7 for r in package.resources))
+    native_uhd = not cue_film and _native_uhd_program(package)
+    if _advertises_native_uhd_buffers(package.capability) and not native_uhd:
+        diagnostics.append(package_diagnostic("package_native_uhd_program",
+            "native UHD requires the exact completed NFS1 resources and initialization/frame program"))
     _validate_capability(
         package.capability,
         diagnostics,
         release=bool(package.flags & 1),
         extended_cue_buffers=extended,
+        native_uhd_buffers=native_uhd,
         resources=package.resources,
         initialization=package.initialization,
         frame=package.frame,
@@ -4200,6 +4360,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         root_signatures=package.root_signatures,
     )
     _validate_resources(package.resources, diagnostics, extended_cue_buffers=extended,
+                        native_uhd_buffers=native_uhd,
                         raster_owned=raster_ownership.resource_ids if raster_ownership else frozenset())
     if not cue_film:
         if any(op.opcode == "frame.global_clock" for op in package.frame):
@@ -4259,7 +4420,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
                 section=SECTION_DEV,
             )
         )
-    diagnostics.extend(_validate_stateful_extension(package))
+    diagnostics.extend(_validate_stateful_extension(package, native_uhd=native_uhd))
     return diagnostics
 
 
@@ -4441,6 +4602,7 @@ def sampled_scene_frame(width: int, height: int, timeline_parameter: int, state_
 
 def _validate_stateful_extension(
     package: NwpPackage,
+    *, native_uhd=False,
 ) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     if not package.stateful:
@@ -4555,7 +4717,8 @@ def _validate_stateful_extension(
         if sampled and (
             record.initial_value != "rebuild-previous-sample" or record.initial_state
             or record.reset_policy != "on-seek" or record.flags
-            or record.values_per_element != 4 or not 1 <= record.element_count <= (MAX_BUFFER_BYTES//16 if table_scene else 1920*1080)
+            or record.values_per_element != 4 or not 1 <= record.element_count <= (
+                NATIVE_UHD_SURFACE_BYTES//16 if native_uhd else MAX_BUFFER_BYTES//16 if table_scene else 1920*1080)
             or record.current_resource_id != 2 or record.previous_resource_id != 3
             or record.element_count != (sampled_dimensions.get("nw05.present.width", 0)
                                         * sampled_dimensions.get("nw05.present.height", 0))
@@ -5418,6 +5581,7 @@ def decode_package(
         capability_diagnostics,
         release=bool(flags & 1),
         extended_cue_buffers=_advertises_cue_buffers(capability),
+        native_uhd_buffers=_advertises_native_uhd_buffers(capability),
     )
     if capability_diagnostics:
         raise PackageValidationError(capability_diagnostics)
@@ -5431,6 +5595,7 @@ def decode_package(
     assert resources is not None
     resource_diagnostics: list[dict[str, Any]] = []
     _validate_resources(resources, resource_diagnostics, extended_cue_buffers=_advertises_cue_buffers(capability),
+                        native_uhd_buffers=_advertises_native_uhd_buffers(capability),
                         defer_raster_bindings=nwp_raster.advertised(capability))
     if resource_diagnostics:
         raise PackageValidationError(resource_diagnostics)

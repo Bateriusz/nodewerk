@@ -286,6 +286,8 @@ class RetainedBank:
     roots: frozenset
     shaders: frozenset
     body: tuple
+    width: int
+    height: int
 
 
 def _creation_records(package):
@@ -407,7 +409,7 @@ def _validate_bank(package, table, draw_rows, resources, roots, shaders, created
     used["resource_ref"] -= {1, 2}
     for kind, ids in used.items():
         init_span.update(created[kind][rid] for rid in ids)
-    bank = RetainedBank(table, draw_rows, used["resource_ref"], used["root_signature_ref"], used["shader_ref"], body)
+    bank = RetainedBank(table, draw_rows, used["resource_ref"], used["root_signature_ref"], used["shader_ref"], body, *extent)
     return bank, init_span, p.bindings
 
 

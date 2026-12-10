@@ -133,12 +133,25 @@ def overlay_atlas(film, render_extent=(WIDTH,HEIGHT), *, observer=False):
     header=ATLAS_HEADER.pack(ATLAS_MAGIC,len(film.titles),film.score_end,film.end,
                              len(film.titles),*render_extent)
     base=(len(header)+len(rows)*ATLAS_TITLE.size)//4
+    # Keep every existing fitting atlas byte-identical. Large native profiles
+    # may reuse an earlier identical mask without changing the title rows or
+    # their independent timing, position and compositing operations.
+    unshared=base*4+sum((len(row[-1])+3)&~3 for row in rows)
+    share=(render_extent in (RENDER_PROFILES["1440p"], RENDER_PROFILES["2160p"])
+           and film.credit is None and unshared>nwp.MAX_BLOB_BYTES)
+    allocated={}
     meta,bytes_ = [],bytearray()
     for start,end,fade_in,fade_out,rect,mask in rows:
-        meta.append(ATLAS_TITLE.pack(start,end,*rect,base+len(bytes_)//4,
+        key=(rect[2],rect[3],bytes(mask)) if share else None
+        word=allocated.get(key) if share else None
+        if word is None:
+            word=base+len(bytes_)//4
+            bytes_.extend(mask)
+            bytes_.extend(bytes((-len(mask))%4))
+            if share:
+                allocated[key]=word
+        meta.append(ATLAS_TITLE.pack(start,end,*rect,word,
                                      fade_in,fade_out,0))
-        bytes_.extend(mask)
-        bytes_.extend(bytes((-len(mask))%4))
     payload=header+b"".join(meta)+bytes_
     require(len(payload)<=nwp.MAX_BLOB_BYTES,"composition title atlas exceeds the existing package bound")
     return payload
@@ -333,8 +346,8 @@ def lower_program(document,film,atlas,render_extent,*,observer=False):
     raster = raster_inputs(film)
     if raster:
         require(not observer, "stock observer requires one SDF scene")
-        require(render_extent == (WIDTH, HEIGHT),
-                "linked raster films require the 1920x1080 render profile")
+        require(render_extent in RENDER_PROFILES.values(),
+                "linked raster films require a supported FHD/QHD/UHD render profile")
         return _lower_raster_program(document,film,atlas,render_extent,raster)
     return _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
 
@@ -379,7 +392,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
         key=(clip.graph,render_extent)
         if key not in banks:
             child=raster[ordinal]
-            leaf=raster_backend(child).lower_program(child)
+            leaf=raster_backend(child).lower_program(child, extent=render_extent)
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
                     and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
                     "linked raster leaf must use the shared first time parameter without a scalar bank")

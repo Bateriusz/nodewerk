@@ -1,0 +1,41 @@
+name: Qualification Artifacts
+'on':
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Full selected branch SHA, or original tested synthetic merge for redelivery
+        type: string
+        required: true
+      pr:
+        description: Open same-repository PR; use 0 for current main or historical redelivery
+        type: string
+        default: '0'
+      profile:
+        description: Explicit offline qualification scope; does not execute physical validation
+        type: choice
+        options: [production, film-small, film-inspection, audio, examples, clean-system]
+        required: true
+      qualified_run:
+        description: Optional exact original qualified run; dispatch on main to verify existing ZIPs
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  candidate:
+    if: inputs.qualified_run == '' && inputs.profile != 'clean-system'
+    uses: ./.github/workflows/ci.yml
+    with:
+      source: ${{ inputs.source }}
+      delivery: ${{ inputs.profile }}
+      candidate_delivery: true
+      candidate_pr: ${{ inputs.pr }}
+  historical-redelivery:
+    if: inputs.qualified_run != '' || inputs.profile == 'clean-system'
+    uses: ./.github/workflows/artifact-delivery.yml
+    with:
+      source: ${{ inputs.source }}
+      profile: ${{ inputs.profile }}
+      qualified_run: ${{ inputs.qualified_run }}
