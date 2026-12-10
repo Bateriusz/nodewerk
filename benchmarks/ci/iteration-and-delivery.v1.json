@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "comparison": "Separate development feedback from integration and delivery; different selected scopes, not an equivalent-full-suite speedup.",
+  "historical_observations": [
+    {
+      "run": 48513151510,
+      "attempt": 1,
+      "scope": "narrow sample PR integration",
+      "head": "8b1deea0482798daa359ec1561e22658e591314c",
+      "wall_seconds": 1206,
+      "runner_minutes": 22.07,
+      "native_export_seconds": 82,
+      "portable_pytest_seconds": 1053,
+      "url": "https://github.com/Bateriusz/nodewerk/actions/runs/48513151510"
+    },
+    {
+      "run": 48508511039,
+      "attempt": 1,
+      "scope": "comprehensive main integration",
+      "head": "7577edffcc455b11826f9ccaf5b4a344cf113f13",
+      "wall_seconds": 2043,
+      "runner_minutes": 136.6,
+      "native_export_seconds": 900,
+      "native_1440p_readback_seconds": 528,
+      "portable_pytest_seconds": 1052,
+      "url": "https://github.com/Bateriusz/nodewerk/actions/runs/48508511039"
+    }
+  ],
+  "pr_build_observations": [
+    {
+      "run": 48545741032,
+      "attempt": 1,
+      "job": 149149283602,
+      "pr": 172,
+      "head": "0e4f5c718b320cd902e5fce05f5e395d3bde1da9",
+      "base": "7577edffcc455b11826f9ccaf5b4a344cf113f13",
+      "tested_merge": "266ab3a114ce9f266a39e9ae272d81eb58097f19",
+      "tree": "077aa02c1d4d1b3fb5aeb0f85ef082a843e03a85",
+      "conclusion": "success",
+      "created_at": "2026-12-10T12:27:20Z",
+      "job_started_at": "2026-12-10T12:27:23Z",
+      "completed_at": "2026-12-10T12:30:05Z",
+      "wall_seconds": 165,
+      "runner_seconds": 162,
+      "queue_seconds": 3,
+      "checkout_seconds": 11,
+      "source_identity_seconds": 3,
+      "windows_setup_seconds": 67,
+      "build_and_entry_checks_seconds": 73,
+      "windows_runners": 1,
+      "outer_build_workers": 1,
+      "ninja_jobs": 2,
+      "runner_label": "windows-2025",
+      "runner_image": "windows-2025-vs2026",
+      "runner_image_version": "20261129.326.1",
+      "portable_cache": {
+        "CMake": "CACHE_HIT",
+        "Ninja": "CACHE_HIT",
+        "DXC": "CACHE_HIT"
+      },
+      "preinstalled_exact": {
+        "MSVC": "19.44.35230",
+        "Windows SDK": "10.0.26100.0",
+        "LLVM": "20.1.8"
+      },
+      "targets": [
+        "nodewerkc",
+        "nw_procedural_image_player",
+        "nodewerk-studio-preview"
+      ],
+      "full_test_suite": false,
+      "physical_execution": false,
+      "url": "https://github.com/Bateriusz/nodewerk/actions/runs/48545741032"
+    }
+  ]
+}

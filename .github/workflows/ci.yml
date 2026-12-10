@@ -103,8 +103,8 @@ jobs:
             }
             base = pr.base.sha;
           }
-          await core.summary.addHeading('Explicit artifact candidate').addRaw(JSON.stringify({
-            role: 'artifact-candidate', repository, source, source_ref: context.ref,
+          await core.summary.addHeading('Artifact request identity; verification pending').addRaw(JSON.stringify({
+            role: 'artifact-candidate-request', state: 'pending', repository, source, source_ref: context.ref,
             pr_number: Number(number), base, profile: process.env.DELIVERY_PROFILE,
             run: String(context.runId), attempt: process.env.GITHUB_RUN_ATTEMPT,
             integration_approval: false, physical_execution: 'not_triggered'
@@ -2156,6 +2156,8 @@ jobs:
       NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
+      native_uhd: ${{ steps.native_uhd.outputs.digest }}
+      native_uhd_id: ${{ steps.uploaded_native_uhd.outputs.artifact-id }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -2626,6 +2628,34 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
+    - name: Export and inspect real native UHD without graphics execution
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: pwsh
+      run: |
+        python tools/ci/native_uhd_smoke.py build --source $env:CI_REVISION --out build/native-uhd-input --template build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe --dxc (Get-Command dxc.exe).Source
+        exit $LASTEXITCODE
+    - name: Bind the exact native UHD producer inventory
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: native_uhd
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/native-uhd-input/receipt.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload native UHD inputs for independent verification
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      id: uploaded_native_uhd
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-uhd-input-${{ github.run_attempt }}-${{ fromJSON(needs.plan.outputs.plan).id }}
+        path: build/native-uhd-input/
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 7
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-film
       id: receipt
@@ -3818,5 +3848,63 @@ jobs:
       run: |
         python tools/ci/payload.py verify editable-release-samples.v1 build/delivered-release-samples --expected "$EXPECTED"
         python tools/ci/release_sample_delivery.py verify --out build/delivered-release-samples
+    - name: Require immutable native UHD transfer outputs
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: bash
+      env:
+        EXPECTED_ARTIFACT_ID: ${{ needs.windows-film.outputs.native_uhd_id }}
+        EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
+      run: |
+        python - <<'PY'
+        import os, re
+        if not re.fullmatch('[1-9][0-9]*', os.environ['EXPECTED_ARTIFACT_ID']):
+            raise SystemExit('Missing native UHD producer artifact ID; rerun the complete integration attempt')
+        if not re.fullmatch('[0-9a-f]{64}', os.environ['EXPECTED_RECEIPT']):
+            raise SystemExit('Missing native UHD producer inventory digest')
+        PY
+    - name: Download the exact native UHD producer artifact
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}
+        path: build/delivered-native-uhd
+        merge-multiple: true
+    - name: Independently verify native UHD source, packages, PE and attempt
+      if: inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film
+      shell: bash
+      env:
+        SOURCE: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        EXPECTED_RECEIPT: ${{ needs.windows-film.outputs.native_uhd }}
+      run: python tools/ci/native_uhd_smoke.py verify --source "$SOURCE" --root build/delivered-native-uhd --receipt-sha256 "$EXPECTED_RECEIPT"
     - name: Qualified ${{ fromJSON(needs.plan.outputs.plan).revision }} tree ${{ fromJSON(needs.plan.outputs.plan).tree }}
       run: python tools/ci/product_plan.py check
+  candidate-delivery-receipt:
+    needs: [plan, ci-verdict]
+    if: inputs.candidate_delivery && needs.ci-verdict.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Bind successful verification to every immutable candidate archive
+      shell: bash
+      run: python tools/ci/candidate_receipt.py --source "$SOURCE" --profile "$PROFILE"
+      env:
+        SOURCE: ${{ inputs.source }}
+        PROFILE: ${{ inputs.delivery }}
+        GH_TOKEN: ${{ github.token }}
+    - name: Publish the complete verified candidate receipt
+      uses: actions/upload-artifact@v4
+      with:
+        name: verified-candidate-${{ inputs.delivery }}-${{ github.sha }}-${{ github.run_attempt }}
+        path: candidate-receipt.json
+        if-no-files-found: error
+        retention-days: 14

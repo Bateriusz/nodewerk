@@ -1,6 +1,7 @@
 # Separate development feedback, integration and delivery
 
-Status: design proposal; implementation and final adoption are not yet qualified.
+Status: independently approved design, implementation under qualification;
+final exact-head reviews, hosted integration and owner adoption remain required.
 Baseline: `7577edffcc455b11826f9ccaf5b4a344cf113f13`.
 
 The owner requested this redesign on 2026-12-10, authorized the coordinator to
@@ -8,6 +9,15 @@ change CI and related criteria, and requested production downloads containing
 FHD, QHD and UHD variants after integration to main. This authorizes design and
 implementation. Final independent reviews, applicable qualification and the
 owner's final integration/adoption decision still apply.
+
+Independent Astra and Sol design reviews approved the proposal whose SHA-256
+was `8b7ffb324bd0cea197a13305234e19c9ba8dd6a5c4dd45a04fd02fa874feef39`;
+the coordinator recorded PROCEED before implementation. This hash identifies
+that reviewed proposal, not later evidence and operating instructions added
+to this document. The separately approved
+[native UHD amendment](native-uhd-distribution.md) covers the bounded runtime
+change needed for genuine 3840x2160 native shipping. Design approval is not
+final implementation approval or a successful CI result.
 
 ## Observed problem and alternatives
 
@@ -28,6 +38,16 @@ The NW-18 matched one/two-worker experiment reduced wall time from 30m19s to
 19m56s, but its film arm became slower. Adding workers globally is therefore
 not the solution to automatic exports, long portable tests and renderer work.
 See [ADR 0011](../architecture/0011-product-ci.md) for the original cohort.
+
+The first hosted implementation observation is [PR Build run 48545741032,
+attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/48545741032):
+**2m45s** creation-to-completion and **2m42s** on one Windows runner. The exact
+synthetic merge `266ab3a114ce9f266a39e9ae272d81eb58097f19` compiled all three
+components; build/entry checks took 73s and the unchanged cached Windows setup
+67s. CMake/Ninja/DXC reported cache hits and MSVC/LLVM exact preinstalled tools.
+This is the editing-loop result, not a claim that full integration acquired
+the same coverage in 2m45s. Machine-readable evidence is in
+[iteration-and-delivery.v1.json](../../benchmarks/ci/iteration-and-delivery.v1.json).
 
 Alternatives considered:
 
@@ -96,6 +116,53 @@ branch and expected full head SHA. Keep this identity in the result. A focused
 branch run cannot save into main's portable-tool cache; GitHub's branch cache
 scope and the existing composite save guard both enforce that boundary.
 
+## Operating the workflows
+
+Open the PR as a draft and keep committing normally. `PR Build` starts
+automatically. Select small existing tests as dispatch data, for example:
+
+```sh
+gh workflow run pr-focused-tests.yml --ref <pr-branch> -f pr=<number> -f source=<full-head-sha> -f runner=ubuntu -f tests='["tests/test_ci_development.py"]'
+```
+
+Use `runner=windows` when the selected tests require the pinned Windows
+environment. The generic workflow stays in main; this PR's particular test
+selection does not become a workflow file or run after the PR closes.
+
+When the candidate is ready for broad premerge qualification, select **Ready
+for review**, or run `gh pr ready <number>`. If it is already ready and needs
+new qualification after a repair or base change, first run `gh pr ready
+<number> --undo`, then `gh pr ready <number>`. Each request qualifies the
+then-current synthetic merge. A direct `ci.yml` dispatch is regression evidence
+and does not substitute for the PR-associated required verdict.
+
+Request extra artifacts independently, using the exact same source branch
+and its full current head SHA:
+
+```sh
+gh workflow run diagnostic-artifacts.yml --ref <pr-branch> -f pr=<number> -f source=<full-head-sha>
+gh workflow run qualification-artifacts.yml --ref <pr-branch> -f pr=<number> -f source=<full-head-sha> -f profile=production
+gh workflow run rtx-artifacts.yml --ref <pr-branch> -f pr=<number> -f source=<full-head-sha> -f profile=film-native
+```
+
+Use `--ref main -f pr=0` only for current main. Historical redelivery instead
+selects main, the original tested source and its `qualified_run`; this hashes
+and re-links the existing qualified ZIPs without executing the candidate or
+starting physical validation. New qualification/RTX candidate runs publish
+`verified-candidate-...` only after a successful exact-source verifier and
+verification of the complete current-attempt immutable artifact set.
+
+Production has no PR or manual trigger. A main push associated with a merged
+PR starts `Production Demos`; direct main pushes without a merged PR do not
+request shipping. Its `demo-...-FHD-QHD-UHD-<source>` downloads appear separately
+for successfully verified demos. The intermediate `production-input-...`
+archives are not the published production result.
+
+GitHub exposes newly added manual workflow entry points after the workflow is
+present on the default branch. Before initial adoption, retain the automatic
+PR Build and explicit existing integration route as hosted evidence; do not
+claim an unobserved manual or postmerge event has been exercised.
+
 ## Test and evidence transfer
 
 This changes *when* work runs. It does not erase existing obligations:
@@ -106,6 +173,7 @@ This changes *when* work runs. It does not erase existing obligations:
 | Full portable test inventory and allowed skips | Explicit integration and scheduled regression |
 | Core reproducibility, native lifecycle, Studio/geometry/compact/GPU contracts | Existing integration jobs and independent receipts |
 | Whole-film source and selected editable sample archive verification | Integration; production also authenticates its own delivered outputs |
+| Actual native UHD lowering, pinned DXC, ordinary Windows linking and C++ package admission | Existing `windows-film` integration owner builds stateless and sampled-History UHD without graphics execution; `ci-verdict` independently reopens its immutable current-attempt inputs on Linux |
 | Production-scale historical hosted readback | Retained in integration until its separately reviewed replacement is adopted |
 | Optional diagnostic probes and qualification packages | Explicit corresponding artifact workflow |
 | Device/driver image, RTX dispatch, display/audio and performance | Existing physical claims and exact artifact/role, never a build-only substitute |
@@ -118,6 +186,15 @@ split is not a retrospective PASS or an automatic resolution of those tasks.
 Current cache behavior from #166/#169 remains unchanged. The #150 oracle lesson
 also applies: never pair a current consumer with a different run attempt merely
 because a producer succeeded earlier.
+
+The owner's current redesign instruction prospectively replaces the old
+cadence/topology restrictions in closed NW-10A (#37), NW-14A (#55) and NW-18
+(#57): a fixed number of native lanes, comprehensive work on every main push,
+and the former instruction not to redesign the workflow are not constraints
+on this new implementation. Their correctness, source custody, independent
+rebuild and capability boundaries remain. NW-48/#151 and NW-49/#159 remain
+authoritative for hosted-versus-physical claims and avoiding unchanged failed
+retries. No old acceptance result or closed-task history is rewritten.
 
 ## Production and source authority
 

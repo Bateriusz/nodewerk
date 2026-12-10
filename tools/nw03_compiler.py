@@ -3961,7 +3961,110 @@ def _build_sidecar(
     return json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
 
 
+@dataclass(frozen=True)
+class _NativeUhdCompilation:
+    """Private compiler model. Only a completed native assembler can publish it."""
+    model: NwpPackage
+    document: GraphDocument
+    generated: tuple[GeneratedShader, ...]
+    compiled: dict[str, dict[str, Any]]
+    semantic_digest: str
+    dxc_identity: str
+    dxc_version: str
+    optimization: str
+    cache_stats: Any
+    workload: dict[str, Any]
+
+    def assembly_rows(self) -> dict[str, Any]:
+        # These are typed compiler inputs, not a successful package report.
+        return {"fixture": {"shaders": _shader_report_rows(self.generated, self.compiled)}}
+
+    def final_report(self, model: NwpPackage) -> dict[str, Any]:
+        if not nwp_package._native_uhd_program(model):
+            raise CompilerError("UHD report requires the completed native program")
+        if (len(model.shaders) != len(self.model.shaders) or any(
+                replace(final, root_signature_id=base.root_signature_id) != base
+                for final, base in zip(model.shaders, self.model.shaders))):
+            raise CompilerError("native UHD assembler changed compiled shader identities")
+        raw = nwp_package.encode_package(model)
+        valid, diagnostics = nwp_package.validate_package_bytes(raw)
+        if not valid:
+            raise PackageValidationError(diagnostics)
+        leakage = nwp_package.check_release_leakage(raw)
+        if leakage:
+            raise CompilerError("release package leakage check failed: " + "; ".join(leakage))
+        report = _build_report(self.document, self.generated, self.compiled, raw, self.cache_stats,
+            semantic_digest=self.semantic_digest, semantic_digest_test_identity=False,
+            dxc_identity=self.dxc_identity, dxc_version=self.dxc_version, optimization=self.optimization,
+            release=True, profile_fingerprint=model.capability.profile_fingerprint,
+            source_path=self.document.source_name)
+        report["film_workload"] = self.workload
+        return report
+
+
+def _native_uhd_document(document: GraphDocument) -> bool:
+    """Recognize explicit source opt-in; admission still checks the full film."""
+    from film_resources import native_uhd_projection
+    roots = _reachable_shader_roots(document)
+    if len(roots) != 1 or roots[0].operator_id != "nw.shader.film":
+        return False
+    try:
+        return native_uhd_projection(json.loads(roots[0].params["production"][0])["rendering"])
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return False
+
+
+def _native_uhd_source_identity(document: GraphDocument) -> SemanticIdentity:
+    # NW-05 passes typed materialized IR here. Its normalized numeric spelling
+    # (for example integer-valued geometry seeds) is not an authoring document
+    # and must not be reserialized through the NW-02 authoring grammar. Validate
+    # the preserved authored source with the real canonical helper, while the
+    # common worker validates the materialized film and shader sources below.
+    authored, diagnostics = parse_graph_text(document.source_text, source_name=document.source_name)
+    if diagnostics or authored is None or not _native_uhd_document(authored):
+        raise CompilerError("private native UHD lowering requires canonical opted-in authored source", diagnostics)
+    identity = authored.semantic_identity()
+    if identity.is_test:
+        raise CompilerError("private native UHD lowering requires real canonical source identity")
+    return identity
+
+
+def _compile_native_uhd_model(document: GraphDocument, *, semantic_digest: str,
+                              generated_shaders_override=None, dxc_executable, cache_dir,
+                              optimization="O2") -> _NativeUhdCompilation:
+    """Compile exact opted-in UHD to typed assembly inputs, never a binary NWP."""
+    with tempfile.TemporaryDirectory(prefix="nw03-native-uhd-model-") as temporary:
+        result = _compile_package_work(document.source_name, Path(temporary) / "unpublished.nwp",
+            document=document, semantic_digest_override=semantic_digest, semantic_digest_test_identity=False,
+            generated_shaders_override=generated_shaders_override, dxc_executable=dxc_executable,
+            cache_dir=cache_dir, optimization=optimization, _native_model=True)
+        if not isinstance(result, _NativeUhdCompilation) or list(Path(temporary).rglob("*.nwp")):
+            raise CompilerError("native UHD lowering must remain a non-published typed model")
+        return result
+
+
 def compile_package(
+    graph_path: str | os.PathLike[str], output_path: str | os.PathLike[str], *,
+    document: GraphDocument | None = None, semantic_digest_override: str | None = None,
+    semantic_digest_test_identity: bool | None = None, report_path: str | os.PathLike[str] | None = None,
+    dev_sidecar_path: str | os.PathLike[str] | None = None, cache_dir: str | os.PathLike[str] | None = None,
+    dxc_executable: str | None = None, optimization: str = "O2", allow_unpinned_dxc: bool = False,
+    allow_test_payloads: bool = False, shader_thread_group: tuple[int, int, int] | None = None,
+    dispatch_groups: tuple[int, int, int] | None = None, image_width: int | None = None,
+    image_height: int | None = None, generated_shaders_override: Sequence[GeneratedShader] | None = None,
+    film_reconstruction: bool = False,
+) -> dict[str, Any]:
+    """Compile and atomically publish a fully validated binary package."""
+    return _compile_package_work(graph_path, output_path, document=document,
+        semantic_digest_override=semantic_digest_override, semantic_digest_test_identity=semantic_digest_test_identity,
+        report_path=report_path, dev_sidecar_path=dev_sidecar_path, cache_dir=cache_dir,
+        dxc_executable=dxc_executable, optimization=optimization, allow_unpinned_dxc=allow_unpinned_dxc,
+        allow_test_payloads=allow_test_payloads, shader_thread_group=shader_thread_group,
+        dispatch_groups=dispatch_groups, image_width=image_width, image_height=image_height,
+        generated_shaders_override=generated_shaders_override, film_reconstruction=film_reconstruction)
+
+
+def _compile_package_work(
     graph_path: str | os.PathLike[str],
     output_path: str | os.PathLike[str],
     *,
@@ -3981,11 +4084,21 @@ def compile_package(
     image_height: int | None = None,
     generated_shaders_override: Sequence[GeneratedShader] | None = None,
     film_reconstruction: bool = False,
-) -> dict[str, Any]:
+    _native_model: bool = False,
+) -> dict[str, Any] | _NativeUhdCompilation:
     """Compile a graph to a validated `.nwp` package and publish atomically."""
     output_path = Path(output_path)
     if document is None:
         document = load_graph(graph_path)
+    if _native_model and (not _native_uhd_document(document)
+            or document.profile_id != nwp_package.COMMON_PROFILE_ID
+            or document.requirements_digest != nwp_package.COMMON_REQUIREMENTS_DIGEST
+            or allow_test_payloads or allow_unpinned_dxc or semantic_digest_test_identity
+            or film_reconstruction or report_path is not None or dev_sidecar_path is not None
+            or any(value is not None for value in (shader_thread_group, dispatch_groups, image_width, image_height))):
+        raise CompilerError("private native UHD lowering requires exact admitted release source")
+    if _native_model:
+        _native_uhd_source_identity(document)
     if any(n.operator_id in FILM_COMPOSITION_OPERATORS for n in document.nodes.values()):
         from nw20_whole_film import export as export_whole_film
         if (allow_test_payloads or film_reconstruction or
@@ -4251,6 +4364,11 @@ def compile_package(
             release=release,
             film_dispatch=film_dispatch,
         )
+        if _native_model:
+            if not release or film_workload is None or any(v.get("is_test_container") for v in compiled.values()):
+                raise CompilerError("private native UHD lowering requires real pinned release shaders")
+            return _NativeUhdCompilation(package, document, tuple(generated), compiled, semantic_digest,
+                dxc_identity, dxc_version, optimization, cache.stats, film_workload)
         package_bytes = nwp_package.encode_package(package)
         valid, package_diagnostics = nwp_package.validate_package_bytes(package_bytes)
         if not valid:
@@ -4302,6 +4420,21 @@ def compile_package(
         shutil.rmtree(staging_root, ignore_errors=True)
 
 
+def _shader_report_rows(generated, compiled):
+    rows = []
+    for shader_id, shader in enumerate(generated, start=1):
+        result = compiled[shader.specialization_key]
+        rows.append({"shader_id": shader_id, "specialization_id": shader.specialization_id,
+            "specialization_key": shader.specialization_key, "entry_point": shader.entry_point,
+            "target": shader.target, "family": shader.family, "hlsl_sha256": shader.hlsl_sha256,
+            "blob_sha256": sha256_hex(result["blob"]), "blob_size": len(result["blob"]),
+            "cache_hit": bool(result.get("cache_hit")), "root_node_ids": list(shader.root_node_ids),
+            "execution_root": shader.execution_root or shader.specialization_id,
+            "execution_order": shader.execution_order, "output_region": shader.output_region,
+            "region_count": shader.region_count, "unfused": shader.unfused})
+    return rows
+
+
 def _build_report(
     document: GraphDocument,
     generated: Sequence[GeneratedShader],
@@ -4318,29 +4451,7 @@ def _build_report(
     profile_fingerprint: str,
     source_path: str = "",
 ) -> dict[str, Any]:
-    shader_rows = []
-    for shader_id, shader in enumerate(generated, start=1):
-        result = compiled[shader.specialization_key]
-        shader_rows.append(
-            {
-                "shader_id": shader_id,
-                "specialization_id": shader.specialization_id,
-                "specialization_key": shader.specialization_key,
-                "entry_point": shader.entry_point,
-                "target": shader.target,
-                "family": shader.family,
-                "hlsl_sha256": shader.hlsl_sha256,
-                "blob_sha256": sha256_hex(result["blob"]),
-                "blob_size": len(result["blob"]),
-                "cache_hit": bool(result.get("cache_hit")),
-                "root_node_ids": list(shader.root_node_ids),
-                "execution_root": shader.execution_root or shader.specialization_id,
-                "execution_order": shader.execution_order,
-                "output_region": shader.output_region,
-                "region_count": shader.region_count,
-                "unfused": shader.unfused,
-            }
-        )
+    shader_rows = _shader_report_rows(generated, compiled)
     unique_blobs = {row["blob_sha256"]: row["blob_size"] for row in shader_rows}
     roots = _reachable_shader_roots(document)
     emitted_roots = {

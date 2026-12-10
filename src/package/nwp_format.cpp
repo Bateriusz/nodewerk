@@ -1115,7 +1115,46 @@ bool AdvertisesCueBuffers(const CapabilityRecord& cap) {
         cap.required_frame_instructions.end(), "frame.select_cue") != cap.required_frame_instructions.end();
 }
 
-std::uint64_t BufferLimit(const ResourceDescriptor& r, bool extended) {
+#if !NW10_COMPACT_PACKAGE
+constexpr auto kNativeUhdSurface = 16ull * 3840 * 2160;
+
+bool AdvertisesNativeUhdBuffers(const CapabilityRecord& cap) {
+    return cap.profile_id == kCommonProfileId && cap.requirements_digest == kCommonRequirementsDigest &&
+        cap.optional_profile_id.empty() && cap.optional_requirements_digest.empty() &&
+        cap.limit_max_buffer_bytes == kNativeUhdSurface &&
+        std::find(cap.required_frame_instructions.begin(), cap.required_frame_instructions.end(),
+                  "frame.present") != cap.required_frame_instructions.end() &&
+        std::find(cap.required_frame_instructions.begin(), cap.required_frame_instructions.end(),
+                  "frame.dispatch") != cap.required_frame_instructions.end() &&
+        std::find(cap.required_frame_instructions.begin(), cap.required_frame_instructions.end(),
+                  "frame.select_cue") == cap.required_frame_instructions.end() &&
+        std::find(cap.required_frame_instructions.begin(), cap.required_frame_instructions.end(),
+                  "frame.global_clock") == cap.required_frame_instructions.end();
+}
+
+bool NativeUhdSurfaceDescriptor(const ResourceDescriptor& r) {
+    if (r.kind != "buffer" || r.pass_family != "compute.math_noise" || r.binding_space || r.flags ||
+        r.width || r.height || r.depth || r.array_size != 1u || r.mip_levels != 1u ||
+        r.size_bytes != kNativeUhdSurface) return false;
+    if (r.resource_id == 2u)
+        return r.name == "output" && r.usage == "uav" && !r.binding_slot && r.format == "DXGI_FORMAT_R32_UINT";
+    if (r.resource_id == 3u)
+        return r.name == "film_previous" && r.usage == "srv" && r.binding_slot == 2u && r.format == "DXGI_FORMAT_R32_UINT";
+    if (r.resource_id == 4u)
+        return r.name == "film_current" && r.usage == "srv" && r.binding_slot == 1u && r.format == "DXGI_FORMAT_R32_UINT";
+    return r.resource_id == 5u && r.name == "output" && r.usage == "uav" && !r.binding_slot &&
+        r.format == "DXGI_FORMAT_R32G32B32A32_FLOAT";
+}
+#else
+constexpr bool AdvertisesNativeUhdBuffers(const CapabilityRecord&) { return false; }
+#endif
+
+std::uint64_t BufferLimit(const ResourceDescriptor& r, bool extended, bool native_uhd) {
+#if !NW10_COMPACT_PACKAGE
+    if (native_uhd && !extended && NativeUhdSurfaceDescriptor(r)) return kNativeUhdSurface;
+#else
+    (void)native_uhd;
+#endif
     if (extended && r.kind == "buffer" && r.usage == "uav" && r.format == "DXGI_FORMAT_R32_UINT" &&
         r.binding_space == 0u && r.pass_family == "compute.math_noise" && !r.flags) {
         if (r.resource_id == 2u && r.name == "output" && !r.binding_slot) return kMaxCueOutput;
@@ -1124,19 +1163,24 @@ std::uint64_t BufferLimit(const ResourceDescriptor& r, bool extended) {
     return kMaxBufferBytes;
 }
 
-std::uint64_t CapabilityBufferLimit(bool extended) {
+std::uint64_t CapabilityBufferLimit(bool extended, bool native_uhd) {
+#if !NW10_COMPACT_PACKAGE
+    if (native_uhd && !extended) return kNativeUhdSurface;
+#else
+    (void)native_uhd;
+#endif
     return extended ? kMaxCuePrepared : kMaxBufferBytes;
 }
 #else
 // The historical compact player cannot consume CFA1 and retains the old
 // constant comparisons. No large-film code or diagnostics are linked in.
-constexpr std::uint64_t BufferLimit(const ResourceDescriptor&, bool) { return kMaxBufferBytes; }
-constexpr std::uint64_t CapabilityBufferLimit(bool) { return kMaxBufferBytes; }
+constexpr std::uint64_t BufferLimit(const ResourceDescriptor&, bool, bool) { return kMaxBufferBytes; }
+constexpr std::uint64_t CapabilityBufferLimit(bool, bool) { return kMaxBufferBytes; }
 #endif
 
 bool ValidateCapabilityStatic(const CapabilityRecord& capability,
                               std::vector<Diagnostic>& diagnostics,
-                              bool release, bool extended_cue_buffers) {
+                              bool release, bool extended_cue_buffers, bool native_uhd = false) {
     const std::size_t before = diagnostics.size();
     auto error = [&](std::string code, std::string message) {
         AddDiagnostic(diagnostics, std::move(code), std::move(message),
@@ -1184,7 +1228,7 @@ bool ValidateCapabilityStatic(const CapabilityRecord& capability,
         capability.limit_max_texture_2d_dimension > kMaxTexture2dDimension ||
         capability.limit_max_compute_threads_per_group >
             kMaxComputeThreadsPerGroup ||
-        capability.limit_max_buffer_bytes > CapabilityBufferLimit(extended_cue_buffers) ||
+        capability.limit_max_buffer_bytes > CapabilityBufferLimit(extended_cue_buffers, native_uhd) ||
         capability.limit_swap_chain_buffer_count > kSwapChainBufferCount) {
         error("package_capability_contradictory",
               "emitted requirement exceeds the baseline profile limit");
@@ -1262,13 +1306,13 @@ bool ValidateCapability(const CapabilityRecord& capability,
                         const std::vector<ShaderRecord>& shaders,
                         const std::vector<RootSignatureRecord>& root_signatures,
                         std::vector<Diagnostic>& diagnostics,
-                        bool release, bool extended_cue_buffers) {
+                        bool release, bool extended_cue_buffers, bool native_uhd = false) {
     const std::size_t before = diagnostics.size();
     auto error = [&](std::string code, std::string message) {
         AddDiagnostic(diagnostics, std::move(code), std::move(message),
                       std::string(kSectionCapability));
     };
-    ValidateCapabilityStatic(capability, diagnostics, release, extended_cue_buffers);
+    ValidateCapabilityStatic(capability, diagnostics, release, extended_cue_buffers, native_uhd);
     const auto expect = [&](std::string_view name, auto actual, auto expected) {
         if (actual != expected) {
             error("package_capability_contradictory",
@@ -1366,7 +1410,7 @@ bool ValidateCapability(const CapabilityRecord& capability,
 bool IsKnownPassFamily(std::string_view family);
 
 bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
-                       std::vector<Diagnostic>& diagnostics, bool extended_cue_buffers) {
+                       std::vector<Diagnostic>& diagnostics, bool extended_cue_buffers, bool native_uhd = false) {
     const std::size_t before = diagnostics.size();
     std::set<std::uint32_t> ids;
     std::set<std::string> bindings;
@@ -1426,7 +1470,7 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
                       "buffer resource must not declare texture dimensions");
             }
             if (resource.size_bytes == 0u ||
-                resource.size_bytes > BufferLimit(resource, extended_cue_buffers)) {
+                resource.size_bytes > BufferLimit(resource, extended_cue_buffers, native_uhd)) {
                 error("package_resource_dimensions",
                       "buffer size is outside the baseline limits");
             }
@@ -3520,6 +3564,172 @@ bool ValidateCueFilm(const Package& package, bool& extended) {
 #endif
 
 
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE
+// A completed native NFS1 program, never a shader-only compiler intermediate.
+// Preparse candidates only bound descriptors; this authorizes larger surfaces.
+bool ValidateNativeUhd(const Package& package) {
+    constexpr std::string_view family = "compute.math_noise";
+    constexpr std::uint32_t width = 3840u, height = 2160u;
+    if (!(package.flags & 1u) || !AdvertisesNativeUhdBuffers(package.capability) ||
+        !package.release_checkpoints.empty()) return false;
+    const bool sampled = !package.history.empty();
+    if (sampled && package.history.size() != 1u) return false;
+    std::map<std::uint32_t, const ResourceDescriptor*> resources;
+    std::map<std::string_view, const ParameterRecord*> params;
+    for (const auto& r : package.resources)
+        if (!resources.try_emplace(r.resource_id, &r).second) return false;
+    const ParameterRecord* scene = nullptr;
+    for (const auto& p : package.parameters) {
+        if (!params.try_emplace(p.name, &p).second) return false;
+        if (p.type == "film_scene_v1") {
+            if (scene) return false;
+            scene = &p;
+        }
+    }
+    const auto parameter = [&](std::string_view name) -> const ParameterRecord* {
+        const auto it = params.find(name);
+        return it == params.end() ? nullptr : it->second;
+    };
+    const auto dimension = [&](std::string_view name, std::uint32_t value) {
+        const auto p = parameter(name);
+        return p && p->type == "uint" && p->phase == "initialization" && p->component_count == 1u &&
+            p->value.size() == 4u && ReadU32(p->value.data()) == value &&
+            !p->timeline_start_frame && !p->timeline_end_frame && !p->timeline_step &&
+            p->timeline_interpolation == "none";
+    };
+    const auto time = parameter("time");
+    if (!time || time->parameter_id != 1u || time->type != "uint" || time->phase != "frame" ||
+        time->component_count != 1u || time->value.size() != 4u || ReadU32(time->value.data()) ||
+        time->timeline_start_frame || time->timeline_end_frame || time->timeline_step ||
+        time->timeline_interpolation != "none" ||
+        !dimension("nw05.present.width", width) || !dimension("nw05.present.height", height) ||
+        !scene || scene->name != "nw.buffer.init.6" || scene->phase != "initialization" ||
+        scene->component_count != scene->value.size() / 4u || !filmwire::Valid(scene->value)) return false;
+    const auto& blob = scene->value;
+    if (blob.size() < 120u) return false;
+    const auto shot_base = ReadU32(blob.data() + 80u), shot_count = ReadU32(blob.data() + 84u);
+    if (!shot_count || shot_base + std::uint64_t(shot_count) * 84u > blob.size()) return false;
+    const auto duration = ReadU32(blob.data() + shot_base + std::size_t(shot_count - 1u) * 84u + 4u);
+    if (!duration || duration > 0xfffffffeu || (sampled && !dimension("nw13.film.duration_ticks", duration)))
+        return false;
+    const bool particles = ReadU32(blob.data() + 68u) != 0u;
+    const auto layout = filmwire::Prepared(blob, sampled, true, particles);
+    if (!layout.bytes || layout.bytes > kMaxBufferBytes || !layout.groups_x || layout.groups_x > 65535u ||
+        !layout.refit_x || layout.refit_x > 65535u || !layout.refit_y || layout.refit_y > 65535u ||
+        layout.states != (sampled ? 2u : 1u) || (particles && (!layout.particle_x || layout.particle_x > 65535u)))
+        return false;
+    const std::vector<std::uint32_t> ids = sampled ? std::vector<std::uint32_t>{1u,2u,3u,4u,5u,6u,7u}
+                                                 : std::vector<std::uint32_t>{1u,2u,6u,7u};
+    if (resources.size() != ids.size()) return false;
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        if (package.resources[i].resource_id != ids[i]) return false;
+    const auto resource = [&](std::uint32_t id, std::string_view name, std::string_view format,
+                              std::string_view usage, std::uint32_t slot, std::uint64_t size) {
+        const auto it = resources.find(id);
+        if (it == resources.end()) return false;
+        const auto& r = *it->second;
+        return r.name == name && r.kind == "buffer" && r.format == format && r.usage == usage &&
+            r.binding_slot == slot && !r.binding_space && r.pass_family == family && !r.flags &&
+            !r.width && !r.height && !r.depth && r.array_size == 1u && r.mip_levels == 1u && r.size_bytes == size;
+    };
+    if (!resource(1u,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",0u,sampled ? 64u : 256u) ||
+        !resource(2u,"output","DXGI_FORMAT_R32_UINT","uav",0u,kNativeUhdSurface) ||
+        !resource(6u,"input","DXGI_FORMAT_R32_UINT","srv",0u,blob.size()) ||
+        !resource(7u,"film_prepared","DXGI_FORMAT_R32_UINT","uav",1u,layout.bytes)) return false;
+    if (sampled && (!resource(3u,"film_previous","DXGI_FORMAT_R32_UINT","srv",2u,kNativeUhdSurface) ||
+        !resource(4u,"film_current","DXGI_FORMAT_R32_UINT","srv",1u,kNativeUhdSurface) ||
+        !resource(5u,"output","DXGI_FORMAT_R32G32B32A32_FLOAT","uav",0u,kNativeUhdSurface))) return false;
+    const std::vector<RootBinding> primary{{"params","cbv",0u,0u,0u}, {"output","uav",0u,0u,1u},
+        {"input","srv",0u,0u,2u}, {"film_prepared","uav",1u,0u,3u}};
+    const std::vector<RootBinding> feedback{{"params","cbv",0u,0u,0u}, {"output","uav",0u,0u,1u},
+        {"input","srv",0u,0u,2u}, {"film_current","srv",1u,0u,3u},
+        {"film_previous","srv",2u,0u,4u}, {"film_prepared","uav",1u,0u,5u}};
+    if (package.root_signatures.size() != (sampled ? 2u : 1u)) return false;
+    for (std::size_t i = 0; i < package.root_signatures.size(); ++i) {
+        const auto& root = package.root_signatures[i];
+        const auto& wanted = i ? feedback : primary;
+        if (root.root_signature_id != i + 1u || root.family != family ||
+            root.convention != "compute.math_noise.v1" || root.dword_cost != (i ? 9u : 7u) ||
+            root.bindings.size() != wanted.size() || root.blob != MakeRootSignatureBlob(std::string(family), wanted)) return false;
+        for (std::size_t j = 0; j < wanted.size(); ++j) {
+            const auto& a = root.bindings[j]; const auto& b = wanted[j];
+            if (std::tie(a.name,a.usage,a.slot,a.space,a.root_parameter) !=
+                std::tie(b.name,b.usage,b.slot,b.space,b.root_parameter)) return false;
+        }
+    }
+    std::vector<std::string_view> entries = sampled ? std::vector<std::string_view>{"FilmSample","FilmFeedback","FilmPrepare","FilmRefit"}
+                                                  : std::vector<std::string_view>{"CSMain","FilmPrepare","FilmRefit"};
+    if (particles) entries.push_back("FilmParticles");
+    if (package.shaders.size() != entries.size()) return false;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto& shader = package.shaders[i];
+        if (shader.shader_id != i + 1u || shader.entry_point != entries[i] || shader.target != "cs_6_0" ||
+            shader.family != family || shader.root_signature_id != (sampled && i == 1u ? 2u : 1u) ||
+            shader.thread_group_x != 8u || shader.thread_group_y != 8u || shader.thread_group_z != 1u || shader.flags)
+            return false;
+    }
+    if (sampled) {
+        const auto& h = package.history.front();
+        if (h.state_id != 1u || h.node_id.empty() || h.operator_id != "nw.feedback.scene_image" || h.state_type != kSampledSceneHistoryType ||
+            h.initial_value != "rebuild-previous-sample" || h.reset_policy != "on-seek" || h.step_rate_hz != 120u ||
+            h.values_per_element != 4u || h.element_count != std::uint64_t(width) * height ||
+            h.current_resource_id != 2u || h.previous_resource_id != 3u || h.frames_in_flight != 2u ||
+            !h.initial_state.empty() || h.flags) return false;
+    }
+    using Type = OperandType;
+    struct Arg { Type type; std::uint64_t number; std::string_view text = {}; };
+    auto match = [](const Instruction& op, std::string_view code, std::initializer_list<Arg> args) {
+        if (op.opcode != code || op.operands.size() != args.size()) return false;
+        std::size_t i = 0;
+        for (const auto& want : args) {
+            const auto& got = op.operands[i++];
+            if (got.type != want.type || (want.type == Type::String ? got.string_value != want.text :
+                (want.type == Type::U64 ? got.u64 : got.u32) != want.number)) return false;
+        }
+        return true;
+    };
+    std::size_t init_at = 0;
+    auto init = [&](std::string_view code, std::initializer_list<Arg> args) {
+        return init_at < package.initialization.size() && match(package.initialization[init_at++], code, args);
+    };
+    for (const auto id : ids) if (!init("init.create_resource", {{Type::ResourceRef,id}})) return false;
+    for (std::uint32_t id = 1u; id <= (sampled ? 2u : 1u); ++id)
+        if (!init("init.create_root_signature", {{Type::RootSignatureRef,id}})) return false;
+    if (!init("init.upload_resource", {{Type::ResourceRef,1u}}) ||
+        (!sampled && !init("init.upload_resource", {{Type::ResourceRef,6u}}))) return false;
+    for (const auto& shader : package.shaders)
+        if (!init("init.create_pipeline", {{Type::ShaderRef,shader.shader_id},{Type::RootSignatureRef,shader.root_signature_id}})) return false;
+    if ((sampled && !init("init.upload_resource", {{Type::ResourceRef,6u}})) || init_at != package.initialization.size()) return false;
+    std::size_t at = 0;
+    auto frame = [&](std::string_view code, std::initializer_list<Arg> args) {
+        return at < package.frame.size() && match(package.frame[at++], code, args);
+    };
+    auto constants = [&]() { return frame("frame.set_root_constants", {{Type::U32,0u},{Type::ResourceRef,1u},{Type::U32,4u}}); };
+    auto table = [&](std::uint32_t slot, std::uint32_t id) {
+        return frame("frame.set_descriptor_table", {{Type::U32,slot},{Type::String,0u,"cbv_srv_uav"},{Type::ResourceRef,id}});
+    };
+    auto barrier = [&](std::uint32_t id) { return frame("frame.barrier", {{Type::U32,4u},{Type::ResourceRef,id}}); };
+    auto dispatch = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint32_t shader) {
+        return frame("frame.dispatch", {{Type::U32,x},{Type::U32,y},{Type::U32,z},{Type::ShaderRef,shader}});
+    };
+    const auto prepare = sampled ? 3u : 2u, states = sampled ? 2u : 1u;
+    if (!frame("frame.set_timeline", {{Type::U32,1u},{Type::U64,0u}}) ||
+        !frame("frame.set_root_signature", {{Type::RootSignatureRef,1u}}) || !constants() || !table(1u,2u) ||
+        !table(2u,6u) || !table(3u,7u) || !barrier(7u) ||
+        !dispatch(layout.groups_x,1u,states,prepare) || !barrier(7u) ||
+        !dispatch(layout.refit_x,layout.refit_y,states,prepare+1u) || !barrier(7u) ||
+        (particles && (!dispatch(layout.particle_x,1u,states,prepare+2u) || !barrier(7u)))) return false;
+    if (!sampled) return barrier(2u) && dispatch(480u,270u,1u,1u) && barrier(2u) &&
+        frame("frame.present", {{Type::ResourceRef,2u}}) && at == package.frame.size();
+    return frame("frame.simulation_step", {{Type::U32,480u},{Type::U32,270u},{Type::U32,1u},{Type::ShaderRef,1u},{Type::U32,1u}}) &&
+        constants() && dispatch(480u,270u,1u,1u) && barrier(2u) &&
+        frame("frame.copy_buffer", {{Type::ResourceRef,2u},{Type::ResourceRef,4u},{Type::U64,kNativeUhdSurface}}) &&
+        frame("frame.set_root_signature", {{Type::RootSignatureRef,2u}}) && constants() &&
+        table(1u,5u) && table(2u,6u) && table(3u,4u) && table(4u,3u) && table(5u,7u) &&
+        dispatch(480u,270u,1u,2u) && barrier(5u) && frame("frame.present", {{Type::ResourceRef,5u}}) && at == package.frame.size();
+}
+#endif
+
 bool ValidatePackage(const Package& package,
                      std::vector<Diagnostic>& diagnostics,
                      bool allow_dev) {
@@ -3534,7 +3744,7 @@ bool ValidatePackage(const Package& package,
                       std::string(kSectionAudio));
     }
 #endif
-    bool cue_film = false, extended_cue_buffers = false;
+    bool cue_film = false, extended_cue_buffers = false, native_uhd = false;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     const auto has_opcode = [&](std::string_view code) {
         return std::any_of(package.frame.begin(), package.frame.end(),
@@ -3546,11 +3756,18 @@ bool ValidatePackage(const Package& package,
             "cue film is not an exact bounded Common scene, overlay and audio schedule",
             std::string(kSectionFrame));
 #endif
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE
+    if (!cue_film && package.capability.limit_max_buffer_bytes > kMaxBufferBytes) {
+        native_uhd = ValidateNativeUhd(package);
+        if (!native_uhd) AddDiagnostic(diagnostics, "package_native_uhd_program",
+            "native UHD is not a complete bounded Common NFS1 program", std::string(kSectionFrame));
+    }
+#endif
     ValidateCapability(package.capability, package.resources,
                        package.initialization, package.frame, package.shaders,
                        package.root_signatures, diagnostics,
-                       (package.flags & 1u) != 0u, extended_cue_buffers);
-    ValidateResources(package.resources, diagnostics, extended_cue_buffers);
+                       (package.flags & 1u) != 0u, extended_cue_buffers, native_uhd);
+    ValidateResources(package.resources, diagnostics, extended_cue_buffers, native_uhd);
     ValidateTransientBindingReuse(package.resources, package.frame,
                                   diagnostics);
     ValidateParameters(package.parameters, diagnostics, cue_film);
@@ -3966,6 +4183,10 @@ bool ValidatePackage(const Package& package,
                        op("frame.dispatch", {x, y, z, feedback}) && barrier(5u) &&
                        op("frame.present", {{Type::ResourceRef, 5u}}) && index==package.frame.size();
             };
+            auto sampled_element_limit = table_scene ? kMaxBufferBytes / 16u : 1920ull * 1080u;
+#if !NW10_COMPACT_PACKAGE
+            if (native_uhd) sampled_element_limit = kNativeUhdSurface / 16u;
+#endif
             if (sampled && (package.history.size() != 1u ||
                 !sampled_width || sampled_width > (table_scene?kMaxTexture2dDimension:1920u) || !sampled_height || sampled_height > (table_scene?kMaxTexture2dDimension:1080u) ||
                 !sampled_duration || sampled_duration > (table_scene?0xfffffffeu:48'000u * 3'600u) ||
@@ -3974,7 +4195,7 @@ bool ValidatePackage(const Package& package,
                 !package.release_checkpoints.empty() || !history.initial_state.empty() ||
                 history.initial_value != "rebuild-previous-sample" ||
                 history.reset_policy != "on-seek" || history.flags != 0u ||
-                history.values_per_element != 4u || history.element_count > (table_scene?kMaxBufferBytes/16u:1920u*1080u) ||
+                history.values_per_element != 4u || history.element_count > sampled_element_limit ||
                 history.element_count != static_cast<std::uint64_t>(sampled_width) * sampled_height ||
                 history.current_resource_id != 2u || history.previous_resource_id != 3u || !has_sampled_schedule())) {
                 AddDiagnostic(diagnostics, "package_history_sampled_schedule",
@@ -4738,7 +4959,8 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     // Reject unknown profiles/digests before decoding bulk payloads.  The full
     // capability contract is checked again after the package is decoded.
     if (!ValidateCapabilityStatic(
-            package.capability, diagnostics, (flags & 1u) != 0u, AdvertisesCueBuffers(package.capability))) {
+            package.capability, diagnostics, (flags & 1u) != 0u, AdvertisesCueBuffers(package.capability),
+            AdvertisesNativeUhdBuffers(package.capability))) {
         return false;
     }
 #endif
@@ -4788,8 +5010,19 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         }
     }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-    if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability))) {
+    if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability),
+                           AdvertisesNativeUhdBuffers(package.capability))) {
         return false;
+    }
+#else
+    // Frozen linkage omits the full semantic validator. It still cannot
+    // consume the new native large-buffer role, including an AUDIO-free NWP.
+    for (const auto& resource : package.resources) {
+        if (resource.kind == "buffer" && resource.size_bytes > kMaxBufferBytes) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_resource_dimensions",
+                "frozen buffer exceeds the baseline limit", std::string(kSectionResources));
+            return false;
+        }
     }
 #endif
     const auto decode_instructions = [&](std::string_view section,

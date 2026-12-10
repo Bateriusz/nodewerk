@@ -1,0 +1,186 @@
+"""Exercise the executable trigger and source/attempt authorization boundaries."""
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools/ci"))
+import product_plan as pp
+
+
+def workflow(name):
+    return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+
+
+def script(name, index=0):
+    blocks = re.findall(r"        script: \|\n((?:          .*(?:\n|$))+)", workflow(name))
+    return textwrap.dedent(blocks[index])
+
+
+def run_guard(name, *, index=0, context=None, pr=None, main=None, prs=None, plan=None, artifact=None, **env):
+    """Run actual inline JavaScript, stubbing only GitHub HTTP and summary APIs."""
+    assert shutil.which("node"), "Node is required for executable workflow guard tests"
+    sha = "a" * 40
+    data = {
+        "context": context or {"eventName": "workflow_dispatch", "sha": sha,
+            "ref": "refs/heads/topic", "repo": {"owner": "Bateriusz", "repo": "nodewerk"}, "runId": 123},
+        "pr": pr or {"state": "open", "head": {"sha": sha, "ref": "topic",
+            "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {"ref": "main", "sha": "b" * 40}},
+        "main": main or {"sha": sha}, "prs": prs or [], "plan": plan or {}, "artifact": artifact or {},
+    }
+    harness = """
+const data = JSON.parse(process.env.PROBE_DATA);
+const context = data.context;
+const output = {};
+const summary = {addHeading() {return this}, addRaw() {return this}, async write() {}};
+const core = {setOutput(key, value) {output[key] = value}, summary};
+const github = {paginate: async () => data.prs, rest: {
+  pulls: {get: async () => ({data: data.pr})},
+  repos: {getCommit: async () => ({data: data.main}), listPullRequestsAssociatedWithCommit() {}},
+  actions: {getArtifact: async () => ({data: data.artifact})}}};
+const require = (name) => {if (name !== 'fs') throw Error('unexpected dependency');
+  return {readFileSync: () => JSON.stringify(data.plan)}};
+try {await (async () => { SCRIPT })(); process.stdout.write(JSON.stringify(output));}
+catch(error) {process.stderr.write(error.message); process.exitCode = 1;}
+""".replace("SCRIPT", script(name, index))
+    return subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True,
+        env={**os.environ, "PROBE_DATA": json.dumps(data), "EXPECTED_SOURCE": sha, "EXPECTED_PR": "234",
+             "DELIVERY_PROFILE": "gpu", "GITHUB_RUN_ATTEMPT": "2", **env})
+
+
+def main_context():
+    return {"eventName": "push", "sha": "a" * 40, "ref": "refs/heads/main", "runId": 123,
+            "repo": {"owner": "Bateriusz", "repo": "nodewerk"},
+            "payload": {"after": "a" * 40, "deleted": False}}
+
+
+def test_required_integration_has_only_the_explicit_ready_pr_trigger():
+    text = workflow("ci.yml")
+    triggers = text.split("permissions:", 1)[0]
+    pr = triggers.split("  pull_request:\n", 1)[1].split("  schedule:\n", 1)[0]
+    assert pr == "    branches:\n    - main\n    types:\n    - ready_for_review\n"
+    assert "\n  push:" not in triggers and "\n  pull_request_target:" not in triggers
+    assert "\n  workflow_dispatch:" in triggers and "\n  workflow_call:" in triggers
+    assert "\n  ci-verdict:" in text and "ci-verdict" not in workflow("pr-build.yml")
+    # Unrelated labels and draft edits produce no required check at all, so a
+    # condition-skipped success cannot overwrite a failed integration result.
+    assert "labeled" not in triggers and "synchronize" not in triggers
+
+
+def test_ready_event_reads_delivery_selection_without_reintroducing_a_label_trigger(tmp_path, monkeypatch):
+    event = tmp_path / "event.json"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    def observe(labels):
+        event.write_text(json.dumps({"action": "ready_for_review", "pull_request": {
+            "base": {"sha": "b" * 40}, "head": {"sha": "c" * 40}, "labels": [{"name": x} for x in labels]}}))
+        return pp.facts()[-1]
+    assert observe(["bug", "ready"]) == "none"
+    assert observe(["bug", "deliver:film-native"]) == "film-native"
+    for labels in (["deliver:unknown"], ["deliver:none"], ["deliver:gpu", "deliver:compact"]):
+        with pytest.raises(ValueError, match="one known delivery"):
+            observe(labels)
+
+
+def test_candidate_authorization_executes_before_any_checkout_or_cache():
+    text = workflow("ci.yml")
+    assert text.index("Authenticate explicit candidate") < text.index("uses: actions/checkout")
+    assert run_guard("ci.yml").returncode == 0
+    for env in ({"EXPECTED_SOURCE": "b" * 40}, {"EXPECTED_PR": "0"}, {"EXPECTED_PR": "-1"},
+                {"DELIVERY_PROFILE": "unknown"}):
+        assert run_guard("ci.yml", **env).returncode != 0
+    closed = {"state": "closed", "head": {"sha": "a" * 40, "ref": "topic",
+        "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {"ref": "main", "sha": "b" * 40}}
+    for kind in ("closed", "foreign", "stale", "wrong-base"):
+        pr = copy.deepcopy(closed)
+        pr["state"] = "closed" if kind == "closed" else "open"
+        if kind == "foreign": pr["head"]["repo"]["full_name"] = "elsewhere/nodewerk"
+        if kind == "stale": pr["head"]["sha"] = "b" * 40
+        if kind == "wrong-base": pr["base"]["ref"] = "release"
+        assert run_guard("ci.yml", pr=pr).returncode != 0
+    context = main_context()
+    context["eventName"] = "workflow_dispatch"
+    assert run_guard("ci.yml", context=context, EXPECTED_PR="0").returncode == 0
+    assert run_guard("ci.yml", context=context, EXPECTED_PR="0", main={"sha": "b" * 40}).returncode != 0
+
+
+def test_separate_delivery_routes_preserve_historical_verification_and_no_hardware_dispatch():
+    for name in ("qualification-artifacts.yml", "rtx-artifacts.yml"):
+        text = workflow(name)
+        assert "'on':\n  workflow_dispatch:" in text and "\n  pull_request:" not in text
+        assert "candidate_delivery: true" in text and "candidate_pr: ${{ inputs.pr }}" in text
+        assert "uses: ./.github/workflows/artifact-delivery.yml" in text
+        assert "qualified_run: ${{ inputs.qualified_run }}" in text
+        assert "self-hosted" not in text and "hardware-validation.yml" not in text
+        assert ": write" not in text
+    integration = workflow("ci.yml")
+    final = integration.split("\n  candidate-delivery-receipt:\n", 1)[1]
+    assert "needs: [plan, ci-verdict]" in final
+    assert "inputs.candidate_delivery && needs.ci-verdict.result == 'success'" in final
+    assert final.index("candidate_receipt.py") < final.index("uses: actions/upload-artifact")
+    assert "role: 'artifact-candidate-request', state: 'pending'" in integration
+
+
+def test_native_uhd_qualification_reuses_integration_and_is_required_before_verdict():
+    integration = workflow("ci.yml")
+    film = integration.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    verdict = integration.split("\n  ci-verdict:\n", 1)[1].split("\n  candidate-delivery-receipt:\n", 1)[0]
+    assert "native_uhd_smoke.py build" in film and "--template build/nw07-release/staging/" in film
+    assert "native_uhd_smoke.py verify" in verdict
+    assert verdict.index("Require immutable native UHD") < verdict.index("Download the exact native UHD")
+    assert verdict.index("native_uhd_smoke.py verify") < verdict.index("- name: Qualified ")
+    assert "artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}" in verdict
+    for selected in (film, verdict):
+        assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film" in selected
+    assert "native_uhd_smoke" not in workflow("pr-build.yml")
+
+
+def test_production_requires_a_merged_pr_for_the_current_main():
+    context = main_context()
+    merged = {"merged_at": "2026-12-10T12:00:00Z", "merge_commit_sha": "a" * 40,
+              "base": {"ref": "main", "repo": {"full_name": "Bateriusz/nodewerk"}}}
+    result = run_guard("production.yml", context=context, prs=[merged])
+    assert result.returncode == 0 and json.loads(result.stdout)["eligible"] == "true"
+    for prs in ([], [{**merged, "merged_at": None}], [{**merged, "merge_commit_sha": "b" * 40}]):
+        result = run_guard("production.yml", context=context, prs=prs)
+        assert result.returncode == 0 and json.loads(result.stdout)["eligible"] == "false"
+    assert run_guard("production.yml", context=context, prs=[merged], main={"sha": "b" * 40}).returncode != 0
+    changed = {**context, "eventName": "pull_request"}
+    assert run_guard("production.yml", context=changed, prs=[merged]).returncode != 0
+
+
+def test_production_input_is_bound_to_exact_producer_and_current_attempt():
+    context = main_context()
+    plan = {"source": "a" * 40, "run": "123", "attempt": "2"}
+    artifact = {"id": 88, "expired": False, "name": "production-input-demo-123-2", "digest": "sha256:" + "d" * 64,
+                "workflow_run": {"id": 123, "head_sha": "a" * 40}}
+    kwargs = {"context": context, "plan": plan, "artifact": artifact,
+              "ARTIFACT_ID": "88", "ARTIFACT_KEY": "demo", "ARCHIVE_DIGEST": "d" * 64}
+    assert run_guard("production-demo.yml", **kwargs).returncode == 0
+    for key, value in (("attempt", "1"), ("run", "456"), ("source", "b" * 40)):
+        assert run_guard("production-demo.yml", **{**kwargs, "plan": {**plan, key: value}}).returncode != 0
+    for key, value in (("expired", True), ("name", "production-input-demo-123-1"), ("digest", "sha256:" + "e" * 64)):
+        assert run_guard("production-demo.yml", **{**kwargs, "artifact": {**artifact, key: value}}).returncode != 0
+
+
+def test_production_freshness_is_rechecked_immediately_before_final_upload():
+    context = main_context()
+    assert run_guard("production-demo.yml", index=1, context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
+    assert run_guard("production-demo.yml", index=1, context=context, PRODUCTION_SOURCE="a" * 40,
+                     main={"sha": "b" * 40}).returncode != 0
+    text = workflow("production-demo.yml")
+    assert text.index("production_distribution.py verify") < text.index("Reject a superseded main") < text.index("id: delivered")
+    assert "artifact-ids: ${{ needs.build.outputs.artifact_id }}" in text
+    assert "receipt_digest: ${{ steps.receipt.outputs.digest }}" in text
+    assert "max-parallel: 4" in workflow("production.yml")
+    assert "fail-fast: false" in workflow("production.yml")
