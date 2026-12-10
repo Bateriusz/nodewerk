@@ -479,6 +479,8 @@ private:
             CopyBuffer,
             SetTimeline,
             Present,
+            SetIndexedMesh,
+            SetViewportScissor,
         };
 
         Type type = Type::Present;
@@ -488,6 +490,10 @@ private:
         std::uint32_t resource_b = 0u;
         std::uint32_t color_resource = 0u;
         std::uint32_t depth_resource = 0u;
+        std::uint32_t viewport_x = 0u;
+        std::uint32_t viewport_y = 0u;
+        std::uint32_t viewport_width = 0u;
+        std::uint32_t viewport_height = 0u;
         // Resources bound through all active descriptor-table root parameters
         // at this instruction. The bounded snapshot is built once during
         // planning so dispatch transitions never touch inactive aliases.

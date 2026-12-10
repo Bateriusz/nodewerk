@@ -92,6 +92,13 @@ inline constexpr std::uint32_t kMaxMipLevels = 15u;
 inline constexpr std::uint64_t kMaxBufferBytes = 64ull * 1024ull * 1024ull;
 inline constexpr std::uint32_t kSwapChainBufferCount = 2u;
 
+// Additive raster-state instruction. Existing graphics-pipeline state is unchanged.
+constexpr bool ValidRasterPipelineState(std::uint32_t state) noexcept {
+    return (state & ~0x3fu) == 0u && (state & 3u) <= 1u &&
+           ((state >> 4u) & 3u) != 3u &&
+           ((state & 8u) == 0u || (state & 4u) != 0u);
+}
+
 inline constexpr std::size_t kMaxPackageBytes = 64u * 1024u * 1024u;
 inline constexpr std::size_t kMaxSectionBytes = 16u * 1024u * 1024u;
 // Aggregate cap for decoded payload copies.  Blob tables are deduplicated, so

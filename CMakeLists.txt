@@ -328,6 +328,7 @@ target_compile_features(nw_package_player PUBLIC cxx_std_20)
 nw_apply_player_profile(nw_package_player)
 target_compile_definitions(nw_package_player PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
+    NW06_COMPILE_INDEXED_INSTANCED_INDIRECT=$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>
 )
 if(NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     target_compile_definitions(nw_package_player PRIVATE

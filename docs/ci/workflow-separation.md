@@ -239,6 +239,39 @@ by integration; they are not called implicitly from production shipping.
 Keep required independent A/B builds where the source contract
 requires them. A copied build cannot stand in for the second build.
 
+### Reconciliation with Candytron/Bunt on main
+
+While this redesign was being qualified, PR #171 merged as
+`f62341039c856b4b9dc079176ca41bdcd002de82`. Its public
+`samples/candytron-opening` enrollment joins the production catalog; the
+`candytron-bunt-mixed` fixture remains integration-only. Astra and Sol reviewed
+the following amendment independently, and the coordinator recorded PROCEED
+in PR #172 before its implementation. It preserves the owner's requirement
+that each enrolled demo ship all three resolutions.
+
+Use the existing raster lowerer's explicit extent projection for FHD, QHD
+and UHD. Preserve the authored scene, geometry, material, camera, clock,
+aspect and score; project only the canvas and its centered authored-aspect
+viewport. Both readers require each reached raster bank to match the CFA1
+atlas/master extent and keep exact attachment ownership, output bytes,
+dispatch, viewport bounds and immutable bank re-entry. Raster attachments
+remain under the ordinary resource cap; this route does not borrow the
+separate non-cue native-UHD exception. All-raster films omit unused prepared
+storage; mixed films admit it only through the existing reachable SDF proof.
+The existing extended-cue and coda restrictions remain.
+
+The independent shipping verifier compares all lowered root signatures and
+each shader's actual initialization-selected root and stage. Re-sealing a
+modified viewport, scene or package cannot replace independent source
+verification. Portable tests exercise public and mixed sources at all three
+extents, including a compiled C++ reader and re-encoded negative cases. A
+separately selected test in the existing `windows-authoring` integration lane
+performs ordinary pinned export/link, the linked EXE's `--verify-assets`, a
+CPU-only native package check and independent shipping verification for the
+public Bunt at all three extents. Missing Windows tools fail that test. This
+does not run on the fast PR path or historical artifact redelivery, and does
+not promote FHD/RTX evidence to QHD/UHD physical qualification.
+
 Publish one downloadable package per demo only after all three extents pass
 and a current-main freshness check still matches the planned revision. Reject
 a superseded source before Windows setup and again before publication. Group

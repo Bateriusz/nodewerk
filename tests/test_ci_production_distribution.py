@@ -1,13 +1,16 @@
-"""Portable shipping contracts; synthetic PE/DXIL are codec fixtures only.
+"""Shipping contracts with explicit portable and pinned Windows scopes.
 
-Real Windows linking, the hosted event and downloads require separate workflow
-observation. These tests never claim native execution.
+Synthetic PE/DXIL are codec fixtures only. The separately selected Windows test
+uses the real exporter, linker and CPU-only native package checker; it does not
+render frames, qualify physical hardware or publish production downloads.
 """
 from copy import deepcopy
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -22,7 +25,7 @@ import nw13_history as history
 import nw20_whole_film as whole
 import nwp_package as nwp
 import release_samples as rs
-from test_nw03_compiler_fixture import make_dxil_container
+from test_nw03_package_contract import make_dxil_container
 from test_nw20_cube_delivery import pe
 
 
@@ -135,7 +138,6 @@ def test_native_projection_preserves_authored_content_and_score(plan, tmp_path, 
 @pytest.fixture
 def codec_dxc(monkeypatch):
     """Use explicit synthetic compiler bytes for portable lowering tests only."""
-    raw = make_dxil_container()
     real_validation = compiler.validate_dxil_container
     def validation(data, **_):
         result = real_validation(data, allow_test_container=True)
@@ -144,6 +146,9 @@ def codec_dxc(monkeypatch):
     monkeypatch.setattr(compiler, "resolve_dxc", lambda *_: "synthetic-codec-test")
     monkeypatch.setattr(compiler, "query_dxc_version", lambda *_: compiler.load_pinned_dxc_version(ROOT) + ".7")
     def compile_fixture(shader, destination, **_):
+        stage, major, minor = shader.target.split("_")
+        raw = make_dxil_container(shader_type={"cs": 5, "vs": 1, "ps": 0}[stage],
+                                  major=int(major), minor=int(minor))
         Path(destination).parent.mkdir(parents=True, exist_ok=True)
         Path(destination).write_bytes(raw)
         return {"blob": raw, "is_test_container": False, "hlsl_sha256": shader.hlsl_sha256}
@@ -197,13 +202,14 @@ def test_independent_native_builds_require_all_four_distinct_roots():
             shipping.assert_independent(bad)
 
 
-def film_fixture(tmp_path, codec_dxc, plan):
-    """A short source-complete film exercises the real ordinary exporter/decoder."""
-    target = {"id": "fixture.signal", "kind": "film", "graph": "fixtures/whole_film/signal.nwgraph",
-              "inputs": {}, "artifact_key": "fixture-signal", "shipping_role": shipping.FILM_ROLE, "variant_roles": ["common"]}
-    paths = rs.git(ROOT, "ls-tree", "-r", "--name-only", plan["source"], "--", "fixtures/whole_film").decode().splitlines()
-    target["inputs"] = {p: {"blob": rs.git(ROOT, "rev-parse", plan["source"] + ":" + p).decode().strip(),
-                           "role": "fixture-test-only", "name": p} for p in paths}
+def film_fixture(tmp_path, codec_dxc, plan, target=None):
+    """Source-complete films use the ordinary exporter with explicit codec bytes."""
+    if target is None:
+        target = {"id": "fixture.signal", "kind": "film", "graph": "fixtures/whole_film/signal.nwgraph",
+                  "inputs": {}, "artifact_key": "fixture-signal", "shipping_role": shipping.FILM_ROLE, "variant_roles": ["common"]}
+        paths = rs.git(ROOT, "ls-tree", "-r", "--name-only", plan["source"], "--", "fixtures/whole_film").decode().splitlines()
+        target["inputs"] = {p: {"blob": rs.git(ROOT, "rev-parse", plan["source"] + ":" + p).decode().strip(),
+                               "role": "fixture-test-only", "name": p} for p in paths}
     out = tmp_path / "delivery"
     out.mkdir()
     shipping.stage_sources(ROOT, target, out)
@@ -234,6 +240,81 @@ def test_each_film_profile_independently_reopens_package_and_scene(tmp_path, cod
         shutil.copyfile(out / "FHD" / name, out / "QHD" / name)
     with pytest.raises(ValueError, match="independent lowering"):
         shipping.verify_film(target, out, shipping.PROFILES[1], profiles["QHD"])
+
+
+def test_public_bunt_three_profiles_reopen_source_and_all_shader_roots(tmp_path, codec_dxc, plan):
+    target = shipping.selected(plan, "sample.candytron-opening")
+    target, out, profiles = film_fixture(tmp_path, codec_dxc, plan, target)
+    for profile in shipping.PROFILES:
+        directory = out / profile["name"]
+        model = nwp.decode_package((directory / "film.nwp").read_bytes(), allow_dev=False)
+        assert {shader.target for shader in model.shaders} == {"cs_6_0", "vs_6_0", "ps_6_0"}
+        assert len(model.root_signatures) > 1
+        assert len({shader.root_signature_id for shader in model.shaders}) > 1
+        shipping.verify_film(target, out, profile, profiles[profile["name"]])
+    seal_film_fixture(out, plan, target, profiles)
+    assert shipping.verify(plan, target["id"], out)["status"] == "offline-verified"
+
+    # This remains a valid in-bounds viewport and a self-consistent PE/report.
+    # Only an independent read of the authored source proves it is wrong.
+    directory = out / "UHD"
+    model = nwp.decode_package((directory / "film.nwp").read_bytes(), allow_dev=False)
+    frame = list(model.frame)
+    at = next(i for i, op in enumerate(frame) if op.opcode == "frame.set_viewport_scissor")
+    operands = list(frame[at].operands)
+    operands[0] = replace(operands[0], value=operands[0].value + 1)
+    operands[2] = replace(operands[2], value=operands[2].value - 1)
+    frame[at] = replace(frame[at], operands=tuple(operands))
+    raw = nwp.encode_package(replace(model, frame=frame))
+    image = pe(raw)
+    report = shipping.object_json((directory / "composition.json").read_bytes())
+    report.update(package_bytes=len(raw), package_sha256=rs.sha(raw),
+                  executable_bytes=len(image), executable_sha256=rs.sha(image))
+    for name, value in (("film.nwp", raw), ("nodewerk-player.exe", image), ("composition.json", shipping.encode(report))):
+        (directory / name).write_bytes(value)
+    seal_film_fixture(out, plan, target, profiles)
+    with pytest.raises(ValueError, match="independent lowering"):
+        shipping.verify(plan, target["id"], out)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="pinned Windows whole-film linker and CPU-only package checker required")
+def test_real_windows_bunt_three_profile_export_and_native_reader(tmp_path):
+    """Real DXIL, three ordinary links and native reads; no graphics execution."""
+    from ci import release_inputs
+    from native_uhd_smoke import checker_output
+    source = rs.git(ROOT, "rev-parse", "HEAD").decode().strip()
+    authority = {"source": source}
+    target = shipping.selected({"targets": shipping.catalog(ROOT, source)}, "sample.candytron-opening")
+    shipping.verify_checkout_sources(ROOT, [target])
+    template = Path(os.environ["NW08A_PLAYER_TEMPLATE"]).resolve(strict=True)
+    dxc = Path(os.environ["NW08A_DXC_EXE"]).resolve(strict=True)
+    build = exporter._cmake_build_root_from_template(template)
+    facts = release_inputs.configuration(build)
+    shipping.verify_build_facts(facts, authority, ROOT, native=True)
+    entries = release_inputs.cache_entries(build)
+    cmake = Path(entries["CMAKE_COMMAND"][1])
+    assert cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe"
+    # Build once in the authenticated release tree, before temporary film
+    # assets are generated. No stale film-stage path can cause reconfiguration.
+    subprocess.run([str(cmake), "--build", str(build), "--target", "nw06_capability_check",
+                    "--parallel", "2"], cwd=ROOT, check=True, timeout=300)
+    assert facts == release_inputs.configuration(build)
+    checker = build / "nw06_capability_check.exe"
+    assert checker.is_file() and not checker.is_symlink()
+    root = shipping.owned_scratch_root(tmp_path)
+    out, work = root / "delivery", root / "work"
+    out.mkdir()
+    work.mkdir()
+    shipping.stage_sources(ROOT, target, out)
+    profiles, film_facts = shipping.build_film(ROOT, authority, target, out, work, dxc)
+    shipping.verify_build_facts(film_facts, authority, ROOT)
+    for profile in shipping.PROFILES:
+        package = out / profile["name"] / "film.nwp"
+        model = nwp.decode_package(package.read_bytes(), allow_dev=False)
+        checked = subprocess.run([str(checker), str(package)], cwd=ROOT, check=True,
+                                 capture_output=True, text=True, timeout=30)
+        assert checked.stdout == checker_output(model) and not checked.stderr
+        shipping.verify_film(target, out, profile, profiles[profile["name"]])
 
 
 def seal_film_fixture(out, plan, target, profiles):

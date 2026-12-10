@@ -574,7 +574,8 @@ def verify_film(target, root, profile, row):
     atlas = whole.overlay_atlas(film, extent)
     resources, params, init, frame, signature, shaders, maximum = whole.lower_program(document, film, atlas, extent)
     need((list(model.resources), list(model.parameters), list(model.initialization), list(model.frame),
-          list(model.root_signatures), model.audio_song) == (resources, params, init, frame, [signature], film.score),
+          list(model.root_signatures), model.audio_song) ==
+         (resources, params, init, frame, whole.program_roots(signature), film.score),
          "whole-film source/score/resources/commands differ from independent lowering")
     # Preserve the existing exact Cube UHD specialization when its source
     # matches the qualified fingerprint. It changes HLSL, not authored input.
@@ -595,8 +596,9 @@ def verify_film(target, root, profile, row):
     need(model.capability.compiler_fingerprint == "sha256:v1:" + rs.sha(nwp.canonical_json_bytes(fingerprint)),
          "whole-film shader-source fingerprint differs from independently lowered source")
     need(len(model.shaders) == len(shaders), "whole-film shader inventory differs")
+    roots = whole.shader_root_ids(init)
     for index, (actual, expected) in enumerate(zip(model.shaders, shaders, strict=True), 1):
-        need(actual == nwp.ShaderRecord(index, expected.entry_point, expected.target, actual.blob, 1,
+        need(actual == nwp.ShaderRecord(index, expected.entry_point, expected.target, actual.blob, roots[index],
                                        expected.family, *expected.thread_group), "whole-film shader descriptor differs")
     expected = {"format": "nwgraph.film-composition-export", "version": 1, "ok": True, "success": True,
         "delivery_state": "whole-film-executable", "native_assets_verified": True,

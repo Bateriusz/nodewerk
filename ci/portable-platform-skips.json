@@ -1,4 +1,5 @@
 {
+  "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader": "pinned Windows whole-film linker and CPU-only package checker required",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[2147483648]": "requires real Windows DWORD process exit status",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[3221225477]": "requires real Windows DWORD process exit status",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[4294967295]": "requires real Windows DWORD process exit status",
@@ -39,6 +40,7 @@
   "tests/test_nw05_real_export.py::test_nw12_real_audio_and_silent_export_closure": "real audio PE validation runs in Windows build gate",
   "tests/test_nw05_real_export.py::test_real_pe_export_is_byte_identical_in_clean_directories": "real PE export reproducibility runs in Windows CI",
   "tests/test_nw05_real_export.py::test_unused_nw06_runtime_is_absent_from_legacy_real_pe": "real PE closure validation runs in Windows CI",
+  "tests/test_nw06_raster_witness.py::test_real_sampler_derivatives_dominate_evidence_exits": "real DXC is unavailable for sampler control-flow regression",
   "tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available[fixture0]": "offline DXC is unavailable on this host",
   "tests/test_nw09_export_and_package.py::test_history_hlsl_compiles_with_real_dxc_when_available[fixture1]": "offline DXC is unavailable on this host",
   "tests/test_nw09_export_and_package.py::test_native_player_stateful_schedule_and_presentation_when_available": "native NW-04 fixture is not built on this host",
