@@ -111,7 +111,7 @@
       "end": 64,
       "scene": "generation2",
       "start": 48,
-      "status": "included unmodified middle .nwgraph; reference camera (camrot/campos), poundecho motion, material/flash/fade still outstanding"
+      "status": "Six static, unparented stock boxes replace only the outer ring proxies. Upstream mesh.cube (81/91/101), +X 4.625 translation (570), and six post-translation Y repetitions at saved 0x3e29fbe7 turns (577) define their base geometry. No original animated parent, camrot/campos, poundecho, BWSquare UV0/post-light modulation or exact flash/fade is reproduced."
     },
     {
       "end": 80,
