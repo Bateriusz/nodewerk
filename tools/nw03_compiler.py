@@ -103,6 +103,10 @@ class CompilerError(RuntimeError):
         self.diagnostics = list(diagnostics or [])
 
 
+class CanonicalSourceRejected(CompilerError):
+    """The available NW-02 helper rejected source in its canonical schema."""
+
+
 # ---------------------------------------------------------------------------
 # Small .nwgraph v1 reader / semantic validator (compiler-side only)
 # ---------------------------------------------------------------------------
@@ -996,7 +1000,12 @@ class GraphDocument:
         return [self.nodes[node_id] for node_id in self.nodes]
 
     def semantic_identity(self) -> SemanticIdentity:
-        native = _native_nw02_digest(self)
+        try:
+            native = _native_nw02_digest(self)
+        except CanonicalSourceRejected:
+            if _PARALLEL_DIGEST_HELPER.get() is not None or os.environ.get("NODEWERK_NW03_TEST_DIGEST") != "1":
+                raise
+            native = None  # Retain the existing explicit, test-only identity.
         if native is not None:
             return SemanticIdentity(native, "nw02")
         if _PARALLEL_DIGEST_HELPER.get() is None and os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
@@ -1045,6 +1054,41 @@ def _diagnostic(
     }
     if any(source.values()):
         result["source"] = source
+    return result
+
+
+NW06_SETTING_BOUNDS = {
+    "nw06_ticks_per_second": (48_000, 48_000),
+    "nw06_output_width": (2, 8192),
+    "nw06_output_height": (2, 8192),
+    "nw06_frames_in_flight": (2, 2),
+    "nw06_frame_step_numerator": (1, 0xFFFFFFFF),
+    "nw06_frame_step_denominator": (1, 0xFFFFFFFF),
+}
+
+
+def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
+    minimum, maximum = NW06_SETTING_BOUNDS[name]
+    token = str(raw)
+    # Match the native unsigned ASCII-decimal grammar, including leading zeros.
+    # Bound before int() so arbitrarily many leading zeros need no big integer.
+    digits = token.lstrip("0") or "0"
+    if (re.fullmatch(r"[0-9]+", token) is None or len(digits) > 10
+            or not minimum <= int(digits) <= maximum):
+        message = f"{name} must be an unsigned ASCII-decimal integer in {minimum}..{maximum}"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message, line=line)])
+    return str(int(digits))
+
+
+def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
+    """Validate the six authored values; preserve all other keys and absence."""
+    result = dict(settings)
+    for name in NW06_SETTING_BOUNDS:
+        if name in result:
+            result[name] = _normalise_nw06_setting(name, result[name])
+    if ("nw06_output_width" in result) != ("nw06_output_height" in result):
+        message = "nw06_output_width and nw06_output_height must be authored together"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message)])
     return result
 
 
@@ -1102,6 +1146,7 @@ def parse_graph_text(
     profile_id = ""
     requirements_digest = ""
     settings: dict[str, str] = {}
+    setting_lines: dict[str, int] = {}
     nodes: dict[str, GraphNode] = {}
     layout: dict[str, tuple[float, float]] = {}
     current: GraphNode | None = None
@@ -1154,7 +1199,17 @@ def parse_graph_text(
                     )
                 )
                 continue
-            settings[tokens[1]] = " ".join(tokens[2:])
+            name, value = tokens[1], " ".join(tokens[2:])
+            if name in NW06_SETTING_BOUNDS:
+                try:
+                    value = _normalise_nw06_setting(name, value, line=line_number)
+                except CompilerError as exc:
+                    diagnostics.extend(exc.diagnostics)
+                    continue
+            # Every occurrence is checked above; valid duplicates retain the
+            # native last-value behavior without hiding an earlier bad token.
+            settings[name] = value
+            setting_lines[name] = line_number
             current = None
             continue
         if keyword == "node":
@@ -1357,6 +1412,12 @@ def parse_graph_text(
                 "graph is missing a complete profile identity",
             )
         )
+    if ("nw06_output_width" in settings) != ("nw06_output_height" in settings):
+        diagnostics.append(_diagnostic(
+            "invalid_compiler_setting",
+            "nw06_output_width and nw06_output_height must be authored together",
+            line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
+        ))
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)
@@ -1387,7 +1448,7 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
         "quantization_bits": "0",
         "quantization_step": "0",
     }
-    result.update(settings)
+    result.update(normalise_nw06_settings(settings))
     return result
 
 
@@ -1684,17 +1745,32 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
             timeout=30,
         )
         if process.returncode != 0:
-            return None
-        for line in reversed(process.stdout.splitlines()):
-            value = line.strip()
-            valid = (value.startswith("sha256:v1:") and len(value) == 74) if scoped is None else (
-                re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is not None
-            )
-            if valid:
-                cache[key] = value
-                return value
-        return None
-    except Exception:
+            try:
+                response = json.loads(process.stdout)
+            except ValueError:
+                response = None
+            rows = response.get("diagnostics") if isinstance(response, dict) else None
+            if (isinstance(response, dict) and response.get("valid") is False
+                    and isinstance(rows, list) and rows
+                    and all(isinstance(row, dict) and isinstance(row.get("code"), str)
+                            and isinstance(row.get("message"), str)
+                            and row.get("severity") in {"error", "warning"} for row in rows)
+                    and any(row["severity"] == "error" for row in rows)):
+                diagnostics = []
+                for row in rows:
+                    linked = dict(row)
+                    linked["category"] = "canonical_source_validation"
+                    linked["source"] = {key: row.get(key, "" if key.endswith("_id") else 0)
+                                        for key in ("node_id", "operator_id", "port_id", "line", "column")}
+                    diagnostics.append(linked)
+                raise CanonicalSourceRejected("NW-02 canonical source validation rejected the graph", diagnostics)
+            raise CompilerError("NW-02 canonical helper returned a malformed rejection response")
+        value = process.stdout.strip()
+        if re.fullmatch(r"sha256:v1:[0-9a-f]{64}", value) is None:
+            raise CompilerError("NW-02 canonical helper returned a malformed digest response")
+        cache[key] = value
+        return value
+    except (OSError, subprocess.TimeoutExpired):
         return None
     finally:
         if temporary is not None:
@@ -2103,6 +2179,10 @@ def history_declarations(
 
 def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
+    try:
+        normalise_nw06_settings(document.settings)
+    except CompilerError as exc:
+        diagnostics.extend(exc.diagnostics)
     if document.schema_version != 1:
         diagnostics.append(
             _diagnostic(

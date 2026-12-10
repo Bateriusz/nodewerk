@@ -355,30 +355,9 @@ def invalidated_closure(
 def semantic_digest(
     document: nw03_compiler.GraphDocument,
 ) -> tuple[str, str]:
-    """Return ``(digest, provenance)`` for an editor snapshot.
-
-    The authoritative NW-02 C++ helper is used whenever available.  On hosts
-    without a C++ compiler the editor uses a deterministic, layout-independent
-    Python fingerprint and labels it honestly; the CLI export path still refuses
-    to substitute an incompatible package identity.
-    """
-    # Only the helper's explicit "unavailable" result (None) may fall back.
-    # Unexpected exceptions are a programming/runtime defect and must surface
-    # instead of silently replacing canonical NW-02 identity.
-    native = nw03_compiler._native_nw02_digest(document)  # type: ignore[attr-defined]
-    if native:
-        if not native.startswith("sha256:v1:"):
-            raise EditorError("NW-02 canonical helper returned a malformed digest")
-        return native, "nw02"
-    payload = {
-        "domain": "nw08.editor.semantic.v1",
-        "schema_version": document.schema_version,
-        "profile_id": document.profile_id,
-        "requirements_digest": document.requirements_digest,
-        "settings": dict(sorted(document.settings.items())),
-        "structural_hashes": structural_hashes(document),
-    }
-    return sha256_value(payload), "python-fallback"
+    """Return the editor identity and its explicit canonical/fallback origin."""
+    status = semantic_digest_status(document)
+    return status.digest, status.provenance
 
 
 @dataclass(frozen=True)
@@ -387,22 +366,43 @@ class DigestStatus:
     provenance: str
     canonical: bool
     reason: str = ""
+    diagnostics: tuple[dict[str, Any], ...] = ()
 
 
 def semantic_digest_status(
     document: nw03_compiler.GraphDocument,
 ) -> DigestStatus:
     """Return the digest plus explicit provenance for reports and tests."""
-    digest, provenance = semantic_digest(document)
-    if provenance == "nw02":
-        return DigestStatus(digest, provenance, True, "")
+    diagnostics: tuple[dict[str, Any], ...] = ()
+    provenance = "python-fallback"
+    reason = "NW-02 canonical semantic helper is unavailable; using an authoring-only fingerprint"
+    try:
+        native = nw03_compiler._native_nw02_digest(document)
+    except nw03_compiler.CanonicalSourceRejected as exc:
+        native = None
+        provenance = "nw02-rejected"
+        reason = "NW-02 canonical source validation rejected the graph; using a noncanonical authoring/preview fingerprint"
+        diagnostics = tuple(exc.diagnostics)
+    # Malformed helper responses and programming failures are not absence or
+    # source rejection. They must surface, rather than authorize a fallback.
+    if native:
+        if not nw03_compiler._is_wellformed_digest(native):
+            raise EditorError("NW-02 canonical helper returned a malformed digest")
+        return DigestStatus(native, "nw02", True)
+    payload = {
+        "domain": "nw08.editor.semantic.v1",
+        "schema_version": document.schema_version,
+        "profile_id": document.profile_id,
+        "requirements_digest": document.requirements_digest,
+        "settings": dict(sorted(nw03_compiler.normalise_nw06_settings(document.settings).items())),
+        "structural_hashes": structural_hashes(document),
+    }
     return DigestStatus(
-        digest,
+        sha256_value(payload),
         provenance,
         False,
-        "NW-02 canonical semantic helper is unavailable; authoring-only "
-        "fallback identity is in use and the export path will refuse to "
-        "substitute it for a package identity",
+        reason,
+        diagnostics,
     )
 
 
@@ -676,6 +676,7 @@ class GraphEditorSession:
         max_undo: int = 128,
     ):
         self._document = copy.deepcopy(document)
+        self._document.settings = nw03_compiler.normalise_nw06_settings(self._document.settings)
         self._source_path = Path(source_path).absolute() if source_path else None
         if self._source_path is not None:
             self._document.source_name = str(self._source_path)
@@ -1127,9 +1128,16 @@ class GraphEditorSession:
     def timeline_state(self) -> TimelineState:
         tick = self._timeline_tick
         duration = self.timeline_duration() or tick
+        # Inspect the retained raster route; unused NW-06 nodes must not change
+        # another renderer's existing transport defaults.
+        retained, _ = nw05_optimizer.reachable_node_ports(
+            self._document, nw05_optimizer.semantic_outputs(self._document))
+        nw06 = any(self._document.nodes[node_id].operator_id in
+                   ("nw.render.instanced", "nw.render.gbuffer") for node_id in retained)
+        source_settings = nw03_compiler.normalise_nw06_settings(self._document.settings)
         frame_step = nw06_timeline.RationalFrameStep(
-            _setting_int(self._document, "nw06_frame_step_numerator", 800),
-            _setting_int(self._document, "nw06_frame_step_denominator", 1),
+            int(source_settings.get("nw06_frame_step_numerator", "1" if nw06 else "800")),
+            int(source_settings.get("nw06_frame_step_denominator", "1")),
         )
         camera_angle = None
         camera_modulo = None
@@ -1144,14 +1152,12 @@ class GraphEditorSession:
         return TimelineState(
             tick=tick,
             frame_index=(
-                int(tick / frame_step.ticks_per_frame)
+                (tick * frame_step.denominator) // frame_step.numerator
                 if frame_step.ticks_per_frame
                 else 0
             ),
             duration_ticks=duration,
-            tick_rate=_setting_int(
-                self._document, "nw06_ticks_per_second", 48000
-            ),
+            tick_rate=int(source_settings.get("nw06_ticks_per_second", "48000")),
             camera_angle_radians=camera_angle,
             camera_angle_modulo_turn=camera_modulo,
             twist_degrees=twist,
@@ -1488,6 +1494,7 @@ class GraphEditorSession:
             "semantic_digest_provenance": self._digest_provenance,
             "semantic_digest_canonical": self._digest_status.canonical,
             "semantic_digest_fallback_reason": self._digest_status.reason,
+            "semantic_digest_diagnostics": list(self._digest_status.diagnostics),
             "snapshot_generation": self._snapshot_generation,
             "profile_id": self._document.profile_id,
             "requirements_digest": self._document.requirements_digest,
