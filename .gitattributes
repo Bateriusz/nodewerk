@@ -235,3 +235,4 @@ tools/ci/raster_shader_verify.py text eol=lf
 # Shared verifier authorities are also authenticated as raw source bytes.
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
+tools/ci/theta_film_native.py text eol=lf

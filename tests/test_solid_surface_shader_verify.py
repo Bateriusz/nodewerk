@@ -114,7 +114,7 @@ def raster_dump(platform,digest,entry,target,group):
 
 
 def test_raster_replay_preserves_all_ir_except_checked_pair_attribution():
-    for entry in ("RasterSeedCS","RasterOutputCS","RasterVS","RasterPS","FilmCompose"):
+    for entry in ("RasterSeedCS","RasterDisplaceCS","RasterArgsCS","RasterOutputCS","RasterVS","RasterPS","FilmCompose"):
         target,group,family=raster_proof.ROLES[entry]
         role=dict(entry=entry,target=target,group=group,family=family)
         win=raster_dump("windows",b"1"*32,entry,target,group)

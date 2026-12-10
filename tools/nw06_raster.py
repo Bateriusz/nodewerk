@@ -309,6 +309,9 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
+    if any(n.operator_id == "nw.render.multipart" for n in nodes.values()):
+        import nw06_multipart
+        return nw06_multipart.read(document)
     presents=[n for n in nodes.values() if n.operator_id=="nw.render.present"]
     if len(presents)!=1: fail("closure", "expected one Present")
     reached=set()
@@ -433,6 +436,9 @@ def lower_program(document, extent=None):
     import nwp_package as nwp
     from nw06_export import _root_signature
     scene=read(document)
+    if hasattr(scene, "geometry"):
+        import nw06_multipart
+        return nw06_multipart.lower(document, scene, extent)
     if extent is not None:
         w,h=vector(extent,2,2,8192,"output extent",True)
         scene=replace(scene,width=w,height=h)

@@ -182,3 +182,152 @@ def test_complete_verifier_rejects_missing_state_source_and_attribute_evidence(d
     changed=deepcopy(manifest);changed["cases"][0]["source_roles"][0]="0"*64
     altered=diagnostics.parent/"altered.json";altered.write_text(json.dumps(changed))
     with pytest.raises(ValueError,match="source roles"):witness.verify(altered,readbacks)
+
+
+def test_theta_diagnostic_measures_generated_vertices_bounds_instance_and_order():
+    import theta_raster_reference as expected
+    import theta_raster_witness as theta
+    data=bytearray(struct.pack("<4f",0,0,0,1)*theta.WIDTH*theta.HEIGHT)
+
+    def pixel(x,y,channels):
+        struct.pack_into("<4f",data,16*(theta.WIDTH*y+x),*(v/255 for v in channels),1)
+
+    def encode_fields(x,y,values):
+        for lane,value in enumerate(values):
+            code=round((value+512)*8192)
+            pixel(x+lane,y,tuple((code>>bits)&255 for bits in (0,8,16)))
+
+    for part,ids in enumerate(theta.GROUPS):
+        for j,index in enumerate(ids):
+            local,uv,_=expected.vertex(part,index)
+            cs,sn,z=expected.instance(25 if part else 0)
+            x,y,h=local
+            world=(cs*x-sn*y,sn*x+cs*y,(cs**2+sn**2)**.5*h+z)
+            encode_fields(8+32*(4*part+j),9,(*local,*uv,*world,*expected.normal(part,index)))
+    encode_fields(256,81,(-128,128,11.75,1,1,-128,128,11.75,*expected.center()))
+    for x,value in zip(theta.CHECK_X,(204,178,255)):
+        pixel(x,84,(value,)*3)
+    assert len(theta.readings(data)["vertices_and_instances"])==8
+    for x,y,value,reason in ((8,9,0,"generated vertex"),(8+9,9,0,"normal"),(256+8,81,0,"computed pair bounds"),
+                             (270,84,51,"no-write"),(271,84,255,"ordered RGB"),(272,84,178,"ordered RGB")):
+        offset=16*(theta.WIDTH*y+x)
+        original=data[offset:offset+16]
+        pixel(x,y,(value,)*3)
+        with pytest.raises(ValueError,match=reason):
+            theta.readings(data)
+        data[offset:offset+16]=original
+
+
+def test_theta_diagnostic_preserves_source_geometry_and_changes_only_declared_controls():
+    import theta_raster_witness as theta
+    path=ROOT/"samples/theta/wormhole.nwgraph"
+    original=compiler.load_graph(path)
+    diagnostic=theta.control_scene(original)
+    changed={key for key,node in original.nodes.items() if node.params!=diagnostic.nodes[key].params}
+    assert changed=={"neutral_theta","neutral_fr","checker","raster"}
+    for node in ("neutral_theta","neutral_fr","checker"):
+        recipe=json.loads(diagnostic.nodes[node].params["recipe"][0])
+        assert recipe["width"]==recipe["height"]==2
+    source=raster.read(original)
+    control=raster.read(diagnostic)
+    assert control.band_counts==source.band_counts==(2056,6132)
+    assert control.instances==source.instances and control.camera==source.camera
+    assert [row["blend"] for row in control.layers]==["add","reverse_subtract"]
+    shader=theta.output_probe(control)
+    assert shader.count("color=saturate(color+")==shader.count("color=saturate(color-")==2
+    ordinary,reversed_order=shader.split("else if(all(pixel==uint2(272,84)))")
+    assert ordinary.index("color=saturate(color+")<ordinary.index("color=saturate(color-")
+    assert reversed_order.index("color=saturate(color-")<reversed_order.index("color=saturate(color+")
+
+
+def test_theta_height_edit_changes_one_init_role_and_requires_cold_scratch(tmp_path):
+    from dataclasses import replace
+    import theta_raster_reference as expected
+    import theta_raster_witness as theta
+    from test_nw06_raster_package import raster_source_model
+    path=ROOT/"samples/theta/wormhole.nwgraph"
+    edited=tmp_path/path.name
+    edited.write_bytes(theta.height_edit(path.read_bytes()))
+    before,after=(raster.lower_program(compiler.load_graph(p)) for p in (path,edited))
+    assert before.resources==after.resources and before.parameters==after.parameters
+    assert before.roots==after.roots and before.initialization==after.initialization and before.frame_body==after.frame_body
+    differences=[b for a,b in zip(before.shaders,after.shaders,strict=True) if a.generated.hlsl!=b.generated.hlsl]
+    assert [(r.shader_id,r.generated.entry_point) for r in differences]==[(6,"RasterFilterCS")]
+    scene=raster.read(compiler.load_graph(edited))
+    translation=scene.height_image["transforms"][0][3]
+    assert expected.source_height(translation)[0]==30787
+    # The terminal checker occupies the same scratch after the original bank.
+    # Reduce its two actual rectangle rows independently, then blur the columns
+    # sampled by the edited affine at texel (0,0).
+    checker=scene.textures[-1];size=checker["width"];rects=checker["branches"][0][0]
+    def contains(center,radius,pixel):
+        return abs(pixel-center*size)<=radius*size
+    def twice(row,span):
+        return expected.box_blur_row(expected.box_blur_row(row,span,False),span,False)
+    rows={}
+    taps={30:[],31:[]}
+    for y in range(size):
+        selected=tuple(r for r in rects if contains(r[1],r[5],y))
+        if selected not in rows:
+            rows[selected]=twice([32766 if any(contains(r[0],r[4],x) for r in selected) else 0
+                                  for x in range(size)],checker["blur"][0])
+        for x in taps:taps[x].append(rows[selected][x])
+    a,b=(twice(column,checker["blur"][1])[0] for column in taps.values())
+    assert (a,b)==(16587,16592)
+    assert expected.interp(a,b,47184)==16589
+    # Keep the edited package's identity and structurally valid original
+    # shader. A parser can admit it, but the edit discriminator must reject.
+    model=raster_source_model("theta/wormhole.nwgraph")
+    cap=replace(model.capability,compiler_fingerprint="sha256:v1:"+compiler.load_graph(edited).semantic_digest().split(":")[-1])
+    cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
+    stale=nwp.decode_package(nwp.encode_package(replace(model,capability=cap)),allow_dev=True)
+    with pytest.raises(ValueError,match="actual affine shader"):
+        theta.check_height_edit(model,stale)
+    with pytest.raises(ValueError,match="in-place edited reload"):
+        theta.check_reload_pixels(b"original",b"old checker",b"cold stripes")
+    with pytest.raises(ValueError,match="original presented image"):
+        theta.check_reload_pixels(b"original",b"original",b"original")
+
+
+def test_theta_reader_accepts_completed_build_after_independent_diagnostic_failure(tmp_path):
+    import bunt_raster_native as host
+    import theta_raster_witness as theta
+    reader=tmp_path/"reader.exe"
+    reader.write_bytes(b"fresh reader")
+    dxc=tmp_path/"dxc.exe"
+    dxc.write_bytes(b"pinned DXC")
+    tooling=tmp_path/"toolchain.json"
+    bootstrap=tmp_path/"bootstrap-provenance.json"
+    bootstrap.write_text("{}")
+    tooling.write_text(json.dumps({"bootstrap_sha256":host.digest(bootstrap),
+                                  "files":{"dxc.exe":{"sha256":host.digest(dxc)}}}))
+    path=tmp_path/"receipt.json"
+    info=dict(format="nodewerk.bunt-raster-native",version=1,revision="revision",tree="tree",
+              phase="independent-witness",status="stopped",toolchain_sha256=host.digest(tooling),
+              reader=dict(path=str(reader),sha256=host.digest(reader),observer="PackagePlayer.readbackPresentedOutput"))
+    def write(**changes):
+        path.write_text(json.dumps({**info,**changes}))
+    def qualify():
+        return theta.eligible_reader(path,"revision","tree",dxc)
+    write()
+    assert qualify()==(reader,info)
+    for changes,error in (({"phase":"reader-build"},"build did not complete"),
+                          ({"revision":"old"},"provenance"),({"tree":"old"},"provenance"),
+                          ({"toolchain_sha256":"old"},"toolchain receipt")):
+        write(**changes)
+        with pytest.raises(ValueError,match=error):
+            qualify()
+    write()
+    bootstrap.write_text("changed")
+    with pytest.raises(ValueError,match="bootstrap provenance"):
+        qualify()
+    bootstrap.write_text("{}")
+    reader.write_bytes(b"other reader")
+    with pytest.raises(ValueError,match="observer or bytes"):
+        qualify()
+    reader.write_bytes(b"fresh reader");dxc.write_bytes(b"changed toolchain")
+    with pytest.raises(ValueError,match="compiler differs"):
+        qualify()
+    workflow=(ROOT/".github/workflows/ci.yml").read_text()
+    step=workflow.split("- name: Observe Theta source, reload and raster controls",1)[1].split("- name:",1)[0]
+    assert "!cancelled() &&" in step and "release_samples.theta" in step

@@ -1,0 +1,20 @@
+{
+  "layers": [
+    {
+      "center": [
+        0,
+        0.5
+      ],
+      "extent": [
+        16,
+        9
+      ],
+      "id": "uniform_screen_white",
+      "mask": "eJz7/39wAQCiII9x",
+      "size": [
+        1,
+        1
+      ]
+    }
+  ]
+}
