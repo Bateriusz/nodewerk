@@ -1,0 +1,449 @@
+{
+  "duration_ticks": 6010435,
+  "format": "nw13.instrument-sequence",
+  "instruments": [
+    {
+      "envelope": {
+        "attack_ticks": 24,
+        "decay_ticks": 0,
+        "release_ticks": 48,
+        "sustain": 1
+      },
+      "filter": {
+        "cutoff_hz": 8000,
+        "type": "one_pole_lowpass"
+      },
+      "gain": 0.18,
+      "id": "tone",
+      "pan": 0,
+      "seed": 4,
+      "waveform": "sine"
+    },
+    {
+      "envelope": {
+        "attack_ticks": 24,
+        "decay_ticks": 0,
+        "release_ticks": 48,
+        "sustain": 1
+      },
+      "filter": {
+        "cutoff_hz": 8000,
+        "type": "one_pole_lowpass"
+      },
+      "gain": 0.16,
+      "id": "tone_middle",
+      "pan": 0,
+      "seed": 4,
+      "waveform": "sine"
+    }
+  ],
+  "tick_rate_hz": 48000,
+  "tracks": [
+    {
+      "bus": "music",
+      "id": "tone",
+      "notes": [
+        {
+          "duration": 1400,
+          "frequency_millihz": 219000,
+          "instrument": "tone",
+          "tick": 0,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 252000,
+          "instrument": "tone",
+          "tick": 83479,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 247000,
+          "instrument": "tone",
+          "tick": 166957,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 255000,
+          "instrument": "tone",
+          "tick": 250435,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 247000,
+          "instrument": "tone",
+          "tick": 333914,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 309000,
+          "instrument": "tone",
+          "tick": 396522,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 277000,
+          "instrument": "tone",
+          "tick": 417392,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 398000,
+          "instrument": "tone",
+          "tick": 459131,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 333000,
+          "instrument": "tone",
+          "tick": 480000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 266000,
+          "instrument": "tone",
+          "tick": 709566,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 309000,
+          "instrument": "tone",
+          "tick": 751305,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 242000,
+          "instrument": "tone",
+          "tick": 793044,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 466000,
+          "instrument": "tone",
+          "tick": 876522,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 286000,
+          "instrument": "tone",
+          "tick": 918261,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 440000,
+          "instrument": "tone",
+          "tick": 960000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 277000,
+          "instrument": "tone_middle",
+          "tick": 1001740,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 315000,
+          "instrument": "tone_middle",
+          "tick": 1335653,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 218000,
+          "instrument": "tone_middle",
+          "tick": 1669566,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 221000,
+          "instrument": "tone_middle",
+          "tick": 2003479,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2337392,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2358261,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2379131,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2400000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2420870,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2441740,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2462609,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2483479,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2504348,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2525218,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2546087,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2566957,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2587827,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2608696,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 340000,
+          "instrument": "tone_middle",
+          "tick": 2629566,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 285000,
+          "instrument": "tone_middle",
+          "tick": 2650435,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 373000,
+          "instrument": "tone_middle",
+          "tick": 2671305,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 395000,
+          "instrument": "tone_middle",
+          "tick": 3005218,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 288000,
+          "instrument": "tone_middle",
+          "tick": 3339131,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 304000,
+          "instrument": "tone_middle",
+          "tick": 3506087,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 288000,
+          "instrument": "tone_middle",
+          "tick": 3673044,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 325000,
+          "instrument": "tone_middle",
+          "tick": 3840000,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 304000,
+          "instrument": "tone_middle",
+          "tick": 4006957,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 416000,
+          "instrument": "tone_middle",
+          "tick": 4173914,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 389000,
+          "instrument": "tone_middle",
+          "tick": 4340870,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 288000,
+          "instrument": "tone_middle",
+          "tick": 4507827,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 416000,
+          "instrument": "tone_middle",
+          "tick": 4612174,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 456000,
+          "instrument": "tone_middle",
+          "tick": 4653914,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 312000,
+          "instrument": "tone_middle",
+          "tick": 4674783,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 381000,
+          "instrument": "tone_middle",
+          "tick": 4758261,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 298000,
+          "instrument": "tone_middle",
+          "tick": 4841740,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 309000,
+          "instrument": "tone_middle",
+          "tick": 5008696,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 342000,
+          "instrument": "tone_middle",
+          "tick": 5175653,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 346000,
+          "instrument": "tone_middle",
+          "tick": 5342609,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 319000,
+          "instrument": "tone_middle",
+          "tick": 5509566,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 407000,
+          "instrument": "tone_middle",
+          "tick": 5676522,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 372000,
+          "instrument": "tone_middle",
+          "tick": 5843479,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 453000,
+          "instrument": "tone_middle",
+          "tick": 5968696,
+          "velocity": 0.3
+        }
+      ]
+    }
+  ],
+  "version": 2
+}

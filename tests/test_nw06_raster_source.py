@@ -181,3 +181,34 @@ def test_real_studio_edit_save_reopen_restores_native_source_identity(tmp_path,m
             assert session.semantic_digest_canonical and session.semantic_digest==initial
         rejected=session.set_parameter("box","scale",["1e-40","-.5","-.7"])
         assert not rejected.valid and session.semantic_digest==initial
+
+
+def test_multipart_source_height_aliases_and_clock_anchors():
+    sys.path.insert(0,str(ROOT/"tools/ci"))
+    import theta_raster_reference as reference
+    import nw06_multipart_surface as surfaces
+    import math
+    scene=raster.read(compiler.load_graph(ROOT/"samples/theta/wormhole.nwgraph"))
+    assert scene.band_counts==(2056,6132)
+    assert scene.instances["count"]==26
+    height=reference.source_height()
+    assert [height[i] for i in [0,1,27,51,512,1023]]==[31523,31351,13291,1358,31523,31630]
+    uv=[-32.000004,-32.,-31.999998,31.999998,32.,32.000004]
+    assert [reference.periodic(u,1024) for u in uv]==[67108608,0,128,67108736,0,256]
+    assert [reference.sampled_height(u) for u in uv]==[31522,31523,31521,31522,31523,31521]
+    assert reference.center()==pytest.approx((-103.21747008,-.01333160,0),abs=2e-6)
+    assert reference.vertex(0,0)==reference.vertex(0,8)
+    assert reference.vertex(0,3)[2]==reference.vertex(1,2055)[2]==1769
+    assert reference.vertex(1,128)[0]==pytest.approx((-21.838235,104.921765,-.005),abs=2e-5)
+    assert reference.instance(25)==pytest.approx((-.029361,.090364,13.617976),abs=2e-5)
+    for keys in (scene.instances["phase"],scene.camera["phase"],*(l["gain"] for l in scene.layers)):
+        for t, val in keys:
+            assert reference.phase(keys,t)==val
+            assert abs(reference.phase(keys,t-1)-val)<.0001 and abs(reference.phase(keys,t+1)-val)<.0001
+    assert reference.phase(scene.instances["phase"],333914)==0
+    assert scene.instances["scale_keys"][0]==(0,0)
+    assert scene.layers[0]["gain"]==((396522,0),(459131,1),(751305,1),(834783,0))
+    assert scene.layers[1]["gain"]==((333914,0),(417392,1),(709566,1),(793044,0))
+    _,amp,freq,off=scene.motion
+    assert amp*math.sin(2*math.pi*(freq*18+off))>0>amp*math.sin(2*math.pi*(freq*20+off))
+    assert surfaces.output(scene).count("color=saturate(")==2

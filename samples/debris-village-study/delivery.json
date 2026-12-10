@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "children": [
+    "breakout-wall.nwgraph",
+    "breakout.nwgraph",
+    "facade.nwgraph",
+    "fade-black.nwgraph",
+    "greet-02.nwgraph",
+    "greet-03.nwgraph",
+    "greet-04.nwgraph",
+    "greet-06.nwgraph",
+    "greet-lines-04.nwgraph",
+    "hund-breakout.nwgraph",
+    "hund-lookout.nwgraph",
+    "hund-street.nwgraph",
+    "parking-01.nwgraph",
+    "release.nwgraph",
+    "rise.nwgraph",
+    "stairs.nwgraph",
+    "red-house-fragments.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1"
+  ],
+  "evidence": [],
+  "score": {
+    "source": "silent-clock.song.json",
+    "sha256": "e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441"
+  }
+}

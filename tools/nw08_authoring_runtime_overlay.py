@@ -254,6 +254,57 @@ void D3D12ImmediateMessageCallback(
 """,
         "authoring DRED before device creation")
     cpp = replace_once(cpp,
+        r"""        if (SUCCEEDED(device->QueryInterface(
+                IID_PPV_ARGS(&platform_->info_queue1))) &&
+            platform_->info_queue1 != nullptr) {
+            const HRESULT callback_hr =
+                platform_->info_queue1->RegisterMessageCallback(
+                    D3D12ImmediateMessageCallback,
+                    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+                    &platform_->info_queue_callback_cookie);
+            if (FAILED(callback_hr)) {
+                platform_->info_queue_callback_cookie = 0u;
+                platform_->info_queue1->Release();
+                platform_->info_queue1 = nullptr;
+            }
+        }
+    }
+#endif
+
+    QueriedAdapterCapabilities queried{};""",
+        r"""#if NW_STUDIO_NATIVE_OBSERVATION
+        bool native_validation_callback = false;
+#endif
+        if (SUCCEEDED(device->QueryInterface(
+                IID_PPV_ARGS(&platform_->info_queue1))) &&
+            platform_->info_queue1 != nullptr) {
+            const HRESULT callback_hr =
+                platform_->info_queue1->RegisterMessageCallback(
+                    D3D12ImmediateMessageCallback,
+                    D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+                    &platform_->info_queue_callback_cookie);
+#if NW_STUDIO_NATIVE_OBSERVATION
+            native_validation_callback = SUCCEEDED(callback_hr);
+#endif
+            if (FAILED(callback_hr)) {
+                platform_->info_queue_callback_cookie = 0u;
+                platform_->info_queue1->Release();
+                platform_->info_queue1 = nullptr;
+            }
+        }
+#if NW_STUDIO_NATIVE_OBSERVATION
+        if (config_.observe_native_failure) {
+            std::fprintf(stderr, "NW_NATIVE_VALIDATION=enabled:1 callback:%u\n",
+                         native_validation_callback ? 1u : 0u);
+            std::fflush(stderr);
+        }
+#endif
+    }
+#endif
+
+    QueriedAdapterCapabilities queried{};""",
+        "authoring validation callback observation")
+    cpp = replace_once(cpp,
         r"""    };
 
     if (CheckDeviceRemoved("renderAtTick")) {
@@ -918,7 +969,6 @@ std::string AuthoringInitDispatchSignature(
     std::uint32_t groups_x, std::uint32_t groups_y, std::uint32_t groups_z,
     std::uint32_t shader_id, std::uint32_t root_signature_id,
     const std::uint32_t* constants, std::uint32_t constant_count,
-    const std::vector<std::uint32_t>& bound_resources,
     const std::string& binding_signature) {
     std::string signature;
     AuthoringAppendU32(&signature, groups_x);
@@ -930,14 +980,8 @@ std::string AuthoringInitDispatchSignature(
     for (std::uint32_t index = 0u; index < constant_count; ++index) {
         AuthoringAppendU32(&signature, constants[index]);
     }
-    AuthoringAppendU32(&signature,
-                       static_cast<std::uint32_t>(bound_resources.size()));
-    for (const std::uint32_t resource_id : bound_resources) {
-        AuthoringAppendU32(&signature, resource_id);
-    }
-    // Descriptor-table root slots/heap names/resource ids and root-constant
-    // binding identity are part of the dispatch's actual bound state even
-    // when the resource-id list alone is unchanged.
+    // The ordered binding signature includes each root slot, heap name,
+    // resource id and read/write usage, plus root-constant bindings.
     AuthoringAppendU32(
         &signature, static_cast<std::uint32_t>(binding_signature.size()));
     signature.append(binding_signature);
@@ -1065,11 +1109,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
     )
     cpp = replace_once(
         cpp,
-        r"""            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+        r"""            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #endif""",
-        r"""            init_tables.emplace_back(instruction.operands[0].u32, handle);
-            init_bound_resources.push_back(resource_id);
+        r"""            init_tables.emplace_back(parameter, handle);
+            init_bound_resources.emplace_back(resource_id, usage_state);
 #if NW08_AUTHORING_RUNTIME
             AuthoringAppendU32(&init_binding_signature,
                                instruction.operands[0].u32);
@@ -1079,6 +1123,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     instruction.operands[1].string_value.size()));
             init_binding_signature.append(instruction.operands[1].string_value);
             AuthoringAppendU32(&init_binding_signature, resource_id);
+            AuthoringAppendU32(&init_binding_signature, static_cast<std::uint32_t>(usage_state));
 #endif
 #endif""",
         "authoring init table-signature binding",
@@ -1109,11 +1154,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     instruction.operands[1].u32,
                     instruction.operands[2].u32, dispatch_shader_id,
                     init_root_signature_id, init_constants.data(),
-                    init_constant_count, init_bound_resources,
-                    init_binding_signature);
+                    init_constant_count, init_binding_signature);
             bool authoring_resources_clean = true;
-            for (const std::uint32_t bound_resource_id :
-                 init_bound_resources) {
+            for (const auto& bound : init_bound_resources) {
+                const std::uint32_t bound_resource_id = bound.first;
                 if (std::find(authoring_dirty_resource_ids_.begin(),
                               authoring_dirty_resource_ids_.end(),
                               bound_resource_id) !=
@@ -1137,7 +1181,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     authoring_init_dispatch_signatures_.size() &&
                 authoring_init_dispatch_signatures_[authoring_dispatch_index] ==
                     dispatch_signature;
-            if (authoring_reload_in_progress_ &&
+            // Multipart image stages reuse the same scratch UAVs for successive
+            // recipes. A retained resource contains its final contents, not the
+            // intermediate contents at this dispatch. Replay the entire v2 INIT
+            // bank on an explicit reload, even when some pipelines were retained.
+            const bool multipart_init = init_root_record != nullptr &&
+                init_root_record->convention == "compute.nw06.raster_init.v2";
+            // Retained INIT interleaves graphics writes with compute. Its
+            // packed work and image data are one initialization dependency
+            // chain, so a hot reload always replays that chain in order.
+            const bool authoring_retained_dispatch = init_root_record != nullptr &&
+                init_root_record->family == package::kRetainedInit;
+            if (authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {
                 // Dependency-based native invalidation: identical dispatch
@@ -1175,13 +1230,11 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                 authoring_init_dispatch_signatures_.push_back(
                     dispatch_signature);
             }
-            // The package instruction stream does not distinguish SRV/UAV
-            // roles.  Conservatively treat every bound resource as rewritten so
-            // any dispatch that consumes a resource touched by this pass is
-            // invalidated too.  Independent passes keep their signatures and
-            // resource ids clean and are skipped.
-            for (const std::uint32_t bound_resource_id :
-                 init_bound_resources) {
+            // All bound resources participate in the dispatch dependency
+            // check. Only UAVs may have been rewritten by this dispatch.
+            for (const auto& bound : init_bound_resources) {
+                if (bound.second != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) continue;
+                const std::uint32_t bound_resource_id = bound.first;
                 if (std::find(authoring_dirty_resource_ids_.begin(),
                               authoring_dirty_resource_ids_.end(),
                               bound_resource_id) ==

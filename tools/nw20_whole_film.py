@@ -28,6 +28,7 @@ ROOT=Path(__file__).resolve().parents[1]
 FAMILY=compiler.PASS_FAMILY
 WIDTH,HEIGHT=1920,1080
 RENDER_PROFILES={"1080p":(WIDTH,HEIGHT),"1440p":(2560,1440),"2160p":(3840,2160)}
+OBSERVER_EXTENT=(160,90)
 OUTPUT,PREPARED,ATLAS=2,7,8
 BINDINGS=(
     nwp.RootBinding("params","cbv",0,0,0),
@@ -89,6 +90,14 @@ def require(condition,message):
         raise ValueError(message)
 
 
+def _require_observer(film, extent):
+    require(extent==OBSERVER_EXTENT==(film.width,film.height) and len(film.clips)==1
+            and not film.titles and film.credit is None
+            and film.clips[0].start==film.clips[0].local_start==0
+            and film.clips[0].end==film.end==film.score_end,
+            "expected one untitled 160x90 observer cue starting at zero")
+
+
 def credit_mask(text):
     require(bool(text.strip()) and all(letter in GLYPHS for letter in text),
             "the centered coda font supports letters, digits, spaces, and .-:!")
@@ -108,10 +117,13 @@ def credit_mask(text):
     return ((WIDTH-width)//2,(HEIGHT-height)//2,width,height),bytes(mask)
 
 
-def overlay_atlas(film, render_extent=(WIDTH,HEIGHT)):
+def overlay_atlas(film, render_extent=(WIDTH,HEIGHT), *, observer=False):
     from nw20_composition import title_output_pixels
 
-    require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+    if observer:
+        _require_observer(film,render_extent)
+    else:
+        require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
     rows=[(t.start,t.end,t.fade_in,t.fade_out,*title_output_pixels(t,render_extent)) for t in film.titles]
     if film.credit is not None:
         require(render_extent==(WIDTH,HEIGHT),"expanded whole-film output requires the source outro, not a legacy coda")
@@ -171,7 +183,8 @@ def param(id_,name,type_,data,phase="initialization"):
 
 
 def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
-                  near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_scene=False):
+                  near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_scene=False,
+                  observer=False):
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
     child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
@@ -181,7 +194,7 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
             and nw13_film.history.read_feedback(child) is None,
             f"composition requires an ordinary stateless film input: {clip.label}")
     film_root=shader_roots[0]
-    profile_extent=None if render_extent==(WIDTH,HEIGHT) else render_extent
+    profile_extent=None if observer or render_extent==(WIDTH,HEIGHT) else render_extent
     film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_scene=portable_scene)
     _,recipes,bounds,scene,settings,particles=film
     require(extent.extent==render_extent and extent.profile=="production-v1",
@@ -240,8 +253,9 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
     return data,scratch,shaders,frame
 
 
-def overlay_shader(render_extent=(WIDTH,HEIGHT)):
-    require(render_extent in RENDER_PROFILES.values(),"unsupported title-compositor raster")
+def overlay_shader(render_extent=(WIDTH,HEIGHT), *, observer=False):
+    require(render_extent==OBSERVER_EXTENT if observer else render_extent in RENDER_PROFILES.values(),
+            "unsupported title-compositor raster")
     source=(ROOT/"shaders/nw13/film_composition.hlsl").read_text(encoding="utf-8")
     if render_extent!=(WIDTH,HEIGHT):
         # The legacy source (and therefore the Full HD fingerprint) stays
@@ -266,8 +280,8 @@ def uses_reference_lowering(document):
                  or reference_delivery(document))
 
 
-def linked_overlay(film, extent, reference):
-    overlay = overlay_shader(extent)
+def linked_overlay(film, extent, reference, *, observer=False):
+    overlay = overlay_shader(extent,observer=observer)
     if not reference or len(film.titles) > 100:
         # Keep the qualified reference shader byte-identical. The general
         # compositor bounds the table against its actual SRV instead.
@@ -278,6 +292,8 @@ def linked_overlay(film, extent, reference):
 
 def raster_inputs(film):
     """Select the closed raster alternative from parsed child operators."""
+    from nw06_export import RENDER_OPERATORS
+
     selected = {}
     documents = {}
     for i, clip in enumerate(film.clips):
@@ -286,7 +302,7 @@ def raster_inputs(film):
             require(child is not None and not issues, f"unusable linked clip: {clip.label}")
             documents[clip.graph] = child
         child = documents[clip.graph]
-        if any(node.operator_id == "nw.render.raster_passes" for node in child.nodes.values()):
+        if any(node.operator_id in RENDER_OPERATORS for node in child.nodes.values()):
             selected[i] = child
     return selected
 
@@ -312,19 +328,22 @@ def shader_root_ids(initialization):
     return result
 
 
-def lower_program(document,film,atlas,render_extent):
+def lower_program(document,film,atlas,render_extent,*,observer=False):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
     raster = raster_inputs(film)
     if raster:
+        require(not observer, "stock observer requires one SDF scene")
         require(render_extent == (WIDTH, HEIGHT),
                 "linked raster films require the 1920x1080 render profile")
         return _lower_raster_program(document,film,atlas,render_extent,raster)
-    return _lower_sdf_program(document,film,atlas,render_extent)
+    return _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
 
 
 def _lower_raster_program(document,film,atlas,render_extent,raster):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
-    import nw06_raster
+    from nw06_export import raster_backend
+    import nwp_retained
+    import nwp_raster_multipart as multipart
 
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
@@ -359,7 +378,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             continue
         key=(clip.graph,render_extent)
         if key not in banks:
-            leaf=nw06_raster.lower_program(raster[ordinal])
+            child=raster[ordinal]
+            leaf=raster_backend(child).lower_program(child)
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
                     and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
                     "linked raster leaf must use the shared first time parameter without a scalar bank")
@@ -380,8 +400,19 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             shader_ids={s.shader_id:len(generated)+i+1 for i,s in enumerate(leaf.shaders)}
             generated.extend(replace(s.generated,specialization_id=f"cue_{ordinal:02d}.{s.generated.specialization_id}")
                              for s in leaf.shaders)
+            parameter_ids={leaf.parameters[0].parameter_id:1}
+            for parameter in leaf.parameters[1:]:
+                if parameter.type == multipart.TYPE:
+                    wire = multipart
+                elif parameter.type == nwp_retained.TYPE:
+                    wire = nwp_retained
+                else:
+                    continue
+                table_id,payload=wire.relocate(parameter.value,resource_ids,root_ids,shader_ids)
+                parameter_ids[parameter.parameter_id]=table_id
+                parameters.append(replace(parameter,parameter_id=table_id,name=f"{wire.PREFIX}{table_id}",value=payload))
             maps={"resource_ref":resource_ids,"root_signature_ref":root_ids,"shader_ref":shader_ids,
-                  "parameter_ref":{leaf.parameters[0].parameter_id:1}}
+                  "parameter_ref":parameter_ids}
             def relocate(op):
                 args=[]
                 for arg in op.operands:
@@ -425,8 +456,10 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 
-def _lower_sdf_program(document,film,atlas,render_extent):
+def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
     """Deterministic ordinary scene and frame lowering, without invoking DXC."""
+    if observer:
+        require(atlas==overlay_atlas(film,render_extent,observer=True),"observer requires its empty CFA1 atlas")
     width,height=render_extent
     # Match the existing reference promotion and ordinary portable scene policy.
     reference=uses_reference_lowering(document)
@@ -451,14 +484,15 @@ def _lower_sdf_program(document,film,atlas,render_extent):
         # preserve the already qualified reference's native scene bytes.
         data,scratch,shaders,frame=scene_program(
             clip,i,resource,len(generated)+1,render_extent,partition_stack=reference,
-            near_first=reference,height_cache=reference,pre_height_cache=reference,portable_scene=not reference)
+            near_first=reference,height_cache=reference,pre_height_cache=reference,portable_scene=not reference,
+            observer=observer)
         resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
         parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
         maximum=max(maximum,scratch)
         generated.extend(shaders)
         blocks.append(frame)
     resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
-    overlay = linked_overlay(film,render_extent,reference)
+    overlay = linked_overlay(film,render_extent,reference,observer=observer)
     generated.append(overlay)
 
     selected=nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
@@ -480,10 +514,14 @@ def _lower_sdf_program(document,film,atlas,render_extent):
 
 
 def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
-                  render_extent=(WIDTH,HEIGHT),stats=None):
-    require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
+                  render_extent=(WIDTH,HEIGHT),stats=None,observer=False):
+    if observer:
+        _require_observer(film,render_extent)
+    else:
+        require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
     width,height=render_extent
-    resources,parameters,init,frame,selected,generated,maximum=lower_program(document,film,atlas,render_extent)
+    resources,parameters,init,frame,selected,generated,maximum=lower_program(
+        document,film,atlas,render_extent,observer=observer)
     roots=program_roots(selected)
     root_ids=shader_root_ids(init)
     binary=compiler.resolve_dxc(dxc)

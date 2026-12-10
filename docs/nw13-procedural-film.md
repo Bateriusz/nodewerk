@@ -549,3 +549,107 @@ Existing objects without these controls and existing optional paths
 do not enable new rendering behavior. See the [editable qualification
 fixture](../fixtures/release-samples/solid-surface/) and [independent
 archive verification](ci/editable-release-samples.md).
+
+## Optional rounded rectangle course arrays
+
+`solid_surface` version 3 adds `rounded_rect_array` to the existing postlight
+course. It uses the same editable material binding, static local coordinates,
+Common renderer, ordinary exporter and package ABI. Version 1/2 documents keep
+their existing accepted inputs and generated programs. A version 3 document
+must contain a reachable new course; other bound materials may retain the
+legacy color, bump and quartic postlight fields.
+
+The following is a complete postlight recipe. The course has no `stagger`
+member: the explicit column and row steps determine its ordered copies.
+The wash retains the legacy quartic field.
+
+```json
+{
+  "ground": [0.25, 0.25, 0.25],
+  "course": {
+    "axes": [[-0.88, 0, 0], [0, -1.32, 0]],
+    "phase": [0, 0],
+    "low": [0.12, 0.12, 0.12],
+    "high": [1, 1, 1],
+    "pattern": "rounded_rect_array",
+    "flat_half": [0.22499997913837433, 0.14300000667572021],
+    "inverse_edge": [40.00001525878906, 40.00001525878906],
+    "columns": 2,
+    "rows": 3,
+    "column_step": [0.5, 0],
+    "row_step": [-0.3374999761581421, -0.33399999141693115]
+  },
+  "wash": {
+    "axes": [[-0.21, 0, 0], [0, -0.12, 0]],
+    "phase": [0, 0],
+    "low": [1, 1, 1],
+    "high": [1, 1, 1]
+  }
+}
+```
+
+Put this recipe in a material's `postlight` member and set the containing
+`solid_surface.version` to 3. Every floating control is converted directly
+from its authored decimal to binary32. Nonfinite values, nonzero underflow,
+duplicate or unknown members, mixed course keys and unused bindings reject.
+Counts must use positive JSON integer spellings: `2.0`, `2e0` and booleans
+are rejected. There is no separate per-demo copy-count limit.
+
+Each flat half-size is in [0,.5), each inverse edge is positive normal
+binary32, and exact rational admission requires
+`flat_half + 1/inverse_edge <= .5` on each axis. This makes the patch vanish
+continuously at periodic cell boundaries. Both step vectors are in [-1,1].
+For each copy index, lowering computes exact rational `index*step mod 1`,
+rounds once to nearest-even binary32, flushes subnormal output and folds a
+rounded 1 back to 0. CPU and Common consume those same bit constants.
+
+After the existing local projection, evaluate the wrapped base coordinate,
+then add row and column offsets in that order, with a binary32 rounding after
+each addition and explicit floor/subtract wrapping. The clamped axis distance
+is `clamp(max(abs(q-.5)-flat_half,0)*inverse_edge,0,1)`. A patch has weight
+`clamp(1-(ax*ax+ay*ay),0,1)`. Accumulate columns left to right with saturation
+after every addition, then accumulate rows top to bottom the same way. Mix
+the existing course endpoints with this weight. Wash, ground and the final
+`2*clamp((4*ground*course)*wash,0,1)` composition are unchanged. This field
+does not supply a rounded-array derivative or normal map.
+
+The compiler reserves `32*rows*columns + 4*rows + 8` additional work units
+per selected shaded hit above existing material work. It checks the real
+per-pixel sample budget and reports total work across scene passes and halo
+samples. Before enumerating offsets it also calculates the exact expanded
+template size using fixed-width bit literals and scoped identifiers. The
+complete ordinary shader is checked before array emission, and final source
+and compiled blob limits remain in force. Raising a work budget cannot bypass
+the existing 8 MiB shader/blob limit.
+
+### Numeric claim and diagnostics
+
+Every projected coordinate still requires a conditional phase bound below
+1/256; existing finite inverse, direct-light and post-effect proofs remain
+required. The new shape reports its own conservative factor bound instead of
+using the quartic derivative estimate. With `U=2^-24`, `Z=2^-126`,
+`n=rows*columns`, inverse edges `ix,iy` and phase errors `eu,ev`, the bound is:
+
+```
+Epatch = 2*ix*(eu+16*U+4*Z) + 2*iy*(ev+16*U+4*Z) + 64*U+16*Z
+Ecourse = min(1,n*Epatch + 4*(n+rows)*(U+Z))
+```
+
+The existing RGB endpoint/wash/product bound then propagates this course
+error through actual contrast and ground. Both factors lie in [0,2], so the
+reported factor bound can be capped at 2. Diagnostics expose exact rational
+fractions and upward-rounded decimal bounds for each receiver and consumer
+under `solid_surface_rounded_rect_bounds`.
+
+The [approved R2 criterion](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7583517003)
+uses a finite reported factor bound for the new shape. Every legacy quartic
+row retains the existing 1/255 factor cutoff, including in a mixed version 3
+document. A bound compares material arithmetic with that consumer's exact
+selected ray and canonical source. It does not certify geometric hit
+agreement, whole-frame CPU/native parity, antialiasing or source-demo fidelity.
+Native and actual image controls remain separate evidence.
+
+The first product consumer is the north wall in
+[`samples/nw45-stairwell`](../samples/nw45-stairwell/). Its decoded source
+shape is an adaptation of GlowRectOld and ordered TransformMul copies;
+original bitmap quantization/filtering, color detail and bump remain open.
