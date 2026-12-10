@@ -256,11 +256,15 @@ def inspect(full_zip, reader_zip):
                 nw.need(files[f"room-original-{name}.nwgraph"] == body, "wrong original " + name)
     # Each full room is a one-input transform. The pinned checkout can also
     # substantiate the after derivation, but does not replace a missing Git object.
-    for name, body in (("before", before), ("after", after if after is not None else checkout)):
+    # Both byte sources were independently checked against the pinned after
+    # digest above. A checkout-only operand can veto a conflicting derivation;
+    # it cannot clear an unavailable Git object or authorize the native replay.
+    after_operand = after if after is not None else checkout
+    for name, body in (("before", before), ("after", after_operand)):
         if body is not None:
             gaps.read("portable room derivation: " + name, check_room, name, body, loaded)
-    if before is not None and after is not None:
-        derived = gaps.read("paired swatch derivation", paired_swatches, before, after)
+    if before is not None and after_operand is not None:
+        derived = gaps.read("paired swatch derivation", paired_swatches, before, after_operand)
         if derived is not None:
             compare_swatches(loaded, *derived)
     if HISTORY.role in loaded and STOCK.role in loaded:

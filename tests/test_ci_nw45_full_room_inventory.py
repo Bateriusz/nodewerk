@@ -275,3 +275,59 @@ def test_room_must_match_its_own_archived_full_graph(role):
     full[f"{arm}/{arm}.nwgraph"] += b"\n"
     with pytest.raises(ValueError, match=arm + ": wrong full derived graph"):
         inv.check_room(role, source, {inv.HISTORY.role: (full, {})})
+
+
+@pytest.mark.parametrize("before_git", [False, True])
+@pytest.mark.parametrize("after_git", [False, True])
+@pytest.mark.parametrize("after_checkout", [False, True])
+@pytest.mark.parametrize("swatch_drift", [False, True])
+def test_paired_swatch_veto_operand_matrix(inert_reader, tmp_path, capsys, monkeypatch,
+                                          before_git, after_git, after_checkout, swatch_drift):
+    revision, stock = inert_reader
+    git_read, ordinary, pair = inv.git_read, inv.ordinary_bytes, inv.paired_swatches
+    def git(root, *args):
+        if ((args == ("cat-file", "blob", inv.nw.BEFORE_BLOB) and not before_git) or
+                (args == ("show", revision + ":" + inv.nw.SOURCE) and not after_git)):
+            raise FileNotFoundError()
+        return git_read(root, *args)
+    def read(path):
+        if path == ROOT/inv.nw.SOURCE and not after_checkout:
+            raise FileNotFoundError()
+        return ordinary(path)
+    called = []
+    def derive(before, after):
+        called.append(True)
+        assert [inv.nw.digest(x) for x in (before, after)] == [
+            inv.nw.ISOLATED_ORIGINAL[k] for k in ("before", "after")]
+        control, rows = pair(before, after)
+        return control + (b"\n" if swatch_drift else b""), rows
+    monkeypatch.setattr(inv, "git_read", git)
+    monkeypatch.setattr(inv, "ordinary_bytes", read)
+    monkeypatch.setattr(inv, "paired_swatches", derive)
+    only_git(monkeypatch, revision)
+    available = before_git and (after_git or after_checkout)
+    invalid = available and swatch_drift
+    assert inv.main(["--full-archive", str(tmp_path/"absent"), "--reader-archive", str(stock)]) == (1 if invalid else 2)
+    row = json.loads(capsys.readouterr().out)
+    assert called == ([True] if available else [])
+    if invalid:
+        assert row == {"status": "INVALID", "reason": "wrong swatch or intervals"}
+    else:
+        assert row["status"] == "UNAVAILABLE"
+        for existing, gap in ((before_git, "original before Git blob"), (after_git, "original after Git blob"),
+                              (after_checkout, "editable room checkout")):
+            assert (gap in row["unavailable"]) == (not existing)
+
+
+def test_changed_after_checkout_is_not_a_paired_veto_operand(inert_reader, tmp_path, capsys, monkeypatch):
+    revision, stock = inert_reader
+    git_read, ordinary = inv.git_read, inv.ordinary_bytes
+    def git(root, *args):
+        if args == ("show", revision + ":" + inv.nw.SOURCE):
+            raise FileNotFoundError()
+        return git_read(root, *args)
+    monkeypatch.setattr(inv, "git_read", git)
+    monkeypatch.setattr(inv, "ordinary_bytes", lambda path: b"untrusted" if path == ROOT/inv.nw.SOURCE else ordinary(path))
+    monkeypatch.setattr(inv, "paired_swatches", lambda *_: pytest.fail("untrusted checkout used"))
+    assert inv.main(["--reader-archive", str(stock), "--full-archive", str(tmp_path/"absent")]) == 1
+    assert json.loads(capsys.readouterr().out) == {"status": "INVALID", "reason": "unexpected original after"}
