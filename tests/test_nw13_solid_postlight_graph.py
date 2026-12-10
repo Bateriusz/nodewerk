@@ -645,10 +645,10 @@ def _check_required_joint_precedes_layered(tmp_path,monkeypatch,capsys):
                                        "process":{"arm":"ordinary-sequence","exit_code":51},
                                        "observation":native._blank_observation(native.sha(raw),"unavailable")},{})
             if error is None:
-                delivery.run("verify",plan,ROOT,out)
+                delivery.run("verify",plan,ROOT,out,layered_native=True)
             else:
                 with pytest.raises(error,match=reason):
-                    delivery.run("verify",plan,ROOT,out)
+                    delivery.run("verify",plan,ROOT,out,layered_native=True)
             order=[*sorted(slugs),"joint native"]
             if case=="strict replay failure":
                 order+=["layered replay"]
@@ -659,6 +659,148 @@ def _check_required_joint_precedes_layered(tmp_path,monkeypatch,capsys):
             assert ('"outcome": "no-go"' in stdout)==(case in {"typed no-go","typed stock exit","observed stock exit"})
             if case=="typed stock exit":
                 assert '"process": {"arm": "twin-sequence", "exit_code": 42}' in stdout
+
+
+def test_layered_native_request_preserves_default_and_opt_in_dispatch(tmp_path,monkeypatch,capsys):
+    """Record dispatcher boundaries; these are not Windows execution receipts."""
+    from contextlib import nullcontext
+    import layered_material_native as native
+    import release_sample_delivery as delivery
+    import solid_surface_shader_verify as strict
+
+    rs=native.rs
+    slugs=(rs.JOINT_FIXTURE,rs.POSTLIGHT_FIXTURE,rs.SCREEN_LAYERS_FIXTURE)
+    plan={"release_samples":{slug:{} for slug in slugs}}
+    ident={"source":"1"*40,"qualified_merge":"1"*40}
+    cfg={"test_dispatch_config":True}
+    replay=SimpleNamespace(compile_count=0)
+    seen=[]
+    requested=False
+
+    def package(_root,sdk,slug,target,actual_ident,out,work,dxc):
+        assert actual_ident==ident and sdk==ROOT and target==plan["release_samples"][slug]
+        seen.append(("package",slug))
+        (out/(slug+"-fhd.zip")).write_bytes(b"ordinary dispatch placeholder")
+
+    def ordinary(_root,slug,_target,actual_ident,archive,work,config,*,replay=None):
+        assert actual_ident==ident and config==cfg and archive.name==slug+"-fhd.zip"
+        assert archive.read_bytes()==b"ordinary dispatch placeholder"
+        seen.append(("ordinary",slug,replay))
+        return ("verified ordinary",slug)
+
+    def freeze(*args,**kwargs):
+        seen.append(("joint freeze",))
+        if "verified" in kwargs:
+            assert kwargs["verified"]==("verified ordinary",rs.JOINT_FIXTURE)
+        return "frozen","raw","anchor"
+
+    def joint_produce(_root,sdk,actual_ident,config,out,work,freeze_input,*,dxc):
+        seen.append(("joint produce",))
+        assert freeze_input(work/"joint-freeze",sdk)==("frozen","raw","anchor")
+        (out/native.stock.PROOF_FILE).write_bytes(b"joint dispatch placeholder")
+
+    def layered_produce(_root,sdk,actual_ident,config,out,work,archive,freeze_input,*,dxc):
+        assert requested, "default build must not enter the layered collector"
+        seen.append(("layered produce",))
+        assert freeze_input(work/"layered-freeze")==("verified ordinary",rs.POSTLIGHT_FIXTURE)
+        (out/native.PROOF_FILE).write_bytes(b"layered dispatch placeholder")
+
+    def joint_verify(*args):
+        seen.append(("joint verify",))
+        return {"outcome":"passed"}
+
+    def layered_verify(*args):
+        assert requested, "default verification must not enter the layered verifier"
+        assert args[4]==("verified ordinary",rs.POSTLIGHT_FIXTURE) and args[-1] is replay
+        seen.append(("layered verify",))
+        return {"outcome":"no-go"}  # a requested failure is not a native PASS
+
+    dxc=tmp_path/"dispatch-only-dxc.exe";dxc.write_bytes(b"not executed")
+    with monkeypatch.context() as m:
+        # Replace this module's OS boundary, not the process-wide pathlib OS.
+        m.setattr(delivery,"os",SimpleNamespace(name="nt"))
+        m.setattr(delivery,"identity",lambda *args:ident)
+        m.setattr(delivery,"toolchain",lambda *args:cfg)
+        def git(_root,*args):
+            assert args==("rev-parse","HEAD")
+            return (ident["source"]+"\n").encode()
+        m.setattr(rs,"git",git)
+        m.setattr(delivery,"package_one",package)
+        m.setattr(delivery,"verify_one",ordinary)
+        m.setattr(delivery,"freeze_joint",freeze)
+        m.setattr(delivery,"stage_sources",lambda *args:None)
+        m.setattr(strict,"SolidSurfaceReplay",lambda:nullcontext(replay))
+        m.setattr(native.stock,"produce",joint_produce)
+        m.setattr(native.stock,"verify",joint_verify)
+        m.setattr(native,"produce",layered_produce)
+        m.setattr(native,"verify",layered_verify)
+
+        for requested in (False,True):
+            out=tmp_path/("requested" if requested else "ordinary")
+            seen.clear()
+            if requested:
+                delivery.run("build",plan,ROOT,out,dxc,layered_native=True)
+            else:
+                delivery.run("build",plan,ROOT,out,dxc)
+            assert seen[:len(slugs)]==[("package",slug) for slug in sorted(slugs)]
+            assert ("joint produce",) in seen
+            assert (("layered produce",) in seen)==requested
+            if requested:
+                assert seen.index(("joint produce",))<seen.index(("layered produce",))
+            assert {(row[1],row[2]) for row in seen if row[0]=="ordinary"}=={(slug,None) for slug in slugs}
+            assert (out/native.PROOF_FILE).exists()==requested
+            stdout=capsys.readouterr().out
+            assert ("Layered native qualification not requested; no native claim." in stdout)==(not requested)
+
+            (out/"ci-payload.json").write_text("{}")
+            seen.clear()
+            if requested:
+                delivery.run("verify",plan,ROOT,out,layered_native=True)
+            else:
+                delivery.run("verify",plan,ROOT,out)
+            assert seen[:len(slugs)]==[("ordinary",slug,replay) for slug in sorted(slugs)]
+            assert ("joint verify",) in seen
+            assert (("layered verify",) in seen)==requested
+            if requested:
+                assert seen.index(("joint verify",))<seen.index(("layered verify",))
+            stdout=capsys.readouterr().out
+            assert ("Layered native qualification not requested; no native claim." in stdout)==(not requested)
+            assert ('Layered Windows Common readback: {"outcome": "no-go"}' in stdout)==requested
+
+            # Requested envelopes cannot silently enter the default contract.
+            if not requested:
+                (out/native.PROOF_FILE).write_bytes(b"unexpected layered envelope")
+            seen.clear()
+            with pytest.raises(ValueError,match="wrong selected sample artifact inventory"):
+                delivery.run("verify",plan,ROOT,out)
+            assert seen==[]
+
+        seen.clear()
+        for command in ("build","verify"):
+            out=tmp_path/("not-selected-"+command)
+            with pytest.raises(ValueError,match="requires the selected layered-solid-material fixture"):
+                delivery.run(command,{"release_samples":{rs.JOINT_FIXTURE:{}}},ROOT,out,dxc,layered_native=True)
+            assert not out.exists()
+        with pytest.raises(ValueError,match="requires build or verify"):
+            delivery.run("preflight",plan,ROOT,tmp_path/"not-preflight",layered_native=True)
+        for wrong in (1,"yes",None):
+            with pytest.raises(ValueError,match="request must be boolean"):
+                delivery.run("build",plan,ROOT,tmp_path/"bad-request",dxc,layered_native=wrong)
+        assert seen==[]
+
+    # The public flag forwards one explicit request; ordinary callers retain
+    # the default. Actual selection/command validation is exercised above.
+    calls=[]
+    with monkeypatch.context() as m:
+        m.setenv("PLAN","{}")
+        m.setattr(delivery.rs,"load",lambda raw:plan)
+        m.setattr(delivery,"check",lambda actual:None)
+        m.setattr(delivery,"run",lambda command,actual,root,out,dxc,*,layered_native:
+                  calls.append((command,actual,layered_native)))
+        for options in ([],["--layered-native"]):
+            m.setattr(sys,"argv",["release_sample_delivery.py","verify","--out",str(tmp_path),*options])
+            delivery.main()
+    assert calls==[("verify",plan,False),("verify",plan,True)]
 
 
 def _check_shared_capture_deadline(tmp_path,monkeypatch):

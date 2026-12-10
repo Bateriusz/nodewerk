@@ -649,9 +649,14 @@ def toolchain(root,revision):
     need(set(setup)==set(rs.PINNED_SETUP_INPUTS),"pinned setup input missing")
     return {"cache_values":CONFIG,"toolchain_manifest_sha256":rs.sha(rs.git(root,"show",revision+":"+TOOLCHAIN.as_posix())),
             "setup_inputs":setup,"windows_powershell":"5.1"}
-def run(command,plan,root,output,dxc=None):
+def run(command,plan,root,output,dxc=None,*,layered_native=False):
+    need(type(layered_native) is bool,"layered native request must be boolean")
+    need(not layered_native or command in ("build","verify"),
+         "layered native qualification requires build or verify")
     need(not output.is_symlink(),"linked release output")
     ident=identity(plan,root); targets=plan["release_samples"]; rev=ident["source"]
+    need(not layered_native or rs.POSTLIGHT_FIXTURE in targets,
+         "layered native qualification requires the selected layered-solid-material fixture")
     cfg=toolchain(root,rev)
     need(cfg==toolchain(root,ident["qualified_merge"]),"PR head toolchain differs from tested checkout")
     if command=="build":
@@ -672,7 +677,7 @@ def run(command,plan,root,output,dxc=None):
                     joint.produce(root,sdk,ident,cfg,output,work,
                                   lambda p,shipping:freeze_joint(root,targets[slug],ident,archive,p,cfg,sdk=shipping),
                                   dxc=dxc)
-                if rs.POSTLIGHT_FIXTURE in targets:
+                if layered_native:
                     import layered_material_native as layered
                     slug=rs.POSTLIGHT_FIXTURE
                     archive=output/(slug+"-fhd.zip")
@@ -690,7 +695,7 @@ def run(command,plan,root,output,dxc=None):
             # must still complete ordinary verification before failing joint.
             proof_name=rs.JOINT_FIXTURE+"-native.zip"
             if (output/proof_name).exists():inventory.add(proof_name)
-        if rs.POSTLIGHT_FIXTURE in targets:
+        if layered_native:
             import layered_material_native as layered
             # A typed diagnostic no-go is distinct from ordinary release
             # verification; even a missing envelope is checked after peers.
@@ -711,7 +716,7 @@ def run(command,plan,root,output,dxc=None):
                     verified=verify_one(root,slug,target,ident,archive,Path(temp),cfg,replay=replay)
                     if slug==rs.JOINT_FIXTURE and command=="verify":
                         joint_input=(archive,verified)
-                    if slug==rs.POSTLIGHT_FIXTURE and command=="verify":
+                    if layered_native and slug==rs.POSTLIGHT_FIXTURE and command=="verify":
                         layered_input=verified
             # A malformed or unqualified new proof cannot suppress the
             # existing mandatory joint verdict after ordinary ZIP verification.
@@ -745,6 +750,8 @@ def run(command,plan,root,output,dxc=None):
         for slug,target in sorted(targets.items()):
             with tempfile.TemporaryDirectory(prefix="nw32-preflight-") as temp:
                 p=Path(temp)/"editable";stage_sources(root,target,p);preflight_sources(p,slug,target)
+    if rs.POSTLIGHT_FIXTURE in targets and not layered_native:
+        print("Layered native qualification not requested; no native claim.",flush=True)
     label="editable graph/score closure only; no native execution" if command=="preflight" else HOST
     print("Release sample "+command+": "+", ".join(sorted(targets))+"; "+label)
 def main():
@@ -759,6 +766,8 @@ def main():
         return
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("command",choices=["preflight","build","verify"])
     parser.add_argument("--out",type=Path,required=True);parser.add_argument("--dxc",type=Path)
+    parser.add_argument("--layered-native",action="store_true",
+                        help="explicitly request the selected layered-material native qualification (build/verify only)")
     args=parser.parse_args();plan=rs.load(os.environ["PLAN"]);check(plan)
-    run(args.command,plan,ROOT,args.out.resolve(),args.dxc)
+    run(args.command,plan,ROOT,args.out.resolve(),args.dxc,layered_native=args.layered_native)
 if __name__=="__main__":main()

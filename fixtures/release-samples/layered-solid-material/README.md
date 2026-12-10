@@ -73,9 +73,49 @@ equality control.
 
 The portable test checks actual lit stock box and CSG-shell receivers, their
 unchanged hits and pre-effects RGB, and the changed selected north response.
-It adds no room rendering to this synthetic fixture's native workload.
-Pinned ordinary export, actual compiled stock-branch compatibility, native
-depth/lifecycle evidence and near/far/grazing visual acceptance retain their
-independent meaning. The historical first stock native failure
-(`DeviceRemoved`, exit 51, tick 800 before readback/depth twin) remains a
-failure with unknown cause; conditional admission does not reclassify it.
+Real Studio model edits save and reopen the matched, course, wash, bump and
+candidate controls through the ordinary linked film path. The actual #120
+product still needs source-bound selected/unselected behavior, near/far/grazing
+room images, a short moving traverse and owner visual disposition on the
+named rendering path. These portable controls do not complete that product
+exit. They add no room rendering to this synthetic fixture's native workload.
+
+## Explicit native request and qualification scope
+
+The full v2 feature introduces selected shader and CPU behavior relative to
+main. Its current source/operator acceptance does **not claim native
+four-session RGB/depth qualification, physical native parity or performance**.
+The narrower R3 admission correction preserves the existing shader/renderer
+bytes; that compatibility finding is not prior native qualification of the
+full feature. The [adopted claim split and dispatch correction](https://github.com/Bateriusz/nodewerk/issues/133#issuecomment-7579348303)
+retain ordinary export, source/program/receiver authentication, conditional
+arithmetic and compiled compatibility checks.
+
+Ordinary release-sample `build` and `verify` do not infer a native request
+from selecting this fixture. They retain every selected ordinary archive,
+the existing source-selected shader/receiver replay on verification, and the
+mandatory joint-material proof when selected. The default route logs
+`Layered native qualification not requested; no native claim.` An unexpected
+layered native envelope fails the exact artifact inventory; it is not silently
+accepted as additional evidence.
+
+For a deliberate request of the existing synthetic qualification, pass
+`--layered-native` to `tools/ci/release_sample_delivery.py build` and to its
+separate `verify` invocation. The exact `layered-solid-material` fixture must
+be selected by the authenticated plan; the flag is invalid with `preflight`.
+No existing workflow enables the flag. Requested execution retains the
+existing collector, four fresh ordinary/depth sequence/fresh sessions,
+source/attempt/toolchain/reader identity, tolerances, arm bounds and shared
+deadline. Verification keeps ordinary archives and the mandatory joint proof
+ahead of the layered verdict. Missing, malformed or stale requested evidence
+still rejects; typed failure/no-go remains a failure observation and supplies
+no positive native qualification.
+
+The historical first stock native failure (`DeviceRemoved`, exit 51, tick
+800 before readback/depth twin) remains failed with unknown cause. It has not
+been retried to qualify this source correction. The synthetic raw-depth and
+exact native re-entry claims remain unqualified and may be requested when
+those precise claims are needed. They are not universal prerequisites for
+the actual #120 room image/motion witness. Opaque alpha is never native depth,
+and the separately qualified joint-material peer is not a same-artifact
+native PASS for this fixture.
