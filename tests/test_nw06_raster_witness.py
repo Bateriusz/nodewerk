@@ -107,3 +107,59 @@ def test_complete_verifier_rejects_missing_state_source_and_attribute_evidence(d
     changed=deepcopy(manifest);changed["cases"][0]["source_roles"][0]="0"*64
     altered=diagnostics.parent/"altered.json";altered.write_text(json.dumps(changed))
     with pytest.raises(ValueError,match="source roles"):witness.verify(altered,readbacks)
+
+
+def test_theta_diagnostic_measures_generated_vertices_bounds_instance_and_order():
+    import theta_raster_reference as expected
+    import theta_raster_witness as theta
+    data=bytearray(struct.pack("<4f",0,0,0,1)*theta.WIDTH*theta.HEIGHT)
+
+    def pixel(x,y,channels):
+        struct.pack_into("<4f",data,16*(theta.WIDTH*y+x),*(v/255 for v in channels),1)
+
+    def encode_fields(x,y,values):
+        for lane,value in enumerate(values):
+            code=round((value+512)*8192)
+            pixel(x+lane,y,tuple((code>>bits)&255 for bits in (0,8,16)))
+
+    for part,ids in enumerate(theta.GROUPS):
+        for j,index in enumerate(ids):
+            local,uv,_=expected.vertex(part,index)
+            cs,sn,z=expected.instance(25 if part else 0)
+            x,y,h=local
+            world=(cs*x-sn*y,sn*x+cs*y,(cs**2+sn**2)**.5*h+z)
+            encode_fields(8+32*(4*part+j),9,(*local,*uv,*world))
+    encode_fields(256,81,(-128,128,11.75,1,1,-128,128,11.75,*expected.center()))
+    for x,value in zip(theta.CHECK_X,(204,178,255)):
+        pixel(x,84,(value,)*3)
+    assert len(theta.readings(data)["vertices_and_instances"])==8
+    for x,y,value,reason in ((8,9,0,"generated vertex"),(256+8,81,0,"computed pair bounds"),
+                             (270,84,51,"no-write"),(271,84,255,"ordered RGB"),(272,84,178,"ordered RGB")):
+        offset=16*(theta.WIDTH*y+x)
+        original=data[offset:offset+16]
+        pixel(x,y,(value,)*3)
+        with pytest.raises(ValueError,match=reason):
+            theta.readings(data)
+        data[offset:offset+16]=original
+
+
+def test_theta_diagnostic_preserves_source_geometry_and_changes_only_declared_controls():
+    import theta_raster_witness as theta
+    path=ROOT/"samples/theta/wormhole.nwgraph"
+    original=compiler.load_graph(path)
+    diagnostic=theta.control_scene(original)
+    changed={key for key,node in original.nodes.items() if node.params!=diagnostic.nodes[key].params}
+    assert changed=={"neutral_theta","neutral_fr","checker","raster"}
+    for node in ("neutral_theta","neutral_fr","checker"):
+        recipe=json.loads(diagnostic.nodes[node].params["recipe"][0])
+        assert recipe["width"]==recipe["height"]==2
+    source=raster.read(original)
+    control=raster.read(diagnostic)
+    assert control.band_counts==source.band_counts==(2056,6132)
+    assert control.instances==source.instances and control.camera==source.camera
+    assert [row["blend"] for row in control.layers]==["add","reverse_subtract"]
+    shader=theta.output_probe(control)
+    assert shader.count("color=saturate(color+")==shader.count("color=saturate(color-")==2
+    ordinary,reversed_order=shader.split("else if(all(pixel==uint2(272,84)))")
+    assert ordinary.index("color=saturate(color+")<ordinary.index("color=saturate(color-")
+    assert reversed_order.index("color=saturate(color-")<reversed_order.index("color=saturate(color+")

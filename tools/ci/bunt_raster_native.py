@@ -156,9 +156,9 @@ def build_reader(repo, runtime, output, identity):
     return reader
 
 
-def scan_capture(path, *, source_tick=None):
+def scan_capture(path, *, source_tick=None, extent=(WIDTH, HEIGHT)):
     raw = Path(path).read_bytes()
-    need(len(raw) == FRAME_BYTES, "incomplete 64x48 RGBA32F capture")
+    need(len(raw) == extent[0] * extent[1] * 16, "incomplete RGBA32F capture")
     nonblack = 0
     maximum = 0.0
     for rgba in struct.iter_unpack("<4f", raw):
@@ -171,7 +171,7 @@ def scan_capture(path, *, source_tick=None):
         need(nonblack == 0 if source_tick in BLACK_TICKS else nonblack > 0,
              "source black/interior control differs at tick " + str(source_tick))
     return {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest(),
-            "bytes": len(raw), "pixels": WIDTH * HEIGHT, "nonblack_pixels": nonblack,
+            "bytes": len(raw), "pixels": extent[0] * extent[1], "nonblack_pixels": nonblack,
             "maximum_rgb": maximum}
 
 
@@ -190,13 +190,13 @@ def check_rendered(event, tick):
          "native frame stopped: " + json.dumps(event, sort_keys=True))
 
 
-def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False):
+def capture_session(reader, package, ticks, folder, receipt, deadline, *, source=False, extent=(WIDTH, HEIGHT), frame_budget=16):
     """Do not enqueue another frame until the current result/capture is valid."""
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
     stats_path = folder / "stats.json"
     argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
-            "--width", str(WIDTH), "--height", str(HEIGHT), "--stats-json", str(stats_path),
+            "--width", str(extent[0]), "--height", str(extent[1]), "--stats-json", str(stats_path),
             "--capture-dir", str(folder)]
     events, pending = [], queue.Queue()
     body = {"command": argv, "package_sha256": package_sha, "events": events, "captures": []}
@@ -214,11 +214,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         thread.start()
         def event():
             remaining = deadline - time.monotonic()
-            need(remaining > 0, "native sixteen-frame time budget exhausted")
+            need(remaining > 0, "native capture time budget exhausted")
             try:
                 line = pending.get(timeout=remaining)
             except queue.Empty as exc:
-                raise ValueError("native sixteen-frame time budget exhausted") from exc
+                raise ValueError("native capture time budget exhausted") from exc
             need(line is not None, "reader exited before the required event")
             row = json.loads(line)
             need(type(row) is dict, "invalid reader event")
@@ -232,11 +232,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions")
             for tick in ticks:
-                need(receipt["frames_submitted"] < 16, "native frame budget exceeded")
+                need(receipt["frames_submitted"] < frame_budget, "native frame budget exceeded")
                 send(f"render {tick}")
                 receipt["frames_submitted"] += 1
                 check_rendered(event(), tick)
-                measured = scan_capture(folder / f"tick_{tick}.rgba32f", source_tick=tick if source else None)
+                measured = scan_capture(folder / f"tick_{tick}.rgba32f", source_tick=tick if source else None, extent=extent)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
             send("quit")
@@ -248,7 +248,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             stats = json.loads(stats_path.read_bytes())
             need(stats.get("package_sha256") == package_sha and stats.get("fence_retired") is True and
                  stats.get("session_renders") == len(ticks) and stats.get("frames_rendered") == len(ticks) and
-                 (stats.get("width"), stats.get("height")) == (WIDTH, HEIGHT) and
+                 (stats.get("width"), stats.get("height")) == extent and
                  stats.get("post_initialization_allocation_violation") is False and
                  all(stats.get(k) == adapter[k] for k in ADAPTER_KEYS), "inconsistent reader statistics")
             body["stats_sha256"] = digest(stats_path)
