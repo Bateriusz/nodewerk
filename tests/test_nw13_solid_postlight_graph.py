@@ -250,6 +250,107 @@ def test_v2_real_room_uses_matched_clone_and_preserves_lit_stock_receivers(tmp_p
     assert "if (cosine<=0) continue;" in source
 
 
+def test_conditional_admission_does_not_prove_legacy_zero_normal_domain(tmp_path):
+    original,s,p=controls(mirror=False)
+    original=original.replace("param half_extents 1 1 0.25","param half_extents 1 1 0.0009765625")
+    original=original.replace("setting nw05_output_width 1920","setting nw05_output_width 1").replace("setting nw05_output_height 1080","setting nw05_output_height 1")
+    s["objects"]=[{"id":"zero_stencil","geometry":"panel","material":"trim"},
+                  {"id":"selected","geometry":"panel","material":"layered","transform":{"position":[3,0,0]}}]
+    p["solid_surface"]["materials"].pop("plaster")
+    p["rendering"].update(width=1,height=1,epsilon=1/512,shadows=False)
+    shot=s["cameras"][0]["shots"][0]
+    shot.update(position=[0,0,.1],target=[0,0,0])
+    shot["projection"].update(near=.1,aspect=1)
+    stock=child(tmp_path,"zero-stock",original,s,p)
+    candidate=child(tmp_path,"zero-v2",original,s,enable(p))
+    admit(stock);admit(candidate)
+    cpu=film.FrameOracle(candidate,candidate.nodes["film"])
+    hit=cpu.renderer.trace((0,0,0),(0,0,-1))
+    assert hit is not None and hit.object_id=="zero_stencil" and hit.position==(0.,0.,0.)
+    assert hit.normal==(0.,0.,0.)  # symmetric finite stencil at the box center
+    assert not surface.normal_ok(hit.normal)
+    assert all(map(math.isfinite,cpu.renderer.shade(hit,(0,0,-1))))
+    # This proves CPU's defined zero exit only. The Common branch still
+    # normalizes a zero geometric stencil and has no ordinary-stock guard.
+    # Its positive-normal squared-length premise is not established by
+    # either stock or v2 admission, and this test does not execute Common.
+    source=film.emit(candidate,candidate.nodes["film"],entry_point="CSMain")
+    assert "hit.normal=normalize(mul(normal,(float3x3)pose.inverse));" in source
+    assert "if (postSelected&&(!postlightNormalOK(hit.normal)" in source
+    assert "else halfRay=normalize(toward-ray);" in source
+    for normal in ((0.,0.,0.),(math.nan,0.,0.)):
+        selected=replace(hit,object_id="selected",material="layered",normal=normal)
+        assert all(map(math.isfinite,cpu.renderer.shade(selected,(0,0,-1))))
+
+
+def test_real_room_studio_ablations_save_reopen_and_link_ordinary_roles(tmp_path):
+    import nw08_editor as editor
+
+    source=compiler.load_graph(ROOM)
+    original=json.loads(source.nodes["film"].params["production"][0])
+    variants={name:copy.deepcopy(original) for name in ("matched","course","wash","bump","candidate")}
+    variants["matched"]["solid_surface"]["version"]=1
+    del variants["matched"]["solid_surface"]["materials"]["brick_terminal_north"]["postlight"]
+    for name in ("course","wash"):
+        variants[name]["solid_surface"]["materials"]["brick_terminal_north"]["postlight"][name]["phase"][0]+=.125
+    variants["bump"]["solid_surface"]["materials"]["brick_terminal_north"]["bump"]["height"]=0.
+    original_scene=packed(source)
+    observations={}
+    for name,options in variants.items():
+        session=editor.GraphEditorSession.open(ROOM)
+        update=session.set_parameter("film","production",[json.dumps(options,sort_keys=True,separators=(",",":"))])
+        assert update.valid
+        path=tmp_path/(name+".nwgraph")
+        session.save(path)
+        reopened=editor.GraphEditorSession.open(path)
+        assert reopened.semantic_digest==update.semantic_digest
+        doc=compiler.load_graph(path)
+        assert doc.nodes["film"].params["scene"]==source.nodes["film"].params["scene"]
+        assert packed(doc)==original_scene
+        renderer=film.FrameOracle(doc,doc.nodes["film"]).renderer
+        observations[name]=[]
+        for expected,origin in (("north_terminal_masonry",(-26,4.2,-7)),
+                                ("north_stair_wall_0",(5.7,-5,-5)),
+                                ("outer_es07_shell",(-23,6.6,-5))):
+            hit=renderer.trace(origin,(0,0,-1))
+            assert hit is not None and hit.object_id==expected
+            rgb=tuple(renderer.shade(hit,(0,0,-1)))
+            assert all(map(math.isfinite,rgb))
+            observations[name].append((hit,rgb))
+    for name in ("matched","course","wash","bump"):
+        assert [hit for hit,_ in observations[name]]==[hit for hit,_ in observations["candidate"]]
+        assert observations[name][0][1]!=observations["candidate"][0][1]
+        assert observations[name][1:]==observations["candidate"][1:]
+
+    # Real reopened children traverse the ordinary linked film path, with
+    # the complete source clock, resource and role schedule. No native run.
+    lines=(ENROLLED/"layered-solid-material.nwgraph").read_text(encoding="utf-8").splitlines()
+    names=iter(variants)
+    for i,line in enumerate(lines):
+        if line.startswith("  param production "):
+            lines[i]='  param production "'+next(names)+'.nwgraph"'
+    parent=tmp_path/"room-controls.nwgraph"
+    parent.write_text("\n".join(lines)+"\n",encoding="utf-8",newline="\n")
+    (tmp_path/"step.song.json").write_bytes((ENROLLED/"step.song.json").read_bytes())
+    doc=compiler.load_graph(parent);movie=composition.read(doc);extent=(1920,1080)
+    _,params,_,frame,_,shaders,_=whole.lower_program(doc,movie,whole.overlay_atlas(movie,extent),extent)
+    cues=tuple(authored_cues(movie))
+    demands=resolve(frame,shaders,cues,known_markers=known_material_markers())
+    assert [(d.cue,d.entry) for d in demands]==[(0,"CSMain"),
+        *((i,role) for i in range(1,5) for role in ("FilmPrepare","FilmRefit","CSMain"))]
+    assert all(p.value==original_scene for p in params if p.type=="film_scene_v1")
+    assert len({cue.child_digest for cue in cues})==5
+    # A same-layout source binding to another cue still fails the existing
+    # role resolver; matching marker spelling alone cannot authorize it.
+    changed=list(frame)
+    index=next(i for i,op in enumerate(frame) if op.opcode=="frame.set_descriptor_table"
+               and tuple(v.value for v in op.operands)==(2,"cbv_srv_uav",17))
+    op=changed[index]
+    changed[index]=replace(op,operands=op.operands[:-1]+(replace(op.operands[-1],value=18),))
+    with pytest.raises(ValueError,match="wrong scene resource"):
+        resolve(changed,shaders,cues,known_markers=known_material_markers())
+
+
 def test_v2_rejects_bad_authored_numbers_and_unreviewed_routes(tmp_path):
     original,s,p=controls()
     p2=enable(p)
